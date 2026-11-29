@@ -379,6 +379,39 @@ async def test_two_movers_at_once_move_each_row_once(monkeypatch):
         assert not await pg_raw.table_exists(f"{table}{migration.OLD_SUFFIX}")
 
 
+async def test_an_old_table_another_mover_drops_during_the_drop_counts_as_gone(monkeypatch):
+    """Two movers finish a table together: one drops the old table between
+    the other's check that it exists and its read of whether it is empty."""
+    host_id = await _host()
+    await _make_legacy()
+    await _seed_legacy(host_id, datetime.now(UTC).replace(microsecond=0))
+    await _migrate()
+    old = f"flow_records{migration.OLD_SUFFIX}"
+    assert await pg_raw.table_exists(old)
+    real_get_db = db_module.get_db
+
+    class DroppedAfterTheCheck:
+        def __init__(self, conn):
+            self._conn, self._statements = conn, 0
+
+        async def execute(self, sql, *args):
+            self._statements += 1
+            if self._statements == 2:  # the existence check has run
+                await pg_raw.execute(f"DROP TABLE {old}")
+            return await self._conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+    async def get_db(*args, **kwargs):
+        return DroppedAfterTheCheck(await real_get_db(*args, **kwargs))
+
+    monkeypatch.setattr(db_module, "get_db", get_db)
+    assert await db_module.drop_sample_move_table("flow_records") is True
+    monkeypatch.setattr(db_module, "get_db", real_get_db)
+    assert await db_module.get_sample_move_swapped_at("flow_records") is None
+
+
 async def test_migration_drops_an_old_table_that_has_no_rows():
     await _make_legacy()
     await _migrate()

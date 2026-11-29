@@ -806,6 +806,12 @@ async def get_sample_move_swapped_at(table: str) -> str | None:
     return m.group(1).strip() if m else _SWAP_UNKNOWN
 
 
+def _is_undefined_table(exc: Exception) -> bool:
+    """Whether ``exc`` is PostgreSQL's "relation does not exist": another
+    mover dropped the old table while this statement was on its way."""
+    return _dbcore.asyncpg is not None and isinstance(exc, _dbcore.asyncpg.UndefinedTableError)
+
+
 def _move_batch_sql(move: SampleTableMove) -> str:
     """One batch of the move, one statement: take the newest ``limit`` old
     rows below an id (rows another mover holds are skipped), delete them,
@@ -860,7 +866,7 @@ async def move_sample_batch(
                 (_BIGINT_MAX if below_id is None else int(below_id), int(limit), int(retention_seconds)),
             )
         except Exception as exc:
-            if _dbcore.asyncpg is not None and isinstance(exc, _dbcore.asyncpg.UndefinedTableError):
+            if _is_undefined_table(exc):
                 return None
             raise
         row = await cursor.fetchone()
@@ -872,7 +878,8 @@ async def move_sample_batch(
 async def drop_sample_move_table(table: str) -> bool:
     """Drop ``table``'s old table when it holds no row. Rows another mover
     has deleted but not committed still count, and nothing writes the old
-    table, so an empty one stays empty. True when it is gone."""
+    table, so an empty one stays empty. True when it is gone, also when
+    another mover dropped it between the statements here."""
     move = SAMPLE_TABLE_MOVES[table]
     db = await _dbcore.get_db()
     try:
@@ -880,7 +887,12 @@ async def drop_sample_move_table(table: str) -> bool:
         row = await cursor.fetchone()
         if not row or not row[0]:
             return True
-        cursor = await db.execute(f"SELECT EXISTS (SELECT 1 FROM {move.old_table})")  # nosec B608 - fixed name
+        try:
+            cursor = await db.execute(f"SELECT EXISTS (SELECT 1 FROM {move.old_table})")  # nosec B608 - fixed name
+        except Exception as exc:
+            if _is_undefined_table(exc):
+                return True
+            raise
         row = await cursor.fetchone()
         if row and row[0]:
             return False
