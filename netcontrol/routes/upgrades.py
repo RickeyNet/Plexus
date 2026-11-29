@@ -34,6 +34,7 @@ from routes.crypto import decrypt
 from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
+from netcontrol.account_rules import former_user_name
 from netcontrol.drivers import DriverCapabilityError, get_driver
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -213,6 +214,7 @@ async def _start_scheduled_phase(
     *,
     created_by,
     scheduled_by: str | None = None,
+    scheduled_by_id: int | None = None,
     started_message: str,
 ) -> None:
     """Run a phase whose scheduled time has come.
@@ -224,7 +226,19 @@ async def _start_scheduled_phase(
     credential, the phase is recorded as failed with the reason and no
     device is contacted. A scheduled run is deferred use of the credential
     (``_run_phase``).
+
+    Who the run is for is read now as well. ``created_by`` and
+    ``scheduled_by`` are names held in memory since the phase was scheduled,
+    and a name can pass to another account in that time: the campaign's
+    stored owner is used when the campaign still exists, and the scheduling
+    user is looked up by ``scheduled_by_id``.
     """
+    campaign = await db.get_upgrade_campaign(campaign_id)
+    if campaign is not None:
+        created_by = campaign.get("created_by")
+    if scheduled_by and scheduled_by_id is not None:
+        scheduler = await db.get_user_by_id(int(scheduled_by_id))
+        scheduled_by = scheduler["username"] if scheduler else former_user_name(scheduled_by, scheduled_by_id)
     try:
         cred = await _scheduled_run_credential(options, created_by, scheduled_by)
     except HTTPException as exc:
@@ -1723,6 +1737,7 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
                     operation_id,
                     created_by=campaign.get("created_by"),
                     scheduled_by=user,
+                    scheduled_by_id=session.get("user_id") if session else None,
                     started_message=f"Starting scheduled {body.phase} phase now",
                 )
             except asyncio.CancelledError:

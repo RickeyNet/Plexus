@@ -111,6 +111,44 @@ def test_audit_category_allowed_for_admin_owner(monkeypatch, request):
     assert admin.post(TOKENS, json=_body(admin_id(admin), categories=["audit"])).status_code == 200
 
 
+def test_security_check_names_the_active_tokens_that_never_expire(monkeypatch, request):
+    """Tokens stored before an expiry date was required keep an empty one."""
+    admin = admin_client(monkeypatch, request)
+    owner = admin_id(admin)
+    gone = create_user(admin, "left-the-team")
+
+    def warnings() -> list[str]:
+        found = admin.get("/api/admin/security-check").json()["warnings"]
+        return [w for w in found if "AI access token" in w]
+
+    # A token created today has an expiry date: nothing to report.
+    admin.post(TOKENS, json=_body(owner, name="dated"))
+    assert warnings() == []
+
+    async def old_token(name: str, owner_user_id: int) -> int:
+        return await db.create_mcp_token(
+            name=name,
+            token_hash=mcp_auth.hash_token(name),
+            token_prefix="plx_mcp_abcd",
+            owner_user_id=owner_user_id,
+            categories=["inventory"],
+            expires_at="",
+            created_by="admin",
+        )
+
+    asyncio.run(old_token("old-report-bot", owner))
+    revoked = asyncio.run(old_token("old-revoked", owner))
+    asyncio.run(old_token("old-orphan", gone))
+    assert admin.delete(f"{TOKENS}/{revoked}").status_code == 200
+    assert admin.delete(f"/api/admin/users/{gone}").status_code == 200
+
+    (warning,) = warnings()
+    assert warning.startswith("1 AI access token(s) have no expiry date")
+    assert "old-report-bot" in warning
+    for absent in ("dated", "old-revoked", "old-orphan"):
+        assert absent not in warning
+
+
 def test_revoke_then_404(monkeypatch, request):
     admin = admin_client(monkeypatch, request)
     token_id = admin.post(TOKENS, json=_body(admin_id(admin))).json()["record"]["id"]

@@ -126,6 +126,9 @@ access tokens keep working.
 - `api-token` is reserved in any case: it is the name the server API token
   acts under, so no account may take it. An external sign-in under that
   name is refused and audited (`auth` / `login.adopt_refused`).
+- A name that starts with `(deleted` is reserved in the same way: it is how
+  Plexus stores the owner of what a deleted user left behind (see
+  "What a user owns" under [Rules worth knowing](#rules-worth-knowing)).
 
 ### Access groups
 
@@ -259,7 +262,9 @@ to present it.
   `Secure`. It also names the secret variables that have nothing ticked
   under **Usable by**, which every user who can run a job may use
   ([jobs.md](jobs.md#who-may-use-a-secret-variable)); the first ten names
-  are listed and the rest counted. `cookies.session_cookie_secure` is the flag the
+  are listed and the rest counted. In the same way it names the active AI
+  access tokens that have no expiry date
+  ([ai-access.md](ai-access.md#creating-and-revoking-tokens)). `cookies.session_cookie_secure` is the flag the
   cookie really carries (`APP_COOKIE_SECURE` or `APP_HTTPS`), at sign-in
   and on every refresh.
 - **Server address check.** An enabled RADIUS, TACACS+ or LDAP server
@@ -628,6 +633,18 @@ section "Update from the web UI".
 
 ## Rules worth knowing
 
+- **What a user owns.** Jobs, deployments,
+  upgrade campaigns, config backup policies, compliance assignments,
+  dashboards and report definitions belong to the user who created them,
+  stored by username. Renaming a user takes these along. Deleting a user
+  leaves them in place with the owner shown as `(deleted #7) alice` (the
+  number is the id of the deleted account): admins can still open, change
+  and delete them, and work that would have run with the deleted user's
+  rights or credentials (a queued job, a scheduled upgrade, a backup
+  policy, a compliance assignment) is refused. A later account with the
+  same username gets none of it, whether an admin creates it, a user
+  registers it or an external sign-in creates it. Such an object cannot be
+  handed to another user: an admin runs it, or it is created again.
 - **Sign-out on change.** Changing a user's role, renaming them, changing
   their access groups, or resetting their password signs that user out of
   all sessions. Renaming your own account signs you out too. Changing your

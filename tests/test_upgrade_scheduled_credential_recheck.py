@@ -167,6 +167,62 @@ async def test_service_credential_run_is_refused_once_the_creator_is_no_admin(ru
     _assert_refused(*await _state(env.cid), "service credential")
 
 
+# ── The name held in memory since the phase was scheduled ───────────────────
+
+
+async def test_run_is_refused_when_the_creators_name_passed_to_another_account(runs, monkeypatch):
+    monkeypatch.setattr(state, "AUTH_CONFIG", {})
+    await db.init_db()
+    env = await _seed(role="admin", own_credential=False)
+    operation_id = await _scheduled_operation(env.cid)
+    # The creator is deleted and another admin takes the name before the
+    # time comes; the waiting task still holds the name.
+    await db.delete_user(env.owner["id"])
+    await db.create_user(OWNER, "y" * 64, "t" * 16, role="admin")
+
+    await _fire(env, operation_id)
+
+    assert runs == []
+    _assert_refused(*await _state(env.cid), "service credential")
+
+
+async def test_run_for_the_scheduling_user_is_refused_when_that_name_passed_to_another_account(runs, monkeypatch):
+    monkeypatch.setattr(state, "AUTH_CONFIG", {})
+    await db.init_db()
+    scheduler_id = await db.create_user(OWNER, "x" * 64, "s" * 16, role="admin")
+    await db.create_credential("svc-sched", "svc-login", encrypt("Svc-Pw-1"), is_service=True)
+    options = {"credential_id": None}
+    # Created through the API token (recorded as "unknown"): the run is for
+    # the user who scheduled it.
+    cid = await db.create_upgrade_campaign("c-token", "", IMAGE_MAP, options, "unknown")
+    await db.add_upgrade_device(cid, None, AD_HOC_IP, "")
+    devices = await db.get_upgrade_devices(cid)
+
+    async def fire() -> None:
+        await upgrades._start_scheduled_phase(
+            cid,
+            "activate",
+            devices,
+            [],
+            options,
+            await _scheduled_operation(cid),
+            created_by="unknown",
+            scheduled_by=OWNER,
+            scheduled_by_id=scheduler_id,
+            started_message="Starting scheduled activate phase now",
+        )
+
+    await fire()
+    assert len(runs) == 1
+
+    await db.delete_user(scheduler_id)
+    await db.create_user(OWNER, "y" * 64, "t" * 16, role="admin")
+    await fire()
+
+    assert len(runs) == 1
+    _assert_refused(*await _state(cid), "service credential")
+
+
 # ── Both scheduled paths go through the check ───────────────────────────────
 
 

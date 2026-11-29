@@ -84,7 +84,9 @@ new one, put it in the client, and revoke the old one.
 
 A token created before an expiry date was required shows **Never** under
 **Expires** and keeps working. To give such a client an end date, create a
-new token for it and revoke the old one.
+new token for it and revoke the old one. The security check
+(`GET /api/admin/security-check`) names these tokens for as long as one is
+active.
 
 Create one token per client. The token name appears on every audit entry, so
 separate tokens tell you which client asked for what.

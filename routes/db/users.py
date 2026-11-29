@@ -51,6 +51,7 @@ __all__ = [
     "get_all_users",
     "delete_user",
     "delete_user_guarded",
+    "USERNAME_OWNER_COLUMNS",
     "get_user_group_ids",
     "set_user_groups",
     "get_all_access_groups",
@@ -106,6 +107,53 @@ async def get_user_by_id(user_id: int) -> dict | None:
         await db.close()
 
 
+# Columns that hold the username of the user an object belongs to. The name
+# decides access: owner checks compare it with the caller's name
+# (shared.require_owner_or_admin), and work that runs later runs with that
+# user's rights and credentials (queued jobs, upgrade campaigns, backup
+# policies, compliance assignments). A stored name must therefore keep
+# meaning the same person, so every writer of ``users.username`` below keeps
+# these columns in step, in its own transaction:
+#   - a deleted account's objects are stored under a name no account can take
+#     (``account_rules.former_user_name``);
+#   - a renamed account's objects follow it to the new name;
+#   - a name that an account takes (a new account, a rename) brings nothing
+#     along: what is stored under it belonged to an earlier holder.
+# A new table whose rows are checked against a username belongs in this list.
+USERNAME_OWNER_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("jobs", "launched_by"),
+    ("deployments", "created_by"),
+    ("upgrade_campaigns", "created_by"),
+    ("config_backup_policies", "created_by"),
+    ("compliance_profile_assignments", "assigned_by"),
+    ("dashboards", "owner"),
+    ("report_definitions", "created_by"),
+)
+
+
+async def _move_owned_objects(db, old_name: str, new_name: str) -> None:
+    """In the caller's transaction: store ``new_name`` as the owner wherever
+    ``old_name`` is (``USERNAME_OWNER_COLUMNS``)."""
+    if not old_name or old_name == new_name:
+        return
+    for table, column in USERNAME_OWNER_COLUMNS:
+        await db.execute(
+            f"UPDATE {table} SET {column} = ? WHERE {column} = ?",  # noqa: S608  # nosec B608 - fixed names
+            (new_name, old_name),
+        )
+
+
+async def _retire_owner_name(db, username: str, user_id: int | None = None) -> None:
+    """In the caller's transaction: what is stored as owned by ``username``
+    stays with the account that held the name (``user_id`` when known), under
+    a name no account can take."""
+    # Imported here: netcontrol.account_rules reaches modules that import
+    # this facade.
+    from netcontrol.account_rules import former_user_name
+
+    await _move_owned_objects(db, username, former_user_name(username, user_id))
+
+
 # Every writer of users, user_group_memberships and the access_group* tables
 # carries @invalidates: the auth path caches what they change
 # (netcontrol.authz_cache).
@@ -125,8 +173,13 @@ async def create_user(
             "INSERT INTO users (username, password_hash, salt, display_name, role, must_change_password, auth_provider) VALUES (?,?,?,?,?,?,?)",
             (username, password_hash, salt, display_name, role, int(must_change_password), auth_provider),
         )
+        user_id = cursor.lastrowid
+        # Objects stored under this name are an earlier holder's (an account
+        # deleted before owners were renamed on delete, or removed outside
+        # the application): the new account does not inherit them.
+        await _retire_owner_name(db, username)
         await db.commit()
-        return cursor.lastrowid
+        return user_id
     except Exception as e:
         await db.rollback()
         if _is_unique_violation(e):
@@ -245,9 +298,16 @@ async def update_user_admin(
 
     ``keep_enabled_admin``: refuse a demotion or a disable that would leave
     no enabled admin. As in ``delete_user_guarded``, the count is part of
-    the UPDATE statement itself rather than a separate check before it."""
+    the UPDATE statement itself rather than a separate check before it.
+
+    A rename takes the account's objects along (``USERNAME_OWNER_COLUMNS``)."""
     db = await _dbcore.get_db()
     try:
+        old_username = None
+        if username is not None:
+            cursor = await db.execute("SELECT username FROM users WHERE id = ? FOR UPDATE", (user_id,))
+            row = await cursor.fetchone()
+            old_username = row[0] if row else None
         fields = []
         values = []
         if username is not None:
@@ -283,6 +343,11 @@ async def update_user_admin(
         if guarded and (cursor.rowcount or 0) < 1:
             await db.rollback()
             return False
+        if old_username is not None and username != old_username:
+            # First what an earlier holder of the new name left behind, so
+            # it is not mixed with this account's objects.
+            await _retire_owner_name(db, username)
+            await _move_owned_objects(db, old_username, username)
         await db.commit()
         return True
     except Exception as e:
@@ -310,8 +375,12 @@ async def get_all_users() -> list[dict]:
 async def delete_user(user_id: int):
     db = await _dbcore.get_db()
     try:
+        cursor = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
+        row = await cursor.fetchone()
         await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
         await db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        if row is not None:
+            await _retire_owner_name(db, row[0], user_id)
         await db.commit()
     except Exception:
         await db.rollback()
@@ -331,12 +400,16 @@ async def delete_user_guarded(user_id: int) -> str:
     admins (the check-then-act TOCTOU the route-level guard had). Credentials
     are removed first for the FK, and rolled back if the user delete is blocked.
 
+    What the account owned by name stays under a name no later account can
+    take (``USERNAME_OWNER_COLUMNS``), in the same transaction.
+
     Returns "deleted", "not_found", or "last_admin".
     """
     db = await _dbcore.get_db()
     try:
-        cur = await db.execute("SELECT id FROM users WHERE id = ?", (user_id,))
-        if await cur.fetchone() is None:
+        cur = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
+        row = await cur.fetchone()
+        if row is None:
             return "not_found"
         await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
         cur2 = await db.execute(
@@ -350,6 +423,7 @@ async def delete_user_guarded(user_id: int) -> str:
             # Blocked as the last admin — undo the credentials delete too.
             await db.rollback()
             return "last_admin"
+        await _retire_owner_name(db, row[0], user_id)
         await db.commit()
         return "deleted"
     except Exception:

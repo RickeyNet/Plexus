@@ -468,8 +468,17 @@ def _sign_in_provider_warnings(auth_config: dict) -> list[str]:
     return warnings
 
 
-# How many secret variable names one security-check warning lists.
+# How many names one security-check warning lists.
 _WARNING_NAME_LIMIT = 10
+
+
+def _listed_names(names: list[str]) -> str:
+    """``names`` as the list a security-check warning shows: the first
+    ``_WARNING_NAME_LIMIT``, then how many more there are."""
+    listed = ", ".join(names[:_WARNING_NAME_LIMIT])
+    if len(names) > _WARNING_NAME_LIMIT:
+        listed += f" and {len(names) - _WARNING_NAME_LIMIT} more"
+    return listed
 
 
 async def _secret_variable_warnings() -> list[str]:
@@ -484,12 +493,30 @@ async def _secret_variable_warnings() -> list[str]:
     ]
     if not names:
         return []
-    listed = ", ".join(names[:_WARNING_NAME_LIMIT])
-    if len(names) > _WARNING_NAME_LIMIT:
-        listed += f" and {len(names) - _WARNING_NAME_LIMIT} more"
     return [
         f'{len(names)} secret variable(s) have no "Usable by" rule, so every user who can run a job '
-        f"may use them: {listed}. Set a rule on each under Secret Variables."
+        f"may use them: {_listed_names(names)}. Set a rule on each under Secret Variables."
+    ]
+
+
+async def _mcp_token_warnings() -> list[str]:
+    """A warning naming the AI access (MCP) tokens that never expire: active
+    tokens created before every new token got an expiry date. A revoked
+    token, or one whose owner's account is gone, is no longer accepted and
+    raises nothing."""
+    names = [
+        str(token["name"])
+        for token in await db.list_mcp_tokens()
+        if not token.get("revoked_at")
+        and not str(token.get("expires_at") or "").strip()
+        and token.get("owner_username")
+    ]
+    if not names:
+        return []
+    return [
+        f"{len(names)} AI access token(s) have no expiry date and work until they are revoked: "
+        f"{_listed_names(names)}. Revoke each under Settings > AI Access and create a replacement; "
+        "every new token expires."
     ]
 
 
@@ -685,6 +712,7 @@ async def admin_security_check():
     """Return active security-relevant runtime settings for quick verification."""
     payload = _security_check_payload()
     payload["warnings"].extend(await _secret_variable_warnings())
+    payload["warnings"].extend(await _mcp_token_warnings())
     return payload
 
 

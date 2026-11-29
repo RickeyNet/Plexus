@@ -16,13 +16,30 @@ API_TOKEN_USER = "api-token"
 # Names no account may take, compared without regard to case.
 RESERVED_USERNAMES = frozenset({API_TOKEN_USER})
 
+# How the owner of an object is stored once the account is gone
+# (``former_user_name``). No account may take a name of this form, so what a
+# deleted user owned never becomes somebody else's.
+FORMER_USER_PREFIX = "(deleted"
+
 USERNAME_MIN_LENGTH = 3
 PASSWORD_MIN_LENGTH = 8
 PASSWORD_MAX_LENGTH = 256
 
 
+def former_user_name(username: str, user_id: int | None = None) -> str:
+    """The owner name stored in place of ``username`` when its account is
+    gone: ``(deleted #7) alice``, or ``(deleted) alice`` when the id of the
+    account is not known. See ``routes.db.users.USERNAME_OWNER_COLUMNS``."""
+    tag = f"{FORMER_USER_PREFIX} #{int(user_id)})" if user_id is not None else f"{FORMER_USER_PREFIX})"
+    return f"{tag} {username}"
+
+
+def is_former_user_name(name: str) -> bool:
+    return name.strip().lower().startswith(FORMER_USER_PREFIX)
+
+
 def is_reserved_username(username: str) -> bool:
-    return username.strip().lower() in RESERVED_USERNAMES
+    return username.strip().lower() in RESERVED_USERNAMES or is_former_user_name(username)
 
 
 def username_problem(username: str) -> str | None:
