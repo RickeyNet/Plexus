@@ -35,6 +35,7 @@ import httpx
 from netcontrol.integrations.http_common import RequestPacer, retry_delay
 from netcontrol.integrations.software.psirt import _error_detail, _text
 from netcontrol.integrations.software.versions import severity_at_least
+from netcontrol.routes.outbound_http import guarded_transport
 
 NVD_API_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 KEV_URL = "https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json"
@@ -335,11 +336,14 @@ def max_lookups_per_run(has_api_key: bool) -> int:
 # ── I/O ──────────────────────────────────────────────────────────────────────
 
 
-def _client(timeout: float, transport: httpx.AsyncBaseTransport | None) -> httpx.AsyncClient:
+def _client(timeout: float, transport: httpx.AsyncBaseTransport | None, url: str) -> httpx.AsyncClient:
+    """A client for the feed at ``url``. Without a ``transport`` its
+    requests are checked by the outbound address guard and sent to an
+    address it approved (``outbound_http.guarded_transport``)."""
     return httpx.AsyncClient(
         timeout=timeout,
         follow_redirects=False,
-        transport=transport,
+        transport=transport or guarded_transport(url),
         headers={"Accept": "application/json", "User-Agent": "Plexus-SoftwareTracker/1.0"},
     )
 
@@ -393,7 +397,7 @@ class NvdClient:
 
     async def _get(self, cve_id: str) -> httpx.Response | None:
         if self._client is None:
-            self._client = _client(self._timeout, self._transport)
+            self._client = _client(self._timeout, self._transport, self._base_url)
         headers = {"apiKey": self._api_key} if self._api_key else {}
         self.stats["requests"] += 1
         try:
@@ -448,7 +452,7 @@ async def fetch_kev_catalog(
 ) -> dict[str, dict[str, str]]:
     """Download and parse the CISA KEV catalogue (one request). Raises
     :class:`CveFeedError` when it cannot be read."""
-    async with _client(request_timeout, transport) as client:
+    async with _client(request_timeout, transport, url or KEV_URL) as client:
         try:
             resp = await client.get(url or KEV_URL)
         except httpx.HTTPError as exc:

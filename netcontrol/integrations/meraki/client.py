@@ -34,6 +34,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from netcontrol.integrations.http_common import guard_api_host
+from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_BASE_URL = "https://api.meraki.com/api/v1"
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -143,7 +144,7 @@ class MerakiClient:
             self._client = httpx.AsyncClient(
                 timeout=self._timeout,
                 follow_redirects=False,
-                transport=self._transport,
+                transport=self._transport or guarded_transport(self._base_url, True),
             )
         return self._client
 

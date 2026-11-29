@@ -209,9 +209,12 @@ Cato, Meraki and the FDM API of a Cisco FTD host) first passes one guard
    private and loopback ranges too when `APP_SSRF_BLOCK_PRIVATE=true`.
    A name with several addresses is refused when any of them is.
 
-**The connection goes to the checked address.** HTTP requests sent through
-the shared sender (event webhooks, notification webhooks and Teams cards,
-SIEM HTTPS sinks, federation peers, secrets providers, the ChatOps bots)
+**The connection goes to the checked address.** HTTP requests to event
+webhooks, notification webhooks and Teams cards, SIEM HTTPS sinks,
+federation peers, secrets providers, the ChatOps bots, the OIDC and SAML
+identity providers, sync connections, the IPAM and DHCP providers, the
+topology source APIs (FMC, Panorama, Appgate, OPNsense, Cato, Meraki, FDM)
+and an NVD or CISA KEV mirror
 connect only to the addresses the check approved: the first that accepts
 the connection, trying at most three in order (so a name with an
 unreachable IPv6 address still works over IPv4). The request keeps the
@@ -220,9 +223,13 @@ certificate check, so a second DNS answer (DNS rebinding) cannot send it
 anywhere else. SIEM TCP and TLS sinks connect to the checked addresses
 the same way; a UDP sink sends to the first one. A request that goes through an HTTP proxy from the
 environment (`HTTPS_PROXY`, minus `NO_PROXY`) is not pinned: the proxy
-resolves the name. The OIDC and SAML clients, sync connections and Git
-data sources run the check before each request but open their own
-connections, so they are not pinned.
+resolves the name. A client that stays open (a topology source API, a
+sync connection) checks its host again at most every 30 seconds and keeps
+the address it uses while the check still approves it. Git data sources,
+the AWS Secrets Manager endpoint, the SMTP server of an email channel, the
+RADIUS, TACACS+ and LDAP servers and the application syslog forwarder run
+the check before each use but open their own connections, so they are not
+pinned.
   Webhook settings are not themselves an object type that fires webhooks,
   and deliveries write no audit events, so a webhook can never trigger
   itself.

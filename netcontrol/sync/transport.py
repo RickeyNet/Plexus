@@ -2,13 +2,16 @@
 provider adapters, and the value helpers they all use.
 
 - ``request_json``: one guarded request (the SSRF pre-check of
-  ``netcontrol.routes.outbound_http``), the JSON body back; a rejected
-  target is raised as the caller's own error type.
+  ``netcontrol.routes.outbound_http``, sent to an address it approved),
+  the JSON body back; a rejected target is raised as the caller's own
+  error type.
 - ``HttpJsonClient``: a connection to one API (base URL, auth, TLS trust)
   that paces its requests, retries 429 / 5xx with the shared back-off of
   ``netcontrol.integrations.http_common`` and raises ``SyncError`` with the
-  status and a short excerpt of the body. The guard runs once, on the base
-  URL, when the client opens; redirects are never followed.
+  status and a short excerpt of the body. The guard runs on the base URL
+  when the client opens and again for its requests, which go to an
+  address it approved (``outbound_http.guarded_transport``); redirects
+  are never followed.
 - ``canonical_address`` / ``canonical_subnet`` / ``host_prefix_address``,
   ``coerce_list`` and ``nested_text``: normalising provider values.
 """
@@ -133,15 +136,21 @@ async def request_json(
     error_cls: type[Exception] = SyncError,
     json_content_only: bool = False,
 ) -> Any:
-    """Guard ``url``, send one request and return its JSON body (``{}`` for
-    an empty body, or with ``json_content_only`` for a non-JSON one). A
+    """Guard ``url``, send one request to an address the guard approved
+    and return its JSON body (``{}`` for an empty body, or with
+    ``json_content_only`` for a non-JSON one). A
     rejected target raises ``error_cls("target URL rejected: ...")``; an
     HTTP error status raises ``httpx.HTTPStatusError``."""
     try:
-        await outbound_http.guard_url(url)
+        ips = await outbound_http.guard_url(url)
     except OutboundRequestError as exc:
         raise error_cls(f"target URL rejected: {exc}") from exc
-    async with httpx.AsyncClient(timeout=timeout_s, verify=verify, follow_redirects=False) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout_s,
+        verify=verify,
+        follow_redirects=False,
+        transport=outbound_http.pinned_transport(url, ips, verify),
+    ) as client:
         response = await client.request(method.upper(), url, headers=headers, params=params, json=json_body, auth=auth)
         response.raise_for_status()
         if not response.content:
@@ -163,7 +172,9 @@ class HttpJsonClient:
     """``async with HttpJsonClient(...) as client: await client.get(path)``.
 
     ``transport`` replaces the network (tests pass ``httpx.MockTransport``);
-    ``guard`` is the SSRF check run on the base URL at open."""
+    ``guard`` is the SSRF check run on the base URL at open. Without a
+    ``transport`` the requests go through
+    ``outbound_http.guarded_transport``."""
 
     def __init__(
         self,
@@ -199,7 +210,7 @@ class HttpJsonClient:
             timeout=self.timeout,
             verify=self.verify,
             follow_redirects=False,
-            transport=self.transport,
+            transport=self.transport or outbound_http.guarded_transport(self.base_url, self.verify),
         )
         return self
 

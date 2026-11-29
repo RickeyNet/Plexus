@@ -158,8 +158,13 @@ deployment require approval. See [Deployments](deployments.md).
   configuration, the **Predicted Config Diff**, the **Proposed Commands**
   and the commands listed under an affected area show secret values as
   `********`. That includes commands you typed yourself. The stored analysis
-  keeps the commands as entered. An offline analysis is shown as it was
-  entered to every user who can see it, so do not paste secrets into one.
+  keeps the commands as entered. An offline analysis has no device, so it
+  is shown as entered only to an admin and to a user with
+  `config-backups.write`; every other user sees the pasted configuration,
+  the diff and the commands masked, including the user who ran it. The
+  result shown right after **Analyze** is not masked. The details show
+  "Secrets (passwords, keys, SNMP communities) are shown masked." when
+  values were masked.
 - **Approval is final.** There is no way to withdraw an approval. Any user
   with the feature can approve any analysis, including their own.
 - **Deleting** an analysis removes it after you confirm. Any user with the

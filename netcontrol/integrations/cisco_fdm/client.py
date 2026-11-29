@@ -39,6 +39,7 @@ from typing import Any
 import httpx
 
 from netcontrol.integrations.http_common import guard_api_host
+from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_API_VERSION = "latest"
 DEFAULT_HTTPS_PORT = 443
@@ -127,7 +128,7 @@ class FdmClient:
                 base_url=self._api_base,
                 timeout=self._timeout,
                 verify=self._verify_tls,
-                transport=self._transport,
+                transport=self._transport or guarded_transport(self._api_base, self._verify_tls),
             )
         return self._client
 

@@ -28,10 +28,12 @@ break normal use. The policy, in order:
 ``validate_outbound_url`` / ``validate_outbound_host`` return the addresses
 they checked. ``outbound_http.send_request`` connects only to those
 (pinning: the first that accepts the connection), so a second DNS answer
-cannot move the request to another address after the check (DNS rebinding). Callers that open their own
-connections (raw TCP/UDP SIEM sinks, git, the SSO clients) re-run the check
-before each use but are not pinned; see docs/webhooks.md
-(Outbound address check).
+cannot move the request to another address after the check (DNS rebinding).
+A client that keeps its own ``httpx`` client gets the same from
+``outbound_http.guarded_transport``. Callers that open connections outside
+``httpx`` (git, the AWS SDK, SMTP, RADIUS / TACACS+ / LDAP, the syslog
+forwarder) re-run the check before each use but are not pinned; see
+docs/webhooks.md (Outbound address check).
 """
 
 from __future__ import annotations

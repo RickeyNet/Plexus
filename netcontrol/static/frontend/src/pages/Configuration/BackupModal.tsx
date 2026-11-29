@@ -2,6 +2,7 @@ import { useConfigBackupDetail, useConfigBackupDiff } from '@/api/configuration'
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
+import { SecretsMaskedNote } from '@/components/SecretsMaskedNote';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { formatBackendDateTime } from '@/lib/datetime';
 
@@ -105,13 +106,5 @@ function DiffView({ backupId }: { backupId: number | null }) {
       {data.secrets_masked && <SecretsMaskedNote />}
       <UnifiedDiff diffText={data.diff_text} />
     </>
-  );
-}
-
-function SecretsMaskedNote() {
-  return (
-    <div style={{ fontSize: '0.85em', marginBottom: '0.75rem', color: 'var(--text-muted)' }}>
-      Secrets (passwords, keys, SNMP communities) are shown masked.
-    </div>
   );
 }

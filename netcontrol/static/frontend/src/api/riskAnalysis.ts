@@ -36,6 +36,8 @@ export interface RiskAnalysis {
   approved_by?: string | null;
   created_at?: string | null;
   created_by?: string | null;
+  /** Secrets in the commands, the configuration and the diff are masked (no config-backups write access). */
+  secrets_masked?: boolean;
 }
 
 export interface RiskAnalysisHostResult {

@@ -48,6 +48,7 @@ from typing import Any
 import httpx
 
 from netcontrol.integrations.http_common import RequestPacer, guard_api_host, retry_delay, validate_https_host
+from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
 # The API is served by the firewall's own web server: a few requests a
@@ -167,7 +168,7 @@ class OpnsenseClient:
                 timeout=self._timeout,
                 verify=self._verify_tls,
                 follow_redirects=False,
-                transport=self._transport,
+                transport=self._transport or guarded_transport(self.base_url, self._verify_tls),
                 headers={"User-Agent": USER_AGENT},
             )
         return self._client

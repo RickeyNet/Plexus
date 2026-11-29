@@ -11,6 +11,11 @@ connection to the address the check approved (``PinnedTransport``), so a
 second DNS answer cannot send the request somewhere else. They live here
 once and every sender imports them.
 
+A client that keeps its own ``httpx.AsyncClient`` (the integration API
+clients, a sync connection) gets the same check and pin on every request
+from ``guarded_transport``; a caller that sends one request of its own
+after ``guard_url`` pins it with ``pinned_transport``.
+
 TLS contexts and connection pools are reused across requests (see
 ``cached_ssl_context`` and ``_POOLED_TRANSPORTS``); every request is still
 checked and pinned on its own.
@@ -22,6 +27,7 @@ import asyncio
 import os
 import ssl
 import threading
+import time
 import urllib.request
 import weakref
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -40,6 +46,8 @@ __all__ = [
     "DELIVERY_ERROR_MAX_CHARS",
     "DELIVERY_RESPONSE_MAX_BYTES",
     "ExchangeTimeoutError",
+    "GuardRefusedError",
+    "GuardedTransport",
     "OutboundRequestError",
     "PinnedTransport",
     "ResponseTooLargeError",
@@ -47,6 +55,8 @@ __all__ = [
     "delivery_error_text",
     "guard_host",
     "guard_url",
+    "guarded_transport",
+    "pinned_transport",
     "send_request",
     "tls_verify",
 ]
@@ -288,6 +298,92 @@ def _pinned_transport(url: str, ips: Sequence[IPAddress], verify: Any) -> Pinned
     return PinnedTransport(parsed.host, ips, pool.transport, on_close=pool.release)
 
 
+def pinned_transport(url: str, ips: Sequence[IPAddress], verify: Any = True) -> PinnedTransport | None:
+    """The ``transport`` for one request to ``url`` whose host ``guard_url``
+    just approved as ``ips``: a ``PinnedTransport`` to those addresses.
+    ``None`` when nothing can be pinned: the guard returned no address (an
+    allow-listed name that does not resolve), or the environment names a
+    proxy for ``url`` (``_env_proxy_applies``)."""
+    if not ips or _env_proxy_applies(url):
+        return None
+    return _pinned_transport(url, ips, _system_trust_context() if verify is True else verify)
+
+
+# How long a ``GuardedTransport`` reuses the guard's answer for a host. The
+# connection only ever goes to an address the guard approved, so the reuse
+# opens no gap between check and connect; it saves a DNS lookup per request.
+GUARD_REUSE_SECONDS = 30.0
+
+
+class GuardRefusedError(httpx.ConnectError, OutboundRequestError):
+    """The guard refused the target of a request sent through a
+    ``GuardedTransport``. Both an ``httpx`` connect error, so a client's
+    handling of a host it cannot reach covers it, and an
+    ``OutboundRequestError``."""
+
+
+class GuardedTransport(httpx.AsyncBaseTransport):
+    """The transport of a client that keeps its own ``httpx.AsyncClient``
+    open across requests. Every request is checked and pinned as
+    ``send_request`` does it: the guard runs on the request's host and the
+    connection goes to an address it approved (``PinnedTransport``), never
+    to a later DNS answer. A refused target, or a name with no address,
+    raises ``GuardRefusedError`` and nothing is sent.
+
+    The guard's answer for a host is reused for ``GUARD_REUSE_SECONDS``.
+    After that the host is checked again, and the addresses in use stay
+    first while the guard still approves them, so open connections are
+    kept. Each scheme, host name and port has a connection pool of its
+    own: a connection is only reused for the name its certificate was
+    checked against. A client sends to the one host of its base URL, so
+    neither map grows."""
+
+    def __init__(self, verify: Any = True) -> None:
+        self._verify = _system_trust_context() if verify is True else verify
+        self._pools: dict[tuple[str, str, int | None], httpx.AsyncBaseTransport] = {}
+        self._approved: dict[str, tuple[float, list[IPAddress]]] = {}
+
+    async def _addresses(self, url: httpx.URL) -> list[IPAddress]:
+        host = url.host.lower().rstrip(".")
+        held = self._approved.get(host)
+        now = time.monotonic()
+        if held is not None and now < held[0]:
+            return held[1]
+        ips = await guard_url(str(url))
+        if not ips:
+            raise OutboundRequestError(f"host '{url.host}' does not resolve")
+        if held is not None:
+            ips = [ip for ip in held[1] if ip in ips] + [ip for ip in ips if ip not in held[1]]
+        self._approved[host] = (now + GUARD_REUSE_SECONDS, ips)
+        return ips
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        try:
+            ips = await self._addresses(request.url)
+        except OutboundRequestError as exc:
+            raise GuardRefusedError(f"refused by the outbound address guard: {exc}", request=request) from exc
+        key = (request.url.scheme, request.url.host.lower().rstrip("."), request.url.port)
+        pool = self._pools.get(key)
+        if pool is None:
+            pool = self._pools[key] = httpx.AsyncHTTPTransport(verify=self._verify)
+        return await PinnedTransport(request.url.host, ips, pool).handle_async_request(request)
+
+    async def aclose(self) -> None:
+        pools, self._pools = list(self._pools.values()), {}
+        for pool in pools:
+            await pool.aclose()
+
+
+def guarded_transport(url: str, verify: Any = True) -> GuardedTransport | None:
+    """The ``transport`` for an ``httpx.AsyncClient`` that sends to ``url``
+    and stays open across requests: a ``GuardedTransport`` with the TLS
+    trust ``verify`` (the client's own ``verify`` is not used once it has a
+    transport). ``None`` when the environment names a proxy for ``url``:
+    ``httpx`` then sends through the proxy, which resolves and connects,
+    and nothing is pinned, as in ``send_request``."""
+    return None if _env_proxy_applies(url) else GuardedTransport(verify)
+
+
 def _env_proxy_applies(url: str) -> bool:
     """Whether ``httpx`` would send ``url`` through a proxy from the
     environment (``HTTPS_PROXY`` and the like, minus ``NO_PROXY``). Such a
@@ -351,8 +447,8 @@ async def send_request(
     if verify is True:
         # Same trust as httpx's own default, without reloading the bundle.
         verify = _system_trust_context()
-    if transport is None and ips and not _env_proxy_applies(url):
-        transport = _pinned_transport(url, ips, verify)
+    if transport is None:
+        transport = pinned_transport(url, ips, verify)
     async with httpx.AsyncClient(
         timeout=timeout_s, verify=verify, follow_redirects=False, transport=transport
     ) as client:

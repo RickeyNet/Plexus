@@ -444,6 +444,37 @@ def test_risk_analysis_masks_the_proposed_commands_for_read_only_users(env):
         assert not row.get("secrets_masked")
 
 
+def test_offline_risk_analysis_masks_the_pasted_config_for_read_only_users(env):
+    """An offline analysis has no host, and the configuration pasted into it
+    holds secrets like any other. Only a caller who may read device secrets
+    gets it as entered."""
+    commands = [f"enable secret 0 {ENABLE_SECRET}", "interface GigabitEthernet0/2"]
+    created = env["admin"].post(
+        "/api/risk-analysis/analyze-offline",
+        json={"change_type": "manual", "current_config": CONFIG, "proposed_commands": commands},
+    )
+    assert created.status_code == 200, created.text
+    path = f"/api/risk-analysis/{created.json()['id']}"
+    reader = user_client(env["admin"], "risk-offline-reader", features=["risk-analysis"])
+
+    for url in (path, "/api/risk-analysis"):
+        resp = reader.get(url)
+        assert resp.status_code == 200, resp.text
+        assert _leaked(resp.text) == [], f"{url} returned an offline analysis with its secrets to a read-only user"
+    row = reader.get(path).json()
+    assert row["host_id"] is None and row["secrets_masked"] is True
+    assert "snmp-server community" in row["current_config"]
+    lines = row["proposed_commands"].split("\n")
+    assert len(lines) == 2 and lines[0].startswith("enable secret ") and lines[1] == commands[1]
+
+    writer = user_client(env["admin"], "risk-offline-raw", features=["risk-analysis", *RAW_FEATURES])
+    for client in (env["admin"], writer):
+        row = client.get(path).json()
+        assert row["current_config"] == CONFIG
+        assert row["proposed_commands"] == "\n".join(commands)
+        assert not row.get("secrets_masked")
+
+
 def test_alert_correlation_masks_drift_diffs_for_read_only_users(env, monkeypatch):
     call, host_id = env["call"], env["host_id"]
     diff = f"--- baseline\n+++ actual\n+snmp-server community {COMMUNITY} RO\n"

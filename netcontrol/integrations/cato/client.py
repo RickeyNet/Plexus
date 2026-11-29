@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from netcontrol.integrations.http_common import guard_api_host
+from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_BASE_URL = "https://api.catonetworks.com/api/v1/graphql2"
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -146,7 +147,7 @@ class CatoClient:
             self._client = httpx.AsyncClient(
                 timeout=self._timeout,
                 follow_redirects=False,
-                transport=self._transport,
+                transport=self._transport or guarded_transport(self._url, True),
             )
         return self._client
 

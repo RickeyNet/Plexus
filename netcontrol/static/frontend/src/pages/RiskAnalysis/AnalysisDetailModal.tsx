@@ -7,6 +7,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
+import { SecretsMaskedNote } from '@/components/SecretsMaskedNote';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { changeTypeLabel } from '@/lib/changeTypes';
 import { formatBackendDateTime } from '@/lib/datetime';
@@ -266,6 +267,8 @@ function DetailBody({ analysis }: { analysis: RiskAnalysis }) {
           ))}
         </div>
       )}
+
+      {analysis.secrets_masked && <SecretsMaskedNote />}
 
       {analysis.proposed_commands && (
         <details open style={{ marginBottom: '1rem' }}>

@@ -1,8 +1,10 @@
 """``outbound_http.send_request`` connects to the address the SSRF guard
 approved (``PinnedTransport``): the Host header, TLS server name and
 certificate check keep the name, and a later DNS answer cannot move the
-request. No socket is opened and no real DNS is asked: the resolver and the
-network layer are fakes."""
+request. A client that keeps its own ``httpx`` client (the integration API
+clients, a sync connection, the IPAM / DHCP adapters) gets the same from
+``GuardedTransport`` and ``pinned_transport``. No socket is opened and no
+real DNS is asked: the resolver and the network layer are fakes."""
 
 from __future__ import annotations
 
@@ -13,15 +15,28 @@ import socket
 import httpx
 import pytest
 from netcontrol import saml, sso
+from netcontrol.integrations.appgate.client import AppgateClient
+from netcontrol.integrations.cato.client import CatoClient
+from netcontrol.integrations.cisco_fdm.client import FdmClient
+from netcontrol.integrations.fmc.client import FmcClient
+from netcontrol.integrations.meraki.client import MerakiClient
+from netcontrol.integrations.opnsense.client import OpnsenseClient
+from netcontrol.integrations.panorama.client import PanoramaClient
+from netcontrol.integrations.software import cve_enrichment
 from netcontrol.routes import net_guard, outbound_http
 from netcontrol.routes.outbound_http import (
     DEFAULT_MAX_RESPONSE_BYTES,
     ExchangeTimeoutError,
+    GuardedTransport,
+    GuardRefusedError,
     OutboundRequestError,
     PinnedTransport,
     ResponseTooLargeError,
+    guarded_transport,
+    pinned_transport,
     send_request,
 )
+from netcontrol.sync.transport import HttpJsonClient, request_json
 
 
 class _Recorder(httpx.AsyncBaseTransport):
@@ -547,3 +562,175 @@ async def test_the_pool_is_bounded_and_closes_what_it_drops(monkeypatch, pooled_
 
     assert len(outbound_http._POOLED_TRANSPORTS) == 2
     assert [rec.closed for rec in pooled_network] == [1, 0, 0]
+
+
+# ── Clients that keep their own httpx client (GuardedTransport) ──────────────
+
+
+def _resolver_rounds(*rounds: list[str]):
+    """Each lookup returns the next list of addresses (the last one again)."""
+    calls = {"n": 0}
+
+    def fake(host):
+        answer = rounds[min(calls["n"], len(rounds) - 1)]
+        calls["n"] += 1
+        return [
+            (socket.AF_INET6 if ":" in address else socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, 0))
+            for address in answer
+        ]
+
+    fake.calls = calls
+    return fake
+
+
+@pytest.mark.asyncio
+async def test_a_kept_client_sends_every_request_to_a_checked_address(monkeypatch, network):
+    resolver = _rebinding_resolver(["192.0.2.30", "169.254.169.254"])
+    monkeypatch.setattr(net_guard, "_getaddrinfo", resolver)
+
+    async with httpx.AsyncClient(transport=GuardedTransport(verify=False)) as client:
+        for _ in range(3):
+            resp = await client.get("https://api.example.com:8443/v1/items")
+            assert resp.status_code == 204
+            assert resp.request.url.host == "api.example.com"
+
+    assert len(network) == 1  # one connection pool for the one host
+    assert len(network[0].requests) == 3
+    for sent in network[0].requests:
+        assert sent.url.host == "192.0.2.30" and sent.url.port == 8443
+        assert sent.headers["host"] == "api.example.com:8443"
+        assert sent.extensions["sni_hostname"] == "api.example.com"
+    assert network[0].kwargs["verify"] is False
+    # One lookup, by the guard. Its answer is reused and httpx resolves nothing.
+    assert resolver.calls["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_kept_client_checks_the_host_again_and_refuses_a_rebound_name(monkeypatch, network):
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.30", "169.254.169.254"]))
+    monkeypatch.setattr(outbound_http, "GUARD_REUSE_SECONDS", 0.0)
+
+    async with httpx.AsyncClient(transport=GuardedTransport()) as client:
+        await client.get("https://api.example.com/v1")
+        with pytest.raises(GuardRefusedError, match="cloud metadata") as refused:
+            await client.get("https://api.example.com/v1")
+
+    # A client's handling of a host it cannot reach covers the refusal.
+    assert isinstance(refused.value, httpx.ConnectError)
+    assert isinstance(refused.value, OutboundRequestError)
+    assert [sent.url.host for sent in network[0].requests] == ["192.0.2.30"]
+
+
+@pytest.mark.asyncio
+async def test_a_kept_client_stays_on_its_address_while_the_guard_approves_it(monkeypatch, network):
+    resolver = _resolver_rounds(
+        ["192.0.2.31", "192.0.2.32"],
+        ["192.0.2.33", "192.0.2.32", "192.0.2.31"],  # the same addresses in a new order, and one more
+        ["192.0.2.33", "192.0.2.32"],  # the address in use is gone
+    )
+    monkeypatch.setattr(net_guard, "_getaddrinfo", resolver)
+    monkeypatch.setattr(outbound_http, "GUARD_REUSE_SECONDS", 0.0)
+
+    async with httpx.AsyncClient(transport=GuardedTransport()) as client:
+        for _ in range(3):
+            await client.get("https://api.example.com/v1")
+
+    assert [sent.url.host for sent in network[0].requests] == ["192.0.2.31", "192.0.2.31", "192.0.2.32"]
+    assert resolver.calls["n"] == 3
+
+
+@pytest.mark.asyncio
+async def test_a_kept_client_does_not_send_to_a_name_without_an_address(monkeypatch, network):
+    def fail(host):
+        raise socket.gaierror(socket.EAI_NONAME, "unknown")
+
+    monkeypatch.setattr(net_guard, "_getaddrinfo", fail)
+    monkeypatch.setenv("APP_SSRF_ALLOW", "quiet.example.com")  # the guard lets the name through
+
+    async with httpx.AsyncClient(transport=GuardedTransport()) as client:
+        with pytest.raises(GuardRefusedError, match="does not resolve"):
+            await client.get("https://quiet.example.com/v1")
+    assert network == []
+
+
+@pytest.mark.asyncio
+async def test_a_kept_client_has_one_pool_per_host_name_and_closes_them(monkeypatch, pooled_network):
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.30"]))
+
+    async with httpx.AsyncClient(transport=GuardedTransport()) as client:
+        for name in ("a", "b", "a"):
+            await client.get(f"https://{name}.example.com/v1")
+
+    # Both names share an address; neither request reuses the other's connections.
+    assert [len(rec.requests) for rec in pooled_network] == [2, 1]
+    assert [rec.closed for rec in pooled_network] == [1, 1]
+
+
+def test_guarded_transport_leaves_a_proxied_client_to_httpx(monkeypatch):
+    monkeypatch.setattr(outbound_http, "_env_proxy_applies", lambda url: True)
+    assert guarded_transport("https://api.example.com") is None
+    assert pinned_transport("https://api.example.com/x", _addresses("192.0.2.30")) is None
+    monkeypatch.setattr(outbound_http, "_env_proxy_applies", lambda url: False)
+    assert isinstance(guarded_transport("https://api.example.com", False), GuardedTransport)
+    assert pinned_transport("https://api.example.com/x", []) is None
+
+
+@pytest.mark.asyncio
+async def test_the_shared_json_request_goes_to_the_checked_address(monkeypatch, network):
+    resolver = _rebinding_resolver(["192.0.2.40", "169.254.169.254"])
+    monkeypatch.setattr(net_guard, "_getaddrinfo", resolver)
+
+    body = await request_json("GET", "https://ipam.example.com/api/prefixes", params={"limit": 5}, verify=False)
+
+    assert body == {}
+    sent = network[0].requests[0]
+    assert sent.url.host == "192.0.2.40" and sent.url.params["limit"] == "5"
+    assert sent.headers["host"] == "ipam.example.com"
+    assert resolver.calls["n"] == 1
+
+
+@pytest.mark.asyncio
+async def test_a_sync_connection_sends_to_the_checked_address(monkeypatch, network):
+    resolver = _rebinding_resolver(["192.0.2.41", "169.254.169.254"])
+    monkeypatch.setattr(net_guard, "_getaddrinfo", resolver)
+
+    async with HttpJsonClient("https://netbox.example.com", verify=False, guard=_accept) as client:
+        assert await client.get("api/status") == {}
+
+    assert network[0].requests[0].url.host == "192.0.2.41"
+    assert resolver.calls["n"] == 1
+
+
+async def _accept(url: str) -> None:
+    return None
+
+
+_KEPT_CLIENTS = {
+    "appgate": lambda: AppgateClient("https://sdp.example.com", "svc-plexus", "example-password"),
+    "cato": lambda: CatoClient("example-key"),
+    "cisco_fdm": lambda: FdmClient("fw.example.com", "svc-plexus", "example-password"),
+    "fmc": lambda: FmcClient("https://fmc.example.com", "svc-plexus", "example-password"),
+    "meraki": lambda: MerakiClient("example-key"),
+    "opnsense": lambda: OpnsenseClient("https://opn.example.com", "example-key", "example-secret"),
+    "panorama": lambda: PanoramaClient("https://pano.example.com", api_key="example-key"),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", sorted(_KEPT_CLIENTS))
+async def test_an_integration_client_sends_through_the_guarded_transport(name, network):
+    client = _KEPT_CLIENTS[name]()
+    try:
+        http = await client._ensure_client()
+        assert isinstance(http._transport, GuardedTransport)
+    finally:
+        await client.close()
+
+
+@pytest.mark.asyncio
+async def test_the_cve_feed_client_sends_through_the_guarded_transport(network):
+    client = cve_enrichment._client(5.0, None, "https://nvd.example.com/rest/json/cves/2.0")
+    try:
+        assert isinstance(client._transport, GuardedTransport)
+    finally:
+        await client.aclose()

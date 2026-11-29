@@ -90,13 +90,16 @@ def _mask_proposed_commands(row: dict) -> None:
 
 
 async def _masked_analyses(request: Request, rows: list[dict]) -> list[dict]:
-    """Analyses with the configuration their host returned, and the commands
-    proposed for it, masked under the rule of
-    ``netcontrol.routes.config_visibility``. An offline analysis (no host)
-    holds text its author supplied and is returned as it is."""
+    """Analyses with their configuration, and the commands proposed for it,
+    masked under the rule of ``netcontrol.routes.config_visibility``. An
+    offline analysis (``host_id`` is ``None``) holds configuration its
+    author pasted; it follows the same rule with no host to check, so only
+    a caller who may read device secrets at all gets it as entered. A
+    result with no ``host_id`` key (a host whose analysis failed) holds no
+    configuration and is left as it is."""
     await mask_config_rows(
         request,
-        [r for r in rows if r.get("host_id") is not None],
+        [r for r in rows if "host_id" in r],
         *_CONFIG_FIELDS,
         keep_lines=True,
         also=_mask_proposed_commands,

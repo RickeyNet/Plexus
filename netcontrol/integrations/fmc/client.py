@@ -32,6 +32,7 @@ from typing import Any
 import httpx
 
 from netcontrol.integrations.http_common import guard_api_host, validate_https_host
+from netcontrol.routes.outbound_http import guarded_transport
 
 DEFAULT_TIMEOUT_SECONDS = 60.0
 # FMC's documented limit is 120 requests per minute per user.
@@ -145,7 +146,7 @@ class FmcClient:
                 timeout=self._timeout,
                 verify=self._verify_tls,
                 follow_redirects=False,
-                transport=self._transport,
+                transport=self._transport or guarded_transport(self.base_url, self._verify_tls),
             )
         return self._client
 
