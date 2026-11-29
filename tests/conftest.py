@@ -361,6 +361,20 @@ def _reset_db_singleton():
     # next acquire (e.g. app-lifespan audit writes) would then wait on a
     # release that never comes — an order-dependent hang, not a failure.
     _db_audit._audit_chain_lock = asyncio.Lock()
+    # The address -> host id maps of the syslog, trap and flow listeners are
+    # loaded from the database (host add / edit / remove reloads the first
+    # one) and live for the whole process, while every test gets a fresh
+    # database: an entry left by one test would name a host id of a database
+    # that is gone, and the next test's messages from that address would
+    # belong to no host, depending on run order.
+    listener_sources = sys.modules.get("netcontrol.listener_sources")
+    if listener_sources is not None:
+        # Cleared in place: the flow collector's exporter cache is this dict.
+        listener_sources.INVENTORY_ADDRESSES.clear()
+        listener_sources.INVENTORY_HOSTNAMES.clear()
+    metrics_engine = sys.modules.get("netcontrol.routes.metrics_engine")
+    if metrics_engine is not None:
+        metrics_engine._host_ip_cache.clear()
 
 
 # ── Outbound name resolution ─────────────────────────────────────────────────
