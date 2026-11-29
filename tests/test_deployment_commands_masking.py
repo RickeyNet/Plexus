@@ -85,8 +85,9 @@ def test_deployment_list_masks_commands_for_users_without_the_raw_right(env):
 
 
 def test_deployment_detail_masks_commands_and_snapshots_for_its_creator_without_the_raw_right(env):
-    dep_id = _deployment(env, "deploy-author")
+    # The account first: a name an account takes brings no stored objects along.
     author = user_client(env["admin"], "deploy-author", features=["deployments", "deployments.write"])
+    dep_id = _deployment(env, "deploy-author")
 
     for path in (f"/api/deployments/{dep_id}", f"/api/deployments/{dep_id}/correlation"):
         resp = author.get(path)
@@ -99,8 +100,8 @@ def test_deployment_detail_masks_commands_and_snapshots_for_its_creator_without_
 
 
 def test_deployment_reads_are_raw_for_callers_with_the_raw_right(env):
-    dep_id = _deployment(env, "deploy-raw")
     writer = user_client(env["admin"], "deploy-raw", features=["deployments", "deployments.write", *RAW_FEATURES])
+    dep_id = _deployment(env, "deploy-raw")
 
     for client in (env["admin"], writer):
         detail = client.get(f"/api/deployments/{dep_id}").json()

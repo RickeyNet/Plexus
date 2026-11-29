@@ -280,8 +280,8 @@ def client(monkeypatch, request):
     return test_client, resp.json().get("csrf_token", "")
 
 
-def _login_user(test_client, csrf: str, username: str, features: list[str]) -> None:
-    """Create a non-admin user with exactly ``features`` and log in as them."""
+def _create_user(test_client, csrf: str, username: str, features: list[str]) -> None:
+    """As the admin, create a non-admin user with exactly ``features``."""
     group_id = asyncio.run(db_module.create_access_group(f"{username} group", "", features))
     resp = test_client.post(
         "/api/admin/users",
@@ -289,8 +289,17 @@ def _login_user(test_client, csrf: str, username: str, features: list[str]) -> N
         headers={"X-CSRF-Token": csrf},
     )
     assert resp.status_code == 201, resp.text
+
+
+def _login(test_client, username: str) -> None:
     resp = test_client.post("/api/auth/login", json={"username": username, "password": "password123"})
     assert resp.status_code == 200, resp.text
+
+
+def _login_user(test_client, csrf: str, username: str, features: list[str]) -> None:
+    """Create a non-admin user with exactly ``features`` and log in as them."""
+    _create_user(test_client, csrf, username, features)
+    _login(test_client, username)
 
 
 def test_dashboard_includes_topology_for_admin(client):
@@ -351,11 +360,14 @@ async def _seed_jobs() -> None:
 
 def test_dashboard_jobs_and_groups_follow_features(client):
     test_client, csrf = client
+    # The account before its job: a name an account takes brings no stored
+    # jobs along (routes.db.users.USERNAME_OWNER_COLUMNS).
+    _create_user(test_client, csrf, "jobs-user", ["dashboard", "jobs", "inventory"])
     asyncio.run(_seed_jobs())
     # The admin sees every user's jobs; the shared cache holds them too.
     admin_jobs = test_client.get("/api/dashboard").json()["recent_jobs"]
     assert {job["launched_by"] for job in admin_jobs} >= {"admin", "jobs-user"}
-    _login_user(test_client, csrf, "jobs-user", ["dashboard", "jobs", "inventory"])
+    _login(test_client, "jobs-user")
     resp = test_client.get("/api/dashboard")
     assert resp.status_code == 200, resp.text
     body = resp.json()
