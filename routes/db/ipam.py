@@ -118,8 +118,13 @@ def _infer_subnet(ip_str: str) -> str | None:
             net = ipaddress.ip_interface(ip_str).network
         else:
             addr = ipaddress.ip_address(ip_str)
-            prefix = 64 if addr.version == 6 else 24
-            net = ipaddress.ip_network(f"{ip_str}/{prefix}", strict=False)
+            if addr.version == 4:
+                # The /24 straight from the address bytes: the same text as
+                # ip_network(...) gives, without building and printing one
+                # per inventory host.
+                a, b, c, _ = addr.packed
+                return f"{a}.{b}.{c}.0/24"
+            net = ipaddress.ip_network(f"{ip_str}/64", strict=False)
         return str(net)
     except ValueError:
         return None
@@ -270,6 +275,9 @@ async def get_ipam_overview(
         # Conflict key is (vrf, ip): same IP in different inventory groups but
         # the same VRF is a real conflict; different VRFs are not.
         ip_groups: dict[tuple[str, str], set[str]] = {}
+        # Hosts per (vrf, ip), counted here so the duplicate list does not
+        # rescan every host for each duplicate address.
+        ip_host_count: dict[tuple[str, str], int] = {}
 
         for row in host_rows:
             ip = row["ip_address"].strip().split("/")[0]
@@ -284,6 +292,7 @@ async def get_ipam_overview(
             if vlan:
                 subnet_vlans.setdefault(key, set()).add(vlan)
             ip_groups.setdefault((vrf, ip), set()).add(group)
+            ip_host_count[(vrf, ip)] = ip_host_count.get((vrf, ip), 0) + 1
 
         # ── 2. Cloud resources (no VRF concept - keyed with vrf="") ─────────
         cloud_keys: set[tuple[str, str]] = set()
@@ -514,16 +523,11 @@ async def get_ipam_overview(
         duplicates_out: list[dict] = []
         for (vrf, ip), groups in sorted(ip_groups.items()):
             if len(groups) > 1:
-                host_count = sum(
-                    1
-                    for row in host_rows
-                    if row["ip_address"].strip().split("/")[0] == ip and (row.get("vrf_name") or "").strip() == vrf
-                )
                 duplicates_out.append(
                     {
                         "ip_address": ip,
                         "vrf_name": vrf,
-                        "host_count": host_count,
+                        "host_count": ip_host_count[(vrf, ip)],
                         "groups": sorted(groups),
                     }
                 )

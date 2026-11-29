@@ -1189,7 +1189,7 @@ async def mac_tracking_stats(request: Request = None):  # type: ignore[assignmen
 
 @router.get("/api/mac-tracking/by-host")
 @scoped("list")
-async def mac_tracking_by_host(request: Request = None):  # type: ignore[assignment]
+async def mac_tracking_by_host(request: Request = None) -> list[dict]:  # type: ignore[assignment]
     """Per-host collection rollup. Silent hosts (mac_count == 0) sort first.
 
     Each row is enriched with ``snmp_enabled`` resolved from the host's own
@@ -1471,7 +1471,7 @@ async def list_mac_move_events(
     host_id: int | None = Query(None),
     limit: int = Query(200, ge=1, le=1000),
     request: Request = None,  # type: ignore[assignment]
-):
+) -> list[dict]:
     """List MAC move events (newest first).
 
     Optionally filter by status, and by a switch "involved" in the move

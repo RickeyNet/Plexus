@@ -561,9 +561,7 @@ async def test_retention_deletes_use_native_time_and_the_time_index():
         ("interface_ts", "days", "idx_interface_ts_sampled_at"),
     ):
         where = f"sampled_at < {db_module._now_minus_expr(unit)}"
-        sql = db_module._convert_qmark_to_dollar_params(
-            f"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {where} LIMIT ?)"  # noqa: S608
-        )
+        sql = db_module._convert_qmark_to_dollar_params(db_module.chunked_delete_sql(table, where))
         conn = await pg_raw.connect()
         try:
             await conn.execute("SET enable_seqscan = off")

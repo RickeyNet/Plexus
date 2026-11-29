@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import gzip
+import time
 from decimal import Decimal
 
 import netcontrol.app as app_module
@@ -99,6 +101,109 @@ def test_compressed_answer_keeps_its_etag(admin):
         assert resp.headers["content-encoding"] == "gzip"
     again = admin.get("/api/dashboard", headers={"Accept-Encoding": "gzip", "If-None-Match": resp.headers["etag"]})
     _assert_not_modified(again, resp.headers["etag"])
+
+
+def _raw_get(client: CsrfClient, path: str, headers: dict[str, str]):
+    """The response and its body exactly as sent (not decoded)."""
+    with client.raw.stream("GET", path, headers=headers) as resp:
+        return resp, b"".join(resp.iter_raw())
+
+
+def _big_graph(count: int):
+    async def build(group_id, links_scope=None) -> dict:
+        nodes = [{"id": i, "label": f"edge-{i}.example.com", "ip": f"192.0.2.{i % 250}"} for i in range(count)]
+        return {"nodes": nodes, "edges": []}
+
+    return build
+
+
+@pytest.mark.parametrize("count", [40, 4000])
+def test_cached_gzip_body_goes_out_as_is(admin, monkeypatch, count):
+    """A hit sends the payload's own gzip body; the compression middleware
+    passes it through untouched (not compressed twice, one Vary)."""
+    monkeypatch.setattr(topology, "_build_topology", _big_graph(count))
+    topology.invalidate_topology_cache()
+    plain_resp, plain = _raw_get(admin, "/api/topology", {"Accept-Encoding": "identity"})
+    assert plain_resp.status_code == 200 and "content-encoding" not in plain_resp.headers
+    payload = topology._TOPOLOGY_CACHE.peek(None)
+    assert payload is not None and plain == payload.body
+    big = len(payload.body) >= payload_cache.GZIP_THREAD_MINIMUM_SIZE
+    assert len(payload.body) >= payload_cache.GZIP_MINIMUM_SIZE and big == (count > 1000)
+
+    for _ in range(3):
+        resp, raw = _raw_get(admin, "/api/topology", {"Accept-Encoding": "gzip, deflate"})
+        assert resp.status_code == 200
+        assert resp.headers["content-encoding"] == "gzip"
+        assert [v.strip() for v in resp.headers["vary"].split(",")].count("Accept-Encoding") == 1
+        assert resp.headers["etag"] == payload.etag
+        assert gzip.decompress(raw) == payload.body
+        # A small body is compressed on its first use; a large one in a
+        # thread from its second use on, the middleware compressing it until then.
+        assert payload.gzip is not None or big
+    for _ in range(100):
+        if payload.gzip is not None:
+            break
+        time.sleep(0.05)
+    assert payload.gzip is not None
+    resp, raw = _raw_get(admin, "/api/topology", {"Accept-Encoding": "gzip"})
+    assert raw == payload.gzip
+    assert int(resp.headers["content-length"]) == len(raw)
+
+    # No Accept-Encoding: the plain body; the 304 path is unchanged.
+    none_resp, none_raw = _raw_get(admin, "/api/topology", {"Accept-Encoding": ""})
+    assert "content-encoding" not in none_resp.headers and none_raw == payload.body
+    _assert_not_modified(
+        admin.get("/api/topology", headers={"Accept-Encoding": "gzip", "If-None-Match": payload.etag}),
+        payload.etag,
+    )
+
+
+def test_small_cached_body_stays_unencoded():
+    small = payload_cache.JsonPayload({"ok": True})
+    assert len(small.body) < payload_cache.GZIP_MINIMUM_SIZE
+    resp = payload_cache.json_response(_get_request({"accept-encoding": "gzip"}), small)
+    assert resp.body == small.body and "content-encoding" not in resp.headers
+    assert small.gzip is None
+
+
+def _get_request(headers: dict[str, str]) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/example",
+            "headers": [(k.encode(), v.encode()) for k, v in headers.items()],
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("accept", "gzipped"),
+    [
+        (None, False),
+        ("", False),
+        ("identity", False),
+        ("br", False),
+        ("gzip", True),
+        ("GZIP;q=0.5, br", True),
+        ("br, gzip;q=0", False),
+        ("gzip; q=0.0", False),
+        ("x-gzip", True),
+        ("*", True),
+        ("*;q=0", False),
+        ("gzip;q=0, *", False),
+        ("gzip;q=bad", False),
+    ],
+)
+def test_accept_encoding_is_honoured(accept, gzipped):
+    payload = payload_cache.JsonPayload({"rows": ["203.0.113.7"] * 100})
+    assert payload_cache.accepts_gzip(accept) is gzipped
+    resp = payload_cache.json_response(_get_request({} if accept is None else {"accept-encoding": accept}), payload)
+    if gzipped:
+        assert resp.headers["content-encoding"] == "gzip" and resp.headers["vary"] == "Accept-Encoding"
+        assert gzip.decompress(resp.body) == payload.body
+    else:
+        assert "content-encoding" not in resp.headers and resp.body == payload.body
 
 
 def test_a_write_gives_a_new_body_and_etag(admin, two_sites):

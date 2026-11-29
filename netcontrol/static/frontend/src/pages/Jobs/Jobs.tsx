@@ -1,17 +1,22 @@
-import { useEffect, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
+import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { resolveTab, visibleTabs } from '@/lib/tabGating';
 
-import { ApprovalsTab } from './ApprovalsTab';
 import { JobsTab } from './JobsTab';
-import { PlaybooksTab } from './PlaybooksTab';
-import { TemplatesTab } from './TemplatesTab';
-import { CredentialsTab } from './CredentialsTab';
+
+// Assignments, the tab the sidebar opens, ships with the page; the others
+// are their own chunks, fetched when first opened.
+const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
+const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
+const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
+const CredentialsTab = lazyNamed(() => import('./CredentialsTab'), 'CredentialsTab');
 
 type Tab = 'assignments' | 'approvals' | 'tasks' | 'instructions' | 'credentials';
 
@@ -117,11 +122,13 @@ export function Jobs() {
 
       <PageHelp pageKey={`delegator.${tab}`} title={tabHelp.title} text={tabHelp.text} />
 
-      {tab === 'assignments' && <JobsTab />}
-      {tab === 'approvals' && <ApprovalsTab />}
-      {tab === 'tasks' && <PlaybooksTab />}
-      {tab === 'instructions' && <TemplatesTab />}
-      {tab === 'credentials' && <CredentialsTab />}
+      <Suspense fallback={<PageLoader />}>
+        {tab === 'assignments' && <JobsTab />}
+        {tab === 'approvals' && <ApprovalsTab />}
+        {tab === 'tasks' && <PlaybooksTab />}
+        {tab === 'instructions' && <TemplatesTab />}
+        {tab === 'credentials' && <CredentialsTab />}
+      </Suspense>
     </div>
   );
 }

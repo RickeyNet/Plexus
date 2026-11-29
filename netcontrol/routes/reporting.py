@@ -1507,14 +1507,21 @@ async def export_report_run_csv(run_id: int, request: Request):
                 },
             )
 
+    csv_data = await asyncio.to_thread(_result_json_to_csv, run.get("result_json", "[]"))
+    return _csv_download_response(csv_data, f"report_{run_id}.csv")
+
+
+def _result_json_to_csv(result_json: str) -> str:
+    """A report run's stored ``result_json`` (a list of rows) as CSV; an
+    unreadable or non-list result is an empty CSV. Parsed and written in one
+    worker thread: a run of several MB takes tens of ms to parse alone."""
     try:
-        rows = json.loads(run.get("result_json", "[]"))
+        rows = json.loads(result_json)
     except Exception:
         rows = []
     if not isinstance(rows, list):
         rows = []
-    csv_data = await asyncio.to_thread(_rows_to_csv, rows)
-    return _csv_download_response(csv_data, f"report_{run_id}.csv")
+    return _rows_to_csv(rows)
 
 
 # ── Custom OID Profiles Routes ──────────────────────────────────────────────

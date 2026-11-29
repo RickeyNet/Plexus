@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 import routes.database as db
 from netcontrol.mcp import registry
@@ -70,6 +72,71 @@ async def test_alerts_default_to_active():
     assert data["items"] == []
     data, _ = await call(ctx, "list_alerts", {"state": "all", "until": "2020-01-01T00:00:00Z"})
     assert data["items"] == []
+
+
+async def test_alert_window_is_read_in_sql(monkeypatch):
+    import netcontrol.mcp.tools.monitoring as monitoring_tools
+
+    ids = await _hosts()
+    await db.create_monitoring_poll(ids["rtr"], cpu_percent=5.0)
+    stamps = {
+        "in window": ("2026-03-01 08:00:00", "2026-03-01 12:00:00"),
+        "created before, seen in window": ("2026-02-01 00:00:00", "2026-03-01 10:00:00"),
+        "last second of the window": ("2026-03-01 09:00:00", "2026-03-01 13:00:00"),
+        "after the window": ("2026-03-02 00:00:00", "2026-03-02 00:00:00"),
+        "before the window": ("2026-02-27 00:00:00", "2026-02-27 06:00:00"),
+    }
+    for message, (created, seen) in stamps.items():
+        alert = await db.create_monitoring_alert(
+            ids["rtr"], None, "threshold", "cpu_percent", message, "warning", 95, 90, dedup_key=message
+        )
+        await pg_raw.execute(
+            "UPDATE monitoring_alerts SET created_at = $1, last_seen_at = $2 WHERE id = $3", created, seen, alert
+        )
+    # A cap smaller than the alerts outside the window: the window is applied
+    # before the cap, so the newer alerts outside it do not crowd it out.
+    monkeypatch.setattr(monitoring_tools, "_ROWS", 3)
+    ctx = await db_ctx()
+    data, is_error = await call(
+        ctx,
+        "list_alerts",
+        {"state": "all", "since": "2026-03-01T00:00:00Z", "until": "2026-03-01T13:00:00.5Z"},
+    )
+    assert is_error is False
+    assert [r["message"] for r in data["items"]] == [
+        "last second of the window",
+        "in window",
+        "created before, seen in window",
+    ]
+    # The database bounds are whole seconds, widened: a bound inside a
+    # second keeps that second's alerts.
+    rows = await db.get_monitoring_alerts(
+        seen_since=datetime(2026, 3, 1, 12, 0, 1, tzinfo=UTC), seen_until=datetime(2026, 3, 1, 13, tzinfo=UTC)
+    )
+    assert [r["message"] for r in rows] == ["last second of the window"]
+    rows = await db.get_monitoring_alerts(
+        seen_since=datetime(2026, 3, 1, 12, 0, 0, 1, tzinfo=UTC), seen_until=datetime(2026, 3, 1, 12, 59, 59, 5)
+    )
+    assert [r["message"] for r in rows] == ["in window"]
+
+    # A time as ``datetime('now')`` stores it, with a fraction and ``+00``,
+    # in the window's last second: found by the SQL window, and kept or
+    # dropped by the exact instant.
+    await pg_raw.execute(
+        "UPDATE monitoring_alerts SET last_seen_at = '2026-03-01 13:00:00.4+00' WHERE message = 'after the window'"
+    )
+    for until, expected in (
+        ("2026-03-01T13:00:00.5Z", ["after the window", "last second of the window"]),
+        ("2026-03-01T13:00:00.3Z", ["last second of the window"]),
+    ):
+        data, _ = await call(ctx, "list_alerts", {"state": "all", "since": "2026-03-01T12:30:00Z", "until": until})
+        assert [r["message"] for r in data["items"]] == expected, until
+    assert (
+        await db.count_monitoring_alerts(
+            seen_since=datetime(2026, 3, 1, tzinfo=UTC), seen_until=datetime(2026, 3, 1, 12, tzinfo=UTC)
+        )
+        == 2
+    )
 
 
 async def test_alerts_include_meraki_source():

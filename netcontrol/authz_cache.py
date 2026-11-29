@@ -84,6 +84,30 @@ def invalidates[F: Callable[..., Awaitable[Any]]](func: F) -> F:
     return wrapper  # type: ignore[return-value]
 
 
+async def user_row(session: dict) -> dict | None:
+    """The row of the user ``session`` (a verified session token) names,
+    through the cache, under the entry the HTTP auth path uses
+    (``netcontrol.app._cached_user_row``): keyed by user id and the token's
+    session epoch, and dropped by every ``users`` write. Each call returns a
+    new dict. A session whose ids do not parse reads the database; one
+    without a user id names no user."""
+    import routes.database as db  # routes.db imports this module
+
+    try:
+        user_id = int(session["user_id"])
+        epoch = int(session.get("session_epoch") or 0)
+    except KeyError, TypeError, ValueError:
+        raw_id = session.get("user_id")
+        return await db.get_user_by_id(raw_id) if raw_id is not None else None
+
+    async def load() -> tuple | None:
+        row = await db.get_user_by_id(user_id)
+        return tuple(row.items()) if row else None
+
+    items = await get_or_load(("user", user_id, epoch), load)
+    return dict(items) if items is not None else None
+
+
 async def get_or_load(key: Hashable, loader: Callable[[], Awaitable[Any]]) -> Any:
     """The cached value of ``key``, else ``await loader()`` (stored unless
     an invalidation ran meanwhile). The value must be immutable."""

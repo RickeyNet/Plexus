@@ -329,7 +329,7 @@ async def list_dhcp_leases_api(
     server_id: int | None = Query(default=None),
     scope_subnet: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
-):
+) -> dict:
     visible = await _visible_server_ids(request)
     rows = (
         []

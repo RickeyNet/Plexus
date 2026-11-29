@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CopyButton } from '@/components/CopyButton';
 import { Modal } from '@/components/Modal';
 import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
+import { useJobSocket } from '@/lib/useJobSocket';
 
 export interface JobStreamMessage {
   type?: string;
@@ -54,15 +55,6 @@ export function JobStreamModal({
   const [status, setStatus] = useState<JobStatus>({ kind: 'connecting' });
   const outputRef = useRef<HTMLPreElement | null>(null);
 
-  // Latest callbacks without making them effect dependencies, so a parent
-  // re-render does not reopen the socket.
-  const parseLineRef = useRef(parseLine);
-  const onCompleteRef = useRef(onComplete);
-  useEffect(() => {
-    parseLineRef.current = parseLine;
-    onCompleteRef.current = onComplete;
-  });
-
   // Reset the streamed output/status when a new stream is about to open.
   const streamKey = `${isOpen}|${wsPath}`;
   const [prevStreamKey, setPrevStreamKey] = useState(streamKey);
@@ -74,56 +66,31 @@ export function JobStreamModal({
     }
   }
 
-  useEffect(() => {
-    if (!isOpen || !wsPath) return;
-
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/${wsPath}`);
-
-    ws.onopen = () => setStatus({ kind: 'streaming' });
-
-    ws.onmessage = (event) => {
-      let msg: JobStreamMessage;
-      try {
-        msg = JSON.parse(event.data);
-      } catch {
-        return;
-      }
+  // useJobSocket reads these handlers through a ref, so a parent re-render
+  // (new parseLine or onComplete) does not reopen the socket.
+  useJobSocket(isOpen ? wsPath : null, {
+    onOpen: () => setStatus({ kind: 'streaming' }),
+    onMessage: (raw, close) => {
+      const msg = raw as JobStreamMessage;
       if (msg.type === 'line') {
-        const text = parseLineRef.current(msg);
+        const text = parseLine(msg);
         if (text) log.push(text);
       } else if (msg.type === 'job_complete') {
         log.flush();
         const final = msg.status || 'completed';
         setStatus({ kind: 'complete', status: final });
-        ws.close();
-        onCompleteRef.current?.(final);
+        close();
+        onComplete?.(final);
       }
-    };
-
-    ws.onerror = () => setStatus({ kind: 'error' });
-
-    ws.onclose = () => {
+    },
+    onError: () => setStatus({ kind: 'error' }),
+    onClose: () => {
       log.flush();
       setStatus((prev) => (prev.kind === 'streaming' ? { kind: 'closed' } : prev));
-    };
-
-    return () => {
-      // Keep the tail that arrived in the last frame before the socket went.
-      log.flush();
-      // Detach handlers before close so buffered messages or the synthetic
-      // onclose cannot bleed the previous job's output into the next one.
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try {
-        ws.close();
-      } catch {
-        /* ignore */
-      }
-    };
-  }, [isOpen, wsPath, log]);
+    },
+    // Keep the tail that arrived in the last frame before the socket went.
+    onTeardown: () => log.flush(),
+  });
 
   useEffect(() => {
     const el = outputRef.current;

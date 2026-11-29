@@ -1,17 +1,22 @@
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
+import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { visibleTabs } from '@/lib/tabGating';
 import { usePathTab } from '@/lib/usePathTab';
 
-import { BackupsTab } from './BackupsTab';
 import { DriftTab } from './DriftTab';
-import { IntendedTab } from './IntendedTab';
-import { SearchTab } from './SearchTab';
 import { ConfigJobStreamModal } from './ConfigJobStreamModal';
+
+// Config Drift, the first tab, ships with the page; the others are their own
+// chunks, fetched when first opened.
+const IntendedTab = lazyNamed(() => import('./IntendedTab'), 'IntendedTab');
+const BackupsTab = lazyNamed(() => import('./BackupsTab'), 'BackupsTab');
+const SearchTab = lazyNamed(() => import('./SearchTab'), 'SearchTab');
 
 type Tab = 'drift' | 'intended' | 'backups' | 'search';
 
@@ -78,15 +83,17 @@ export function Configuration() {
       <PageHelp pageKey={`configuration.${shownTab}`} title={tabHelp.title} text={tabHelp.text} />
 
       <div className="stack">
-        {shownTab === 'drift' && (
-          <DriftTab
-            onCaptureStarted={(jobId) => setCaptureJob(jobId)}
-            onRevertStarted={(jobId) => setRevertJob(jobId)}
-          />
-        )}
-        {shownTab === 'intended' && <IntendedTab />}
-        {shownTab === 'backups' && <BackupsTab />}
-        {shownTab === 'search' && <SearchTab />}
+        <Suspense fallback={<PageLoader />}>
+          {shownTab === 'drift' && (
+            <DriftTab
+              onCaptureStarted={(jobId) => setCaptureJob(jobId)}
+              onRevertStarted={(jobId) => setRevertJob(jobId)}
+            />
+          )}
+          {shownTab === 'intended' && <IntendedTab />}
+          {shownTab === 'backups' && <BackupsTab />}
+          {shownTab === 'search' && <SearchTab />}
+        </Suspense>
       </div>
 
       <ConfigJobStreamModal

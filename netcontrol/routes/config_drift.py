@@ -1293,7 +1293,7 @@ async def list_config_drift_events(
     status: str | None = Query(default=None),
     host_id: int | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=10000),
-):
+) -> list[dict]:
     """List drift events with optional filters, without their diffs: each
     row carries ``diff_size`` (characters of the diff as this caller may
     read it) and ``diff_key`` (equal for events with the same added and

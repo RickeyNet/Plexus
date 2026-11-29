@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
@@ -9,7 +9,7 @@ import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { useAuthStatus } from '@/api/auth';
-import { groupLabel, useInventoryGroupsFull } from '@/api/inventory';
+import { groupLabel, useHostOptions, useInventoryGroupsFull } from '@/api/inventory';
 import {
   useCreateSlaTarget,
   useDeleteSlaTarget,
@@ -139,10 +139,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
   const createMut = useCreateSlaTarget();
   const updateMut = useUpdateSlaTarget();
   const groups = useInventoryGroupsFull(true);
-  const allHosts = useMemo(
-    () => (groups.data ?? []).flatMap((g) => (g.hosts ?? []).map((h) => ({ ...h, group_name: groupLabel(g) }))),
-    [groups.data],
-  );
+  const hosts = useHostOptions();
 
   const [name, setName] = useState(target?.name ?? '');
   const [metric, setMetric] = useState(target?.metric ?? 'uptime');
@@ -329,7 +326,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
             <label className="form-label" htmlFor={`${formId}-host`}>Host</label>
             <select id={`${formId}-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
               <option value="">Select host…</option>
-              {allHosts.map((h) => (
+              {(hosts.data ?? []).map((h) => (
                 <option key={h.id} value={h.id}>{h.hostname} ({h.group_name})</option>
               ))}
             </select>

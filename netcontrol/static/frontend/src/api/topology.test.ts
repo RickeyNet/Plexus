@@ -142,4 +142,10 @@ describe('openUtilizationStream', () => {
     expect(FakeEventSource.opened).toHaveLength(2);
     stop();
   });
+
+  it('asks for the group of the map shown', () => {
+    const stop = openUtilizationStream(60, () => {}, 7);
+    expect(FakeEventSource.opened[0].url).toBe('/api/topology/utilization/stream?interval=60&group_id=7');
+    stop();
+  });
 });

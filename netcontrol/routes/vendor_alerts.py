@@ -863,7 +863,7 @@ async def list_vendor_alerts_api(
     include_resolved: bool = Query(default=False),
     org_ref: int | None = Query(default=None, ge=1),
     limit: int = Query(default=500, ge=1, le=5000),
-):
+) -> dict:
     """The alerts of the vendor alert feeds; ``muted`` marks the alerts of a
     muted entity or site."""
     rows = await db.list_vendor_alerts(

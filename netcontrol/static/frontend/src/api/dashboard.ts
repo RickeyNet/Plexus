@@ -255,11 +255,18 @@ export interface MetricSample {
   value?: number | null;
 }
 
+/** Response of GET `/api/metrics/query`, newest rows first. */
 export interface MetricsQueryResponse {
   metric: string;
   step: string;
   range: string;
+  /** Bucket width of `data` in seconds when the server averaged raw samples; 0 otherwise. */
+  bucket_seconds: number;
   count: number;
+  /** The row cap of the query. */
+  limit: number;
+  /** True when the cap cut the oldest rows. */
+  truncated: boolean;
   data: MetricSample[];
 }
 

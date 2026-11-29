@@ -34,7 +34,6 @@ __all__ = [
     "list_billing_periods",
     "delete_billing_period",
     "get_billing_samples_for_period",
-    "get_billing_rollups_for_period",
     "get_billing_customers",
 ]
 
@@ -305,7 +304,9 @@ async def get_billing_samples_for_period(
     period_start: str,
     period_end: str,
 ) -> list[dict]:
-    """Fetch raw interface_ts samples for 95th percentile billing calculation."""
+    """The interface's 5-minute in/out rates (``interface_ts``, written by
+    every poll) for 95th percentile billing. ``if_index`` is an integer
+    column, so the match is exact."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -316,33 +317,6 @@ async def get_billing_samples_for_period(
                  AND in_rate_bps IS NOT NULL
                ORDER BY sampled_at ASC""",
             (host_id, if_index, period_start, period_end),
-        )
-        return rows_to_list(await cursor.fetchall())
-    finally:
-        await db.close()
-
-
-async def get_billing_rollups_for_period(
-    host_id: int,
-    if_index: int,
-    period_start: str,
-    period_end: str,
-) -> list[dict]:
-    """Fetch hourly rollups for longer billing periods (falls back from raw)."""
-    db = await _dbcore.get_db(read_only=True)
-    try:
-        labels_pattern = f'%"if_index": {if_index}%'
-        cursor = await db.execute(
-            """SELECT val_min, val_avg, val_max, val_p95, sample_count,
-                      period_start, period_end
-               FROM metric_rollups
-               WHERE host_id = ?
-                 AND metric_name IN ('if_in_octets', 'if_out_octets')
-                 AND labels_json LIKE ?
-                 AND time_window = 'hourly'
-                 AND period_start >= ? AND period_start < ?
-               ORDER BY period_start ASC""",
-            (host_id, labels_pattern, period_start, period_end),
         )
         return rows_to_list(await cursor.fetchall())
     finally:

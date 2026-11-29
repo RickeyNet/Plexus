@@ -554,14 +554,26 @@ async def _engine_transport_target(engine: Any, address: str, port: int, timeout
 
 
 @contextlib.asynccontextmanager
-async def device_snmp_engine() -> AsyncIterator[Any]:
+async def device_snmp_engine(engine: Any = None) -> AsyncIterator[Any]:
     """One pysnmp engine for the requests of one job on one device (a MAC
-    collection, an interface inventory), passed as ``engine=``; closed when
-    the job ends, on error and on cancellation too. Building an engine costs
-    about 90 ms of CPU on the event loop, so one per request was 20 to 30 of
-    those per device. Never share one across devices: an SNMPv3 engine keeps
-    what it learnt of the remote engine (its ID, boots and time). ``None``
-    without pysnmp (each request then reports SNMP unavailable itself)."""
+    collection, an interface inventory, a neighbour walk, an identity GET),
+    passed as ``engine=``; closed when the job ends, on error and on
+    cancellation too. Building an engine costs about 90 ms of CPU on the
+    event loop, so one per request was 20 to 30 of those per device. Never
+    share one across devices: an SNMPv3 engine keeps what it learnt of the
+    remote engine (its ID, boots and time). ``None`` without pysnmp (each
+    request then reports SNMP unavailable itself).
+
+    ``engine``: the engine of a caller's job on the same device, yielded as
+    it is and left open for that caller to close.
+
+    The engine is built on the event loop, not in a thread: pysnmp loads its
+    MIB modules with ``runpy.run_path``, which swaps ``sys.argv[0]`` and a
+    ``sys.modules`` entry for the whole process while it runs, so a build in
+    a thread racing a build or MIB load on the loop leaves those changed."""
+    if engine is not None:
+        yield engine
+        return
     engine = SnmpEngine() if PYSMNP_AVAILABLE and SnmpEngine is not None else None
     try:
         yield engine
@@ -651,16 +663,30 @@ async def _snmp_get(ip_address: str, timeout_seconds: float, snmp_config: dict) 
             return None
         auth_data = CommunityData(community, mpModel=1)
 
+    async with device_snmp_engine() as engine:
+        return await _snmp_identity(engine, ip_address, cfg, version, auth_data, port, timeout, retries)
+
+
+async def _snmp_identity(
+    engine: Any,
+    ip_address: str,
+    cfg: dict,
+    version: str,
+    auth_data: Any,
+    port: int,
+    timeout_seconds: float,
+    retries: int,
+) -> dict:
+    """``_snmp_get`` once its config is read: the identity GET, the v2c
+    fall back of a failed SNMPv3 one and an APC card's UPS GET, all through
+    ``engine`` and one transport target."""
+
     async def _get(auth: Any, oids: tuple[str, ...]) -> tuple[Any, Any, Any]:
         """One SNMP GET of ``oids``: (error_indication, error_status, var_binds)."""
-        engine = SnmpEngine()
-        try:
-            transport = await snmp_transport_target(ip_address, port, timeout, retries)
-            error_indication, error_status, _error_index, var_binds = await get_cmd(
-                engine, auth, transport, ContextData(), *(ObjectType(ObjectIdentity(oid)) for oid in oids)
-            )
-        finally:
-            engine.close_dispatcher()
+        transport = await _engine_transport_target(engine, ip_address, port, timeout_seconds, retries)
+        error_indication, error_status, _error_index, var_binds = await get_cmd(
+            engine, auth, transport, ContextData(), *(ObjectType(ObjectIdentity(oid)) for oid in oids)
+        )
         return error_indication, error_status, var_binds
 
     error_indication, error_status, var_binds = await _get(auth_data, _IDENTITY_OIDS)
@@ -1198,7 +1224,17 @@ def _parse_cdp_address(raw_value) -> str:
 
 
 async def _discover_neighbors(
-    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0
+    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0, *, engine: Any = None
+) -> tuple[list[dict], list[dict]]:
+    """``_walk_neighbors`` with every walk through one engine (``engine``, or
+    one of its own closed when the walks end) and the secrets resolved once."""
+    snmp_config = await _resolve_snmp_secrets(snmp_config)
+    async with device_snmp_engine(engine) as engine:
+        return await _walk_neighbors(host_id, ip_address, snmp_config, timeout_seconds, engine)
+
+
+async def _walk_neighbors(
+    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float, engine: Any
 ) -> tuple[list[dict], list[dict]]:
     """Discover CDP/LLDP/OSPF/BGP neighbors and poll interface counters.
 
@@ -1208,7 +1244,7 @@ async def _discover_neighbors(
     neighbors: list[dict] = []
 
     def _walk(oid):
-        return _snmp_walk(ip_address, timeout_seconds, snmp_config, oid)
+        return _snmp_walk(ip_address, timeout_seconds, snmp_config, oid, engine=engine)
 
     # ── Phase 1: Parallel walk of ALL OID groups ──
     # ifName / ifDescr (need ifName first, ifDescr as fallback)
@@ -1526,17 +1562,24 @@ async def _discover_neighbors(
 
 
 async def snmp_table_walk(
-    ip_address: str, snmp_config: dict, table_oids: list[str], timeout_seconds: float = 5.0, max_rows: int = 1000
+    ip_address: str,
+    snmp_config: dict,
+    table_oids: list[str],
+    timeout_seconds: float = 5.0,
+    max_rows: int = 1000,
+    *,
+    engine: Any = None,
 ) -> dict[str, dict[str, str]]:
     """Walk multiple SNMP OID subtrees in parallel and correlate rows by index suffix.
 
     Returns {table_oid: {index_suffix: value}} for each OID walked.
+    ``engine``: as for :func:`_snmp_walk`.
     """
     if not table_oids:
         return {}
 
     async def _walk_one(oid):
-        return oid, await _snmp_walk(ip_address, timeout_seconds, snmp_config, oid, max_rows)
+        return oid, await _snmp_walk(ip_address, timeout_seconds, snmp_config, oid, max_rows, engine=engine)
 
     results_raw = await asyncio.gather(*[_walk_one(oid) for oid in table_oids], return_exceptions=True)
     tables: dict[str, dict[str, str]] = {}
@@ -1559,7 +1602,18 @@ async def snmp_table_walk(
 
 
 async def auto_discover_data_sources(
-    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0
+    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0, *, engine: Any = None
+) -> dict:
+    """``_discover_data_sources`` with every walk through one engine
+    (``engine``, or one of its own closed when the walks end) and the secrets
+    resolved once."""
+    snmp_config = await _resolve_snmp_secrets(snmp_config)
+    async with device_snmp_engine(engine) as engine:
+        return await _discover_data_sources(host_id, ip_address, snmp_config, timeout_seconds, engine)
+
+
+async def _discover_data_sources(
+    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float, engine: Any
 ) -> dict:
     """Walk ifTable/ifXTable to enumerate interfaces as independent data sources.
 
@@ -1600,8 +1654,8 @@ async def auto_discover_data_sources(
     # Walk interface and storage tables in parallel
     try:
         if_tables, storage_tables = await asyncio.gather(
-            snmp_table_walk(ip_address, snmp_config, IF_TABLE_OIDS, timeout_seconds),
-            snmp_table_walk(ip_address, snmp_config, STORAGE_TABLE_OIDS, timeout_seconds),
+            snmp_table_walk(ip_address, snmp_config, IF_TABLE_OIDS, timeout_seconds, engine=engine),
+            snmp_table_walk(ip_address, snmp_config, STORAGE_TABLE_OIDS, timeout_seconds, engine=engine),
             return_exceptions=False,
         )
     except Exception as exc:
@@ -1626,7 +1680,9 @@ async def auto_discover_data_sources(
     if_pvid_data: dict[str, str] = {}
     if pvid_by_bridge_port:
         try:
-            bp_map = await _snmp_walk(ip_address, timeout_seconds, snmp_config, "1.3.6.1.2.1.17.1.4.1.2", max_rows=2000)
+            bp_map = await _snmp_walk(
+                ip_address, timeout_seconds, snmp_config, "1.3.6.1.2.1.17.1.4.1.2", max_rows=2000, engine=engine
+            )
             bp_to_ifindex: dict[str, str] = {}
             for oid, val in bp_map.items():
                 bp = oid.rsplit(".", 1)[-1] if "." in oid else ""

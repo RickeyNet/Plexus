@@ -405,18 +405,23 @@ async def get_vrf_detail(
     }
 
 
+# Inserts every name in one statement, whatever the count; unnest keeps the
+# SQL text fixed and ORDER BY draws the ids in name order.
+_INSERT_VRFS_SQL = """INSERT INTO vrfs (name, origin, created_at)
+    SELECT t.name, CAST(? AS text), CAST(? AS text)
+    FROM unnest(CAST(? AS text[])) WITH ORDINALITY AS t(name, ord)
+    ORDER BY t.ord
+    ON CONFLICT DO NOTHING"""
+
+
 async def _insert_vrfs(db, names: Iterable[str], origin: str) -> int:
     """Insert the missing VRF names on an open connection; names that are
     empty or too long are skipped. Returns how many were created."""
     wanted = sorted({n.strip() for n in names if isinstance(n, str) and 0 < len(n.strip()) <= VRF_NAME_MAX})
-    created = 0
-    for name in wanted:
-        cursor = await db.execute(
-            "INSERT INTO vrfs (name, origin, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-            (name, origin, _now()),
-        )
-        created += int(cursor.rowcount or 0)
-    return created
+    if not wanted:
+        return 0
+    cursor = await db.execute(_INSERT_VRFS_SQL, (origin, _now(), wanted))
+    return int(cursor.rowcount or 0)
 
 
 async def ensure_vrfs(names: Iterable[str], origin: str = "discovered") -> int:

@@ -397,7 +397,9 @@ async def test_interface_series_30d_covers_whole_range_bounded_and_ordered(count
     start = _ts(now - span)
     count_queries.clear()
     result = await db_module.query_interface_ts_series(host, start, bucket_seconds=bucket)
-    assert len(count_queries) == 2  # buckets + one newest-sample read
+    # The rollup coverage (none here: raw buckets), the buckets, and one
+    # newest-sample read.
+    assert len(count_queries) == 3
 
     data = result["data"]
     by_if: dict[int, list[dict]] = {}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
@@ -14,9 +14,11 @@ import { DeviceLifecycle } from '@/pages/Software/DeviceLifecycle';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 import { LoadingState } from '@/components/LoadingState';
 import { PageHelp } from '@/components/PageHelp';
+import { PageLoader } from '@/components/PageLoader';
 import { ProgressBar } from '@/components/ProgressBar';
 import { TabBar } from '@/components/TabBar';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -34,13 +36,16 @@ import {
 } from '@/api/deviceDetail';
 
 import { AlertCorrelationModal } from './AlertCorrelationModal';
-import { BgpIntentSection } from './BgpIntentSection';
-import { ErrorTrendingTab } from './ErrorTrendingTab';
-import { FlowTab } from './FlowTab';
-import { HardwareTab } from './HardwareTab';
-import { InterfaceTab } from './InterfaceTab';
 import { DeviceInfoBar } from './DeviceInfoBar';
 import { UpsStatusCard } from './UpsStatusCard';
+
+// Overview, the tab a device opens on, ships with the page; the larger tabs
+// are their own chunks, fetched when first opened.
+const InterfaceTab = lazyNamed(() => import('./InterfaceTab'), 'InterfaceTab');
+const BgpIntentSection = lazyNamed(() => import('./BgpIntentSection'), 'BgpIntentSection');
+const ErrorTrendingTab = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorTrendingTab');
+const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
+const HardwareTab = lazyNamed(() => import('./HardwareTab'), 'HardwareTab');
 
 const ALL_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -197,55 +202,57 @@ export function DeviceDetail() {
 
       <div className="card card-sm" style={{ overflow: 'hidden' }}>
         <PageHelp pageKey={`device-detail.${tab}`} title={TAB_HELP[tab].title} text={TAB_HELP[tab].text} />
-        {tab === 'overview' &&
-          (isUps ? (
-            <UpsOverviewTab
-              battery={battery}
-              load={load}
-              runtime={runtime}
-              inVolts={inVolts}
-              outVolts={outVolts}
-              inHertz={inHertz}
-              batteryTemp={batteryTemp}
-              probeTemp={probeTemp}
-              rt={rt}
-              pl={pl}
-            />
-          ) : (
-            <OverviewTab cpu={cpu} mem={mem} rt={rt} pl={pl} />
-          ))}
-        {tab === 'interfaces' && (
-          <div className="stack">
-            <InterfaceTab ifData={ifData.data} latestPoll={latestPoll} loading={ifData.isLoading} />
-            <div className="card-inset" style={{ minWidth: 0 }}>
-              <InterfaceAddressesTable hostId={hostId} />
-            </div>
-            {canReadRouting && (
+        <Suspense fallback={<PageLoader />}>
+          {tab === 'overview' &&
+            (isUps ? (
+              <UpsOverviewTab
+                battery={battery}
+                load={load}
+                runtime={runtime}
+                inVolts={inVolts}
+                outVolts={outVolts}
+                inHertz={inHertz}
+                batteryTemp={batteryTemp}
+                probeTemp={probeTemp}
+                rt={rt}
+                pl={pl}
+              />
+            ) : (
+              <OverviewTab cpu={cpu} mem={mem} rt={rt} pl={pl} />
+            ))}
+          {tab === 'interfaces' && (
+            <div className="stack">
+              <InterfaceTab ifData={ifData.data} latestPoll={latestPoll} loading={ifData.isLoading} />
               <div className="card-inset" style={{ minWidth: 0 }}>
-                <BgpIntentSection hostId={hostId} />
+                <InterfaceAddressesTable hostId={hostId} />
               </div>
-            )}
-            <div className="card-inset" style={{ minWidth: 0 }}>
-              <DeviceCircuits hostId={hostId} />
+              {canReadRouting && (
+                <div className="card-inset" style={{ minWidth: 0 }}>
+                  <BgpIntentSection hostId={hostId} />
+                </div>
+              )}
+              <div className="card-inset" style={{ minWidth: 0 }}>
+                <DeviceCircuits hostId={hostId} />
+              </div>
             </div>
-          </div>
-        )}
-        {tab === 'errors' && <ErrorTrendingTab hostId={hostId} range={range} />}
-        {tab === 'flow' && !flowHidden && <FlowTab hostId={hostId} range={range} />}
-        {tab === 'alerts' && (
-          <AlertsTab alerts={alerts.data?.alerts || []} loading={alerts.isLoading} />
-        )}
-        {tab === 'compliance' && (
-          <ComplianceTab
-            results={compliance.data?.results || []}
-            loading={compliance.isLoading}
-          />
-        )}
-        {tab === 'syslog' && (
-          <SyslogTab events={syslog.data?.events || []} loading={syslog.isLoading} />
-        )}
-        {tab === 'hardware' && <HardwareTab hostId={hostId} />}
-        {tab === 'changelog' && <ChangelogPanel objectType="host" objectId={hostId} title={null} />}
+          )}
+          {tab === 'errors' && <ErrorTrendingTab hostId={hostId} range={range} />}
+          {tab === 'flow' && !flowHidden && <FlowTab hostId={hostId} range={range} />}
+          {tab === 'alerts' && (
+            <AlertsTab alerts={alerts.data?.alerts || []} loading={alerts.isLoading} />
+          )}
+          {tab === 'compliance' && (
+            <ComplianceTab
+              results={compliance.data?.results || []}
+              loading={compliance.isLoading}
+            />
+          )}
+          {tab === 'syslog' && (
+            <SyslogTab events={syslog.data?.events || []} loading={syslog.isLoading} />
+          )}
+          {tab === 'hardware' && <HardwareTab hostId={hostId} />}
+          {tab === 'changelog' && <ChangelogPanel objectType="host" objectId={hostId} title={null} />}
+        </Suspense>
       </div>
     </div>
   );

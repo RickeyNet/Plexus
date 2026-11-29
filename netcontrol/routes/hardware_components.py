@@ -30,7 +30,13 @@ from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, address_co
 from netcontrol.object_scope import HOST_NOT_FOUND, readable_host_ids, require_host, scoped
 from netcontrol.routes.reporting import _csv_download_response
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, caller_is_admin
-from netcontrol.routes.snmp import PYSMNP_AVAILABLE, _snmp_get_values, _snmp_walk
+from netcontrol.routes.snmp import (
+    PYSMNP_AVAILABLE,
+    _resolve_snmp_secrets,
+    _snmp_get_values,
+    _snmp_walk,
+    device_snmp_engine,
+)
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -163,16 +169,19 @@ async def host_hardware_events(
     return {"total": total, "events": [_event(r, readable) for r in rows]}
 
 
-def _snmp_readers(ip_address: str, snmp_cfg: dict) -> tuple[Any, Any]:
+def _snmp_readers(ip_address: str, snmp_cfg: dict, engine: Any) -> tuple[Any, Any]:
     """The GET and capped walk of an on-demand read, with the poll's
-    walk-complete rule (``health_checks.walk_complete``)."""
+    walk-complete rule (``health_checks.walk_complete``), every request
+    through ``engine`` (``snmp.device_snmp_engine``)."""
 
     async def get(oids: tuple[str, ...]) -> dict:
-        values, _error = await _snmp_get_values(ip_address, _SNMP_TIMEOUT, snmp_cfg, oids)
+        values, _error = await _snmp_get_values(ip_address, _SNMP_TIMEOUT, snmp_cfg, oids, engine=engine)
         return values
 
     async def walk_table(oid: str, cap: int = health_checks.WALK_MAX_ROWS) -> tuple[dict, bool]:
-        rows, error = await _snmp_walk(ip_address, _SNMP_TIMEOUT, snmp_cfg, oid, max_rows=cap, return_errors=True)
+        rows, error = await _snmp_walk(
+            ip_address, _SNMP_TIMEOUT, snmp_cfg, oid, max_rows=cap, return_errors=True, engine=engine
+        )
         return rows, health_checks.walk_complete(rows, error, cap)
 
     return get, walk_table
@@ -198,9 +207,11 @@ async def refresh_host_hardware(host_id: int, request: Request) -> dict:
     snmp_cfg = state._resolve_host_snmp_config(host)
     if not PYSMNP_AVAILABLE or not snmp_cfg.get("enabled"):
         raise HTTPException(409, "SNMP is not enabled for this host (its own profile or its group's)")
-    get, walk_table = _snmp_readers(target_ip, snmp_cfg)
+    snmp_cfg = await _resolve_snmp_secrets(snmp_cfg)
     try:
-        outcome = await hc.refresh_over_snmp(host, get, walk_table)
+        async with device_snmp_engine() as engine:
+            get, walk_table = _snmp_readers(target_ip, snmp_cfg, engine)
+            outcome = await hc.refresh_over_snmp(host, get, walk_table)
     except hc.HardwareReadBusy:
         raise HTTPException(409, "A hardware read of this host is already running. Try again when it finishes.")
     except Exception as exc:

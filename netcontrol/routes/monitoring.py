@@ -1160,9 +1160,11 @@ async def _run_retention_cleanup_throttled() -> None:
         # Transitions are the availability record the SLA reports compute
         # from, so they live as long as the SLA rollups, not the raw polls.
         await db.delete_old_availability_transitions(sla_retention_days)
-        # IPAM has no retention pass of its own; its history is pruned here
-        # at the function's default (closed rows older than 365 days).
+        # IPAM has no retention pass of its own; its history and subnet
+        # utilization snapshots are pruned here at the functions' default
+        # (closed history rows and snapshots older than 365 days).
         await db.prune_ip_history()
+        await db.prune_subnet_utilization()
         await metrics_retention_cleanup()
         await db.purge_topology_availability(retention_days)
         await db.purge_topology_entity_metrics(retention_days, sla_retention_days)

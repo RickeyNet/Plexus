@@ -152,7 +152,7 @@ async def list_error_events(
     severity: str | None = Query(default=None),
     unresolved_only: bool = Query(default=False),
     limit: int = Query(default=200, ge=1, le=10000),
-):
+) -> list[dict]:
     """List interface error spike events across all devices."""
     return await db.get_interface_error_events(
         host_id=host_id,

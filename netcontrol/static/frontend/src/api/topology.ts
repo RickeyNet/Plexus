@@ -291,37 +291,6 @@ export function useUpdateHostCategory() {
   });
 }
 
-export function useAddHost() {
-  const qc = useQueryClient();
-  return useMutation<
-    { id: number; hostname: string; ip_address: string },
-    Error,
-    { groupId: number; hostname: string; ipAddress: string; deviceType?: string }
-  >({
-    mutationFn: ({ groupId, hostname, ipAddress, deviceType = 'unknown' }) =>
-      apiRequest(`/inventory/${groupId}/hosts`, {
-        method: 'POST',
-        body: { hostname, ip_address: ipAddress, device_type: deviceType },
-      }),
-    onSuccess: () => {
-      invalidateTopologyMaps(qc);
-      qc.invalidateQueries({ queryKey: ['inventory'] });
-    },
-  });
-}
-
-export function useCreateInventoryGroup() {
-  const qc = useQueryClient();
-  return useMutation<InventoryGroupLite, Error, { name: string; description?: string }>({
-    mutationFn: ({ name, description = '' }) =>
-      apiRequest('/inventory', {
-        method: 'POST',
-        body: { name, description },
-      }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['inventory-groups'] }),
-  });
-}
-
 export function useAcknowledgeTopologyChanges() {
   return useMutation<{ acknowledged: number }>({
     mutationFn: () =>
@@ -451,12 +420,17 @@ export interface UtilizationStreamEdge {
  * Open an EventSource for live utilization. Returns a teardown function.
  * The stream is closed while the page is hidden and opened again when it is
  * shown; the server sends its first update as soon as a stream opens, so the
- * map is current again at once.
+ * map is current again at once. With `groupId` the server reads the stats
+ * of that group's hosts only and sends the links whose source host is in it,
+ * the links the group's map shows.
  */
 export function openUtilizationStream(
   intervalSec: number,
   onEdges: (edges: UtilizationStreamEdge[]) => void,
+  groupId: number | null = null,
 ): () => void {
+  const params = new URLSearchParams({ interval: String(intervalSec) });
+  if (groupId != null) params.set('group_id', String(groupId));
   let es: EventSource | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
@@ -472,9 +446,7 @@ export function openUtilizationStream(
     reconnectTimer = null;
     if (stopped || es || pageHidden()) return;
     try {
-      const source = new EventSource(
-        `/api/topology/utilization/stream?interval=${intervalSec}`,
-      );
+      const source = new EventSource(`/api/topology/utilization/stream?${params}`);
       es = source;
       source.onmessage = (event) => {
         try {

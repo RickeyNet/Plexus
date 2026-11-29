@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 
-import { groupLabel } from '@/api/inventory';
+import { groupLabel, useHostOptions } from '@/api/inventory';
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
@@ -49,12 +49,8 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
   const [credentialId, setCredentialId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const allHosts = useMemo(() => {
-    const list = (groups.data || []).flatMap((g) =>
-      (g.hosts || []).map((h) => ({ ...h, group_name: groupLabel(g) })),
-    );
-    return list.sort((a, b) => (a.hostname || '').localeCompare(b.hostname || ''));
-  }, [groups.data]);
+  const hostOptions = useHostOptions();
+  const allHosts = hostOptions.data ?? [];
 
   // A Meraki scan needs a profile with Meraki rules; host scans take any profile
   // (their Meraki rules are skipped).

@@ -95,6 +95,12 @@ async def test_ensure_vrfs_creates_missing_only_and_never_overwrites():
     assert (blue["origin"], blue["rd"], blue["description"]) == ("manual", "65000:10", "kept")
     assert red["origin"] == "discovered"
     assert len(await db.list_vrfs()) == 2
+    # Several new names in one call: one count, ids drawn in name order.
+    assert await db.ensure_vrfs(["ZULU", "BLUE", "MIKE", "ALPHA", "MIKE"], "discovered") == 3
+    made = sorted((v for v in await db.list_vrfs() if v["name"] in {"ALPHA", "MIKE", "ZULU"}), key=lambda v: v["id"])
+    assert [v["name"] for v in made] == ["ALPHA", "MIKE", "ZULU"]
+    assert {v["origin"] for v in made} == {"discovered"}
+    assert all(len(v["created_at"]) == 19 for v in made)
 
 
 async def test_vrf_counts_usage_and_detail():

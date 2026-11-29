@@ -23,9 +23,9 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
-from routes.db.hardware_components import _search_clause
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
+from routes.db.like import search_clause as _search_clause
 
 # Each host's newest poll as ``p``, joined after ``FROM hosts h`` (probes
 # idx_monitoring_polls_host_id, migration 0046).
@@ -595,6 +595,14 @@ async def create_monitoring_alert(
     return new_id
 
 
+def _alert_second_text(moment: datetime, *, after: bool = False) -> str:
+    """The whole UTC second ``moment`` falls in (``after``: the next one), as
+    text that sorts against the stored alert times."""
+    utc = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+    utc = utc.replace(microsecond=0)
+    return _sla_ts(utc + timedelta(seconds=1) if after else utc)
+
+
 def _alerts_where(
     host_id: int | None,
     acknowledged: bool | None,
@@ -602,9 +610,19 @@ def _alerts_where(
     group_ids: Iterable[int] | None,
     search: str | None,
     metric: str | None,
+    seen_since: datetime | None = None,
+    seen_until: datetime | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
-    object scope (``group_ids``) and every filter narrow both alike."""
+    object scope (``group_ids``) and every filter narrow both alike.
+
+    ``seen_since`` / ``seen_until`` (aware or UTC datetimes) keep the alerts
+    last seen in that window: ``last_seen_at``, or ``created_at`` when it is
+    empty. Both columns hold UTC time as text, ``datetime('now')`` with a
+    fraction and ``+00`` (``2026-01-02 03:04:05.123456+00``) or whole
+    seconds, so the bounds are compared as text and widened to whole seconds:
+    from the start of ``seen_since``'s second to the end of ``seen_until``'s.
+    A caller that needs the exact instants checks the rows it gets."""
     clauses: list[str] = []
     params: list = []
     if host_id is not None:
@@ -623,6 +641,13 @@ def _alerts_where(
     if metric:
         clauses.append("a.metric = ?")
         params.append(metric)
+    seen_at = "COALESCE(NULLIF(a.last_seen_at, ''), a.created_at)"
+    if seen_since is not None:
+        clauses.append(f"{seen_at} >= ?")
+        params.append(_alert_second_text(seen_since))
+    if seen_until is not None:
+        clauses.append(f"{seen_at} < ?")
+        params.append(_alert_second_text(seen_until, after=True))
     search_sql = _search_clause(("h.hostname", "a.message", "a.metric"), search, params)
     if search_sql:
         clauses.append(search_sql)
@@ -639,15 +664,20 @@ async def get_monitoring_alerts(
     search: str = "",
     metric: str | None = None,
     offset: int = 0,
+    seen_since: datetime | None = None,
+    seen_until: datetime | None = None,
 ) -> list[dict]:
     """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
-    metric, and ``search`` those whose hostname, message or metric contains
-    it (case-insensitive, wildcards literal). ``count_monitoring_alerts``
-    counts them."""
+    metric, ``search`` those whose hostname, message or metric contains
+    it (case-insensitive, wildcards literal), and ``seen_since`` /
+    ``seen_until`` those last seen in that window, to the whole second.
+    ``count_monitoring_alerts`` counts them."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        where, params = _alerts_where(host_id, acknowledged, severity, group_ids, search, metric)
+        where, params = _alerts_where(
+            host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until
+        )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
             f"""SELECT a.*, h.hostname, h.ip_address, h.device_type
@@ -670,10 +700,12 @@ async def count_monitoring_alerts(
     group_ids: Iterable[int] | None = None,
     search: str = "",
     metric: str | None = None,
+    seen_since: datetime | None = None,
+    seen_until: datetime | None = None,
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
-    where, params = _alerts_where(host_id, acknowledged, severity, group_ids, search, metric)
+    where, params = _alerts_where(host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until)
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(

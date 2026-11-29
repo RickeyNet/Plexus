@@ -46,6 +46,11 @@ __all__ = [
     "query_interface_ts_series",
     "query_interface_ts_multi",
     "delete_old_interface_ts",
+    "INTERFACE_ROLLUP_SECONDS",
+    "get_interface_rollup_coverage",
+    "newest_interface_ts_before",
+    "rollup_interface_ts",
+    "delete_old_interface_ts_rollups",
     "SAMPLE_TABLE_MOVES",
     "get_sample_move_swapped_at",
     "move_sample_batch",
@@ -570,11 +575,24 @@ async def query_interface_ts_series(
     each interface's newest raw sample in the range, ordered by
     ``if_index``, so tables showing the current rate do not read a bucket
     average.
+
+    A width that is a multiple of ``INTERFACE_ROLLUP_SECONDS`` reads the
+    stored rollups for the buckets ``interface_ts_rollup_coverage`` covers
+    and raw samples for the rest (the part of the range before the first
+    rollup edge, and everything since the newest rollup, so the open bucket
+    is current); the result is the one the raw samples give.
     """
     index_sql = " AND if_index = ?" if if_index is not None else ""
     index_params: tuple = (if_index,) if if_index is not None else ()
     db = await _dbcore.get_db(read_only=True)
     try:
+        if bucket_seconds > 0 and bucket_seconds % INTERFACE_ROLLUP_SECONDS == 0:
+            span = await _interface_rollup_span(db, start)
+            if span is not None:
+                data = await _interface_series_from_rollups(
+                    db, host_id, start, span, bucket_seconds, index_sql, index_params
+                )
+                return {"data": data, "latest": await _interface_latest(db, host_id, start, data)}
         if bucket_seconds <= 0:
             cursor = await db.execute(
                 f"""SELECT * FROM (
@@ -621,25 +639,238 @@ async def query_interface_ts_series(
             (bucket_seconds, bucket_seconds, host_id, start, *index_params),
         )
         data = rows_to_list(await cursor.fetchall())
-        indexes = list(dict.fromkeys(row["if_index"] for row in data))
-        latest: list[dict] = []
-        if indexes:
-            # One index probe per interface on (host_id, if_index, sampled_at).
-            values_sql = ", ".join("(CAST(? AS INTEGER))" for _ in indexes)
-            lcursor = await db.execute(
-                f"""SELECT t.* FROM (VALUES {values_sql}) AS i(if_index)
-                    CROSS JOIN LATERAL (
-                        SELECT * FROM interface_ts s
-                        WHERE s.host_id = ? AND s.if_index = i.if_index AND s.sampled_at >= ?
-                        ORDER BY s.sampled_at DESC, s.id DESC LIMIT 1
-                    ) t
-                    ORDER BY t.if_index""",  # nosec B608 - placeholders only
-                (*indexes, host_id, start),
-            )
-            latest = rows_to_list(await lcursor.fetchall())
-        return {"data": data, "latest": latest}
+        return {"data": data, "latest": await _interface_latest(db, host_id, start, data)}
     finally:
         await db.close()
+
+
+async def _interface_latest(db, host_id: int, start: str, data: list[dict]) -> list[dict]:
+    """The newest raw sample since ``start`` of each interface in ``data``,
+    ordered by ``if_index``."""
+    indexes = list(dict.fromkeys(row["if_index"] for row in data))
+    if not indexes:
+        return []
+    # One index probe per interface on (host_id, if_index, sampled_at).
+    values_sql = ", ".join("(CAST(? AS INTEGER))" for _ in indexes)
+    cursor = await db.execute(
+        f"""SELECT t.* FROM (VALUES {values_sql}) AS i(if_index)
+            CROSS JOIN LATERAL (
+                SELECT * FROM interface_ts s
+                WHERE s.host_id = ? AND s.if_index = i.if_index AND s.sampled_at >= ?
+                ORDER BY s.sampled_at DESC, s.id DESC LIMIT 1
+            ) t
+            ORDER BY t.if_index""",  # nosec B608 - placeholders only
+        (*indexes, host_id, start),
+    )
+    return rows_to_list(await cursor.fetchall())
+
+
+# ── Interface rollups (30-minute aggregates of interface_ts) ────────────────
+#
+# ``interface_ts_rollups`` holds one row per host, interface and 30-minute
+# bucket; ``interface_ts_rollup_coverage`` (one row) the span of bucket
+# starts [covered_from, covered_to) rolled up for every host. The span only
+# grows by adjoining steps, so a bucket inside it was rolled up after it
+# closed. Times cross this module as epoch seconds on bucket edges.
+
+# Width of a rollup bucket. The 30-minute and 2-hour chart buckets are whole
+# multiples of it, so they derive from the rollups exactly.
+INTERFACE_ROLLUP_SECONDS = 1800
+
+# The raw rows of an interface series as rollup-shaped parts: one sample
+# each, its time in ``at``, each rate with the count (0 or 1) of samples
+# that had it. Takes host_id and the range bounds after the fixed fragment.
+_IFTS_RAW_PARTS = """SELECT host_id, if_index, sampled_at AS at, if_name, if_speed_mbps,
+                     in_octets, out_octets, 1 AS n,
+                     in_rate_bps AS in_rate_sum, CASE WHEN in_rate_bps IS NULL THEN 0 ELSE 1 END AS in_rate_n,
+                     out_rate_bps AS out_rate_sum, CASE WHEN out_rate_bps IS NULL THEN 0 ELSE 1 END AS out_rate_n,
+                     utilization_pct AS util_sum, CASE WHEN utilization_pct IS NULL THEN 0 ELSE 1 END AS util_n
+              FROM interface_ts"""
+
+
+async def _interface_rollup_span(db, start: str) -> tuple[float, float] | None:
+    """The rollup buckets a series since ``start`` can read: from the first
+    bucket edge at or after ``start`` to the end of the covered span, as
+    epoch seconds; ``None`` when the coverage does not reach that edge."""
+    cursor = await db.execute(
+        """SELECT s.r0, extract(epoch FROM c.covered_to) AS r1
+           FROM (SELECT ceil(extract(epoch FROM CAST(? AS TIMESTAMPTZ)) / CAST(? AS INTEGER))
+                        * CAST(? AS INTEGER) AS r0) s
+           JOIN interface_ts_rollup_coverage c
+             ON c.id = 1 AND c.covered_from <= to_timestamp(s.r0) AND c.covered_to > to_timestamp(s.r0)""",
+        (start, INTERFACE_ROLLUP_SECONDS, INTERFACE_ROLLUP_SECONDS),
+    )
+    row = await cursor.fetchone()
+    if row is None:
+        return None
+    return float(row["r0"]), float(row["r1"])
+
+
+async def _interface_series_from_rollups(
+    db,
+    host_id: int,
+    start: str,
+    span: tuple[float, float],
+    bucket_seconds: int,
+    index_sql: str,
+    index_params: tuple,
+) -> list[dict]:
+    """``query_interface_ts_series`` buckets from the rollups in ``span``
+    and the raw samples before and after it. Averages are weighted by the
+    count of samples behind each part, maxima are maxima of maxima, so each
+    bucket matches the one the raw samples alone give."""
+    r0, r1 = span
+    cursor = await db.execute(
+        f"""SELECT b.host_id, b.if_index, b.if_name, b.if_speed_mbps,
+                   {_bucket_start_sql("b.bucket")} AS sampled_at,
+                   b.in_octets, b.out_octets,
+                   b.in_rate_bps, b.out_rate_bps, b.utilization_pct, b.sample_count
+            FROM (
+                SELECT host_id, if_index,
+                       {_epoch_bucket_sql("p.at")} AS bucket,
+                       MAX(if_name) AS if_name,
+                       MAX(if_speed_mbps) AS if_speed_mbps,
+                       MAX(in_octets) AS in_octets,
+                       MAX(out_octets) AS out_octets,
+                       SUM(in_rate_sum) / NULLIF(SUM(in_rate_n), 0) AS in_rate_bps,
+                       SUM(out_rate_sum) / NULLIF(SUM(out_rate_n), 0) AS out_rate_bps,
+                       SUM(util_sum) / NULLIF(SUM(util_n), 0) AS utilization_pct,
+                       SUM(n) AS sample_count
+                FROM (
+                    {_IFTS_RAW_PARTS}
+                    WHERE host_id = ? AND sampled_at >= ?
+                      AND sampled_at < to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
+                    UNION ALL
+                    SELECT host_id, if_index, bucket_start, if_name, if_speed_mbps,
+                           in_octets_max, out_octets_max, sample_count,
+                           in_rate_avg * in_rate_count, in_rate_count,
+                           out_rate_avg * out_rate_count, out_rate_count,
+                           utilization_avg * utilization_count, utilization_count
+                    FROM interface_ts_rollups
+                    WHERE host_id = ? AND bucket_start >= to_timestamp(CAST(? AS DOUBLE PRECISION))
+                      AND bucket_start < to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
+                    UNION ALL
+                    {_IFTS_RAW_PARTS}
+                    WHERE host_id = ? AND sampled_at >= to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
+                ) p
+                GROUP BY host_id, if_index, 3
+            ) b
+            ORDER BY b.if_index, b.bucket""",  # nosec B608 - fixed fragments, placeholders only
+        (
+            bucket_seconds,
+            bucket_seconds,
+            host_id,
+            start,
+            r0,
+            *index_params,
+            host_id,
+            r0,
+            r1,
+            *index_params,
+            host_id,
+            r1,
+            *index_params,
+        ),
+    )
+    return rows_to_list(await cursor.fetchall())
+
+
+async def get_interface_rollup_coverage() -> dict:
+    """The database clock and the covered span, as epoch seconds:
+    ``now``, ``covered_from`` and ``covered_to`` (both ``None`` before the
+    first rollup)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT extract(epoch FROM NOW()) AS now,
+                      extract(epoch FROM c.covered_from) AS covered_from,
+                      extract(epoch FROM c.covered_to) AS covered_to
+               FROM (SELECT 1) AS one
+               LEFT JOIN interface_ts_rollup_coverage c ON c.id = 1"""
+        )
+        row = await cursor.fetchone()
+    finally:
+        await db.close()
+    return {key: None if row[key] is None else float(row[key]) for key in ("now", "covered_from", "covered_to")}
+
+
+async def newest_interface_ts_before(before: float, not_before: float) -> float | None:
+    """Epoch seconds of the newest raw sample in [``not_before``,
+    ``before``), or ``None``; one probe of the ``sampled_at`` index."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT extract(epoch FROM MAX(sampled_at)) AS at FROM interface_ts
+               WHERE sampled_at < to_timestamp(CAST(? AS DOUBLE PRECISION))
+                 AND sampled_at >= to_timestamp(CAST(? AS DOUBLE PRECISION))""",
+            (float(before), float(not_before)),
+        )
+        row = await cursor.fetchone()
+    finally:
+        await db.close()
+    return None if row is None or row["at"] is None else float(row["at"])
+
+
+async def rollup_interface_ts(start: float, end: float) -> int:
+    """Roll up the raw samples in [``start``, ``end``) (bucket edges, epoch
+    seconds) into ``interface_ts_rollups`` and add that span to the
+    coverage, in one transaction.
+
+    The span must adjoin or overlap the covered one (or there is none yet);
+    otherwise the rows are written but the coverage is left as it was, so
+    it never claims a bucket nobody rolled up. Idempotent and safe to run
+    in two processes at once: a bucket that already has a row is skipped
+    (``ON CONFLICT DO NOTHING`` on the key), and the coverage only widens.
+    Returns the number of rollup rows written."""
+    width = INTERFACE_ROLLUP_SECONDS
+    lo, hi = float(start), float(end)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""INSERT INTO interface_ts_rollups
+                   (host_id, if_index, bucket_start, if_name, if_speed_mbps,
+                    in_octets_max, out_octets_max, sample_count,
+                    in_rate_count, in_rate_avg, in_rate_max,
+                    out_rate_count, out_rate_avg, out_rate_max,
+                    utilization_count, utilization_avg, utilization_max)
+               SELECT s.host_id, s.if_index, to_timestamp(s.bucket * CAST(? AS INTEGER)),
+                      MAX(s.if_name), MAX(s.if_speed_mbps),
+                      MAX(s.in_octets), MAX(s.out_octets), COUNT(*),
+                      COUNT(s.in_rate_bps), AVG(s.in_rate_bps), MAX(s.in_rate_bps),
+                      COUNT(s.out_rate_bps), AVG(s.out_rate_bps), MAX(s.out_rate_bps),
+                      COUNT(s.utilization_pct), AVG(s.utilization_pct), MAX(s.utilization_pct)
+               FROM (
+                   SELECT t.*, {_epoch_bucket_sql("t.sampled_at")} AS bucket
+                   FROM interface_ts t
+                   WHERE t.sampled_at >= to_timestamp(CAST(? AS DOUBLE PRECISION))
+                     AND t.sampled_at < to_timestamp(CAST(? AS DOUBLE PRECISION))
+               ) s
+               GROUP BY s.host_id, s.if_index, s.bucket
+               ON CONFLICT (host_id, if_index, bucket_start) DO NOTHING""",  # nosec B608 - fixed fragment, placeholders only
+            (width, width, lo, hi),
+        )
+        written = cursor.rowcount or 0
+        await db.execute(
+            """INSERT INTO interface_ts_rollup_coverage AS c (id, covered_from, covered_to)
+               VALUES (1, to_timestamp(CAST(? AS DOUBLE PRECISION)), to_timestamp(CAST(? AS DOUBLE PRECISION)))
+               ON CONFLICT (id) DO UPDATE
+               SET covered_from = LEAST(c.covered_from, EXCLUDED.covered_from),
+                   covered_to = GREATEST(c.covered_to, EXCLUDED.covered_to)
+               WHERE EXCLUDED.covered_from <= c.covered_to AND EXCLUDED.covered_to >= c.covered_from""",
+            (lo, hi),
+        )
+        await db.commit()
+        return written
+    finally:
+        await db.close()
+
+
+async def delete_old_interface_ts_rollups(retention_days: int = 30) -> int:
+    return await _dbcore.chunked_delete(
+        "interface_ts_rollups",
+        f"bucket_start < {_now_minus_expr('days')}",
+        (retention_days,),
+    )
 
 
 async def query_interface_ts_multi(

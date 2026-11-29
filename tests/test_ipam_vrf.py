@@ -114,6 +114,46 @@ def test_empty_vrf_treated_as_global_default(vrf_db):
     asyncio.run(_go())
 
 
+def test_duplicate_host_count_is_per_vrf_and_address(vrf_db):
+    async def _go():
+        await _seed_groups_and_hosts(
+            [
+                ("Site-A", "a1", "198.51.100.7", "blue"),
+                ("Site-B", "b1", " 198.51.100.7/25", "blue"),
+                ("Site-B", "b2", "198.51.100.7", "blue"),
+                # Same address in another VRF: not counted with the blue ones.
+                ("Site-C", "c1", "198.51.100.7", "red"),
+                ("Site-A", "a2", "198.51.100.8", "blue"),
+            ]
+        )
+        overview = await db_module.get_ipam_overview()
+        assert [(d["ip_address"], d["vrf_name"], d["host_count"], d["groups"]) for d in overview["duplicate_ips"]] == [
+            ("198.51.100.7", "blue", 3, ["Site-A", "Site-B"])
+        ]
+
+    asyncio.run(_go())
+
+
+@pytest.mark.parametrize(
+    "value", ["192.0.2.77", " 203.0.113.255 ", "0.0.0.0", "192.0.2.9/30", "2001:db8::1", "2001:db8::1/48", "bad", ""]
+)
+def test_infer_subnet_matches_ip_network(value):
+    import ipaddress
+
+    from routes.db.ipam import _infer_subnet
+
+    text = value.strip()
+    try:
+        if "/" in text:
+            expected: str | None = str(ipaddress.ip_interface(text).network)
+        else:
+            prefix = 64 if ipaddress.ip_address(text).version == 6 else 24
+            expected = str(ipaddress.ip_network(f"{text}/{prefix}", strict=False))
+    except ValueError:
+        expected = None
+    assert _infer_subnet(value) == expected
+
+
 def test_host_create_persists_vrf_and_vlan(vrf_db):
     async def _go():
         db = await db_module.get_db()

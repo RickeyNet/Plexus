@@ -16,6 +16,7 @@ import {
   type HardwareEventType,
 } from '@/lib/hardware';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useFilterOffset } from '@/lib/useFilterOffset';
 
 import { EventBadge, EventSentence } from './parts';
 
@@ -28,17 +29,11 @@ export function ChangesTab() {
   const [search, setSearch] = useState('');
   const [event, setEvent] = useState<HardwareEventType | ''>('');
   const [category, setCategory] = useState<HardwareCategory | ''>('');
-  const [offset, setOffset] = useState(0);
   const debounced = useDebouncedValue(search.trim());
 
   const filter = { search: debounced, event: eventFilterParam(event), category };
-  // A new filter starts again at the newest page (prev-value guard, no effect).
-  const filterKey = JSON.stringify(filter);
-  const [prevKey, setPrevKey] = useState(filterKey);
-  if (filterKey !== prevKey) {
-    setPrevKey(filterKey);
-    setOffset(0);
-  }
+  // A new filter starts again at the newest page.
+  const [offset, setOffset] = useFilterOffset(filter);
   const query: EventQuery = { ...filter, limit: HARDWARE_PAGE_SIZE, offset };
   const q = useHardwareEvents(query);
   const rows = q.data?.events ?? [];

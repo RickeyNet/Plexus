@@ -9,7 +9,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
-import { groupLabel, useInventoryGroupsFull } from '@/api/inventory';
+import { groupLabel, useHostOptions, useInventoryGroupsFull } from '@/api/inventory';
 import {
   useAlertRules,
   useCreateAlertRule,
@@ -82,7 +82,8 @@ export function RulesTab() {
   const rules = useAlertRules();
   const deleteMut = useDeleteAlertRule();
   const updateMut = useUpdateAlertRule();
-  const channelsQuery = useNotificationChannels();
+  // Not live: the list shows channel names only, so the delivery-stats poll is not needed.
+  const channelsQuery = useNotificationChannels(true, false);
   const channelName = new Map<string, string>(
     (channelsQuery.data?.channels ?? []).map((c) => [c.id, c.name || c.id]),
   );
@@ -187,7 +188,8 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
   const createMut = useCreateAlertRule();
   const updateMut = useUpdateAlertRule();
   const groups = useInventoryGroupsFull(true);
-  // Not live: RulesTab already polls this key, so a second poller only doubles requests.
+  const hosts = useHostOptions();
+  // Not live: the form shows channel names only.
   const channelsQuery = useNotificationChannels(true, false);
   const channels = channelsQuery.data?.channels ?? [];
   const [name, setName] = useState(rule?.name ?? '');
@@ -203,8 +205,6 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
   const [hostId, setHostId] = useState(rule?.host_id != null ? String(rule.host_id) : '');
   const [description, setDescription] = useState(rule?.description ?? '');
   const [channelIds, setChannelIds] = useState<string[]>(() => parseChannelIds(rule?.channel_ids));
-
-  const allHosts = (groups.data ?? []).flatMap((g) => (g.hosts ?? []).map((h) => ({ ...h, group_name: groupLabel(g) })));
 
   // A rule made through the API can carry a value the lists below do not offer; keep it selectable.
   const metricOptions = METRIC_OPTIONS.some((o) => o.value === metric)
@@ -313,7 +313,7 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
           <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Host (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
             <option value="">All Hosts</option>
-            {allHosts.map((h) => (
+            {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}
           </select>

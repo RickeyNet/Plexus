@@ -26,6 +26,7 @@ or the corresponding API endpoint without a restart.
 | SNMP trap / syslog events        | 30 days           | `Settings > Monitoring`                                       |
 | Availability transitions (`availability_transitions`) | 400 days | `Settings > Monitoring` (`sla_retention_days`, the SLA rollup retention, 30 to 3650); pruned by the monitoring retention pass. The newest transition of each host/entity is kept however old: it holds the current state |
 | IP history (IPAM, closed rows)   | 365 days          | Fixed; pruned by the monitoring retention pass (`routes.database.prune_ip_history`). Open rows (current assignments) are kept |
+| Subnet utilization snapshots (`ipam_subnet_utilization`) | 365 days | Fixed; pruned by the monitoring retention pass (`routes.database.prune_subnet_utilization`), next to the closed IP history rows |
 | **Cloud flow records**           | **48 hours**      | Shares `flow_records` + NetFlow `retention_hours`; pruned by the cloud flow sync loop even when the NetFlow collector is disabled |
 | **Cloud traffic metrics**        | **7 days (168h)** | `PUT /api/cloud/traffic-sync/config` `retention_hours`; pruned by the cloud traffic sync loop |
 | Webhook delivery log (`webhook_deliveries`) | 30 days | `APP_WEBHOOK_DELIVERY_RETENTION_DAYS` (env, minimum 1); pruned hourly by the webhook dispatcher. Deleting a webhook deletes its log. See `docs/webhooks.md` |
@@ -134,6 +135,20 @@ moving the rows of ...` at the start, `sample history: still moving: ...`
 once a minute, and `sample history: <table> done: N rows moved, M past
 retention or unreadable dropped; old table removed` at the end of each
 table.
+
+**Interface rollups.** `interface_ts_rollups` (migration 0146) holds one
+row per host, interface and 30-minute bucket of `interface_ts`: the sample
+count, the highest counter readings, and the count, average and maximum of
+each rate and of utilization. The 7 d and 30 d interface charts read it for
+the buckets it covers and raw rows for the rest, so they show the same
+values as before. It is kept as long as the raw rows (**30 days**) and is
+pruned in the same metrics retention pass; deleting a host deletes its
+rollups. The metrics engine writes each bucket about five minutes after it
+closes. After an upgrade it backfills the stored history in the
+background, newest first, in two-hour steps for up to ten seconds a minute
+(the charts read raw rows until it is done); the backfill resumes after a
+restart and does not roll up a bucket older than the 0144 swap while that
+history is still moving.
 
 ## Cloud visibility data
 

@@ -824,12 +824,99 @@ async def run_daily_rollup() -> int:
     )
 
 
+# The interface rollup (``run_interface_rollup``): a bucket is rolled up once
+# it ended this long ago (a poll's insert is stamped when it starts); each
+# statement covers at most one step of raw rows; one pass works for at most
+# the budget, pausing after each step that wrote rows.
+INTERFACE_ROLLUP_GRACE_SECONDS = 300
+INTERFACE_ROLLUP_STEP_SECONDS = 2 * 3600
+INTERFACE_ROLLUP_BUDGET_SECONDS = 10.0
+INTERFACE_ROLLUP_PAUSE_SECONDS = 0.2
+
+
+def _edge_floor(at: float, width: int) -> float:
+    return float((at // width) * width)
+
+
+def _edge_ceil(at: float, width: int) -> float:
+    return float(-((-at) // width) * width)
+
+
+async def _interface_rollup_floor(now: float) -> float | None:
+    """The earliest bucket start the interface rollup may write: the first
+    edge inside the interface retention and, while the rows migration 0144
+    left behind are still moving, the first edge at or after the swap (an
+    older bucket may still gain rows, and a rollup row is never revised).
+    ``None`` while the swap time is not known yet."""
+    width = db.INTERFACE_ROLLUP_SECONDS
+    floor = _edge_ceil(now - INTERFACE_TS_RETENTION_DAYS * 86400, width)
+    if await history_complete("interface_ts"):
+        return floor
+    swapped = await db.get_sample_move_swapped_at("interface_ts")
+    if swapped is None:  # the move finished in between
+        return floor
+    at = parse_time(swapped)
+    if at is None or at.timestamp() > now:
+        return None
+    return max(floor, _edge_ceil(at.timestamp(), width))
+
+
+async def run_interface_rollup(*, budget_seconds: float = INTERFACE_ROLLUP_BUDGET_SECONDS) -> dict:
+    """Extend the covered span of ``interface_ts_rollups``: first forward
+    over the buckets that closed since the newest rollup, then backward
+    over the stored history, newest first, down to the retention (or the
+    0144 swap while that history is moving). Runs from the downsampling
+    loop every minute, so the backfill after an upgrade proceeds in
+    bounded steps and resumes after a restart from the stored coverage.
+    Returns the rollup rows written and the span covered afterwards (epoch
+    seconds)."""
+    width = db.INTERFACE_ROLLUP_SECONDS
+    deadline = time.monotonic() + budget_seconds
+    coverage = await db.get_interface_rollup_coverage()
+    now = float(coverage["now"] or time.time())
+    floor = await _interface_rollup_floor(now)
+    if floor is None:
+        return {"written": 0, "covered_from": coverage["covered_from"], "covered_to": coverage["covered_to"]}
+    cutoff = _edge_floor(now - INTERFACE_ROLLUP_GRACE_SECONDS, width)
+    low, high = coverage["covered_from"], coverage["covered_to"]
+    written = 0
+    if low is None or high is None:
+        # First pass: an empty span at the newest closed edge.
+        low = high = max(cutoff, floor)
+        await db.rollup_interface_ts(low, high)
+
+    async def _step(start: float, end: float) -> None:
+        nonlocal written
+        rows = await db.rollup_interface_ts(start, end)
+        written += rows
+        if rows:
+            await asyncio.sleep(INTERFACE_ROLLUP_PAUSE_SECONDS)
+
+    while high < cutoff and time.monotonic() < deadline:
+        end = min(high + INTERFACE_ROLLUP_STEP_SECONDS, cutoff)
+        await _step(high, end)
+        high = end
+    while low > floor and time.monotonic() < deadline:
+        # Jump over a stretch without samples: start the step at the
+        # bucket of the newest sample below the span.
+        newest = await db.newest_interface_ts_before(low, floor)
+        begin = floor
+        if newest is not None:
+            begin = max(floor, _edge_floor(newest, width) + width - INTERFACE_ROLLUP_STEP_SECONDS)
+        await _step(begin, low)
+        low = begin
+    return {"written": written, "covered_from": low, "covered_to": high}
+
+
 async def run_retention_cleanup() -> dict:
     """Enforce tiered retention:  raw 48h, hourly 30d, daily 365d."""
     raw_deleted = await db.delete_old_metric_samples(hours=RAW_SAMPLE_RETENTION_HOURS)
     hourly_deleted = await db.delete_old_metric_rollups("hourly", 30)
     daily_deleted = await db.delete_old_metric_rollups("daily", 365)
     ifts_deleted = await db.delete_old_interface_ts(INTERFACE_TS_RETENTION_DAYS)
+    # The rollups keep as long as the raw rows, so a 30 d chart reads the
+    # whole range from them.
+    ifts_rollups_deleted = await db.delete_old_interface_ts_rollups(INTERFACE_TS_RETENTION_DAYS)
     traps_deleted = await db.delete_old_trap_syslog_events(30)
     error_events_deleted = await db.delete_old_interface_error_events(90)
     filterlog_deleted = await opnsense_filterlog.delete_old_evidence()
@@ -838,6 +925,7 @@ async def run_retention_cleanup() -> dict:
         "hourly_rollups_deleted": hourly_deleted,
         "daily_rollups_deleted": daily_deleted,
         "interface_ts_deleted": ifts_deleted,
+        "interface_ts_rollups_deleted": ifts_rollups_deleted,
         "trap_events_deleted": traps_deleted,
         "error_events_deleted": error_events_deleted,
         "filterlog_evidence_deleted": filterlog_deleted,
@@ -875,6 +963,15 @@ async def _downsampling_loop() -> None:
                 result = await run_retention_cleanup()
                 LOGGER.info("metrics: retention cleanup: %s", result)
                 last_cleanup = now
+
+            # Interface rollups: closed buckets, then the backfill. Its own
+            # guard: a failure here must not stop the passes below.
+            try:
+                result = await run_interface_rollup()
+                if result["written"]:
+                    LOGGER.info("metrics: interface rollup wrote %d rows", result["written"])
+            except Exception as exc:
+                LOGGER.warning("metrics: interface rollup failed: %s", type(exc).__name__)
 
             # Syslog alerts that time out (a flapping link quiet again).
             # Its own guard: a failure here must not delay the rollups.
@@ -2123,8 +2220,10 @@ async def interface_timeseries(
 
     ``data`` covers the whole range, ordered by ``if_index`` then time.
     Ranges up to 6 h are raw samples; longer ones are bucket averages
-    (``bucket_seconds``), a few hundred points per interface. ``latest``
-    holds each interface's newest raw sample in the range.
+    (``bucket_seconds``), a few hundred points per interface; the 7 d and
+    30 d buckets come from the 30-minute rollups where those are complete
+    and from raw samples elsewhere. ``latest`` holds each interface's
+    newest raw sample in the range.
     """
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     now = datetime.now(UTC)

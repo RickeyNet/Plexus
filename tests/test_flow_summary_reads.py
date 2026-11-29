@@ -372,6 +372,31 @@ async def test_cloud_overview_matches_the_reference_and_its_readers():
     }
 
 
+async def test_cloud_views_read_the_cloud_flow_types_only():
+    await db_module.init_db()
+    base = {
+        "exporter_ip": "cloud-account-1",
+        "host_id": None,
+        "src_ip": "198.51.100.1",
+        "dst_ip": "203.0.113.1",
+        "src_port": 1024,
+        "dst_port": 443,
+        "protocol": 6,
+        "bytes": 100,
+        "packets": 1,
+        "input_if": 0,
+        "output_if": 0,
+        "received_at": NOW - timedelta(minutes=5),
+    }
+    # "cloudXaws_flow" matches LIKE 'cloud_%' ('_' is a wildcard) but is no
+    # cloud flow type; on-premises types are left out too.
+    flow_types = ("cloud_aws_flow", "cloud_azure_flow", "cloud_gcp_flow", "cloudXaws_flow", "netflow_v9")
+    await _insert([{**base, "flow_type": flow_type} for flow_type in flow_types])
+    summary = await db_module.get_cloud_flow_summary()
+    assert summary["flow_count"] == 3 and summary["total_bytes"] == 300
+    assert (await db_module.get_cloud_flow_summary(provider="gcp"))["flow_count"] == 1
+
+
 async def test_overview_endpoint_enriches_and_keeps_the_scope(monkeypatch):
     await db_module.init_db()
     ids = await _hosts()

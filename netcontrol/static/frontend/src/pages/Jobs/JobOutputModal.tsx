@@ -19,6 +19,7 @@ import {
 } from '@/api/jobs';
 import { formatBackendTime } from '@/lib/datetime';
 import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
+import { useJobSocket } from '@/lib/useJobSocket';
 
 import { isJobFinished, isJobRetryable, priorityLabel, priorityTone } from './helpers';
 import { formatJobInputs } from './jobInputs';
@@ -50,7 +51,6 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const [wsState, setWsState] = useState<'idle' | 'connecting' | 'open' | 'closed' | 'error'>('idle');
   const [confirmRunLive, setConfirmRunLive] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
-  const wsRef = useRef<WebSocket | null>(null);
   const outputRef = useRef<HTMLDivElement | null>(null);
 
   // reset on jobId change. (isOpen is derived from jobId, so depending
@@ -81,48 +81,31 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
     if (connectKey) setWsState('connecting');
   }
 
-  useEffect(() => {
-    if (!isOpen || !jobId || !isLive) return;
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${window.location.host}/ws/jobs/${jobId}`);
-    wsRef.current = ws;
-    ws.onopen = () => setWsState('open');
-    ws.onmessage = (e) => {
-      try {
-        const data = JSON.parse(e.data);
-        if (data.type === 'job_complete') {
-          liveLog.flush();
-          setLiveStatus(data.status || 'completed');
-          ws.close();
-        } else {
-          // Batched per frame and capped, so long-running jobs don't blow memory.
-          liveLog.push({
-            level: data.level || 'info',
-            message: data.message ?? '',
-            host: data.host,
-            timestamp: data.timestamp,
-          });
-        }
-      } catch {
-        /* ignore */
+  useJobSocket(shouldConnect ? `jobs/${jobId}` : null, {
+    onOpen: () => setWsState('open'),
+    onMessage: (data, close) => {
+      if (data.type === 'job_complete') {
+        liveLog.flush();
+        setLiveStatus((data.status as string | undefined) || 'completed');
+        close();
+      } else {
+        // Batched per frame and capped, so long-running jobs don't blow memory.
+        liveLog.push({
+          level: (data.level as string | undefined) || 'info',
+          message: (data.message as string | undefined) ?? '',
+          host: data.host as string | undefined,
+          timestamp: data.timestamp as string | undefined,
+        });
       }
-    };
-    ws.onerror = () => setWsState('error');
-    ws.onclose = () => {
+    },
+    onError: () => setWsState('error'),
+    onClose: () => {
       liveLog.flush();
       setWsState((s) => (s === 'open' ? 'closed' : s));
-    };
-    return () => {
-      // Keep the tail that arrived in the last frame before the socket went.
-      liveLog.flush();
-      wsRef.current = null;
-      ws.onopen = null;
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try { ws.close(); } catch { /* ignore */ }
-    };
-  }, [isOpen, jobId, isLive, liveLog]);
+    },
+    // Keep the tail that arrived in the last frame before the socket went.
+    onTeardown: () => liveLog.flush(),
+  });
 
   // auto-scroll; on the array, since its length stops changing once capped
   useEffect(() => {

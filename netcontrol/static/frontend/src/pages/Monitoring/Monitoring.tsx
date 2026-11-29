@@ -1,25 +1,25 @@
-import { lazy, Suspense } from 'react';
+import { Suspense } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { visibleTabs } from '@/lib/tabGating';
 import { usePathTab } from '@/lib/usePathTab';
 
 import { CONFIGURE_FEATURES } from './configureTabs';
 
-// Each tab is its own chunk, fetched when the tab is first opened. A chunk
-// that fails to load (stale deploy) reaches the route ErrorBoundary in App.
-const DevicesTab = lazy(() => import('./DevicesTab').then((m) => ({ default: m.DevicesTab })));
-const AlertsTab = lazy(() => import('./AlertsTab').then((m) => ({ default: m.AlertsTab })));
-const EventsTab = lazy(() => import('./EventsTab').then((m) => ({ default: m.EventsTab })));
-const SecurityTab = lazy(() => import('./SecurityTab').then((m) => ({ default: m.SecurityTab })));
-const SlaTab = lazy(() => import('./SlaTab').then((m) => ({ default: m.SlaTab })));
-const AvailabilityTab = lazy(() => import('./AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })));
-const CapacityTab = lazy(() => import('./CapacityTab').then((m) => ({ default: m.CapacityTab })));
-const ConfigureTab = lazy(() => import('./ConfigureTab').then((m) => ({ default: m.ConfigureTab })));
+// Each tab is its own chunk, fetched when the tab is first opened.
+const DevicesTab = lazyNamed(() => import('./DevicesTab'), 'DevicesTab');
+const AlertsTab = lazyNamed(() => import('./AlertsTab'), 'AlertsTab');
+const EventsTab = lazyNamed(() => import('./EventsTab'), 'EventsTab');
+const SecurityTab = lazyNamed(() => import('./SecurityTab'), 'SecurityTab');
+const SlaTab = lazyNamed(() => import('./SlaTab'), 'SlaTab');
+const AvailabilityTab = lazyNamed(() => import('./AvailabilityTab'), 'AvailabilityTab');
+const CapacityTab = lazyNamed(() => import('./CapacityTab'), 'CapacityTab');
+const ConfigureTab = lazyNamed(() => import('./ConfigureTab'), 'ConfigureTab');
 
 type Tab = 'devices' | 'alerts' | 'events' | 'security' | 'sla' | 'availability' | 'capacity' | 'configure';
 

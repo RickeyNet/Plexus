@@ -987,6 +987,39 @@ CREATE TABLE IF NOT EXISTS interface_ts (
     sampled_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 30-minute aggregates of interface_ts, read by the 7 d and 30 d interface
+-- charts (routes/db/metrics.py, rollup_interface_ts). Each rate column has
+-- the count of samples that had a value, so wider buckets can be averaged
+-- from these rows exactly as from the raw samples.
+CREATE TABLE IF NOT EXISTS interface_ts_rollups (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_index        INTEGER NOT NULL,
+    bucket_start    TIMESTAMPTZ NOT NULL,
+    if_name         TEXT    NOT NULL DEFAULT '',
+    if_speed_mbps   INTEGER DEFAULT 0,
+    in_octets_max   BIGINT  DEFAULT 0,
+    out_octets_max  BIGINT  DEFAULT 0,
+    sample_count    INTEGER NOT NULL DEFAULT 0,
+    in_rate_count   INTEGER NOT NULL DEFAULT 0,
+    in_rate_avg     REAL    DEFAULT NULL,
+    in_rate_max     REAL    DEFAULT NULL,
+    out_rate_count  INTEGER NOT NULL DEFAULT 0,
+    out_rate_avg    REAL    DEFAULT NULL,
+    out_rate_max    REAL    DEFAULT NULL,
+    utilization_count INTEGER NOT NULL DEFAULT 0,
+    utilization_avg REAL    DEFAULT NULL,
+    utilization_max REAL    DEFAULT NULL,
+    PRIMARY KEY (host_id, if_index, bucket_start)
+);
+
+-- The span of bucket starts [covered_from, covered_to) whose rollups are
+-- written for every host: one row, id 1.
+CREATE TABLE IF NOT EXISTS interface_ts_rollup_coverage (
+    id              INTEGER PRIMARY KEY,
+    covered_from    TIMESTAMPTZ NOT NULL,
+    covered_to      TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     vendor          TEXT    NOT NULL,
@@ -1031,6 +1064,8 @@ CREATE INDEX IF NOT EXISTS idx_interface_ts_lookup
     ON interface_ts (host_id, if_index, sampled_at);
 CREATE INDEX IF NOT EXISTS idx_interface_ts_sampled_at
     ON interface_ts (sampled_at);
+CREATE INDEX IF NOT EXISTS idx_interface_ts_rollups_bucket_start
+    ON interface_ts_rollups (bucket_start);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_received
     ON trap_syslog_events (received_at);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_host
@@ -3176,6 +3211,22 @@ async def get_db(*, read_only: bool = False):
 _DELETE_CHUNK_SIZE = 5000
 
 
+def chunked_delete_sql(table: str, where_sql: str) -> str:
+    """One chunk of ``chunked_delete``: the row addresses of up to ``?``
+    matching rows, then a delete of exactly those addresses.
+
+    ``ctid = ANY(ARRAY(...))`` runs the inner query once, as an InitPlan,
+    and reaches each row through a TID scan; the planner cannot turn it
+    into a join. The ``id IN (SELECT id ... LIMIT ?)`` form it replaces
+    probed the primary key once per row (about four index pages each) and
+    left the planner free to pick a hash semi join over a sequential scan
+    of the whole table. A row that another deleter removed first,
+    or that an update moved, is skipped by the recheck of the address and
+    left to the next chunk or pass. ``table`` must not be partitioned (a
+    ``ctid`` is unique within one heap only)."""
+    return f"DELETE FROM {table} WHERE ctid = ANY(ARRAY(SELECT ctid FROM {table} WHERE {where_sql} LIMIT ?))"  # nosec B608 - trusted fragments from db helpers
+
+
 async def chunked_delete(table: str, where_sql: str, params: tuple = ()) -> int:
     """Delete every row matching ``where_sql`` in bounded chunks.
 
@@ -3184,14 +3235,16 @@ async def chunked_delete(table: str, where_sql: str, params: tuple = ()) -> int:
     runs in its own get_db() section and commits, so locks are released
     between chunks and other writers interleave. ``table`` and
     ``where_sql`` are trusted SQL fragments from db helpers, never user
-    input. Returns the total number of rows deleted.
+    input; ``where_sql`` names the table's columns unqualified or as
+    ``{table}.column`` (see ``chunked_delete_sql``). Returns the total
+    number of rows deleted.
     """
     total = 0
     while True:
         db = await get_db()
         try:
             cursor = await db.execute(
-                f"DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE {where_sql} LIMIT ?)",
+                chunked_delete_sql(table, where_sql),
                 (*params, _DELETE_CHUNK_SIZE),
             )
             await db.commit()

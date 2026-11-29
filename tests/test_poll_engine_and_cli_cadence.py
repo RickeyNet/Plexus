@@ -272,6 +272,95 @@ async def test_the_mac_collection_engine_is_closed_on_error(monkeypatch):
     assert len(engines.built) == 1 and engines.built[0].closed
 
 
+# ── Identity GET, neighbour walk, data sources: one engine per host ─────────
+
+
+_V3 = {
+    "enabled": True,
+    "version": "3",
+    "community": "example",
+    "v3": {"username": "invented-user", "auth_password": "invented-auth", "priv_password": "invented-priv"},
+}
+
+
+async def test_an_identity_get_and_its_fall_backs_go_through_one_engine(fake_pysnmp, monkeypatch):
+    """The SNMPv3 GET, its v2c fall back and an APC card's UPS GET."""
+    from test_apc_ups import NMC3_DESCR
+
+    built, engines = fake_pysnmp
+    used: list[object] = []
+
+    async def get_cmd(engine, auth, _transport, _context, *oids):
+        used.append(engine)
+        if isinstance(auth, snmp_module.UsmUserData):
+            return snmp_module.SNMP_TIMEOUT_ERROR, 0, 0, []
+        return None, 0, 0, [(oid, NMC3_DESCR if oid == "1.3.6.1.2.1.1.1.0" else "") for oid in oids]
+
+    monkeypatch.setattr(snmp_module, "get_cmd", get_cmd)
+    result = await snmp_module._snmp_get("192.0.2.40", 1.0, dict(_V3))
+    assert result is not None and result["device_type"] == "apc_ups"
+    assert result["discovery"]["protocol"] == "snmpv2c-fallback"
+    assert len(used) == 3 and set(used) == {engines.built[0]}
+    assert len(engines.built) == 1 and engines.built[0].closed
+    assert built == ["192.0.2.40"]
+
+
+def _recording_walk(monkeypatch, rows_for=lambda _oid: {}) -> dict[str, list[object]]:
+    """``snmp._snmp_walk`` replaced: the engine of each walk, by address."""
+    used: dict[str, list[object]] = {}
+
+    async def walk(ip, _timeout, _cfg, oid, *_args, engine=None, **_kwargs):
+        used.setdefault(ip, []).append(engine)
+        await asyncio.sleep(0)  # the two hosts' walks interleave
+        return rows_for(oid)
+
+    monkeypatch.setattr(snmp_module, "_snmp_walk", walk)
+    return used
+
+
+async def test_a_neighbour_walk_goes_through_one_engine_per_host(fake_pysnmp, monkeypatch):
+    _built, engines = fake_pysnmp
+    used = _recording_walk(monkeypatch)
+    await asyncio.gather(
+        snmp_module._discover_neighbors(1, "192.0.2.41", dict(_V2C)),
+        snmp_module._discover_neighbors(2, "192.0.2.42", dict(_V2C)),
+    )
+    assert len(engines.built) == 2 and all(engine.closed for engine in engines.built)
+    assert [len(used[ip]) for ip in ("192.0.2.41", "192.0.2.42")] == [21, 21]
+    first, second = set(used["192.0.2.41"]), set(used["192.0.2.42"])
+    assert len(first) == 1 and len(second) == 1 and first | second == set(engines.built)
+
+
+async def test_a_data_source_discovery_goes_through_one_engine_per_host(fake_pysnmp, monkeypatch):
+    _built, engines = fake_pysnmp
+    pvid = "1.3.6.1.2.1.17.7.1.4.5.1.1"  # a PVID row adds the bridge-port walk
+    used = _recording_walk(monkeypatch, lambda oid: {f"{oid}.1": "10"} if oid == pvid else {})
+
+    async def store(_host_id, _kind, rows):
+        return len(rows)
+
+    monkeypatch.setattr(db, "upsert_snmp_data_sources", store)
+    await asyncio.gather(
+        snmp_module.auto_discover_data_sources(1, "192.0.2.43", dict(_V2C)),
+        snmp_module.auto_discover_data_sources(2, "192.0.2.44", dict(_V2C)),
+    )
+    assert len(engines.built) == 2 and all(engine.closed for engine in engines.built)
+    assert [len(used[ip]) for ip in ("192.0.2.43", "192.0.2.44")] == [16, 16]
+    first, second = set(used["192.0.2.43"]), set(used["192.0.2.44"])
+    assert len(first) == 1 and len(second) == 1 and first | second == set(engines.built)
+
+
+async def test_a_callers_engine_is_used_and_left_open(fake_pysnmp, monkeypatch):
+    _built, engines = fake_pysnmp
+    used = _recording_walk(monkeypatch)
+    async with snmp_module.device_snmp_engine() as engine:
+        await snmp_module._discover_neighbors(1, "192.0.2.45", dict(_V2C), engine=engine)
+        await snmp_module.auto_discover_data_sources(1, "192.0.2.45", dict(_V2C), engine=engine)
+        assert not engine.closed
+    assert engines.built == [engine] and engine.closed
+    assert set(used["192.0.2.45"]) == {engine}
+
+
 # ── The CLI part on its own cadence ──────────────────────────────────────────
 
 _VPN = """\

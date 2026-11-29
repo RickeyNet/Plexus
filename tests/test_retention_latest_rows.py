@@ -343,6 +343,11 @@ async def test_monitoring_retention_pass_prunes_transitions_and_ip_history(monke
         "INSERT INTO ipam_ip_history (address, started_at, ended_at)"
         " VALUES ('192.0.2.60', '1999-01-01T00:00:00', '1999-02-01T00:00:00')"
     )
+    for stamp in ("1999-01-01T00:00:00", "2999-01-01T00:00:00"):
+        await _exec(
+            "INSERT INTO ipam_subnet_utilization (subnet, captured_at) VALUES ('198.51.100.0/24', ?)",
+            (stamp,),
+        )
     days: list[int] = []
     real = db_module.delete_old_availability_transitions
 
@@ -360,6 +365,8 @@ async def test_monitoring_retention_pass_prunes_transitions_and_ip_history(monke
     states = [r["new_state"] for r in await _rows("SELECT new_state FROM availability_transitions ORDER BY id")]
     assert states == ["up", "down"]
     assert await _rows("SELECT id FROM ipam_ip_history WHERE address = '192.0.2.60'") == []
+    kept = await _rows("SELECT captured_at FROM ipam_subnet_utilization WHERE subnet = '198.51.100.0/24'")
+    assert [r["captured_at"] for r in kept] == ["2999-01-01T00:00:00"]
 
 
 async def test_flow_aggregation_cycle_prunes_summaries(monkeypatch):

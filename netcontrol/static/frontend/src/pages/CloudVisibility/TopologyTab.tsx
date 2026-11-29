@@ -13,6 +13,7 @@ import {
   attachmentBucketTone,
   connectionMetadataSummary,
   formatCount,
+  indexConnectionsByUid,
   isAttachmentConnection,
   isGatewayResourceType,
   isRouteResourceType,
@@ -118,13 +119,29 @@ function isHybridResourceType(t: unknown): boolean {
 }
 
 function buildRouteRowsForGroup(group: ProviderGroup, lookup: Map<string, CloudResource>): RouteRow[] {
+  // Built once per group: each route row reads its links from the index, and
+  // the hybrid-path test does not depend on the row.
+  const { bySource, byTarget } = indexConnectionsByUid(group.connections);
+  const hybridUids = new Set(group.hybridLinks.map((l) => String(l.cloud_resource_uid ?? '')).filter(Boolean));
+  const hybridPath = group.connections.some((c) => {
+    const src = String(c.source_resource_uid ?? '');
+    const tgt = String(c.target_resource_uid ?? '');
+    return (
+      hybridUids.has(src) ||
+      hybridUids.has(tgt) ||
+      isHybridConnectionType(c.connection_type) ||
+      isHybridResourceType(lookup.get(src)?.resource_type) ||
+      isHybridResourceType(lookup.get(tgt)?.resource_type)
+    );
+  });
+
   return group.resources
     .filter((r) => isRouteResourceType(r.resource_type))
     .map((routeResource) => {
       const routeUid = String(routeResource.resource_uid ?? '');
       const destination = String(routeResource.cidr ?? '').trim();
-      const incoming = group.connections.filter((c) => String(c.target_resource_uid ?? '') === routeUid);
-      const outgoing = group.connections.filter((c) => String(c.source_resource_uid ?? '') === routeUid);
+      const incoming = byTarget.get(routeUid) ?? [];
+      const outgoing = bySource.get(routeUid) ?? [];
 
       const attachedTo: LinkItem[] = incoming.map((c) => {
         const sourceUid = String(c.source_resource_uid ?? '');
@@ -184,19 +201,6 @@ function buildRouteRowsForGroup(group: ProviderGroup, lookup: Map<string, CloudR
           looksPublicNextHop((c.metadata as Record<string, unknown> | undefined)?.destination)
         );
       }) || looksPublicNextHop(md.next_hop);
-
-      const hybridUids = new Set(group.hybridLinks.map((l) => String(l.cloud_resource_uid ?? '')).filter(Boolean));
-      const hybridPath = group.connections.some((c) => {
-        const src = String(c.source_resource_uid ?? '');
-        const tgt = String(c.target_resource_uid ?? '');
-        return (
-          hybridUids.has(src) ||
-          hybridUids.has(tgt) ||
-          isHybridConnectionType(c.connection_type) ||
-          isHybridResourceType(lookup.get(src)?.resource_type) ||
-          isHybridResourceType(lookup.get(tgt)?.resource_type)
-        );
-      });
 
       if (hasPublicDest && hasPublicHop) highlights.push({ tone: 'warning', text: 'Public egress' });
       if (hybridPath) highlights.push({ tone: 'success', text: 'Hybrid path' });

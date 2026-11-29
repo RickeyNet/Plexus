@@ -209,6 +209,48 @@ def test_refresh_reads_now(admin, fleet, monkeypatch):
     assert _ok(admin.post(f"/api/hosts/{host_id}/hardware/refresh"))["new_events"] == []
 
 
+def test_a_refresh_sends_every_request_through_one_engine(admin, fleet, monkeypatch):
+    import netcontrol.routes.snmp as snmp_module
+
+    class _Engine:
+        closed = False
+
+        def close_dispatcher(self):
+            self.closed = True
+
+    built: list[_Engine] = []
+
+    def _new_engine():
+        built.append(_Engine())
+        return built[-1]
+
+    walk_table, answers = entity(FIXED)
+    agent = Agent(walk_table, answers)
+    used: list[object] = []
+
+    async def walk(_ip, _timeout, _cfg, oid, max_rows=500, return_errors=False, engine=None):
+        used.append(engine)
+        rows, complete = await agent.walk_table(oid, max_rows)
+        return rows, (None if complete else "timeout")
+
+    async def get(_ip, _timeout, _cfg, oids, *, engine=None):
+        used.append(engine)
+        return await agent.get(oids), None
+
+    host_id = _host(admin, fleet["east"], "edge-g", "192.0.2.18")
+    _fake_snmp(monkeypatch, agent)
+    monkeypatch.setattr(routes_hw, "_snmp_walk", walk)
+    monkeypatch.setattr(routes_hw, "_snmp_get_values", get)
+    monkeypatch.setattr(snmp_module, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp_module, "SnmpEngine", _new_engine)
+    for _ in range(2):
+        _ok(admin.post(f"/api/hosts/{host_id}/hardware/refresh"))
+    # One engine per read, closed when it ends; never one per request.
+    assert len(built) == 2 and all(engine.closed for engine in built)
+    assert len(used) >= 4 and set(used) == set(built)
+    assert used.count(built[0]) == used.count(built[1])
+
+
 def test_refresh_errors(admin, fleet, monkeypatch):
     host_id = _host(admin, fleet["east"], "edge-e", "192.0.2.15")
     walk, answers = entity(FIXED)

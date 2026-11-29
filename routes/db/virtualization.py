@@ -30,6 +30,7 @@ from routes.database import (
 )
 from routes.db.change_events import tracks_changes
 from routes.db.custom_fields import _marks, _now
+from routes.db.like import like_contains as _like
 
 __all__ = [
     "VirtualizationInUse",
@@ -355,11 +356,6 @@ _CLUSTER_SELECT = """
     LEFT JOIN geo_sites s ON s.id = c.site_id
     LEFT JOIN tenants tn ON tn.id = c.tenant_id
 """
-
-
-def _like(search: str) -> str:
-    escaped = search.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
 
 
 async def list_clusters(

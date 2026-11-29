@@ -526,7 +526,12 @@ export function useAddHost() {
           ...network,
         },
       }),
-    onSuccess: () => invalidateHosts(qc),
+    // The topology maps show inventory hosts, so a host added from the map
+    // (or anywhere else) refetches them too.
+    onSuccess: () => {
+      invalidateHosts(qc);
+      invalidateTopologyMaps(qc);
+    },
   });
 }
 

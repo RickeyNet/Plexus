@@ -424,7 +424,9 @@ async def _session_scope(session: dict, cached_user: Any = None) -> ObjectScope:
         return NO_ACCESS
     user = cached_user
     if not isinstance(user, dict) or int(user.get("id") or -1) != int(user_id):
-        user = await db.get_user_by_id(int(user_id))
+        # Through the cache entry require_auth reads (authz_cache.user_row),
+        # so a WebSocket caller loses a role or grant when an HTTP one does.
+        user = await authz_cache.user_row(session)
     return await scope_for_user(user)
 
 

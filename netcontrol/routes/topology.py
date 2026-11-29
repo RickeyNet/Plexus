@@ -38,7 +38,13 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.prefix_index import PrefixIndex
 from netcontrol.routes.shared import DISCOVERY_RUNS, LIVE_STREAMS, fan_out
-from netcontrol.routes.snmp import _discover_neighbors, _infer_device_category, _snmp_walk  # noqa: F401
+from netcontrol.routes.snmp import (  # noqa: F401
+    _discover_neighbors,
+    _infer_device_category,
+    _resolve_snmp_secrets,
+    _snmp_walk,
+    device_snmp_engine,
+)
 from netcontrol.telemetry import configure_logging, increment_metric, redact_value
 
 LOGGER = configure_logging("plexus.topology")
@@ -485,18 +491,20 @@ async def _discover_vlan_ids_for_host(
     *,
     timeout_seconds: float = 5.0,
     max_vlans: int = STP_SCAN_DEFAULT_MAX_VLANS,
+    engine: Any = None,
 ) -> list[int]:
     """Discover candidate VLAN IDs using Q-BRIDGE-MIB dot1qVlanStaticName.
 
     dot1qVlanStaticName lives in the default SNMP context, so it is walkable
     over SNMPv3 as well as v2c. We attempt it for any version and fall back
     to [1] only when the walk yields nothing -- previously v3 always returned
-    [1], which made every MAC collect under VLAN 0.
+    [1], which made every MAC collect under VLAN 0. ``engine``: as for
+    ``_snmp_walk``.
     """
     base_oid = "1.3.6.1.2.1.17.7.1.4.3.1.1"
     vlan_ids: set[int] = {1}
     try:
-        rows = await _snmp_walk(ip_address, timeout_seconds, snmp_cfg, base_oid, max_rows=5000)
+        rows = await _snmp_walk(ip_address, timeout_seconds, snmp_cfg, base_oid, max_rows=5000, engine=engine)
     except Exception:
         return [1]
 
@@ -516,8 +524,11 @@ async def _collect_stp_snapshot_for_host(
     *,
     vlan_id: int = 1,
     timeout_seconds: float = 5.0,
+    engine: Any = None,
 ) -> dict:
-    """Collect Bridge-MIB STP state for one host."""
+    """Collect Bridge-MIB STP state for one host. ``engine``: as for
+    ``_snmp_walk``; one engine serves every VLAN's walks of the host (a v2c
+    ``community@vlan`` and a v3 ``vlan-<id>`` context are per request)."""
     host_id = int(host["id"])
     ip_address = host["ip_address"]
     effective_snmp_cfg = _snmp_cfg_for_vlan(snmp_cfg, vlan_id)
@@ -534,7 +545,7 @@ async def _collect_stp_snapshot_for_host(
     dot1d_stp_time_since_change_oid = "1.3.6.1.2.1.17.2.3"
 
     async def _walk(oid: str, max_rows: int = 800) -> dict[str, str]:
-        return await _snmp_walk(ip_address, timeout_seconds, effective_snmp_cfg, oid, max_rows=max_rows)
+        return await _snmp_walk(ip_address, timeout_seconds, effective_snmp_cfg, oid, max_rows=max_rows, engine=engine)
 
     (
         if_names,
@@ -2652,8 +2663,10 @@ async def _run_stp_discovery_once(
         semaphore = asyncio.Semaphore(max(1, state.DISCOVERY_MAX_CONCURRENT_PROBES))
 
         async def _collect_host(host: dict, _cfgs=snmp_cfgs):
-            _cfg = _cfgs[host["id"]]
-            async with semaphore:
+            # Every walk of the host, each VLAN's included, through one
+            # engine, with the secrets resolved once.
+            _cfg = await _resolve_snmp_secrets(_cfgs[host["id"]])
+            async with semaphore, device_snmp_engine() as engine:
                 target_vlans: list[int]
                 if all_vlans_flag or vlan_id_int == 0:
                     target_vlans = await _discover_vlan_ids_for_host(
@@ -2661,6 +2674,7 @@ async def _run_stp_discovery_once(
                         _cfg,
                         timeout_seconds=5.0,
                         max_vlans=max_vlans_int,
+                        engine=engine,
                     )
                 else:
                     target_vlans = [vlan_id_int]
@@ -2669,7 +2683,9 @@ async def _run_stp_discovery_once(
                 host_errors = 0
                 for vid in target_vlans:
                     try:
-                        snap = await _collect_stp_snapshot_for_host(host, _cfg, vlan_id=vid, timeout_seconds=5.0)
+                        snap = await _collect_stp_snapshot_for_host(
+                            host, _cfg, vlan_id=vid, timeout_seconds=5.0, engine=engine
+                        )
                         snapshots.append(snap)
                     except Exception:
                         host_errors += 1

@@ -25,7 +25,10 @@ from starlette.types import Receive, Scope, Send
 from starlette.websockets import WebSocket
 
 import netcontrol.routes.state as state
+from netcontrol import authz_cache
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.mcp.redact import redact_config_text
+from netcontrol.routes import opnsense_masking
 from netcontrol.sso import single_line
 from netcontrol.telemetry import configure_logging
 
@@ -696,11 +699,15 @@ async def is_owner_or_admin(request, owner_username: str | None) -> bool:
 async def caller_is_admin(request) -> bool:
     """Whether the caller of an authenticated request is an admin: an admin
     session, or no session cookie (the server API token, admin-equivalent,
-    as in ``require_owner_or_admin``)."""
+    as in ``require_owner_or_admin``).
+
+    The row is read through ``authz_cache``, under the entry ``require_auth``
+    reads, so a demotion (every ``users`` write drops the cache) is seen
+    here no later than by the auth check itself."""
     session = _get_session(request)
     if session is None:
         return True
-    user = await db.get_user_by_id(session["user_id"])
+    user = await authz_cache.user_row(session)
     return bool(user and user.get("role") == "admin")
 
 
@@ -921,6 +928,34 @@ async def compute_config_diff_async(
     use ``_compute_config_diff`` directly.
     """
     return await asyncio.to_thread(_compute_config_diff, baseline_text, actual_text, baseline_label, actual_label)
+
+
+async def redact_config_text_async(text: str, *, keep_lines: bool = False) -> str:
+    """``netcontrol.mcp.redact.redact_config_text`` in a worker thread: about
+    half a second of CPU on a 30,000-line config."""
+    return await asyncio.to_thread(functools.partial(redact_config_text, text, keep_lines=keep_lines))
+
+
+async def opnsense_drift_form_async(text: str) -> str:
+    """``opnsense_masking.drift_form`` (normalize and mask a config.xml) in a
+    worker thread: over half a second of CPU on a 30,000-line file."""
+    return await asyncio.to_thread(opnsense_masking.drift_form, text)
+
+
+async def opnsense_revision_of_async(text: str) -> dict[str, str]:
+    """``opnsense_masking.revision_of`` (the ``<revision>`` of a config.xml)
+    in a worker thread: it parses the whole file, about 50 ms at 30,000 lines."""
+    return await asyncio.to_thread(opnsense_masking.revision_of, text)
+
+
+async def opnsense_mask_record_async(
+    record: dict[str, Any] | None, *fields: str, device_type: str | None = None
+) -> dict[str, Any] | None:
+    """``opnsense_masking.mask_record`` in a worker thread (it masks ``record``
+    in place and returns it): about 300 ms of CPU per 30,000-line field."""
+    return await asyncio.to_thread(
+        functools.partial(opnsense_masking.mask_record, record, *fields, device_type=device_type)
+    )
 
 
 def _open_netmiko_session(

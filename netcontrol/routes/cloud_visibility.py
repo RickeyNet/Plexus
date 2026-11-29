@@ -2030,7 +2030,7 @@ async def cloud_resources_api(
     provider: str | None = Query(default=None),
     resource_type: str | None = Query(default=None),
     request: Request = None,  # type: ignore[assignment]
-):
+) -> dict:
     try:
         normalized_provider = _normalize_provider(provider) if provider else None
     except ValueError:
@@ -2052,7 +2052,7 @@ async def cloud_connections_api(
     account_id: int | None = Query(default=None),
     provider: str | None = Query(default=None),
     request: Request = None,  # type: ignore[assignment]
-):
+) -> dict:
     try:
         normalized_provider = _normalize_provider(provider) if provider else None
     except ValueError:
@@ -2070,7 +2070,7 @@ async def cloud_hybrid_links_api(
     account_id: int | None = Query(default=None),
     provider: str | None = Query(default=None),
     request: Request = None,  # type: ignore[assignment]
-):
+) -> dict:
     try:
         normalized_provider = _normalize_provider(provider) if provider else None
     except ValueError:
@@ -2092,7 +2092,7 @@ async def cloud_policy_rules_api(
     action: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=2000),
     request: Request = None,  # type: ignore[assignment]
-):
+) -> dict:
     try:
         provider_value = provider if isinstance(provider, str) else None
         normalized_provider = _normalize_provider(provider_value) if provider_value else None

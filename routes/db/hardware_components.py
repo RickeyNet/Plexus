@@ -21,6 +21,7 @@ from typing import Any
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
+from routes.db.like import search_clause
 
 __all__ = [
     "get_hardware_state",
@@ -269,24 +270,6 @@ async def save_hardware_read(
         await db.close()
 
 
-def _like(value: str) -> str:
-    escaped = value.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-def _search_clause(columns: Iterable[str], search: str | None, params: list[Any]) -> str:
-    """Case-insensitive substring match of ``search`` on any column."""
-    text = str(search or "").strip()
-    if not text:
-        return ""
-    pattern = _like(text)
-    parts = []
-    for column in columns:
-        parts.append(f"LOWER(COALESCE({column}, '')) LIKE ? ESCAPE '\\'")
-        params.append(pattern)
-    return "(" + " OR ".join(parts) + ")"
-
-
 def _in_clause(column: str, values: Iterable[str] | None, params: list[Any]) -> str:
     chosen = [v for v in (values or ()) if v]
     if not chosen:
@@ -311,7 +294,7 @@ async def list_hardware_components(
     hostname; ``host_ids`` the caller's readable hosts (None: every host)."""
     params: list[Any] = []
     clauses = [
-        _search_clause(("c.serial", "c.model", "c.name", "c.slot", "h.hostname"), search, params),
+        search_clause(("c.serial", "c.model", "c.name", "c.slot", "h.hostname"), search, params),
         _in_clause("c.category", categories, params),
         _in_clause("c.status", statuses, params),
     ]
@@ -362,7 +345,7 @@ async def list_hardware_events(
     host is then left out)."""
     params: list[Any] = []
     clauses = [
-        _search_clause(("serial", "previous_serial", "model", "hostname", "slot"), search, params),
+        search_clause(("serial", "previous_serial", "model", "hostname", "slot"), search, params),
         _in_clause("event", events, params),
         _in_clause("category", categories, params),
     ]

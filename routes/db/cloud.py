@@ -795,14 +795,20 @@ async def get_cloud_topology_snapshot(
     account_id: int | None = None,
     provider: str | None = None,
 ) -> dict:
-    if account_id is not None:
-        account = await get_cloud_account(account_id)
-        accounts = [account] if account else []
-    else:
-        accounts = await list_cloud_accounts(provider=provider)
-    resources = await get_cloud_resources(account_id=account_id, provider=provider)
-    connections = await get_cloud_connections(account_id=account_id, provider=provider)
-    hybrid_links = await get_cloud_hybrid_links(account_id=account_id, provider=provider)
+    async def _accounts() -> list[dict]:
+        if account_id is not None:
+            account = await get_cloud_account(account_id)
+            return [account] if account else []
+        return await list_cloud_accounts(provider=provider)
+
+    # The four reads are independent and run at once, each on its own pooled
+    # connection.
+    accounts, resources, connections, hybrid_links = await asyncio.gather(
+        _accounts(),
+        get_cloud_resources(account_id=account_id, provider=provider),
+        get_cloud_connections(account_id=account_id, provider=provider),
+        get_cloud_hybrid_links(account_id=account_id, provider=provider),
+    )
 
     return {
         "accounts": accounts,

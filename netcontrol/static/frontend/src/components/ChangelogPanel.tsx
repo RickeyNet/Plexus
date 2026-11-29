@@ -1,8 +1,9 @@
-import { type CSSProperties, type ReactNode, useState } from 'react';
+import { type CSSProperties, type ReactNode } from 'react';
 
 import { ApiError } from '@/api/client';
 import { type ObjectChange, type ObjectChangeFilter, useObjectChanges } from '@/api/objectChanges';
 import { formatBackendTimestamp } from '@/lib/datetime';
+import { useFilterOffset } from '@/lib/useFilterOffset';
 import { actionLabel, actionTone, diffRows, formatChangeValue, objectTypeLabel } from '@/lib/objectChanges';
 
 import { Badge } from './Badge';
@@ -104,14 +105,8 @@ export function ChangelogTimeline({
   renderObject?: (change: ObjectChange) => ReactNode;
   emptyMessage?: string;
 }) {
-  const [offset, setOffset] = useState(0);
-  // A new filter starts again at the newest page (prev-value guard, no effect).
-  const filterKey = JSON.stringify(filter);
-  const [prevKey, setPrevKey] = useState(filterKey);
-  if (filterKey !== prevKey) {
-    setPrevKey(filterKey);
-    setOffset(0);
-  }
+  // A new filter starts again at the newest page.
+  const [offset, setOffset] = useFilterOffset(filter);
   const query = useObjectChanges({ ...filter, limit: pageSize, offset });
 
   if (query.isError && !query.data) {

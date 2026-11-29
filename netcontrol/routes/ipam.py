@@ -1146,7 +1146,7 @@ async def list_subnet_utilization_api(
     since: str | None = Query(default=None),
     until: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
-):
+) -> dict:
     """Time-series subnet utilization snapshots, newest first."""
     view = await subnet_scope(request)
     rows = await db.list_subnet_utilization(

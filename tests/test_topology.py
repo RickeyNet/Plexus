@@ -201,7 +201,7 @@ async def test_discover_neighbors_cdp(monkeypatch):
         "1.0.8802.1.1.2.1.4.2.1.4": {},
     }
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)
@@ -259,7 +259,7 @@ async def test_discover_neighbors_lldp(monkeypatch):
         "1.0.8802.1.1.2.1.4.2.1.4": {},
     }
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)
@@ -285,7 +285,7 @@ async def test_discover_neighbors_lldp(monkeypatch):
 async def test_discover_neighbors_empty_walks(monkeypatch):
     """No neighbors found should return empty list."""
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return {}
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)
@@ -332,7 +332,7 @@ async def test_discover_neighbors_ospf(monkeypatch):
         "1.3.6.1.2.1.15.3.1.9": {},
     }
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)
@@ -383,7 +383,7 @@ async def test_discover_neighbors_bgp(monkeypatch):
         },
     }
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)
@@ -437,7 +437,7 @@ async def test_discover_neighbors_deduplicates_cdp_lldp(monkeypatch):
         "1.0.8802.1.1.2.1.4.2.1.4": {},
     }
 
-    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_snmp_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(app_module, "_snmp_walk", fake_snmp_walk)

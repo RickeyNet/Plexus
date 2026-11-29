@@ -18,6 +18,7 @@ import {
   type HardwareCategory,
 } from '@/lib/hardware';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useFilterOffset } from '@/lib/useFilterOffset';
 
 import { ComponentStatusBadge, Revisions, Serial } from './parts';
 
@@ -27,18 +28,12 @@ export function ComponentsTab() {
   const [category, setCategory] = useState<HardwareCategory | ''>('');
   const [status, setStatus] = useState<ComponentStatus | ''>('');
   const [groupId, setGroupId] = useState<number | null>(null);
-  const [offset, setOffset] = useState(0);
   const debounced = useDebouncedValue(search.trim());
   const groups = useInventoryGroups();
 
   const filter = { search: debounced, category, status, group_id: groupId };
-  // A new filter starts again at the first page (prev-value guard, no effect).
-  const filterKey = JSON.stringify(filter);
-  const [prevKey, setPrevKey] = useState(filterKey);
-  if (filterKey !== prevKey) {
-    setPrevKey(filterKey);
-    setOffset(0);
-  }
+  // A new filter starts again at the first page.
+  const [offset, setOffset] = useFilterOffset(filter);
   const query: ComponentQuery = { ...filter, limit: HARDWARE_PAGE_SIZE, offset };
   const q = useHardwareComponents(query);
   const rows = q.data?.components ?? [];

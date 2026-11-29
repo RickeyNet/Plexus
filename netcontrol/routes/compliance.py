@@ -742,7 +742,7 @@ async def list_compliance_scan_results(
     assignment_id: int | None = Query(default=None),
     status: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
-):
+) -> list[dict]:
     rows = await db.get_compliance_scan_results(
         host_id=host_id,
         profile_id=profile_id,
@@ -802,7 +802,7 @@ async def delete_compliance_scan_result(result_id: int, request: Request):
 
 @router.get("/api/compliance/status")
 @scoped("list")
-async def get_compliance_host_status(request: Request, profile_id: int | None = Query(default=None)):
+async def get_compliance_host_status(request: Request, profile_id: int | None = Query(default=None)) -> list[dict]:
     """Get latest compliance status per host."""
     return await db.get_compliance_host_status(profile_id=profile_id, **await group_filter(request))
 

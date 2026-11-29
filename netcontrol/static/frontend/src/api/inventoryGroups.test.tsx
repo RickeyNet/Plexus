@@ -196,3 +196,37 @@ describe('the inventory hooks', () => {
     expect(html).toContain('2 groups; core,edge; 192.0.2.12@site-a / core,rtr-a@edge,sw-b@site-a / core');
   });
 });
+
+// The host pickers read useHostOptions rather than flattening the groups
+// listing themselves, and the add-host and create-group mutations live here
+// only.
+describe('inventory hosts in the source', () => {
+  const sources = Object.entries(
+    import.meta.glob<string>(
+      [
+        '../pages/Monitoring/RulesTab.tsx',
+        '../pages/Monitoring/SlaTargetsTab.tsx',
+        '../pages/Monitoring/SuppressionsTab.tsx',
+        '../pages/Compliance/RunScanModal.tsx',
+        './topology.ts',
+      ],
+      { query: '?raw', import: 'default', eager: true },
+    ),
+  );
+
+  it('found the files', () => {
+    expect(sources).toHaveLength(5);
+  });
+
+  it('use useHostOptions instead of flattening the groups', () => {
+    for (const [file, text] of sources.filter(([f]) => f.endsWith('.tsx'))) {
+      expect(text, file).toContain('useHostOptions(');
+      expect(text, file).not.toMatch(/flatMap\(\s*\(?\w+\)?\s*=>\s*\(?\s*\w+\.hosts/);
+    }
+  });
+
+  it('keep one useAddHost and useCreateInventoryGroup', () => {
+    const topology = sources.find(([f]) => f.endsWith('topology.ts'))![1];
+    expect(topology).not.toMatch(/export function (useAddHost|useCreateInventoryGroup)\b/);
+  });
+});

@@ -13,13 +13,14 @@ import ast
 import asyncio
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import netcontrol.app as app_module
 import pytest
 import routes.database as db
 import routes.db.object_scope as scope_db
 from netcontrol import authz_cache, object_scope
-from netcontrol.routes import auth as auth_module, state
+from netcontrol.routes import auth as auth_module, shared, state
 from starlette.testclient import TestClient
 
 from mcp_helpers import CsrfClient, admin_client
@@ -331,6 +332,68 @@ def test_repeat_requests_skip_the_auth_reads(monkeypatch, request):
     monkeypatch.setenv("APP_AUTHZ_CACHE_TTL", "0")
     assert _visible_groups(user) == {east}
     assert len(seen) >= 4
+
+
+def _caller(user_id: int, username: str) -> tuple[SimpleNamespace, dict]:
+    """An object carrying a signed session cookie (what ``caller_is_admin``
+    reads) and the session a WebSocket handler would pass to ``ws_scope``."""
+    token = app_module.create_session_token(username, user_id, session_epoch=0)
+    session = {"user": username, "user_id": user_id, "session_epoch": 0}
+    return SimpleNamespace(cookies={"session": token}), session
+
+
+async def test_admin_check_and_websocket_scope_read_through_the_cache(monkeypatch):
+    uid = await db.create_user("cache-ws", "hash", "salt")
+    group = await db.create_group("ws-east")
+    access = await db.create_access_group(
+        "ws readers",
+        "",
+        ["jobs"],
+        object_scope="groups",
+        inventory_scopes=[{"inventory_group_id": group, "can_write": False}],
+    )
+    await db.set_user_groups(uid, [access])
+    request, session = _caller(uid, "cache-ws")
+    # The HTTP auth path fills the entry; both helpers then read nothing.
+    row = await app_module._cached_user_row(session)
+    assert row is not None
+    await object_scope.scope_for_user(row)
+    seen = _count_auth_reads(monkeypatch)
+    assert not await shared.caller_is_admin(request)
+    assert (await object_scope.ws_scope(session)).read_groups == frozenset({group})
+    assert seen == []
+
+    # Promoted: the write drops the cache and both see the new role at once.
+    await db.update_user_admin(uid, role="admin")
+    assert await shared.caller_is_admin(request)
+    assert (await object_scope.ws_scope(session)).unrestricted
+    assert seen  # read again after the write
+    # Demoted again, then disabled: not an admin, scoped again.
+    await db.update_user_admin(uid, role="user")
+    assert not await shared.caller_is_admin(request)
+    assert (await object_scope.ws_scope(session)).restricted
+    await db.delete_user(uid)
+    assert not await shared.caller_is_admin(request)
+    assert await object_scope.ws_scope(session) is object_scope.NO_ACCESS
+
+
+async def test_admin_check_and_websocket_scope_with_the_cache_off(monkeypatch):
+    uid = await db.create_user("cache-ws-off", "hash", "salt", role="admin")
+    request, session = _caller(uid, "cache-ws-off")
+    monkeypatch.setenv("APP_AUTHZ_CACHE_TTL", "0")
+    assert await shared.caller_is_admin(request)
+    seen = _count_auth_reads(monkeypatch)
+    assert await shared.caller_is_admin(request)
+    assert (await object_scope.ws_scope(session)).unrestricted
+    assert len(seen) == 2  # one user row read per call
+    # A role written outside the app's writers (no invalidation) is seen too.
+    conn = await db.get_db()
+    try:
+        await conn.execute("UPDATE users SET role = 'user' WHERE id = ?", (uid,))
+        await conn.commit()
+    finally:
+        await conn.close()
+    assert not await shared.caller_is_admin(request)
 
 
 # ── Unit behaviour ───────────────────────────────────────────────────────────

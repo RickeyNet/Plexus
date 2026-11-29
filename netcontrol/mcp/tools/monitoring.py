@@ -73,12 +73,18 @@ async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
     severity = str(args.get("severity") or "").strip().lower() or None
     host_id = int((await resolve_host(args["host"]))["id"]) if args.get("host") else None
 
-    rows = [
-        _inventory_alert(alert)
-        for alert in await db.get_monitoring_alerts(
-            host_id=host_id, acknowledged=False if active_only else None, severity=severity, limit=_ROWS
-        )
-    ]
+    # The inventory alerts are filtered, windowed (to the whole second) and
+    # capped in SQL, so alerts outside the window cannot crowd out the ones
+    # inside it.
+    filters: dict[str, Any] = {
+        "host_id": host_id,
+        "acknowledged": False if active_only else None,
+        "severity": severity,
+    }
+    inventory = await db.get_monitoring_alerts(
+        **filters, limit=_ROWS, seen_since=since if bounded else None, seen_until=until if bounded else None
+    )
+    rows = [_inventory_alert(alert) for alert in inventory]
     for alert in await db.list_meraki_alerts(include_resolved=not active_only, limit=_ROWS):
         if severity and str(alert.get("severity") or "").lower() != severity:
             continue
@@ -86,8 +92,12 @@ async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
             continue
         rows.append(_meraki_alert(alert))
     if not rows and not await db.get_latest_monitoring_polls(limit=1):
-        return no_data("monitoring")
+        # No data only when no alert matches outside the window either.
+        if not bounded or not await db.count_monitoring_alerts(**filters):
+            return no_data("monitoring")
     if bounded:
+        # The exact instants, for both sources: Meraki alert times are
+        # stored as the dashboard sent them and are read here only.
         rows = [row for row in rows if in_window(row["last_seen"] or row["started_at"], since, until)]
     rows.sort(key=lambda row: str(row.get("last_seen") or row.get("started_at") or ""), reverse=True)
     return page_args(rows, args)

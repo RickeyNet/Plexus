@@ -647,9 +647,18 @@ async def list_flow_exporters() -> list[dict]:
         await db.close()
 
 
+_CLOUD_FLOW_PROVIDERS = ("aws", "azure", "gcp")
+# Every cloud flow type, matched by equality: a ``LIKE 'cloud_%'`` prefix can
+# use the (flow_type, received_at) index only under the C collation (the
+# deployed database is not C), and ``_`` is itself a LIKE wildcard.
+_CLOUD_FLOW_TYPES_SQL = "flow_type IN ({})".format(
+    ", ".join(f"'cloud_{provider}_flow'" for provider in _CLOUD_FLOW_PROVIDERS)
+)
+
+
 def _cloud_flow_type(provider: str) -> str:
     normalized = str(provider or "").strip().lower()
-    if normalized not in {"aws", "azure", "gcp"}:
+    if normalized not in _CLOUD_FLOW_PROVIDERS:
         raise ValueError("invalid_provider")
     return f"cloud_{normalized}_flow"
 
@@ -664,7 +673,7 @@ def _cloud_flow_where(account_id: int | None, provider: str | None, hours: int) 
     and one provider when given."""
     clauses = [
         "received_at >= datetime('now', ? || ' hours')",
-        "flow_type LIKE 'cloud_%'",
+        _CLOUD_FLOW_TYPES_SQL,
     ]
     params: list = [f"-{max(1, int(hours))}"]
     if account_id is not None:

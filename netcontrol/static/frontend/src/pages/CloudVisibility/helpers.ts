@@ -1,4 +1,4 @@
-import type { CloudDiscoverResult, CloudPolicyRule, CloudProvider, CloudPullResult } from '@/api/cloud';
+import type { CloudConnection, CloudDiscoverResult, CloudPolicyRule, CloudProvider, CloudPullResult } from '@/api/cloud';
 import { capitalize, cloudProviderTerms } from '@/lib/cloudProviderTerms';
 import { formatCount } from '@/lib/formatCount';
 
@@ -249,6 +249,32 @@ export function topologyResourceTypeLabel(t: string | undefined, provider?: stri
   if (n === 'interconnect_attachment') return pk === 'gcp' ? 'Interconnect attachment' : 'Interconnect';
   if (n === 'internet_gateway' && pk === 'gcp') return 'Default internet gateway';
   return RESOURCE_TYPE_LABELS[n] ?? topologyLabel(n || t || 'resource');
+}
+
+/** A provider's connections by source and by target resource uid ('' for a missing uid). */
+export interface ConnectionUidIndex {
+  bySource: Map<string, CloudConnection[]>;
+  byTarget: Map<string, CloudConnection[]>;
+}
+
+/**
+ * Index connections by their source and target uid in one pass, so a lookup
+ * per resource is a map read instead of a scan of every connection. Each list
+ * keeps the connections' order.
+ */
+export function indexConnectionsByUid(connections: readonly CloudConnection[]): ConnectionUidIndex {
+  const bySource = new Map<string, CloudConnection[]>();
+  const byTarget = new Map<string, CloudConnection[]>();
+  const add = (index: Map<string, CloudConnection[]>, uid: string, c: CloudConnection) => {
+    const list = index.get(uid);
+    if (list) list.push(c);
+    else index.set(uid, [c]);
+  };
+  for (const c of connections) {
+    add(bySource, String(c.source_resource_uid ?? ''), c);
+    add(byTarget, String(c.target_resource_uid ?? ''), c);
+  }
+  return { bySource, byTarget };
 }
 
 export function isRouteResourceType(t?: string): boolean {

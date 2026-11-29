@@ -9,6 +9,7 @@ import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { formatBackendTimestamp } from '@/lib/datetime';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
+import { useFilterOffset } from '@/lib/useFilterOffset';
 
 import { countTone } from './helpers';
 import {
@@ -35,19 +36,15 @@ export function SecurityTab() {
   const [severity, setSeverity] = useState('');
   const [action, setAction] = useState('');
   const [search, setSearch] = useState('');
-  const [offset, setOffset] = useState(0);
   const q = useDebouncedValue(search.trim());
+  // A new filter starts again at the first page.
+  const [offset, setOffset] = useFilterOffset({ hours, severity, action, q });
 
   const query = useSecurityEvents({ hours, severity, action, q, limit: SECURITY_PAGE_SIZE, offset });
   const data = query.data;
   const events = data?.events ?? [];
   const counts = data?.counts;
   const filtered = !!severity || !!action || !!q;
-
-  function changeFilter(apply: () => void) {
-    apply();
-    setOffset(0);
-  }
 
   return (
     <div>
@@ -63,7 +60,7 @@ export function SecurityTab() {
             id={`${fid}-window`}
             className="form-select"
             value={hours}
-            onChange={(e) => changeFilter(() => setHours(Number(e.target.value)))}
+            onChange={(e) => setHours(Number(e.target.value))}
           >
             {SECURITY_WINDOWS.map((w) => <option key={w.hours} value={w.hours}>{w.label}</option>)}
           </select>
@@ -74,7 +71,7 @@ export function SecurityTab() {
             id={`${fid}-severity`}
             className="form-select"
             value={severity}
-            onChange={(e) => changeFilter(() => setSeverity(e.target.value))}
+            onChange={(e) => setSeverity(e.target.value)}
           >
             {SECURITY_SEVERITIES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
@@ -85,7 +82,7 @@ export function SecurityTab() {
             id={`${fid}-action`}
             className="form-select"
             value={action}
-            onChange={(e) => changeFilter(() => setAction(e.target.value))}
+            onChange={(e) => setAction(e.target.value)}
           >
             {SECURITY_ACTIONS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
@@ -98,7 +95,7 @@ export function SecurityTab() {
             placeholder="Signature, sid, category or address"
             maxLength={200}
             value={search}
-            onChange={(e) => changeFilter(() => setSearch(e.target.value))}
+            onChange={(e) => setSearch(e.target.value)}
           />
         </div>
       </div>

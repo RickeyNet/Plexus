@@ -1,19 +1,25 @@
+import { Suspense } from 'react';
+
 import { useAuthStatus } from '@/api/auth';
 import { PageHelp } from '@/components/PageHelp';
+import { PageLoader } from '@/components/PageLoader';
 import { TabBar } from '@/components/TabBar';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { visibleTabs } from '@/lib/tabGating';
 import { usePathTab } from '@/lib/usePathTab';
 
-import { GraphTemplatesTab } from '@/pages/GraphTemplates/GraphTemplatesTab';
-import { GraphTreesTab } from '@/pages/GraphTemplates/GraphTreesTab';
-import { HostTemplatesTab } from '@/pages/GraphTemplates/HostTemplatesTab';
-
-import { OidProfilesTab } from './OidProfilesTab';
 import { RulesTab } from './RulesTab';
-import { SlaTargetsTab } from './SlaTargetsTab';
-import { SuppressionsTab } from './SuppressionsTab';
-import { SyslogRulesTab } from './SyslogRulesTab';
 import { CONFIGURE_TABS, type ConfigureSubTab } from './configureTabs';
+
+// Alert Rules, the first sub-tab, ships with Configure; the others are their
+// own chunks, fetched when first opened.
+const SuppressionsTab = lazyNamed(() => import('./SuppressionsTab'), 'SuppressionsTab');
+const SyslogRulesTab = lazyNamed(() => import('./SyslogRulesTab'), 'SyslogRulesTab');
+const SlaTargetsTab = lazyNamed(() => import('./SlaTargetsTab'), 'SlaTargetsTab');
+const OidProfilesTab = lazyNamed(() => import('./OidProfilesTab'), 'OidProfilesTab');
+const GraphTemplatesTab = lazyNamed(() => import('@/pages/GraphTemplates/GraphTemplatesTab'), 'GraphTemplatesTab');
+const HostTemplatesTab = lazyNamed(() => import('@/pages/GraphTemplates/HostTemplatesTab'), 'HostTemplatesTab');
+const GraphTreesTab = lazyNamed(() => import('@/pages/GraphTemplates/GraphTreesTab'), 'GraphTreesTab');
 
 const TAB_KEYS = CONFIGURE_TABS.map((t) => t.key);
 
@@ -49,20 +55,19 @@ export function ConfigureTab() {
     <div>
       <TabBar tabs={shownTabs} active={tab} onChange={selectTab} size="sm" aria-label="Monitoring configuration" />
 
-      {tab === 'rules' && <RulesTab />}
-      {tab === 'suppressions' && <SuppressionsTab />}
-      {tab === 'syslog-rules' && <SyslogRulesTab />}
-      {tab === 'sla-targets' && <SlaTargetsTab />}
-      {tab === 'oid-profiles' && <OidProfilesTab />}
+      {/* The help shows while a sub-tab's chunk loads, so it sits outside the Suspense. */}
+      {help && <PageHelp pageKey={`graph-templates.${tab}`} title={help.title} text={help.text} />}
 
-      {help && (
-        <>
-          <PageHelp pageKey={`graph-templates.${tab}`} title={help.title} text={help.text} />
-          {tab === 'graph-templates' && <GraphTemplatesTab />}
-          {tab === 'host-templates' && <HostTemplatesTab />}
-          {tab === 'graph-trees' && <GraphTreesTab />}
-        </>
-      )}
+      <Suspense fallback={<PageLoader />}>
+        {tab === 'rules' && <RulesTab />}
+        {tab === 'suppressions' && <SuppressionsTab />}
+        {tab === 'syslog-rules' && <SyslogRulesTab />}
+        {tab === 'sla-targets' && <SlaTargetsTab />}
+        {tab === 'oid-profiles' && <OidProfilesTab />}
+        {tab === 'graph-templates' && <GraphTemplatesTab />}
+        {tab === 'host-templates' && <HostTemplatesTab />}
+        {tab === 'graph-trees' && <GraphTreesTab />}
+      </Suspense>
     </div>
   );
 }

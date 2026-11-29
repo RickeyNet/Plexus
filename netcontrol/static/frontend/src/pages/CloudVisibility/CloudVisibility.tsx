@@ -1,19 +1,24 @@
-import { useId, useMemo, useState } from 'react';
+import { Suspense, useId, useMemo, useState } from 'react';
 
 import { useCloudAccounts, useCloudProviders } from '@/api/cloud';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
+import { PageLoader } from '@/components/PageLoader';
 import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
 import { UntestedBanner } from '@/components/UntestedBanner';
 import { capitalize, cloudTerms } from '@/lib/cloudProviderTerms';
+import { lazyNamed } from '@/lib/lazyNamed';
 import { usePathTab } from '@/lib/usePathTab';
 import { providerLabel } from './helpers';
 import { AccountsTab } from './AccountsTab';
-import { TopologyTab } from './TopologyTab';
-import { FlowTab } from './FlowTab';
-import { TrafficTab } from './TrafficTab';
-import { PolicyTab } from './PolicyTab';
+
+// Accounts, the first tab, ships with the page; the others are their own
+// chunks, fetched when first opened.
+const TopologyTab = lazyNamed(() => import('./TopologyTab'), 'TopologyTab');
+const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
+const TrafficTab = lazyNamed(() => import('./TrafficTab'), 'TrafficTab');
+const PolicyTab = lazyNamed(() => import('./PolicyTab'), 'PolicyTab');
 
 type Tab = 'accounts' | 'topology' | 'flow' | 'traffic' | 'policy';
 
@@ -145,28 +150,30 @@ export function CloudVisibility() {
 
       <PageHelp pageKey={`cloud-visibility.${tab}`} title={help.title} text={help.text} />
 
-      {tab === 'accounts' && (
-        <AccountsTab
-          accounts={accountList}
-          providerOptions={providerOptions.length ? providerOptions : ['aws', 'azure', 'gcp']}
-          isLoading={accounts.isPending}
-          loadError={
-            accounts.isError && !accounts.data && (
-              <QueryError what="cloud accounts" query={accounts} />
-            )
-          }
-          providers={providers.data?.providers ?? []}
-          providersError={
-            providers.isError && !providers.data && (
-              <QueryError what="cloud providers" query={providers} />
-            )
-          }
-        />
-      )}
-      {tab === 'topology' && <TopologyTab filter={filter} />}
-      {tab === 'flow' && <FlowTab filter={filter} />}
-      {tab === 'traffic' && <TrafficTab filter={filter} />}
-      {tab === 'policy' && <PolicyTab filter={filter} />}
+      <Suspense fallback={<PageLoader />}>
+        {tab === 'accounts' && (
+          <AccountsTab
+            accounts={accountList}
+            providerOptions={providerOptions.length ? providerOptions : ['aws', 'azure', 'gcp']}
+            isLoading={accounts.isPending}
+            loadError={
+              accounts.isError && !accounts.data && (
+                <QueryError what="cloud accounts" query={accounts} />
+              )
+            }
+            providers={providers.data?.providers ?? []}
+            providersError={
+              providers.isError && !providers.data && (
+                <QueryError what="cloud providers" query={providers} />
+              )
+            }
+          />
+        )}
+        {tab === 'topology' && <TopologyTab filter={filter} />}
+        {tab === 'flow' && <FlowTab filter={filter} />}
+        {tab === 'traffic' && <TrafficTab filter={filter} />}
+        {tab === 'policy' && <PolicyTab filter={filter} />}
+      </Suspense>
     </div>
   );
 }

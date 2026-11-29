@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addProviderFromSearch,
   discoverOutcome,
+  indexConnectionsByUid,
   isPublicRule,
   liveMissingDependencies,
   liveUnavailableReason,
@@ -13,6 +14,29 @@ import {
   topologyConnectionLabel,
   topologyResourceTypeLabel,
 } from './helpers';
+
+describe('indexConnectionsByUid', () => {
+  const a = { id: 1, source_resource_uid: 'rtb-1', target_resource_uid: 'igw-1' };
+  const b = { id: 2, source_resource_uid: 'rtb-1', target_resource_uid: 'tgw-1' };
+  const c = { id: 3, source_resource_uid: 'vpc-1', target_resource_uid: 'rtb-1' };
+  const d = { id: 4 };
+
+  it('lists the connections of each uid by source and by target, in order', () => {
+    const { bySource, byTarget } = indexConnectionsByUid([a, b, c, d]);
+    expect(bySource.get('rtb-1')).toEqual([a, b]);
+    expect(byTarget.get('rtb-1')).toEqual([c]);
+    expect(bySource.get('igw-1')).toBeUndefined();
+    // A missing uid is indexed under '', as the per-row comparison it replaces matched it.
+    expect(bySource.get('')).toEqual([d]);
+    expect(byTarget.get('')).toEqual([d]);
+  });
+
+  it('is empty for no connections', () => {
+    const { bySource, byTarget } = indexConnectionsByUid([]);
+    expect(bySource.size).toBe(0);
+    expect(byTarget.size).toBe(0);
+  });
+});
 
 describe('addProviderFromSearch', () => {
   const offered = ['aws', 'azure', 'gcp'];

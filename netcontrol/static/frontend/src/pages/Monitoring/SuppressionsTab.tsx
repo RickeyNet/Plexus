@@ -8,7 +8,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
-import { groupLabel, useInventoryGroupsFull } from '@/api/inventory';
+import { groupLabel, useHostOptions, useInventoryGroupsFull } from '@/api/inventory';
 import {
   useAlertSuppressions,
   useCreateSuppression,
@@ -98,7 +98,7 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
   const createMut = useCreateSuppression();
   // Kept mounted so a cancelled draft survives a reopen; only the query waits for the open.
   const groups = useInventoryGroupsFull(true, isOpen);
-  const allHosts = (groups.data ?? []).flatMap((g) => (g.hosts ?? []).map((h) => ({ ...h, group_name: groupLabel(g) })));
+  const hosts = useHostOptions(isOpen);
 
   const now = new Date();
   const [name, setName] = useState('');
@@ -208,7 +208,7 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Host (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
             <option value="">All Hosts</option>
-            {allHosts.map((h) => (
+            {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}
           </select>

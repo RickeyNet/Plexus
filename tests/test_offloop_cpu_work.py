@@ -7,6 +7,8 @@
      group scope applied to the bulk read.
   3. Inventory CSV/YAML export and report renders: the same bytes as the
      inline serialization they replace.
+  4. Backup masking and the change simulation of the lab and risk analysis
+     run in a worker thread and return what the functions return.
 
 Every name and address below is invented test data.
 """
@@ -16,16 +18,20 @@ from __future__ import annotations
 import asyncio
 import csv
 import io
+import json
 import re
+import threading
 import zipfile
 
 import netcontrol.routes.config_backups as config_backups
 import netcontrol.routes.config_drift as drift_routes
 import netcontrol.routes.reporting as reporting
+import netcontrol.routes.risk_analysis as risk_analysis
 import pytest
 import routes.database as db_module
 import yaml
 from netcontrol.bulk_import import host_csv_header, host_csv_row, host_export_records
+from netcontrol.routes import opnsense_masking, shared
 from routes.crypto import encrypt
 
 from mcp_helpers import admin_client
@@ -280,3 +286,116 @@ def test_report_csv_and_pdf_exports_are_unchanged(admin, monkeypatch):
     assert got_pdf.status_code == 200, got_pdf.text
     assert got_pdf.content == reporting._render_tabular_pdf("Plexus IPAM Subnet Utilization", REPORT_ROWS)
     assert got_pdf.content.startswith(b"%PDF-1.4")
+
+
+def test_report_run_csv_parses_its_result_in_a_thread(admin, monkeypatch):
+    run = _run(db_module.create_report_run(None, "availability"))
+    run_id = int(run["id"])
+    _run(db_module.complete_report_run(run_id, json.dumps(REPORT_ROWS), len(REPORT_ROWS)))
+    threads: list[int] = []
+    real = reporting._result_json_to_csv
+
+    def _recording(result_json):
+        threads.append(threading.get_ident())
+        return real(result_json)
+
+    monkeypatch.setattr(reporting, "_result_json_to_csv", _recording)
+    got = admin.get(f"/api/reports/runs/{run_id}/csv")
+    assert got.status_code == 200, got.text
+    assert got.content == reporting._rows_to_csv(REPORT_ROWS).encode("utf-8")
+    assert threads and threads[0] != threading.get_ident()
+    # An unreadable or non-list result is an empty CSV, as before.
+    assert real("not json") == real('{"rows": 1}') == ""
+
+
+# ── 4. Masking and change simulation in a worker thread ─────────────────────
+
+
+IOS_CONFIG = "\n".join(
+    [
+        "hostname edge-thread-01",
+        "enable secret 5 $1$abcd$EXAMPLEEXAMPLEEXAMPLE0",
+        "interface GigabitEthernet0/1",
+        " ip address 192.0.2.1 255.255.255.0",
+        " ip ospf authentication-key 7 0822455D0A16",
+        "ip http server",
+        "snmp-server community EXAMPLE-RO RO",
+        "end",
+    ]
+)
+OPNSENSE_XML = (
+    '<?xml version="1.0"?>\n<opnsense>\n  <system>\n    <user>\n      <name>root</name>\n'
+    "      <password>$2y$10$EXAMPLEEXAMPLEEXAMPLE</password>\n    </user>\n  </system>\n"
+    "  <revision>\n    <time>1700000000.0</time>\n    <username>root</username>\n"
+    "    <description>edit</description>\n  </revision>\n</opnsense>\n"
+)
+
+
+def _old_simulation(current_config: str, commands: list[str]) -> str:
+    """``_simulate_config_change`` as it was written before it kept each
+    line's lowercased form."""
+    result_lines = list(current_config.splitlines())
+    for cmd in commands:
+        stripped = cmd.strip()
+        if not stripped or stripped.startswith("!") or stripped.startswith("#"):
+            continue
+        if stripped.lower().startswith("no "):
+            positive = stripped[3:].strip()
+            result_lines = [line for line in result_lines if positive.lower() not in line.lower().strip()]
+        else:
+            result_lines.append(stripped)
+    return "\n".join(result_lines)
+
+
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [],
+        ["no ip http server"],
+        ["interface Loopback9", " IP Address 203.0.113.9 255.255.255.255", "NO ip address 203.0.113.9"],
+        ["! comment", "# comment", "", "no   snmp-server COMMUNITY", "no Interface gigabitethernet0/1"],
+        ["no ip", "logging host 198.51.100.5", "no LOGGING"],
+    ],
+)
+def test_change_simulation_is_unchanged(commands):
+    assert risk_analysis._simulate_config_change(IOS_CONFIG, commands) == _old_simulation(IOS_CONFIG, commands)
+
+
+async def test_thread_wrappers_return_what_the_functions_do(monkeypatch):
+    loop_thread = threading.get_ident()
+    seen: dict[str, int] = {}
+
+    def recording(module, name):
+        real = getattr(module, name)
+
+        def wrapper(*args, **kwargs):
+            seen[name] = threading.get_ident()
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(module, name, wrapper)
+        return real
+
+    redact = recording(shared, "redact_config_text")
+    drift_form = recording(opnsense_masking, "drift_form")
+    revision_of = recording(opnsense_masking, "revision_of")
+    mask_record = recording(opnsense_masking, "mask_record")
+    simulate = recording(risk_analysis, "_simulate_config_change")
+
+    assert await shared.redact_config_text_async(IOS_CONFIG, keep_lines=True) == redact(IOS_CONFIG, keep_lines=True)
+    assert await shared.redact_config_text_async(IOS_CONFIG) == redact(IOS_CONFIG)
+    assert "EXAMPLE-RO" not in await shared.redact_config_text_async(IOS_CONFIG)
+    assert await shared.opnsense_drift_form_async(OPNSENSE_XML) == drift_form(OPNSENSE_XML)
+    assert await shared.opnsense_revision_of_async(OPNSENSE_XML) == revision_of(OPNSENSE_XML)
+    record = {"device_type": "opnsense", "config_text": OPNSENSE_XML, "config_text_full": ""}
+    masked = await shared.opnsense_mask_record_async(record, "config_text", "config_text_full")
+    assert masked is record and masked == mask_record(
+        {"device_type": "opnsense", "config_text": OPNSENSE_XML, "config_text_full": ""},
+        "config_text",
+        "config_text_full",
+    )
+    assert masked["secrets_masked"] is True and "EXAMPLEEXAMPLE" not in masked["config_text"]
+    commands = ["no ip http server", "logging host 198.51.100.5"]
+    assert await risk_analysis.simulate_config_change_async(IOS_CONFIG, commands) == simulate(IOS_CONFIG, commands)
+    # Each wrapper called its function, and not on the loop's thread.
+    assert set(seen) == {"redact_config_text", "drift_form", "revision_of", "mask_record", "_simulate_config_change"}
+    assert loop_thread not in seen.values()

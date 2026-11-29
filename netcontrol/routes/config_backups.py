@@ -54,6 +54,10 @@ from netcontrol.routes.shared import (
     _corr_id,
     _get_session,
     compute_config_diff_async,
+    opnsense_drift_form_async,
+    opnsense_mask_record_async,
+    opnsense_revision_of_async,
+    redact_config_text_async,
     require_credential_access,
 )
 from netcontrol.telemetry import configure_logging, increment_metric, redact_value
@@ -252,7 +256,7 @@ async def list_config_backups(
     policy_id: int | None = Query(default=None),
     limit: int = Query(default=100, ge=1, le=1000),
     status: Literal["success", "error"] | None = Query(default=None),
-):
+) -> list[dict]:
     return await db.get_config_backups(
         host_id=host_id, policy_id=policy_id, limit=limit, status=status, **await group_filter(request)
     )
@@ -266,7 +270,7 @@ async def get_config_backup_summary(request: Request):
 
 @router.get("/api/config-backups/latest-per-host")
 @scoped("list")
-async def list_latest_config_backups_per_host(request: Request):
+async def list_latest_config_backups_per_host(request: Request) -> list[dict]:
     return await db.get_latest_config_backups_per_host(**await group_filter(request))
 
 
@@ -392,16 +396,16 @@ async def get_config_backup_diff(backup_id: int, request: Request = None):
     if opnsense:
         extra = {
             "secrets_masked": True,
-            "revision": opnsense_masking.revision_of(current_text),
-            "previous_revision": opnsense_masking.revision_of(previous_text),
+            "revision": await opnsense_revision_of_async(current_text),
+            "previous_revision": await opnsense_revision_of_async(previous_text),
         }
-        previous_text = opnsense_masking.drift_form(previous_text)
-        current_text = opnsense_masking.drift_form(current_text)
+        previous_text = await opnsense_drift_form_async(previous_text)
+        current_text = await opnsense_drift_form_async(current_text)
     elif not await _sees_raw(request, current.get("host_id")):
         # A changed secret shows as a changed (masked) line, never its value.
         extra = {"secrets_masked": True}
-        previous_text = redact_config_text(previous_text, keep_lines=True)
-        current_text = redact_config_text(current_text, keep_lines=True)
+        previous_text = await redact_config_text_async(previous_text, keep_lines=True)
+        current_text = await redact_config_text_async(current_text, keep_lines=True)
     diff_text, added, removed = await compute_config_diff_async(
         previous_text,
         current_text,
@@ -594,13 +598,13 @@ async def get_config_backup_detail(backup_id: int, request: Request):
     release."""
     backup = await _require_backup(request, backup_id)
     raw = str(backup.get("config_text") or "")
-    masked = opnsense_masking.mask_record(backup, "config_text", "config_text_full")
+    masked = await opnsense_mask_record_async(backup, "config_text", "config_text_full")
     if masked and masked.get("secrets_masked"):
-        masked["revision"] = opnsense_masking.revision_of(raw)
+        masked["revision"] = await opnsense_revision_of_async(raw)
     elif masked and not await _sees_raw(request, backup.get("host_id")):
         for field in ("config_text", "config_text_full"):
             if isinstance(masked.get(field), str):
-                masked[field] = redact_config_text(masked[field])
+                masked[field] = await redact_config_text_async(masked[field])
         masked["secrets_masked"] = True
     return masked
 

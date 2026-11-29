@@ -1,7 +1,8 @@
 import { useId, useState } from 'react';
 
 import { groupLabel } from '@/api/inventory';
-import { useCreateInventoryGroup, type InventoryGroupLite } from '@/api/topology';
+import { useCreateInventoryGroup } from '@/api/inventory';
+import type { InventoryGroupLite } from '@/api/topology';
 
 const NEW_GROUP = '__new__';
 

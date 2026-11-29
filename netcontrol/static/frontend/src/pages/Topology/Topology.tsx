@@ -423,8 +423,8 @@ export function Topology() {
   applyUtilizationRef.current = applyUtilizationUpdate;
   useEffect(() => {
     if (!utilOverlay) return;
-    return openUtilizationStream(30, (edges) => applyUtilizationRef.current(edges));
-  }, [utilOverlay]);
+    return openUtilizationStream(30, (edges) => applyUtilizationRef.current(edges), groupId);
+  }, [utilOverlay, groupId]);
 
   useEffect(() => {
     refreshEdgeStyles();

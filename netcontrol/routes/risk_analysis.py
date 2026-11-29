@@ -246,8 +246,8 @@ def _simulate_config_change(current_config: str, commands: list[str]) -> str:
     This is a best-effort simulation - real device behavior may differ.
     For 'no <command>' lines, we attempt to remove the matching line.
     """
-    lines = current_config.splitlines()
-    result_lines = list(lines)
+    # Each line with its lowercased form, computed once for every "no" match.
+    result_lines = [(line, line.lower().strip()) for line in current_config.splitlines()]
 
     for cmd in commands:
         stripped = cmd.strip()
@@ -256,13 +256,20 @@ def _simulate_config_change(current_config: str, commands: list[str]) -> str:
 
         if stripped.lower().startswith("no "):
             # Try to remove the matching positive form
-            positive = stripped[3:].strip()
-            result_lines = [line for line in result_lines if positive.lower() not in line.lower().strip()]
+            positive = stripped[3:].strip().lower()
+            result_lines = [pair for pair in result_lines if positive not in pair[1]]
         else:
             # Append the command (simplified - real IOS merges into sections)
-            result_lines.append(stripped)
+            result_lines.append((stripped, stripped.lower()))
 
-    return "\n".join(result_lines)
+    return "\n".join(line for line, _ in result_lines)
+
+
+async def simulate_config_change_async(current_config: str, commands: list[str]) -> str:
+    """``_simulate_config_change`` in a worker thread: on a large config with
+    many ``no`` commands it is seconds of CPU, which would stall every
+    request sharing the event loop."""
+    return await asyncio.to_thread(_simulate_config_change, current_config, commands)
 
 
 def _compute_risk_score(
@@ -369,7 +376,7 @@ async def _run_risk_analysis_for_host(
     affected_areas = _classify_change_areas(commands)
 
     # 3. Simulate config change
-    simulated_config = _simulate_config_change(current_config, commands)
+    simulated_config = await simulate_config_change_async(current_config, commands)
 
     # 4. Compute diff
     diff_text, diff_added, diff_removed = await compute_config_diff_async(
@@ -697,7 +704,7 @@ async def run_offline_risk_analysis(request: Request):
         raise HTTPException(status_code=400, detail="No current config provided")
 
     affected_areas = _classify_change_areas(commands)
-    simulated_config = _simulate_config_change(current_config, commands)
+    simulated_config = await simulate_config_change_async(current_config, commands)
     diff_text, diff_added, diff_removed = await compute_config_diff_async(
         current_config,
         simulated_config,

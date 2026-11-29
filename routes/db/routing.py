@@ -20,6 +20,7 @@ import routes.database as _dbcore
 from routes.database import _is_unique_violation, _safe_dynamic_update, rows_to_list
 from routes.db.change_events import tracks_changes
 from routes.db.custom_fields import _marks, _now
+from routes.db.like import like_contains as _like
 
 __all__ = [
     "autonomous_system_usage",
@@ -115,11 +116,6 @@ async def _delete(table: str, row_id: int) -> bool:
         return (cursor.rowcount or 0) > 0
     finally:
         await db.close()
-
-
-def _like(search: str) -> str:
-    escaped = search.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
 
 
 def _stamps(row: dict) -> dict:

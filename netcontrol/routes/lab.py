@@ -71,7 +71,7 @@ from netcontrol.routes.deployments import plan_deployment
 from netcontrol.routes.risk_analysis import (
     _classify_change_areas,
     _compute_risk_score,
-    _simulate_config_change,
+    simulate_config_change_async,
 )
 from netcontrol.routes.shared import (
     _audit,
@@ -600,7 +600,7 @@ async def simulate(device_id: int, body: SimulateRequest, request: Request):
     pre_config = device.get("running_config", "") or ""
 
     affected_areas = _classify_change_areas(commands)
-    post_config = _simulate_config_change(pre_config, commands)
+    post_config = await simulate_config_change_async(pre_config, commands)
     diff_text, diff_added, diff_removed = await compute_config_diff_async(
         pre_config,
         post_config,

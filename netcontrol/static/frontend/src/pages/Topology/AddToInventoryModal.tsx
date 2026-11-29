@@ -1,7 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { useInventoryGroups } from '@/api/inventory';
-import { useAddHost } from '@/api/topology';
+import { useAddHost, useInventoryGroups } from '@/api/inventory';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 
@@ -33,8 +32,8 @@ export function AddToInventoryModal({ isOpen, hostname, ip, extNodeId, onClose, 
       const result = await addHost.mutateAsync({
         groupId: selectedGroupId,
         hostname,
-        ipAddress: ip,
-        deviceType: 'unknown',
+        ip_address: ip,
+        device_type: 'unknown',
       });
       onAdded({ groupId: selectedGroupId, groupName, newHostId: result.id, extNodeId });
       onClose();

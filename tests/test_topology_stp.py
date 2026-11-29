@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import netcontrol.routes.state as state_module
@@ -163,7 +164,7 @@ async def test_collect_stp_snapshot_for_host(monkeypatch):
         time_since_oid: {f"{time_since_oid}.0": "42"},
     }
 
-    async def fake_walk(ip, timeout_s, cfg, base_oid, max_rows=500):
+    async def fake_walk(ip, timeout_s, cfg, base_oid, max_rows=500, engine=None):
         return walk_responses.get(base_oid, {})
 
     monkeypatch.setattr(topology_module, "_snmp_walk", fake_walk)
@@ -197,7 +198,7 @@ def test_snmp_cfg_for_vlan_appends_vlan_to_v2c_community():
 async def test_discover_vlan_ids_for_host_from_qbridge(monkeypatch):
     base_oid = "1.3.6.1.2.1.17.7.1.4.3.1.1"
 
-    async def fake_walk(ip, timeout_s, cfg, oid, max_rows=500):
+    async def fake_walk(ip, timeout_s, cfg, oid, max_rows=500, engine=None):
         assert oid == base_oid
         return {
             f"{base_oid}.1": "default",
@@ -403,7 +404,7 @@ async def test_discover_topology_stp_route_all_vlans(monkeypatch):
     monkeypatch.setattr(topology_module, "_record_stp_events_for_host", AsyncMock(return_value=None))
     monkeypatch.setattr(topology_module, "_discover_vlan_ids_for_host", AsyncMock(return_value=[1, 10]))
 
-    async def fake_collect(host, cfg, vlan_id=1, timeout_seconds=5.0):
+    async def fake_collect(host, cfg, vlan_id=1, timeout_seconds=5.0, engine=None):
         return {
             "host_id": host["id"],
             "vlan_id": vlan_id,
@@ -442,6 +443,63 @@ async def test_discover_topology_stp_route_all_vlans(monkeypatch):
     assert result["ports_collected"] == 2
     assert result["all_vlans"] is True
     assert result["vlans_scanned"] == [1, 10]
+
+
+@pytest.mark.asyncio
+async def test_an_stp_scan_walks_each_host_through_one_engine(monkeypatch):
+    """The VLAN discovery and every VLAN's walks of a host share one engine,
+    closed when the host is done; another host gets its own."""
+    import netcontrol.routes.snmp as snmp_module
+
+    class _Engine:
+        closed = False
+
+        def close_dispatcher(self):
+            self.closed = True
+
+    built: list[_Engine] = []
+
+    def _new_engine():
+        built.append(_Engine())
+        return built[-1]
+
+    used: dict[str, list[object]] = {}
+    vlan_oid = "1.3.6.1.2.1.17.7.1.4.3.1.1"
+
+    async def walk(ip, _timeout, _cfg, oid, max_rows=500, engine=None):
+        used.setdefault(ip, []).append(engine)
+        await asyncio.sleep(0)
+        return {f"{vlan_oid}.1": "default", f"{vlan_oid}.10": "users"} if oid == vlan_oid else {}
+
+    fake_hosts = [
+        {"id": 100, "hostname": "sw-a", "ip_address": "192.0.2.51", "group_id": 1, "address_confirmed": 1},
+        {"id": 101, "hostname": "sw-b", "ip_address": "192.0.2.52", "group_id": 1, "address_confirmed": 1},
+    ]
+    monkeypatch.setattr(snmp_module, "PYSMNP_AVAILABLE", True)
+    monkeypatch.setattr(snmp_module, "SnmpEngine", _new_engine)
+    monkeypatch.setattr(topology_module, "_snmp_walk", walk)
+    monkeypatch.setattr(topology_module.db, "get_all_groups", AsyncMock(return_value=[{"id": 1, "name": "core"}]))
+    monkeypatch.setattr(topology_module.db, "get_hosts_for_group", AsyncMock(return_value=fake_hosts))
+    monkeypatch.setattr(topology_module.db, "get_stp_port_states", AsyncMock(return_value=[]))
+    monkeypatch.setattr(topology_module.db, "delete_stp_port_states_for_host", AsyncMock(return_value=0))
+    monkeypatch.setattr(topology_module.db, "get_stp_root_policies", AsyncMock(return_value=[]))
+    monkeypatch.setattr(topology_module.db, "upsert_stp_port_state", AsyncMock(return_value=1))
+    monkeypatch.setattr(topology_module.db, "get_stp_topology_events_count", AsyncMock(return_value=0))
+    monkeypatch.setattr(topology_module, "_record_stp_events_for_host", AsyncMock(return_value=None))
+
+    def _resolve_snmp(_group_id):
+        return {"enabled": True, "version": "2c", "community": "public"}
+
+    monkeypatch.setattr(state_module, "_resolve_snmp_discovery_config", _resolve_snmp)
+    monkeypatch.setattr(topology_module.state, "_resolve_snmp_discovery_config", _resolve_snmp)
+
+    result = await topology_module.discover_topology_stp(vlan_id=1, all_vlans=True, max_vlans=16)
+    assert result["vlans_scanned"] == [1, 10]
+    assert len(built) == 2 and all(engine.closed for engine in built)
+    # One VLAN discovery walk and nine walks per VLAN, all through the host's engine.
+    assert [len(used[ip]) for ip in ("192.0.2.51", "192.0.2.52")] == [19, 19]
+    first, second = set(used["192.0.2.51"]), set(used["192.0.2.52"])
+    assert len(first) == 1 and len(second) == 1 and first | second == set(built)
 
 
 @pytest.mark.asyncio
