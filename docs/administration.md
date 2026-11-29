@@ -125,7 +125,10 @@ access tokens keep working.
   keep working.
 - `api-token` is reserved in any case: it is the name the server API token
   acts under, so no account may take it. An external sign-in under that
-  name is refused and audited (`auth` / `login.adopt_refused`).
+  name is refused and audited (`auth` / `login.adopt_refused`). `unknown`
+  is reserved in the same way: it is what an upgrade campaign records as
+  its creator when the server API token created it. An account that
+  already carries one of these names keeps working.
 - A name that starts with `(deleted` is reserved in the same way: it is how
   Plexus stores the owner of what a deleted user left behind (see
   "What a user owns" under [Rules worth knowing](#rules-worth-knowing)).

@@ -335,7 +335,9 @@ users' credentials). It exists for CI/CD and machine-to-machine use
 for service credentials and secret variables, and what it creates has no
 owner. Routes that act on the caller's own account or history (password
 change, profile, tool history, group order) answer `401`: the token is not
-a user. Consequences:
+a user. A job or config capture it starts is stored as launched by
+`api-token`, a name no account can take: at the queue the job counts as the
+token, and only an admin or the token reads or controls it. Consequences:
 
 - Treat the API token like a root credential: store it in a secrets
   manager, rotate it, and never send it over plaintext HTTP (federation

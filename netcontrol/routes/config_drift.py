@@ -22,6 +22,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from pydantic import BaseModel
 
 import netcontrol.routes.state as state
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.db_errors import client_error_for
 from netcontrol.object_scope import (
@@ -51,7 +52,7 @@ from netcontrol.routes.shared import (
     _corr_id,
     _get_session,
     _push_config_to_device,
-    is_owner_or_admin,
+    caller_is_admin,
     limit_websocket,
     require_credential_access,
     supervise_task,
@@ -173,6 +174,25 @@ def _job_visible(scope: ObjectScope, job: dict) -> bool:
 
 def _group_ids(hosts: list[dict]) -> list[int | None]:
     return sorted({h.get("group_id") for h in hosts}, key=lambda g: (g is None, g or 0))
+
+
+def _launcher(session: dict | None) -> dict:
+    """Who started a capture or revert job, as its record holds it: the name
+    (the server API token's for a request without a session) and the user
+    id. The job is matched to its launcher by the id (``_is_launcher``): the
+    record stays listed after the job ends, and in that time a name can pass
+    to another account, an id cannot."""
+    return {
+        "launched_by": session["user"] if session else API_TOKEN_USER,
+        "launched_by_id": session.get("user_id") if session else None,
+    }
+
+
+def _is_launcher(job: dict, session: dict | None) -> bool:
+    """Whether ``session`` is the account that started ``job``. A job of the
+    server API token has no launcher account: it is for admins."""
+    launcher_id = job.get("launched_by_id")
+    return launcher_id is not None and session is not None and session.get("user_id") == launcher_id
 
 
 NO_CREDENTIAL_MESSAGE = (
@@ -1087,8 +1107,8 @@ async def capture_config_job(body: ConfigGroupCaptureRequest, request: Request):
         raise HTTPException(status_code=404, detail="No hosts found in group")
     cred = await _capture_credential(request, body.credential_id)
 
-    session = _get_session(request)
-    launched_by = session["user"] if session else "admin"
+    launcher = _launcher(_get_session(request))
+    launched_by = launcher["launched_by"]
     job_id = str(uuid.uuid4())
     _capture_jobs[job_id] = {
         "job_id": job_id,
@@ -1096,7 +1116,7 @@ async def capture_config_job(body: ConfigGroupCaptureRequest, request: Request):
         "started_at": datetime.now(UTC).isoformat(),
         "finished_at": None,
         "output_lines": [],
-        "launched_by": launched_by,
+        **launcher,
         "group_ids": _group_ids(hosts),
     }
 
@@ -1122,8 +1142,8 @@ async def capture_config_single_job(body: ConfigSnapshotCaptureRequest, request:
     host = await require_host(request, body.host_id, write=True)
     cred = await _capture_credential(request, body.credential_id)
 
-    session = _get_session(request)
-    launched_by = session["user"] if session else "admin"
+    launcher = _launcher(_get_session(request))
+    launched_by = launcher["launched_by"]
     job_id = str(uuid.uuid4())
     _capture_jobs[job_id] = {
         "job_id": job_id,
@@ -1131,7 +1151,7 @@ async def capture_config_single_job(body: ConfigSnapshotCaptureRequest, request:
         "started_at": datetime.now(UTC).isoformat(),
         "finished_at": None,
         "output_lines": [],
-        "launched_by": launched_by,
+        **launcher,
         "group_ids": _group_ids([host]),
     }
 
@@ -1159,7 +1179,7 @@ async def get_capture_job(job_id: str, request: Request):
     job = _capture_jobs.get(job_id)
     if (
         not job
-        or not await is_owner_or_admin(request, job.get("launched_by"))
+        or not (_is_launcher(job, _get_session(request)) or await caller_is_admin(request))
         or not _job_visible(await request_scope(request), job)
     ):
         raise HTTPException(status_code=404, detail="Capture job not found")
@@ -1206,7 +1226,7 @@ async def websocket_config_capture(websocket: WebSocket, job_id: str):
     # Object-level authz: only the job's launcher (or an admin) may stream its
     # device output. UUID keys already make cross-user enumeration impractical;
     # this closes the gap for defense in depth (matches the jobs WS).
-    if user.get("role") != "admin" and job.get("launched_by") != session.get("user"):
+    if user.get("role") != "admin" and not _is_launcher(job, session):
         await websocket.close(code=1008)
         return
 
@@ -1471,7 +1491,7 @@ async def revert_drift_event(body: ConfigDriftRevertRequest, request: Request):
         "output": "",
         "event_id": body.event_id,
         "host_id": event["host_id"],
-        "launched_by": user,
+        **_launcher(session),
         "group_ids": _group_ids([host]),
     }
     _revert_job_sockets[job_id] = []
@@ -1533,7 +1553,7 @@ async def ws_config_revert(websocket: WebSocket, job_id: str):
         await websocket.close()
         return
     # Object-level authz: only the job's launcher (or an admin) may stream it.
-    if user.get("role") != "admin" and job.get("launched_by") != session.get("user"):
+    if user.get("role") != "admin" and not _is_launcher(job, session):
         await websocket.close(code=1008)
         return
 

@@ -39,6 +39,7 @@ from routes.secret_resolver import (
 
 import netcontrol.routes.state as state
 from netcontrol import job_inputs
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.dynamic_groups import resolve_group, scope_for_launcher
 from netcontrol.managed_targets import (
@@ -424,10 +425,14 @@ async def _require_playbook_launch(request: Request, playbook: dict) -> None:
 
 
 async def _launcher_is_admin(launched_by: str | None) -> bool:
-    """Whether the user a job was launched by is (still) an admin. Fails
-    closed on an unknown or disabled user."""
+    """Whether the launcher of a job is (still) an admin: an enabled admin
+    account, or the server API token (admin-equivalent), whose jobs are
+    stored under its reserved name, which no account holds. Fails closed on
+    an unknown or disabled user."""
     user = await db.get_user_by_username(launched_by) if launched_by else None
-    return bool(user and not user.get("disabled") and user.get("role") == "admin")
+    if user is None:
+        return launched_by == API_TOKEN_USER
+    return bool(not user.get("disabled") and user.get("role") == "admin")
 
 
 async def _launcher_may_run(playbook: dict, launched_by: str | None) -> bool:
@@ -1637,7 +1642,7 @@ async def launch_job(body: JobLaunch, request: Request):
     except job_inputs.JobInputError as exc:
         raise _input_error(exc)
 
-    launched_by = session["user"] if session else "admin"
+    launched_by = session["user"] if session else API_TOKEN_USER
     priority = max(0, min(4, body.priority))
     if body.depends_on and (await request_scope(request)).restricted:
         for dep_id in body.depends_on:
@@ -1740,7 +1745,7 @@ async def retry_job_endpoint(job_id: int, request: Request):
         await _require_input_scope(request, effective_input_schema(playbook)[0], _stored_params(job.get("parameters")))
     await _require_stored_secrets(request, job)
     session = _get_session(request)
-    user = session["user"] if session else "admin"
+    user = session["user"] if session else API_TOKEN_USER
 
     needs_approval = playbook_requires_approval(playbook)
     new_job_id = await queue_job_from_spec(
@@ -1777,7 +1782,7 @@ async def rerun_job_endpoint(job_id: int, request: Request):
         await _require_input_scope(request, effective_input_schema(playbook)[0], _stored_params(job.get("parameters")))
     await _require_stored_secrets(request, job)
     session = _get_session(request)
-    user = session["user"] if session else "admin"
+    user = session["user"] if session else API_TOKEN_USER
 
     needs_approval = playbook_requires_approval(playbook)
     new_job_id = await queue_job_from_spec(

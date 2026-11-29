@@ -46,7 +46,7 @@ def test_username_rules():
     assert "at least 3" in account_rules.username_problem("zo")
     assert "at most" in account_rules.username_problem("z" * 151)
     assert "control characters" in account_rules.username_problem("zara\nadmin")
-    for reserved in ("api-token", "API-Token"):
+    for reserved in ("api-token", "API-Token", "unknown", "Unknown"):
         assert account_rules.username_problem(reserved) == "This username is reserved"
         assert account_rules.is_reserved_username(f" {reserved} ")
 

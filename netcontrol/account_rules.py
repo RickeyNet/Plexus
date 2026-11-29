@@ -13,8 +13,13 @@ from netcontrol.sso import CONTROL_CHARS, USERNAME_MAX_LENGTH
 # creates are stored under this owner name, so no account may carry it.
 API_TOKEN_USER = "api-token"
 
+# What the upgrade pages record as the creator of a campaign the server API
+# token created (``netcontrol.routes.upgrades``). It is read back as "no
+# user, admins only", so no account may carry it either.
+UNKNOWN_USER = "unknown"
+
 # Names no account may take, compared without regard to case.
-RESERVED_USERNAMES = frozenset({API_TOKEN_USER})
+RESERVED_USERNAMES = frozenset({API_TOKEN_USER, UNKNOWN_USER})
 
 # How the owner of an object is stored once the account is gone
 # (``former_user_name``). No account may take a name of this form, so what a

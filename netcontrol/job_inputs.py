@@ -53,6 +53,7 @@ from typing import Any, Literal, get_args
 from routes.secret_resolver import has_secret_references, normalize_secret_name
 from routes.user_regex import compile_whole_value_regex as _whole_value_regex
 
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.custom_fields import CustomFieldError, canonical_value
 from netcontrol.routes.host_identity import host_ip_problem
 
@@ -589,10 +590,13 @@ async def user_permissions(session: dict | None) -> tuple[str, list[int]]:
 
 async def launcher_permissions(launched_by: str | None) -> tuple[str, list[int]]:
     """The role and access group ids of a job's launcher (``jobs.launched_by``)
-    when the queue starts it. Fails closed on an unknown user, as
-    ``_launcher_is_admin`` in ``netcontrol.routes.jobs`` does: an API token
-    launch is stored as ``admin`` and counts as admin only while a user of
-    that name is one."""
+    when the queue starts it. A job of the server API token is stored under
+    its reserved name, which no account holds, and counts as the token
+    (``user_permissions``). Fails closed on any other unknown user, as
+    ``_launcher_is_admin`` in ``netcontrol.routes.jobs`` does."""
     import routes.database as db
 
-    return await _role_and_groups(await db.get_user_by_username(launched_by) if launched_by else None)
+    user = await db.get_user_by_username(launched_by) if launched_by else None
+    if user is None and launched_by == API_TOKEN_USER:
+        return await user_permissions(None)
+    return await _role_and_groups(user)

@@ -34,7 +34,7 @@ from routes.crypto import decrypt
 from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
-from netcontrol.account_rules import former_user_name
+from netcontrol.account_rules import UNKNOWN_USER, former_user_name
 from netcontrol.drivers import DriverCapabilityError, get_driver
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -110,7 +110,7 @@ async def _resolve_campaign_credential(
     """
     if cred_id:
         created_by = (created_by or "").strip()
-        if created_by and created_by.lower() != "unknown":
+        if created_by and created_by.lower() != UNKNOWN_USER:
             return await require_credential_access(
                 cred_id,
                 submitter_username=created_by,
@@ -151,7 +151,7 @@ async def _resolve_campaign_credential(
     if creator_is_admin and cred.get("is_service"):
         return cred
     try:
-        if creator_user or (creator and creator.lower() != "unknown"):
+        if creator_user or (creator and creator.lower() != UNKNOWN_USER):
             return await require_credential_access(cred["id"], submitter_username=creator, allow_service=True)
         if session is not None:
             return await require_credential_access(cred["id"], session=session, allow_service=True)
@@ -199,7 +199,7 @@ async def _scheduled_run_credential(options: dict, created_by, scheduled_by: str
     Raises HTTPException like ``_resolve_campaign_credential``.
     """
     run_for = (created_by or "").strip()
-    if not run_for or run_for.lower() == "unknown":
+    if not run_for or run_for.lower() == UNKNOWN_USER:
         run_for = (scheduled_by or "").strip() or run_for
     return await _resolve_campaign_credential(options.get("credential_id"), run_for)
 
@@ -246,7 +246,7 @@ async def _start_scheduled_phase(
         await _audit(
             "upgrades",
             "phase_execute_refused",
-            user=str(created_by or scheduled_by or "unknown"),
+            user=str(created_by or scheduled_by or UNKNOWN_USER),
             detail=f"Scheduled {phase} on campaign {campaign_id} not started: {exc.detail}",
         )
         await _mark_upgrade_operation_failed(
@@ -1012,7 +1012,7 @@ def _campaign_owner(campaign: dict) -> str | None:
     """The campaign creator's username, or None for one the API token created
     (recorded as ``unknown``), which only an admin may then act on."""
     created_by = (campaign.get("created_by") or "").strip()
-    return created_by if created_by and created_by.lower() != "unknown" else None
+    return created_by if created_by and created_by.lower() != UNKNOWN_USER else None
 
 
 async def _require_campaign(request: Request, campaign_id: int, *, write: bool = False) -> dict:
@@ -1076,7 +1076,7 @@ async def upload_image(request: Request):
 
 async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     try:
         _verify_software_images_writable()
@@ -1228,7 +1228,7 @@ async def get_image(image_id: int):
 async def update_image(image_id: int, body: ImageUpdate, request: Request):
     await require_model_write(request)
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     updated = await db.update_upgrade_image(
         image_id,
@@ -1249,7 +1249,7 @@ async def update_image(image_id: int, body: ImageUpdate, request: Request):
 async def delete_image(image_id: int, request: Request):
     await require_model_write(request)
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     img = await db.get_upgrade_image(image_id)
     if not img:
@@ -1280,7 +1280,7 @@ async def delete_image(image_id: int, request: Request):
 async def create_campaign(body: CampaignCreate, request: Request):
     """Create a new upgrade campaign with target devices."""
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
     await _require_campaign_targets(request, body.host_ids, body.ad_hoc_ips)
     mix_error = await apc_upgrade.campaign_mix_error(body.host_ids, body.ad_hoc_ips)
     if mix_error:
@@ -1399,7 +1399,7 @@ async def get_campaign(campaign_id: int, request: Request):
 async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Request):
     """Update an existing campaign's settings and device list."""
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     await _require_campaign(request, campaign_id, write=True)
     await _require_campaign_targets(request, body.host_ids, body.ad_hoc_ips)
@@ -1482,7 +1482,7 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
 @scoped("campaign")
 async def delete_campaign(campaign_id: int, request: Request):
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     await _require_campaign(request, campaign_id, write=True)
 
@@ -1594,7 +1594,7 @@ async def delete_backup(filename: str, request: Request):
     """Delete a specific backup file."""
     await refuse_scoped(request)
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     safe = os.path.basename(filename)
     fpath = os.path.realpath(os.path.join(BACKUPS_DIR, safe))
@@ -1620,7 +1620,7 @@ async def delete_backup(filename: str, request: Request):
 async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: Request):
     """Execute a specific phase for a campaign."""
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     if not NETMIKO_AVAILABLE:
         raise HTTPException(500, "netmiko is not installed")
@@ -1839,7 +1839,7 @@ async def cancel_campaign_devices(
 ):
     """Mark selected campaign devices cancelled for the active/stale phase."""
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     campaign = await _require_campaign(request, campaign_id, write=True)
 
@@ -1935,7 +1935,7 @@ async def confirm_device_logic_reset(campaign_id: int, device_id: int, request: 
     """Record that the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226 /
     1227) needs was done, so Transfer and Activate may run on it."""
     session = _get_session(request)
-    user = session.get("user", "unknown") if session else "unknown"
+    user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
 
     await _require_campaign(request, campaign_id, write=True)
     if campaign_id in _running_campaigns:

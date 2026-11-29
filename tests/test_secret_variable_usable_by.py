@@ -284,7 +284,8 @@ def test_api_token_and_system_callers_are_not_restricted(env):
         with pytest.raises(SecretResolutionError) as exc:
             await resolve_secrets(lines, user=("user", []))
         assert exc.value.missing == ["admin_key"]
-        # An API token launch is stored as "admin": that user is an admin here.
+        # A job of the API token is stored under the token's reserved name.
+        assert await job_inputs.launcher_permissions("api-token") == ("admin", [])
         assert (await job_inputs.launcher_permissions("admin"))[0] == "admin"
         assert await job_inputs.launcher_permissions("nobody") == ("", [])
 

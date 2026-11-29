@@ -224,9 +224,11 @@ nothing ticked, so a secret nobody set a rule on is not overlooked; tick
   access group, since launch, the job fails before it signs in, with the
   same message and no secret name in the job log. The server log names
   the secret for admins.
-- A job launched with the server API token is stored as launched by
-  `admin`; at the queue it counts as an admin only while an account named
-  `admin` exists and is an admin, as for the other queue checks.
+- A job started with the server API token (retry or **Run Live** through
+  the API) is stored as launched by `api-token`, a name no account can
+  take. At the queue it counts as the token: an admin for this rule and the
+  other queue checks, and it may use the credential stored on the job,
+  whoever owns it. Only an admin or the token can read or control it.
 - Text that names a secret is checked against the user who saves it too:
   a template or device-type variant, a secret input's default, or a
   group's SNMP discovery profile that references a secret its saver may not

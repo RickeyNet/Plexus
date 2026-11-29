@@ -723,7 +723,9 @@ async def require_credential_access(
     Rules for **user credentials** (is_service=0):
       - Strictly per-owner: ``owner_id`` must match the caller's user id.
       - Admin role does NOT grant access to another user's credential.
-      - API-token callers bypass the owner check.
+      - API-token callers bypass the owner check, and so does work the
+        token queued (``submitter_username`` is the token's reserved name,
+        which no account holds).
       - Unowned (``owner_id`` is NULL) creds are usable only by API tokens.
 
     Rules for **service credentials** (is_service=1):
@@ -811,6 +813,11 @@ async def require_credential_access(
 
     if submitter_username:
         user = await db.get_user_by_username(submitter_username)
+        if not user and submitter_username == API_TOKEN_USER:
+            # Work the server API token queued. It is stored under the
+            # token's reserved name, which no account holds, and gets the
+            # token's rule above.
+            return await _allow(cred, override=API_TOKEN_USER)
         if not user:
             # Submitter no longer exists (deleted account). Fail closed.
             raise await _deny(403, "Submitter account is no longer valid", cred)

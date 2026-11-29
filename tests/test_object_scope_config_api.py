@@ -77,6 +77,14 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _user_id(client: CsrfClient, username: str) -> int:
+    """The id of the signed-in user ``username``, from their own profile."""
+    profile = client.get("/api/auth/profile")
+    assert profile.status_code == 200, profile.text
+    assert profile.json()["username"] == username
+    return int(profile.json()["id"])
+
+
 def _not_found_alike(client: CsrfClient, url: str, hidden_id: int) -> None:
     """The hidden record answers exactly like an unknown id."""
     hidden = client.get(url.format(hidden_id))
@@ -332,6 +340,8 @@ def test_capture_jobs_and_websockets_hide_out_of_scope_hosts(abc, scoped, drift,
     assert config_drift._capture_jobs[job_id]["group_ids"] == [abc["B"]]
     assert scoped.get(f"/api/config-drift/capture-job/{job_id}").status_code == 200
 
+    launcher_id = _user_id(scoped, "config-ops")
+
     def _job(group_id: int) -> dict:
         return {
             "job_id": "x",
@@ -341,6 +351,7 @@ def test_capture_jobs_and_websockets_hide_out_of_scope_hosts(abc, scoped, drift,
             "output_lines": ["edge\n"],
             "output": "edge\n",
             "launched_by": "config-ops",
+            "launched_by_id": launcher_id,
             "group_ids": [group_id],
         }
 
@@ -364,23 +375,27 @@ def test_capture_jobs_and_websockets_hide_out_of_scope_hosts(abc, scoped, drift,
 
 def test_capture_job_status_is_for_its_launcher_or_an_admin(admin, abc, monkeypatch):
     """The HTTP twin of /ws/config-capture checks the launcher like the
-    socket does; another user's job answers like an unknown one."""
+    socket does; another user's job answers like an unknown one. The
+    launcher is the account that started the job (its id): the name the
+    record also holds decides nothing."""
+    everyone = user_client(admin, "all-capture", features=["config-drift"])
+    own_id = _user_id(everyone, "all-capture")
     job = {
         "job_id": "other-capture",
         "status": "completed",
         "started_at": "",
         "finished_at": "",
         "output_lines": ["hostname edge-1\n"],
-        "launched_by": "someone-else",
+        "launched_by": "all-capture",
+        "launched_by_id": own_id + 1000,
         "group_ids": [abc["B"]],
     }
     monkeypatch.setitem(config_drift._capture_jobs, "other-capture", job)
-    everyone = user_client(admin, "all-capture", features=["config-drift"])
     other = everyone.get("/api/config-drift/capture-job/other-capture")
     unknown = everyone.get("/api/config-drift/capture-job/no-such-capture")
     expected = (404, _error("Capture job not found"))
     assert (other.status_code, other.json()) == (unknown.status_code, unknown.json()) == expected
-    monkeypatch.setitem(config_drift._capture_jobs, "own-capture", {**job, "launched_by": "all-capture"})
+    monkeypatch.setitem(config_drift._capture_jobs, "own-capture", {**job, "launched_by_id": own_id})
     assert everyone.get("/api/config-drift/capture-job/own-capture").status_code == 200
     assert admin.get("/api/config-drift/capture-job/other-capture").json()["output"] == "hostname edge-1\n"
 
