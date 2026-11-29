@@ -39,8 +39,11 @@ def test_shared_approval_rules():
     for approver, requester in (("ALICE", "alice"), ("alice", "Alice "), ("Stra\u00dfe", "STRASSE")):
         with pytest.raises(HTTPException):
             require_different_approver(approver, requester)
-    # The API token has no user name: nothing to compare.
+    # The API token decides under its reserved name: another's request, not its own.
     require_different_approver("", "alice")
+    require_different_approver("", "")
+    with pytest.raises(HTTPException):
+        require_different_approver("", "api-token")
     assert decision_audit_detail("id=7", "") == "id=7"
     assert decision_audit_detail("id=7", "x" * 100) == "id=7 comment=" + "x" * 80
     with pytest.raises(ValueError):

@@ -57,7 +57,7 @@ async def _user(username: str, role: str = "user") -> dict:
     return user
 
 
-async def _job_of(launched_by: str, *, status: str = "queued") -> tuple[int, int]:
+async def _job_of(launched_by: str, *, status: str = "queued", approval_required: bool = False) -> tuple[int, int]:
     """A job on one inventory host with the personal credential of a user
     named ``tok-alice``, stored as launched by ``launched_by``. Returns the
     job id and the credential id."""
@@ -66,7 +66,16 @@ async def _job_of(launched_by: str, *, status: str = "queued") -> tuple[int, int
     gid = await db.create_group("tok-edge")
     host = await db.add_host(gid, "tok-edge1", HOST_IP, address_confirmed=True)
     playbook_id = await db.create_playbook("tok-recorder", _TokenWorkRecorder.filename)
-    job_id = await db.create_job(playbook_id, gid, cred, None, True, launched_by=launched_by, host_ids=[host])
+    job_id = await db.create_job(
+        playbook_id,
+        gid,
+        cred,
+        None,
+        True,
+        launched_by=launched_by,
+        host_ids=[host],
+        approval_required=approval_required,
+    )
     if status != "queued":
         await db.finish_job(job_id, status=status)
     return job_id, cred
@@ -196,6 +205,37 @@ def test_a_job_started_again_with_the_token_is_the_tokens(admin, token, monkeypa
     events = asyncio.run(db.get_audit_events(limit=50, category="jobs"))
     launches = [e for e in events if f"new job {new_id}" in e["detail"] or f"live job {new_id}" in e["detail"]]
     assert [e["user"] for e in launches] == [API_TOKEN_USER]
+
+
+def test_the_token_cannot_approve_a_job_the_token_started(admin, token, monkeypatch):
+    async def _idle():
+        return None
+
+    monkeypatch.setattr(jobs_module, "_process_job_queue", _idle)
+    own, _cred = asyncio.run(_job_of(API_TOKEN_USER, approval_required=True))
+
+    # Its own request is not offered to it and cannot be decided by it.
+    assert own not in [j["id"] for j in token.get("/api/jobs/approvals").json()]
+    for decision in ("approve", "deny"):
+        refused = token.post(f"/api/jobs/{own}/{decision}", json={})
+        assert refused.status_code == 403, refused.text
+        assert "four-eyes" in refused.text
+    assert asyncio.run(db.get_job(own))["status"] == db.JOB_PENDING_APPROVAL
+
+    # A signed-in admin decides it.
+    assert own in [j["id"] for j in admin.get("/api/jobs/approvals").json()]
+    assert admin.post(f"/api/jobs/{own}/approve", json={}).status_code == 200
+
+
+def test_the_token_still_approves_a_users_job(admin, token, monkeypatch):
+    async def _idle():
+        return None
+
+    monkeypatch.setattr(jobs_module, "_process_job_queue", _idle)
+    theirs, _cred = asyncio.run(_job_of("tok-alice", approval_required=True))
+
+    assert theirs in [j["id"] for j in token.get("/api/jobs/approvals").json()]
+    assert token.post(f"/api/jobs/{theirs}/approve", json={}).status_code == 200
 
 
 def _capture_host(admin: CsrfClient) -> int:

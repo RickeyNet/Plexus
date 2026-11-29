@@ -757,3 +757,97 @@ def test_username_attribute_setting_is_an_attribute_name():
     assert saved("uid") == "uid"
     assert saved("uid)(objectClass=*") == ""
     assert saved("") == ""
+
+
+# ── the account is bound to the directory entry ──────────────────────────────
+
+_GUID_A = bytes(range(16))
+_ENTRY_A = "objectGUID:" + _GUID_A.hex()
+_ENTRY_B = "objectGUID:" + bytes(range(16, 32)).hex()
+
+
+async def _bound_entry(username: str) -> str:
+    return (await db_module.get_user_by_username(username))["external_id"] or ""
+
+
+@pytest.fixture
+def audits(monkeypatch):
+    events: list[tuple[str, str, str]] = []
+
+    async def fake_audit(category, action, user="", detail="", correlation_id=""):
+        events.append((action, user, detail))
+
+    monkeypatch.setattr(auth, "_audit", fake_audit)
+    return events
+
+
+def test_the_entry_identifier_is_read_from_either_directory_kind():
+    assert auth._ldap_entry_id({"objectGUID": [_GUID_A]}) == _ENTRY_A
+    # Attribute names are not case sensitive, and a UUID is compared in one case.
+    uuid = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+    assert auth._ldap_entry_id({"entryuuid": [uuid.encode()]}) == "entryUUID:" + uuid.lower()
+    assert auth._ldap_entry_id({"objectGUID": [b""], "entryUUID": []}) == ""
+    assert auth._ldap_entry_id({}) == ""
+    assert set(auth._LDAP_ENTRY_ID_ATTRS) <= set(auth._ldap_user_attr_names({}))
+
+
+def test_a_sign_in_reports_the_entry_it_read(monkeypatch):
+    fake = FakeLdapModule(search_hook=lambda base, flt: [_named_entry(objectGUID=[_GUID_A])])
+    _install_fake_ldap(monkeypatch, fake)
+
+    ok, _status, attrs = auth._ldap_authenticate_sync("jdoe", "user-pass", dict(_SEARCH_CFG))
+    assert ok and attrs["entry_id"] == _ENTRY_A
+
+    fake = FakeLdapModule(search_hook=lambda base, flt: [_named_entry()])
+    _install_fake_ldap(monkeypatch, fake)
+    ok, _status, attrs = auth._ldap_authenticate_sync("jdoe", "user-pass", dict(_SEARCH_CFG))
+    assert ok and attrs["entry_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_a_reused_login_name_does_not_reach_the_previous_persons_account(monkeypatch, audits):
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+
+    first = await app_module.upsert_ldap_user("jdoe", {"entry_id": _ENTRY_A, "display_name": "Jo Doe", **_NO_GROUPS})
+    assert await _bound_entry("jdoe") == _ENTRY_A
+    again = await app_module.upsert_ldap_user("JDOE", {"entry_id": _ENTRY_A, "display_name": "Jo Doe", **_NO_GROUPS})
+    assert again["id"] == first["id"]
+
+    # The directory gave the name to a new entry, which is in the admin group.
+    other = {"entry_id": _ENTRY_B, "display_name": "Jay Doe", **_ADMIN_GROUPS}
+    assert await app_module.upsert_ldap_user("jdoe", other) is None
+    stored = await db_module.get_user_by_username("jdoe")
+    assert (stored["role"], stored["display_name"], stored["external_id"]) == ("user", "Jo Doe", _ENTRY_A)
+    ((action, user, detail),) = audits
+    assert (action, user) == ("login.adopt_refused", "jdoe")
+    assert "directory entry does not match the bound entry" in detail
+
+
+@pytest.mark.asyncio
+async def test_an_account_from_before_is_bound_at_its_next_sign_in(monkeypatch):
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+    await db_module.create_user("legacy", "hash", "salt", role="user", auth_provider="ldap")
+
+    # A sign-in that reads no identifier is let in and binds nothing.
+    assert await app_module.upsert_ldap_user("legacy", _NO_GROUPS) is not None
+    assert await _bound_entry("legacy") == ""
+
+    assert await app_module.upsert_ldap_user("legacy", {"entry_id": _ENTRY_A, **_NO_GROUPS}) is not None
+    assert await _bound_entry("legacy") == _ENTRY_A
+    # Without an identifier there is nothing to compare; the binding stays.
+    assert await app_module.upsert_ldap_user("legacy", _NO_GROUPS) is not None
+    assert await _bound_entry("legacy") == _ENTRY_A
+
+
+@pytest.mark.asyncio
+async def test_a_disabled_account_is_not_bound(monkeypatch):
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+    user_id = await db_module.create_user("gone", "hash", "salt", role="user", auth_provider="ldap")
+    await db_module.update_user_admin(user_id, disabled=True)
+
+    user = await app_module.upsert_ldap_user("gone", {"entry_id": _ENTRY_A, **_NO_GROUPS})
+    assert user["disabled"]
+    assert await _bound_entry("gone") == ""

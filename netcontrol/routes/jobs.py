@@ -1415,11 +1415,12 @@ async def _require_approver(request: Request) -> str:
 async def list_job_approvals(request: Request, limit: int = Query(200, ge=1, le=500)):
     """Jobs awaiting approval that the caller may decide: within the
     caller's object scope (every target writable) and not launched by the
-    caller (no self-approval)."""
+    caller (no self-approval; the API token's own jobs carry its reserved
+    name)."""
     user = await _require_approver(request)
     scope = await request_scope(request)
     scope_filter = {} if scope.unrestricted else {"group_ids": scope.write_groups, "launched_by": user}
-    return await db.get_jobs_pending_approval(exclude_launched_by=user or None, limit=limit, **scope_filter)
+    return await db.get_jobs_pending_approval(exclude_launched_by=user or API_TOKEN_USER, limit=limit, **scope_filter)
 
 
 async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, approve: bool) -> dict:

@@ -308,6 +308,21 @@ to present it.
   differ only in case"): delete the duplicates. OIDC and SAML names stay
   exact; those accounts are bound to the IdP subject, and the subject
   finds the account when the IdP changes the person's username. An LDAP
+  account is bound to its directory entry: the first sign-in that reads
+  the entry stores its `objectGUID` (Active Directory) or `entryUUID`
+  (OpenLDAP and others) on the account, and a later sign-in under the same
+  name from another entry is refused with "Invalid username or password"
+  and audited (`login.adopt_refused`, "directory entry does not match the
+  bound entry"). So a login name the directory gives to a new person does
+  not open the previous person's account. Delete the old account to let
+  the new person in (the next sign-in creates a fresh one), or, when the
+  same person's entry was created again, set the account's provider to
+  `local` and back to `ldap` (below), which forgets the bound entry. An
+  account from before this binding is bound at its next sign-in. Nothing
+  is checked when the sign-in reads no identifier: a direct bind without
+  a Base DN, or a directory that sends neither attribute. RADIUS and
+  TACACS+ carry no such identifier, so those accounts rest on the
+  username alone. An LDAP
   account is named as the person typed their name unless **Username
   Attribute** (for example `sAMAccountName` or `uid`) is set: then the
   entry's value names the account, so a filter that accepts both a logon
@@ -323,8 +338,8 @@ to present it.
   `{"auth_provider": "ldap"}` (`local`, `ldap`, `radius`, `tacacs`, `oidc`
   or `saml`; API only). Changing the provider is how an admin hands an
   existing account to an external sign-in on purpose: it forgets the SSO
-  subject bound to the account (the next OIDC or SAML sign-in binds its
-  own), clears the account's local password, ends the account's open
+  subject or LDAP entry bound to the account (the next OIDC, SAML or LDAP
+  sign-in binds its own), clears the account's local password, ends the account's open
   sessions and is audited as `auth` / `user.provider_change`. The password
   is cleared in both directions: an account set back to `local` has none
   until an admin sets one (**Reset password**). `GET /api/admin/users`

@@ -157,7 +157,9 @@ and requester. Type an optional comment and choose:
   requester can **Retry** it, which asks for approval again.
 
 Nobody can approve or deny a job they launched, admins included (the same
-four-eyes rule as [deployments](deployments.md)). Your own jobs, and jobs
+four-eyes rule as [deployments](deployments.md)). The server API token is
+one requester too: it cannot approve or deny a job that was started with the
+token, and such a job needs a signed-in approver. Your own jobs, and jobs
 with a target outside your object scope, are not listed. The decision, who
 made it, when and the comment are kept on the job, shown in the job window
 and written to the job log and the audit log (`job.approved`,

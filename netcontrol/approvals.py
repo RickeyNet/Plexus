@@ -13,6 +13,8 @@ from __future__ import annotations
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
+from netcontrol.account_rules import API_TOKEN_USER
+
 # Longest approval comment accepted (the audit detail keeps the first 80).
 APPROVAL_COMMENT_MAX = 2000
 _AUDIT_COMMENT_CHARS = 80
@@ -25,13 +27,15 @@ class ApprovalDecision(BaseModel):
 
 
 def require_different_approver(approver: str, requester: str | None, *, requester_label: str = "creator") -> None:
-    """403 when ``approver`` is the person who asked for the change
-    (four-eyes). Self-approval is never allowed, admins included; an empty
-    ``approver`` (the server API token) has no identity to compare.
+    """403 when ``approver`` is the one who asked for the change
+    (four-eyes). Self-approval is never allowed, admins included. An empty
+    ``approver`` is the server API token: it decides under its reserved
+    name, the name stored on what it requested, so the token cannot decide
+    its own request either.
 
     Names are compared without case: a directory matches ``alice`` and
     ``ALICE`` to one person, so the two spellings are one requester."""
-    if approver and approver.strip().casefold() == (requester or "").strip().casefold():
+    if (approver or API_TOKEN_USER).strip().casefold() == (requester or "").strip().casefold():
         raise HTTPException(status_code=403, detail=f"Approver must be different from {requester_label} (four-eyes)")
 
 

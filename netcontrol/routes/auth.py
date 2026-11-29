@@ -647,7 +647,13 @@ def _normalize_dn(dn: str) -> str:
     return ",".join(p.strip() for p in parts).lower()
 
 
-_LDAP_USER_ATTRS = ["dn", "displayName", "mail", "sAMAccountName", "cn", "memberOf"]
+# What names a directory entry for good, whatever its login name becomes:
+# Active Directory's ``objectGUID`` (16 raw bytes) and the ``entryUUID`` of
+# RFC 4530 (OpenLDAP, 389 DS and others). ``entryUUID`` is an operational
+# attribute, so a search only returns it when it is asked for by name; a
+# server that does not know one of the two leaves it out.
+_LDAP_ENTRY_ID_ATTRS = ("objectGUID", "entryUUID")
+_LDAP_USER_ATTRS = ["dn", "displayName", "mail", "sAMAccountName", "cn", "memberOf", *_LDAP_ENTRY_ID_ATTRS]
 
 
 def _ldap_first_str(raw_attrs: dict, name: str) -> str:
@@ -658,6 +664,24 @@ def _ldap_first_str(raw_attrs: dict, name: str) -> str:
     return str(vals[0]) if vals else ""
 
 
+def _ldap_entry_id(raw_attrs: dict) -> str:
+    """The stable identifier of a user entry as ``<attribute>:<value>``, or
+    "" when the entry carries none (see ``_LDAP_ENTRY_ID_ATTRS``). The
+    binary ``objectGUID`` is written as hex; the attribute name is part of
+    the value so the two kinds cannot be mistaken for each other."""
+    by_lower = {str(name).lower(): name for name in raw_attrs}
+    for attr in _LDAP_ENTRY_ID_ATTRS:
+        values = raw_attrs.get(by_lower.get(attr.lower(), attr)) or []
+        raw = values[0] if values else b""
+        if attr == "objectGUID":
+            value = raw.hex() if isinstance(raw, bytes) else str(raw).strip().lower()
+        else:
+            value = (raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)).strip().lower()
+        if value:
+            return f"{attr}:{value}"
+    return ""
+
+
 def _ldap_user_attr_names(ldap_cfg: dict) -> list[str]:
     """The entry attributes a user search asks for."""
     account_attribute = str(ldap_cfg.get("username_attribute") or "").strip()
@@ -666,12 +690,14 @@ def _ldap_user_attr_names(ldap_cfg: dict) -> list[str]:
 
 
 def _ldap_entry_attrs(raw_attrs: dict, username: str, account_attribute: str = "") -> dict:
-    """Display name, mail and direct groups of a user entry, and under
-    ``account_name`` its ``account_attribute`` when one is configured."""
+    """Display name, mail and direct groups of a user entry, under
+    ``account_name`` its ``account_attribute`` when one is configured, and
+    under ``entry_id`` what identifies the entry for good."""
     by_lower = {str(name).lower(): name for name in raw_attrs}
     account_key = by_lower.get(account_attribute.lower(), account_attribute) if account_attribute else ""
     return {
         "account_name": _ldap_first_str(raw_attrs, account_key) if account_key else "",
+        "entry_id": _ldap_entry_id(raw_attrs),
         "display_name": _ldap_first_str(raw_attrs, "displayName") or _ldap_first_str(raw_attrs, "cn") or username,
         "email": _ldap_first_str(raw_attrs, "mail"),
         "groups": [
@@ -999,6 +1025,15 @@ async def upsert_ldap_user(username: str, ldap_attrs: dict) -> dict | None:
     If the user has groups that match admin_group_dn, promote to admin role.
     Role and display name are re-synced from the directory on every login
     (sync_role) - see upsert_external_user for the demotion semantics.
+
+    The account is bound to the directory entry (``users.external_id``, the
+    entry's ``objectGUID`` or ``entryUUID``) at the first sign-in that reads
+    one. A later sign-in under the same name from another entry is refused:
+    a directory that gives a login name to a new person must not give that
+    person the previous holder's account with its role, access groups and
+    owned objects. A sign-in that reads no identifier (a direct bind without
+    a base DN, or an entry the bound user cannot read it from) is not
+    checked and binds nothing.
     """
     ldap_cfg = state.AUTH_CONFIG.get("ldap", {})
     admin_group_dn = _normalize_dn(ldap_cfg.get("admin_group_dn", "").strip())
@@ -1015,8 +1050,17 @@ async def upsert_ldap_user(username: str, ldap_attrs: dict) -> dict | None:
     username = str(ldap_attrs.get("account_name") or username)
     display_name = ldap_attrs.get("display_name", "") or username
 
+    entry_id = str(ldap_attrs.get("entry_id") or "")
     existing, _ = await resolve_external_account(username, "ldap")
+    ldap_managed = bool(existing) and (existing.get("auth_provider") or "") == "ldap"
+    bound_entry = str((existing or {}).get("external_id") or "") if ldap_managed else ""
+    if bound_entry and entry_id and not hmac.compare_digest(bound_entry.encode(), entry_id.encode()):
+        # Refused before anything is re-synced from the other entry.
+        await _refuse_adoption(username, "ldap", "ldap", "directory entry does not match the bound entry")
+        return None
     user = await upsert_external_user(username, display_name=display_name, role=role, provider="ldap", sync_role=True)
+    if user and entry_id and not bound_entry and not user.get("disabled"):
+        await db.set_user_external_id(int(user["id"]), entry_id)
     if user and not existing:
         user = await _assign_default_groups(user, ldap_cfg.get("default_group_ids", []), "ldap")
     return user

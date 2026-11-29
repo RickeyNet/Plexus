@@ -939,6 +939,9 @@ docker compose logs plexus | grep -i ldap
 # - Base DN doesn't match your AD structure
 # - Port 636 requires "Use SSL" checked
 # - Firewall blocking VM -> domain controller on port 389/636
+# - Audit log shows login.adopt_refused "directory entry does not match the
+#   bound entry": the login name now belongs to another directory entry
+#   (docs/administration.md, External accounts)
 ```
 
 ### NetFlow not receiving data
