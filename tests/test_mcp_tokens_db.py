@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
+from datetime import UTC, datetime, timedelta
+
 import pytest
 import routes.database as db
 
@@ -61,6 +64,19 @@ async def test_revoke_sets_revoked_at_once():
     assert len(rows) == 1 and rows[0]["revoked_at"] != ""
 
 
+async def test_set_expiry_changes_an_active_token_only():
+    owner = await _owner()
+    token_id = await _token(owner)
+    assert await db.set_mcp_token_expiry(token_id, "2026-12-31") is True
+    assert (await db.get_mcp_token(token_id))["expires_at"] == "2026-12-31"
+
+    revoked = await _token(owner, name="old-bot", token_hash="d" * 64)
+    await db.revoke_mcp_token(revoked)
+    assert await db.set_mcp_token_expiry(revoked, "2026-12-31") is False
+    assert (await db.get_mcp_token(revoked))["expires_at"] == ""
+    assert await db.set_mcp_token_expiry(token_id + 100, "2026-12-31") is False
+
+
 async def test_touch_increments():
     owner = await _owner()
     token_id = await _token(owner)
@@ -69,3 +85,28 @@ async def test_touch_increments():
     row = await db.get_mcp_token(token_id)
     assert row["call_count"] == 2
     assert row["last_used_at"] != ""
+
+
+async def test_migration_0148_dates_the_active_tokens_without_an_expiry():
+    migration = importlib.import_module("routes.migrations.0148_expire_old_mcp_tokens")
+    owner = await _owner()
+    old = await _token(owner, name="old-bot", token_hash="e" * 64)
+    revoked = await _token(owner, name="revoked-bot", token_hash="f" * 64)
+    await db.revoke_mcp_token(revoked)
+    dated = await _token(owner, name="dated-bot", token_hash="0" * 64)
+    await db.set_mcp_token_expiry(dated, "2026-12-31")
+
+    before = (datetime.now(UTC).date() + timedelta(days=90)).isoformat()
+    conn = await db.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)  # re-running is a no-op
+    finally:
+        await conn.close()
+    after = (datetime.now(UTC).date() + timedelta(days=90)).isoformat()
+    assert migration.VERSION == 148
+
+    # Two dates only when the test runs across midnight UTC.
+    assert (await db.get_mcp_token(old))["expires_at"] in {before, after}
+    assert (await db.get_mcp_token(revoked))["expires_at"] == ""
+    assert (await db.get_mcp_token(dated))["expires_at"] == "2026-12-31"

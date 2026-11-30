@@ -5,8 +5,10 @@ stored (``routes.db.mcp_tokens``). ``resolve_token`` reads the token row, its
 owner and the owner's current features on every call, so revoking a token or
 narrowing its owner's access takes effect on the next request.
 
-A new token always gets an expiry date (``new_token_expiry``); a row with
-none is from before that rule and never expires.
+A new token always gets an expiry date (``new_token_expiry``), and an
+admin can change the date of an active token within the same limits. A row
+with none is from before that rule and never expires; migration 0148 gave
+every active one a date.
 """
 
 from __future__ import annotations
@@ -18,8 +20,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import routes.database as db
 
+import netcontrol.routes.state as state
 from netcontrol.object_scope import scope_for_user
-from netcontrol.routes.auth import _get_user_features
+from netcontrol.routes.auth import _get_user_features, sign_in_in_use
 
 TOKEN_PREFIX = "plx_mcp_"  # nosec B105 - a public prefix, not a credential
 CATEGORIES = ("inventory", "configs", "compliance", "monitoring", "topology", "software", "traffic", "audit")
@@ -28,6 +31,8 @@ CATEGORIES = ("inventory", "configs", "compliance", "monitoring", "topology", "s
 # date gets, and the latest expiry date that is accepted.
 TOKEN_DEFAULT_DAYS = 90
 TOKEN_MAX_DAYS = 365
+# How many days before its end the security check starts to name a token.
+TOKEN_ENDS_SOON_DAYS = 14
 
 _DISPLAY_PREFIX_LEN = 12
 
@@ -67,7 +72,8 @@ def extract_bearer(authorization_header: str) -> str:
 
 
 def new_token_expiry(requested: str, today: date | None = None) -> str:
-    """The expiry date (``YYYY-MM-DD``, UTC) to store for a new token.
+    """The expiry date (``YYYY-MM-DD``, UTC) to store for a new token, or
+    for an active token whose expiry an admin changes.
 
     An empty ``requested`` gets ``TOKEN_DEFAULT_DAYS`` from ``today``. A
     date is accepted from ``today`` up to ``TOKEN_MAX_DAYS`` ahead.
@@ -103,11 +109,23 @@ def is_expired(expires_at: str, now: datetime | None = None) -> bool:
     return current > expires_at
 
 
+def ends_soon(expires_at: str, now: datetime | None = None) -> bool:
+    """Whether a token with this ``expires_at`` still works and ends within
+    ``TOKEN_ENDS_SOON_DAYS``. One without an expiry date never ends."""
+    expires_at = (expires_at or "").strip()
+    now = now or datetime.now(UTC)
+    if not expires_at or is_expired(expires_at, now):
+        return False
+    return expires_at[:10] <= (now + timedelta(days=TOKEN_ENDS_SOON_DAYS)).strftime("%Y-%m-%d")
+
+
 async def resolve_token(plaintext: str) -> McpContext | None:
     """The call context for a token, or ``None`` when it must be refused:
-    wrong prefix, unknown, revoked, expired, or its owner no longer exists
-    or is disabled (``users.disabled``: the token stops working with its
-    owner's sign-in)."""
+    wrong prefix, unknown, revoked, expired, or its owner no longer exists,
+    is disabled (``users.disabled``: the token stops working with its
+    owner's sign-in) or belongs to an external sign-in that is not in use
+    (nobody can sign in to the account and nothing checks it against its
+    provider; the token works again when the sign-in is used again)."""
     if not plaintext or not plaintext.startswith(TOKEN_PREFIX):
         return None
     token_hash = hash_token(plaintext)
@@ -118,6 +136,8 @@ async def resolve_token(plaintext: str) -> McpContext | None:
         return None
     owner = await db.get_user_by_id(int(row["owner_user_id"]))
     if not owner or owner.get("disabled"):
+        return None
+    if not sign_in_in_use(str(owner.get("auth_provider") or ""), state.AUTH_CONFIG):
         return None
     return McpContext(
         token_id=int(row["id"]),

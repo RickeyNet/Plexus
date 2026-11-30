@@ -13,6 +13,7 @@ import json
 import os
 import secrets
 import sys
+from datetime import UTC, datetime
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -20,8 +21,9 @@ from pydantic import BaseModel, Field
 from routes.secret_resolver import secret_rule
 
 import netcontrol.routes.state as state
-from netcontrol import account_rules, lab_images, ldap_recheck, listener_sources, oidc, saml
+from netcontrol import account_rules, idle_accounts, lab_images, ldap_recheck, listener_sources, oidc, saml
 from netcontrol.job_inputs import is_open_rule
+from netcontrol.mcp import auth as mcp_auth
 from netcontrol.object_scope import scope_for_user
 from netcontrol.routes.auth import (
     _oidc_redirect_uri,
@@ -31,6 +33,7 @@ from netcontrol.routes.auth import (
     saml_acs_url,
     saml_default_sp_urls,
     saml_sp_entity_id,
+    sign_in_in_use,
     unknown_password_hash,
     username_taken,
 )
@@ -114,6 +117,8 @@ class AdminUserUpdateRequest(BaseModel):
 # an empty string) or the external provider whose sign-ins may use the
 # account (``auth.upsert_external_user`` refuses every other one).
 ACCOUNT_PROVIDERS = ("local", "ldap", "radius", "tacacs", "oidc", "saml")
+# How messages for an admin name the external ones.
+_PROVIDER_LABELS = {"ldap": "LDAP", "radius": "RADIUS", "tacacs": "TACACS+", "oidc": "OIDC", "saml": "SAML"}
 
 
 def _requested_account_provider(value: str | None) -> str | None:
@@ -166,6 +171,8 @@ class AdminLoginRulesRequest(BaseModel):
     rate_limit_window: int
     rate_limit_max: int
     session_idle_timeout: int = 1800
+    # Omitted = keep the saved value (a client that does not know the field).
+    external_idle_days: int | None = None
 
 
 class RadiusConfigRequest(BaseModel):
@@ -471,8 +478,8 @@ def _sign_in_provider_warnings(auth_config: dict) -> list[str]:
             "username claim people cannot edit, or turn off 'Allow unverified email'."
         )
     warnings.extend(_ldap_recheck_warnings(auth_config))
-    labels = {"tacacs": "TACACS+", "ldap": "LDAP", "oidc": "OIDC", "saml": "SAML"}
-    for key, label in labels.items():
+    for key in ("tacacs", "ldap", "oidc", "saml"):
+        label = _PROVIDER_LABELS[key]
         block = auth_config.get(key) or {}
         if block.get("enabled") and block.get("default_role") == "admin":
             warnings.append(
@@ -482,30 +489,98 @@ def _sign_in_provider_warnings(auth_config: dict) -> list[str]:
 
 
 def _ldap_recheck_warnings(auth_config: dict) -> list[str]:
-    """Security-check warnings while LDAP is the sign-in in use: accounts
-    are not re-checked against the directory between sign-ins, or the last
-    re-check refused to disable accounts (``netcontrol.ldap_recheck``)."""
+    """The security-check warning while LDAP is the sign-in in use and its
+    accounts are not re-checked against the directory between sign-ins
+    (``netcontrol.ldap_recheck``)."""
     if not ldap_sign_in_in_use(auth_config):
         return []
-    warnings: list[str] = []
     reason = ldap_recheck.off_reason(auth_config)
-    if reason:
+    if not reason:
+        return []
+    return [
+        f"LDAP accounts are not re-checked against the directory between sign-ins ({reason}): a person "
+        "removed or disabled in the directory keeps their open sessions and AI access tokens until an "
+        "admin disables the account."
+    ]
+
+
+async def _ldap_recheck_refused_warnings(auth_config: dict) -> list[str]:
+    """The security-check warning while LDAP is the sign-in in use and the
+    last re-check refused to disable accounts. The outcome is read from the
+    database, so every app process shows it."""
+    if not ldap_sign_in_in_use(auth_config):
+        return []
+    tripped = await ldap_recheck.breaker_outcome()
+    if not tripped:
+        return []
+    found = (
+        f"found none of the {tripped['checked']} accounts it checked"
+        if tripped.get("none_found")
+        else f"would have disabled {tripped['would_disable']} of {tripped['checked']} accounts"
+    )
+    return [
+        f"The last LDAP re-check {found} and disabled none: check the LDAP settings and the directory, "
+        "and disable by hand the accounts of people who left. The warning clears after a re-check that "
+        "does not stop."
+    ]
+
+
+async def _unused_sign_in_warnings(auth_config: dict) -> list[str]:
+    """One warning per external sign-in that is not in use but still has
+    enabled accounts, naming them: they cannot sign in, their AI access
+    tokens are refused, and nothing checks them against their provider."""
+    by_provider: dict[str, list[str]] = {}
+    for user in await db.get_all_users():
+        provider = str(user.get("auth_provider") or "")
+        if not user.get("disabled") and not sign_in_in_use(provider, auth_config):
+            by_provider.setdefault(provider, []).append(str(user["username"]))
+    return [
+        f"{len(names)} enabled account(s) belong to the {_PROVIDER_LABELS.get(provider, provider)} sign-in, "
+        f"which is not in use: {_listed_names(names)}. They cannot sign in and their AI access tokens are "
+        "refused. Disable or delete the accounts of people who left; give the others another sign-in under "
+        "Edit User Account."
+        for provider, names in sorted(by_provider.items())
+    ]
+
+
+async def _idle_account_warnings() -> list[str]:
+    """Security-check warnings of the idle rule for external accounts
+    (``netcontrol.idle_accounts``): the rule is off while such accounts
+    exist, accounts it disables within ``WARN_WITHIN_DAYS``, and accounts
+    past the limit that are still enabled. Accounts the rule does not cover
+    (local, session never expires) raise nothing."""
+    accounts = await idle_accounts.covered_accounts()
+    if not accounts:
+        return []
+    limit = idle_accounts.idle_days()
+    if not limit:
+        return [
+            "External accounts are never disabled for inactivity (Login Rules, External account idle limit "
+            f"is 0): {len(accounts)} enabled LDAP, RADIUS, TACACS+, OIDC or SAML account(s) stay usable, with their "
+            "AI access tokens, after the person has left, until an admin disables them."
+        ]
+    now = datetime.now(UTC)
+    soon: list[str] = []
+    past: list[str] = []
+    for account in accounts:
+        idle = idle_accounts.idle_since(account, now)
+        provider = str(account.get("auth_provider") or "")
+        label = f"{account['username']} ({_PROVIDER_LABELS.get(provider, provider)})"
+        if idle >= limit:
+            past.append(label)
+        elif idle >= idle_accounts.warn_from_days(limit):
+            soon.append(label)
+    warnings: list[str] = []
+    if soon:
         warnings.append(
-            f"LDAP accounts are not re-checked against the directory between sign-ins ({reason}): a person "
-            "removed or disabled in the directory keeps their open sessions and AI access tokens until an "
-            "admin disables the account."
+            f"{len(soon)} external account(s) will be disabled for inactivity within "
+            f"{idle_accounts.WARN_WITHIN_DAYS} days: {_listed_names(soon)}. A sign-in keeps an account."
         )
-    tripped = ldap_recheck.breaker_outcome()
-    if tripped:
-        found = (
-            f"found none of the {tripped['checked']} accounts it checked"
-            if tripped.get("none_found")
-            else f"would have disabled {tripped['would_disable']} of {tripped['checked']} accounts"
-        )
+    if past:
         warnings.append(
-            f"The last LDAP re-check {found} and disabled none: check the LDAP settings and the directory, "
-            "and disable by hand the accounts of people who left. The warning clears after a re-check that "
-            "does not stop."
+            f"{len(past)} external account(s) have not been used for {limit} days or more and are still "
+            f"enabled: {_listed_names(past)}. The last enabled admin is never disabled for inactivity; the "
+            "others are disabled at the next hourly check."
         )
     return warnings
 
@@ -542,24 +617,35 @@ async def _secret_variable_warnings() -> list[str]:
 
 
 async def _mcp_token_warnings() -> list[str]:
-    """A warning naming the AI access (MCP) tokens that never expire: active
-    tokens created before every new token got an expiry date. A revoked
-    token, or one whose owner's account is gone, is no longer accepted and
-    raises nothing."""
-    names = [
-        str(token["name"])
-        for token in await db.list_mcp_tokens()
-        if not token.get("revoked_at")
-        and not str(token.get("expires_at") or "").strip()
-        and token.get("owner_username")
-    ]
-    if not names:
-        return []
-    return [
-        f"{len(names)} AI access token(s) have no expiry date and work until they are revoked: "
-        f"{_listed_names(names)}. Revoke each under Settings > AI Access and create a replacement; "
-        "every new token expires."
-    ]
+    """Warnings naming the AI access (MCP) tokens that never expire (rows
+    without an expiry date; every new token gets one and an upgrade dated
+    the old ones) and those that end within
+    ``mcp_auth.TOKEN_ENDS_SOON_DAYS``, so whatever uses one does not stop
+    without notice. A revoked token, or one whose owner's account is gone,
+    is no longer accepted and raises nothing."""
+    undated: list[str] = []
+    ending: list[str] = []
+    for token in await db.list_mcp_tokens():
+        if token.get("revoked_at") or not token.get("owner_username"):
+            continue
+        expires_at = str(token.get("expires_at") or "").strip()
+        if not expires_at:
+            undated.append(str(token["name"]))
+        elif mcp_auth.ends_soon(expires_at):
+            ending.append(str(token["name"]))
+    warnings: list[str] = []
+    if undated:
+        warnings.append(
+            f"{len(undated)} AI access token(s) have no expiry date and work until they are revoked: "
+            f"{_listed_names(undated)}. Give each a date with Change expiry under Settings > AI Access."
+        )
+    if ending:
+        warnings.append(
+            f"{len(ending)} AI access token(s) end within {mcp_auth.TOKEN_ENDS_SOON_DAYS} days: "
+            f"{_listed_names(ending)}. Use Change expiry under Settings > AI Access for those still in use; "
+            "an expired token cannot be brought back."
+        )
+    return warnings
 
 
 def _security_check_payload() -> dict:
@@ -755,6 +841,9 @@ async def admin_security_check():
     payload = _security_check_payload()
     payload["warnings"].extend(await _secret_variable_warnings())
     payload["warnings"].extend(await _mcp_token_warnings())
+    payload["warnings"].extend(await _ldap_recheck_refused_warnings(state.AUTH_CONFIG))
+    payload["warnings"].extend(await _unused_sign_in_warnings(state.AUTH_CONFIG))
+    payload["warnings"].extend(await _idle_account_warnings())
     return payload
 
 
@@ -876,6 +965,11 @@ async def admin_update_user(user_id: int, body: AdminUserUpdateRequest, request:
     disabled_changed = now_disabled != was_disabled
     if role_changed or renamed or (disabled_changed and now_disabled):
         await db.bump_user_session_epoch(user_id)
+    # Re-enabling restarts the idle clock, as does a hand-over to another
+    # sign-in provider (below): otherwise the next idle check
+    # (netcontrol.idle_accounts) would disable the account again at once.
+    if disabled_changed and not now_disabled:
+        await db.touch_user_last_active(user_id)
     # Handing the account to another sign-in provider (or back to local):
     # the explicit, audited way to let an external sign-in use an existing
     # account, which it never does on its own (auth.upsert_external_user).
@@ -891,6 +985,7 @@ async def admin_update_user(user_id: int, body: AdminUserUpdateRequest, request:
         pw_hash, salt = await unknown_password_hash()
         await db.update_user_password(user_id, pw_hash, salt)
         await db.bump_user_session_epoch(user_id)
+        await db.touch_user_last_active(user_id)
         await _audit(
             "auth",
             "user.provider_change",
@@ -1199,7 +1294,7 @@ async def _audit_settings_change(request: Request | None, action: str, old: dict
 @router.put("/api/admin/login-rules")
 async def admin_update_login_rules(body: AdminLoginRulesRequest, request: Request = None):  # type: ignore[assignment]
     old_rules = dict(state.LOGIN_RULES)
-    state.LOGIN_RULES = state._sanitize_login_rules(body.model_dump())
+    state.LOGIN_RULES = state._sanitize_login_rules({**old_rules, **body.model_dump(exclude_none=True)})
     await db.set_auth_setting("login_rules", state.LOGIN_RULES)
     await _audit_settings_change(request, "login_rules.update", old_rules, state.LOGIN_RULES)
     return state.LOGIN_RULES
@@ -1445,7 +1540,33 @@ async def admin_update_auth_config(body: AuthConfigRequest, request: Request = N
     state.AUTH_CONFIG = new_config
     await db.set_auth_setting("auth_config", state.AUTH_CONFIG)
     await _audit_settings_change(request, "auth_config.update", old_config, new_config)
+    await _end_sessions_of_unused_sign_ins(request, old_config, new_config)
     return _redact_auth_config(state.AUTH_CONFIG)
+
+
+async def _end_sessions_of_unused_sign_ins(request: Request | None, old: dict, new: dict) -> None:
+    """End the sessions of the accounts of every external sign-in that
+    ``new`` stops using (another password provider chosen, or the provider
+    switched off). Those accounts can no longer sign in and nothing checks
+    them against their provider any more, so a session that is open would
+    outlive both (a kiosk session for good); their AI access tokens are
+    refused by ``mcp_auth.resolve_token`` for as long as it lasts.
+
+    The admin who saves keeps their own session: ending it could leave
+    nobody able to undo the change."""
+    session = (request_session(request) or {}) if request is not None else {}
+    for provider in ACCOUNT_PROVIDERS:
+        if not sign_in_in_use(provider, old) or sign_in_in_use(provider, new):
+            continue
+        ended = await db.end_sessions_of_provider(provider, except_user_id=int(session.get("user_id") or 0))
+        if ended:
+            await _audit(
+                "auth",
+                "sign_in.sessions_ended",
+                user=session.get("user", ""),
+                detail=f"sign-in {provider} is no longer in use: the sessions of its {ended} account(s) ended",
+                correlation_id=_corr_id(request) if request is not None else "",
+            )
 
 
 @router.post("/api/admin/auth-config/oidc/test")

@@ -68,6 +68,9 @@ export interface LoginRules {
   rate_limit_max: number;
   // 0 disables idle-timeout enforcement globally; otherwise capped at 86400 (24h).
   session_idle_timeout: number;
+  // Days without a sign-in or AI access token use after which an enabled
+  // external account is disabled; 0 turns it off, at most 3650.
+  external_idle_days: number;
 }
 
 export interface RadiusConfig {
@@ -1283,6 +1286,16 @@ export function useRevokeMcpToken() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => apiRequest(`/admin/mcp/tokens/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'mcp', 'tokens'] }),
+  });
+}
+
+/** Changes the expiry date of an active token (`YYYY-MM-DD`). */
+export function useUpdateMcpTokenExpiry() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, expires_at }: { id: number; expires_at: string }) =>
+      apiRequest<{ record: McpTokenRecord }>(`/admin/mcp/tokens/${id}`, { method: 'PUT', body: { expires_at } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'mcp', 'tokens'] }),
   });
 }

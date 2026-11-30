@@ -20,6 +20,7 @@ import {
   utcDateAfter,
   validateTokenForm,
 } from './aiAccess';
+import { TokenExpiryField } from './TokenExpiryField';
 
 type Field = keyof TokenFormErrors;
 
@@ -221,28 +222,14 @@ export function McpTokenModal({
         <FieldError id={`${id}-categories-error`}>{shown('categories')}</FieldError>
       </fieldset>
 
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-expires`}>Expiry date</label>
-        <input
-          id={`${id}-expires`}
-          type="date"
-          className="form-input"
-          style={{ maxWidth: '14rem' }}
-          value={expiresAt}
-          min={utcDateAfter(0)}
-          max={utcDateAfter(expiryMaxDays)}
-          required
-          aria-invalid={!!shown('expiresAt')}
-          aria-describedby={`${id}-expires-help ${id}-expires-error`}
-          onChange={(e) => setExpiresAt(e.target.value)}
-          onBlur={() => touch('expiresAt')}
-        />
-        <div className="form-help" id={`${id}-expires-help`}>
-          The token works through the end of this day (UTC), at most {expiryMaxDays} days from today.
-          Create a new token before it ends.
-        </div>
-        <FieldError id={`${id}-expires-error`}>{shown('expiresAt')}</FieldError>
-      </div>
+      <TokenExpiryField
+        id={`${id}-expires`}
+        value={expiresAt}
+        expiryMaxDays={expiryMaxDays}
+        error={shown('expiresAt')}
+        onChange={setExpiresAt}
+        onBlur={() => touch('expiresAt')}
+      />
     </Modal>
   );
 }

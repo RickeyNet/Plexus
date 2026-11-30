@@ -92,11 +92,9 @@ def directory(monkeypatch):
     return directory
 
 
-@pytest.fixture(autouse=True)
-def _fresh_state(monkeypatch):
-    monkeypatch.setattr(ldap_recheck, "_PENDING_MISSES", {})
-    monkeypatch.setattr(ldap_recheck, "_BREAKER_TRIPPED", None)
-    monkeypatch.setattr(ldap_recheck, "_GUARD_REFUSALS_NOTED", set())
+async def _pending() -> dict[int, str]:
+    """The misses the last run left for the next."""
+    return (await ldap_recheck.load_state()).pending
 
 
 @pytest.fixture
@@ -145,7 +143,7 @@ async def test_an_entry_that_is_found_leaves_the_account_alone(monkeypatch, db, 
         assert (await ldap_recheck.run_recheck())["checked"] == 1
     row = await _row(user_id)
     assert not row["disabled"] and row["session_epoch"] == 0
-    assert audits == [] and ldap_recheck._PENDING_MISSES == {}
+    assert audits == [] and await _pending() == {}
     (conn,) = directory.fake.connections[:1]
     assert conn.binds[0] == ("CN=svc,DC=example,DC=com", "svc-pass") and conn.unbound
 
@@ -183,7 +181,14 @@ async def test_an_account_found_again_starts_over(monkeypatch, db, directory, au
     assert not (await _row(user_id))["disabled"] and audits == []
 
 
-@pytest.mark.parametrize("marker", [{"userAccountControl": [b"514"]}, {"nsAccountLock": [b"TRUE"]}])
+@pytest.mark.parametrize(
+    "marker",
+    [
+        {"userAccountControl": [b"514"]},
+        {"nsAccountLock": [b"TRUE"]},
+        {"pwdAccountLockedTime": [b"000001010000Z"]},
+    ],
+)
 async def test_an_entry_disabled_in_the_directory_is_a_miss(monkeypatch, db, directory, audits, marker):
     _set_config(monkeypatch)
     user_id = await _account("jdoe", _guid_id(1))
@@ -196,13 +201,75 @@ async def test_an_entry_disabled_in_the_directory_is_a_miss(monkeypatch, db, dir
     assert action == "user.directory_disabled" and ldap_recheck.REASON_DISABLED in detail
 
 
+# 2001-09-09 01:46:40 UTC, day 11574 since 1970-01-01.
+NOW = 1_000_000_000.0
+
+
+def _filetime(epoch_seconds: float) -> bytes:
+    return str(int((epoch_seconds + 11644473600) * 10_000_000)).encode()
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {"accountExpires": [_filetime(NOW - 60)]},
+        {"shadowExpire": [b"11574"]},
+        {"shadowExpire": [b"11000"]},
+        {"krbPrincipalExpiration": [b"20010909014640Z"]},
+        {"krbPrincipalExpiration": [b"20010101000000.0Z"]},
+        # Attribute names are matched whatever their case.
+        {"accountexpires": [_filetime(NOW - 60)]},
+    ],
+)
+def test_an_entry_past_its_end_date_has_expired(attrs):
+    assert ldap_recheck.blocked_reason(attrs, NOW) == ldap_recheck.REASON_EXPIRED
+
+
+@pytest.mark.parametrize(
+    "attrs",
+    [
+        {},
+        # "Never", in the two forms Active Directory writes.
+        {"accountExpires": [b"0"]},
+        {"accountExpires": [b"9223372036854775807"]},
+        {"accountExpires": [_filetime(NOW + 60)]},
+        {"shadowExpire": [b"11575"]},
+        {"shadowExpire": [b"0"]},
+        {"shadowExpire": [b"-1"]},
+        {"krbPrincipalExpiration": [b"20010909014641Z"]},
+        # Values that cannot be read change nothing.
+        {"accountExpires": [b"soon"], "shadowExpire": [b""], "krbPrincipalExpiration": [b"2001-09-09"]},
+        {"krbPrincipalExpiration": [b"20011309014640Z"]},
+        # A lockout that ends by itself is not read.
+        {"lockoutTime": [_filetime(NOW - 60)]},
+        {"pwdAccountLockedTime": [b"20010909014000Z"]},
+    ],
+)
+def test_an_entry_in_order_is_not_blocked(attrs):
+    assert ldap_recheck.blocked_reason(attrs, NOW) == ""
+
+
+async def test_an_entry_that_expired_in_the_directory_is_a_miss(monkeypatch, db, directory, audits):
+    _set_config(monkeypatch)
+    user_id = await _account("jdoe", _guid_id(1))
+    directory.add("jdoe", 1, accountExpires=[_filetime(NOW)])
+    await _witness(directory)
+
+    first = await ldap_recheck.run_recheck()
+    assert first["missed"] == 1 and not (await _row(user_id))["disabled"]
+    await ldap_recheck.run_recheck()
+    assert (await _row(user_id))["disabled"]
+    ((action, _user, detail),) = audits
+    assert action == "user.directory_disabled" and ldap_recheck.REASON_EXPIRED in detail
+
+
 @pytest.mark.parametrize("failure", ["search", "bind"])
 async def test_a_directory_that_cannot_be_asked_changes_nothing(monkeypatch, db, directory, audits, failure):
     _set_config(monkeypatch)
     user_id = await _account("jdoe", _guid_id(1))
     await _witness(directory)
     await ldap_recheck.run_recheck()
-    pending = dict(ldap_recheck._PENDING_MISSES)
+    pending = await _pending()
     assert pending
 
     if failure == "search":
@@ -214,7 +281,7 @@ async def test_a_directory_that_cannot_be_asked_changes_nothing(monkeypatch, db,
 
         directory.fake.bind_hook = refuse
     assert await ldap_recheck.run_recheck() is None
-    assert ldap_recheck._PENDING_MISSES == pending
+    assert await _pending() == pending
     assert not (await _row(user_id))["disabled"] and audits == []
     assert all(conn.unbound for conn in directory.fake.connections)
 
@@ -231,7 +298,7 @@ async def test_the_breaker_disables_nobody_when_many_accounts_are_missing(monkey
     ((action, user, detail),) = audits
     assert (action, user) == ("ldap.recheck_refused", ldap_recheck.AUDIT_USER)
     assert "checked=7 would_disable=6" in detail
-    assert ldap_recheck.breaker_outcome()["would_disable"] == 6
+    assert (await ldap_recheck.breaker_outcome())["would_disable"] == 6
     # The refusal is audited when it starts, not once per run.
     await ldap_recheck.run_recheck()
     assert len(audits) == 1
@@ -240,7 +307,7 @@ async def test_the_breaker_disables_nobody_when_many_accounts_are_missing(monkey
     for n in range(6):
         directory.add(f"user{n}", n)
     await ldap_recheck.run_recheck()
-    assert ldap_recheck.breaker_outcome() is None
+    assert await ldap_recheck.breaker_outcome() is None
 
 
 async def test_the_breaker_lets_a_few_misses_through(monkeypatch, db, directory, audits):
@@ -252,7 +319,7 @@ async def test_the_breaker_lets_a_few_misses_through(monkeypatch, db, directory,
     await ldap_recheck.run_recheck()
     assert (await ldap_recheck.run_recheck())["disabled"] == 3
     assert [bool((await _row(uid))["disabled"]) for uid in ids] == [True] * 3 + [False] * 5
-    assert ldap_recheck.breaker_outcome() is None
+    assert await ldap_recheck.breaker_outcome() is None
 
 
 async def test_unbound_local_and_disabled_accounts_are_skipped(monkeypatch, db, directory, audits):
@@ -292,16 +359,16 @@ async def test_a_run_that_finds_no_entry_at_all_disables_nobody(monkeypatch, db,
 
     for _ in range(3):
         result = await ldap_recheck.run_recheck()
-        assert result["disabled"] == 0 and ldap_recheck._PENDING_MISSES == {}
+        assert result["disabled"] == 0 and await _pending() == {}
     assert [bool((await _row(uid))["disabled"]) for uid in ids] == [False] * 3
     ((action, _user, detail),) = audits
     assert action == "ldap.recheck_refused" and "none of the 3 accounts" in detail
-    assert ldap_recheck.breaker_outcome()["none_found"] is True
+    assert (await ldap_recheck.breaker_outcome())["none_found"] is True
 
     # Its misses do not count as the first of two either.
     await _witness(directory)
     assert (await ldap_recheck.run_recheck())["disabled"] == 0
-    assert ldap_recheck.breaker_outcome() is None
+    assert await ldap_recheck.breaker_outcome() is None
     assert (await ldap_recheck.run_recheck())["disabled"] == 3
 
 
@@ -396,7 +463,7 @@ async def test_no_run_without_a_service_account_search(monkeypatch, db, director
     await _account("jdoe", _guid_id(1))
 
     assert await ldap_recheck.run_recheck() is None
-    assert directory.fake.connections == [] and ldap_recheck._PENDING_MISSES == {}
+    assert directory.fake.connections == [] and await _pending() == {}
 
 
 async def test_no_run_without_python_ldap(monkeypatch, db, directory):
@@ -427,10 +494,78 @@ async def test_the_loop_keeps_running_after_a_run_that_failed(monkeypatch):
         raise asyncio.CancelledError
 
     monkeypatch.setattr(ldap_recheck, "sleep_seconds", lambda auth_config: 0)
-    monkeypatch.setattr(ldap_recheck, "run_recheck", run)
+    monkeypatch.setattr(ldap_recheck, "run_scheduled", run)
     with pytest.raises(asyncio.CancelledError):
         await app_module._ldap_recheck_loop()
     assert len(runs) == 2
+
+
+# ── what a run leaves for the next ───────────────────────────────────────────
+
+
+async def test_a_miss_counts_after_a_restart(monkeypatch, db, directory, audits):
+    """The first miss is in the database, not in the process that saw it."""
+    _set_config(monkeypatch)
+    user_id = await _account("jdoe", _guid_id(1))
+    await _witness(directory)
+
+    await ldap_recheck.run_recheck()
+    stored = await db_module.get_auth_setting(ldap_recheck.STATE_KEY)
+    assert stored["pending"] == {str(user_id): ldap_recheck.REASON_NOT_FOUND}
+    # A process that starts now knows of the miss only through that row.
+    assert (await ldap_recheck.load_state()).pending == {user_id: ldap_recheck.REASON_NOT_FOUND}
+    assert (await ldap_recheck.run_recheck())["disabled"] == 1
+    assert (await _row(user_id))["disabled"] and await _pending() == {}
+
+
+async def test_a_refusal_and_what_was_said_are_kept(monkeypatch, db, directory, audits):
+    _set_config(monkeypatch)
+    boss = await _account("boss", _guid_id(1), role="admin")
+    await _witness(directory)
+    for _ in range(2):
+        await ldap_recheck.run_recheck()
+
+    stored = await db_module.get_auth_setting(ldap_recheck.STATE_KEY)
+    assert stored["guard_noted"] == [["disable", boss]]
+    assert (await ldap_recheck.load_state()).guard_noted == {("disable", boss)}
+
+
+@pytest.mark.parametrize("stored", [{"pending": {"not-a-number": "x"}}, {"pending": 7}, {"guard_noted": [["disable"]]}])
+async def test_a_stored_state_that_cannot_be_read_starts_over(monkeypatch, db, directory, audits, stored):
+    _set_config(monkeypatch)
+    user_id = await _account("jdoe", _guid_id(1))
+    await _witness(directory)
+    await db_module.set_auth_setting(ldap_recheck.STATE_KEY, stored)
+
+    assert await ldap_recheck.load_state() == ldap_recheck.RunState()
+    assert (await ldap_recheck.run_recheck())["disabled"] == 0
+    assert not (await _row(user_id))["disabled"] and await _pending() == {user_id: ldap_recheck.REASON_NOT_FOUND}
+
+
+async def test_one_process_does_the_run_of_an_interval(monkeypatch, db, directory, audits):
+    """Two app processes on one database: the second to ask does not run,
+    so its run cannot be the second miss moments after the first."""
+    _set_config(monkeypatch)
+    user_id = await _account("jdoe", _guid_id(1))
+    await _witness(directory)
+
+    assert (await ldap_recheck.run_scheduled())["missed"] == 1
+    assert await ldap_recheck.run_scheduled() is None
+    assert not (await _row(user_id))["disabled"]
+
+
+async def test_a_run_is_claimed_once_per_gap(db):
+    assert await db_module.claim_scheduled_run("example-run", 1800) is True
+    assert await db_module.claim_scheduled_run("example-run", 1800) is False
+    assert await db_module.claim_scheduled_run("another-run", 1800) is True
+    # The gap has passed (0 seconds): the next caller gets it.
+    assert await db_module.claim_scheduled_run("example-run", 0) is True
+
+
+async def test_the_scheduled_run_claims_nothing_while_the_re_check_is_off(monkeypatch, db, directory):
+    _set_config(monkeypatch, recheck_interval_minutes=0)
+    assert await ldap_recheck.run_scheduled() is None
+    assert await db_module.get_auth_setting(f"run:{ldap_recheck.RUN_NAME}") is None
 
 
 # ── the filter ───────────────────────────────────────────────────────────────
@@ -473,7 +608,7 @@ async def test_a_malformed_stored_id_is_skipped_without_a_search(monkeypatch, db
     assert directory.fake.search_calls == []
 
 
-async def test_the_search_asks_for_the_sign_in_attributes_and_the_disabled_markers(monkeypatch, db, directory):
+async def test_the_search_asks_for_the_sign_in_attributes_and_the_entry_state(monkeypatch, db, directory):
     _set_config(monkeypatch, username_attribute="uid")
     await _account("jdoe", "entryUUID:" + UUID_A)
 
@@ -481,7 +616,10 @@ async def test_the_search_asks_for_the_sign_in_attributes_and_the_disabled_marke
     ((base, scope, flt, attrs),) = directory.fake.search_calls
     assert (base, scope) == ("DC=example,DC=com", FakeLdapModule.SCOPE_SUBTREE)
     assert flt == f"(&(entryUUID={UUID_A})(sAMAccountName=*))"
-    assert {"memberOf", "objectGUID", "entryUUID", "uid", "userAccountControl", "nsAccountLock"} <= set(attrs)
+    assert {"memberOf", "objectGUID", "entryUUID", "uid", *ldap_recheck._STATE_ATTRS} <= set(attrs)
+    assert {"userAccountControl", "nsAccountLock", "accountExpires"} <= set(ldap_recheck._STATE_ATTRS)
+    # Lockouts that end by themselves are not asked for.
+    assert "lockoutTime" not in attrs
 
 
 # ── security check ───────────────────────────────────────────────────────────
@@ -500,13 +638,18 @@ def test_the_security_check_says_when_accounts_are_not_re_checked(monkeypatch):
     assert admin_module._ldap_recheck_warnings(state.AUTH_CONFIG) == []
 
 
-def test_the_security_check_shows_a_tripped_breaker(monkeypatch):
+async def test_the_security_check_shows_a_tripped_breaker(monkeypatch, db):
+    async def refused(outcome: dict) -> list[str]:
+        await db_module.set_auth_setting(ldap_recheck.STATE_KEY, ldap_recheck.RunState(refused=outcome).stored())
+        return await admin_module._ldap_recheck_refused_warnings(state.AUTH_CONFIG)
+
     _set_config(monkeypatch, use_ssl=True)
-    monkeypatch.setattr(ldap_recheck, "_BREAKER_TRIPPED", {"checked": 40, "would_disable": 30, "at": 0.0})
-    (warning,) = admin_module._ldap_recheck_warnings(state.AUTH_CONFIG)
+    assert await admin_module._ldap_recheck_refused_warnings(state.AUTH_CONFIG) == []
+    (warning,) = await refused({"checked": 40, "would_disable": 30, "at": 0.0})
     assert "30 of 40" in warning and "disabled none" in warning
-    monkeypatch.setattr(
-        ldap_recheck, "_BREAKER_TRIPPED", {"checked": 4, "would_disable": 0, "none_found": True, "at": 0.0}
-    )
-    (warning,) = admin_module._ldap_recheck_warnings(state.AUTH_CONFIG)
+    (warning,) = await refused({"checked": 4, "would_disable": 0, "none_found": True, "at": 0.0})
     assert "found none of the 4 accounts" in warning and "disabled none" in warning
+    # It is part of what the security check route returns.
+    assert warning in (await admin_module.admin_security_check())["warnings"]
+    _set_config(monkeypatch, provider="local")
+    assert await admin_module._ldap_recheck_refused_warnings(state.AUTH_CONFIG) == []

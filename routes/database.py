@@ -306,6 +306,9 @@ CREATE TABLE IF NOT EXISTS users (
     auth_provider TEXT NOT NULL DEFAULT '',
     -- OIDC subject (sub) bound on the first SSO login ('' = none); migration 0088.
     external_id TEXT NOT NULL DEFAULT '',
+    -- Last sign-in, or an admin re-enabling the account (UTC text, '' =
+    -- none yet); the idle rule for external accounts counts from it; migration 0149.
+    last_active_at TEXT NOT NULL DEFAULT '',
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 

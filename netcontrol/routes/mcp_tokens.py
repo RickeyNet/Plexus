@@ -3,7 +3,8 @@
 Every route is admin-only (the router is registered with ``require_admin``).
 A token's plaintext is returned once, by the create route, and is never
 written to the database, a log line or an audit event. Every new token
-gets an expiry date (``mcp_auth.new_token_expiry``).
+gets an expiry date (``mcp_auth.new_token_expiry``); the expiry of an
+active token can be changed within the same limits.
 """
 
 from __future__ import annotations
@@ -24,6 +25,10 @@ class TokenCreate(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     owner_user_id: int
     categories: list[str] = Field(min_length=1, max_length=len(mcp_auth.CATEGORIES))
+    expires_at: str = Field(default="", max_length=10)
+
+
+class TokenExpiryChange(BaseModel):
     expires_at: str = Field(default="", max_length=10)
 
 
@@ -103,6 +108,32 @@ async def create_token(body: TokenCreate, request: Request) -> dict[str, Any]:
     )
     record = next((t for t in await db.list_mcp_tokens() if t["id"] == token_id), None)
     return {"token": plaintext, "record": record}
+
+
+@router.put("/tokens/{token_id}")
+async def change_token_expiry(token_id: int, body: TokenExpiryChange, request: Request) -> dict[str, Any]:
+    row = await db.get_mcp_token(token_id)
+    if not row or row.get("revoked_at"):
+        raise HTTPException(status_code=404, detail="Token not found or revoked.")
+    old_expiry = str(row.get("expires_at") or "")
+    # An expired token stays expired, like a revoked one: the admin creates a new token.
+    if mcp_auth.is_expired(old_expiry):
+        raise HTTPException(status_code=409, detail="This token has expired. Create a new token instead.")
+    try:
+        expires_at = mcp_auth.new_token_expiry(body.expires_at)
+    except ValueError as exc:
+        raise _unprocessable(str(exc)) from exc
+    if not await db.set_mcp_token_expiry(token_id, expires_at):
+        raise HTTPException(status_code=404, detail="Token not found or revoked.")
+    await _audit(
+        "mcp",
+        "token_expiry_change",
+        user=_session_user(request),
+        detail=f"token={row['name']} expires={old_expiry or 'never'} -> {expires_at}",
+        correlation_id=_corr_id(request),
+    )
+    record = next((t for t in await db.list_mcp_tokens() if t["id"] == token_id), None)
+    return {"record": record}
 
 
 @router.delete("/tokens/{token_id}")

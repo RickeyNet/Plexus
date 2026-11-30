@@ -42,7 +42,7 @@ import asyncpg
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 
-from netcontrol import authz_cache, ldap_recheck, listener_sources, syslog_tls
+from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_sources, syslog_tls
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
@@ -1723,15 +1723,30 @@ async def _vendor_alert_poll_loop() -> None:
 
 async def _ldap_recheck_loop() -> None:
     """Re-check the signed-in LDAP accounts against the directory every
-    ``ldap.recheck_interval_minutes`` (``netcontrol.ldap_recheck``)."""
+    ``ldap.recheck_interval_minutes`` (``netcontrol.ldap_recheck``); one app
+    process does the run of an interval."""
     while True:
         await asyncio.sleep(ldap_recheck.sleep_seconds(state.AUTH_CONFIG))
         try:
-            await ldap_recheck.run_recheck()
+            await ldap_recheck.run_scheduled()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             LOGGER.warning("LDAP re-check loop failed: %s", type(exc).__name__)
+
+
+async def _idle_accounts_loop() -> None:
+    """Disable the external accounts not used for ``external_idle_days``
+    (``netcontrol.idle_accounts``), once an hour; one app process does the
+    run of an interval."""
+    while True:
+        await asyncio.sleep(idle_accounts.INTERVAL_SECONDS)
+        try:
+            await idle_accounts.run_scheduled()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("Idle account check loop failed: %s", type(exc).__name__)
 
 
 async def _cloud_traffic_metric_sync_loop() -> None:
@@ -1925,6 +1940,7 @@ async def lifespan(app: FastAPI):
             _meraki_alert_poll_loop,
             _vendor_alert_poll_loop,
             _ldap_recheck_loop,
+            _idle_accounts_loop,
             federation_sync_loop,
             _ipam_sync_loop,
             _dhcp_sync_loop,

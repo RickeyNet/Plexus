@@ -191,7 +191,9 @@ to present it.
   cookie records the last request at most every 60 seconds (every tenth
   of the idle timeout when that is shorter), so a session can end up to
   that much before the full timeout; **Stay signed in** always renews it.
-  Choose
+  **External account idle limit (days, 0 = off)** (`external_idle_days`,
+  default 90, at most 3650) disables external accounts not used for that
+  many days ("Accounts not used for a long time", below). Choose
   **Save Login Rules**. Every save is audited as `auth` /
   `login_rules.update` with the old and new value of each rule that
   changed.
@@ -361,8 +363,16 @@ to present it.
   off). The check binds once as the service account and looks for the
   bound entry (by `objectGUID` or `entryUUID`) that still matches the User
   Search Filter. An entry that is gone, or that the directory marks
-  disabled (`userAccountControl` with the disabled bit, or `nsAccountLock`
-  true), counts as a miss. After a miss in two checks in a row the account
+  disabled (`userAccountControl` with the disabled bit, `nsAccountLock`
+  true, or `pwdAccountLockedTime` set to `000001010000Z`, the password
+  policy's "locked until an admin unlocks it"), or whose end date has
+  passed (`accountExpires`, `shadowExpire` or `krbPrincipalExpiration`),
+  counts as a miss. A lockout that ends by itself (too many wrong
+  passwords) is not a miss: nothing here re-enables an account, so
+  anyone able to type wrong passwords at the directory could otherwise
+  get a Plexus account disabled. The service account needs read access
+  to these attributes; one it cannot read counts as in order. After a miss
+  in two checks in a row the account
   is disabled: its sessions end, its AI access tokens are refused, and the
   audit log gets `auth` / `user.directory_disabled` with the reason. An
   admin who is no longer in the Admin Group DN loses the admin role
@@ -381,16 +391,50 @@ to present it.
   example), an admin disables the accounts by hand. An admin is demoted
   only in a check that found at least one account in the Admin Group DN,
   so a service account that cannot read group membership demotes nobody.
-  Nothing is
+  A first miss and a stopped check are kept in the database: a restart
+  does not start the count again, and where several Plexus processes
+  share one database, one of them does the check of an interval and all
+  of them show the warning. Nothing is
   re-enabled on its own: an admin clears **Account disabled** in Edit User
   Account. Accounts not yet bound to an entry are checked after their next
   sign-in. In the direct-bind modes there is no service account, so no
   check runs, and the security check says so. RADIUS, TACACS+, OIDC and
   SAML accounts are not re-checked.
+- **A sign-in that is no longer used.** RADIUS, TACACS+ and LDAP are in
+  use while they are the chosen provider and enabled; OIDC and SAML while
+  they are enabled. When a save of the authentication settings stops
+  using one (another provider chosen, or the provider switched off), its
+  accounts can no longer sign in, and Plexus ends their open sessions
+  (audited as `auth` / `sign_in.sessions_ended` with the number of
+  accounts). The admin who saves keeps their own session, so the change
+  can be undone. AI access tokens owned by such an account are refused
+  for as long as its sign-in is not in use and work again when it is.
+  The security check names the enabled accounts of a sign-in that is not
+  in use: disable or delete those of people who left, and give the others
+  another sign-in (`auth_provider`, above).
+- **Accounts not used for a long time.** An enabled LDAP, RADIUS,
+  TACACS+, OIDC or SAML account with no activity for **External account
+  idle limit** days (Login Rules, `external_idle_days`, default 90) is
+  disabled, its open sessions end, and the change is audited as `auth` /
+  `user.idle_disabled` by `scheduler` with the last activity and the
+  limit. Activity is the latest of the last sign-in, the last use of an AI
+  access token the account owns that is not revoked, and the time the
+  account was created. Local accounts and accounts whose session never
+  expires are exempt, and the last enabled admin is never disabled. The
+  check runs every hour, so accounts already past a lowered limit are
+  disabled at the next one; 0 turns the rule off. After an upgrade the
+  clock of existing accounts starts at the upgrade. The security check
+  warns when the rule is off while external accounts exist, names the
+  accounts disabled within 14 days (with a limit under 28 days, in the
+  second half of it), and names accounts past the limit that are still
+  enabled. An admin re-enables an account by clearing
+  **Account disabled** under Edit User Account, which restarts its clock;
+  so does handing it to another sign-in provider.
 - **People removed at the directory or IdP.** Apart from the LDAP check
-  above, Plexus does not ask the provider again after a sign-in, so a
-  person removed or locked there keeps their open Plexus session and the
-  AI-access tokens they own until an admin acts. Tick **Account
+  and the idle rule above, Plexus does not ask the provider again after a
+  sign-in, so a person removed or locked there keeps their open Plexus
+  session and the AI-access tokens they own until an admin acts or the
+  idle limit has passed. Tick **Account
   disabled** on their account (Users, above,
   or `PUT /api/admin/users/{id}` with `{"disabled": true}`): the session
   ends at once, the tokens are refused, and any later sign-in is refused
@@ -671,7 +715,11 @@ that hosts link to. See [device-model.md](device-model.md).
 ### AI Access
 
 **Enable the MCP endpoint**, set its limits, and create or revoke tokens.
-See [ai-access.md](ai-access.md).
+**Change expiry** on an active token's row sets a new expiry date, from
+today to at most 365 days from today; an expired token cannot be changed,
+create a new one instead. On upgrade, every active token that had no expiry
+date gets one 90 days from the day of the upgrade. See
+[ai-access.md](ai-access.md).
 
 ### System
 

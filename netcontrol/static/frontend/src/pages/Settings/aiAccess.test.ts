@@ -6,8 +6,10 @@ import {
   CATEGORY_HELP,
   connectionSnippets,
   endpointUrl,
+  initialExpiry,
   tokenStatus,
   utcDateAfter,
+  validateExpiryDate,
   validateTokenForm,
 } from './aiAccess';
 
@@ -148,6 +150,35 @@ describe('validateTokenForm', () => {
   it('rejects an expiry date in the past or beyond the maximum', () => {
     expect(validate({ ...valid, expiresAt: '2026-06-14' }).expiresAt).toBe('Choose today or a later date.');
     expect(validate({ ...valid, expiresAt: '2027-06-16' }).expiresAt).toContain('at most 365 days');
+  });
+});
+
+describe('validateExpiryDate', () => {
+  const now = new Date('2026-06-15T12:00:00Z');
+
+  it('accepts today up to the maximum', () => {
+    expect(validateExpiryDate('2026-06-15', 365, now)).toBeUndefined();
+    expect(validateExpiryDate('2027-06-15', 365, now)).toBeUndefined();
+  });
+
+  it('rejects a missing, malformed, past or too distant date', () => {
+    expect(validateExpiryDate('', 365, now)).toBe('Enter an expiry date.');
+    expect(validateExpiryDate('15/06/2026', 365, now)).toContain('YYYY-MM-DD');
+    expect(validateExpiryDate('2026-06-14', 365, now)).toBe('Choose today or a later date.');
+    expect(validateExpiryDate('2026-07-16', 30, now)).toBe('Choose a date at most 30 days from today.');
+  });
+});
+
+describe('initialExpiry', () => {
+  const now = new Date('2026-06-15T12:00:00Z');
+
+  it("starts at the token's current expiry date", () => {
+    expect(initialExpiry(record({ expires_at: '2026-08-01' }), 90, now)).toBe('2026-08-01');
+    expect(initialExpiry(record({ expires_at: '2026-08-01 12:00:00' }), 90, now)).toBe('2026-08-01');
+  });
+
+  it('starts at the default for a token without an expiry date', () => {
+    expect(initialExpiry(record({ expires_at: '' }), 90, now)).toBe('2026-09-13');
   });
 });
 

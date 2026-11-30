@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import {
   McpSettings,
+  McpTokenRecord,
   useMcpSettings,
   useMcpTokens,
   useRevokeMcpToken,
@@ -21,6 +22,7 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { DATA_NOTICE, TokenStatus, endpointUrl, tokenStatus } from './aiAccess';
 import { CheckboxField, CheckboxRow, FormRow, NumberField } from './FormFields';
+import { McpTokenExpiryModal } from './McpTokenExpiryModal';
 import { McpTokenModal } from './McpTokenModal';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
@@ -137,6 +139,7 @@ function TokensSection() {
   const revoke = useRevokeMcpToken();
   const revoking = usePendingKeys<number>();
   const [creating, setCreating] = useState(false);
+  const [changingExpiry, setChangingExpiry] = useState<McpTokenRecord | null>(null);
 
   const createButton = (
     <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)}>
@@ -204,6 +207,16 @@ function TokensSection() {
                     </Badge>
                   </td>
                   <td style={{ textAlign: 'right' }}>
+                    {status === 'active' && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-secondary"
+                        style={{ marginRight: '0.5rem' }}
+                        onClick={() => setChangingExpiry(token)}
+                      >
+                        Change expiry
+                      </button>
+                    )}
                     {status !== 'revoked' && (
                       <BusyButton
                         className="btn btn-sm btn-danger"
@@ -246,6 +259,15 @@ function TokensSection() {
           expiryDefaultDays={tokens.data.expiry_default_days}
           expiryMaxDays={tokens.data.expiry_max_days}
           onClose={() => setCreating(false)}
+        />
+      )}
+
+      {changingExpiry && tokens.data && (
+        <McpTokenExpiryModal
+          token={changingExpiry}
+          expiryDefaultDays={tokens.data.expiry_default_days}
+          expiryMaxDays={tokens.data.expiry_max_days}
+          onClose={() => setChangingExpiry(null)}
         />
       )}
     </div>

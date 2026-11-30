@@ -104,11 +104,29 @@ export function validateTokenForm(
   if (form.categories.length === 0) errors.categories = 'Choose at least one data category.';
   else if (form.categories.includes('audit') && !form.ownerIsAdmin)
     errors.categories = 'The audit category needs an owner who is an admin.';
-  if (!form.expiresAt) errors.expiresAt = 'Enter an expiry date.';
-  else if (!/^\d{4}-\d{2}-\d{2}$/.test(form.expiresAt))
-    errors.expiresAt = 'Use a date in the form YYYY-MM-DD.';
-  else if (form.expiresAt < utcDateAfter(0, now)) errors.expiresAt = 'Choose today or a later date.';
-  else if (form.expiresAt > utcDateAfter(expiryMaxDays, now))
-    errors.expiresAt = `Choose a date at most ${expiryMaxDays} days from today.`;
+  const expiryError = validateExpiryDate(form.expiresAt, expiryMaxDays, now);
+  if (expiryError) errors.expiresAt = expiryError;
   return errors;
+}
+
+/**
+ * The error for a token expiry date (`YYYY-MM-DD`), for a new token or a changed expiry: from
+ * today up to `expiryMaxDays` ahead (UTC). `undefined` when the date is accepted.
+ */
+export function validateExpiryDate(
+  expiresAt: string,
+  expiryMaxDays: number,
+  now: Date = new Date(),
+): string | undefined {
+  if (!expiresAt) return 'Enter an expiry date.';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) return 'Use a date in the form YYYY-MM-DD.';
+  if (expiresAt < utcDateAfter(0, now)) return 'Choose today or a later date.';
+  if (expiresAt > utcDateAfter(expiryMaxDays, now)) return `Choose a date at most ${expiryMaxDays} days from today.`;
+  return undefined;
+}
+
+/** Where the change-expiry dialog starts: the token's current date, or the default for a token with none. */
+export function initialExpiry(record: McpTokenRecord, expiryDefaultDays: number, now: Date = new Date()): string {
+  const current = (record.expires_at || '').trim().slice(0, 10);
+  return current || utcDateAfter(expiryDefaultDays, now);
 }

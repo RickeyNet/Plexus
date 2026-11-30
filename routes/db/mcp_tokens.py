@@ -24,6 +24,7 @@ __all__ = [
     "get_mcp_token_by_hash",
     "list_mcp_tokens",
     "revoke_mcp_token",
+    "set_mcp_token_expiry",
     "touch_mcp_token",
 ]
 
@@ -126,6 +127,20 @@ async def revoke_mcp_token(token_id: int) -> bool:
         cursor = await db.execute(
             "UPDATE mcp_tokens SET revoked_at = ? WHERE id = ? AND revoked_at = ''",
             (_now(), int(token_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
+
+
+async def set_mcp_token_expiry(token_id: int, expires_at: str) -> bool:
+    """Change a token's expiry date. ``False`` when it is missing or revoked."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE mcp_tokens SET expires_at = ? WHERE id = ? AND revoked_at = ''",
+            (expires_at, int(token_id)),
         )
         await db.commit()
         return (cursor.rowcount or 0) > 0

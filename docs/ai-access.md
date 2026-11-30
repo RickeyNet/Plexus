@@ -79,14 +79,24 @@ using it stop working at once. A revoked token stays in the list so the audit
 log still shows its name.
 
 A token also stops working when it expires, or when its owner is deleted or
-disabled. An expiry date cannot be changed: before a token ends, create a
-new one, put it in the client, and revoke the old one.
+disabled. A token whose owner signs in through LDAP, RADIUS, TACACS+, OIDC or
+SAML is refused for as long as that sign-in is not in use (another provider
+chosen, or the provider switched off) and works again when it is; see
+[Administration](administration.md), "A sign-in that is no longer used".
 
-A token created before an expiry date was required shows **Never** under
-**Expires** and keeps working. To give such a client an end date, create a
-new token for it and revoke the old one. The security check
-(`GET /api/admin/security-check`) names these tokens for as long as one is
-active.
+To change the expiry date of an active token, select **Change expiry** on its
+row, choose the date and select **Save expiry**. The same limits apply as for
+a new token: today up to 365 days from today. The audit log records the old
+and the new date. An expired token cannot be changed, like a revoked one:
+create a new token, put it in the client, and revoke the old one.
+
+A token created before an expiry date was required had no expiry date. On
+upgrade, every such token that is not revoked gets an expiry date 90 days from
+the day of the upgrade; use **Change expiry** to move it. A token that still
+shows **Never** under **Expires** keeps working, and the security check
+(**Settings > Security Check**, `GET /api/admin/security-check`) names these
+tokens for as long as one is active. It also names the active tokens that end
+within 14 days, so a client does not stop without notice.
 
 Create one token per client. The token name appears on every audit entry, so
 separate tokens tell you which client asked for what.
@@ -301,8 +311,8 @@ are logged too. See them on the audit page, or ask the AI with
   keeps a page you happen to have open from reaching the endpoint through
   your browser. A web application you run yourself can be allowed by
   listing its address in `APP_CORS_ORIGINS`.
-- **Tokens without an end date.** Every new token expires, at most 365 days
-  after it was created.
+- **Tokens without an end date.** Every token expires, at most 365 days
+  after it was created or its expiry was last changed.
 - **Write actions.** No tool changes configuration, inventory or settings.
 - **Live checks.** No ping, SNMP poll, show command or re-collection. Answers
   come from stored data.

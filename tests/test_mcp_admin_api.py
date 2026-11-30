@@ -144,9 +144,37 @@ def test_security_check_names_the_active_tokens_that_never_expire(monkeypatch, r
 
     (warning,) = warnings()
     assert warning.startswith("1 AI access token(s) have no expiry date")
-    assert "old-report-bot" in warning
+    assert "old-report-bot" in warning and "Change expiry" in warning
     for absent in ("dated", "old-revoked", "old-orphan"):
         assert absent not in warning
+
+
+def test_security_check_names_the_tokens_that_end_soon(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    owner = admin_id(admin)
+
+    def dated(name: str, days: int) -> int:
+        return admin.post(TOKENS, json=_body(owner, name=name, expires_at=_in_days(days))).json()["record"]["id"]
+
+    dated("ends-tomorrow", 1)
+    dated("ends-in-two-weeks", mcp_auth.TOKEN_ENDS_SOON_DAYS)
+    dated("ends-later", mcp_auth.TOKEN_ENDS_SOON_DAYS + 2)
+    assert admin.delete(f"{TOKENS}/{dated('ends-soon-revoked', 3)}").status_code == 200
+
+    found = admin.get("/api/admin/security-check").json()["warnings"]
+    (warning,) = [w for w in found if "AI access token" in w]
+    assert warning.startswith(f"2 AI access token(s) end within {mcp_auth.TOKEN_ENDS_SOON_DAYS} days: ")
+    assert "ends-tomorrow" in warning and "ends-in-two-weeks" in warning
+    for absent in ("ends-later", "ends-soon-revoked"):
+        assert absent not in warning
+
+
+def test_a_token_that_expired_does_not_end_soon():
+    now = datetime(2030, 3, 10, 12, 0, tzinfo=UTC)
+    assert mcp_auth.ends_soon("2030-03-10", now) and mcp_auth.ends_soon("2030-03-24", now)
+    assert not mcp_auth.ends_soon("2030-03-25", now)
+    assert not mcp_auth.ends_soon("2030-03-09", now)
+    assert not mcp_auth.ends_soon("", now)
 
 
 def test_revoke_then_404(monkeypatch, request):
@@ -167,6 +195,7 @@ def test_non_admin_forbidden(monkeypatch, request):
     assert user.get(TOKENS).status_code == 403
     assert user.post(TOKENS, json=_body(1)).status_code == 403
     assert user.delete(f"{TOKENS}/1").status_code == 403
+    assert user.put(f"{TOKENS}/1", json={"expires_at": _in_days(10)}).status_code == 403
 
 
 def test_settings_roundtrip_and_bounds(monkeypatch, request):
@@ -198,3 +227,72 @@ def test_audit_rows_written_without_plaintext(monkeypatch, request):
     assert any("report-bot" in e["detail"] for e in events)
     assert any(f"expires={created['record']['expires_at']}" in e["detail"] for e in events)
     assert all(created["token"] not in str(e) for e in events)
+
+
+def test_change_expiry_of_an_active_token(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    created = admin.post(TOKENS, json=_body(admin_id(admin))).json()["record"]
+    new_date = _in_days(30)
+    resp = admin.put(f"{TOKENS}/{created['id']}", json={"expires_at": new_date})
+    assert resp.status_code == 200, resp.text
+    record = resp.json()["record"]
+    assert record["id"] == created["id"] and record["expires_at"] == new_date
+    assert "token_hash" not in record
+    assert admin.get(TOKENS).json()["tokens"][0]["expires_at"] == new_date
+
+    events = asyncio.run(db.get_audit_events(limit=50, category="mcp"))
+    (event,) = [e for e in events if e["action"] == "token_expiry_change"]
+    assert event["user"] == "admin"
+    assert event["detail"] == f"token=report-bot expires={created['expires_at']} -> {new_date}"
+
+
+def test_change_expiry_of_a_token_without_one(monkeypatch, request):
+    """A token from before an expiry date was required can be given one."""
+    admin = admin_client(monkeypatch, request)
+    token_id = asyncio.run(
+        db.create_mcp_token(
+            name="old-bot",
+            token_hash=mcp_auth.hash_token("old-bot"),
+            token_prefix="plx_mcp_abcd",
+            owner_user_id=admin_id(admin),
+            categories=["inventory"],
+            expires_at="",
+            created_by="admin",
+        )
+    )
+    resp = admin.put(f"{TOKENS}/{token_id}", json={"expires_at": ""})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["record"]["expires_at"] != ""
+    events = asyncio.run(db.get_audit_events(limit=50, category="mcp"))
+    assert any(e["detail"].startswith("token=old-bot expires=never -> ") for e in events)
+
+
+def test_change_expiry_validation(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    created = admin.post(TOKENS, json=_body(admin_id(admin))).json()["record"]
+    url = f"{TOKENS}/{created['id']}"
+    past = admin.put(url, json={"expires_at": _in_days(-2)})
+    assert past.status_code == 422 and "in the past" in past.text
+    far = admin.put(url, json={"expires_at": _in_days(mcp_auth.TOKEN_MAX_DAYS + 2)})
+    assert far.status_code == 422 and f"at most {mcp_auth.TOKEN_MAX_DAYS} days" in far.text
+    assert admin.put(url, json={"expires_at": "next week"}).status_code == 422
+    assert admin.get(TOKENS).json()["tokens"][0]["expires_at"] == created["expires_at"]
+
+
+def test_change_expiry_of_an_unknown_or_revoked_token_is_404(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    token_id = admin.post(TOKENS, json=_body(admin_id(admin))).json()["record"]["id"]
+    assert admin.put(f"{TOKENS}/424242", json={"expires_at": _in_days(10)}).status_code == 404
+    admin.delete(f"{TOKENS}/{token_id}")
+    assert admin.put(f"{TOKENS}/{token_id}", json={"expires_at": _in_days(10)}).status_code == 404
+
+
+def test_change_expiry_of_an_expired_token_is_409(monkeypatch, request):
+    """An expired token is not brought back: the admin creates a new one."""
+    admin = admin_client(monkeypatch, request)
+    token_id = admin.post(TOKENS, json=_body(admin_id(admin))).json()["record"]["id"]
+    asyncio.run(db.set_mcp_token_expiry(token_id, _in_days(-3)))
+    resp = admin.put(f"{TOKENS}/{token_id}", json={"expires_at": _in_days(10)})
+    assert resp.status_code == 409
+    assert "Create a new token" in resp.text
+    assert admin.get(TOKENS).json()["tokens"][0]["expires_at"] == _in_days(-3)

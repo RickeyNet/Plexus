@@ -872,9 +872,30 @@ def ldap_role_for_groups(groups: list[str], ldap_cfg: dict) -> str:
     return ldap_cfg.get("default_role", "user")
 
 
+# The providers a password sign-in asks; one of them at a time, named by
+# the ``provider`` setting.
+_PASSWORD_PROVIDERS = ("radius", "tacacs", "ldap")
+_SSO_PROVIDERS = ("oidc", "saml")
+
+
+def sign_in_in_use(provider: str, auth_config: dict) -> bool:
+    """Whether an account of ``provider`` (a ``users.auth_provider`` value)
+    can sign in with these settings. A local account ("" or "local") always
+    can. RADIUS, TACACS+ and LDAP are asked only while they are the
+    password provider and enabled; OIDC and SAML while they are enabled.
+    A name that is none of these has no sign-in."""
+    provider = provider or "local"
+    if provider == "local":
+        return True
+    enabled = bool((auth_config.get(provider) or {}).get("enabled"))
+    if provider in _PASSWORD_PROVIDERS:
+        return enabled and auth_config.get("provider", "local") == provider
+    return enabled and provider in _SSO_PROVIDERS
+
+
 def ldap_sign_in_in_use(auth_config: dict) -> bool:
     """Whether a password sign-in asks the LDAP directory."""
-    return auth_config.get("provider", "local") == "ldap" and bool((auth_config.get("ldap") or {}).get("enabled"))
+    return sign_in_in_use("ldap", auth_config)
 
 
 def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tuple[bool, str, dict]:
@@ -1626,9 +1647,12 @@ def _session_cookie_secure() -> bool:
     return bool(getattr(_app, "APP_COOKIE_SECURE", _APP_HTTPS_ENABLED) or getattr(_app, "APP_HTTPS_ENABLED", False))
 
 
-def _new_session_token(user: dict) -> str:
+async def _new_session_token(user: dict) -> str:
     """Start a session for ``user``: the value of its cookie. The one place
-    password login, registration and the SSO callbacks sign a browser in."""
+    password login, registration and the SSO callbacks sign a browser in,
+    so it also records the sign-in as the account's activity
+    (``users.last_active_at``, read by the idle rule for external accounts)."""
+    await db.touch_user_last_active(int(user["id"]))
     return _create_session_token_fn(user["username"], user["id"], user.get("session_epoch") or 0)
 
 
@@ -1753,7 +1777,7 @@ async def _checked_login(
     await _audit_fn(
         "auth", "login.success", user=canonical_user, detail=f"source={auth_source}", correlation_id=_corr_id(request)
     )
-    token = _new_session_token(user)
+    token = await _new_session_token(user)
     response = JSONResponse(
         {
             "ok": True,
@@ -1795,7 +1819,7 @@ async def register(body: RegisterRequest, request: Request = None):
         raise HTTPException(status_code=400, detail="Username already taken")
     user = await db.get_user_by_id(user_id)
     await _audit("auth", "register", user=username, correlation_id=_corr_id(request) if request else "")
-    token = _new_session_token(user)
+    token = await _new_session_token(user)
     response = JSONResponse(
         {
             "ok": True,
@@ -2199,7 +2223,7 @@ class _SsoAttempt:
         )
         response = RedirectResponse(safe_next(next_path), status_code=303)
         response.headers["Cache-Control"] = "no-store"
-        _set_session_cookie(response, _new_session_token(user))
+        _set_session_cookie(response, await _new_session_token(user))
         self.drop_tx(response)
         return response
 

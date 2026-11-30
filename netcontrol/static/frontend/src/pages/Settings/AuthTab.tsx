@@ -106,6 +106,16 @@ const LOGIN_RULE_FIELDS: Array<{
     max: 86400,
     help: 'Signs a session out after this long without a request; at most 86400 (24 h).',
   },
+  {
+    key: 'external_idle_days',
+    label: 'External account idle limit (days, 0 = off)',
+    min: 0,
+    max: 3650,
+    help:
+      'External accounts (LDAP, RADIUS, TACACS+, OIDC, SAML) without a sign-in or AI access token use for ' +
+      'this many days are disabled. 0 turns it off. Accounts already past a lowered limit are disabled at ' +
+      'the next hourly check.',
+  },
 ];
 
 function LoginRulesForm() {

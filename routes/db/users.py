@@ -35,6 +35,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_subtrees_sql
+from routes.db.mcp_tokens import _FMT as _UTC_TEXT_FMT, _now as _utc_now_text
 
 __all__ = [
     "get_user_by_username",
@@ -43,12 +44,15 @@ __all__ = [
     "create_user",
     "update_user_password",
     "bump_user_session_epoch",
+    "end_sessions_of_provider",
     "update_user_profile",
     "update_user_admin",
     "set_user_auth_provider",
     "set_user_external_id",
     "get_users_by_external_id",
     "get_enabled_bound_users",
+    "touch_user_last_active",
+    "get_idle_rule_accounts",
     "get_all_users",
     "delete_user",
     "delete_user_guarded",
@@ -65,6 +69,7 @@ __all__ = [
     "get_user_effective_features",
     "set_auth_setting",
     "get_auth_setting",
+    "claim_scheduled_run",
     "AUTH_SETTING_SECRET_PATHS",
     "encrypt_legacy_auth_settings",
 ]
@@ -232,6 +237,23 @@ async def bump_user_session_epoch(user_id: int) -> int:
 
 
 @invalidates
+async def end_sessions_of_provider(provider: str, except_user_id: int = 0) -> int:
+    """Move the session epoch of every account of ``provider`` (a
+    ``users.auth_provider`` value), which ends their sessions. The account
+    ``except_user_id`` is left out. Returns how many accounts it was."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE users SET session_epoch = session_epoch + 1 WHERE auth_provider = ? AND id != ?",
+            (provider, int(except_user_id)),
+        )
+        await db.commit()
+        return cursor.rowcount or 0
+    finally:
+        await db.close()
+
+
+@invalidates
 async def set_user_auth_provider(user_id: int, provider: str, *, clear_external_id: bool = False):
     """Mark an account as managed by an external auth provider ('ldap',
     'radius', 'tacacs', 'oidc', 'saml'; '' = a local account).
@@ -289,6 +311,40 @@ async def get_enabled_bound_users(provider: str) -> list[dict]:
             "SELECT id, username, display_name, role, external_id FROM users "
             "WHERE auth_provider = ? AND disabled = 0 AND external_id != '' ORDER BY id",
             (provider,),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+@invalidates
+async def touch_user_last_active(user_id: int) -> None:
+    """Record activity of the account now (``users.last_active_at``, UTC
+    ``YYYY-MM-DD HH:MM:SS``, as ``mcp_tokens.last_used_at``): a sign-in, or
+    an admin re-enabling the account or handing it to another sign-in
+    provider. The idle rule (``netcontrol.idle_accounts``) counts from it."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("UPDATE users SET last_active_at = ? WHERE id = ?", (_utc_now_text(), user_id))
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_idle_rule_accounts() -> list[dict]:
+    """The accounts the idle rule covers: enabled, with an external
+    ``auth_provider``, and not ``session_never_expires``. By id, with
+    ``last_active_at``, ``created_at`` and ``last_token_use``, the latest
+    ``last_used_at`` of the account's AI access tokens that are not revoked
+    ('' when there is none)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT u.id, u.username, u.role, u.auth_provider, u.created_at, u.last_active_at, "
+            "COALESCE((SELECT MAX(t.last_used_at) FROM mcp_tokens t "
+            "WHERE t.owner_user_id = u.id AND t.revoked_at = ''), '') AS last_token_use "
+            "FROM users u WHERE u.disabled = 0 AND u.auth_provider != '' AND u.session_never_expires = 0 "
+            "ORDER BY u.id"
         )
         return rows_to_list(await cursor.fetchall())
     finally:
@@ -827,6 +883,30 @@ async def get_auth_setting(key: str) -> dict | None:
         if not row:
             return None
         return _open_setting(key, json.loads(row[0]))
+    finally:
+        await db.close()
+
+
+async def claim_scheduled_run(name: str, min_gap_seconds: int) -> bool:
+    """Whether the caller may do the scheduled run ``name`` now: True for
+    one caller per ``min_gap_seconds``, across the app processes that share
+    the database. The claim is one statement, so two processes that ask
+    together cannot both get it. Kept as the ``auth_settings`` row
+    ``run:<name>``, whose ``updated_at`` is the time of the last claim (UTC)."""
+    now = datetime.now(UTC)
+    cutoff = (now - timedelta(seconds=max(0, int(min_gap_seconds)))).strftime(_UTC_TEXT_FMT)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """INSERT INTO auth_settings (key, value, updated_at) VALUES (?, '{}', ?)
+               ON CONFLICT(key) DO UPDATE SET updated_at = excluded.updated_at
+               WHERE auth_settings.updated_at <= ?
+               RETURNING key""",
+            (f"run:{name}", now.strftime(_UTC_TEXT_FMT), cutoff),
+        )
+        claimed = bool(await cursor.fetchall())
+        await db.commit()
+        return claimed
     finally:
         await db.close()
 

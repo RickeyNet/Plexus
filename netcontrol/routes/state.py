@@ -322,6 +322,10 @@ DEFAULT_LOGIN_RULES = {
     # request is rejected with 401. Users with `session_never_expires` bypass
     # this entirely. Set to 0 to disable idle-timeout enforcement globally.
     "session_idle_timeout": 1800,
+    # Days without a sign-in or AI access token use after which an enabled
+    # external account (LDAP, RADIUS, TACACS+, OIDC, SAML) is disabled
+    # (netcontrol.idle_accounts). 0 turns the rule off.
+    "external_idle_days": 90,
 }
 
 # Global API rate-limit defaults - applied to all authenticated API endpoints
@@ -1048,6 +1052,10 @@ def _sanitize_login_rules(data: dict | None) -> dict:
         # 0 = disabled. Cap at 24h so the absolute session lifetime always wins.
         "session_idle_timeout": max(
             0, min(86400, int(merged.get("session_idle_timeout", DEFAULT_LOGIN_RULES["session_idle_timeout"])))
+        ),
+        # 0 = off; at most ten years.
+        "external_idle_days": max(
+            0, min(3650, int(merged.get("external_idle_days", DEFAULT_LOGIN_RULES["external_idle_days"])))
         ),
     }
 
