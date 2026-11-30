@@ -253,8 +253,12 @@ to present it.
   it. In `PUT /api/admin/auth-config`, `radius.enforce_message_authenticator`
   and `ldap.port`, `ldap.use_ssl`, `ldap.allow_cleartext` and
   `ldap.username_attribute` keep their saved value when left out.
-- **Security check.** `GET /api/admin/security-check` (admin) lists
-  warnings for the running configuration. For sign-in it warns while
+- **Security check.** **Settings > Security Check** (admin) shows the
+  security-related settings Plexus is running with, grouped as
+  transport, session cookie, CORS and API authentication, and lists
+  warnings for the running configuration above them; **Check again**
+  runs it again. The same check is `GET /api/admin/security-check`
+  (admin). For sign-in it warns while
   RADIUS is enabled without **Require Message-Authenticator**
   (CVE-2024-3596), while LDAP is enabled without **Use SSL** or **Use
   STARTTLS** or with certificate verification below `demand`, while the
@@ -316,8 +320,13 @@ to present it.
   bound entry"). So a login name the directory gives to a new person does
   not open the previous person's account. Delete the old account to let
   the new person in (the next sign-in creates a fresh one), or, when the
-  same person's entry was created again, set the account's provider to
-  `local` and back to `ldap` (below), which forgets the bound entry. An
+  same person's entry was created again, tick **Forget sign-in binding**
+  in Edit User Account (`PUT /api/admin/users/{id}` with
+  `{"forget_sign_in_binding": true}`): the account keeps its role, groups
+  and objects, its open sessions end, the next sign-in under its name
+  binds it again, and the audit log gets `auth` / `user.binding_forgotten`.
+  The box is shown for an account that is bound (`sign_in_bound` in
+  `GET /api/admin/users`), SSO accounts included. An
   account from before this binding is bound at its next sign-in. Nothing
   is checked when the sign-in reads no identifier: a direct bind without
   a Base DN, or a directory that sends neither attribute. RADIUS and
@@ -344,10 +353,45 @@ to present it.
   is cleared in both directions: an account set back to `local` has none
   until an admin sets one (**Reset password**). `GET /api/admin/users`
   shows each account's `auth_provider`.
-- **People removed at the directory or IdP.** Plexus does not ask the
-  provider again after a sign-in, so a person removed or locked there
-  keeps their open Plexus session and the AI-access tokens they own until
-  an admin acts. Tick **Account disabled** on their account (Users, above,
+- **LDAP accounts are re-checked.** When LDAP is the sign-in provider and
+  it finds users with a service account (Bind DN, Bind Password and Base
+  DN set, no User DN Template), Plexus checks every enabled LDAP account
+  that is bound to a directory entry against the directory every **Directory
+  re-check** minutes (LDAP settings, default 60, 5 to 1440; 0 turns it
+  off). The check binds once as the service account and looks for the
+  bound entry (by `objectGUID` or `entryUUID`) that still matches the User
+  Search Filter. An entry that is gone, or that the directory marks
+  disabled (`userAccountControl` with the disabled bit, or `nsAccountLock`
+  true), counts as a miss. After a miss in two checks in a row the account
+  is disabled: its sessions end, its AI access tokens are refused, and the
+  audit log gets `auth` / `user.directory_disabled` with the reason. An
+  admin who is no longer in the Admin Group DN loses the admin role
+  (`user.directory_demoted`); a new admin waits for their next sign-in.
+  The last enabled admin is never disabled or demoted
+  (`user.directory_disable_refused`, `user.directory_demote_refused`). When
+  the directory cannot be asked (server down, wrong service password, bad
+  filter) the check changes nothing and logs a warning. When one check
+  would disable more than 5 accounts, or more than a quarter of the
+  accounts it checked, it disables nobody, writes `ldap.recheck_refused`
+  and the security check warns until a later check passes. The same holds
+  for a check that finds none of the accounts it checked: nothing tells a
+  directory without these people from a search that finds nobody any more
+  (a changed Base DN or filter, an access rule on the service account).
+  So where every bound LDAP account is gone at once (one LDAP user, for
+  example), an admin disables the accounts by hand. An admin is demoted
+  only in a check that found at least one account in the Admin Group DN,
+  so a service account that cannot read group membership demotes nobody.
+  Nothing is
+  re-enabled on its own: an admin clears **Account disabled** in Edit User
+  Account. Accounts not yet bound to an entry are checked after their next
+  sign-in. In the direct-bind modes there is no service account, so no
+  check runs, and the security check says so. RADIUS, TACACS+, OIDC and
+  SAML accounts are not re-checked.
+- **People removed at the directory or IdP.** Apart from the LDAP check
+  above, Plexus does not ask the provider again after a sign-in, so a
+  person removed or locked there keeps their open Plexus session and the
+  AI-access tokens they own until an admin acts. Tick **Account
+  disabled** on their account (Users, above,
   or `PUT /api/admin/users/{id}` with `{"disabled": true}`): the session
   ends at once, the tokens are refused, and any later sign-in is refused
   even when the provider accepts it.

@@ -42,7 +42,7 @@ import asyncpg
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 
-from netcontrol import authz_cache, listener_sources, syslog_tls
+from netcontrol import authz_cache, ldap_recheck, listener_sources, syslog_tls
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
@@ -1721,6 +1721,19 @@ async def _vendor_alert_poll_loop() -> None:
             LOGGER.warning("Vendor alert poll loop failed: %s", type(exc).__name__)
 
 
+async def _ldap_recheck_loop() -> None:
+    """Re-check the signed-in LDAP accounts against the directory every
+    ``ldap.recheck_interval_minutes`` (``netcontrol.ldap_recheck``)."""
+    while True:
+        await asyncio.sleep(ldap_recheck.sleep_seconds(state.AUTH_CONFIG))
+        try:
+            await ldap_recheck.run_recheck()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("LDAP re-check loop failed: %s", type(exc).__name__)
+
+
 async def _cloud_traffic_metric_sync_loop() -> None:
     """Periodically pull cloud traffic metrics for all enabled accounts."""
     while True:
@@ -1911,6 +1924,7 @@ async def lifespan(app: FastAPI):
             _source_collection_sync_loop,
             _meraki_alert_poll_loop,
             _vendor_alert_poll_loop,
+            _ldap_recheck_loop,
             federation_sync_loop,
             _ipam_sync_loop,
             _dhcp_sync_loop,

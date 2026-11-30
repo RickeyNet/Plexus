@@ -267,6 +267,13 @@ export function CreateUserModal({
   );
 }
 
+/** What an account of this provider is bound to, in the words of its settings page. */
+function signInIdentity(provider: string | undefined): string {
+  if (provider === 'ldap') return 'LDAP directory entry';
+  if (provider === 'oidc' || provider === 'saml') return 'single sign-on identity';
+  return 'identity at its sign-in provider';
+}
+
 export function EditUserModal({
   user,
   groups,
@@ -288,6 +295,7 @@ export function EditUserModal({
   const [groupIds, setGroupIds] = useState<number[]>(user.group_ids);
   const [neverExpires, setNeverExpires] = useState<boolean>(!!user.session_never_expires);
   const [disabled, setDisabled] = useState<boolean>(!!user.disabled);
+  const [forgetBinding, setForgetBinding] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const usernameOk = username.trim().length >= MIN_USERNAME;
@@ -317,6 +325,7 @@ export function EditUserModal({
                   role,
                   session_never_expires: neverExpires,
                   disabled,
+                  ...(forgetBinding ? { forget_sign_in_binding: true } : {}),
                 },
               },
               {
@@ -396,6 +405,14 @@ export function EditUserModal({
         onChange={setDisabled}
         help="Blocks every sign-in, ends the account's open sessions and stops its AI-access tokens. Nothing is deleted; clear it to let the account sign in again."
       />
+      {user.sign_in_bound && (
+        <CheckboxField
+          label="Forget sign-in binding"
+          checked={forgetBinding}
+          onChange={setForgetBinding}
+          help={`This account is bound to one ${signInIdentity(user.auth_provider)}, and a sign-in by another one under the same name is refused. Forget the binding when that person's identity was created anew: the next sign-in binds the account again. Ends the account's open sessions.`}
+        />
+      )}
       {error && <Callout tone="danger">{error}</Callout>}
     </Modal>
   );

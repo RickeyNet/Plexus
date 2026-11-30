@@ -425,6 +425,10 @@ AUTH_CONFIG_DEFAULTS = {
         "fallback_to_local": True,
         "fallback_on_reject": False,
         "default_group_ids": [],
+        # How often (minutes) signed-in LDAP accounts are checked against the
+        # directory with the service account (netcontrol/ldap_recheck.py);
+        # 0 = off, other values LDAP_RECHECK_MIN_MINUTES..LDAP_RECHECK_MAX_MINUTES.
+        "recheck_interval_minutes": 60,
     },
     # OpenID Connect single sign-on: an additional sign-in method next to the
     # password form, not a value of "provider" (netcontrol/oidc.py, the
@@ -506,6 +510,9 @@ SAML_MAX_AUTHN_CONTEXTS = 10
 _OIDC_TOKEN_AUTH_METHODS = {"client_secret_basic", "client_secret_post"}
 
 _LDAP_TLS_VERIFY_LEVELS = {"never", "allow", "try", "demand", "hard"}
+# The range of ldap.recheck_interval_minutes other than 0 (off).
+LDAP_RECHECK_MIN_MINUTES = 5
+LDAP_RECHECK_MAX_MINUTES = 1440
 _EXTERNAL_AUTH_ROLES = {"user", "admin"}
 _TACACS_AUTHEN_TYPES = {"ascii", "pap"}
 _AUTH_PROVIDERS = {"local", "radius", "ldap", "tacacs"}
@@ -1210,10 +1217,17 @@ def _sanitize_auth_config(data: dict | None) -> dict:
                 "default_group_ids": _sanitize_positive_int_list(
                     ldap.get("default_group_ids", cfg["ldap"]["default_group_ids"])
                 ),
+                "recheck_interval_minutes": int(
+                    ldap.get("recheck_interval_minutes", cfg["ldap"]["recheck_interval_minutes"])
+                ),
             }
         )
     cfg["ldap"]["port"] = max(1, cfg["ldap"]["port"])
     cfg["ldap"]["timeout"] = max(1, cfg["ldap"]["timeout"])
+    if cfg["ldap"]["recheck_interval_minutes"] != 0:
+        cfg["ldap"]["recheck_interval_minutes"] = max(
+            LDAP_RECHECK_MIN_MINUTES, min(LDAP_RECHECK_MAX_MINUTES, cfg["ldap"]["recheck_interval_minutes"])
+        )
     cfg["ldap"]["allow_cleartext"] = cfg["ldap"]["allow_cleartext"] and not ldap_uses_tls(cfg["ldap"])
     if not _LDAP_ATTRIBUTE_NAME.fullmatch(cfg["ldap"]["username_attribute"]):
         cfg["ldap"]["username_attribute"] = ""

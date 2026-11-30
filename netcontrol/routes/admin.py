@@ -20,12 +20,13 @@ from pydantic import BaseModel, Field
 from routes.secret_resolver import secret_rule
 
 import netcontrol.routes.state as state
-from netcontrol import account_rules, lab_images, listener_sources, oidc, saml
+from netcontrol import account_rules, lab_images, ldap_recheck, listener_sources, oidc, saml
 from netcontrol.job_inputs import is_open_rule
 from netcontrol.object_scope import scope_for_user
 from netcontrol.routes.auth import (
     _oidc_redirect_uri,
     _session_cookie_secure,
+    ldap_sign_in_in_use,
     oidc_default_redirect_uri,
     saml_acs_url,
     saml_default_sp_urls,
@@ -104,6 +105,9 @@ class AdminUserUpdateRequest(BaseModel):
     disabled: bool | None = None
     # Which sign-in provider the account belongs to (ACCOUNT_PROVIDERS).
     auth_provider: str | None = None
+    # Forget the SSO subject or LDAP entry the account is bound to; the next
+    # sign-in through its provider binds its own.
+    forget_sign_in_binding: bool | None = None
 
 
 # The values of ``users.auth_provider`` an admin may set: "local" (stored as
@@ -219,6 +223,8 @@ class LdapConfigRequest(BaseModel):
     fallback_to_local: bool = True
     fallback_on_reject: bool = False
     default_group_ids: list[int] = []
+    # Omitted = keep the saved value; 0 = off, others are clamped to 5..1440.
+    recheck_interval_minutes: int | None = None
 
 
 class OidcGroupMappingRequest(BaseModel):
@@ -423,6 +429,9 @@ async def _admin_user_payload(user: dict) -> dict:
         "object_scope_restricted": (await scope_for_user(user)).restricted,
         # The provider whose sign-ins use this account ("local": its own password).
         "auth_provider": user.get("auth_provider") or "local",
+        # Bound to an SSO subject or an LDAP entry: a sign-in by another
+        # identity under the same name is refused.
+        "sign_in_bound": bool(user.get("sign_in_bound")),
     }
 
 
@@ -461,6 +470,7 @@ def _sign_in_provider_warnings(auth_config: dict) -> list[str]:
             "OIDC names accounts by email and accepts addresses the provider does not mark verified: use a "
             "username claim people cannot edit, or turn off 'Allow unverified email'."
         )
+    warnings.extend(_ldap_recheck_warnings(auth_config))
     labels = {"tacacs": "TACACS+", "ldap": "LDAP", "oidc": "OIDC", "saml": "SAML"}
     for key, label in labels.items():
         block = auth_config.get(key) or {}
@@ -468,6 +478,35 @@ def _sign_in_provider_warnings(auth_config: dict) -> list[str]:
             warnings.append(
                 f"{label} default role is admin: every account that signs in through it becomes an administrator."
             )
+    return warnings
+
+
+def _ldap_recheck_warnings(auth_config: dict) -> list[str]:
+    """Security-check warnings while LDAP is the sign-in in use: accounts
+    are not re-checked against the directory between sign-ins, or the last
+    re-check refused to disable accounts (``netcontrol.ldap_recheck``)."""
+    if not ldap_sign_in_in_use(auth_config):
+        return []
+    warnings: list[str] = []
+    reason = ldap_recheck.off_reason(auth_config)
+    if reason:
+        warnings.append(
+            f"LDAP accounts are not re-checked against the directory between sign-ins ({reason}): a person "
+            "removed or disabled in the directory keeps their open sessions and AI access tokens until an "
+            "admin disables the account."
+        )
+    tripped = ldap_recheck.breaker_outcome()
+    if tripped:
+        found = (
+            f"found none of the {tripped['checked']} accounts it checked"
+            if tripped.get("none_found")
+            else f"would have disabled {tripped['would_disable']} of {tripped['checked']} accounts"
+        )
+        warnings.append(
+            f"The last LDAP re-check {found} and disabled none: check the LDAP settings and the directory, "
+            "and disable by hand the accounts of people who left. The warning clears after a re-check that "
+            "does not stop."
+        )
     return warnings
 
 
@@ -859,6 +898,22 @@ async def admin_update_user(user_id: int, body: AdminUserUpdateRequest, request:
             detail=(
                 f"user id={user_id} ('{target.get('username', '')}') "
                 f"provider {old_provider or 'local'} -> {provider or 'local'}, local password cleared"
+            ),
+            correlation_id=_corr_id(request),
+        )
+    # Forgetting only the binding: for a person whose directory entry or
+    # SSO identity was created anew, whom the bound account now refuses.
+    # Open sessions end, as they belong to the identity that was bound.
+    if body.forget_sign_in_binding and not provider_changed and target.get("sign_in_bound"):
+        await db.set_user_external_id(user_id, "")
+        await db.bump_user_session_epoch(user_id)
+        await _audit(
+            "auth",
+            "user.binding_forgotten",
+            user=session["user"] if session else "",
+            detail=(
+                f"user id={user_id} ('{target.get('username', '')}') provider {old_provider or 'local'}: "
+                "sign-in binding forgotten, the next sign-in binds its own"
             ),
             correlation_id=_corr_id(request),
         )

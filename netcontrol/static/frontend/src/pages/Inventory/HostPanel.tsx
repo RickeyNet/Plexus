@@ -5,6 +5,7 @@ import { useAuthStatus } from '@/api/auth';
 import { useMonitoringPollHistory } from '@/api/deviceDetail';
 import { addressAwaitingConfirmation, type InventoryHost } from '@/api/inventory';
 import { ChangelogPanel } from '@/components/ChangelogPanel';
+import { DefinitionList } from '@/components/DefinitionList';
 import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
 import { TagChip, TagChips } from '@/components/TagChips';
@@ -179,14 +180,7 @@ function HostRecord({ host }: { host: InventoryHost }) {
   return (
     <section aria-label="Inventory record">
       <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>Inventory record</div>
-      <dl style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '0.3rem 1rem', margin: 0 }}>
-        {filled.map(([label, value]) => (
-          <div key={label} style={{ display: 'contents' }}>
-            <dt className="text-muted">{label}</dt>
-            <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      <DefinitionList rows={filled} />
     </section>
   );
 }

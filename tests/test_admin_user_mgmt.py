@@ -171,6 +171,45 @@ def test_changing_the_provider_forgets_the_bound_sso_subject(monkeypatch, reques
     assert call(db_module.get_user_by_username, "frank")["auth_provider"] == ""
 
 
+def test_an_admin_forgets_only_the_binding_of_an_account(monkeypatch, request):
+    """For a person whose directory entry or SSO identity was created anew:
+    the provider and the rest of the account stay as they are."""
+    client, csrf = _auth_client(monkeypatch, request)
+    user_id = _create(client, csrf, "gina")["id"]
+    call = client.portal.call
+    assert _set_provider(client, csrf, user_id, "ldap").status_code == 200
+
+    def update(**body):
+        return client.put(f"/api/admin/users/{user_id}", json=body, headers={"X-CSRF-Token": csrf})
+
+    def listed() -> dict:
+        return {u["username"]: u for u in client.get("/api/admin/users").json()}["gina"]
+
+    # Not bound yet: nothing to forget, nothing happens.
+    assert listed()["sign_in_bound"] is False
+    epoch = call(db_module.get_user_by_id, user_id)["session_epoch"]
+    assert update(forget_sign_in_binding=True).json()["sign_in_bound"] is False
+    assert call(db_module.get_user_by_id, user_id)["session_epoch"] == epoch
+
+    call(db_module.set_user_external_id, user_id, "entryUUID:6f9619ff-8b86-d011-b42d-00c04fc964ff")
+    assert listed()["sign_in_bound"] is True
+    # The identity itself is not in the answer.
+    assert "external_id" not in listed()
+    # Another update leaves the binding alone.
+    assert update(display_name="Gina").json()["sign_in_bound"] is True
+
+    resp = update(forget_sign_in_binding=True)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["sign_in_bound"] is False and resp.json()["auth_provider"] == "ldap"
+    row = call(db_module.get_user_by_username, "gina")
+    assert (row["auth_provider"], row["external_id"]) == ("ldap", "")
+    # Open sessions belonged to the identity that was bound.
+    assert call(db_module.get_user_by_id, user_id)["session_epoch"] == epoch + 1
+    forgotten = [e for e in call(db_module.get_audit_events, 50) if e["action"] == "user.binding_forgotten"]
+    assert len(forgotten) == 1
+    assert "'gina'" in forgotten[0]["detail"] and forgotten[0]["user"] == "admin"
+
+
 def test_an_unknown_provider_is_rejected_and_other_updates_leave_it_alone(monkeypatch, request):
     client, csrf = _auth_client(monkeypatch, request)
     user_id = _create(client, csrf, "grace")["id"]

@@ -17,29 +17,10 @@ import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraf
 
 import { BusyButton } from './BusyButton';
 import { CustomDataSection } from './CustomDataSection';
+import { DefinitionList } from './DefinitionList';
 import { LoadingState } from './LoadingState';
 import { QueryError } from './QueryError';
 import { TagChips } from './TagChips';
-
-const DL_STYLE = {
-  display: 'grid',
-  gridTemplateColumns: 'max-content minmax(0, 1fr)',
-  gap: '0.3rem 1rem',
-  margin: 0,
-} as const;
-
-function Pairs({ rows, label }: { rows: [string, ReactNode][]; label: string }) {
-  return (
-    <dl style={DL_STYLE} aria-label={label}>
-      {rows.map(([name, value]) => (
-        <div key={name} style={{ display: 'contents' }}>
-          <dt className="text-muted">{name}</dt>
-          <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
-}
 
 function SectionTitle({ children }: { children: ReactNode }) {
   return <h4 className="custom-data-section-title">{children}</h4>;
@@ -89,7 +70,7 @@ export function ObjectDataPanel({ objectType, objectId }: ObjectDataPanelProps) 
             No tags or custom field values.
           </p>
         ) : (
-          <Pairs
+          <DefinitionList
             label="Custom fields"
             rows={[...(data.tags.length > 0 ? [['Tags', <TagChips key="t" tags={data.tags} />] as [string, ReactNode]] : []), ...values]}
           />
@@ -98,7 +79,7 @@ export function ObjectDataPanel({ objectType, objectId }: ObjectDataPanelProps) 
       {computed.length > 0 && (
         <div>
           <SectionTitle>Computed fields</SectionTitle>
-          <Pairs label="Computed fields" rows={computed} />
+          <DefinitionList label="Computed fields" rows={computed} />
         </div>
       )}
       {(data.relationships ?? []).map((group) => (

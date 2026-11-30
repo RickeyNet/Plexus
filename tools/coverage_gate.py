@@ -69,6 +69,11 @@ DEFAULT_RULES = {
     # The shared four-eyes approval rules (jobs and deployments). Measured
     # by tests/test_job_approvals.py (100%); do not lower it to land a change.
     "netcontrol/approvals.py": 95.0,
+    # The LDAP directory re-check: which accounts it disables or demotes
+    # and the rules that make it change nothing (directory not reachable,
+    # nobody found, too many at once, last admin). Measured by
+    # tests/test_ldap_recheck.py (97%); do not lower it to land a change.
+    "netcontrol/ldap_recheck.py": 90.0,
     # The YAML loader for text someone else wrote (bulk import, config
     # contexts from Git): it refuses anchors with aliases. Measured by
     # tests/test_yaml_safe.py (100%); do not lower it to land a change.

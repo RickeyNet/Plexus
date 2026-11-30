@@ -48,6 +48,7 @@ __all__ = [
     "set_user_auth_provider",
     "set_user_external_id",
     "get_users_by_external_id",
+    "get_enabled_bound_users",
     "get_all_users",
     "delete_user",
     "delete_user_guarded",
@@ -96,10 +97,15 @@ async def get_users_by_username_ci(username: str) -> list[dict]:
 
 async def get_user_by_id(user_id: int) -> dict | None:
     # Runs on every authenticated request (auth dependencies); read-only.
+    # ``sign_in_bound``: whether the account is bound to an identity at its
+    # sign-in provider (an SSO subject, an LDAP entry). The identity itself
+    # is not part of the row.
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT id, username, display_name, role, must_change_password, session_never_expires, session_epoch, created_at, auth_provider, disabled FROM users WHERE id = ?",
+            "SELECT id, username, display_name, role, must_change_password, session_never_expires, session_epoch, "
+            "created_at, auth_provider, disabled, (COALESCE(external_id, '') <> '') AS sign_in_bound "
+            "FROM users WHERE id = ?",
             (user_id,),
         )
         return row_to_dict(await cursor.fetchone())
@@ -247,7 +253,9 @@ async def set_user_auth_provider(user_id: int, provider: str, *, clear_external_
 
 @invalidates
 async def set_user_external_id(user_id: int, external_id: str):
-    """Bind an account to its OIDC subject (``sub``); see migration 0088."""
+    """Bind an account to its identity at the sign-in provider (the OIDC or
+    SAML subject, the LDAP entry id; migration 0088). An empty value forgets
+    the binding: the next sign-in through the provider binds its own."""
     db = await _dbcore.get_db()
     try:
         await db.execute("UPDATE users SET external_id = ? WHERE id = ?", (external_id, user_id))
@@ -266,6 +274,21 @@ async def get_users_by_external_id(provider: str, external_id: str) -> list[dict
         cursor = await db.execute(
             "SELECT * FROM users WHERE auth_provider = ? AND external_id = ? ORDER BY id",
             (provider, external_id),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_enabled_bound_users(provider: str) -> list[dict]:
+    """The enabled accounts of ``provider`` that are bound to an identity
+    at the provider (a non-empty ``external_id``), by id."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, username, display_name, role, external_id FROM users "
+            "WHERE auth_provider = ? AND disabled = 0 AND external_id != '' ORDER BY id",
+            (provider,),
         )
         return rows_to_list(await cursor.fetchall())
     finally:
@@ -363,7 +386,8 @@ async def get_all_users() -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            "SELECT id, username, display_name, role, must_change_password, session_never_expires, created_at, auth_provider, disabled "
+            "SELECT id, username, display_name, role, must_change_password, session_never_expires, created_at, "
+            "auth_provider, disabled, (COALESCE(external_id, '') <> '') AS sign_in_bound "
             "FROM users ORDER BY username"
         )
         return rows_to_list(await cursor.fetchall())

@@ -325,7 +325,6 @@ async def upsert_external_user(
         return None
     if user:
         username = str(user["username"])
-        current_role = (user.get("role") or "").lower()
         if not await _may_use_existing_account(user, provider):
             return None
         if user.get("disabled"):
@@ -333,21 +332,8 @@ async def upsert_external_user(
             # change) an account an admin switched off. authenticate_login_identity
             # refuses it.
             return user
-        if sync_role:
-            updates: dict = {}
-            if role != current_role:
-                updates["role"] = role
-            if display_name and display_name != (user.get("display_name") or ""):
-                updates["display_name"] = display_name
-            if updates:
-                await db.update_user_admin(int(user["id"]), **updates)
-                LOGGER.info(
-                    "auth: re-synced %s-managed account '%s' from directory (%s)",
-                    provider,
-                    username,
-                    ", ".join(sorted(updates)),
-                )
-                user = await db.get_user_by_username(username)
+        if sync_role and await resync_external_account(user, provider, role, display_name) == "updated":
+            user = await db.get_user_by_username(username)
         return user
 
     if account_rules.is_reserved_username(username):
@@ -372,6 +358,33 @@ async def upsert_external_user(
             return user
         return None
     return await db.get_user_by_id(user_id)
+
+
+async def resync_external_account(
+    user: dict, provider: str, role: str, display_name: str = "", *, keep_enabled_admin: bool = False
+) -> str:
+    """Store the role (and display name, when one is given) that the
+    provider reports for an existing account it manages. Answers
+    ``"unchanged"``, ``"updated"``, or ``"refused"`` when
+    ``keep_enabled_admin`` kept the last enabled admin from a demotion
+    (``db.update_user_admin``). The role is read from the account on every
+    request, so a change applies to open sessions at once."""
+    updates: dict = {}
+    if role != (user.get("role") or "").lower():
+        updates["role"] = role
+    if display_name and display_name != (user.get("display_name") or ""):
+        updates["display_name"] = display_name
+    if not updates:
+        return "unchanged"
+    if not await db.update_user_admin(int(user["id"]), keep_enabled_admin=keep_enabled_admin, **updates):
+        return "refused"
+    LOGGER.info(
+        "auth: re-synced %s-managed account '%s' from directory (%s)",
+        provider,
+        user.get("username"),
+        ", ".join(sorted(updates)),
+    )
+    return "updated"
 
 
 async def _refuse_adoption(username: str, provider: str, owner: str, reason: str) -> None:
@@ -828,6 +841,42 @@ def _ldap_open_connection(uri: str, ldap_cfg: dict, *, timeout: int):
     return conn
 
 
+def _ldap_uri(ldap_cfg: dict) -> str:
+    """The server URI of the LDAP settings (``ldaps://`` when SSL is on)."""
+    protocol = "ldaps" if bool(ldap_cfg.get("use_ssl", False)) else "ldap"
+    return f"{protocol}://{str(ldap_cfg.get('server', '')).strip()}:{int(ldap_cfg.get('port', 389))}"
+
+
+def _ldap_group_dns(conn, ldap_cfg: dict, user_dn: str, username: str) -> list[str]:
+    """The DNs the configured group search finds for a user entry (none
+    when no group search is set). Raises what the search raises."""
+    group_search_base = str(ldap_cfg.get("group_search_base") or "").strip()
+    group_search_filter = str(ldap_cfg.get("group_search_filter") or "").strip()
+    if not (group_search_base and group_search_filter):
+        return []
+    gfilter = group_search_filter.replace("{user_dn}", _escape_filter_chars(user_dn)).replace(
+        "{username}", _escape_filter_chars(username)
+    )
+    g_result = conn.search_s(group_search_base, python_ldap.SCOPE_SUBTREE, gfilter, ["dn", "cn"])
+    return [dn for dn, _ in g_result if dn is not None]
+
+
+def ldap_role_for_groups(groups: list[str], ldap_cfg: dict) -> str:
+    """The role an LDAP entry with these groups gets: ``admin`` when
+    ``admin_group_dn`` is among them, otherwise ``default_role``. DNs are
+    normalized on both sides so spacing variants ("CN=Admins, OU=IT")
+    still match."""
+    admin_group_dn = _normalize_dn(str(ldap_cfg.get("admin_group_dn") or "").strip())
+    if admin_group_dn and admin_group_dn in {_normalize_dn(g) for g in groups}:
+        return "admin"
+    return ldap_cfg.get("default_role", "user")
+
+
+def ldap_sign_in_in_use(auth_config: dict) -> bool:
+    """Whether a password sign-in asks the LDAP directory."""
+    return auth_config.get("provider", "local") == "ldap" and bool((auth_config.get("ldap") or {}).get("enabled"))
+
+
 def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tuple[bool, str, dict]:
     """Perform a blocking LDAP bind authentication.
 
@@ -851,8 +900,6 @@ def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tup
     if _aaa_server_refused("ldap", server):
         return False, "error", {}
 
-    port = int(ldap_cfg.get("port", 389))
-    use_ssl = bool(ldap_cfg.get("use_ssl", False))
     timeout = int(ldap_cfg.get("timeout", 10))
     bind_dn = ldap_cfg.get("bind_dn", "").strip()
     bind_password = ldap_cfg.get("bind_password", "")
@@ -863,9 +910,7 @@ def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tup
     group_search_filter = ldap_cfg.get("group_search_filter", "").strip()
     account_attribute = str(ldap_cfg.get("username_attribute") or "").strip()
     attr_names = _ldap_user_attr_names(ldap_cfg)
-
-    protocol = "ldaps" if use_ssl else "ldap"
-    uri = f"{protocol}://{server}:{port}"
+    uri = _ldap_uri(ldap_cfg)
 
     conn = None
     try:
@@ -989,11 +1034,7 @@ def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tup
         # direct groups exist.
         if group_search_base and group_search_filter:
             try:
-                gfilter = group_search_filter.replace("{user_dn}", _escape_filter_chars(user_dn)).replace(
-                    "{username}", _escape_filter_chars(username)
-                )
-                g_result = conn.search_s(group_search_base, python_ldap.SCOPE_SUBTREE, gfilter, ["dn", "cn"])
-                found = [dn for dn, _ in g_result if dn is not None]
+                found = _ldap_group_dns(conn, ldap_cfg, user_dn, username)
                 existing = user_attrs.get("groups", [])
                 user_attrs["groups"] = existing + [g for g in found if g not in existing]
             except Exception as exc:
@@ -1036,15 +1077,7 @@ async def upsert_ldap_user(username: str, ldap_attrs: dict) -> dict | None:
     checked and binds nothing.
     """
     ldap_cfg = state.AUTH_CONFIG.get("ldap", {})
-    admin_group_dn = _normalize_dn(ldap_cfg.get("admin_group_dn", "").strip())
-    default_role = ldap_cfg.get("default_role", "user")
-
-    # Determine role from group membership. DNs are normalized on both sides
-    # so spacing variants ("CN=Admins, OU=IT") still match.
-    role = default_role
-    user_groups = [_normalize_dn(g) for g in ldap_attrs.get("groups", [])]
-    if admin_group_dn and admin_group_dn in user_groups:
-        role = "admin"
+    role = ldap_role_for_groups(ldap_attrs.get("groups", []), ldap_cfg)
 
     # Named from the directory entry when a username attribute is configured.
     username = str(ldap_attrs.get("account_name") or username)
@@ -1359,9 +1392,8 @@ async def _identify_login(username: str, password: str) -> tuple[dict | None, st
 
     # LDAP / Active Directory provider
     ldap_cfg = auth_config.get("ldap", {})
-    ldap_enabled = bool(ldap_cfg.get("enabled"))
 
-    if provider == "ldap" and ldap_enabled:
+    if ldap_sign_in_in_use(auth_config):
         accepted, status, ldap_attrs = await _verify_ldap(username, password)
         if accepted:
             user = await _upsert_ldap(username, ldap_attrs)

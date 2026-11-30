@@ -36,6 +36,10 @@ export interface AdminUser {
   disabled?: boolean;
   /** Limited to selected inventory groups by its access groups. */
   object_scope_restricted?: boolean;
+  /** The provider whose sign-ins use the account; "local" for its own password. */
+  auth_provider?: string;
+  /** Bound to an SSO subject or LDAP entry: another identity under the same name is refused. */
+  sign_in_bound?: boolean;
 }
 
 /** ``all``: every device. ``groups``: only the granted inventory groups
@@ -132,6 +136,9 @@ export interface LdapConfig {
   fallback_to_local: boolean;
   fallback_on_reject: boolean;
   default_group_ids: number[];
+  /** Minutes between checks of signed-in LDAP accounts against the
+   * directory; 0 = off, otherwise 5 to 1440. */
+  recheck_interval_minutes?: number;
 }
 
 export interface OidcGroupMapping {
@@ -453,6 +460,27 @@ export function useAdminCapabilities() {
   });
 }
 
+/** GET /admin/security-check: the security-relevant settings Plexus runs
+ *  with, grouped (transport, cookies, cors, auth), and the warnings they
+ *  raise. A group or field added on the server arrives through the index
+ *  signature. */
+export interface SecurityCheck {
+  ok?: boolean;
+  transport?: Record<string, unknown>;
+  cookies?: Record<string, unknown>;
+  cors?: Record<string, unknown>;
+  auth?: Record<string, unknown>;
+  warnings: string[];
+  [group: string]: unknown;
+}
+
+export function useSecurityCheck() {
+  return useQuery<SecurityCheck>({
+    queryKey: ['admin', 'security-check'],
+    queryFn: ({ signal }) => apiRequest('/admin/security-check', { signal }),
+  });
+}
+
 export function useAdminUsers() {
   return useQuery<AdminUser[]>({
     queryKey: ['admin', 'users'],
@@ -492,6 +520,8 @@ export interface AdminUserUpdatePayload {
   role?: 'admin' | 'user';
   session_never_expires?: boolean;
   disabled?: boolean;
+  /** Forget the SSO subject or LDAP entry the account is bound to. */
+  forget_sign_in_binding?: boolean;
 }
 
 export function useUpdateAdminUser() {

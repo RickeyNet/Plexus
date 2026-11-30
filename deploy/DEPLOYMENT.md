@@ -941,7 +941,12 @@ docker compose logs plexus | grep -i ldap
 # - Firewall blocking VM -> domain controller on port 389/636
 # - Audit log shows login.adopt_refused "directory entry does not match the
 #   bound entry": the login name now belongs to another directory entry
-#   (docs/administration.md, External accounts)
+#   (docs/administration.md, External accounts). Same person, entry
+#   created again: tick "Forget sign-in binding" in Edit User Account
+# - Account was disabled by the directory check: audit log shows
+#   user.directory_disabled. Its LDAP entry was not found, or is disabled,
+#   in two checks in a row. Fix the entry, then clear "Account disabled"
+#   in Edit User Account (docs/administration.md, LDAP accounts are re-checked)
 ```
 
 ### NetFlow not receiving data

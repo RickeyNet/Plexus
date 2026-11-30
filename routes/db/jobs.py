@@ -173,7 +173,7 @@ async def create_job(
     credential_id: int | None = None,
     template_id: int | None = None,
     dry_run: bool = True,
-    launched_by: str = "admin",
+    launched_by: str = "",
     priority: int = 2,
     depends_on: list[int] | None = None,
     host_ids: list[int] | None = None,
@@ -183,7 +183,10 @@ async def create_job(
     approval_required: bool = False,
 ) -> int:
     """Store a new job. ``approval_required``: it waits in
-    ``pending_approval`` (never started by the queue) instead of ``queued``."""
+    ``pending_approval`` (never started by the queue) instead of ``queued``.
+    ``launched_by``: the launcher's username, or the API token's reserved
+    name. A job stored without one belongs to nobody and the queue gives it
+    no rights; it is never stored under a name an account could hold."""
     db = await _dbcore.get_db()
     try:
         deps_json = json.dumps(depends_on or [])

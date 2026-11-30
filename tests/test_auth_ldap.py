@@ -14,6 +14,8 @@ import netcontrol.routes.auth as auth
 import pytest
 import routes.database as db_module
 
+from ldap_fakes import FakeConn, FakeLdapModule, install_fake_ldap as _install_fake_ldap
+
 # ── authenticate_login_identity fallback matrix ──────────────────────────────
 
 
@@ -369,34 +371,6 @@ def test_upn_domain_from_base_dn():
 # ── Sync bind flow (fake python_ldap) ────────────────────────────────────────
 
 
-class FakeConn:
-    def __init__(self, uri, module):
-        self.uri = uri
-        self.module = module
-        self.options: dict = {}
-        self.binds: list[tuple[str, str]] = []
-        self.started_tls = False
-        self.unbound = False
-        self.protocol_version = None
-
-    def set_option(self, key, value):
-        self.options[key] = value
-
-    def start_tls_s(self):
-        self.started_tls = True
-
-    def simple_bind_s(self, dn, password):
-        self.binds.append((dn, password))
-        if self.module.bind_hook:
-            self.module.bind_hook(dn, password)
-
-    def search_s(self, base, scope, flt, attrs=None):
-        return self.module.search_hook(base, flt)
-
-    def unbind_s(self):
-        self.unbound = True
-
-
 class WhoamiConn(FakeConn):
     """A server that answers the "Who am I?" operation."""
 
@@ -406,49 +380,6 @@ class WhoamiConn(FakeConn):
     def search_s(self, base, scope, flt, attrs=None):
         self.module.searches.append((base, scope, flt))
         return self.module.search_hook(base, flt)
-
-
-class FakeLdapModule:
-    OPT_NETWORK_TIMEOUT = "network_timeout"
-    OPT_TIMEOUT = "timeout"
-    OPT_REFERRALS = "referrals"
-    VERSION3 = 3
-    OPT_X_TLS_NEVER = "tls_never"
-    OPT_X_TLS_ALLOW = "tls_allow"
-    OPT_X_TLS_TRY = "tls_try"
-    OPT_X_TLS_DEMAND = "tls_demand"
-    OPT_X_TLS_HARD = "tls_hard"
-    OPT_X_TLS_REQUIRE_CERT = "tls_require_cert"
-    OPT_X_TLS_CACERTFILE = "tls_cacertfile"
-    OPT_X_TLS_NEWCTX = "tls_newctx"
-    SCOPE_SUBTREE = 2
-    SCOPE_BASE = 0
-
-    class INVALID_CREDENTIALS(Exception):
-        pass
-
-    class SERVER_DOWN(Exception):
-        pass
-
-    class NO_SUCH_OBJECT(Exception):
-        pass
-
-    def __init__(self, search_hook=None, bind_hook=None):
-        self.search_hook = search_hook or (lambda base, flt: [])
-        self.bind_hook = bind_hook
-        self.connections: list[FakeConn] = []
-
-    def initialize(self, uri):
-        conn = FakeConn(uri, self)
-        self.connections.append(conn)
-        return conn
-
-
-def _install_fake_ldap(monkeypatch, fake):
-    monkeypatch.setattr(auth, "LDAP_AVAILABLE", True)
-    monkeypatch.setattr(auth, "python_ldap", fake)
-    monkeypatch.setattr(auth, "_escape_filter_chars", lambda s: s)
-    monkeypatch.setattr(auth, "_escape_dn_chars", lambda s: s)
 
 
 _SEARCH_CFG = {

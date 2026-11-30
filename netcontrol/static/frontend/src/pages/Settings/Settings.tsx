@@ -40,6 +40,7 @@ const MonitoringTab = lazy(() => import('./MonitoringTab').then((m) => ({ defaul
 const NetFlowTab = lazy(() => import('./NetFlowTab').then((m) => ({ default: m.NetFlowTab })));
 const NotificationsTab = lazy(() => import('./NotificationsTab').then((m) => ({ default: m.NotificationsTab })));
 const PluginsTab = lazy(() => import('./PluginsTab').then((m) => ({ default: m.PluginsTab })));
+const SecurityCheckTab = lazy(() => import('./SecurityCheckTab').then((m) => ({ default: m.SecurityCheckTab })));
 const SecretsProvidersTab = lazy(() =>
   import('./SecretsProvidersTab').then((m) => ({ default: m.SecretsProvidersTab })),
 );
@@ -54,6 +55,7 @@ type Tab =
   | 'users'
   | 'access-groups'
   | 'auth'
+  | 'security-check'
   | 'logging'
   | 'siem'
   | 'discovery'
@@ -91,6 +93,10 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   auth: {
     title: 'Authentication',
     text: 'Set login lockout, rate limit and idle timeout rules, and choose the sign-in provider (Local, RADIUS, TACACS+ or LDAP) with its settings and default access groups. Service credentials are the logins Plexus itself uses for polling and discovery.',
+  },
+  'security-check': {
+    title: 'Security Check',
+    text: 'The security-related settings Plexus is running with, and a warning for each one that weakens it: HTTPS and cookies, CORS, API tokens, sign-in providers, open secret variables and AI access tokens that never expire. Nothing here can be changed: fix what each warning names, then check again.',
   },
   logging: {
     title: 'Syslog Forwarding',
@@ -189,6 +195,7 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
       { key: 'users', label: 'Users' },
       { key: 'access-groups', label: 'Access Groups' },
       { key: 'auth', label: 'Authentication' },
+      { key: 'security-check', label: 'Security Check' },
       { key: 'secrets-providers', label: 'Secrets Providers' },
       { key: 'ai-access', label: 'AI Access' },
     ],
@@ -325,6 +332,7 @@ export function Settings() {
               {tab === 'users' && <UsersTab />}
               {tab === 'access-groups' && <AccessGroupsTab capabilities={caps} />}
               {tab === 'auth' && <AuthTab capabilities={caps} />}
+              {tab === 'security-check' && <SecurityCheckTab />}
               {tab === 'logging' && <LoggingTab />}
               {tab === 'siem' && <SiemTab />}
               {tab === 'discovery' && <DiscoveryTab />}

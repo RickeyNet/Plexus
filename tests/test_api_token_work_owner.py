@@ -91,6 +91,19 @@ def test_the_names_recorded_for_the_token_are_reserved():
     assert account_rules.username_problem("unknown-device") is None
 
 
+async def test_a_job_stored_without_a_launcher_belongs_to_nobody():
+    """Not to "admin", a name an account can hold."""
+    await db.init_db()
+    await _user("admin", role="admin")
+    playbook_id = await db.create_playbook("tok-recorder", _TokenWorkRecorder.filename)
+    job = await db.get_job(await db.create_job(playbook_id, None))
+    assert job
+
+    assert job["launched_by"] == ""
+    assert await jobs_module._launcher_is_admin(job["launched_by"]) is False
+    assert await job_inputs.launcher_permissions(job["launched_by"]) == ("", [])
+
+
 # ── At the queue ────────────────────────────────────────────────────────────
 
 

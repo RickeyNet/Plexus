@@ -532,7 +532,7 @@ function TacacsPanel({ draft, setDraft, groups }: PanelProps) {
   );
 }
 
-function LdapPanel({ draft, setDraft, groups }: PanelProps) {
+export function LdapPanel({ draft, setDraft, groups }: PanelProps) {
   const l = draft.ldap;
   const fid = useId();
   const setL = (patch: Partial<typeof l>) =>
@@ -652,7 +652,16 @@ function LdapPanel({ draft, setDraft, groups }: PanelProps) {
         label="Admin Group DN"
         value={l.admin_group_dn}
         onChange={(v) => setL({ admin_group_dn: v })}
-        help="Members of this group get the admin role; re-checked on every login."
+        help="Members of this group get the admin role; re-checked on every login and by the directory re-check."
+      />
+      <NumberField
+        label="Directory re-check (min)"
+        value={l.recheck_interval_minutes ?? 60}
+        min={0}
+        max={1440}
+        onChange={(v) => setL({ recheck_interval_minutes: v })}
+        flex="0 1 220px"
+        help="How often signed-in LDAP accounts are checked against the directory with the service account (Bind DN). An account whose entry is gone or disabled there is disabled here. 0 turns it off; otherwise 5 to 1440."
       />
       <DefaultGroupsField
         groups={groups}
