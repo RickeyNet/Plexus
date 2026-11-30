@@ -8,6 +8,7 @@ body is used, and a platform without an enabled bot answers 404.
 - ``POST /api/chatops/slack/interactivity`` Slack Block Kit button presses
 - ``POST /api/chatops/webex``               Webex webhook (messages, card actions)
 - ``POST /api/chatops/teams``               Teams outgoing webhook
+- ``POST /api/chatops/{matrix,session}``    Operator-managed relay webhook
 
 Admin (``admin_router``, admin only): bots, user mappings, job presets and
 the command log under ``/api/admin/chatops``. See docs/chatops.md.
@@ -28,14 +29,19 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
+from netcontrol.chat_relay import RELAY_PLATFORMS, valid_relay_id, valid_relay_secret
 from netcontrol.chatops import adapters, bots, commands, dispatcher
 from netcontrol.chatops.replies import Reply, to_slack, to_teams, to_webex
 from netcontrol.chatops.signatures import (
+    DELIVERY_MAX_AGE_SECONDS,
+    DELIVERY_MAX_SKEW_SECONDS,
     ReplayGuard,
     fresh_delivery_time,
+    verify_relay,
     verify_slack,
     verify_teams,
     verify_webex,
+    within_replay_window,
 )
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body, supervise_task
 from netcontrol.telemetry import configure_logging
@@ -49,12 +55,16 @@ SLACK_COMMANDS_PATH = "/api/chatops/slack/commands"
 SLACK_INTERACTIVITY_PATH = "/api/chatops/slack/interactivity"
 WEBEX_PATH = "/api/chatops/webex"
 TEAMS_PATH = "/api/chatops/teams"
-WEBHOOK_PATHS = frozenset({SLACK_COMMANDS_PATH, SLACK_INTERACTIVITY_PATH, WEBEX_PATH, TEAMS_PATH})
+MATRIX_PATH = "/api/chatops/matrix"
+SESSION_PATH = "/api/chatops/session"
 INBOUND_PATHS = {
     "slack": {"commands": SLACK_COMMANDS_PATH, "interactivity": SLACK_INTERACTIVITY_PATH},
     "webex": {"webhook": WEBEX_PATH},
     "teams": {"webhook": TEAMS_PATH},
+    "matrix": {"relay": MATRIX_PATH},
+    "session": {"relay": SESSION_PATH},
 }
+WEBHOOK_PATHS = frozenset(path for paths in INBOUND_PATHS.values() for path in paths.values())
 
 MAX_BODY_BYTES = 64 * 1024
 # Slack wants an answer within 3 s; Teams within 5 s. Slower commands
@@ -66,10 +76,11 @@ TEAMS_TIMEOUT_SECONDS = 4.5
 _SLACK_SEEN = ReplayGuard()
 _WEBEX_SEEN = ReplayGuard()
 _TEAMS_SEEN = ReplayGuard()
+_RELAY_SEEN = {platform: ReplayGuard() for platform in RELAY_PLATFORMS}
 
 
 def reset_replay_guards() -> None:
-    for guard in (_SLACK_SEEN, _WEBEX_SEEN, _TEAMS_SEEN):
+    for guard in (_SLACK_SEEN, _WEBEX_SEEN, _TEAMS_SEEN, *_RELAY_SEEN.values()):
         guard.clear()
 
 
@@ -262,6 +273,67 @@ async def teams_webhook(request: Request):
     return to_teams(reply)
 
 
+# ── Matrix and Session relays ────────────────────────────────────────────────
+
+_RELAY_EVENT_ID = re.compile(r"[!-~]{1,512}")
+_RELAY_COMMAND = re.compile(r"/?plexus(?=\s|$)", re.IGNORECASE)
+
+
+async def _relay_webhook(platform: str, request: Request) -> JSONResponse:
+    bot = await bots.load_bot(platform)
+    if bot is None:
+        return _status(404, "Not Found")
+    body = await _signed_body(request)
+    if isinstance(body, JSONResponse):
+        return body
+    if not verify_relay(bot.signing_secret, platform, body, request.headers.get("x-plexus-signature", "")):
+        return _status(401, "Unauthorized")
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return _status(400, "Bad Request")
+    if not isinstance(event, dict):
+        return _status(400, "Bad Request")
+    sender, event_id, stamp, text = (event.get(k) for k in ("sender", "event_id", "timestamp", "text"))
+    if (
+        not isinstance(sender, str)
+        or not valid_relay_id(platform, sender)
+        or not isinstance(event_id, str)
+        or not _RELAY_EVENT_ID.fullmatch(event_id)
+        or type(stamp) is not int
+        or not 0 < stamp < 2**53
+        or not within_replay_window(stamp, DELIVERY_MAX_AGE_SECONDS, DELIVERY_MAX_SKEW_SECONDS)
+        or not isinstance(text, str)
+        or len(text) > dispatcher.MAX_INPUT
+        or "\x00" in text
+    ):
+        return _status(400, "Bad Request")
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        return _status(400, "Bad Request")
+    # The trusted relay attests that the sender and private E2EE context came
+    # from transport metadata, not from the message text.
+    text = text.strip()
+    if event.get("private") is not True or event.get("encrypted") is not True or not _RELAY_COMMAND.match(text):
+        return JSONResponse({"ignored": True})
+    if _RELAY_SEEN[platform].seen(event_id):
+        return JSONResponse({"duplicate": True})
+    user = await dispatcher.resolve_user(platform, [sender])
+    reply = await dispatcher.handle(user, text, bot.allowed_commands)
+    return JSONResponse({"ok": reply.ok, "text": reply.plain()}, headers={"Cache-Control": "no-store"})
+
+
+@inbound_router.post(MATRIX_PATH, include_in_schema=False)
+async def matrix_webhook(request: Request) -> JSONResponse:
+    return await _relay_webhook("matrix", request)
+
+
+@inbound_router.post(SESSION_PATH, include_in_schema=False)
+async def session_webhook(request: Request) -> JSONResponse:
+    return await _relay_webhook("session", request)
+
+
 # ── Admin API ────────────────────────────────────────────────────────────────
 
 _PRESET_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,79}$")
@@ -330,6 +402,7 @@ async def _overview() -> dict[str, Any]:
                 "secret_label": info["secret"],
                 "has_bot_token": bool(info["token"]),
                 "token_label": info.get("token_label", ""),
+                "read_only": platform in RELAY_PLATFORMS,
                 "paths": INBOUND_PATHS[platform],
                 "bot": bots.public_view(row) if row else None,
             }
@@ -350,6 +423,8 @@ def _check_secret(platform: str, value: str, label: str) -> str:
     value = value.strip()
     if not 8 <= len(value) <= 512:
         raise HTTPException(status_code=422, detail=f"The {label} must be 8 to 512 characters.")
+    if platform in RELAY_PLATFORMS and not valid_relay_secret(value):
+        raise HTTPException(status_code=422, detail="The relay signing key must be 64 lowercase hex characters.")
     if platform == "teams" and label == "security token":
         try:
             base64.b64decode(value, validate=True)
@@ -367,6 +442,8 @@ async def chatops_update_bot(platform: str, body: BotUpdate, request: Request):
     unknown = sorted(set(body.allowed_commands) - known)
     if unknown:
         raise HTTPException(status_code=422, detail=f"Unknown commands: {', '.join(unknown)}")
+    if platform in RELAY_PLATFORMS and any(c.write and c.name in body.allowed_commands for c in commands.catalogue()):
+        raise HTTPException(status_code=422, detail="Relay bots only support read-only commands.")
     existing = await db.get_chatops_bot(platform)
     secret_enc: str | None = None
     if body.signing_secret:
@@ -430,7 +507,12 @@ async def chatops_list_mappings():
 async def chatops_create_mapping(body: MappingCreate, request: Request):
     platform = _platform(body.platform)
     chat_id = body.chat_user_id.strip()
-    if not _CHAT_ID_RE.match(chat_id):
+    if platform in RELAY_PLATFORMS:
+        if not valid_relay_id(platform, chat_id):
+            raise HTTPException(
+                status_code=422, detail="Enter the full Matrix user ID or lowercase Session account ID."
+            )
+    elif not _CHAT_ID_RE.match(chat_id):
         raise HTTPException(status_code=422, detail="Enter the chat user id or e-mail, without spaces.")
     target = await db.get_user_by_id(body.user_id)
     if not target:

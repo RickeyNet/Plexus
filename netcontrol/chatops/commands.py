@@ -21,6 +21,7 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.chat_relay import RELAY_PLATFORMS
 from netcontrol.chatops.replies import Action, Reply, error
 from netcontrol.mcp import redact, registry
 from netcontrol.mcp.auth import CATEGORIES, McpContext
@@ -119,6 +120,8 @@ def refusal(command: Command, inv: Invocation) -> str | None:
     """Why ``inv``'s caller may not run ``command``; ``None`` when allowed."""
     if command.name == "help":
         return None
+    if command.write and inv.user.platform in RELAY_PLATFORMS:
+        return "This relay only supports read-only commands."
     if command.name not in inv.allowed_commands:
         return f"The {command.name} command is not enabled on this bot."
     user = inv.user

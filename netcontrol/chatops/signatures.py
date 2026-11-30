@@ -26,6 +26,7 @@ import hmac
 import time
 from collections import OrderedDict
 
+from netcontrol.chat_relay import valid_relay_secret
 from netcontrol.routes.maintenance_windows import _parse_iso
 
 SLACK_REPLAY_WINDOW_SECONDS = 300
@@ -89,6 +90,15 @@ def verify_teams(security_token: str, body: bytes, authorization: str) -> bool:
         return False
     expected = base64.b64encode(hmac.new(key, body, hashlib.sha256).digest()).decode()
     return hmac.compare_digest(expected.encode(), provided.strip().encode())
+
+
+def verify_relay(secret: str, platform: str, body: bytes, signature: str) -> bool:
+    """Relay keys are stored as hex; bind the signature to the destination platform."""
+    if not valid_relay_secret(secret) or not signature:
+        return False
+    signed = f"v1:{platform}:".encode() + body
+    expected = "v1=" + hmac.new(bytes.fromhex(secret), signed, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected.encode(), signature.encode())
 
 
 class ReplayGuard:

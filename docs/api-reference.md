@@ -547,7 +547,7 @@ A read-only Model Context Protocol endpoint for AI clients, and the admin routes
 | DELETE | `/api/admin/mcp/tokens/{id}` | Admin, audited. Revokes the token: `{"revoked": true}`; `404` when it does not exist or is already revoked |
 
 ### ChatOps
-Slack, Webex and Microsoft Teams bots. The inbound endpoints take no session or CSRF token and check the platform's signature; the admin routes are admin only and every write is audited (`chatops`). See [chatops.md](chatops.md).
+Slack, Webex and Microsoft Teams bots, plus read-only Matrix and Session relays. The inbound endpoints take no session or CSRF token and check the platform or relay signature; the admin routes are admin only and every write is audited (`chatops`). See [chatops.md](chatops.md).
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
@@ -555,11 +555,12 @@ Slack, Webex and Microsoft Teams bots. The inbound endpoints take no session or 
 | POST   | `/api/chatops/slack/interactivity` | Slack button presses (`payload` form field, `block_actions`); same signature check. `200` at once, the result posted to `response_url` |
 | POST   | `/api/chatops/webex` | Webex webhook for `messages` / `attachmentActions` `created`. `X-Spark-Signature` checked; `{"ok": true}` at once, the message fetched and answered in its room with the bot token. Messages from bots and repeated ids are ignored |
 | POST   | `/api/chatops/teams` | Teams outgoing webhook. `Authorization: HMAC` checked; answers a message with an Adaptive Card |
-| GET    | `/api/admin/chatops` | `platforms` (each with `label`, `secret_label`, `has_bot_token`, `paths` and `bot`: `name`, `enabled`, `allowed_commands`, `signing_secret_configured`, `bot_token_configured`, or `null`), `commands` (name, usage, summary, features, write) and `default_commands` |
-| PUT    | `/api/admin/chatops/bots/{platform}` | `slack`, `webex` or `teams`. `name`, `enabled`, `allowed_commands`, `signing_secret` and `bot_token` (write-only, 8 to 512 characters; omitted or `null` keeps the stored value; the Teams token must be base64; required on first save), `clear_bot_token`. Returns the bot as in GET |
+| POST   | `/api/chatops/matrix`, `/api/chatops/session` | [Relay commands](chatops.md#relay-command-protocol): platform-bound `X-Plexus-Signature` HMAC-SHA256, fresh timestamp and event ID; only encrypted private messages. Returns `ok` and plain `text`, `ignored`, or `duplicate` |
+| GET    | `/api/admin/chatops` | `platforms` (each with `label`, `secret_label`, `has_bot_token`, `read_only`, `paths` and `bot`: `name`, `enabled`, `allowed_commands`, `signing_secret_configured`, `bot_token_configured`, or `null`), `commands` (name, usage, summary, features, write) and `default_commands` |
+| PUT    | `/api/admin/chatops/bots/{platform}` | `slack`, `webex`, `teams`, `matrix` or `session`. `name`, `enabled`, `allowed_commands`, `signing_secret` and `bot_token` (write-only; omitted or `null` keeps the stored value), `clear_bot_token`. The signing secret is required on first save: Teams needs base64; Matrix and Session need 64 lowercase hex characters and accept only read commands and no bot token. Returns the bot as in GET |
 | DELETE | `/api/admin/chatops/bots/{platform}` | Removes the bot and its secrets; `404` when none |
 | GET    | `/api/admin/chatops/mappings` | Mappings: `id`, `platform`, `chat_user_id`, `chat_label`, `user_id`, `username`, `role`, `created_by`, `created_at` |
-| POST   | `/api/admin/chatops/mappings` | `platform`, `chat_user_id` (no spaces, compared ignoring case), `chat_label`, `user_id`. `201`; `409` when the chat identity is mapped; `422` for an unknown user |
+| POST   | `/api/admin/chatops/mappings` | `platform`, `chat_user_id` (no spaces, compared ignoring case except for Matrix, which compares exactly), `chat_label`, `user_id`. `201`; `409` when the chat identity is mapped; `422` for an unknown user |
 | DELETE | `/api/admin/chatops/mappings/{id}` | Removes a mapping |
 | GET    | `/api/admin/chatops/presets` | Job presets: `id`, `name`, `description`, `playbook_name`, `source_job_id`, `targets`, `commit`, `enabled`, `updated_at`, `updated_by` |
 | POST   | `/api/admin/chatops/presets` | `name` (1 to 80 letters, digits, spaces, `.`, `-`, `_`, unique ignoring case), `job_id` (the job whose playbook, targets, credential, template and inputs are copied), `description`, `commit`, `enabled`. `201`; `409` on a taken name |

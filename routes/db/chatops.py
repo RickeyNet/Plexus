@@ -185,17 +185,23 @@ async def list_chatops_user_mappings() -> list[dict]:
 
 async def find_chatops_user_mapping(platform: str, identities: list[str]) -> dict | None:
     """The mapping of the first of ``identities`` (user id, e-mail) that has
-    one on ``platform``, compared ignoring case."""
-    wanted = [i.strip().lower() for i in identities if i and i.strip()]
+    one on ``platform``, compared exactly for Matrix and ignoring case otherwise."""
+    wanted = [i.strip() for i in identities if i and i.strip()]
     if not wanted:
         return None
     db = await _dbcore.get_db(read_only=True)
     try:
         for identity in wanted:
-            cursor = await db.execute(
-                "SELECT * FROM chatops_user_mappings WHERE platform = ? AND lower(chat_user_id) = ?",
-                (platform, identity),
-            )
+            if platform == "matrix":
+                cursor = await db.execute(
+                    "SELECT * FROM chatops_user_mappings WHERE platform = ? AND chat_user_id = ?",
+                    (platform, identity),
+                )
+            else:
+                cursor = await db.execute(
+                    "SELECT * FROM chatops_user_mappings WHERE platform = ? AND lower(chat_user_id) = ?",
+                    (platform, identity.lower()),
+                )
             row = row_to_dict(await cursor.fetchone())
             if row:
                 return row

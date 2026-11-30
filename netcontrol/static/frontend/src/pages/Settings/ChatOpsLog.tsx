@@ -6,7 +6,7 @@ import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
-import { outcomeTone } from '@/lib/chatops';
+import { CHAT_PLATFORM_LABEL, outcomeTone } from '@/lib/chatops';
 import { formatBackendDateTime } from '@/lib/datetime';
 
 const OUTCOMES = ['ok', 'denied', 'unmapped', 'error', 'unknown', 'rate_limited'];
@@ -30,9 +30,9 @@ export function ChatOpsLog() {
           onChange={(e) => setPlatform(e.target.value)}
         >
           <option value="">All</option>
-          <option value="slack">Slack</option>
-          <option value="webex">Webex</option>
-          <option value="teams">Teams</option>
+          {Object.entries(CHAT_PLATFORM_LABEL).map(([key, name]) => (
+            <option key={key} value={key}>{name}</option>
+          ))}
         </select>
         <label className="form-label" htmlFor={`${fid}-outcome`} style={{ margin: 0 }}>Outcome</label>
         <select

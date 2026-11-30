@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import json
 
+import httpx
 import pytest
 from netcontrol.routes import notification_channels as nc
 
@@ -137,6 +138,48 @@ def test_sanitize_accepts_each_type():
     assert nc.sanitize_channel({"id": "p", "type": "pagerduty", "routing_key": "k"})
     assert nc.sanitize_channel({"id": "t", "type": "teams", "teams_webhook_url": "https://t/h"})
     assert nc.sanitize_channel({"id": "e", "type": "email", "smtp_host": "h", "mail_from": "a@b.c", "mail_to": "x@y.z"})
+
+
+@pytest.mark.parametrize("platform,destination", [("matrix", "!opaque"), ("session", "05" + "a" * 64)])
+def test_relay_requires_verified_https_recipient_and_secret(platform, destination):
+    channel = {
+        "id": "x",
+        "type": platform,
+        "chat_channel": destination,
+        "relay_url": "https://relay.example.org/alert",
+        "relay_token": "aa" * 32,
+    }
+    assert nc.sanitize_channel(channel)
+    for change in (
+        {"chat_channel": "display name"},
+        {"verify_tls": False},
+        {"relay_url": "http://relay.example.org/alert"},
+        {"relay_url": "https://user@relay.example.org/alert"},
+        {"relay_url": "https://relay.example.org/alert?secret=not-allowed"},
+        {"relay_url": "https://[not-a-host/alert"},
+        {"relay_token": nc.REDACTION_MASK},
+    ):
+        assert nc.sanitize_channel({**channel, **change}) is None
+
+
+async def test_relay_redirect_fails_without_exposing_response_body(monkeypatch):
+    cfg = nc.sanitize_channel(
+        {
+            "id": "x",
+            "type": "matrix",
+            "chat_channel": "!abc:example.org",
+            "relay_url": "https://relay.example.org/alert",
+            "relay_token": "aa" * 32,
+        }
+    )
+    assert cfg is not None
+
+    async def redirect(*args, **kwargs):
+        return httpx.Response(302, text="private relay response")
+
+    monkeypatch.setattr(nc, "send_request", redirect)
+    with pytest.raises(RuntimeError, match=r"^matrix relay HTTP 302$"):
+        await nc.deliver(cfg, _ALERT)
 
 
 def test_sanitize_clamps_numeric_ranges():

@@ -79,7 +79,7 @@ step, what the results mean, who may do what, and its API.
   [Graph Templates](Graph-Templates).
 - [SLA Monitoring](SLA-Monitoring) and
   [Alert Notification Channels](Alert-Notification-Channels) (email,
-  PagerDuty, webhook, Microsoft Teams).
+  PagerDuty, webhook, Slack, Webex, Teams, Matrix and Session).
 - [Software Versions and Vulnerabilities](Software-Versions-and-Vulnerabilities).
 - [Meraki Alerts](Meraki-Alerts) and [Meraki Compliance](Meraki-Compliance).
 - [Flow Collector](Flow-Collector): NetFlow, sFlow and IPFIX.
@@ -101,8 +101,8 @@ step, what the results mean, who may do what, and its API.
 - [API Reference](API-Reference) and [WebSocket Usage](WebSocket-Usage).
 - [AI Access (MCP)](AI-Access-MCP): a read-only endpoint so an AI client
   can query Plexus data.
-- [ChatOps](ChatOps): Plexus commands from Slack, Webex and Microsoft
-  Teams, run as the mapped Plexus user.
+- [ChatOps](ChatOps): Plexus commands from Slack, Webex, Teams, and
+  read-only Matrix and Session relays, run as the mapped Plexus user.
 
 ## Operating it
 

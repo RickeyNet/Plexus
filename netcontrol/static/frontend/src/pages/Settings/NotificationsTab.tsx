@@ -34,7 +34,7 @@ import { AutoSaveNote } from './SaveBar';
 import type { FormStatus } from './StatusLine';
 import { isDirty } from './unsaved-context';
 
-const TYPES: NotificationChannelType[] = ['email', 'pagerduty', 'webhook', 'teams', 'slack', 'webex'];
+const TYPES: NotificationChannelType[] = ['email', 'pagerduty', 'webhook', 'teams', 'slack', 'webex', 'matrix', 'session'];
 const TYPE_LABELS: Record<string, string> = {
   email: 'Email (SMTP)',
   pagerduty: 'PagerDuty',
@@ -42,6 +42,8 @@ const TYPE_LABELS: Record<string, string> = {
   teams: 'Microsoft Teams',
   slack: 'Slack (ChatOps bot)',
   webex: 'Webex (ChatOps bot)',
+  matrix: 'Matrix (relay)',
+  session: 'Session (relay)',
 };
 const SEVERITIES = ['info', 'warning', 'critical'];
 
@@ -72,7 +74,19 @@ const EMPTY_CHANNEL: NotificationChannel = {
   chat_channel: '',
 };
 
+function relaySetup(platform: 'Matrix' | 'Session', target: string) {
+  return (
+    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+      <li>Deploy a trusted {platform} relay that can deliver end-to-end encrypted messages.</li>
+      <li>Enter its HTTPS alert endpoint, bearer token, and {target}. Plexus sends alert details to the relay.</li>
+      <li><strong>Save</strong>, then <strong>Test</strong> and confirm the message arrives in {platform}.</li>
+    </ol>
+  );
+}
+
 const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
+  matrix: relaySetup('Matrix', 'private encrypted room ID'),
+  session: relaySetup('Session', 'recipient account ID'),
   email: (
     <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
       <li>
@@ -240,6 +254,9 @@ function channelTarget(c: NotificationChannel): string {
       return `Slack channel ${c.chat_channel ?? ''}`;
     case 'webex':
       return `Webex room ${c.chat_channel ?? ''}`;
+    case 'matrix':
+    case 'session':
+      return c.chat_channel ?? '';
     default:
       return '';
   }
@@ -496,7 +513,10 @@ function ChannelEditor({ channel, dirty, existing, onChange, onClose, onSave, sa
             id={`${fid}-type`}
             className="form-select"
             value={channel.type}
-            onChange={(e) => set('type', e.target.value as NotificationChannelType)}
+            onChange={(e) => {
+              const type = e.target.value as NotificationChannelType;
+              onChange({ ...channel, type, verify_tls: type === 'matrix' || type === 'session' ? true : channel.verify_tls });
+            }}
             disabled={isEdit}
           >
             {TYPES.map((t) => (
@@ -667,6 +687,32 @@ function ChannelEditor({ channel, dirty, existing, onChange, onClose, onSave, sa
             </>
           }
         />
+      )}
+
+      {(channel.type === 'matrix' || channel.type === 'session') && (
+        <>
+          <TextField
+            label="HTTPS relay alert URL"
+            value={channel.relay_url ?? ''}
+            onChange={(v) => set('relay_url', v)}
+            placeholder="https://relay.example.org/plexus/alerts"
+          />
+          <TextField
+            label="Relay bearer token"
+            type="password"
+            value={channel.relay_token ?? ''}
+            onChange={(v) => set('relay_token', v)}
+            autoComplete="new-password"
+            help="Use 64 lowercase hex characters. Leave masked to keep it, or re-enter it if the URL or destination changes."
+          />
+          <TextField
+            label={channel.type === 'matrix' ? 'Encrypted Matrix room ID' : 'Session recipient account ID'}
+            value={channel.chat_channel ?? ''}
+            onChange={(v) => set('chat_channel', v)}
+            placeholder={channel.type === 'matrix' ? '!opaque:example.org' : '05…'}
+            help="Use a trusted relay. It receives plaintext alert details and must encrypt them before sending."
+          />
+        </>
       )}
 
       <RetryFields value={channel} onChange={(k, v) => set(k, v)} noun="alert" />

@@ -59,7 +59,7 @@ The category names the area that wrote the event. Common categories:
 | `software`, `billing`, `federation`, `lab`, `mac-tracking` | The feature of the same name |
 | `system`, `admin_updates` | Server settings such as syslog and SIEM forwarding, and in-app updates |
 | `mcp` | AI access: every tool call, token changes and failed sign-ins ([ai-access.md](ai-access.md#audit-trail)) |
-| `chatops` | ChatOps: every command received from Slack, Webex or Teams, and bot, user mapping and job preset changes ([chatops.md](chatops.md#command-log-and-audit)) |
+| `chatops` | ChatOps: dispatched chat commands, plus bot, user mapping and job preset changes ([chatops.md](chatops.md#command-log-and-audit)) |
 
 The list is not closed. A feature may add its own category; feature guides
 name theirs, for example [device-model.md](device-model.md) (`device_model`)

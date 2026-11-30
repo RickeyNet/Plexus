@@ -15,6 +15,7 @@ import time
 
 import routes.database as db
 
+from netcontrol.chat_relay import RELAY_PLATFORMS
 from netcontrol.chatops import commands
 from netcontrol.chatops.commands import ChatUser, CommandError, Invocation
 from netcontrol.chatops.replies import Reply, error
@@ -25,11 +26,11 @@ from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.chatops")
 
-PLATFORMS = ("slack", "webex", "teams")
+PLATFORMS = ("slack", "webex", "teams", *RELAY_PLATFORMS)
 COMMANDS_PER_MINUTE = 30
 LOG_RETENTION_DAYS = 90
 _PREFIXES = ("/plexus", "plexus", "@plexus")
-_MAX_INPUT = 500
+MAX_INPUT = 500
 _prune_counter = 0
 
 
@@ -37,7 +38,7 @@ def parse(text: str) -> tuple[str, list[str]]:
     """``(command, args)`` from what the user typed. A leading ``/plexus``,
     ``plexus`` or ``@plexus`` is dropped; quotes group words; an empty line
     is ``help``."""
-    text = (text or "").strip()[:_MAX_INPUT]
+    text = (text or "").strip()[:MAX_INPUT]
     try:
         words = shlex.split(text)
     except ValueError:

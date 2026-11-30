@@ -1,10 +1,11 @@
-# ChatOps (Slack, Webex and Microsoft Teams)
+# ChatOps
 
 Run Plexus commands from a chat: look up a device, its interfaces and its
 health, list and acknowledge alerts, look up an address or prefix in IPAM,
 trace the path between two addresses, check jobs, and launch a job an admin
 approved for chat. Alerts can also be posted to Slack or Webex with an
-**Acknowledge** button.
+**Acknowledge** button. Matrix and Session support read-only ChatOps through
+operator-managed relays, and both can also receive alert notifications.
 
 ```
 /plexus device edge-rtr-01
@@ -28,6 +29,7 @@ log and the audit log.
 - [Set up Slack](#set-up-slack)
 - [Set up Webex](#set-up-webex)
 - [Set up Microsoft Teams](#set-up-microsoft-teams)
+- [Set up Matrix and Session relays](#set-up-matrix-and-session-relays)
 - [Map chat users](#map-chat-users)
 - [Job presets](#job-presets)
 - [Alert notifications with an Acknowledge button](#alert-notifications-with-an-acknowledge-button)
@@ -161,6 +163,85 @@ presses, so the Teams card shows the command to type instead of a button.
 For alerts in Teams keep using the **Microsoft Teams** notification channel
 type (incoming webhook) in [alert-notification-channels.md](alert-notification-channels.md).
 
+## Set up Matrix and Session relays
+
+Plexus implements the relay HTTP interface; it does not ship Matrix or Session
+client software. You need a compatible relay that you deploy and trust. For
+Matrix, use an E2EE-capable bot client with a persistent crypto store and
+verified devices. For Session, use a dedicated bot account with a client that
+can receive and reply to authenticated one-to-one messages. Session groups
+and communities are not supported by this integration.
+
+1. In **Settings → ChatOps**, select **Matrix (relay)** or **Session (relay)**.
+   Generate a separate random key per platform with
+   `python -c "import secrets; print(secrets.token_hex(32))"`. Set it as the
+   **Relay signing key** in Plexus and in the relay. Do not reuse it as the
+   notification bearer token or as a messaging account credential.
+2. Give the relay the **Relay command URL**, using HTTPS with certificate
+   verification on. If possible, restrict that path at the reverse proxy to
+   the relay alone. Enable only the read commands you intend to expose;
+   neither `ack` nor `run` is available for these platforms.
+3. Add a user mapping for the exact Matrix ID (such as `@alice:example.org`,
+   case-sensitive) or the lowercase Session account ID (`05` followed by 64
+   hex characters). Do not use a display name. Prefer a dedicated, least-
+   privilege Plexus user with `chatops` and only the features it needs.
+4. In an encrypted direct conversation with the bot, send `plexus help` or
+   `plexus device edge-rtr-01`. Use `plexus` without the slash in clients
+   that interpret slash-prefixed text locally.
+
+### Relay command protocol
+
+Send `POST /api/chatops/matrix` or `POST /api/chatops/session` with the UTF-8
+JSON body below and an `X-Plexus-Signature` header. Sign the exact bytes sent,
+not parsed or reserialized JSON. The key is decoded from hex into 32 bytes.
+In Python, the signature header value is:
+
+```python
+signature = "v1=" + hmac.new(
+    bytes.fromhex(signing_key),
+    f"v1:{platform}:".encode("ascii") + body,
+    hashlib.sha256,
+).hexdigest()
+```
+
+`platform` is `matrix` or `session`. Example body (use the actual event time
+in UTC Unix seconds):
+
+```json
+{
+  "event_id": "$stable-event-id",
+  "timestamp": 1783557600,
+  "sender": "@alice:example.org",
+  "text": "plexus alerts critical",
+  "private": true,
+  "encrypted": true
+}
+```
+
+- The relay derives `sender`, `event_id`, `timestamp`, `private` and
+  `encrypted` from the authenticated message and conversation, never from
+  user-supplied text. Forward only new encrypted direct messages: ignore
+  history, edits, bot messages and rooms with other participants. Use a
+  stable event ID (1–512 printable ASCII characters, no spaces). In Matrix,
+  verify the sending device and ensure that no untrusted devices get reply
+  keys. Do not send a reply if the conversation has changed or encryption
+  cannot be guaranteed.
+- The endpoint refuses unsigned or malformed requests and event timestamps
+  over five minutes old or over one minute ahead. It limits requests to
+  64 KiB and command text to 500 characters. Plexus's replay cache is
+  process-local; the relay should also de-duplicate native events.
+- A normal response is `{"ok": true, "text": "..."}` or `{"ok": false,
+  "text": "..."}` for a command error or refusal. Send `text` as plain text
+  without HTML, Markdown or mentions, only back to the original encrypted
+  direct conversation. A `duplicate` or `ignored` response has no reply.
+- The relay decrypts commands and sees replies before encrypting them again.
+  A compromised relay can impersonate any mapped sender on its platform.
+  Keep its signing key, messaging credentials and crypto store isolated,
+  and do not retain plaintext bodies or authorization headers in proxy logs.
+
+The [alert relay](alert-notification-channels.md#matrix-and-session-alert-relays)
+uses a separate endpoint and secret and can run without ChatOps enabled.
+
 ## Map chat users
 
 **Settings > ChatOps > User mappings**: choose the platform, enter the chat
@@ -229,7 +310,8 @@ configuration changes are `chatops` / `bot.update`, `bot.delete`,
   refused when the timestamp is more than five minutes from now, and a
   signature seen before is refused); Webex's `X-Spark-Signature`
   (HMAC-SHA1 of the body); the Teams `Authorization: HMAC` header
-  (HMAC-SHA256 with the base64 security token). A failed check answers
+  (HMAC-SHA256 with the base64 security token); and the Matrix or Session
+  `X-Plexus-Signature` (platform-bound HMAC-SHA256). A failed check answers
   `401`; a platform with no enabled bot answers `404`.
 - **Replays.** Webex and Teams sign no timestamp header, so Plexus reads the
   time inside the signed body: Webex `data.created` and the Teams activity
@@ -238,16 +320,18 @@ configuration changes are `chatops` / `bot.update`, `bot.delete`,
   with `400`, and so is one with no message or activity id. Within that
   window, a delivery whose id was seen before is answered as a duplicate and
   not run again.
-- **No session.** The four inbound paths take no cookie and no CSRF token;
+- **No session.** The inbound paths take no cookie and no CSRF token;
   they are rate limited per source IP on the webhook budget and read at most
   64 KiB of body.
 - **Secrets.** The signing secrets and bot tokens are encrypted at rest
   (`routes/crypto.py`) and never returned by the API; Settings shows only
   whether each is set.
-- **Outbound.** Replies and alerts go only to `slack.com` (a Slack
-  `response_url` that is not an https `slack.com` address is refused) and
-  `webexapis.com`, through the same SSRF guard as webhooks, with no
-  redirects.
+- **Outbound.** Native Slack and Webex replies and alerts go to `slack.com`
+  (a Slack `response_url` that is not an HTTPS `slack.com` address is refused)
+  and `webexapis.com`. Matrix and Session command replies go back in the
+  signed request's HTTPS response, and their alerts go to the configured
+  relay. The same outbound address guard applies to outbound requests; no
+  redirects are followed.
 - **What reaches the chat.** Answers are what the mapped user could see in
   Plexus. Secrets in configurations are masked; host names, addresses and
   alert text are not. Mentions and links in names are escaped.

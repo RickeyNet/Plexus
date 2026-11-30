@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
-export type ChatPlatform = 'slack' | 'webex' | 'teams';
+export type ChatPlatform = 'slack' | 'webex' | 'teams' | 'matrix' | 'session';
 
 export interface ChatBot {
   platform: ChatPlatform;
@@ -21,7 +21,8 @@ export interface ChatPlatformInfo {
   secret_label: string;
   has_bot_token: boolean;
   token_label: string;
-  /** Inbound endpoint paths by purpose (commands, interactivity, webhook). */
+  read_only: boolean;
+  /** Inbound endpoint paths by purpose (commands, interactivity, webhook, relay). */
   paths: Record<string, string>;
   bot: ChatBot | null;
 }

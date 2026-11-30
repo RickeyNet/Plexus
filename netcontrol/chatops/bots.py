@@ -23,6 +23,12 @@ PLATFORM_INFO: dict[str, dict[str, str | bool]] = {
     "slack": {"label": "Slack", "secret": "Signing secret", "token": True, "token_label": "Bot token (xoxb-)"},
     "webex": {"label": "Webex", "secret": "Webhook secret", "token": True, "token_label": "Bot access token"},
     "teams": {"label": "Microsoft Teams", "secret": "Outgoing webhook security token", "token": False},
+    "matrix": {"label": "Matrix (relay)", "secret": "Relay signing key (64 lowercase hex characters)", "token": False},
+    "session": {
+        "label": "Session (relay)",
+        "secret": "Relay signing key (64 lowercase hex characters)",
+        "token": False,
+    },
 }
 
 

@@ -2987,7 +2987,7 @@ app.include_router(
     security_events_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
-# ChatOps (docs/chatops.md): the Slack, Webex and Teams endpoints check each
+# ChatOps (docs/chatops.md): the chat platform and relay endpoints check each
 # platform's request signature (404 until a bot is set up); bots, user
 # mappings, job presets and the command log are admin-only.
 app.include_router(chatops_inbound_router)

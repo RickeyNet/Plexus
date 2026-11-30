@@ -6,8 +6,8 @@ but a toast in a browser tab nobody is watching does not wake the on-call
 engineer at 3 AM. This module owns the engine that turns each NEWLY created
 monitoring alert into one or more outbound notifications: email (SMTP),
 PagerDuty Events API v2, a generic JSON webhook, Microsoft Teams incoming
-webhooks, and the Slack and Webex ChatOps bots (``netcontrol.chatops.notify``:
-a message with an Acknowledge button, posted with the bot's token).
+webhooks, Slack and Webex ChatOps bots, and operator-managed Matrix and
+Session relays.
 
 Architecture (mirrors ``siem_forwarder``)
 -----------------------------------------
@@ -54,9 +54,11 @@ from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import formatdate
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
+from netcontrol.chat_relay import RELAY_PLATFORMS, valid_relay_id, valid_relay_secret
 from netcontrol.routes.outbound_http import (
     DELIVERY_RESPONSE_MAX_BYTES,
     OutboundRequestError,
@@ -79,7 +81,7 @@ LOGGER = configure_logging("plexus.notify")
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-SUPPORTED_TYPES = ("email", "pagerduty", "webhook", "teams", "slack", "webex")
+SUPPORTED_TYPES = ("email", "pagerduty", "webhook", "teams", "slack", "webex", *RELAY_PLATFORMS)
 # Delivered through the ChatOps bot of the same platform (docs/chatops.md).
 CHAT_TYPES = ("slack", "webex")
 # Alerts only ever carry these three severities (see monitoring evaluator),
@@ -114,7 +116,7 @@ class ChannelConfig:
     id: str
     name: str
     enabled: bool
-    type: str  # email | pagerduty | webhook | teams | slack | webex
+    type: str  # SUPPORTED_TYPES
     severity_floor: str  # info | warning | critical
     queue_size: int
     max_retries: int
@@ -143,9 +145,10 @@ class ChannelConfig:
     # teams
     teams_webhook_url: str = ""
 
-    # slack / webex: the channel id (Slack) or room id (Webex) the ChatOps
-    # bot posts to; the bot's token is stored with the bot, not here.
+    # Slack/Webex: native ChatOps destination. Matrix/Session: relay destination.
     chat_channel: str = ""
+    relay_url: str = ""
+    relay_token: str = ""
 
 
 @dataclass
@@ -192,6 +195,16 @@ def _coerce_float(value: Any, default: float, low: float, high: float) -> float:
     return max(low, min(high, fval))
 
 
+def _valid_relay_url(url: str) -> bool:
+    if not url or any(ch.isspace() or not ch.isprintable() or ch in "\\?#" for ch in url):
+        return False
+    try:
+        parsed = urlsplit(url)
+        return bool(parsed.scheme == "https" and parsed.hostname and parsed.username is None and parsed.port != 0)
+    except ValueError:
+        return False
+
+
 def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
     """Validate a single channel dict; return a ChannelConfig or None.
 
@@ -236,6 +249,8 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
         verify_tls=_coerce_bool(raw.get("verify_tls"), True),
         teams_webhook_url=str(raw.get("teams_webhook_url") or "").strip(),
         chat_channel=str(raw.get("chat_channel") or "").strip(),
+        relay_url=str(raw.get("relay_url") or "").strip(),
+        relay_token=str(raw.get("relay_token") or "").strip(),
     )
 
     # Type-specific required fields. A channel that can't possibly deliver is
@@ -254,6 +269,14 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
             return None
     elif ctype in CHAT_TYPES:
         if not cfg.chat_channel or len(cfg.chat_channel) > 200:
+            return None
+    elif ctype in RELAY_PLATFORMS:
+        if not (
+            cfg.verify_tls
+            and _valid_relay_url(cfg.relay_url)
+            and valid_relay_secret(cfg.relay_token)
+            and valid_relay_id(ctype, cfg.chat_channel, destination=True)
+        ):
             return None
     return cfg
 
@@ -275,8 +298,7 @@ def sanitize_channels(raw: Any) -> list[ChannelConfig]:
 
 def channel_config_to_dict(cfg: ChannelConfig, *, redact_secrets: bool = True) -> dict:
     """Serialize a ChannelConfig to a JSON-able dict. Optionally redacts the
-    secret fields (SMTP password, PagerDuty routing key, webhook auth value)
-    for API responses."""
+    secret fields for API responses."""
 
     def secret(value: str) -> str:
         return REDACTION_MASK if (redact_secrets and value) else value
@@ -306,6 +328,8 @@ def channel_config_to_dict(cfg: ChannelConfig, *, redact_secrets: bool = True) -
         "verify_tls": cfg.verify_tls,
         "teams_webhook_url": cfg.teams_webhook_url,
         "chat_channel": cfg.chat_channel,
+        "relay_url": cfg.relay_url,
+        "relay_token": secret(cfg.relay_token),
     }
 
 
@@ -347,11 +371,15 @@ def refuse_moved_secrets(existing: ChannelConfig, cfg: ChannelConfig, reused: li
     stored secrets somewhere else than ``existing`` did (another server or
     address, encryption or certificate checks turned off): they must be
     entered again (``secret_fields.refuse_secret_reuse``)."""
+    if "relay_token" in reused:
+        refuse_secret_reuse(
+            vars(existing), vars(cfg), ("type", "relay_url", "chat_channel"), stored=["relay_token"], resent=[]
+        )
     old = _secret_destination(existing)
     new = _secret_destination(cfg)
     for flag in ("smtp_tls", "verify_tls"):
         new[flag] = compared_tls_verify(old[flag], new[flag])
-    refuse_secret_reuse(old, new, tuple(old), stored=reused, resent=[])
+    refuse_secret_reuse(old, new, tuple(old), stored=[f for f in reused if f != "relay_token"], resent=[])
 
 
 def _parse_recipients(raw: str) -> list[str]:
@@ -581,6 +609,22 @@ async def _deliver_webhook(cfg: ChannelConfig, alert: dict) -> None:
         raise RuntimeError(f"webhook HTTP {resp.status_code}: {resp.text[:200]}")
 
 
+async def _deliver_relay(cfg: ChannelConfig, alert: dict) -> None:
+    response = await send_request(
+        "POST",
+        cfg.relay_url,
+        json={**format_webhook(alert), "version": 1, "platform": cfg.type, "destination": cfg.chat_channel},
+        headers={"Authorization": f"Bearer {cfg.relay_token}"},
+        verify=True,
+        timeout_s=DEFAULT_HTTP_TIMEOUT,
+        max_bytes=DELIVERY_RESPONSE_MAX_BYTES,
+        truncate=True,
+    )
+    if not 200 <= response.status_code < 300:
+        # A relay may echo private data in its response. Never surface the body.
+        raise RuntimeError(f"{cfg.type} relay HTTP {response.status_code}")
+
+
 async def _deliver_teams(cfg: ChannelConfig, alert: dict) -> None:
     body = format_teams(alert)
     await _guard_url(cfg.teams_webhook_url)
@@ -656,6 +700,8 @@ async def deliver(cfg: ChannelConfig, alert: dict) -> None:
         await _deliver_webhook(cfg, alert)
     elif cfg.type == "teams":
         await _deliver_teams(cfg, alert)
+    elif cfg.type in RELAY_PLATFORMS:
+        await _deliver_relay(cfg, alert)
     else:
         raise ValueError(f"unsupported channel type: {cfg.type}")
 

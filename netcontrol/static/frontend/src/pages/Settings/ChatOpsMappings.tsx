@@ -15,11 +15,9 @@ import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
-import { CHAT_ID_HINT, MappingFormErrors, validateMapping } from '@/lib/chatops';
+import { CHAT_ID_HINT, CHAT_PLATFORM_LABEL, MappingFormErrors, validateMapping } from '@/lib/chatops';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
-
-const PLATFORM_LABEL: Record<ChatPlatform, string> = { slack: 'Slack', webex: 'Webex', teams: 'Teams' };
 
 function AddMappingForm() {
   const fid = useId();
@@ -62,8 +60,8 @@ function AddMappingForm() {
             value={platform}
             onChange={(e) => setPlatform(e.target.value as ChatPlatform)}
           >
-            {(Object.keys(PLATFORM_LABEL) as ChatPlatform[]).map((p) => (
-              <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>
+            {Object.entries(CHAT_PLATFORM_LABEL).map(([key, name]) => (
+              <option key={key} value={key}>{name}</option>
             ))}
           </select>
         </div>
@@ -153,7 +151,7 @@ export function ChatOpsMappings() {
           <tbody>
             {rows.map((m) => (
               <tr key={m.id}>
-                <td>{PLATFORM_LABEL[m.platform] ?? m.platform}</td>
+                <td>{CHAT_PLATFORM_LABEL[m.platform] ?? m.platform}</td>
                 <td>
                   <code>{m.chat_user_id}</code>
                   {m.chat_label && <div className="text-muted">{m.chat_label}</div>}

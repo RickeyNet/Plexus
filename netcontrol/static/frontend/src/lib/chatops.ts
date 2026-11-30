@@ -1,10 +1,16 @@
 import type { ChatPlatform } from '@/api/chatops';
 
+export const CHAT_PLATFORM_LABEL: Record<ChatPlatform, string> = {
+  slack: 'Slack', webex: 'Webex', teams: 'Teams', matrix: 'Matrix', session: 'Session',
+};
+
 /** Where each platform shows the id a user mapping needs. */
 export const CHAT_ID_HINT: Record<ChatPlatform, string> = {
   slack: 'The Slack member ID (profile, ⋮, Copy member ID), for example U0123ABCD.',
   webex: 'The person’s Webex e-mail address or person ID.',
   teams: 'The Microsoft Entra object ID of the user (aadObjectId), or their Teams user id.',
+  matrix: 'The full, case-sensitive Matrix user ID, for example @alice:example.org.',
+  session: 'The lowercase Session account ID (05 followed by 64 hexadecimal characters).',
 };
 
 /** The public address a platform must call for an inbound path. */
@@ -38,7 +44,7 @@ export type BotFormErrors = Partial<Record<keyof BotForm, string>>;
 
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
-/** Mirrors the server: a secret is needed until one is stored; 8 to 512 characters. */
+/** Mirrors the server's platform-specific signing key and bot token checks. */
 export function validateBotForm(
   platform: ChatPlatform,
   form: BotForm,
@@ -47,6 +53,8 @@ export function validateBotForm(
   const errors: BotFormErrors = {};
   const secret = form.secret.trim();
   if (!secret && !secretConfigured) errors.secret = 'Enter the secret the platform signs requests with.';
+  else if (secret && (platform === 'matrix' || platform === 'session') && !/^[0-9a-f]{64}$/.test(secret))
+    errors.secret = 'Use a 64-character lowercase hex signing key.';
   else if (secret && (secret.length < 8 || secret.length > 512)) errors.secret = 'Use 8 to 512 characters.';
   else if (secret && platform === 'teams' && (!BASE64.test(secret) || secret.length % 4 !== 0))
     errors.secret = 'Paste the security token exactly as Teams shows it (base64).';

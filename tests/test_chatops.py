@@ -20,6 +20,7 @@ from netcontrol.chatops import adapters, commands, dispatcher, notify, replies, 
 from netcontrol.chatops.commands import ChatUser
 from netcontrol.chatops.replies import Action, Reply
 from netcontrol.routes import chatops as chatops_routes, notification_channels as nc, state
+from starlette.testclient import TestClient
 
 from mcp_helpers import CsrfClient, admin_client, user_client
 
@@ -637,7 +638,8 @@ def _seed_host(admin: CsrfClient) -> None:
 
 def test_admin_api_secrets_mappings_and_access(admin):
     overview = _ok(admin.get(ADMIN))
-    assert [p["platform"] for p in overview["platforms"]] == ["slack", "webex", "teams"]
+    assert [p["platform"] for p in overview["platforms"]] == ["slack", "webex", "teams", "matrix", "session"]
+    assert {p["platform"] for p in overview["platforms"] if p["read_only"]} == {"matrix", "session"}
     assert all(p["bot"] is None for p in overview["platforms"])
     assert "ack" in {c["name"] for c in overview["commands"]} and "ack" not in overview["default_commands"]
 
@@ -911,6 +913,71 @@ def test_teams_outgoing_webhook(admin):
     assert _teams_post(admin, fresh).status_code == 200
 
 
+@pytest.mark.parametrize("platform,sender", [("matrix", "@Alice:example.org"), ("session", "05" + "a" * 64)])
+def test_private_relay_chatops(admin, platform, sender):
+    path = f"/api/chatops/{platform}"
+    bot_path = f"{ADMIN}/bots/{platform}"
+    key = "ab" * 32  # fixture only
+    event = {
+        "event_id": "$evt-1",
+        "timestamp": int(time.time()),
+        "sender": sender,
+        "text": "plexus device edge-rtr-01",
+        "private": True,
+        "encrypted": True,
+    }
+    anonymous = TestClient(admin.raw.app, raise_server_exceptions=False)
+
+    def send(update=None, *, raw=None, signing_platform=platform, tamper=False):
+        body = raw if raw is not None else json.dumps({**event, **(update or {})}).encode()
+        sig = hmac.new(bytes.fromhex(key), f"v1:{signing_platform}:".encode() + body, hashlib.sha256).hexdigest()
+        return anonymous.post(
+            path, content=body + (b" " if tamper else b""), headers={"X-Plexus-Signature": "v1=" + sig}
+        )
+
+    assert send().status_code == 404
+    assert admin.put(bot_path, json={"signing_secret": "not-a-hex-key"}).status_code == 422
+    body = {"signing_secret": key, "allowed_commands": ["device"]}
+    assert admin.put(bot_path, json={**body, "allowed_commands": ["ack", "run"]}).status_code == 422
+    assert _ok(admin.put(bot_path, json=body))["signing_secret_configured"]
+    assert key not in admin.get(ADMIN).text
+    _seed_host(admin)
+    _map(admin, platform, sender)
+
+    assert anonymous.post(path, content=b"{}").status_code == 401
+    assert send(tamper=True).status_code == 401
+    assert send(signing_platform="teams").status_code == 401
+    assert send(raw=b"x" * 70000).status_code == 413
+    assert send(raw=b"{").status_code == 400
+    assert send(raw=b"[]").status_code == 400
+    for update in (
+        {"sender": "display-name"},
+        {"event_id": ""},
+        {"timestamp": int(time.time()) - 400},
+        {"timestamp": None},
+        {"text": chr(0xD800)},
+    ):
+        assert send(update).status_code == 400
+    for update in ({"private": False}, {"encrypted": False}, {"text": "device edge-rtr-01"}):
+        assert _ok(send(update)) == {"ignored": True}
+
+    result = send()
+    assert result.headers["cache-control"] == "no-store"
+    assert "edge-rtr-01 (192.0.2.1)" in _ok(result)["text"]
+    assert _ok(send()) == {"duplicate": True}
+    blocked = _ok(send({"event_id": "$evt-2", "text": "plexus ack 7"}))
+    assert not blocked["ok"] and "read-only" in blocked["text"]
+    unmapped_id = sender.lower() if platform == "matrix" else "05" + "b" * 64
+    assert "not linked" in _ok(send({"event_id": "$evt-3", "sender": unmapped_id}))["text"]
+    log = _ok(admin.get(f"{ADMIN}/log?platform={platform}"))
+    assert [(row["username"], row["outcome"]) for row in log] == [
+        ("", "unmapped"),
+        ("admin", "denied"),
+        ("admin", "ok"),
+    ]
+    anonymous.close()
+
+
 def test_inbound_endpoints_need_no_session_but_a_bot(admin):
     for path in (chatops_routes.WEBEX_PATH, chatops_routes.TEAMS_PATH, chatops_routes.SLACK_INTERACTIVITY_PATH):
         assert admin.raw.post(path, content=b"{}", headers={"Content-Type": "application/json"}).status_code == 404
@@ -921,3 +988,35 @@ def test_notification_channel_api_accepts_chat_types(admin):
     created = _ok(admin.post("/api/admin/notification-channels", json=body))
     assert created["type"] == "slack" and created["chat_channel"] == "C0EXAMPLE"
     assert admin.post("/api/admin/notification-channels", json={**body, "chat_channel": ""}).status_code == 400
+
+
+@pytest.mark.parametrize("platform,destination", [("matrix", "!room:example.org"), ("session", "05" + "a" * 64)])
+def test_notification_relay_admin_test(admin, monkeypatch, platform, destination):
+    import httpx
+
+    requests = []
+
+    async def receive(method, url, **kwargs):
+        requests.append((method, url, kwargs))
+        return httpx.Response(202)
+
+    monkeypatch.setattr(nc, "send_request", receive)
+    path = "/api/admin/notification-channels"
+    token = "cd" * 32  # fixture only
+    body = {
+        "type": platform,
+        "chat_channel": destination,
+        "relay_url": "https://relay.example.org/alerts",
+        "relay_token": token,
+    }
+    saved = _ok(admin.post(path, json=body))
+    assert saved["relay_token"] == nc.REDACTION_MASK and token not in admin.get(path).text
+    item = f"{path}/{saved['id']}"
+    assert _ok(admin.put(item, json={**saved, "name": "Renamed"}))["relay_token"] == nc.REDACTION_MASK
+    assert admin.put(item, json={**saved, "relay_url": body["relay_url"] + "/new"}).status_code == 400
+    assert _ok(admin.post(f"{item}/test"))["ok"]
+    method, url, kwargs = requests.pop()
+    assert (method, url) == ("POST", body["relay_url"])
+    assert kwargs["verify"] is True and kwargs["headers"] == {"Authorization": f"Bearer {token}"}
+    assert kwargs["json"]["version"] == 1 and kwargs["json"]["platform"] == platform
+    assert kwargs["json"]["destination"] == destination and kwargs["json"]["metric"] == "notification.test"

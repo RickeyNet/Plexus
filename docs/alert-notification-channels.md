@@ -19,6 +19,8 @@ Supported channel types:
   the alert's facts and, when `ack` is an allowed command of the bot, an
   **Acknowledge** button that acknowledges the alert as the mapped Plexus
   user who presses it. Set up the bot first under **Settings → ChatOps**.
+- **Matrix** and **Session** — deliver to a private encrypted Matrix room or
+  a Session account through a [relay you operate](#matrix-and-session-alert-relays).
 
 ### Configuration
 
@@ -34,7 +36,7 @@ or via the admin API:
 | POST   | `/api/admin/notification-channels/{id}/test`      | Deliver a synthetic probe alert      |
 | PUT    | `/api/admin/notification-channels-defaults`       | Set the default channel set          |
 
-Secrets (SMTP password, PagerDuty routing key, webhook auth value) are masked
+Secrets (SMTP password, PagerDuty routing key, webhook auth value, relay token) are masked
 as `••••••••` in API responses; submit the mask to keep the stored value.
 The mask keeps a secret only while it goes to the same place: a save that
 changes the SMTP server or port, turns SMTP encryption off, changes the
@@ -64,6 +66,35 @@ inventory host as a monitoring alert, otherwise straight to the default
 channel set. See [meraki-alerts.md](meraki-alerts.md). Cato alerts from the
 events feed (alert type `vendor_alert`) are delivered the same way; see
 [cato-alerts.md](cato-alerts.md).
+
+### Matrix and Session alert relays
+
+Add **Matrix (relay)** or **Session (relay)** under **Settings → Notifications**.
+Enter the relay's HTTPS endpoint, a separate random 64-character lowercase hex
+bearer token, and the delivery destination: a Matrix room ID (`!…`, not a room
+alias) or a lowercase Session account ID (`05` followed by 64 hex characters).
+Certificate verification is mandatory, redirects are not followed, and the
+[outbound address guard](webhooks.md#outbound-address-check) applies. If private
+addresses are blocked, allowlist only the trusted relay host. Changing the
+URL or destination requires re-entering the token.
+
+Plexus posts the standard monitoring webhook JSON with three additional
+fields: `"version": 1`, `"platform": "matrix"` (or `"session"`), and
+`"destination"` (the configured room or recipient ID). It sends the token as
+`Authorization: Bearer <token>`. The relay must authenticate that token,
+allowlist the expected destination, and send via a Matrix E2EE client or
+Session one-to-one messaging. Return a `2xx` only after accepting the alert
+for delivery; non-`2xx` triggers Plexus retries. Suppress duplicate alerts
+on retries when possible, using `alert_id` where present.
+
+**A successful Test only confirms relay acceptance.** Confirm the message
+arrives encrypted on an actual client before routing live alerts. The relay
+sees alert details in plaintext after TLS terminates; run it inside your
+trust boundary and don't log payloads or secrets. If it can't encrypt, it
+should fail rather than fall back to plaintext. Keep an independent paging
+route for critical alerts. Plexus does not include Matrix or Session client
+software. See [relay ChatOps](chatops.md#set-up-matrix-and-session-relays) for
+the optional, separate command path.
 
 ### Routing
 

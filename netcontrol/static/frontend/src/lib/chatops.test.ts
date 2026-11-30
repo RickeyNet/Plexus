@@ -48,6 +48,12 @@ describe('validateBotForm', () => {
   });
 });
 
+it.each(['matrix', 'session'] as const)('requires a lowercase hex signing key for %s', (platform) => {
+  expect(validateBotForm(platform, { secret: 'not-a-hex-key', token: '' }, false).secret).toMatch(/hex/);
+  expect(validateBotForm(platform, { secret: 'AB'.repeat(32), token: '' }, false).secret).toBeTruthy();
+  expect(validateBotForm(platform, { secret: 'ab'.repeat(32), token: '' }, false)).toEqual({});
+});
+
 describe('validateMapping', () => {
   it('requires an id without spaces and a user', () => {
     expect(validateMapping({ chatUserId: '', userId: null })).toEqual({

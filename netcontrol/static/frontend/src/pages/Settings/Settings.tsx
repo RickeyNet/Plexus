@@ -154,7 +154,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   },
   chatops: {
     title: 'ChatOps',
-    text: 'Run Plexus commands from Slack, Webex and Microsoft Teams: look up devices, interfaces, alerts, IP addresses and jobs, trace a path, acknowledge alerts and launch approved job presets. Set up each bot, map chat users to the Plexus users whose permissions their commands use, and review every command received.',
+    text: 'Run Plexus commands from Slack, Webex and Microsoft Teams, or use a trusted Matrix or Session relay for read-only commands. Set up each bot, map chat users to Plexus accounts, and review every command received.',
   },
   'ai-access': {
     title: 'AI Access',

@@ -29,6 +29,7 @@ const PATH_LABEL: Record<string, string> = {
   commands: 'Slash command request URL',
   interactivity: 'Interactivity request URL',
   webhook: 'Webhook URL',
+  relay: 'Relay command URL',
 };
 
 interface BotDraft {
@@ -208,13 +209,18 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
           ))}
         </CheckboxRow>
         <div className="form-help">
-          help is always on. Each command still needs the caller&apos;s own Plexus feature (and its .write key for
-          ack and run).
+          help is always on. Each command still needs the caller&apos;s own Plexus feature.
+          {info.read_only ? ' This relay only supports read-only commands.' : ' ack and run also need the .write key.'}
         </div>
       </div>
 
       <div className="form-group">
         <span className="form-label">Addresses to give {info.label}</span>
+        {info.read_only && (
+          <div className="form-help">
+            Requires a trusted relay you operate. Forward only authenticated, encrypted direct messages.
+          </div>
+        )}
         {Object.entries(info.paths).map(([purpose, path]) => (
           <div key={purpose} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
             <span className="text-muted">{PATH_LABEL[purpose] ?? purpose}:</span>
@@ -264,7 +270,7 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
   );
 }
 
-/** Settings tab for the Slack, Webex and Teams command bots (docs/chatops.md). */
+/** Settings tab for ChatOps bots and relays (docs/chatops.md). */
 export function ChatOpsTab() {
   const overview = useChatOps();
   if (overview.isError && !overview.data) return <QueryError what="ChatOps settings" query={overview} />;
@@ -284,7 +290,7 @@ export function ChatOpsTab() {
             </>
           }
         >
-          <BotSection info={info} commands={commands} defaults={defaults} />
+          <BotSection info={info} commands={info.read_only ? commands.filter((c) => !c.write) : commands} defaults={defaults} />
         </SectionCard>
       ))}
       <SectionCard title="User mappings">

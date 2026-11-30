@@ -766,7 +766,8 @@ export function useTestSiemSink() {
 
 // ── Alert notification channels ─────────────────────────────────────────────
 
-export type NotificationChannelType = 'email' | 'pagerduty' | 'webhook' | 'teams' | 'slack' | 'webex';
+export type NotificationChannelType =
+  'email' | 'pagerduty' | 'webhook' | 'teams' | 'slack' | 'webex' | 'matrix' | 'session';
 
 export interface NotificationChannel {
   id: string;
@@ -798,6 +799,8 @@ export interface NotificationChannel {
   teams_webhook_url: string;
   // slack / webex: channel or room id the ChatOps bot posts to
   chat_channel?: string;
+  relay_url?: string;
+  relay_token?: string;
 }
 
 export interface NotificationChannelStats {
