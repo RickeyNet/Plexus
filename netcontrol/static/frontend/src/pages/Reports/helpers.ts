@@ -25,6 +25,15 @@ export function formatBps(bps: number | null | undefined): string {
   return bps.toFixed(0) + ' bps';
 }
 
+/** The note for a billing period whose samples begin after it does
+ * (`partial_from`, UTC `YYYY-MM-DDTHH:MM:SS`); '' when the period is covered
+ * from its start. */
+export function partialPeriodNote(partialFrom: string | null | undefined): string {
+  if (!partialFrom) return '';
+  const at = partialFrom.replace('T', ' ').slice(0, 16);
+  return `Samples for this interface begin at ${at} UTC, after the period starts. The figures cover the period from there.`;
+}
+
 export type ReportType = 'availability' | 'compliance' | 'interface' | 'network_documentation';
 
 export const REPORT_TYPES: { value: ReportType; label: string }[] = [

@@ -125,6 +125,8 @@ export interface BillingPeriod {
   overage_cost?: number;
   total_samples?: number;
   status?: string;
+  /** Where the interface's samples begin (UTC) when that is after the period's start; '' otherwise. */
+  partial_from?: string;
 }
 
 export interface BillingPeriodSample {
@@ -155,7 +157,7 @@ export interface BillingGeneratePayload {
 
 export interface BillingGenerateResult {
   count?: number;
-  periods?: { status?: string }[];
+  periods?: { status?: string; partial_from?: string }[];
 }
 
 function billingQuery(customer?: string): string {

@@ -19,7 +19,7 @@ or the corresponding API endpoint without a restart.
 | Monitoring poll history          | 30 days           | `Settings > Monitoring`. A poll's interface, VPN and route details are stored only on the newest poll and where they changed (`docs/monitoring.md`, "Rules worth knowing") |
 | Monitoring alerts                | 90 days           | `Settings > Monitoring`                                       |
 | Interface error/discard events   | 90 days           | `Settings > Monitoring`                                       |
-| Interface time-series counters   | 30 days           | `Settings > Monitoring`                                       |
+| Interface time-series counters   | 35 days           | Fixed; a few days longer than a 31-day billing period (`docs/reports.md`, "How the figures are computed") |
 | SLA / latency probe metrics      | 90 days           | `Settings > Monitoring`                                       |
 | Route snapshots                  | 30 days           | `Settings > Monitoring`                                       |
 | Meraki alerts (resolved)         | 30 days           | `Settings > Monitoring` (`retention_days`); open alerts are kept |
@@ -100,7 +100,7 @@ fast to range-scan:
 
 - **`metric_samples`** (every poll's metric values, kept **48 hours**) and
   **`interface_ts`** (per-poll interface counters and rates, kept
-  **30 days**) store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
+  **35 days**) store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
   in each of their time indexes, instead of about 29 as text). The
   application reads and writes it as the same UTC text as before
   (`2026-01-02 03:04:05.123456+00`).
@@ -141,7 +141,7 @@ row per host, interface and 30-minute bucket of `interface_ts`: the sample
 count, the highest counter readings, and the count, average and maximum of
 each rate and of utilization. The 7 d and 30 d interface charts read it for
 the buckets it covers and raw rows for the rest, so they show the same
-values as before. It is kept as long as the raw rows (**30 days**) and is
+values as before. It is kept as long as the raw rows (**35 days**) and is
 pruned in the same metrics retention pass; deleting a host deletes its
 rollups. The metrics engine writes each bucket about five minutes after it
 closes. After an upgrade it backfills the stored history in the

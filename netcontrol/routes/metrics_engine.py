@@ -743,8 +743,10 @@ _DOWNSAMPLE_METRICS = [
 
 # Raw retention of the two sample tables (run_retention_cleanup); the move
 # of their pre-0144 history (netcontrol.sample_history) uses the same.
+# Interface samples outlast the longest billing period (31 days) by a few
+# days, so a month billed just after it ends still has its first samples.
 RAW_SAMPLE_RETENTION_HOURS = 48
-INTERFACE_TS_RETENTION_DAYS = 30
+INTERFACE_TS_RETENTION_DAYS = 35
 
 
 async def _downsample_window(
@@ -909,13 +911,14 @@ async def run_interface_rollup(*, budget_seconds: float = INTERFACE_ROLLUP_BUDGE
 
 
 async def run_retention_cleanup() -> dict:
-    """Enforce tiered retention:  raw 48h, hourly 30d, daily 365d."""
+    """Enforce tiered retention:  raw 48h, hourly 30d, daily 365d, interface
+    samples and their rollups ``INTERFACE_TS_RETENTION_DAYS``."""
     raw_deleted = await db.delete_old_metric_samples(hours=RAW_SAMPLE_RETENTION_HOURS)
     hourly_deleted = await db.delete_old_metric_rollups("hourly", 30)
     daily_deleted = await db.delete_old_metric_rollups("daily", 365)
     ifts_deleted = await db.delete_old_interface_ts(INTERFACE_TS_RETENTION_DAYS)
-    # The rollups keep as long as the raw rows, so a 30 d chart reads the
-    # whole range from them.
+    # The rollups keep as long as the raw rows, so the longest chart (30 d)
+    # reads its whole range from them.
     ifts_rollups_deleted = await db.delete_old_interface_ts_rollups(INTERFACE_TS_RETENTION_DAYS)
     traps_deleted = await db.delete_old_trap_syslog_events(30)
     error_events_deleted = await db.delete_old_interface_error_events(90)

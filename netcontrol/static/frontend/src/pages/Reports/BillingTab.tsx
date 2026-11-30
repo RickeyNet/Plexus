@@ -21,7 +21,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { CircuitFormModal } from './CircuitFormModal';
 import { GenerateBillingModal } from './GenerateBillingModal';
 import { BillingPeriodModal } from './BillingPeriodModal';
-import { formatBps } from './helpers';
+import { formatBps, partialPeriodNote } from './helpers';
 
 export function BillingTab() {
   // Circuits and periods are changed by an admin or with `reports.write`.
@@ -174,6 +174,7 @@ export function BillingTab() {
             <tbody>
               {periods.map((p) => {
                 const isOverage = p.status === 'overage';
+                const partialNote = partialPeriodNote(p.partial_from);
                 return (
                   <tr key={p.id}>
                     <td>{(p.period_start ?? '').slice(0, 10)} – {(p.period_end ?? '').slice(0, 10)}</td>
@@ -186,7 +187,12 @@ export function BillingTab() {
                     <td>{formatBps(p.commit_rate_bps)}</td>
                     <td>{isOverage ? <span style={{ color: 'var(--danger)' }}>{formatBps(p.overage_bps)}</span> : '-'}</td>
                     <td>{(p.overage_cost ?? 0) > 0 ? <span style={{ color: 'var(--danger)' }}>${p.overage_cost?.toLocaleString()}</span> : '-'}</td>
-                    <td><span className={`badge ${isOverage ? 'badge-danger' : 'badge-success'}`}>{p.status}</span></td>
+                    <td>
+                      <span className={`badge ${isOverage ? 'badge-danger' : 'badge-success'}`}>{p.status}</span>
+                      {partialNote && (
+                        <span className="badge badge-warning" style={{ marginLeft: '0.5rem' }} title={partialNote}>partial</span>
+                      )}
+                    </td>
                     <td><button className="btn btn-sm btn-secondary" onClick={() => setPeriodId(p.id)}>View</button></td>
                   </tr>
                 );

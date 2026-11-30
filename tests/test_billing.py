@@ -1,9 +1,13 @@
 """Tests for bandwidth billing and 95th percentile reports."""
 
 import asyncio
+import csv
+import io
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import routes.database as db_module
+from netcontrol.routes import metrics_engine
 from netcontrol.routes.billing import (
     _format_bps,
     _get_billing_period_range,
@@ -386,6 +390,80 @@ async def test_generate_billing_overage_detection():
     assert period["overage_cost"] > 500
 
 
+# ── Partial periods (the interface's samples begin after the period) ─────────
+
+
+@pytest.mark.asyncio
+async def test_generate_billing_marks_a_period_whose_samples_begin_late():
+    """Samples that begin inside the period (the earlier ones aged out, or
+    the circuit is newer) are billed, and the period says where they begin."""
+    await _init()
+    host_id = await _add_host(hostname="edge1", ip="192.0.2.11")
+    circuit = await db_module.create_billing_circuit(name="Late", host_id=host_id, if_index=1)
+    # Another interface of the host has older samples; they do not count.
+    await _add_interface_samples(host_id, 2, [(1_000_000.0, 1_000_000.0, "2026-02-20T00:00:00")])
+    await _add_interface_samples(
+        host_id,
+        1,
+        [(5_000_000.0, 4_000_000.0, f"2026-03-{day:02d}T06:00:00") for day in range(4, 30)],
+    )
+
+    period = await generate_billing_for_circuit(
+        circuit,
+        period_start="2026-03-01T00:00:00Z",
+        period_end="2026-04-01T00:00:00Z",
+    )
+
+    assert period["total_samples"] == 26
+    assert period["partial_from"] == "2026-03-04T06:00:00"
+    listed = await db_module.list_billing_periods(circuit_id=circuit["id"])
+    assert [row["partial_from"] for row in listed] == ["2026-03-04T06:00:00"]
+
+
+@pytest.mark.asyncio
+async def test_generate_billing_leaves_a_covered_period_unmarked():
+    """A sample at or before the period's start means the start is covered;
+    an interface with no samples at all has nothing to mark."""
+    await _init()
+    host_id = await _add_host(hostname="edge2", ip="192.0.2.12")
+    covered = await db_module.create_billing_circuit(name="Covered", host_id=host_id, if_index=1)
+    at_start = await db_module.create_billing_circuit(name="At start", host_id=host_id, if_index=2)
+    empty = await db_module.create_billing_circuit(name="Empty", host_id=host_id, if_index=3)
+    await _add_interface_samples(
+        host_id,
+        1,
+        [(5_000_000.0, 4_000_000.0, "2026-02-27T00:00:00"), (5_000_000.0, 4_000_000.0, "2026-03-10T00:00:00")],
+    )
+    await _add_interface_samples(host_id, 2, [(5_000_000.0, 4_000_000.0, "2026-03-01T00:00:00")])
+
+    for circuit in (covered, at_start, empty):
+        period = await generate_billing_for_circuit(
+            circuit,
+            period_start="2026-03-01T00:00:00",
+            period_end="2026-04-01T00:00:00",
+        )
+        assert period["partial_from"] == "", circuit["name"]
+
+
+@pytest.mark.asyncio
+async def test_interface_samples_outlast_a_31_day_period():
+    """The interface retention keeps the first samples of the longest period
+    (31 days) for a few days after it ends."""
+    assert metrics_engine.INTERFACE_TS_RETENTION_DAYS >= 35
+    await _init()
+    host_id = await _add_host(hostname="edge3", ip="192.0.2.13")
+    now = datetime.now(UTC)
+    kept = (now - timedelta(days=33)).strftime("%Y-%m-%dT%H:%M:%S")
+    aged = (now - timedelta(days=metrics_engine.INTERFACE_TS_RETENTION_DAYS + 1)).strftime("%Y-%m-%dT%H:%M:%S")
+    await _add_interface_samples(host_id, 1, [(1.0, 1.0, kept), (1.0, 1.0, aged)])
+
+    assert await db_module.delete_old_interface_ts(metrics_engine.INTERFACE_TS_RETENTION_DAYS) == 1
+
+    first = await db_module.get_billing_samples_start(host_id, 1)
+    assert first is not None
+    assert datetime.fromtimestamp(first, UTC).strftime("%Y-%m-%dT%H:%M:%S") == kept
+
+
 # ═════════════════════════════════════════════════════════════════════════════
 # API Endpoint Tests
 # ═════════════════════════════════════════════════════════════════════════════
@@ -511,3 +589,58 @@ def test_api_billing_export_csv(app_client):
     resp = client.get("/api/billing/export/periods", headers=headers)
     assert resp.status_code == 200
     assert "text/csv" in resp.headers.get("content-type", "")
+
+
+def test_api_generate_and_export_carry_partial_from(app_client):
+    """The generate response and the CSV export say where a partial period's
+    samples begin."""
+    client = app_client
+    headers = _admin_headers(client)
+
+    async def _seed() -> int:
+        conn = await pg_raw.connect()
+        try:
+            group_id = await conn.fetchval(
+                "INSERT INTO inventory_groups (name) VALUES ('billing-partial') RETURNING id"
+            )
+            host_id = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'router2', '192.0.2.21') RETURNING id",
+                group_id,
+            )
+            for day in (10, 11, 12):
+                await conn.execute(
+                    "INSERT INTO interface_ts (host_id, if_index, if_name, in_rate_bps, out_rate_bps, sampled_at) "
+                    "VALUES ($1, 1, 'Gi0/0', 2000000, 1000000, $2)",
+                    host_id,
+                    datetime(2026, 3, day, 12, tzinfo=UTC),
+                )
+            return host_id
+        finally:
+            await conn.close()
+
+    host_id = asyncio.run(_seed())
+    created = client.post(
+        "/api/billing/circuits",
+        json={"name": "ISP-B", "host_id": host_id, "if_index": 1, "customer": "Example Co"},
+        headers=headers,
+    )
+    assert created.status_code == 201
+
+    generated = client.post(
+        "/api/billing/generate",
+        json={
+            "circuit_id": created.json()["id"],
+            "period_start": "2026-03-01T00:00:00Z",
+            "period_end": "2026-04-01T00:00:00Z",
+        },
+        headers=headers,
+    )
+    assert generated.status_code == 200, generated.text
+    periods = generated.json()["periods"]
+    assert [p["partial_from"] for p in periods] == ["2026-03-10T12:00:00"]
+    assert periods[0]["total_samples"] == 3
+
+    export = client.get("/api/billing/export/periods", headers=headers)
+    assert export.status_code == 200
+    rows = list(csv.DictReader(io.StringIO(export.text)))
+    assert [row["partial_from"] for row in rows] == ["2026-03-10T12:00:00"]

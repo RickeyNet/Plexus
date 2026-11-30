@@ -1730,7 +1730,10 @@ CREATE TABLE IF NOT EXISTS billing_periods (
     overage_cost    REAL    NOT NULL DEFAULT 0,
     total_cost      REAL    NOT NULL DEFAULT 0,
     status          TEXT    NOT NULL DEFAULT 'generated',
-    generated_at    TEXT    NOT NULL DEFAULT (datetime('now'))
+    generated_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- 0147: when the interface's stored samples began after period_start,
+    -- the time they began (the figures cover the period from there); else ''.
+    partial_from    TEXT    NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_billing_periods_circuit
     ON billing_periods (circuit_id, period_start);

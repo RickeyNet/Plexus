@@ -33,7 +33,12 @@ export function GenerateBillingModal({ isOpen, onClose }: Props) {
       onSuccess: (r) => {
         const count = r?.count ?? 0;
         const overages = (r?.periods ?? []).filter((p) => p.status === 'overage').length;
-        void alert(`Generated ${count} billing period(s)${overages > 0 ? ` - ${overages} overage(s) detected` : ''}`);
+        const partial = (r?.periods ?? []).filter((p) => p.partial_from).length;
+        void alert(
+          `Generated ${count} billing period(s)`
+            + (overages > 0 ? ` - ${overages} overage(s) detected` : '')
+            + (partial > 0 ? ` - ${partial} partial (samples begin after the period starts)` : ''),
+        );
         onClose();
       },
       onError: (err) => {

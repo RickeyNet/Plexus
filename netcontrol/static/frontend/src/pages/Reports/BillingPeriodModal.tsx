@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 
+import { Callout } from '@/components/Callout';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
@@ -8,7 +9,7 @@ import { useBillingPeriodUsage } from '@/api/reports';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { TimeSeriesChart, type TimeSeries } from '@/lib/echart';
 
-import { formatBps } from './helpers';
+import { formatBps, partialPeriodNote } from './helpers';
 
 interface Props {
   periodId: number | null;
@@ -49,8 +50,10 @@ export function BillingPeriodModal({ periodId, onClose }: Props) {
       {query.data && (() => {
         const p = query.data.period ?? {};
         const isOverage = p.status === 'overage';
+        const partialNote = partialPeriodNote(p.partial_from);
         return (
           <>
+            {partialNote && <Callout tone="warning" title="Partial period">{partialNote}</Callout>}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', marginBottom: '1rem' }}>
               <div><strong>Circuit:</strong> {p.circuit_name || ''}</div>
               <div><strong>Customer:</strong> {p.customer || '-'}</div>

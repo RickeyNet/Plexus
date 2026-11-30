@@ -27,7 +27,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from netcontrol.csv_cells import csv_text_cell
-from netcontrol.integrations.traffic import format_bps
+from netcontrol.integrations.traffic import format_bps, parse_time
 from netcontrol.object_scope import filter_rows, readable_host_ids, require_new_row, require_row, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user
 from netcontrol.sample_history import history_complete
@@ -172,6 +172,21 @@ def _get_billing_period_range(
     )
 
 
+async def _partial_from(circuit: dict, period_start: str) -> str:
+    """Where the interface's stored samples begin when that is after the
+    period's start, as the period's own times are written; ``""`` when the
+    period is covered from its start. Interface samples are kept
+    ``metrics_engine.INTERFACE_TS_RETENTION_DAYS`` days, so a period
+    generated long after it ended has lost its first samples, and a circuit
+    newer than its period never had them."""
+    begins = parse_time(period_start)
+    first = await db.get_billing_samples_start(circuit["host_id"], circuit["if_index"])
+    if begins is None or first is None:
+        return ""
+    first_at = datetime.fromtimestamp(first, UTC)
+    return first_at.strftime("%Y-%m-%dT%H:%M:%S") if first_at > begins else ""
+
+
 async def generate_billing_for_circuit(
     circuit: dict,
     period_start: str | None = None,
@@ -206,6 +221,15 @@ async def generate_billing_for_circuit(
             circuit["id"],
             start,
             end,
+        )
+    partial_from = await _partial_from(circuit, start)
+    if partial_from:
+        LOGGER.warning(
+            "Circuit %s period %s–%s is partial: the interface's samples begin at %s",
+            circuit["id"],
+            start,
+            end,
+            partial_from,
         )
 
     in_values = [s["in_rate_bps"] for s in samples if s.get("in_rate_bps") is not None]
@@ -252,6 +276,7 @@ async def generate_billing_for_circuit(
         overage_cost=overage_cost,
         total_cost=total_cost,
         status=status,
+        partial_from=partial_from,
     )
 
     LOGGER.info(
@@ -542,6 +567,7 @@ async def export_periods_csv(
         "total_cost",
         "total_samples",
         "status",
+        "partial_from",
     ]
 
     output = io.StringIO()
@@ -569,6 +595,7 @@ async def export_periods_csv(
                 "total_cost": p.get("total_cost", 0),
                 "total_samples": p.get("total_samples", 0),
                 "status": csv_text_cell(p.get("status", "")),
+                "partial_from": p.get("partial_from", ""),
             }
         )
 

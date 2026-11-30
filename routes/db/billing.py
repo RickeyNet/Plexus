@@ -34,6 +34,7 @@ __all__ = [
     "list_billing_periods",
     "delete_billing_period",
     "get_billing_samples_for_period",
+    "get_billing_samples_start",
     "get_billing_customers",
 ]
 
@@ -191,7 +192,10 @@ async def create_billing_period(
     overage_cost: float = 0,
     total_cost: float = 0,
     status: str = "generated",
+    partial_from: str = "",
 ) -> dict:
+    """Store a period. ``partial_from``: where the interface's samples began
+    when that was after ``period_start`` (``get_billing_samples_start``)."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -199,8 +203,9 @@ async def create_billing_period(
                (circuit_id, period_start, period_end, total_samples,
                 p95_in_bps, p95_out_bps, p95_billing_bps,
                 max_in_bps, max_out_bps, avg_in_bps, avg_out_bps,
-                commit_rate_bps, overage_bps, overage_cost, total_cost, status)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                commit_rate_bps, overage_bps, overage_cost, total_cost, status,
+                partial_from)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 circuit_id,
                 period_start,
@@ -218,6 +223,7 @@ async def create_billing_period(
                 overage_cost,
                 total_cost,
                 status,
+                partial_from,
             ),
         )
         await db.commit()
@@ -321,6 +327,23 @@ async def get_billing_samples_for_period(
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+async def get_billing_samples_start(host_id: int, if_index: int) -> float | None:
+    """Epoch seconds of the interface's oldest stored sample, or ``None``
+    when it has none; one probe of the lookup index. A billing period that
+    starts before it is computed from part of the period."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT extract(epoch FROM MIN(sampled_at)) AS at FROM interface_ts
+               WHERE host_id = ? AND if_index = ?""",
+            (host_id, if_index),
+        )
+        row = await cursor.fetchone()
+    finally:
+        await db.close()
+    return None if row is None or row["at"] is None else float(row["at"])
 
 
 async def get_billing_customers() -> list[str]:

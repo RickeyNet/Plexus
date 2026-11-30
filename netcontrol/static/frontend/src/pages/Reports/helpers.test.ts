@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { artifactTypeLabel, columnLabel, reportTypeLabel } from './helpers';
+import { artifactTypeLabel, columnLabel, partialPeriodNote, reportTypeLabel } from './helpers';
+
+describe('partialPeriodNote', () => {
+  it('is empty for a period covered from its start', () => {
+    expect(partialPeriodNote('')).toBe('');
+    expect(partialPeriodNote(undefined)).toBe('');
+    expect(partialPeriodNote(null)).toBe('');
+  });
+
+  it('says where the samples begin', () => {
+    expect(partialPeriodNote('2026-03-04T06:00:00')).toBe(
+      'Samples for this interface begin at 2026-03-04 06:00 UTC, after the period starts. '
+        + 'The figures cover the period from there.',
+    );
+  });
+});
 
 describe('columnLabel', () => {
   it('turns a row key into a sentence-case header', () => {

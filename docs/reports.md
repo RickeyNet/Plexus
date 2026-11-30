@@ -123,8 +123,8 @@ commit rate and a price.
 2. Pick one **Circuit**, or leave **All enabled circuits**.
 3. Set **Period Start** and **Period End**, or leave both blank to use the
    most recent completed cycle. A single date is ignored.
-4. Choose **Generate**. A message says how many periods were made and how
-   many have an overage.
+4. Choose **Generate**. A message says how many periods were made, how
+   many have an overage and how many are partial (see below).
 
 ### How the figures are computed
 
@@ -139,6 +139,13 @@ commit rate and a price.
   otherwise `generated` (green).
 - **View** opens **Billing Period Detail** with the sample count, the P95
   figures, the commit rate and a chart of inbound and outbound Mbps.
+- **Partial periods.** Interface samples are kept 35 days. A period
+  generated after its first samples were deleted, or for an interface
+  first polled inside the period, is computed from the samples that are
+  stored. Such a period has a **partial** badge beside its status, and
+  **Billing Period Detail** says when its samples begin. Generate a
+  monthly period within four days of its end to bill from the whole
+  month.
 
 The cards at the top show **Total Circuits**, **Enabled**, **Billing
 Periods**, **Overages** and **Total Overage Cost**. The **Customer** filter
@@ -231,7 +238,10 @@ POST /api/billing/generate
 { "circuit_id": 2, "period_start": "2026-10-01T00:00:00Z", "period_end": "2026-11-01T00:00:00Z" }
 ```
 
-The answer is `{"periods": [...], "count": 1}`. A disabled circuit gives
-`400`, an unknown one `404`. The UI has no billing download;
+The answer is `{"periods": [...], "count": 1}`. A period's `partial_from`
+is the time (UTC) its interface's samples begin when that is after
+`period_start`, and empty otherwise; the CSV export has the same column.
+A disabled circuit gives `400`, an unknown one `404`. The UI has no billing
+download;
 `GET /api/billing/export/periods[?customer=&circuit_id=&limit=]` returns
 the periods as `billing_report.csv` (default 500 rows, at most 10,000).

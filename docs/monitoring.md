@@ -754,7 +754,7 @@ Poll**, and the matching IPAM subnet when there is one.
 - **Retention:** polls, alerts and route snapshots are deleted after
   **Retention (days)** (1 to 365), checked at most once an hour after a poll
   cycle. Metric samples are kept 48 hours, hourly rollups 30 days and daily
-  rollups 365 days; interface traffic and syslog / trap events 30 days;
+  rollups 365 days; interface traffic 35 days; syslog / trap events 30 days;
   interface error events 90 days. Metric samples and interface traffic store
   their time as `TIMESTAMPTZ` (read as UTC text, as before) and have 64-bit
   ids; after the upgrade to migration 0144 their older history is moved in
