@@ -41,8 +41,10 @@ from netcontrol.routes.config_visibility import (
     mask_commands,
     mask_config_record,
     mask_config_rows,
+    mask_off_loop,
     restore_masked_lines,
     sees_raw_config,
+    text_size,
 )
 from netcontrol.routes.device_config import get_device_config
 from netcontrol.routes.shared import (
@@ -933,10 +935,10 @@ async def create_config_baseline(body: ConfigBaselineCreate, request: Request):
     config_text = body.config_text
     if not await sees_raw_config(request, body.host_id):
         # Taken from the masked view of the newest snapshot: store its lines.
-        latest = await db.get_latest_config_snapshot(body.host_id)
-        config_text = restore_masked_lines(config_text, str((latest or {}).get("config_text") or ""))
+        latest = str((await db.get_latest_config_snapshot(body.host_id) or {}).get("config_text") or "")
+        config_text = await mask_off_loop(len(config_text) + len(latest), restore_masked_lines, config_text, latest)
     if opnsense_masking.is_opnsense_host(host) or opnsense_masking.is_opnsense_text(config_text):
-        config_text = opnsense_masking.drift_form(config_text)
+        config_text = await mask_off_loop(len(config_text), opnsense_masking.drift_form, config_text)
     baseline_id = await db.create_config_baseline(
         host_id=body.host_id,
         name=body.name,
@@ -962,11 +964,14 @@ async def update_config_baseline_endpoint(baseline_id: int, body: ConfigBaseline
     config_text = body.config_text
     if config_text is not None and not await sees_raw_config(request, existing.get("host_id")):
         # Edited from the masked view of this baseline: keep its secret lines.
-        config_text = restore_masked_lines(config_text, str(existing.get("config_text") or ""))
+        stored = str(existing.get("config_text") or "")
+        config_text = await mask_off_loop(len(config_text) + len(stored), restore_masked_lines, config_text, stored)
+    if config_text is not None:
+        config_text = await mask_off_loop(len(config_text), _drift_form, config_text)
     await db.update_config_baseline(
         baseline_id,
         name=body.name,
-        config_text=_drift_form(config_text) if config_text is not None else None,
+        config_text=config_text,
         source=body.source,
     )
     session = _get_session(request)
@@ -1300,11 +1305,18 @@ async def list_config_drift_events(
     removed lines, to group them). ``GET /api/config-drift/events/{id}``
     returns one event's diff."""
     rows = await db.get_config_drift_events(status=status, host_id=host_id, limit=limit, **await group_filter(request))
-    for row in await mask_config_rows(request, rows, "diff_text", keep_lines=True):
+    await mask_config_rows(request, rows, "diff_text", keep_lines=True)
+    await mask_off_loop(text_size(*rows), _summarize_drift_diffs, rows)
+    return rows
+
+
+def _summarize_drift_diffs(rows: list[dict]) -> None:
+    """Replace each event's (masked) ``diff_text`` with its ``diff_size``
+    and ``diff_key``, in place."""
+    for row in rows:
         diff_text = str(row.pop("diff_text", "") or "")
         row["diff_size"] = len(diff_text)
         row["diff_key"] = _drift_change_key(diff_text)
-    return rows
 
 
 def _drift_change_key(diff_text: str) -> str:

@@ -399,3 +399,24 @@ async def test_thread_wrappers_return_what_the_functions_do(monkeypatch):
     # Each wrapper called its function, and not on the loop's thread.
     assert set(seen) == {"redact_config_text", "drift_form", "revision_of", "mask_record", "_simulate_config_change"}
     assert loop_thread not in seen.values()
+
+
+async def test_mask_off_loop_threads_only_large_text_and_raises_its_errors():
+    from netcontrol.routes.config_visibility import MASK_IN_THREAD_CHARS, mask_off_loop
+
+    loop_thread = threading.get_ident()
+
+    def where(text: str, *, keep_lines: bool) -> tuple[int, str]:
+        return threading.get_ident(), shared.redact_config_text(text, keep_lines=keep_lines)
+
+    small, (small_thread, small_text) = IOS_CONFIG, await mask_off_loop(10, where, IOS_CONFIG, keep_lines=True)
+    assert small_thread == loop_thread and small_text == shared.redact_config_text(small, keep_lines=True)
+    large_thread, large_text = await mask_off_loop(MASK_IN_THREAD_CHARS, where, IOS_CONFIG, keep_lines=False)
+    assert large_thread != loop_thread and large_text == shared.redact_config_text(IOS_CONFIG)
+
+    def broken() -> str:
+        raise RuntimeError("masking failed")
+
+    for size in (0, MASK_IN_THREAD_CHARS):
+        with pytest.raises(RuntimeError, match="masking failed"):
+            await mask_off_loop(size, broken)

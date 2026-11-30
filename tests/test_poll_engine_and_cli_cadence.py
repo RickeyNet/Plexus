@@ -361,6 +361,134 @@ async def test_a_callers_engine_is_used_and_left_open(fake_pysnmp, monkeypatch):
     assert set(used["192.0.2.45"]) == {engine}
 
 
+async def test_an_identity_get_and_an_interface_ip_walk_share_a_callers_engine(fake_pysnmp, monkeypatch):
+    _built, engines = fake_pysnmp
+    used = _recording_walk(monkeypatch, lambda oid: {f"{oid}.192.0.2.46": "192.0.2.46"})
+    gets: list[object] = []
+
+    async def get_cmd(engine, _auth, _transport, _context, *oids):
+        gets.append(engine)
+        return None, 0, 0, [(oid, "") for oid in oids]
+
+    monkeypatch.setattr(snmp_module, "get_cmd", get_cmd)
+    async with snmp_module.device_snmp_engine() as engine:
+        hit = await snmp_module._probe_discovery_target_snmp("192.0.2.46", 1.0, dict(_V2C), engine=engine)
+        ips = await snmp_module._collect_interface_ips("192.0.2.46", 1.0, dict(_V2C), engine=engine)
+        assert not engine.closed
+    assert hit is not None and ips == ["192.0.2.46"]
+    assert engines.built == [engine] and engine.closed
+    assert gets == [engine] and used["192.0.2.46"] == [engine]
+
+
+# ── Topology discovery: one engine per host for its collectors ──────────────
+
+
+def _collectors(monkeypatch, *, fail: str | None = None) -> list[tuple[str, str, object]]:
+    """The MAC/ARP, data-source and interface-inventory collectors replaced:
+    (collector, address, engine) of each call. ``fail``: the one that raises."""
+    from netcontrol.routes import topology
+
+    calls: list[tuple[str, str, object]] = []
+
+    def recorder(name: str):
+        async def collect(_host_id, ip, _cfg, *_args, engine=None, **_kwargs):
+            calls.append((name, ip, engine))
+            await asyncio.sleep(0)  # the hosts' collections interleave
+            if name == fail:
+                raise RuntimeError("agent went away")
+            return {}
+
+        return collect
+
+    async def nothing(*_args, **_kwargs):
+        return None
+
+    async def no_links(_host_id):
+        return []
+
+    async def no_inferred(_hosts, _existing):
+        return {}
+
+    monkeypatch.setattr(snmp_module, "auto_discover_data_sources", recorder("data_sources"))
+    monkeypatch.setattr(mac_tracking, "collect_mac_arp_tables", recorder("mac_arp"))
+    monkeypatch.setattr(mac_tracking, "collect_interface_inventory", recorder("interfaces"))
+    monkeypatch.setattr(db, "get_topology_links_for_host", no_links)
+    monkeypatch.setattr(topology, "_write_links_and_stats", nothing)
+    monkeypatch.setattr(topology, "_correlate_fdb_topology", no_inferred)
+    return calls
+
+
+def _topology_hosts() -> list[dict]:
+    return [_host(41, "198.51.100.41"), _host(42, "198.51.100.42")]
+
+
+async def test_a_topology_follow_up_sends_its_collectors_through_one_engine_per_host(fake_pysnmp, monkeypatch):
+    from netcontrol.routes import topology
+
+    _built, engines = fake_pysnmp
+    calls = _collectors(monkeypatch)
+    results = await asyncio.gather(*(topology._discovery_follow_up(h, [], [], dict(_V2C)) for h in _topology_hosts()))
+    assert results == [(0, 0), (0, 0)]
+    assert len(engines.built) == 2 and all(engine.closed for engine in engines.built)
+    for host in _topology_hosts():
+        mine = [(name, engine) for name, ip, engine in calls if ip == host["ip_address"]]
+        assert sorted(name for name, _ in mine) == ["data_sources", "interfaces", "mac_arp"]
+        assert len({engine for _, engine in mine}) == 1
+    assert {engine for _, _, engine in calls} == set(engines.built)
+
+
+async def test_the_topology_follow_up_engine_is_closed_on_failure_and_cancellation(fake_pysnmp, monkeypatch):
+    from netcontrol.routes import topology
+
+    _built, engines = fake_pysnmp
+    _collectors(monkeypatch, fail="mac_arp")
+    host = _topology_hosts()[0]
+
+    async def write_fails(*_args, **_kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(topology, "_write_links_and_stats", write_fails)
+    assert await topology._discovery_follow_up(host, [], [], dict(_V2C)) == (0, 1)
+
+    async def stalls(*_args, **_kwargs):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(topology, "_write_links_and_stats", stalls)
+    task = asyncio.create_task(topology._discovery_follow_up(host, [], [], dict(_V2C)))
+    await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert len(engines.built) == 2 and all(engine.closed for engine in engines.built)
+
+
+async def test_an_inferred_topology_refresh_goes_through_one_engine_per_host(fake_pysnmp, monkeypatch):
+    from netcontrol.routes import topology
+
+    _built, engines = fake_pysnmp
+    calls = _collectors(monkeypatch)
+    hosts = _topology_hosts()
+    cfgs = {h["id"]: {**_V2C, "enable_inferred_topology": True} for h in hosts}
+    await topology._apply_inferred_topology([(h, [], []) for h in hosts], cfgs)
+    assert len(engines.built) == 2 and all(engine.closed for engine in engines.built)
+    for host in hosts:
+        mine = [(name, engine) for name, ip, engine in calls if ip == host["ip_address"]]
+        assert sorted(name for name, _ in mine) == ["data_sources", "mac_arp"]
+        assert len({engine for _, engine in mine}) == 1
+
+
+async def test_the_inferred_topology_refresh_engine_is_closed_when_a_collector_fails(fake_pysnmp, monkeypatch):
+    from netcontrol.routes import topology
+
+    _built, engines = fake_pysnmp
+    calls = _collectors(monkeypatch, fail="mac_arp")
+    host = _topology_hosts()[0]
+    cfgs = {host["id"]: {**_V2C, "enable_inferred_topology": True}}
+    await topology._apply_inferred_topology([(host, [], [])], cfgs)
+    assert [name for name, _, _ in calls] == ["mac_arp"]  # the data sources wait for the next run, as before
+    assert len(engines.built) == 1 and engines.built[0].closed
+
+
 # ── The CLI part on its own cadence ──────────────────────────────────────────
 
 _VPN = """\

@@ -88,6 +88,20 @@ export function MonitoringTab() {
       </FormRow>
       <FormRow>
         {num(
+          'SSH read interval (s)',
+          'cli_poll_interval_seconds',
+          60,
+          'Time between SSH reads of VPN tunnels and routes. Saved no lower than the poll interval.',
+        )}
+        {num(
+          'Full route table interval (s)',
+          'route_full_interval_seconds',
+          0,
+          'Time between reads of the whole route table (0 to 86400). 0 reads it at every SSH read.',
+        )}
+      </FormRow>
+      <FormRow>
+        {num(
           'Cooldown (min)',
           'default_cooldown_minutes',
           0,

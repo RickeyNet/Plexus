@@ -48,7 +48,7 @@ poll has three independent parts:
 
 The SSH part opens a session to the device, so it runs every
 `cli_poll_interval_seconds` (default 900, kept between the poll interval and
-86400; a key of `PUT /api/admin/monitoring`, not on the settings form), not
+86400; **SSH read interval (s)** under **Settings > Monitoring**), not
 at every poll. A poll in between shows the VPN tunnels and route count of the
 last SSH read, so a tunnel or route does not disappear and an alert on it
 neither fires nor clears because the read was skipped; the route table text
@@ -650,7 +650,11 @@ A trap is stored with its name and decoded varbinds from the trap registry
 ifOperStatus down`); with **Type** set to **SNMP Trap** the table shows
 the trap name (its OID on hover, or the OID itself for a trap the registry
 does not know, whose varbinds read `oid = value`). An SNMPv2c inform is
-stored the same way and acknowledged with a Response. See
+stored the same way and acknowledged with a Response. During a burst
+past the receiver's decode budget, traps are decoded by a separate
+process and informs answered when decoded; what does not fit its backlog
+is dropped and counted (`trap_deferred`, `trap_decode_dropped`:
+[SNMP Traps](snmp-traps.md#bursts)). See
 [SNMP Traps](snmp-traps.md) for the traps named per vendor.
 
 Syslog from inventory hosts can also raise alerts, start a config backup

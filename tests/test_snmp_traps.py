@@ -12,6 +12,7 @@ numbers and addresses are made up (documentation ranges).
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 
@@ -781,6 +782,195 @@ def test_an_undecodable_trap_is_queued_as_before(receiver):
     protocol.datagram_received(b"\x30\x03junk", ("192.0.2.41", 40162))
     ((_s, _t, _f, severity, _oid, message, _raw, trap, _tr),) = me._trap_event_buffer
     assert (severity, trap) == ("info", None) and message == "SNMP trap from 192.0.2.41 (6 bytes)"
+
+
+# ── The decode budget ────────────────────────────────────────────────────────
+
+# The deferred decode through the decode process, before a fixture replaces it.
+REAL_DECODE_OFF_LOOP = me._decode_off_loop
+
+
+@pytest.fixture
+def budget(receiver, monkeypatch):
+    """The receiver with a manual decode clock that each inline decode moves
+    by ``cost`` seconds, a 0.2 s budget per 1 s window, and the deferred
+    decode run in this process (``decode_trap_batch``, as the decode process
+    runs it). Yields the protocol, the transport and the clock."""
+    protocol, transport = receiver
+    clock = _Clock()
+    clock.cost = 0.15
+    real_decode = me.decode_snmp_trap
+
+    def timed_decode(data):
+        clock.t += clock.cost
+        return real_decode(data)
+
+    async def in_process(datagrams):
+        return me.decode_trap_batch(datagrams)
+
+    monkeypatch.setattr(me, "_trap_decode_clock", clock)
+    monkeypatch.setattr(me, "decode_snmp_trap", timed_decode)
+    monkeypatch.setattr(me, "_decode_off_loop", in_process)
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET_SECONDS", 0.2)
+    monkeypatch.setattr(me, "_TRAP_DECODE_WINDOW_SECONDS", 1.0)
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET", me._DecodeBudget())
+    me._stop_trap_decode()
+    me._RECEIVER_STATS["trap"].reset(0.0)
+    yield protocol, transport, clock
+    me._stop_trap_decode()
+    me._RECEIVER_STATS["trap"].reset(0.0)
+
+
+def _queued() -> list[tuple]:
+    """``(source, severity, oid, message, raw, trap)`` of each queued event."""
+    return [(row[0], row[3], row[4], row[5], row[6], row[7]) for row in me._trap_event_buffer]
+
+
+async def test_under_the_decode_budget_a_trap_is_decoded_inline_as_before(budget):
+    protocol, transport, _clock = budget
+    inform = v2c("1.3.6.1.6.3.1.1.5.1", inform=True)
+    protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
+    protocol.datagram_received(inform, ("192.0.2.40", 40162))
+    # Queued at once, the inform answered at once: nothing deferred.
+    assert me._trap_decode_task is None and not me._trap_decode_backlog
+    assert transport.sent == [(snmp_inform_response(inform), ("192.0.2.40", 40162))]
+    ((_s, severity, oid, message, raw, trap), _inform) = _queued()
+    assert (severity, oid, raw) == ("warning", "1.3.6.1.6.3.1.1.5.3", LINK_DOWN.hex())
+    assert message == named(LINK_DOWN).message and trap == decode_snmp_trap(LINK_DOWN)
+    assert me._RECEIVER_STATS["trap"].deferred == 0
+
+
+async def test_over_the_decode_budget_traps_are_decoded_off_the_loop_in_order(budget):
+    protocol, _transport, clock = budget
+    traps = [v2c("1.3.6.1.6.3.1.1.5.3", [(f"{IF}.1.{n}", n)]) for n in range(1, 6)]
+    for data in traps[:3]:
+        protocol.datagram_received(data, ("192.0.2.40", 40162))
+    # Two decodes spend 0.3 s of the 0.2 s budget: the third waits.
+    assert len(me._trap_event_buffer) == 2 and len(me._trap_decode_backlog) == 1
+    # A new window does not jump the backlog: arrival order is kept.
+    clock.t += 5.0
+    protocol.datagram_received(traps[3], ("192.0.2.40", 40162))
+    assert len(me._trap_event_buffer) == 2 and len(me._trap_decode_backlog) == 2
+    await me._trap_decode_task
+    assert [row[4] for row in _queued()] == [data.hex() for data in traps[:4]]
+    # Stored as an inline decode stores it.
+    for (_s, severity, oid, message, _raw, trap), data in zip(_queued(), traps, strict=False):
+        assert (severity, oid, message, trap) == (
+            "warning",
+            "1.3.6.1.6.3.1.1.5.3",
+            named(data).message,
+            decode_snmp_trap(data),
+        )
+    stats = me._RECEIVER_STATS["trap"]
+    assert (stats.deferred, stats.decode_dropped) == (2, 0)
+    # The backlog empty, the next one in the window's budget is inline again.
+    protocol.datagram_received(traps[4], ("192.0.2.40", 40162))
+    assert len(me._trap_event_buffer) == 5 and me._trap_decode_task.done()
+
+
+async def test_an_inform_over_the_budget_is_answered_when_it_is_decoded(budget, monkeypatch):
+    protocol, transport, _clock = budget
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET_SECONDS", 0.0)
+    inform = v2c("1.3.6.1.6.3.1.1.5.3", [(f"{IF}.1.12", 12)], inform=True, request_id=4242)
+    protocol.datagram_received(inform, ("192.0.2.40", 40162))
+    assert transport.sent == [] and me._trap_event_buffer == []
+    await me._trap_decode_task
+    assert transport.sent == [(snmp_inform_response(inform), ("192.0.2.40", 40162))]
+    ((_s, _sev, _oid, _msg, _raw, trap),) = _queued()
+    assert (trap["pdu"], trap["request_id"]) == ("inform", 4242)
+
+
+async def test_a_full_decode_backlog_drops_and_counts(budget, monkeypatch, caplog):
+    protocol, transport, _clock = budget
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET_SECONDS", 0.0)
+    monkeypatch.setattr(me, "_TRAP_DECODE_BACKLOG_MAX", 2)
+    monkeypatch.setattr(me, "_TRAP_DECODE_LOG", me._DecodeLog())
+    for n in range(5):
+        protocol.datagram_received(v2c("1.3.6.1.6.3.1.1.5.1", inform=True, request_id=n), ("192.0.2.40", 40162))
+    stats = me._RECEIVER_STATS["trap"]
+    assert (stats.received, stats.deferred, stats.decode_dropped) == (5, 2, 3)
+    snapshot = me.event_receiver_snapshot()
+    assert (snapshot["trap_deferred"], snapshot["trap_decode_dropped"], snapshot["trap_decode_backlog"]) == (2, 3, 2)
+    # One warning for the burst, not one per datagram.
+    assert len([r for r in caplog.records if "decode budget" in r.getMessage()]) == 1
+    await me._trap_decode_task
+    # The two that fit are stored and answered; the dropped ones get no answer.
+    assert len(me._trap_event_buffer) == 2 and len(transport.sent) == 2
+    # The byte bound too.
+    monkeypatch.setattr(me, "_TRAP_DECODE_BACKLOG_MAX_BYTES", len(LINK_DOWN) - 1)
+    protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
+    assert stats.decode_dropped == 4
+
+
+async def test_a_failed_decode_process_falls_back_to_the_loop(budget, monkeypatch):
+    protocol, _transport, _clock = budget
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET_SECONDS", 0.0)
+    calls = []
+
+    async def broken(datagrams):
+        calls.append(len(datagrams))
+        raise OSError("no process")
+
+    monkeypatch.setattr(me, "_decode_off_loop", broken)
+    protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
+    await me._trap_decode_task
+    protocol.datagram_received(LINK_UP, ("192.0.2.40", 40162))
+    await me._trap_decode_task
+    # Decoded and stored all the same; the process is not retried at once.
+    assert [row[5] for row in _queued()] == [decode_snmp_trap(LINK_DOWN), decode_snmp_trap(LINK_UP)]
+    assert calls == [1]
+
+
+async def test_a_full_event_buffer_skips_the_decode(budget, monkeypatch):
+    protocol, transport, _clock = budget
+    decoded = []
+    monkeypatch.setattr(me, "decode_snmp_trap", lambda data: decoded.append(data))
+    monkeypatch.setattr(me, "_TRAP_EVENT_BUFFER_MAX", 0)
+    dropped = me._trap_events_dropped_total
+    protocol.datagram_received(v2c("1.3.6.1.6.3.1.1.5.1", inform=True), ("192.0.2.40", 40162))
+    assert decoded == [] and transport.sent == [] and me._trap_decode_task is None
+    assert me._trap_events_dropped_total == dropped + 1
+
+
+class _ClosingTransport:
+    def close(self) -> None:
+        pass
+
+
+async def test_stopping_the_receiver_leaves_no_decode_task_or_process(budget, monkeypatch):
+    """The real decode process (spawned): a deferred trap comes back decoded
+    and stored; stopping the receiver drops the backlog, cancels the task
+    and closes the process."""
+    from netcontrol import executors
+
+    protocol, _transport, _clock = budget
+    monkeypatch.setattr(me, "_TRAP_DECODE_BUDGET_SECONDS", 0.0)
+    monkeypatch.setattr(me, "_decode_off_loop", REAL_DECODE_OFF_LOOP)
+    protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
+    await asyncio.wait_for(me._trap_decode_task, 60)
+    assert executors.process_pool_running("trap_decode")
+    ((_s, severity, _oid, message, _raw, trap),) = _queued()
+    assert (severity, message, trap) == ("warning", named(LINK_DOWN).message, decode_snmp_trap(LINK_DOWN))
+
+    release = asyncio.Event()
+
+    async def stuck(datagrams):
+        await release.wait()
+        return me.decode_trap_batch(datagrams)
+
+    monkeypatch.setattr(me, "_decode_off_loop", stuck)
+    for _ in range(me._TRAP_DECODE_BATCH_MAX + 3):
+        protocol.datagram_received(LINK_UP, ("192.0.2.40", 40162))
+    task = me._trap_decode_task
+    await asyncio.sleep(0)
+    monkeypatch.setitem(me._receiver_transports, "trap", _ClosingTransport())
+    assert me.stop_trap_receiver() is True
+    await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled() and me._trap_decode_task is None
+    assert not me._trap_decode_backlog and me._trap_decode_in_flight == 0
+    assert not executors.process_pool_running("trap_decode")
+    # The three still in the backlog (not the batch being decoded) are counted.
+    assert me._RECEIVER_STATS["trap"].decode_dropped == 3
 
 
 # ── The engine ───────────────────────────────────────────────────────────────

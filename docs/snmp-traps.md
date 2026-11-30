@@ -69,6 +69,38 @@ the **SNMP trap rules** section below the syslog rules.
 All of this happens in the receiver's bounded queue: a datagram never
 causes a database query before it is queued.
 
+### Bursts
+
+Decoding a v1 / v2c trap takes about 1 ms of the server's event loop for 5
+varbinds and 4 ms for 30 (an inform about 2.5 times that, for its
+Response), and the loop also serves the web interface, the API and the
+pollers. The receiver spends at most 0.2 seconds of each second on it:
+
+- **Within the budget** a trap is decoded and an inform answered at once,
+  as described above. A normal network's traps never leave it (about 200
+  small traps a second).
+- **Past the budget**, during a burst, traps wait in a backlog (up to 2,000
+  datagrams or 16 MiB) and are decoded in batches by a separate decode
+  process, started the first time it is needed and stopped with the trap
+  receiver. They are stored, named and acted on exactly as above, in the
+  order they arrived; an inform is answered when its batch is decoded
+  (within about a second), not at once. Until the backlog is empty, every
+  new v1 / v2c trap joins it, so order is kept. SNMPv3 datagrams do not
+  take this path.
+- **A full backlog** drops the datagram (not stored, an inform not
+  answered, so its sender sends it again).
+
+One decode process gets through about 1,000 small traps a second (about
+250 with 30 varbinds); what a burst brings beyond that is dropped. The
+receiver settings show the counts since the receiver started
+(`trap_deferred`, **Burst deferred**; `trap_decode_dropped`, **Burst
+dropped**; `trap_decode_backlog`, the datagrams waiting now), and the log
+has at most one warning a minute while a burst lasts. A datagram that
+arrives while the event queue is full (`events_dropped`) is no longer
+decoded or answered first. If the decode process cannot start or dies,
+the backlog is decoded on the event loop one trap at a time for a minute
+before it is tried again (logged).
+
 ## SNMPv3
 
 An SNMPv3 trap is checked with the SNMPv3 user of the inventory host it

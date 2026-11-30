@@ -281,7 +281,11 @@ export interface MonitoringConfig {
   cpu_threshold: number;
   memory_threshold: number;
   collect_routes: boolean;
+  /** Seconds between full route table reads; 0 reads it at every SSH read. */
+  route_full_interval_seconds: number;
   collect_vpn: boolean;
+  /** Seconds between SSH reads (VPN and routes); never below interval_seconds. */
+  cli_poll_interval_seconds: number;
   escalation_enabled: boolean;
   escalation_after_minutes: number;
   escalation_check_interval: number;
@@ -363,6 +367,10 @@ export interface EventReceiverConfig extends EventReceiverSettings {
   /** Traps from inventory hosts dropped since Plexus started: a wrong v1 / v2c community, an SNMPv3 trap failing its USM checks. */
   trap_dropped_community?: number;
   trap_dropped_v3?: number;
+  /** Since the trap receiver started: v1 / v2c traps over its decode budget during a burst, decoded in the background, and those dropped because that backlog was full. */
+  trap_deferred?: number;
+  trap_decode_dropped?: number;
+  trap_decode_backlog?: number;
   /** Stream listeners: unreadable messages, framing errors and failed TLS handshakes. */
   syslog_tcp_errors?: number;
   syslog_tls_errors?: number;

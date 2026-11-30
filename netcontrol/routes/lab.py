@@ -66,7 +66,7 @@ from netcontrol.object_scope import (
     require_row,
     scoped,
 )
-from netcontrol.routes.config_visibility import mask_config_text, mask_fields, sees_raw_config
+from netcontrol.routes.config_visibility import mask_config_text, mask_fields, mask_off_loop, sees_raw_config, text_size
 from netcontrol.routes.deployments import plan_deployment
 from netcontrol.routes.risk_analysis import (
     _classify_change_areas,
@@ -301,7 +301,7 @@ async def mask_twin_record(request: Request, device: dict | None, record: dict, 
     its configuration ``fields`` masked when ``twin_config_masked``."""
     if not await twin_config_masked(request, device):
         return record
-    return mask_fields(record, *fields, keep_lines=True)
+    return await mask_off_loop(text_size(record), mask_fields, record, *fields, keep_lines=True)
 
 
 # ── Environment routes ───────────────────────────────────────────────────────
@@ -483,7 +483,7 @@ async def clone_host(env_id: int, body: CloneHostRequest, request: Request):
     # masked text: the twin is theirs to read and change in full.
     secrets_masked = bool(config_text) and not await sees_raw_config(request, body.host_id)
     if secrets_masked:
-        config_text = mask_config_text(config_text, keep_lines=True)
+        config_text = await mask_off_loop(len(config_text), mask_config_text, config_text, keep_lines=True)
 
     device_id = await db.create_lab_device(
         environment_id=env_id,

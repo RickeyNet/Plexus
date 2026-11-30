@@ -377,6 +377,24 @@ def _reset_db_singleton():
         metrics_engine._host_ip_cache.clear()
 
 
+@pytest.fixture(autouse=True)
+def _trap_decode_stays_inline(monkeypatch):
+    """Decode every trap on the loop, however slow the machine is.
+
+    The trap receiver defers a datagram to its decode process once inline
+    decoding has used its share of the current second
+    (``metrics_engine._TRAP_DECODE_BUDGET_SECONDS``), and that share is
+    counted for the whole process. Trap tests read the event buffer right
+    after a datagram, so under coverage on a slow runner a few of them in
+    one second would find it empty. The decode budget tests set their own
+    budget (the ``budget`` fixture of tests/test_snmp_traps.py).
+    """
+    metrics_engine = sys.modules.get("netcontrol.routes.metrics_engine")
+    if metrics_engine is not None:
+        monkeypatch.setattr(metrics_engine, "_TRAP_DECODE_BUDGET_SECONDS", float("inf"))
+    yield
+
+
 # ── Outbound name resolution ─────────────────────────────────────────────────
 #
 # The outbound SSRF guard (netcontrol/routes/net_guard.py) resolves every

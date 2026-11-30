@@ -346,3 +346,116 @@ async def test_migration_creates_the_tables_a_fresh_database_has():
     await db_module.init_db()
     assert await shape() == fresh
     assert migration.VERSION == 146
+
+
+# ── Window aggregates (top interfaces, interface report) ────────────────────
+
+
+def _edge(at: datetime) -> float:
+    return (at - datetime(1970, 1, 1)).total_seconds() // WIDTH * WIDTH
+
+
+def _assert_same_report(raw: list[dict], rolled: list[dict]) -> None:
+    assert [(r["hostname"], r["if_index"]) for r in rolled] == [(r["hostname"], r["if_index"]) for r in raw]
+    for row, expected in zip(rolled, raw, strict=True):
+        assert set(row) == set(expected)
+        for exact in ("ip_address", "if_name", "if_speed_mbps", "samples", "peak_in_bps", "peak_out_bps", "peak_util"):
+            assert row[exact] == expected[exact], (exact, row, expected)
+        for avg in ("avg_in_bps", "avg_out_bps", "avg_util"):
+            # Both are rounded to 2 places; the sums may differ in the last bit.
+            assert row[avg] == pytest.approx(expected[avg], abs=0.011), (avg, row, expected)
+
+
+async def test_window_aggregates_read_the_rollups_and_match_the_raw_rows(monkeypatch):
+    now = _now()
+    first = await _host("window-a.example.com", "192.0.2.41")
+    second = await _host("window-b.example.com", "192.0.2.42")
+    # A host with no samples has no row either way.
+    await _host("window-c.example.com", "192.0.2.43")
+    await _insert(_samples(first, now) + _samples(second, now, days=3))
+    # A sample without rates, in a bucket that will be rolled up, under a
+    # name and speed no rated sample has: the top list leaves it out, the
+    # report counts it.
+    at = now - timedelta(days=3, seconds=50)
+    await _insert([(first, 1, "Zz0/1", 99999, 1, 1, None, None, None, _ts(at))])
+    gid = {g["name"]: g["id"] for g in await db_module.get_all_groups()}["rollup-group"]
+
+    starts = {days: _ts(now - timedelta(days=days)) for days in (1, 7, 30)}
+
+    async def read_all() -> dict:
+        out: dict = {}
+        for days, start in starts.items():
+            out[("top", days)] = await db_module.get_top_interfaces_by_bandwidth(start=start, limit=10)
+            out[("top-scoped", days)] = await db_module.get_top_interfaces_by_bandwidth(
+                start=start, limit=1, group_ids=[gid]
+            )
+            out[("top-none", days)] = await db_module.get_top_interfaces_by_bandwidth(start=start, group_ids=[])
+            out[("report", days)] = await db_module.generate_interface_report_data(days=days)
+            out[("report-host", days)] = await db_module.generate_interface_report_data(host_id=first, days=days)
+            out[("report-group", days)] = await db_module.generate_interface_report_data(group_id=gid, days=days)
+        return out
+
+    expected = await read_all()
+    assert expected[("top", 7)] and expected[("report", 30)]
+    assert expected[("top-none", 7)] == []
+    names = {(t["host_id"], t["if_index"]): t["if_name"] for t in expected[("top", 7)]}
+    assert names[(first, 1)] == "Gi0/1"
+    assert {r["if_name"] for r in expected[("report-host", 7)]} == {"Zz0/1", "Te0/2"}
+
+    # Roll up from before the 30 d start to a day ago: the partial bucket
+    # after each start and the last day stay on raw rows.
+    await db_module.rollup_interface_ts(_edge(now - timedelta(days=31)), _edge(now - timedelta(days=1)))
+    assert await pg_raw.fetchval("SELECT COUNT(*) FROM interface_ts_rollups") > 0
+
+    calls: list[str] = []
+    original = db_module._PostgresConnectionCompat.execute
+
+    async def _counting(self, query, params=()):
+        calls.append(query)
+        return await original(self, query, params)
+
+    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
+    got = await read_all()
+    assert any("FROM interface_ts_rollups" in q for q in calls)
+    for key, rows in got.items():
+        if key[0].startswith("top"):
+            assert rows == expected[key], key
+        else:
+            _assert_same_report(expected[key], rows)
+
+    # The 1 d window reads raw rows only: the rollups cover less than a day.
+    for days in (1, 7):
+        calls.clear()
+        await db_module.get_top_interfaces_by_bandwidth(start=starts[days], limit=10)
+        await db_module.generate_interface_report_data(days=days)
+        assert any("interface_ts_rollups" in q for q in calls) == (days == 7), days
+
+
+async def test_window_aggregates_read_raw_rows_while_the_coverage_is_short(monkeypatch):
+    now = _now()
+    host = await _host("window-d.example.com", "192.0.2.44")
+    await _insert(_samples(host, now, days=2))
+    start = _ts(now - timedelta(days=7))
+    raw_top = await db_module.get_top_interfaces_by_bandwidth(start=start)
+    raw_report = await db_module.generate_interface_report_data(days=7)
+    # Coverage that does not reach back to the window start, then coverage
+    # of half a day that does: neither is read.
+    await db_module.rollup_interface_ts(_edge(now - timedelta(days=2)), _edge(now - timedelta(hours=1)))
+    calls: list[str] = []
+    original = db_module._PostgresConnectionCompat.execute
+
+    async def _counting(self, query, params=()):
+        calls.append(query)
+        return await original(self, query, params)
+
+    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
+    assert await db_module.get_top_interfaces_by_bandwidth(start=start) == raw_top
+    assert await db_module.generate_interface_report_data(days=7) == raw_report
+    assert not any("FROM interface_ts_rollups" in q for q in calls)
+
+    await pg_raw.execute("DELETE FROM interface_ts_rollup_coverage")
+    await pg_raw.execute("DELETE FROM interface_ts_rollups")
+    await db_module.rollup_interface_ts(_edge(now - timedelta(days=8)), _edge(now - timedelta(days=7, hours=-12)))
+    assert await db_module.get_top_interfaces_by_bandwidth(start=start) == raw_top
+    assert await db_module.generate_interface_report_data(days=7) == raw_report
+    assert not any("FROM interface_ts_rollups" in q for q in calls)

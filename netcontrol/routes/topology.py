@@ -1069,16 +1069,18 @@ async def _apply_inferred_topology(
 
         async def _refresh_one(h: dict) -> None:
             cfg = snmp_cfgs[h["id"]]
-            async with sem:
+            # Both collections of the host through one engine, built once
+            # the permit is held.
+            async with sem, device_snmp_engine() as engine:
                 await collect_mac_arp_tables(
                     h["id"],
                     h["ip_address"],
                     cfg,
                     device_type=h.get("device_type", ""),
                     host=h,
+                    engine=engine,
                 )
-            async with sem:
-                await auto_discover_data_sources(h["id"], h["ip_address"], cfg)
+                await auto_discover_data_sources(h["id"], h["ip_address"], cfg, engine=engine)
 
         await asyncio.gather(*(_refresh_one(h) for h in walked_hosts), return_exceptions=True)
 
@@ -1176,8 +1178,9 @@ async def _run_topology_discovery_once() -> dict:
 async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list[dict], cfg: dict) -> tuple[int, int]:
     """Store one walked host's links and stats and run its collectors, under
     a permit of the shared device-op semaphore; ``(links found, errors)``.
-    Nothing in here may take that semaphore again (it would deadlock)."""
-    async with state.device_op_semaphore():
+    Nothing in here may take that semaphore again (it would deadlock). The
+    three collectors share one SNMP engine, built once the permit is held."""
+    async with state.device_op_semaphore(), device_snmp_engine() as engine:
         try:
             # Snapshot old links for change detection
             old_links = await db.get_topology_links_for_host(host["id"])
@@ -1211,7 +1214,7 @@ async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list
             try:
                 from netcontrol.routes.snmp import auto_discover_data_sources
 
-                await auto_discover_data_sources(host["id"], host["ip_address"], cfg)
+                await auto_discover_data_sources(host["id"], host["ip_address"], cfg, engine=engine)
             except Exception as exc:
                 LOGGER.warning(
                     "topology scheduled: data source auto-discovery failed for %s: %s", host["ip_address"], exc
@@ -1226,6 +1229,7 @@ async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list
                     cfg,
                     device_type=host.get("device_type", ""),
                     host=host,
+                    engine=engine,
                 )
             except Exception as exc:
                 LOGGER.warning("topology scheduled: MAC/ARP collection failed for %s: %s", host["ip_address"], exc)
@@ -1233,7 +1237,7 @@ async def _discovery_follow_up(host: dict, neighbors: list[dict], if_stats: list
             try:
                 from netcontrol.routes.mac_tracking import collect_interface_inventory
 
-                await collect_interface_inventory(host["id"], host["ip_address"], cfg)
+                await collect_interface_inventory(host["id"], host["ip_address"], cfg, engine=engine)
             except Exception as exc:
                 LOGGER.warning(
                     "topology scheduled: interface inventory collection failed for %s: %s", host["ip_address"], exc

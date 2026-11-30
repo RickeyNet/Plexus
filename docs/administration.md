@@ -476,10 +476,15 @@ accepts 60.
 **Retention (days)** of raw poll results (default 30; 1 to 365), **CPU
 threshold (%)** and **Memory threshold (%)** (default 90; 1 to 100),
 **Cooldown (min)** (default 15; 1 to 1440), **Escalate after (min)**
-(default 30; 5 to 1440) and **Escalation check (s)** (default 60; 30 to 3600). Choose **Save Monitoring
-Settings**. **Poll Now** runs one poll with the saved settings. How often the
-SSH part of the poll runs (`cli_poll_interval_seconds`, default 900) is not on
-the form; see [Monitoring](monitoring.md#how-a-host-is-polled). Retention of
+(default 30; 5 to 1440) and **Escalation check (s)** (default 60; 30 to 3600).
+**SSH read interval (s)** (`cli_poll_interval_seconds`, default 900; saved no
+lower than **Interval (s)**, up to 86400) is how often the SSH part of the
+poll runs, and **Full route table interval (s)**
+(`route_full_interval_seconds`, default 900; 0 to 86400) is how often that
+read takes the whole route table instead of its summary (a changed route
+count takes it at once); 0 takes it at every SSH read. See [Monitoring](monitoring.md#how-a-host-is-polled). Choose
+**Save Monitoring Settings**. **Poll Now** runs one poll with the saved
+settings. Retention of
 other monitoring data is in [DATA_RETENTION.md](../DATA_RETENTION.md).
 
 ### NetFlow

@@ -6,10 +6,13 @@ or an admin sees and downloads the backup as captured. Invented data only."""
 from __future__ import annotations
 
 import io
+import threading
 import zipfile
 
+import netcontrol.routes.config_backups as config_backups
 import pytest
 import routes.database as db
+from netcontrol.routes.config_visibility import MASK_IN_THREAD_CHARS
 
 from mcp_helpers import admin_client, user_client
 
@@ -97,3 +100,63 @@ async def test_writer_and_admin_see_and_download_the_raw_backup(setup):
             assert any(SECRET in zf.read(name).decode() for name in zf.namelist())
         hits = client.get("/api/config-backups/search", params={"q": SECRET, "mode": "substring"}).json()
         assert hits["results"] and not any(r.get("secrets_masked") for r in hits["results"])
+
+
+# Five long lines of context before the matched line: the hit holds more
+# text than ``MASK_IN_THREAD_CHARS``, so it is masked in a worker thread.
+LONG = "".join(f" description long-line-{i} {'x' * 2000}\n" for i in range(5)) + OLD
+
+
+def _record_threads(monkeypatch) -> dict[str, list[int]]:
+    """Thread of the hit masking and of the loop that serves the search."""
+    seen: dict[str, list[int]] = {"loop": [], "mask": []}
+    real_rows, real_mask = config_backups._search_rows_to_mask, config_backups._mask_search_results
+
+    async def rows_to_mask(*args, **kwargs):
+        seen["loop"].append(threading.get_ident())
+        return await real_rows(*args, **kwargs)
+
+    def mask(*args, **kwargs):
+        seen["mask"].append(threading.get_ident())
+        return real_mask(*args, **kwargs)
+
+    monkeypatch.setattr(config_backups, "_search_rows_to_mask", rows_to_mask)
+    monkeypatch.setattr(config_backups, "_mask_search_results", mask)
+    return seen
+
+
+@pytest.mark.parametrize(("text", "threaded"), [(LONG, True), (OLD, False)])
+@pytest.mark.asyncio
+async def test_search_masks_large_hits_in_a_thread_and_small_ones_inline(setup, monkeypatch, text, threaded):
+    _admin, reader, writer, host_id = setup
+    await db.create_config_backup(None, host_id, text, capture_method="manual")
+    seen = _record_threads(monkeypatch)
+    params = {"q": "community", "mode": "substring", "context_lines": 5}
+
+    found = reader.get("/api/config-backups/search", params=params)
+    assert found.status_code == 200, found.text
+    hits = found.json()["results"]
+    assert hits and all(r["secrets_masked"] for r in hits)
+    _no_secret(found.text)
+    assert (config_backups._search_text_size(found.json()) >= MASK_IN_THREAD_CHARS) is threaded
+    raw = writer.get("/api/config-backups/search", params=params).json()["results"]
+    assert raw and SECRET in raw[0]["match_line"] and not raw[0].get("secrets_masked")
+
+    assert len(seen["mask"]) == len(seen["loop"]) == 2
+    for loop_thread, mask_thread in zip(seen["loop"], seen["mask"], strict=True):
+        assert (mask_thread != loop_thread) is threaded
+
+
+@pytest.mark.parametrize("text", [LONG, OLD])
+@pytest.mark.asyncio
+async def test_search_masking_error_fails_the_request_instead_of_unmasking(setup, monkeypatch, text):
+    _admin, reader, _writer, host_id = setup
+    await db.create_config_backup(None, host_id, text, capture_method="manual")
+
+    def broken(_text: str, **_kwargs) -> str:
+        raise RuntimeError("masking failed")
+
+    monkeypatch.setattr(config_backups, "redact_config_text", broken)
+    found = reader.get("/api/config-backups/search", params={"q": "community", "mode": "substring", "context_lines": 5})
+    assert found.status_code == 500
+    _no_secret(found.text)

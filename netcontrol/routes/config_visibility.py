@@ -23,6 +23,8 @@ the server goes through this module.
 
 from __future__ import annotations
 
+import asyncio
+import functools
 from collections.abc import Callable, Iterable
 from typing import Any
 
@@ -37,6 +39,27 @@ from netcontrol.routes.shared import caller_features
 # The feature that reads device configuration with its secrets.
 RAW_CONFIG_FEATURE = "config-backups.write"
 _NOT_FOUND = "Not found"
+
+# Masking runs about 0.75 us per character (0.2 s for an 8,000-line diff);
+# below this size it takes some 6 ms, about one GIL switch interval, so a
+# worker thread would not shorten the loop stall and would add its 0.2 ms
+# hop. Larger text is masked in a thread.
+MASK_IN_THREAD_CHARS = 8192
+
+
+async def mask_off_loop[R](size: int, fn: Callable[..., R], /, *args: Any, **kwargs: Any) -> R:
+    """``fn(*args, **kwargs)``, pure masking work over ``size`` characters
+    of text: inline when small, else in a worker thread so the event loop
+    keeps serving other requests. An exception in ``fn`` is raised here."""
+    if size < MASK_IN_THREAD_CHARS:
+        return fn(*args, **kwargs)
+    return await asyncio.to_thread(functools.partial(fn, *args, **kwargs))
+
+
+def text_size(*records: dict[str, Any]) -> int:
+    """Characters of text held by the string values of ``records``, the
+    size ``mask_off_loop`` is given for them."""
+    return sum(len(value) for record in records for value in record.values() if isinstance(value, str))
 
 
 async def has_raw_config_feature(request: Any) -> bool:
@@ -163,12 +186,14 @@ async def mask_config_record(
     for its host (``host_id``, else the record's own ``host_id``)."""
     if not record:
         return record
-    masked = opnsense_masking.mask_record(record, *fields, device_type=device_type)
+    masked = await mask_off_loop(
+        text_size(record), opnsense_masking.mask_record, record, *fields, device_type=device_type
+    )
     if masked is None or masked.get("secrets_masked"):
         return masked
     owner = host_id if host_id is not None else masked.get("host_id")
     if not await sees_raw_config(request, owner):
-        mask_fields(masked, *fields, keep_lines=keep_lines)
+        await mask_off_loop(text_size(masked), mask_fields, masked, *fields, keep_lines=keep_lines)
     return masked
 
 
@@ -195,6 +220,23 @@ async def mask_config_rows(
     raw, to mask what the row holds beside ``fields`` (commands, text
     inside a JSON column)."""
     allowed = await raw_hosts(request, (row.get(host_field) for row in rows))
+    await mask_off_loop(
+        text_size(*rows), _mask_rows, rows, fields, allowed, keep_lines=keep_lines, host_field=host_field, also=also
+    )
+    return rows
+
+
+def _mask_rows(
+    rows: list[dict[str, Any]],
+    fields: tuple[str, ...],
+    allowed: dict[Any, bool],
+    *,
+    keep_lines: bool,
+    host_field: str,
+    also: Callable[[dict[str, Any]], None] | None,
+) -> None:
+    """The text work of ``mask_config_rows``, in place: no request, no
+    database, so it can run in a worker thread."""
     for row in rows:
         opnsense_masking.mask_record(row, *fields)
         if allowed.get(row.get(host_field), False):
@@ -203,4 +245,3 @@ async def mask_config_rows(
             mask_fields(row, *fields, keep_lines=keep_lines)
         if also is not None:
             also(row)
-    return rows

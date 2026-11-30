@@ -22,6 +22,7 @@ import re
 import socket
 import struct
 import time
+from collections import deque
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
@@ -32,6 +33,7 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
+    executors,
     health_checks,
     listener_sources,
     snmpv3_engine,
@@ -56,8 +58,9 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import opnsense_filterlog
 from netcontrol.routes.shared import _audit, _corr_id, _get_session
-from netcontrol.routes.snmp import decode_snmp_trap, snmp_inform_response, trap_community_matches
+from netcontrol.routes.snmp import trap_community_matches
 from netcontrol.sample_history import history_complete
+from netcontrol.snmp_trap_codec import decode_snmp_trap, decode_trap_batch, snmp_inform_response
 from netcontrol.snmp_traps import name_trap
 from netcontrol.snmpv3_traps import (
     REFUSED as SNMPV3_REFUSED,
@@ -1021,9 +1024,11 @@ _PRINTABLE_RUN = re.compile(rb"[ -~]{6,}")
 class _ReceiverStats:
     """Counters of one receiver (UDP, or a syslog TCP / TLS listener) since
     it last started. Updated on the message hot path, so only plain
-    attribute writes."""
+    attribute writes. ``deferred`` and ``decode_dropped`` are the trap
+    receiver's datagrams decoded off the event loop and dropped at a full
+    decode backlog (``_TRAP_DECODE_BUDGET_SECONDS``)."""
 
-    __slots__ = ("received", "errors", "last_message_at", "started_at")
+    __slots__ = ("received", "errors", "last_message_at", "started_at", "deferred", "decode_dropped")
 
     def __init__(self) -> None:
         self.reset(0.0)
@@ -1033,6 +1038,8 @@ class _ReceiverStats:
         self.errors = 0
         self.last_message_at = 0.0
         self.started_at = started_at
+        self.deferred = 0
+        self.decode_dropped = 0
 
 
 _RECEIVER_STATS: dict[str, _ReceiverStats] = {"trap": _ReceiverStats(), "syslog": _ReceiverStats()}
@@ -1070,13 +1077,15 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
             stats.errors += 1
             LOGGER.debug("metrics: %s parse error from %s: %s", self.event_type, source_ip, exc)
 
-    def _acknowledge_inform(self, data: bytes, addr: tuple) -> None:
+    def _acknowledge_inform(self, data: bytes, addr: tuple, response: bytes | None = None) -> None:
         """Send the Response an SNMPv2c InformRequest's sender waits for, to
         the address and port it came from (the datagram passed the listener
         guard). Its community is checked later, in the batch writer: the
-        answer only says the inform arrived, and is no larger than it."""
+        answer only says the inform arrived, and is no larger than it.
+        ``response`` is one the decode process already built."""
         transport = getattr(self, "transport", None)
-        response = snmp_inform_response(data)
+        if response is None:
+            response = snmp_inform_response(data)
         if transport is not None and response is not None:
             transport.sendto(response, addr)
 
@@ -1099,23 +1108,42 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
         # (PowerNet-MIB, stored with its name and severity), the APC
         # handler. Nothing that needs the database runs outside the bounded
         # queue.
-        trap = decode_snmp_trap(data)
-        if trap is not None and trap.get("pdu") == "inform" and addr is not None:
-            self._acknowledge_inform(data, addr)
-        apc_trap = parse_apc_trap(trap)
-        if apc_trap is not None:
-            _queue_trap_syslog_event(
-                source_ip, "trap", "", apc_trap.severity, apc_trap.trap_oid, apc_trap.message, raw_hex, trap
-            )
+        if len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
+            # Its event would be dropped at the full buffer: not decoded
+            # (nor an inform answered, so its sender sends it again).
+            _note_event_dropped()
             return
-        if trap is not None:
-            severity, oid, message = trap_event_fields(trap)
-            _queue_trap_syslog_event(source_ip, "trap", "", severity, oid, message, raw_hex, trap)
+        if not _trap_decode_inline():
+            self._defer_trap(data, source_ip, raw_hex, addr)
             return
-        # Not decodable (malformed): stored with its size and the last
-        # readable run that looks like an OID.
-        oid, message = _undecoded_trap_fields(data, source_ip)
-        _queue_trap_syslog_event(source_ip, "trap", "", "info", oid, message, raw_hex, trap)
+        started = _trap_decode_clock()
+        try:
+            trap = decode_snmp_trap(data)
+            if trap is not None and trap.get("pdu") == "inform" and addr is not None:
+                self._acknowledge_inform(data, addr)
+        finally:
+            _TRAP_DECODE_BUDGET.spent += _trap_decode_clock() - started
+        _queue_decoded_trap(data, source_ip, raw_hex, trap)
+
+    def _defer_trap(self, data: bytes, source_ip: str, raw_hex: str, addr: tuple | None) -> None:
+        """Put a v1 / v2c datagram over the decode budget in the decode
+        backlog, for the decode process (``_trap_decode_loop``); dropped and
+        counted when the backlog is full."""
+        global _trap_decode_backlog_bytes, _trap_decode_task
+        stats = self._stats
+        if (
+            len(_trap_decode_backlog) >= _TRAP_DECODE_BACKLOG_MAX
+            or _trap_decode_backlog_bytes + len(data) > _TRAP_DECODE_BACKLOG_MAX_BYTES
+        ):
+            stats.decode_dropped += 1
+            _TRAP_DECODE_LOG.note(dropped=1)
+            return
+        _trap_decode_backlog.append((bytes(data), source_ip, raw_hex, addr, self))
+        _trap_decode_backlog_bytes += len(data)
+        stats.deferred += 1
+        _TRAP_DECODE_LOG.note(deferred=1)
+        if _trap_decode_task is None or _trap_decode_task.done():
+            _trap_decode_task = asyncio.ensure_future(_trap_decode_loop())
 
     def _handle_v3_confirmed(
         self, data: bytes, source_ip: str, raw_hex: str, header: V3Header, addr: tuple | None
@@ -1184,6 +1212,25 @@ def _undecoded_trap_fields(data: bytes, source_ip: str) -> tuple[str, str]:
         if "." in candidate:
             oid = candidate
     return oid, message
+
+
+def _queue_decoded_trap(data: bytes, source_ip: str, raw_hex: str, trap: dict | None) -> None:
+    """Queue a v1 / v2c datagram with its decoded form (``decode_snmp_trap``,
+    None when it did not decode), decoded inline or by the decode process."""
+    apc_trap = parse_apc_trap(trap)
+    if apc_trap is not None:
+        _queue_trap_syslog_event(
+            source_ip, "trap", "", apc_trap.severity, apc_trap.trap_oid, apc_trap.message, raw_hex, trap
+        )
+        return
+    if trap is not None:
+        severity, oid, message = trap_event_fields(trap)
+        _queue_trap_syslog_event(source_ip, "trap", "", severity, oid, message, raw_hex, trap)
+        return
+    # Not decodable (malformed): stored with its size and the last
+    # readable run that looks like an OID.
+    oid, message = _undecoded_trap_fields(data, source_ip)
+    _queue_trap_syslog_event(source_ip, "trap", "", "info", oid, message, raw_hex, trap)
 
 
 def trap_event_fields(trap: dict) -> tuple[str, str, str]:
@@ -1295,16 +1342,199 @@ def _queue_trap_syslog_event(
     trap: dict | PendingV3Trap | None = None,
     transport: str = "udp",
 ) -> None:
-    global _trap_events_dropped, _trap_events_dropped_total, _trap_event_writer_task
+    global _trap_event_writer_task
     if len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
-        _trap_events_dropped += 1
-        _trap_events_dropped_total += 1
+        _note_event_dropped()
         return
     _trap_event_buffer.append(
         (source_ip, event_type, facility, severity, oid, message[:2000], raw_data[:2000], trap, transport)
     )
     if _trap_event_writer_task is None or _trap_event_writer_task.done():
         _trap_event_writer_task = asyncio.ensure_future(_trap_event_writer_loop())
+
+
+def _note_event_dropped() -> None:
+    """Count an event dropped at the full buffer (logged at the next flush)."""
+    global _trap_events_dropped, _trap_events_dropped_total
+    _trap_events_dropped += 1
+    _trap_events_dropped_total += 1
+
+
+# ── Trap decode budget ───────────────────────────────────────────────────────
+#
+# pysnmp's BER decode of a v1 / v2c trap costs about 0.9 ms of the event loop
+# for 5 varbinds and 4 ms for 30, an inform about 2.5 times that (its
+# Response decodes and encodes it again): a burst of 1,000 traps a second
+# held the loop. A thread does not help (the decode holds the GIL). Within a
+# budget of loop time per window a datagram is decoded inline as before (an
+# inform answered at once); past it, and until the backlog this starts is
+# empty (so events keep their arrival order), datagrams wait in a bounded
+# backlog and are decoded in batches by a worker process
+# (``executors.run_in_process("trap_decode")``, started on first use),
+# their informs answered when the batch returns. A datagram that does not
+# fit in the backlog is dropped and counted (``decode_dropped``).
+
+# 20% of the loop: about 200 small traps a second decoded inline, far above
+# the usual rate of a network's traps, and 80% of the loop left for the API
+# and the pollers during a burst.
+_TRAP_DECODE_BUDGET_SECONDS = 0.2
+_TRAP_DECODE_WINDOW_SECONDS = 1.0
+# About two seconds of what the decode process gets through (some 1,000
+# small traps a second), so a burst is absorbed rather than dropped ...
+_TRAP_DECODE_BACKLOG_MAX = 2000
+# ... and no more bytes than the flow collector's decode queue holds (a UDP
+# datagram reaches 64 KB).
+_TRAP_DECODE_BACKLOG_MAX_BYTES = 16 * 1024 * 1024
+# Datagrams per hand-off to the decode process: the pickling round trip is
+# paid per batch, and a batch is back in about 0.1 s.
+_TRAP_DECODE_BATCH_MAX = 100
+# Results of a batch are named and queued on the loop (about 0.1 ms each),
+# yielding to it every this many.
+_TRAP_DECODE_YIELD_EVERY = 20
+# After the decode process fails (it died, or cannot start: a launcher whose
+# main module a spawned process cannot import again), the backlog is decoded
+# on the loop, one trap at a time, for this long before the process is tried
+# again: starting one costs the loop a thread hand-off and the host a process.
+_TRAP_DECODE_RETRY_SECONDS = 60.0
+# The clock the budget is measured with; replaced in tests.
+_trap_decode_clock: Any = time.perf_counter
+
+
+class _DecodeBudget:
+    """Loop time spent on inline decodes in the current window."""
+
+    __slots__ = ("window_start", "spent")
+
+    def __init__(self) -> None:
+        self.window_start = float("-inf")
+        self.spent = 0.0
+
+
+class _DecodeLog:
+    """One warning per ``listener_sources.DROP_LOG_INTERVAL_SECONDS`` with
+    the datagrams deferred and dropped since the last one."""
+
+    __slots__ = ("deferred", "dropped", "logged_at")
+
+    def __init__(self) -> None:
+        self.deferred = 0
+        self.dropped = 0
+        self.logged_at = float("-inf")
+
+    def note(self, deferred: int = 0, dropped: int = 0) -> None:
+        self.deferred += deferred
+        self.dropped += dropped
+        now = time.monotonic()
+        if now - self.logged_at < listener_sources.DROP_LOG_INTERVAL_SECONDS:
+            return
+        LOGGER.warning(
+            "metrics: SNMP trap receiver over its decode budget - %d trap(s) decoded off the event loop, "
+            "%d dropped at a full decode backlog since the last report",
+            self.deferred,
+            self.dropped,
+        )
+        self.deferred = 0
+        self.dropped = 0
+        self.logged_at = now
+
+
+_TRAP_DECODE_BUDGET = _DecodeBudget()
+_TRAP_DECODE_LOG = _DecodeLog()
+# (datagram, source_ip, raw_hex, reply address, receiving protocol), in
+# arrival order; bounded by _TRAP_DECODE_BACKLOG_MAX and _MAX_BYTES.
+_trap_decode_backlog: deque[tuple[bytes, str, str, tuple | None, _TrapSyslogProtocol]] = deque()
+_trap_decode_backlog_bytes = 0
+# Datagrams taken from the backlog whose decode has not been queued yet.
+_trap_decode_in_flight = 0
+_trap_decode_task: asyncio.Task | None = None
+_trap_decode_failed_at = float("-inf")
+
+
+def _trap_decode_inline() -> bool:
+    """Whether the next v1 / v2c datagram is decoded on the loop: nothing
+    waits in the decode backlog and the window's budget is not spent."""
+    if _trap_decode_backlog or _trap_decode_in_flight:
+        return False
+    budget = _TRAP_DECODE_BUDGET
+    now = _trap_decode_clock()
+    if now - budget.window_start >= _TRAP_DECODE_WINDOW_SECONDS:
+        budget.window_start = now
+        budget.spent = 0.0
+    return budget.spent < _TRAP_DECODE_BUDGET_SECONDS
+
+
+async def _decode_off_loop(datagrams: list[bytes]) -> list[tuple[dict | None, bytes | None]]:
+    """``decode_trap_batch`` in the decode process; replaced in tests."""
+    return await executors.run_in_process("trap_decode", decode_trap_batch, datagrams)
+
+
+async def _decode_on_loop(datagrams: list[bytes]) -> list[tuple[dict | None, bytes | None]]:
+    """``decode_trap_batch`` on the loop, one datagram at a time with a yield
+    between them: the fallback when the decode process fails."""
+    out: list[tuple[dict | None, bytes | None]] = []
+    for data in datagrams:
+        out.extend(decode_trap_batch([data]))
+        await asyncio.sleep(0)
+    return out
+
+
+async def _trap_decode_loop() -> None:
+    """Hand the decode backlog to the decode process a batch at a time and
+    queue each result as an inline decode would be (an inform answered
+    first), until the backlog is empty."""
+    global _trap_decode_backlog_bytes, _trap_decode_in_flight, _trap_decode_failed_at
+    while _trap_decode_backlog:
+        batch = [_trap_decode_backlog.popleft() for _ in range(min(_TRAP_DECODE_BATCH_MAX, len(_trap_decode_backlog)))]
+        _trap_decode_backlog_bytes -= sum(len(entry[0]) for entry in batch)
+        _trap_decode_in_flight = len(batch)
+        try:
+            datagrams = [entry[0] for entry in batch]
+            if time.monotonic() - _trap_decode_failed_at < _TRAP_DECODE_RETRY_SECONDS:
+                results = await _decode_on_loop(datagrams)
+            else:
+                try:
+                    results = await _decode_off_loop(datagrams)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - the traps are still decoded, on the loop
+                    _trap_decode_failed_at = time.monotonic()
+                    LOGGER.warning(
+                        "metrics: trap decode process failed (%s); decoding traps on the event loop for %d s",
+                        type(exc).__name__,
+                        int(_TRAP_DECODE_RETRY_SECONDS),
+                    )
+                    results = await _decode_on_loop(datagrams)
+            for n, ((data, source_ip, raw_hex, addr, protocol), (trap, response)) in enumerate(
+                zip(batch, results, strict=True), 1
+            ):
+                if n % _TRAP_DECODE_YIELD_EVERY == 0:
+                    await asyncio.sleep(0)
+                try:
+                    if response is not None and addr is not None:
+                        protocol._acknowledge_inform(data, addr, response)
+                    _queue_decoded_trap(data, source_ip, raw_hex, trap)
+                except Exception as exc:  # noqa: BLE001 - as datagram_received: one trap must not stop the rest
+                    protocol._stats.errors += 1
+                    LOGGER.debug("metrics: trap parse error from %s: %s", source_ip, exc)
+        finally:
+            _trap_decode_in_flight = 0
+
+
+def _stop_trap_decode() -> None:
+    """Stop the deferred decode (the trap receiver stopped): the backlog is
+    dropped and counted, the decode task cancelled and the decode process
+    closed."""
+    global _trap_decode_backlog_bytes, _trap_decode_in_flight, _trap_decode_task, _trap_decode_failed_at
+    if _trap_decode_backlog:
+        _RECEIVER_STATS["trap"].decode_dropped += len(_trap_decode_backlog)
+        _trap_decode_backlog.clear()
+    _trap_decode_backlog_bytes = 0
+    _trap_decode_in_flight = 0
+    _trap_decode_failed_at = float("-inf")
+    task, _trap_decode_task = _trap_decode_task, None
+    if task is not None and not task.done():
+        task.cancel()
+    executors.shutdown_process_pool("trap_decode")
 
 
 async def _resolve_host_id_cached(source_ip: str) -> int | None:
@@ -1729,6 +1959,8 @@ def _stop_receiver(kind: str) -> bool:
         return False
     transport.close()
     _close_receiver6(kind)
+    if kind == "trap":
+        _stop_trap_decode()
     _receiver_transports[kind] = None
     _receiver_ports[kind] = 0
     LOGGER.info("metrics: %s receiver stopped", _RECEIVER_LABELS[kind])
@@ -1849,6 +2081,12 @@ def event_receiver_snapshot() -> dict:
             snapshot["trap_dropped_community"] = drops["dropped_community"]
             snapshot["trap_dropped_v3"] = drops["dropped_v3"]
             snapshot["trap_ipv6_listening"] = running and _receiver_transports6["trap"] is not None
+            # Since the receiver started: v1 / v2c traps over the loop's
+            # decode budget, decoded by the decode process, and those
+            # dropped at its full backlog; and those waiting now.
+            snapshot["trap_deferred"] = stats.deferred
+            snapshot["trap_decode_dropped"] = stats.decode_dropped
+            snapshot["trap_decode_backlog"] = len(_trap_decode_backlog)
             # The receiver's own SNMPv3 engine (informs) and its counters.
             snapshot.update(snmpv3_engine.snapshot())
     # The TCP and TLS syslog listeners share the syslog drop counters above.

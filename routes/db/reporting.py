@@ -21,6 +21,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.metrics import _interface_parts_params, _interface_parts_sql, _interface_rollup_window
 
 __all__ = [
     "create_report_definition",
@@ -370,11 +371,16 @@ async def generate_interface_report_data(
     group_id: int | None = None,
     days: int = 1,
 ) -> list[dict]:
-    """Generate interface utilization report rows for CSV export."""
+    """Generate interface utilization report rows for CSV export.
+
+    A window the rollups cover for more than a day reads them for the
+    covered span and raw samples before and after it; every column is a
+    count, a count-weighted average or a maximum, so the rows match the
+    raw ones (to float rounding)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses = ["1=1"]
-        params: list = [days]
+        params: list = []
         if host_id is not None:
             clauses.append("h.id = ?")
             params.append(host_id)
@@ -383,26 +389,52 @@ async def generate_interface_report_data(
             params.append(group_id)
         where = " AND ".join(clauses)
 
-        cursor = await db.execute(
-            f"""SELECT h.hostname, h.ip_address,
-                       its.if_index,
-                       MAX(its.if_name) AS if_name,
-                       MAX(its.if_speed_mbps) AS if_speed_mbps,
-                       COUNT(*) AS samples,
-                       AVG(its.in_rate_bps) AS avg_in_bps,
-                       AVG(its.out_rate_bps) AS avg_out_bps,
-                       MAX(its.in_rate_bps) AS peak_in_bps,
-                       MAX(its.out_rate_bps) AS peak_out_bps,
-                       AVG(its.utilization_pct) AS avg_util,
-                       MAX(its.utilization_pct) AS peak_util
-                FROM interface_ts its
-                JOIN hosts h ON h.id = its.host_id
-                WHERE its.sampled_at >= {_dbcore._now_minus_expr("days")}
-                  AND {where}
-                GROUP BY h.id, its.if_index
-                ORDER BY h.hostname, if_name""",
-            tuple(params),
-        )
+        span = None
+        if days > 1:
+            cursor = await db.execute(f"SELECT {_dbcore._now_minus_expr('days')} AS start", (days,))
+            start = (await cursor.fetchone())["start"]
+            span = await _interface_rollup_window(db, start)
+        if span is not None:
+            cursor = await db.execute(
+                f"""SELECT h.hostname, h.ip_address,
+                           p.if_index,
+                           MAX(p.if_name) AS if_name,
+                           MAX(p.if_speed_mbps) AS if_speed_mbps,
+                           SUM(p.n) AS samples,
+                           SUM(p.in_rate_sum) / NULLIF(SUM(p.in_rate_n), 0) AS avg_in_bps,
+                           SUM(p.out_rate_sum) / NULLIF(SUM(p.out_rate_n), 0) AS avg_out_bps,
+                           MAX(p.in_rate_max) AS peak_in_bps,
+                           MAX(p.out_rate_max) AS peak_out_bps,
+                           SUM(p.util_sum) / NULLIF(SUM(p.util_n), 0) AS avg_util,
+                           MAX(p.util_max) AS peak_util
+                    FROM ({_interface_parts_sql()}) p
+                    JOIN hosts h ON h.id = p.host_id
+                    WHERE {where}
+                    GROUP BY h.id, p.if_index
+                    ORDER BY h.hostname, if_name""",  # nosec B608 - fixed fragments, placeholders only
+                (*_interface_parts_params(start, span), *params),
+            )
+        else:
+            cursor = await db.execute(
+                f"""SELECT h.hostname, h.ip_address,
+                           its.if_index,
+                           MAX(its.if_name) AS if_name,
+                           MAX(its.if_speed_mbps) AS if_speed_mbps,
+                           COUNT(*) AS samples,
+                           AVG(its.in_rate_bps) AS avg_in_bps,
+                           AVG(its.out_rate_bps) AS avg_out_bps,
+                           MAX(its.in_rate_bps) AS peak_in_bps,
+                           MAX(its.out_rate_bps) AS peak_out_bps,
+                           AVG(its.utilization_pct) AS avg_util,
+                           MAX(its.utilization_pct) AS peak_util
+                    FROM interface_ts its
+                    JOIN hosts h ON h.id = its.host_id
+                    WHERE its.sampled_at >= {_dbcore._now_minus_expr("days")}
+                      AND {where}
+                    GROUP BY h.id, its.if_index
+                    ORDER BY h.hostname, if_name""",
+                (days, *params),
+            )
         rows = rows_to_list(await cursor.fetchall())
         for r in rows:
             for k in ("avg_in_bps", "avg_out_bps", "peak_in_bps", "peak_out_bps", "avg_util", "peak_util"):

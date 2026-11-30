@@ -222,11 +222,13 @@ async def collect_mac_arp_tables(
     timeout_seconds: float = 5.0,
     device_type: str = "",
     host: dict | None = None,
+    *,
+    engine: Any = None,
 ) -> dict:
     """Collect MAC and ARP tables from a device (``_collect_mac_arp_tables``),
     every SNMP walk of it, per-VLAN contexts included, through one engine
-    closed when the collection ends."""
-    async with device_snmp_engine() as engine:
+    (``engine``, or one of its own closed when the collection ends)."""
+    async with device_snmp_engine(engine) as engine:
         return await _collect_mac_arp_tables(
             host_id, ip_address, snmp_config, timeout_seconds, device_type, host, engine=engine
         )
@@ -909,11 +911,11 @@ def _format_ticks_to_iso_offset(ticks_raw) -> str:
 
 
 async def collect_interface_inventory(
-    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0
+    host_id: int, ip_address: str, snmp_config: dict, timeout_seconds: float = 5.0, *, engine: Any = None
 ) -> dict:
-    """``_collect_interface_inventory`` with every walk through one engine,
-    closed when the collection ends."""
-    async with device_snmp_engine() as engine:
+    """``_collect_interface_inventory`` with every walk through one engine
+    (``engine``, or one of its own closed when the collection ends)."""
+    async with device_snmp_engine(engine) as engine:
         return await _collect_interface_inventory(host_id, ip_address, snmp_config, timeout_seconds, engine=engine)
 
 

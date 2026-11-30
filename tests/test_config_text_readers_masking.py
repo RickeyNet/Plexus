@@ -17,9 +17,12 @@ from __future__ import annotations
 
 import functools
 import json
+import threading
 
+import netcontrol.routes.config_drift as drift_routes
 import pytest
 import routes.database as db_module
+from netcontrol.routes import config_visibility
 from netcontrol.routes.config_visibility import mask_commands, mask_lines, restore_masked_lines
 
 from mcp_helpers import admin_client, user_client
@@ -125,6 +128,82 @@ def test_config_drift_event_diff_masks_secrets_for_read_only_users(env):
 
     writer = user_client(env["admin"], "event-raw", features=["config-drift", *RAW_FEATURES])
     assert writer.get(f"/api/config-drift/events/{event_id}").json()["diff_text"] == diff
+
+
+# A diff past ``MASK_IN_THREAD_CHARS``: masked in a worker thread.
+LARGE_DIFF = "--- baseline\n+++ actual\n" + "".join(
+    f"-interface Loopback{i}\n+snmp-server community {COMMUNITY} RO\n" for i in range(400)
+)
+SMALL_DIFF = f"--- baseline\n+++ actual\n+snmp-server community {COMMUNITY} RO\n"
+
+
+def _record_mask_threads(monkeypatch) -> dict[str, list[int]]:
+    """Thread of the right check (on the loop) and of the row masking."""
+    seen: dict[str, list[int]] = {"loop": [], "mask": []}
+    real_hosts, real_rows = config_visibility.raw_hosts, config_visibility._mask_rows
+
+    async def raw_hosts(*args, **kwargs):
+        seen["loop"].append(threading.get_ident())
+        return await real_hosts(*args, **kwargs)
+
+    def mask_rows(*args, **kwargs):
+        seen["mask"].append(threading.get_ident())
+        return real_rows(*args, **kwargs)
+
+    monkeypatch.setattr(config_visibility, "raw_hosts", raw_hosts)
+    monkeypatch.setattr(config_visibility, "_mask_rows", mask_rows)
+    return seen
+
+
+@pytest.mark.parametrize(("diff", "threaded"), [(LARGE_DIFF, True), (SMALL_DIFF, False)])
+def test_drift_event_list_masks_large_diffs_in_a_thread_and_small_ones_inline(env, monkeypatch, diff, threaded):
+    assert (len(diff) >= config_visibility.MASK_IN_THREAD_CHARS) is threaded
+    call, host_id = env["call"], env["host_id"]
+    snapshot_id = call(functools.partial(db_module.create_config_snapshot, host_id, CONFIG, "manual"))
+    call(functools.partial(db_module.create_config_drift_event, host_id, snapshot_id, None, diff, 400, 400))
+    reader = user_client(env["admin"], "event-list-reader", features=["config-drift"])
+    writer = user_client(env["admin"], "event-list-raw", features=["config-drift", *RAW_FEATURES])
+    seen = _record_mask_threads(monkeypatch)
+
+    masked = reader.get("/api/config-drift/events")
+    raw = writer.get("/api/config-drift/events")
+    assert masked.status_code == 200 and raw.status_code == 200, masked.text
+    # The reader's diff key is that of the masked diff, the writer's that
+    # of the diff as stored: the list is what the inline masking gave.
+    masked_diff = config_visibility.mask_config_text(diff, keep_lines=True)
+    assert COMMUNITY not in masked_diff
+    (reader_row,) = masked.json()
+    (writer_row,) = raw.json()
+    assert reader_row["secrets_masked"] is True and reader_row["diff_size"] == len(masked_diff)
+    assert reader_row["diff_key"] == drift_routes._drift_change_key(masked_diff)
+    assert not writer_row.get("secrets_masked") and writer_row["diff_size"] == len(diff)
+    assert writer_row["diff_key"] == drift_routes._drift_change_key(diff)
+
+    assert len(seen["loop"]) == len(seen["mask"]) == 2
+    for loop_thread, mask_thread in zip(seen["loop"], seen["mask"], strict=True):
+        assert (mask_thread != loop_thread) is threaded
+
+
+@pytest.mark.parametrize("diff", [LARGE_DIFF, SMALL_DIFF])
+def test_drift_masking_error_fails_the_request_instead_of_unmasking(env, monkeypatch, diff):
+    call, host_id = env["call"], env["host_id"]
+    snapshot_id = call(functools.partial(db_module.create_config_snapshot, host_id, CONFIG, "manual"))
+    call(functools.partial(db_module.create_config_drift_event, host_id, snapshot_id, None, diff, 1, 1))
+    baseline_id = call(functools.partial(db_module.create_config_baseline, host_id, name="golden", config_text=diff))
+    reader = user_client(env["admin"], "event-broken-reader", features=["config-drift"])
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("masking failed")
+
+    monkeypatch.setattr(config_visibility, "mask_fields", broken)
+    for url in (
+        "/api/config-drift/events",
+        "/api/config-drift/baselines",
+        f"/api/config-drift/baselines/{baseline_id}",
+    ):
+        resp = reader.get(url)
+        assert resp.status_code == 500, url
+        assert COMMUNITY not in resp.text, url
 
 
 def test_baseline_saved_from_a_masked_snapshot_stores_the_configuration(env):

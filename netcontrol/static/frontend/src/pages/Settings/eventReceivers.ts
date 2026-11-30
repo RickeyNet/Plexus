@@ -176,9 +176,14 @@ export function receiverCounters(cfg: EventReceiverConfig, kind: ReceiverKind, n
       // host's SNMP community, or an SNMPv3 trap failing its USM checks.
       const community = cfg.trap_dropped_community ?? 0;
       const v3 = cfg.trap_dropped_v3 ?? 0;
+      // Since the receiver started: traps of a burst decoded in the
+      // background, and those dropped because that backlog was full.
+      const burstDropped = cfg.trap_decode_dropped ?? 0;
       items.push(
         { label: 'Wrong community', value: formatCount(community), tone: community > 0 ? 'warning' : undefined },
         { label: 'SNMPv3 refused', value: formatCount(v3), tone: v3 > 0 ? 'warning' : undefined },
+        { label: 'Burst deferred', value: formatCount(cfg.trap_deferred) },
+        { label: 'Burst dropped', value: formatCount(burstDropped), tone: burstDropped > 0 ? 'warning' : undefined },
       );
     }
     return items;

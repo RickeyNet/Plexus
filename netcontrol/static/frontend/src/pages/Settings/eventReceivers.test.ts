@@ -196,20 +196,29 @@ describe('receiverCounters', () => {
     expect(items[2].tone).toBeUndefined();
   });
 
-  it('adds the trap drops: wrong community and SNMPv3 refused', () => {
-    const items = receiverCounters(config({ trap_dropped_community: 3, trap_dropped_v3: 0 }), 'trap', now);
+  it('adds the trap drops: wrong community, SNMPv3 refused and a burst over the decode budget', () => {
+    const items = receiverCounters(
+      config({ trap_dropped_community: 3, trap_dropped_v3: 0, trap_deferred: 12, trap_decode_dropped: 0 }),
+      'trap',
+      now,
+    );
     expect(items.map((i) => i.label)).toEqual([
       'Received',
       'Last message',
       'Unreadable',
       'Wrong community',
       'SNMPv3 refused',
+      'Burst deferred',
+      'Burst dropped',
     ]);
     expect(items.slice(3).map((i) => [i.value, i.tone])).toEqual([
       ['3', 'warning'],
       ['0', undefined],
+      ['12', undefined],
+      ['0', undefined],
     ]);
     expect(receiverCounters(config({ trap_dropped_v3: 2 }), 'trap', now)[4].tone).toBe('warning');
+    expect(receiverCounters(config({ trap_decode_dropped: 5 }), 'trap', now)[6].tone).toBe('warning');
     expect(receiverCounters(config(), 'syslog', now)).toHaveLength(3);
   });
 

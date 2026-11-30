@@ -40,7 +40,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.routes import opnsense_masking
-from netcontrol.routes.config_visibility import has_raw_config_feature, sees_raw_config
+from netcontrol.routes.config_visibility import has_raw_config_feature, mask_off_loop, sees_raw_config, text_size
 from netcontrol.routes.device_config import get_device_config
 from netcontrol.routes.opnsense_backup import backup_firewall
 from netcontrol.routes.opnsense_backup_encryption import (
@@ -292,7 +292,7 @@ async def search_config_backup_records(
             **await group_filter(request),
         )
         masked_ids = await _search_rows_to_mask(request, found)
-        return _mask_search_results(found, q, mode, masked_ids)
+        return await mask_off_loop(_search_text_size(found), _mask_search_results, found, q, mode, masked_ids)
     except ValueError as exc:
         code = (exc.args[0] if exc.args else "").strip().lower()
         if code == "invalid_regex":
@@ -339,6 +339,14 @@ async def _search_rows_to_mask(request: Request | None, found: dict) -> frozense
     # expression makes it asynchronous, which frozenset() cannot read.
     raw_hosts = {host_id: await _sees_raw(request, host_id) for host_id in {row.get("host_id") for row in results}}
     return frozenset([row.get("backup_id") for row in results if not raw_hosts[row.get("host_id")]])
+
+
+def _search_text_size(found: dict) -> int:
+    """Characters of matched and context text in the search hits."""
+    return sum(
+        text_size(row) + sum(len(str(line)) for field in _SEARCH_LIST_FIELDS for line in row.get(field) or [])
+        for row in found.get("results") or []
+    )
 
 
 def _mask_search_results(found: dict, query: str, mode: str, masked_ids: frozenset = frozenset()) -> dict:

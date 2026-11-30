@@ -495,11 +495,19 @@ async def get_top_interfaces_by_bandwidth(
 
     Used by the dashboard bandwidth-trend panel to pick which interfaces to chart.
     ``group_ids`` keeps the hosts of those inventory groups (object scope).
+
+    A window the rollups cover for more than a day ranks by the rollup
+    maxima (with raw rows before and after the covered span); the name and
+    speed of the chosen interfaces still come from their raw samples that
+    have a rate, which the rollups cannot single out.
     """
     scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
     scope_where = f" AND {scope_sql}" if scope_sql else ""
     db = await _dbcore.get_db(read_only=True)
     try:
+        span = await _interface_rollup_window(db, start)
+        if span is not None:
+            return await _top_interfaces_from_rollups(db, start, span, limit, scope_where, scope_params)
         cursor = await db.execute(
             f"""SELECT t.host_id,
                       t.if_index,
@@ -516,13 +524,101 @@ async def get_top_interfaces_by_bandwidth(
                WHERE t.sampled_at >= ?
                  AND (t.in_rate_bps IS NOT NULL OR t.out_rate_bps IS NOT NULL){scope_where}
                GROUP BY t.host_id, t.if_index
-               ORDER BY peak_bps DESC
+               ORDER BY peak_bps DESC, t.host_id, t.if_index
                LIMIT ?""",
             (start, *scope_params, limit),
         )
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+async def _top_interfaces_from_rollups(
+    db,
+    start: str,
+    span: tuple[float, float],
+    limit: int,
+    scope_where: str,
+    scope_params: tuple,
+) -> list[dict]:
+    """``get_top_interfaces_by_bandwidth`` from the rollups in ``span``.
+    The peak of the larger rate is the larger of the two rate maxima, over
+    the parts that have a rate; rates are never negative, so a part's
+    missing rate standing for 0 matches the raw ``COALESCE``."""
+    cursor = await db.execute(
+        f"""SELECT p.host_id, p.if_index,
+                   MAX(CASE WHEN COALESCE(p.in_rate_max, 0) >= COALESCE(p.out_rate_max, 0)
+                            THEN COALESCE(p.in_rate_max, 0)
+                            ELSE COALESCE(p.out_rate_max, 0) END) AS peak_bps
+            FROM ({_interface_parts_sql()}) p
+            JOIN hosts h ON h.id = p.host_id
+            WHERE p.in_rate_n + p.out_rate_n > 0{scope_where}
+            GROUP BY p.host_id, p.if_index
+            ORDER BY peak_bps DESC, p.host_id, p.if_index
+            LIMIT ?""",  # nosec B608 - fixed fragments, placeholders only
+        (*_interface_parts_params(start, span), *scope_params, limit),
+    )
+    tops = rows_to_list(await cursor.fetchall())
+    if not tops:
+        return []
+    # Name and speed come from the samples with a rate only. A rollup
+    # whose samples all have one (every sample an inbound rate, or every
+    # one an outbound rate) stands for them; the few buckets that also
+    # hold a sample without a rate are read from their raw rows.
+    # OR of pairs, not IN (VALUES ...): the planner turns it into index
+    # probes on the (host_id, if_index, ...) keys of both tables.
+    pairs_sql = " OR ".join(["(host_id = ? AND if_index = ?)"] * len(tops))
+    rollup_pairs_sql = " OR ".join(["(r.host_id = ? AND r.if_index = ?)"] * len(tops))
+    pair_params = tuple(v for t in tops for v in (t["host_id"], t["if_index"]))
+    in_pairs = f" AND ({pairs_sql})"
+    r0, r1 = span
+    cursor = await db.execute(
+        f"""SELECT p.host_id, p.if_index,
+                   MAX(p.if_name) AS if_name,
+                   MAX(p.if_speed_mbps) AS if_speed_mbps,
+                   MAX(h.hostname) AS hostname
+            FROM (
+                SELECT host_id, if_index, if_name, if_speed_mbps
+                FROM ({_interface_parts_sql(in_pairs)}) q
+                WHERE q.n = q.in_rate_n OR q.n = q.out_rate_n
+                UNION ALL
+                SELECT t.host_id, t.if_index, t.if_name, t.if_speed_mbps
+                FROM interface_ts_rollups r
+                JOIN interface_ts t
+                  ON t.host_id = r.host_id AND t.if_index = r.if_index
+                 AND t.sampled_at >= r.bucket_start
+                 AND t.sampled_at < r.bucket_start + make_interval(secs => CAST(? AS INTEGER))
+                WHERE r.bucket_start >= to_timestamp(CAST(? AS DOUBLE PRECISION))
+                  AND r.bucket_start < to_timestamp(CAST(? AS DOUBLE PRECISION))
+                  AND r.sample_count > r.in_rate_count AND r.sample_count > r.out_rate_count
+                  AND ({rollup_pairs_sql})
+                  AND (t.in_rate_bps IS NOT NULL OR t.out_rate_bps IS NOT NULL)
+            ) p
+            JOIN hosts h ON h.id = p.host_id
+            GROUP BY p.host_id, p.if_index""",  # nosec B608 - fixed fragments, placeholders only
+        (
+            *_interface_parts_params(start, span, pair_params),
+            INTERFACE_ROLLUP_SECONDS,
+            r0,
+            r1,
+            *pair_params,
+        ),
+    )
+    names = {(r["host_id"], r["if_index"]): r for r in rows_to_list(await cursor.fetchall())}
+    out = []
+    for top in tops:
+        named = names.get((top["host_id"], top["if_index"]), {})
+        out.append(
+            {
+                "host_id": top["host_id"],
+                "if_index": top["if_index"],
+                "if_name": named.get("if_name"),
+                "if_speed_mbps": named.get("if_speed_mbps"),
+                "hostname": named.get("hostname"),
+                "peak_bps": top["peak_bps"],
+            }
+        )
+    return out
 
 
 async def query_interface_ts(
@@ -679,13 +775,61 @@ INTERFACE_ROLLUP_SECONDS = 1800
 
 # The raw rows of an interface series as rollup-shaped parts: one sample
 # each, its time in ``at``, each rate with the count (0 or 1) of samples
-# that had it. Takes host_id and the range bounds after the fixed fragment.
+# that had it and its maximum. The range bounds follow the fixed fragment.
 _IFTS_RAW_PARTS = """SELECT host_id, if_index, sampled_at AS at, if_name, if_speed_mbps,
                      in_octets, out_octets, 1 AS n,
                      in_rate_bps AS in_rate_sum, CASE WHEN in_rate_bps IS NULL THEN 0 ELSE 1 END AS in_rate_n,
+                     in_rate_bps AS in_rate_max,
                      out_rate_bps AS out_rate_sum, CASE WHEN out_rate_bps IS NULL THEN 0 ELSE 1 END AS out_rate_n,
-                     utilization_pct AS util_sum, CASE WHEN utilization_pct IS NULL THEN 0 ELSE 1 END AS util_n
+                     out_rate_bps AS out_rate_max,
+                     utilization_pct AS util_sum, CASE WHEN utilization_pct IS NULL THEN 0 ELSE 1 END AS util_n,
+                     utilization_pct AS util_max
               FROM interface_ts"""
+
+# Window aggregates (one value per interface over the whole window) read
+# the rollups only once they stand for more than a day of it, the line the
+# interface charts draw: 24 h reads raw rows, 7 d and 30 d the rollups.
+_INTERFACE_ROLLUP_MIN_COVERED_SECONDS = 86400
+
+
+def _interface_parts_sql(where: str = "") -> str:
+    """The rows of an interface window since ``start`` as rollup-shaped
+    parts (columns of ``_IFTS_RAW_PARTS``): raw samples before the first
+    rollup edge, the rollups of the covered span, raw samples since its
+    end. ``where`` (``" AND ..."`` on ``host_id`` and ``if_index``, which
+    both tables have) filters each part. Parameters:
+    ``_interface_parts_params``."""
+    return f"""{_IFTS_RAW_PARTS}
+                    WHERE sampled_at >= ?
+                      AND sampled_at < to_timestamp(CAST(? AS DOUBLE PRECISION)){where}
+                    UNION ALL
+                    SELECT host_id, if_index, bucket_start, if_name, if_speed_mbps,
+                           in_octets_max, out_octets_max, sample_count,
+                           in_rate_avg * in_rate_count, in_rate_count, in_rate_max,
+                           out_rate_avg * out_rate_count, out_rate_count, out_rate_max,
+                           utilization_avg * utilization_count, utilization_count, utilization_max
+                    FROM interface_ts_rollups
+                    WHERE bucket_start >= to_timestamp(CAST(? AS DOUBLE PRECISION))
+                      AND bucket_start < to_timestamp(CAST(? AS DOUBLE PRECISION)){where}
+                    UNION ALL
+                    {_IFTS_RAW_PARTS}
+                    WHERE sampled_at >= to_timestamp(CAST(? AS DOUBLE PRECISION)){where}"""
+
+
+def _interface_parts_params(start: str, span: tuple[float, float], where_params: tuple = ()) -> tuple:
+    """The parameters of ``_interface_parts_sql`` for ``start`` and the
+    rollup ``span``."""
+    r0, r1 = span
+    return (start, r0, *where_params, r0, r1, *where_params, r1, *where_params)
+
+
+async def _interface_rollup_window(db, start: str) -> tuple[float, float] | None:
+    """The rollup span a window aggregate since ``start`` reads, or
+    ``None`` (raw rows only) when it covers a day of the window or less."""
+    span = await _interface_rollup_span(db, start)
+    if span is None or span[1] - span[0] <= _INTERFACE_ROLLUP_MIN_COVERED_SECONDS:
+        return None
+    return span
 
 
 async def _interface_rollup_span(db, start: str) -> tuple[float, float] | None:
@@ -719,7 +863,6 @@ async def _interface_series_from_rollups(
     and the raw samples before and after it. Averages are weighted by the
     count of samples behind each part, maxima are maxima of maxima, so each
     bucket matches the one the raw samples alone give."""
-    r0, r1 = span
     cursor = await db.execute(
         f"""SELECT b.host_id, b.if_index, b.if_name, b.if_speed_mbps,
                    {_bucket_start_sql("b.bucket")} AS sampled_at,
@@ -736,40 +879,14 @@ async def _interface_series_from_rollups(
                        SUM(out_rate_sum) / NULLIF(SUM(out_rate_n), 0) AS out_rate_bps,
                        SUM(util_sum) / NULLIF(SUM(util_n), 0) AS utilization_pct,
                        SUM(n) AS sample_count
-                FROM (
-                    {_IFTS_RAW_PARTS}
-                    WHERE host_id = ? AND sampled_at >= ?
-                      AND sampled_at < to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
-                    UNION ALL
-                    SELECT host_id, if_index, bucket_start, if_name, if_speed_mbps,
-                           in_octets_max, out_octets_max, sample_count,
-                           in_rate_avg * in_rate_count, in_rate_count,
-                           out_rate_avg * out_rate_count, out_rate_count,
-                           utilization_avg * utilization_count, utilization_count
-                    FROM interface_ts_rollups
-                    WHERE host_id = ? AND bucket_start >= to_timestamp(CAST(? AS DOUBLE PRECISION))
-                      AND bucket_start < to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
-                    UNION ALL
-                    {_IFTS_RAW_PARTS}
-                    WHERE host_id = ? AND sampled_at >= to_timestamp(CAST(? AS DOUBLE PRECISION)){index_sql}
-                ) p
+                FROM ({_interface_parts_sql(" AND host_id = ?" + index_sql)}) p
                 GROUP BY host_id, if_index, 3
             ) b
             ORDER BY b.if_index, b.bucket""",  # nosec B608 - fixed fragments, placeholders only
         (
             bucket_seconds,
             bucket_seconds,
-            host_id,
-            start,
-            r0,
-            *index_params,
-            host_id,
-            r0,
-            r1,
-            *index_params,
-            host_id,
-            r1,
-            *index_params,
+            *_interface_parts_params(start, span, (host_id, *index_params)),
         ),
     )
     return rows_to_list(await cursor.fetchall())
