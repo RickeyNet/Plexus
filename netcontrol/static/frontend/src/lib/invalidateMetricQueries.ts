@@ -6,6 +6,7 @@ const METRIC_QUERY_KEYS = [
   'metrics-query',
   'interface-timeseries',
   'top-interfaces',
+  'top-interface-errors',
   'annotations',
   'interface-error-summary',
   'capacity-planning',

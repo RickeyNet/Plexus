@@ -22,6 +22,7 @@ from routes.database import row_to_dict, rows_to_list
 __all__ = [
     "SERVICE_SLA_COLUMNS",
     "apply_service_evaluation",
+    "count_monitored_states",
     "count_services",
     "create_service",
     "delete_service",
@@ -111,6 +112,54 @@ async def count_services() -> int:
         return int(row["n"] or 0) if row else 0
     finally:
         await db.close()
+
+
+# The service monitoring tables ``count_monitored_states`` reads: each has
+# ``id``, ``enabled`` and ``status`` (and probes and path tests ``host_id``).
+_STATE_TABLES = frozenset({"services", "synthetic_probes", "path_tests"})
+
+
+async def count_monitored_states(
+    table: str, *, ids: Iterable[int] | None = None, condition: str = "", params: Iterable[Any] = ()
+) -> dict[str, Any]:
+    """How many services, synthetic probes or path tests (``table``) there
+    are: ``total``, ``disabled``, and ``by_status`` (status -> count of the
+    enabled ones). ``ids`` keeps only those row ids; ``condition`` (``?``
+    placeholders, ``params``) is a SQL condition on the table's columns,
+    such as the caller's object scope (``netcontrol.object_scope.sql_condition``)."""
+    if table not in _STATE_TABLES:
+        raise ValueError(f"not a service monitoring table: {table!r}")
+    where = ["1 = 1"]
+    args: list[Any] = []
+    if condition:
+        where.append(condition)
+        args.extend(params)
+    if ids is not None:
+        id_list = sorted({int(i) for i in ids})
+        if not id_list:
+            return {"total": 0, "disabled": 0, "by_status": {}}
+        where.append(f"id IN ({','.join('?' * len(id_list))})")
+        args.extend(id_list)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT enabled, status, COUNT(*) AS n FROM {table} WHERE {' AND '.join(where)} "  # noqa: S608  # nosec B608 - table from _STATE_TABLES, values as placeholders
+            "GROUP BY enabled, status",
+            tuple(args),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    out: dict[str, Any] = {"total": 0, "disabled": 0, "by_status": {}}
+    for row in rows:
+        n = int(row["n"] or 0)
+        out["total"] += n
+        if row["enabled"]:
+            status = str(row["status"] or "unknown")
+            out["by_status"][status] = out["by_status"].get(status, 0) + n
+        else:
+            out["disabled"] += n
+    return out
 
 
 async def service_name_taken(name: str, exclude_id: int | None = None) -> bool:

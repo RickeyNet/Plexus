@@ -68,6 +68,7 @@ __all__ = [
     "resolve_interface_error_event",
     "get_interface_error_summary",
     "get_interface_error_trending",
+    "get_top_interfaces_by_errors",
     "delete_old_interface_error_events",
     "get_trap_syslog_events_in_range",
     "get_topology_changes_in_range",
@@ -1593,6 +1594,73 @@ async def get_interface_error_trending(
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+# The in and out error rate metrics (not the discards), as SQL literals of
+# the fixed names above.
+_IN_ERRORS_RATE, _OUT_ERRORS_RATE = INTERFACE_ERROR_RATE_METRICS[0], INTERFACE_ERROR_RATE_METRICS[1]
+
+
+async def get_top_interfaces_by_errors(
+    hours: int,
+    limit: int = 5,
+    *,
+    group_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The interfaces network-wide with the highest average error rate
+    (inbound plus outbound errors per second, discards left out) over the
+    last ``hours``, from the ``if_in_errors_rate`` / ``if_out_errors_rate``
+    samples the poll writes. Only interfaces with an error in the window;
+    ties by host id and labels. ``group_ids`` keeps the hosts of those
+    inventory groups (object scope).
+
+    Each row: ``host_id``, ``hostname``, ``if_index``, ``if_name``,
+    ``in_errors_per_sec`` and ``out_errors_per_sec`` (averages),
+    ``errors_per_sec`` (their sum), ``peak_errors_per_sec`` (the highest
+    single sample of either direction) and ``sample_count``."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" AND {scope_sql}" if scope_sql else ""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT e.host_id, e.labels_json, h.hostname,
+                      COALESCE(e.in_rate, 0) AS in_errors_per_sec,
+                      COALESCE(e.out_rate, 0) AS out_errors_per_sec,
+                      e.peak_rate AS peak_errors_per_sec,
+                      e.sample_count
+               FROM (
+                   SELECT ms.host_id, ms.labels_json,
+                          AVG(CASE WHEN ms.metric_name = '{_IN_ERRORS_RATE}' THEN ms.value END) AS in_rate,
+                          AVG(CASE WHEN ms.metric_name = '{_OUT_ERRORS_RATE}' THEN ms.value END) AS out_rate,
+                          MAX(ms.value) AS peak_rate,
+                          COUNT(*) AS sample_count
+                   FROM metric_samples ms
+                   WHERE ms.metric_name IN ('{_IN_ERRORS_RATE}', '{_OUT_ERRORS_RATE}')
+                     AND ms.sampled_at >= {_now_minus_expr("hours")}
+                   GROUP BY ms.host_id, ms.labels_json
+               ) e
+               JOIN hosts h ON h.id = e.host_id
+               WHERE e.peak_rate > 0{scope_where}
+               ORDER BY COALESCE(e.in_rate, 0) + COALESCE(e.out_rate, 0) DESC, e.host_id, e.labels_json
+               LIMIT ?""",  # nosec B608 - fixed metric names and clauses, placeholders only
+            (int(hours), *scope_params, int(limit)),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    out = []
+    for row in rows:
+        try:
+            labels = json.loads(row.pop("labels_json") or "{}")
+        except (TypeError, ValueError):
+            labels = {}
+        if not isinstance(labels, dict):
+            labels = {}
+        row["if_index"] = labels.get("if_index")
+        row["if_name"] = labels.get("if_name") or ""
+        row["errors_per_sec"] = row["in_errors_per_sec"] + row["out_errors_per_sec"]
+        out.append(row)
+    return out
 
 
 async def delete_old_interface_error_events(retention_days: int = 90) -> int:

@@ -5565,6 +5565,15 @@ code {
 .dashboard-alert-msg { flex: 1; color: var(--text-muted); }
 .dashboard-alert-time { font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; }
 
+/* Top 5 panels (TopDevicesPanel.tsx): CPU, memory and interface errors. */
+.dashboard-top-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: var(--space-4);
+}
+.dashboard-top-name { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard-top-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 /* ═══════════════════════════════════════════════════════════════════════════════
    Custom Dashboards
    ═══════════════════════════════════════════════════════════════════════════════ */

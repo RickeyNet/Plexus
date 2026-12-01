@@ -27,12 +27,15 @@ device detail page and Network Tools, Traffic Analysis.
 
 | Panel | What it shows | Data source |
 |---|---|---|
-| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail | Device polls, open alerts, latest backups, topology sources, integration entities |
+| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it | Device polls, open alerts, latest backups, topology sources, integration entities |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
+| **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), hosts breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
 | **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
 | **Availability** | The average uptime of the inventory hosts over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 hosts with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
+| **Top CPU**, **Top Memory** | The 5 devices with the highest CPU and the highest memory use at their last poll. Each row has a bar, the percentage, and a **Warning** or **Critical** badge at the [device health](#device-health) levels | Latest SNMP poll of each device |
+| **Top Interface Errors** | The 5 interfaces with the highest average error rate (in plus out errors per second; discards are not counted) in the selected time range, up to 24 hours. Each row shows in and out; hover the total for the peak | Interface error counters from SNMP polls |
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
 | **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out). Shown once a polled device has SNMP data | Interface counters from SNMP polls |
 | **Top Talkers** | The 10 IP addresses with the most bytes, by **Source** or **Destination**. With the [optional ASN database](../deploy/DEPLOYMENT.md#netflow-network-labels-optional), public IPs can show their network operator; hover for the full label and ASN. | NetFlow / sFlow collector |
@@ -41,7 +44,7 @@ device detail page and Network Tools, Traffic Analysis.
 | **Recent Events** | Up to 50 deployments, configuration changes and alerts, filtered by **Deploy**, **Config** or **Alert** | Event annotations |
 | Stat rings | **Total Hosts**, **Playbooks**, **Total Jobs**, and **Sources Healthy** (or **Entities Up** when there are no sources) | Inventory, jobs, topology sources |
 | **Network Health Overview** | A table of polled devices with filters for group and status, and sort. The first 200 rows show; **Show more** adds the rest | Latest poll of each device |
-| **Active Alerts** | Up to 20 open monitoring alerts, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
+| **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
 | **Not set up yet** | The panels left out because what they need is not set up, with a link to set it up | Setup state |
 
 A panel whose prerequisite is missing is not drawn. It is listed on the
@@ -53,6 +56,16 @@ A panel whose prerequisite is missing is not drawn. It is listed on the
 | Busiest Interfaces, when devices are polled but none has SNMP data | An SNMP profile assigned to an inventory group |
 | Top Talkers | The NetFlow / sFlow collector switched on |
 | Backup Status | A configuration backup policy |
+
+Three panels are not listed on that card. They appear when their data
+exists:
+
+- **Top CPU** and **Top Memory**: a device whose poll read CPU or memory
+  over SNMP.
+- **Top Interface Errors**: a device with SNMP data.
+- A tile of **Checks**: a service, a synthetic probe or a path test
+  created; an SLA target evaluated for a host; a device with a software
+  version on record.
 
 The button on each row goes where it is set up. For polling, that is the
 polling settings when polling is off, else **Discover devices** when the
@@ -79,15 +92,18 @@ offers a button for the next longer range.
    brings it back.
 2. **Triage from Needs attention.** Click a row to go to the detail. The
    tooltip of a row lists every affected item.
-3. **Follow the counts.** Every count is a link to exactly what it counted:
+3. **Acknowledge an alert.** In **Active Alerts**, **Acknowledge** takes
+   the alert off the list at once. It stays in **Monitoring > Alerts**
+   under **Acknowledged**. See [Monitoring](monitoring.md).
+4. **Follow the counts.** Every count is a link to exactly what it counted:
    a donut slice or a group tile opens **Devices** or **Network Health
    Overview** with that filter selected, a backup count lists those hosts,
    and an integration count opens **Monitoring > Availability** filtered to
    its source, type and state.
-4. **Mute an integration entity.** In **Active Alerts**, **Mute** on a down
+5. **Mute an integration entity.** In **Active Alerts**, **Mute** on a down
    or degraded entity opens the mute dialog. See
    [Muting](meraki-topology.md#muting).
-5. **Connect a source.** Administrators can use **Add source** in the
+6. **Connect a source.** Administrators can use **Add source** in the
    header to connect Meraki, Cato, a firewall manager or a cloud account.
 
 ## What the results mean
@@ -154,6 +170,13 @@ counts as 100%.
 | Source collection failed | Critical |
 | Source collected partially, not collected recently, with collection warnings | Warning |
 
+The **devices unreachable** row counts every device whose last poll failed.
+It names a device that is the cause of an outage first, as
+`dist-01 (12 devices behind it)`, and does not name the devices behind
+it. A device whose cause is not on your list (it is in an inventory group
+you cannot see) is named itself. See
+[Down now](#down-now-availability-panel).
+
 **All clear** shows only when something is watched (devices, sources or
 integration entities) and nothing is wrong.
 
@@ -178,6 +201,30 @@ integration entities) and nothing is wrong.
 | Never collected | Nothing collected yet |
 
 Disabled sources and demo sources are not judged.
+
+### Checks tiles
+
+| Tile | The number | Red when | Amber when |
+|---|---|---|---|
+| **Services down or degraded** | Enabled services whose status is down or degraded | A service is down | A service is degraded |
+| **Probes down** | Enabled synthetic probes that are down | A probe is down | |
+| **Path tests failing** | Enabled path tests that did not reach the target, or ended in an error | A target was not reached | A test ended in an error |
+| **Hosts breaching SLA** | Hosts whose worst SLA target status is breach, as on **Monitoring > SLA** | A host breaches | A host is at warning |
+| **Devices with open advisories** | Tracked devices with an unresolved software advisory alert | An advisory is critical or high | Any other open advisory |
+
+The line under each number gives the other counts, for example
+`10 up, 1 degraded, 1 down, 1 disabled`. A disabled check is counted apart
+and is never a problem. The SLA tile counts inventory hosts only: SLA
+targets on integration entities are on **Monitoring > Availability**.
+
+### Top 5 panels
+
+**Top CPU** and **Top Memory** rank the devices by the value of their last
+poll. A device that answers the ping only has no value and is not listed.
+**Top Interface Errors** ranks by the average error rate over the range,
+not by a total, so a missed poll does not change the order. An interface
+with no error in the range is not listed. A name opens the device page;
+the interface errors are on its **Errors** tab.
 
 ## Custom dashboards
 
@@ -224,6 +271,11 @@ There is no drag-and-drop layout: each panel has a width and height on a
   for an account limited to inventory groups, every one in those groups).
 - **Critical alerts** in Needs attention counts every open critical alert;
   the row names the newest of them.
+- **Scope.** For an account limited to inventory groups, each Checks tile
+  counts what its own page lists for that account, and Top Interface
+  Errors lists only interfaces of hosts in those groups.
+- **Top Interface Errors** supports 1h to 24h. With a longer range
+  selected it shows 24 hours and says so.
 - **Response time** comes from ICMP when it is available, else from the
   time the poll took. See [Monitoring](monitoring.md).
 - **Busiest Interfaces** and **Top Talkers** support 1h to 7d. With **30d**
@@ -246,6 +298,8 @@ There is no drag-and-drop layout: each panel has a width and height on a
 | See integration sources | The `topology` feature |
 | See integration entity counts and problems, mute from Active Alerts | The `monitoring` feature (muting needs `monitoring.write`) |
 | See device health, open alerts and the device panels' data | The `monitoring` feature |
+| Acknowledge an alert in Active Alerts | `monitoring.write`, and write access to the alert's host for an account limited to inventory groups |
+| See the Checks tiles | `monitoring` for services, probes, path tests and SLA; `software` for advisories |
 | See the inventory group tiles | The `inventory` feature |
 | See recent jobs | The `jobs` feature; a non-admin sees only the jobs they launched |
 | See the job counts (**Total Jobs**, running jobs, success rate) | The `dashboard` feature; a non-admin's counts cover only the jobs they launched |
@@ -263,8 +317,11 @@ API. The full list is in [API reference](api-reference.md).
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring`, `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`), `open_alerts` (the newest 50 unacknowledged), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
+| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring`, `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
+| `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
+| `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
+| `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers |
 | `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |
 | `POST /api/dashboards/{id}/panels`, `PUT/DELETE /api/dashboards/{id}/panels/{panel_id}` | Panels |

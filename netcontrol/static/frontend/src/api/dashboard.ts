@@ -46,6 +46,7 @@ export interface DeviceHealth {
 }
 
 export interface DashboardAlert {
+  id?: number;
   severity?: string;
   hostname?: string;
   message?: string;
@@ -137,6 +138,70 @@ export function useDashboard() {
   return useQuery<DashboardResponse>({
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => apiRequest('/dashboard', { signal }),
+    refetchInterval: DASHBOARD_REFRESH_MS,
+  });
+}
+
+// ── Checks row (GET /api/dashboard/checks) ─────────────────────────────────
+
+/** Checks of one kind: `total` (enabled or not) and `disabled`; the state keys count the enabled ones. */
+export interface CheckCounts {
+  total: number;
+  disabled: number;
+}
+
+export interface ServiceCheckCounts extends CheckCounts {
+  up: number;
+  degraded: number;
+  down: number;
+  unknown: number;
+}
+
+export interface ProbeCheckCounts extends CheckCounts {
+  up: number;
+  down: number;
+  unknown: number;
+}
+
+export interface PathTestCheckCounts extends CheckCounts {
+  reached: number;
+  unreached: number;
+  error: number;
+  unknown: number;
+}
+
+/** Hosts per worst SLA status of their targets (the SLA tab's compliance strip). */
+export interface SlaCheckCounts {
+  met: number;
+  warn: number;
+  breach: number;
+  no_data: number;
+  /** Hosts with an evaluated target. */
+  hosts: number;
+  evaluated_at: string | null;
+}
+
+/** Tracked devices, and those with an open advisory alert (critical: critical or high). */
+export interface SoftwareCheckCounts {
+  tracked: number;
+  with_open: number;
+  with_critical: number;
+}
+
+/** Each section is absent when the caller lacks the feature of its page. */
+export interface DashboardChecks {
+  services?: ServiceCheckCounts;
+  probes?: ProbeCheckCounts;
+  path_tests?: PathTestCheckCounts;
+  sla?: SlaCheckCounts;
+  software?: SoftwareCheckCounts;
+}
+
+export function useDashboardChecks(enabled = true) {
+  return useQuery<DashboardChecks>({
+    queryKey: ['dashboard-checks'],
+    queryFn: ({ signal }) => apiRequest('/dashboard/checks', { signal }),
+    enabled,
     refetchInterval: DASHBOARD_REFRESH_MS,
   });
 }
@@ -415,6 +480,56 @@ export function useTopInterfaces({
       const params = new URLSearchParams({ range, limit: String(limit) });
       const res = await apiRequest<TopInterfacesResponse>(
         `/dashboard/top-interfaces?${params.toString()}`,
+        { signal },
+      );
+      return res?.interfaces ?? [];
+    },
+    enabled,
+    refetchInterval,
+  });
+}
+
+// ── Interfaces with the most errors (dashboard panel) ─────────────────────
+
+/** The ranges `GET /api/dashboard/top-interface-errors` knows (raw samples: at most a day). */
+export const TOP_INTERFACE_ERROR_RANGES = ['1h', '6h', '24h'] as const;
+export type TopInterfaceErrorRange = (typeof TOP_INTERFACE_ERROR_RANGES)[number];
+
+/** One interface, with its in and out errors per second averaged over the range. */
+export interface TopInterfaceErrors {
+  host_id: number;
+  hostname: string | null;
+  if_index: number | null;
+  if_name: string;
+  in_errors_per_sec: number;
+  out_errors_per_sec: number;
+  errors_per_sec: number;
+  peak_errors_per_sec: number;
+  sample_count: number;
+}
+
+interface TopInterfaceErrorsResponse {
+  range: TopInterfaceErrorRange;
+  interfaces: TopInterfaceErrors[];
+}
+
+export function useTopInterfaceErrors({
+  range,
+  limit = 5,
+  enabled = true,
+  refetchInterval = false,
+}: {
+  range: TopInterfaceErrorRange;
+  limit?: number;
+  enabled?: boolean;
+  refetchInterval?: RefetchInterval;
+}) {
+  return useQuery<TopInterfaceErrors[]>({
+    queryKey: ['top-interface-errors', range, limit],
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ range, limit: String(limit) });
+      const res = await apiRequest<TopInterfaceErrorsResponse>(
+        `/dashboard/top-interface-errors?${params.toString()}`,
         { signal },
       );
       return res?.interfaces ?? [];

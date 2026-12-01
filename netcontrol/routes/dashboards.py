@@ -14,6 +14,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
+from netcontrol.dashboard_checks import dashboard_checks
 from netcontrol.object_scope import (
     HOST_NOT_FOUND,
     group_filter,
@@ -196,6 +197,18 @@ async def delete_panel_api(dashboard_id: int, panel_id: int, request: Request):
     return {"status": "deleted"}
 
 
+# ── Dashboard: checks row ────────────────────────────────────────────────────
+
+
+@router.get("/api/dashboard/checks")
+@scoped("list")
+async def dashboard_checks_api(request: Request) -> dict:
+    """Counts per state of services, synthetic probes and path tests, SLA
+    compliance and software advisories (netcontrol.dashboard_checks): only
+    the sections of features the caller holds, within their object scope."""
+    return await dashboard_checks(request)
+
+
 # ── Dashboard: bandwidth trend ───────────────────────────────────────────────
 
 _BW_RANGE_MAP = {
@@ -259,6 +272,31 @@ async def dashboard_top_interfaces_api(
             }
         )
 
+    return {"range": range, "interfaces": interfaces}
+
+
+# ── Dashboard: interfaces with the most errors ───────────────────────────────
+
+# Hours of each range. The error rates are raw samples (kept 48 hours by
+# default), so the ranges stop at a day.
+_ERROR_RANGE_HOURS = {"1h": 1, "6h": 6, "24h": 24}
+
+
+@router.get("/api/dashboard/top-interface-errors")
+@scoped("list")
+async def dashboard_top_interface_errors_api(
+    request: Request,
+    range: str = Query(default="6h"),
+    limit: int = Query(default=5, ge=1, le=20),
+):
+    """Top-N interfaces network-wide by average error rate (in plus out
+    errors per second) over `range` (1h, 6h or 24h; anything else is 6h).
+    Only interfaces with an error in the window are listed."""
+    if range not in _ERROR_RANGE_HOURS:
+        range = "6h"
+    interfaces = await db.get_top_interfaces_by_errors(
+        hours=_ERROR_RANGE_HOURS[range], limit=limit, **await group_filter(request)
+    )
     return {"range": range, "interfaces": interfaces}
 
 

@@ -38,7 +38,13 @@ function bySeconds(a: number | null, b: number | null): number {
   return a - b;
 }
 
-function deviceName(d: DeviceHealth): string {
+/** The name the server uses for a host in `unreachable_behind`. */
+function behindKey(d: DeviceHealth): string {
+  return d.hostname || d.ip_address || '';
+}
+
+/** Display name of a device: hostname, else address, else "Host <id>". */
+export function deviceName(d: DeviceHealth): string {
   return d.hostname || d.ip_address || `Host ${d.host_id ?? '?'}`;
 }
 
@@ -66,7 +72,7 @@ export function downDevices(devices: readonly DeviceHealth[], nowMs: number = Da
     for (const name of row.behind) behindCount.set(name, (behindCount.get(name) ?? 0) + 1);
   }
   for (const row of rows) {
-    if (row.kind === 'down') row.dependents = behindCount.get(row.device.hostname ?? '') ?? 0;
+    if (row.kind === 'down') row.dependents = behindCount.get(behindKey(row.device)) ?? 0;
   }
   return rows.sort(
     (a, b) =>
@@ -85,6 +91,23 @@ export function describeDownDevice(row: DownDevice): string {
   }
   const behind = row.dependents ? `; ${countNoun(row.dependents, 'device', 'devices')} behind it` : '';
   return `Down${duration}${behind}`;
+}
+
+/**
+ * The down devices as names for one summary line (the Needs attention
+ * banner): a root cause carries the number of devices behind it, and those
+ * devices are not named themselves.
+ */
+export function downDeviceSummaryItems(rows: readonly DownDevice[]): string[] {
+  const roots = new Set(rows.filter((r) => r.kind === 'down').map((r) => behindKey(r.device)));
+  roots.delete('');
+  const items: string[] = [];
+  for (const row of rows) {
+    if (row.kind === 'unreachable' && row.behind.some((name) => roots.has(name))) continue;
+    const name = deviceName(row.device);
+    items.push(row.dependents ? `${name} (${countNoun(row.dependents, 'device', 'devices')} behind it)` : name);
+  }
+  return items;
 }
 
 /** Display name of a listed device. */

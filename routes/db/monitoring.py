@@ -80,6 +80,7 @@ __all__ = [
     "update_sla_target",
     "delete_sla_target",
     "get_sla_summary",
+    "count_sla_compliance",
     "get_sla_host_detail",
     "delete_old_sla_metrics",
     "delete_old_availability_transitions",
@@ -1855,6 +1856,45 @@ def _worst_sla_status(statuses: list[str]) -> str | None:
     return max(statuses, key=lambda s: _SLA_STATUS_RANK.get(s, 0))
 
 
+async def _sla_compliance(db, host_filter: str, params: tuple) -> tuple[dict[int, str | None], dict]:
+    """The latest target evaluation per host (worst status across its
+    targets) and the compliance counts over them: hosts per worst status,
+    ``hosts`` (with an evaluated target) and the newest ``evaluated_at``.
+    ``host_filter`` is ``" AND ..."`` on the ``hosts h`` columns."""
+    cursor = await db.execute(
+        f"""SELECT s.host_id, s.status, s.evaluated_at
+            FROM sla_target_status s
+            JOIN hosts h ON h.id = s.host_id
+            WHERE 1=1 {host_filter}""",  # nosec B608 - fixed SQL, placeholders only
+        params,
+    )
+    host_statuses: dict[int, list[str]] = {}
+    evaluated_at = None
+    for srow in rows_to_list(await cursor.fetchall()):
+        host_statuses.setdefault(int(srow["host_id"]), []).append(srow["status"])
+        if srow["evaluated_at"] and (evaluated_at is None or srow["evaluated_at"] > evaluated_at):
+            evaluated_at = srow["evaluated_at"]
+    worst_by_host = {hid: _worst_sla_status(sts) for hid, sts in host_statuses.items()}
+    compliance: dict = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
+    for status in worst_by_host.values():
+        if status in compliance:
+            compliance[status] += 1
+    return worst_by_host, {**compliance, "hosts": len(worst_by_host), "evaluated_at": evaluated_at}
+
+
+async def count_sla_compliance(*, group_ids: Iterable[int] | None = None) -> dict:
+    """The ``compliance`` of ``get_sla_summary`` alone (hosts per worst SLA
+    status, from the stored evaluations), without its poll aggregates;
+    ``group_ids`` keeps the hosts of those inventory groups (object scope)."""
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        _worst, compliance = await _sla_compliance(db, f"AND {scope_sql}" if scope_sql else "", tuple(scope_params))
+        return compliance
+    finally:
+        await db.close()
+
+
 async def get_sla_summary(
     group_id: int | None = None,
     days: int = 30,
@@ -1880,25 +1920,7 @@ async def get_sla_summary(
 
         rows, _start, _end = await _sla_host_aggregates(db, days, _sla_now(now), group_id=group_id, group_ids=group_ids)
 
-        # Latest target evaluation per host (worst status across its targets).
-        cursor = await db.execute(
-            f"""SELECT s.host_id, s.status, s.evaluated_at
-                FROM sla_target_status s
-                JOIN hosts h ON h.id = s.host_id
-                WHERE 1=1 {group_filter}""",
-            tuple(params[1:]),
-        )
-        host_statuses: dict[int, list[str]] = {}
-        evaluated_at = None
-        for srow in rows_to_list(await cursor.fetchall()):
-            host_statuses.setdefault(int(srow["host_id"]), []).append(srow["status"])
-            if srow["evaluated_at"] and (evaluated_at is None or srow["evaluated_at"] > evaluated_at):
-                evaluated_at = srow["evaluated_at"]
-        worst_by_host = {hid: _worst_sla_status(sts) for hid, sts in host_statuses.items()}
-        compliance = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
-        for status in worst_by_host.values():
-            if status in compliance:
-                compliance[status] += 1
+        worst_by_host, compliance = await _sla_compliance(db, group_filter, tuple(params[1:]))
 
         hosts = []
         total_uptime = 0.0
@@ -1993,7 +2015,7 @@ async def get_sla_summary(
             "mttd_minutes": mttd,
             "total_alerts": total_alerts,
             "resolved_alerts": resolved_alerts,
-            "compliance": {**compliance, "hosts": len(worst_by_host), "evaluated_at": evaluated_at},
+            "compliance": compliance,
             "hosts": hosts,
         }
     finally:

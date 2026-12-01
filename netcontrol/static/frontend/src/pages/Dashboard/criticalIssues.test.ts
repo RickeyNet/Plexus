@@ -85,6 +85,21 @@ describe('buildIssues', () => {
     });
   });
 
+  it('names the root cause first with the devices behind it, and counts every down device', () => {
+    const devices: DeviceHealth[] = [
+      { host_id: 1, hostname: 'acc-01', poll_status: 'error', reachability: 'unreachable', unreachable_behind: ['dist-01'] },
+      { host_id: 2, hostname: 'acc-02', poll_status: 'error', reachability: 'unreachable', unreachable_behind: ['dist-01'] },
+      { host_id: 3, hostname: 'dist-01', poll_status: 'error', reachability: 'down' },
+    ];
+    const [issue] = buildIssues(inputs({ devices }));
+    expect(issue).toMatchObject({
+      key: 'devices-down',
+      count: 3,
+      label: 'devices unreachable',
+      items: ['dist-01 (2 devices behind it)'],
+    });
+  });
+
   it('counts interfaces, not hosts, for interfaces down', () => {
     const devices: DeviceHealth[] = [
       { host_id: 1, hostname: 'core-sw-1', poll_status: 'ok', if_down_count: 2 },

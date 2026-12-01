@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 import type { DeviceHealth } from '@/api/dashboard';
 import type { AvailabilityHost } from '@/api/monitoring';
 
-import { describeDownDevice, downDeviceName, downDevices, leastAvailable } from './availability';
+import {
+  describeDownDevice,
+  downDeviceName,
+  downDeviceSummaryItems,
+  downDevices,
+  leastAvailable,
+} from './availability';
 
 const NOW = Date.parse('2026-03-10T12:00:00Z');
 
@@ -73,6 +79,44 @@ describe('downDevices', () => {
     const [row] = downDevices([device({ host_id: 1, reachability: 'down', down_since: '2026-03-10 12:05:00' })], NOW);
     expect(row.downSeconds).toBe(0);
     expect(describeDownDevice(row)).toBe('Down for 0m');
+  });
+});
+
+describe('downDeviceSummaryItems', () => {
+  it('names a root cause with the devices behind it, and not those devices', () => {
+    const rows = downDevices(
+      [
+        device({ host_id: 1, hostname: 'acc-01', reachability: 'unreachable', unreachable_behind: ['dist-01'] }),
+        device({ host_id: 2, hostname: 'acc-02', reachability: 'unreachable', unreachable_behind: ['dist-01'] }),
+        device({ host_id: 3, hostname: 'dist-01', reachability: 'down' }),
+        device({ host_id: 4, hostname: 'lone-01', reachability: '' }),
+      ],
+      NOW,
+    );
+    expect(downDeviceSummaryItems(rows)).toEqual(['dist-01 (2 devices behind it)', 'lone-01']);
+  });
+
+  it('names an unreachable device whose root cause is not listed', () => {
+    // A caller limited to some groups gets no name for a root cause outside them.
+    const rows = downDevices(
+      [
+        device({ host_id: 1, hostname: 'acc-01', reachability: 'unreachable', unreachable_behind: [] }),
+        device({ host_id: 2, hostname: 'acc-02', reachability: 'unreachable', unreachable_behind: ['dist-09'] }),
+      ],
+      NOW,
+    );
+    expect(downDeviceSummaryItems(rows)).toEqual(['acc-01', 'acc-02']);
+  });
+
+  it('matches a root cause that has no hostname by its address', () => {
+    const rows = downDevices(
+      [
+        device({ host_id: 1, hostname: 'acc-01', reachability: 'unreachable', unreachable_behind: ['192.0.2.10'] }),
+        device({ host_id: 2, ip_address: '192.0.2.10', reachability: 'down' }),
+      ],
+      NOW,
+    );
+    expect(downDeviceSummaryItems(rows)).toEqual(['192.0.2.10 (1 device behind it)']);
   });
 });
 

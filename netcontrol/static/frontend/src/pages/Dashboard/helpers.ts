@@ -95,20 +95,26 @@ export const RESPONSE_SUMMARY_HEIGHT = 46;
 /** Fewest grid rows a custom dashboard panel may span; below this a chart has no room. */
 export const MIN_PANEL_ROWS = 2;
 
+/** Warning and critical levels of CPU and memory use, in percent. */
+export const USAGE_THRESHOLDS = {
+  cpu: { warning: 75, critical: 90 },
+  memory: { warning: 80, critical: 95 },
+} as const;
+
 export function classifyDeviceHealth(poll: DeviceHealth | undefined | null): HealthStatus {
   if (!poll) return 'unknown';
   if (poll.poll_status === 'error') return 'down';
   const { cpu_percent: cpu, memory_percent: mem, packet_loss_pct: pktLoss } = poll;
   if (
-    (cpu != null && cpu >= 90) ||
-    (mem != null && mem >= 95) ||
+    (cpu != null && cpu >= USAGE_THRESHOLDS.cpu.critical) ||
+    (mem != null && mem >= USAGE_THRESHOLDS.memory.critical) ||
     (pktLoss != null && pktLoss >= 50)
   ) {
     return 'critical';
   }
   if (
-    (cpu != null && cpu >= 75) ||
-    (mem != null && mem >= 80) ||
+    (cpu != null && cpu >= USAGE_THRESHOLDS.cpu.warning) ||
+    (mem != null && mem >= USAGE_THRESHOLDS.memory.warning) ||
     (pktLoss != null && pktLoss >= 10) ||
     (poll.if_down_count ?? 0) > 0
   ) {

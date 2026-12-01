@@ -2,9 +2,11 @@ import type { ConfigBackup } from '@/api/configuration';
 import type { DashboardAlert, DashboardTopology, DeviceHealth } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
+import { downDeviceSummaryItems, downDevices } from './availability';
 import { rollUpBackups } from './backupRollup';
 import { backupsPanelLink, countNoun, devicesPanelLink } from './dashboardLinks';
 import { ISSUE_ANCHORS, classifyDeviceHealth } from './helpers';
+import { isCriticalAlert } from './openAlerts';
 import {
   SOURCES_LINK,
   describeProblem,
@@ -60,15 +62,17 @@ function pluralHost(n: number): string {
 export function buildIssues({ devices, alerts, criticalAlertCount, backups, sources, topology }: IssueInputs): Issue[] {
   const out: Issue[] = [];
 
-  // Unreachable and critically degraded devices.
-  const down = devices.filter((d) => classifyDeviceHealth(d) === 'down');
+  // Unreachable and critically degraded devices. The down devices are
+  // named root causes first; a device behind a named root cause is counted
+  // with it instead of named.
+  const down = downDevices(devices);
   const critical = devices.filter((d) => classifyDeviceHealth(d) === 'critical');
   if (down.length > 0) {
     out.push({
       key: 'devices-down',
       count: down.length,
       label: down.length === 1 ? 'device unreachable' : 'devices unreachable',
-      items: down.map(hostLabel),
+      items: downDeviceSummaryItems(down),
       severity: 'critical',
       target: { to: devicesPanelLink('critical') },
       action: 'Show devices',
@@ -116,10 +120,7 @@ export function buildIssues({ devices, alerts, criticalAlertCount, backups, sour
   }
 
   // Critical alerts.
-  const critAlerts = alerts.filter((a) => {
-    const sev = (a.severity ?? '').toLowerCase();
-    return sev === 'critical' || sev === 'error';
-  });
+  const critAlerts = alerts.filter(isCriticalAlert);
   // The count is the server's total: the alert list is only the newest ones.
   const critCount = Math.max(criticalAlertCount ?? 0, critAlerts.length);
   if (critCount > 0) {

@@ -36,6 +36,17 @@ DASHBOARD_KEY_FEATURES: dict[str, str] = {
     "topology": "monitoring",
 }
 
+
+def holds_key_feature(
+    features: frozenset[str] | None, key: str, key_features: dict[str, str] = DASHBOARD_KEY_FEATURES
+) -> bool:
+    """Whether a caller holding ``features`` (``None``: every feature, from
+    ``caller_features``) gets ``key`` of a dashboard payload: a key not in
+    ``key_features`` goes to everyone, a listed one to holders of its feature."""
+    feature = key_features.get(key)
+    return features is None or feature is None or feature in features
+
+
 # The severities the Needs attention banner counts as critical alerts.
 _CRITICAL_ALERT_SEVERITIES = ("critical", "error")
 
@@ -129,11 +140,7 @@ async def dashboard_for_caller(request, data: dict, scope: ObjectScope, username
     the job counts are read again for this caller (``scoped_dashboard_data``
     already reads only theirs)."""
     features = await caller_features(request)
-    view = {
-        key: value
-        for key, value in data.items()
-        if features is None or DASHBOARD_KEY_FEATURES.get(key) is None or DASHBOARD_KEY_FEATURES[key] in features
-    }
+    view = {key: value for key, value in data.items() if holds_key_feature(features, key)}
     # ``features`` is None for an admin or the API token (every feature).
     if scope.unrestricted and features is not None:
         if "recent_jobs" in view:

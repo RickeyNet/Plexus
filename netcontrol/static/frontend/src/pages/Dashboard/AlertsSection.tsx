@@ -2,9 +2,13 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 
 import type { DashboardAlert, TopologyProblem } from '@/api/dashboard';
+import { useAcknowledgeAlert } from '@/api/monitoring';
 import { Badge, SeverityBadge } from '@/components/Badge';
+import { BusyButton } from '@/components/BusyButton';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
+import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { CountLink } from './CountLink';
 import { describeProblem, problemLocation, topologyAvailabilityLink } from './sourceHealth';
@@ -18,13 +22,36 @@ interface Props {
   topologyProblems?: TopologyProblem[];
   /** How many there are in all; `topologyProblems` may hold fewer. */
   topologyProblemCount?: number;
+  /** This user may acknowledge alerts (the monitoring write permission). */
+  canAcknowledge?: boolean;
+  /** An alert was acknowledged: the page drops it without waiting for its next refresh. */
+  onAcknowledged?: (alertId: number) => void;
 }
 
 const TOPOLOGY_ROWS = 20;
 
-export function AlertsSection({ alerts, topologyProblems = [], topologyProblemCount }: Props) {
+export function AlertsSection({
+  alerts,
+  topologyProblems = [],
+  topologyProblemCount,
+  canAcknowledge = false,
+  onAcknowledged,
+}: Props) {
   const problemTotal = Math.max(topologyProblemCount ?? 0, topologyProblems.length);
   const [muting, setMuting] = useState<TopologyProblem | null>(null);
+  const { alert: showError } = useDialogs();
+  const ackMut = useAcknowledgeAlert();
+  const pendingAcks = usePendingKeys<number>();
+  function acknowledge(id: number) {
+    return pendingAcks.run(id, async () => {
+      try {
+        await ackMut.mutateAsync(id);
+        onAcknowledged?.(id);
+      } catch (e) {
+        void showError({ message: (e as Error).message, variant: 'error' });
+      }
+    });
+  }
   return (
     <div className="glass-card card dashboard-overview-card">
       <h3 className="dashboard-overview-title">Active Alerts</h3>
@@ -48,11 +75,21 @@ export function AlertsSection({ alerts, topologyProblems = [], topologyProblemCo
           {alerts.slice(0, 20).map((a, i) => {
             const sev = (a.severity ?? 'info').toLowerCase();
             return (
-              <div className="dashboard-alert-item" key={`${a.created_at ?? ''}-${i}`}>
+              <div className="dashboard-alert-item" key={a.id ?? `${a.created_at ?? ''}-${i}`}>
                 <SeverityBadge severity={sev} size="sm" />
                 <span className="dashboard-alert-host">{a.hostname ?? '-'}</span>
                 <span className="dashboard-alert-msg">{a.message ?? a.metric ?? '-'}</span>
                 <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
+                {canAcknowledge && a.id != null && (
+                  <BusyButton
+                    className="btn btn-sm btn-secondary"
+                    busy={pendingAcks.isPending(a.id)}
+                    aria-label={`Acknowledge the alert on ${a.hostname ?? 'this host'}`}
+                    onClick={() => void acknowledge(a.id!)}
+                  >
+                    Acknowledge
+                  </BusyButton>
+                )}
               </div>
             );
           })}

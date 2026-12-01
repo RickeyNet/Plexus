@@ -35,6 +35,7 @@ __all__ = [
     "acknowledge_software_alert",
     "count_open_alerts_by_device",
     "software_alert_summary",
+    "software_device_alert_counts",
     "get_software_settings",
     "set_software_settings",
     "apply_advisory_enrichment",
@@ -636,6 +637,29 @@ async def software_alert_summary(group_ids: Iterable[int] | None = None) -> dict
         "unacknowledged": sum(int(row["unacked"] or 0) for row in rows),
         "by_severity": by_severity,
     }
+
+
+async def software_device_alert_counts(group_ids: Iterable[int] | None = None) -> dict[str, int]:
+    """Tracked devices (``tracked``), those with an open (unresolved)
+    advisory alert (``with_open``) and those with an open critical or high
+    one (``with_critical``, the overview's ``critical_alerts`` severities);
+    ``group_ids``: only the hosts of those inventory groups."""
+    host_sql, scope_params = _host_scope(group_ids, "v.host_id")
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT COUNT(*) AS tracked, "
+            "SUM(CASE WHEN EXISTS (SELECT 1 FROM software_alerts a WHERE a.device_key = v.device_key "
+            "AND a.resolved_at = '') THEN 1 ELSE 0 END) AS with_open, "
+            "SUM(CASE WHEN EXISTS (SELECT 1 FROM software_alerts a WHERE a.device_key = v.device_key "
+            "AND a.resolved_at = '' AND a.severity IN ('critical', 'high')) THEN 1 ELSE 0 END) AS with_critical "
+            f"FROM software_versions v WHERE 1 = 1{host_sql}",  # noqa: S608  # nosec B608 - fixed SQL, placeholders only
+            scope_params,
+        )
+        row = row_to_dict(await cursor.fetchone()) or {}
+    finally:
+        await db.close()
+    return {key: int(row.get(key) or 0) for key in ("tracked", "with_open", "with_critical")}
 
 
 # ── Settings ─────────────────────────────────────────────────────────────────
