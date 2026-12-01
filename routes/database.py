@@ -886,12 +886,13 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
     ON monitoring_alerts (dedup_key) WHERE acknowledged = 0;
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
     ON monitoring_alerts (host_id, metric) WHERE acknowledged = 0;
--- The newest closed alert of a key (hold and cooldown), and a host's
--- acknowledged alerts whose condition has not cleared (migration 0150).
+-- The newest closed alert of a key (hold and cooldown). The index of a
+-- host's acknowledged alerts whose condition has not cleared
+-- (idx_monitoring_alerts_held_host) is made by migration 0150 only: it uses
+-- columns that migration adds, and this schema runs before the migrations,
+-- so an existing table does not have them yet.
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
-CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_held_host
-    ON monitoring_alerts (host_id) WHERE acknowledged = 1 AND auto_clear = 1 AND cleared_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
