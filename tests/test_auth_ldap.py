@@ -782,3 +782,57 @@ async def test_a_disabled_account_is_not_bound(monkeypatch):
     user = await app_module.upsert_ldap_user("gone", {"entry_id": _ENTRY_A, **_NO_GROUPS})
     assert user["disabled"]
     assert await _bound_entry("gone") == ""
+
+
+# ── the directory entry finds the account ────────────────────────────────────
+
+
+@pytest.mark.asyncio
+async def test_a_person_renamed_in_the_directory_keeps_their_account(monkeypatch, audits):
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+    first = await app_module.upsert_ldap_user("jdoe", {"entry_id": _ENTRY_A, **_NO_GROUPS})
+
+    # The same entry under a new login name, now in the admin group.
+    again = await app_module.upsert_ldap_user("jroe", {"entry_id": _ENTRY_A, **_ADMIN_GROUPS})
+
+    assert (again["id"], again["username"], again["role"]) == (first["id"], "jdoe", "admin")
+    assert await db_module.get_user_by_username("jroe") is None
+    ((action, user, detail),) = audits
+    assert (action, user) == ("login.ldap_username_changed", "jdoe")
+    assert detail == "source=ldap name at the provider='jroe' account='jdoe'"
+
+
+@pytest.mark.asyncio
+async def test_another_form_of_the_name_is_no_way_around_a_disabled_account(monkeypatch):
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+    first = await app_module.upsert_ldap_user("jdoe", {"entry_id": _ENTRY_A, **_NO_GROUPS})
+    await db_module.update_user_admin(int(first["id"]), disabled=True)
+
+    # A search filter that accepts several forms of a name: the entry is the same.
+    user = await app_module.upsert_ldap_user("jdoe@example.com", {"entry_id": _ENTRY_A, **_ADMIN_GROUPS})
+
+    assert user["id"] == first["id"] and user["disabled"] and user["role"] == "user"
+    assert await db_module.get_user_by_username("jdoe@example.com") is None
+
+
+@pytest.mark.asyncio
+async def test_several_accounts_bound_to_one_entry(monkeypatch, audits):
+    """Accounts from before the entry found the account: one per form of
+    the name. The form typed picks its own; an unknown form is refused."""
+    await _fresh_db()
+    _ldap_state_config(monkeypatch)
+    ids = {}
+    for name in ("jdoe", "jdoe@example.com"):
+        ids[name] = await db_module.create_user(name, "hash", "salt", auth_provider="ldap")
+        await db_module.set_user_external_id(ids[name], _ENTRY_A)
+
+    user = await app_module.upsert_ldap_user("JDOE@example.com", {"entry_id": _ENTRY_A, **_NO_GROUPS})
+    assert user["id"] == ids["jdoe@example.com"] and audits == []
+
+    assert await app_module.upsert_ldap_user("jroe", {"entry_id": _ENTRY_A, **_NO_GROUPS}) is None
+    assert await db_module.get_user_by_username("jroe") is None
+    ((action, user, detail),) = audits
+    assert (action, user) == ("login.adopt_refused", "jroe")
+    assert "several accounts are bound to this directory entry" in detail

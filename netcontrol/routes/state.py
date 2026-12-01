@@ -756,6 +756,28 @@ HEALTH_PROBE: dict = {"error": "NotProbed", "expires": 0.0}
 
 LOGIN_RULES = dict(DEFAULT_LOGIN_RULES)
 AUTH_CONFIG = dict(AUTH_CONFIG_DEFAULTS)
+
+# The providers a password sign-in asks; one of them at a time, named by
+# the ``provider`` setting.
+_PASSWORD_PROVIDERS = ("radius", "tacacs", "ldap")
+_SSO_PROVIDERS = ("oidc", "saml")
+
+
+def sign_in_in_use(provider: str, auth_config: dict) -> bool:
+    """Whether an account of ``provider`` (a ``users.auth_provider`` value)
+    can sign in with these settings. A local account ("" or "local") always
+    can. RADIUS, TACACS+ and LDAP are asked only while they are the
+    password provider and enabled; OIDC and SAML while they are enabled.
+    A name that is none of these has no sign-in."""
+    provider = provider or "local"
+    if provider == "local":
+        return True
+    enabled = bool((auth_config.get(provider) or {}).get("enabled"))
+    if provider in _PASSWORD_PROVIDERS:
+        return enabled and auth_config.get("provider", "local") == provider
+    return enabled and provider in _SSO_PROVIDERS
+
+
 DISCOVERY_SYNC_CONFIG = dict(DISCOVERY_SYNC_DEFAULTS)
 SNMP_DISCOVERY_CONFIG = dict(SNMP_DISCOVERY_DEFAULTS)
 SNMP_DISCOVERY_PROFILES: dict[int, dict] = {}

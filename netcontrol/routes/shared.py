@@ -633,16 +633,30 @@ def session_rejection(session: dict, user: dict | None) -> str | None:
     Reasons: ``"user_missing"`` (deleted account), ``"disabled"`` (an admin
     switched the account off; callers treat it like ``"revoked"``),
     ``"revoked"`` (the user's session epoch moved on: password change,
-    admin reset, privilege change, rename, sign-out), ``"expired"`` (24h absolute cap) and
-    ``"idle"`` (idle timeout). Kiosk accounts (``session_never_expires``)
-    skip the two time checks. The forced password change is not a reason
-    here: each caller decides what that user may still reach.
+    admin reset, privilege change, rename, sign-out; or the account's
+    external sign-in is not in use, see below), ``"expired"`` (24h absolute
+    cap) and ``"idle"`` (idle timeout). Kiosk accounts
+    (``session_never_expires``) skip the two time checks. The forced
+    password change is not a reason here: each caller decides what that
+    user may still reach.
+
+    An account of an external sign-in that is not in use
+    (``state.sign_in_in_use``) can no longer sign in and nothing checks it
+    against its provider, so its session is refused for as long as that
+    lasts, like its AI access tokens. The save that takes a sign-in out of
+    use ends those sessions itself; this covers every other way the
+    settings change (a restored database, another app process). Admins are
+    left out: one of them has to be able to put the settings back.
     """
     if not user:
         return "user_missing"
     if user.get("disabled"):
         return "disabled"
     if int(session.get("session_epoch") or 0) != int(user.get("session_epoch") or 0):
+        return "revoked"
+    if (user.get("role") or "") != "admin" and not state.sign_in_in_use(
+        str(user.get("auth_provider") or ""), state.AUTH_CONFIG
+    ):
         return "revoked"
     if bool(user.get("session_never_expires")):
         return None

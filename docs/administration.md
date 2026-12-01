@@ -328,7 +328,18 @@ to present it.
   and objects, its open sessions end, the next sign-in under its name
   binds it again, and the audit log gets `auth` / `user.binding_forgotten`.
   The box is shown for an account that is bound (`sign_in_bound` in
-  `GET /api/admin/users`), SSO accounts included. An
+  `GET /api/admin/users`), SSO accounts included. The entry also finds
+  the account: a sign-in from an entry an account is bound to goes to that
+  account under its stored name, whatever name was typed. A person the
+  directory renamed keeps their account, and another form of a name the
+  User Search Filter accepts makes no second account, so it is no way
+  around an account that was disabled. Each such sign-in is audited as
+  `auth` / `login.ldap_username_changed`; rename the account under Edit
+  User Account to end the entries. Where several accounts are bound to one
+  entry (one per form of the name, from earlier versions), each keeps
+  signing in under its own name and any other name is refused
+  (`login.adopt_refused`, "several accounts are bound to this directory
+  entry"): delete the duplicates. An
   account from before this binding is bound at its next sign-in. Nothing
   is checked when the sign-in reads no identifier: a direct bind without
   a Base DN, or a directory that sends neither attribute. RADIUS and
@@ -407,7 +418,11 @@ to present it.
   accounts can no longer sign in, and Plexus ends their open sessions
   (audited as `auth` / `sign_in.sessions_ended` with the number of
   accounts). The admin who saves keeps their own session, so the change
-  can be undone. AI access tokens owned by such an account are refused
+  can be undone. Apart from that save, a session of an account that is
+  not an admin is refused for as long as its sign-in is not in use,
+  however the settings came to change (a restored database, for example);
+  an admin's session runs out at the usual limit. AI access tokens owned
+  by such an account are refused
   for as long as its sign-in is not in use and work again when it is.
   The security check names the enabled accounts of a sign-in that is not
   in use: disable or delete those of people who left, and give the others
@@ -420,9 +435,15 @@ to present it.
   limit. Activity is the latest of the last sign-in, the last use of an AI
   access token the account owns that is not revoked, and the time the
   account was created. Local accounts and accounts whose session never
-  expires are exempt, and the last enabled admin is never disabled. The
-  check runs every hour, so accounts already past a lowered limit are
-  disabled at the next one; 0 turns the rule off. After an upgrade the
+  expires are exempt, and the last enabled admin is never disabled
+  (audited once as `auth` / `user.idle_kept`). The check runs every hour;
+  0 turns the rule off. A stricter limit (a lower number, or the rule
+  switched on) applies 24 hours after the change, and the limit from
+  before keeps applying until then: the change is audited as `auth` /
+  `idle_rule.limit_stricter` with the time it applies and the number of
+  accounts past it, and the security check names those accounts, so a
+  mistyped number can be taken back. A higher limit applies at once.
+  After an upgrade the
   clock of existing accounts starts at the upgrade. The security check
   warns when the rule is off while external accounts exist, names the
   accounts disabled within 14 days (with a limit under 28 days, in the

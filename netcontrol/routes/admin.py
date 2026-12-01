@@ -546,9 +546,10 @@ async def _unused_sign_in_warnings(auth_config: dict) -> list[str]:
 async def _idle_account_warnings() -> list[str]:
     """Security-check warnings of the idle rule for external accounts
     (``netcontrol.idle_accounts``): the rule is off while such accounts
-    exist, accounts it disables within ``WARN_WITHIN_DAYS``, and accounts
-    past the limit that are still enabled. Accounts the rule does not cover
-    (local, session never expires) raise nothing."""
+    exist, accounts it disables within ``WARN_WITHIN_DAYS``, accounts a
+    stricter limit disables when its grace period is over, and accounts
+    past the limit in effect that are still enabled. Accounts the rule does
+    not cover (local, session never expires) raise nothing."""
     accounts = await idle_accounts.covered_accounts()
     if not accounts:
         return []
@@ -560,17 +561,30 @@ async def _idle_account_warnings() -> list[str]:
             "AI access tokens, after the person has left, until an admin disables them."
         ]
     now = datetime.now(UTC)
+    rule = await idle_accounts.load_state()
+    # Differs from ``limit`` while a stricter limit does not apply yet.
+    in_effect = idle_accounts.limit_in_effect(rule, limit, now)
     soon: list[str] = []
+    waiting: list[str] = []
     past: list[str] = []
     for account in accounts:
         idle = idle_accounts.idle_since(account, now)
         provider = str(account.get("auth_provider") or "")
         label = f"{account['username']} ({_PROVIDER_LABELS.get(provider, provider)})"
-        if idle >= limit:
+        if in_effect and idle >= in_effect:
             past.append(label)
+        elif idle >= limit:
+            waiting.append(label)
         elif idle >= idle_accounts.warn_from_days(limit):
             soon.append(label)
     warnings: list[str] = []
+    applies_from = rule.applies_from()
+    if waiting and applies_from is not None:
+        warnings.append(
+            f"The idle limit for external accounts was set to {limit} days and applies from "
+            f"{applies_from.strftime('%Y-%m-%d %H:%M')} UTC: {len(waiting)} account(s) not used for that long are "
+            f"disabled then: {_listed_names(waiting)}. Raise the limit before then to keep them."
+        )
     if soon:
         warnings.append(
             f"{len(soon)} external account(s) will be disabled for inactivity within "
@@ -578,7 +592,7 @@ async def _idle_account_warnings() -> list[str]:
         )
     if past:
         warnings.append(
-            f"{len(past)} external account(s) have not been used for {limit} days or more and are still "
+            f"{len(past)} external account(s) have not been used for {in_effect} days or more and are still "
             f"enabled: {_listed_names(past)}. The last enabled admin is never disabled for inactivity; the "
             "others are disabled at the next hourly check."
         )
@@ -1297,6 +1311,8 @@ async def admin_update_login_rules(body: AdminLoginRulesRequest, request: Reques
     state.LOGIN_RULES = state._sanitize_login_rules({**old_rules, **body.model_dump(exclude_none=True)})
     await db.set_auth_setting("login_rules", state.LOGIN_RULES)
     await _audit_settings_change(request, "login_rules.update", old_rules, state.LOGIN_RULES)
+    # A stricter idle limit for external accounts starts its grace period now.
+    await idle_accounts.note_limit()
     return state.LOGIN_RULES
 
 

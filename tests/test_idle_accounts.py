@@ -75,8 +75,12 @@ async def _row(user_id: int) -> dict:
     return dict(await db_module.get_user_by_username(user["username"]) or {})
 
 
+async def _events(action: str) -> list[dict]:
+    return [e for e in await db_module.get_audit_events(500) if e["action"] == action]
+
+
 async def _idle_events() -> list[dict]:
-    return [e for e in await db_module.get_audit_events(500) if e["action"] == "user.idle_disabled"]
+    return await _events("user.idle_disabled")
 
 
 async def _only_enabled_admin() -> None:
@@ -174,6 +178,17 @@ async def test_the_last_enabled_admin_is_kept():
     assert outcome == {"checked": 1, "disabled": 0, "kept": 1}
     assert not (await _row(user_id))["disabled"]
     assert await _idle_events() == []
+    # Audited when it starts, not once per run.
+    assert (await idle_accounts.run_idle_check())["kept"] == 1
+    (event,) = await _events("user.idle_kept")
+    assert event["user"] == "scheduler" and f"user id={user_id} ('ada')" in event["detail"]
+
+    # Kept no longer, then kept again: audited again.
+    await _sql("UPDATE users SET last_active_at = ? WHERE id = ?", (_days_ago(1), user_id))
+    assert (await idle_accounts.run_idle_check())["kept"] == 0
+    await _sql("UPDATE users SET last_active_at = ? WHERE id = ?", (_days_ago(100), user_id))
+    assert (await idle_accounts.run_idle_check())["kept"] == 1
+    assert len(await _events("user.idle_kept")) == 2
 
 
 async def test_the_rule_off_disables_nobody(monkeypatch):
@@ -206,6 +221,96 @@ def test_a_provider_change_restarts_the_clock(monkeypatch, request):
     assert resp.status_code == 200, resp.text
 
     assert call(idle_accounts.run_idle_check)["disabled"] == 0
+
+
+# ── a stricter limit applies after the grace period ──────────────────────────
+
+
+def _later(hours: float) -> datetime:
+    return datetime.now(UTC) + timedelta(hours=hours)
+
+
+async def test_a_lowered_limit_applies_after_the_grace_period(monkeypatch):
+    between = await _account("rita", "radius", idle_days=50)
+    old = await _account("lars", "ldap", idle_days=100)
+    await idle_accounts.note_limit()  # the rule has run with 90 days before
+
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 30)
+    outcome = await idle_accounts.run_idle_check()
+
+    # The limit from before still applies: only the account past 90 days.
+    assert outcome == {"checked": 2, "disabled": 1, "kept": 0}
+    assert (await _row(old))["disabled"] and not (await _row(between))["disabled"]
+    (event,) = await _events("idle_rule.limit_stricter")
+    assert event["category"] == "auth" and event["user"] == "scheduler"
+    assert event["detail"].startswith("idle limit was 90 days, now 30 days: applies from ")
+    assert event["detail"].endswith("UTC; 2 account(s) are past it")
+
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS - 1)))["disabled"] == 0
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS + 1)))["disabled"] == 1
+    assert (await _row(between))["disabled"]
+    assert len(await _events("idle_rule.limit_stricter")) == 1
+
+
+async def test_the_rule_switched_on_applies_after_the_grace_period(monkeypatch):
+    user_id = await _account("olga", "oidc", idle_days=400)
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 0)
+    assert await idle_accounts.run_scheduled() is None  # seen as off
+
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 90)
+    assert await idle_accounts.run_idle_check() is None
+    (event,) = await _events("idle_rule.limit_stricter")
+    assert event["detail"].startswith("idle limit was off, now 90 days")
+    assert not (await _row(user_id))["disabled"]
+
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS + 1)))["disabled"] == 1
+
+
+async def test_a_raised_limit_applies_at_once_and_ends_the_wait(monkeypatch):
+    user_id = await _account("tess", "tacacs", idle_days=50)
+    await idle_accounts.note_limit()
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 30)
+    assert (await idle_accounts.run_idle_check())["disabled"] == 0
+
+    # The admin sees the warning and takes the number back.
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 60)
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS + 1)))["disabled"] == 0
+    assert not (await _row(user_id))["disabled"]
+    assert len(await _events("idle_rule.limit_stricter")) == 1
+
+
+async def test_a_first_look_starts_no_grace_period():
+    # A new install, or the first run after an upgrade: the limit applies.
+    await _account("lars", "ldap", idle_days=100)
+    assert (await idle_accounts.run_idle_check())["disabled"] == 1
+    assert await _events("idle_rule.limit_stricter") == []
+
+
+async def test_a_state_that_cannot_be_read_applies_the_limit_as_it_is():
+    await db_module.set_auth_setting(idle_accounts.STATE_KEY, {"limit": "many", "kept_noted": "x"})
+    rule = await idle_accounts.load_state()
+    assert rule == idle_accounts.RuleState()
+    assert idle_accounts.limit_in_effect(rule, 90, datetime.now(UTC)) == 90
+
+
+def test_saving_a_lower_limit_starts_the_grace_period(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    call = admin.raw.portal.call
+    monkeypatch.setattr(state, "LOGIN_RULES", dict(state.LOGIN_RULES))
+    call(lambda: _account("sam", "saml", idle_days=50))
+    rules = admin.get(LOGIN_RULES).json()
+    assert admin.put(LOGIN_RULES, json=rules).status_code == 200  # 90 days, seen
+
+    assert admin.put(LOGIN_RULES, json={**rules, "external_idle_days": 30}).status_code == 200
+
+    rule = call(idle_accounts.load_state)
+    assert (rule.limit, rule.previous) == (30, 90) and rule.applies_from() is not None
+    assert call(idle_accounts.run_idle_check)["disabled"] == 0
+    warnings = admin.get("/api/admin/security-check").json()["warnings"]
+    (waiting,) = [w for w in warnings if w.startswith("The idle limit for external accounts was set to 30 days")]
+    assert "1 account(s) not used for that long are disabled then: sam (SAML)." in waiting
+    # Not also named as past the limit in effect, which is still 90 days.
+    assert not any("are still enabled" in w for w in warnings)
 
 
 # ── security check ───────────────────────────────────────────────────────────

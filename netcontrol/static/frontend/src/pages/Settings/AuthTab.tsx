@@ -113,8 +113,8 @@ const LOGIN_RULE_FIELDS: Array<{
     max: 3650,
     help:
       'External accounts (LDAP, RADIUS, TACACS+, OIDC, SAML) without a sign-in or AI access token use for ' +
-      'this many days are disabled. 0 turns it off. Accounts already past a lowered limit are disabled at ' +
-      'the next hourly check.',
+      'this many days are disabled. 0 turns it off. A lower limit applies 24 hours after the change; the ' +
+      'security check names the accounts it disables then.',
   },
 ];
 

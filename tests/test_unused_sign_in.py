@@ -14,8 +14,9 @@ import pytest
 import routes.database as db_module
 from netcontrol.mcp import auth as mcp_auth
 from netcontrol.routes.auth import sign_in_in_use
+from netcontrol.routes.shared import session_rejection
 
-from mcp_helpers import CsrfClient, admin_client
+from mcp_helpers import CsrfClient, admin_client, user_client
 
 AUTH_CONFIG = "/api/admin/auth-config"
 
@@ -133,6 +134,41 @@ def test_the_admin_who_saves_keeps_their_session(admin):
 
     assert _epoch(admin, other) == 1
     assert _epoch(admin, int(me["id"])) == int(me["session_epoch"])
+    assert admin.get(AUTH_CONFIG).status_code == 200
+
+
+# ── a session is refused while its sign-in is not in use ─────────────────────
+
+
+@pytest.mark.parametrize(
+    ("provider", "role", "config", "refused"),
+    [
+        ("radius", "user", _config("radius", radius=True), False),
+        ("radius", "user", _config("local", radius=True), True),
+        ("oidc", "user", _config("local"), True),
+        ("", "user", _config("ldap", ldap=True), False),
+        # One of the admins has to be able to put the settings back.
+        ("radius", "admin", _config("local"), False),
+    ],
+)
+def test_which_sessions_are_refused(monkeypatch, provider, role, config, refused):
+    monkeypatch.setattr(state, "AUTH_CONFIG", config)
+    user = {"id": 7, "role": role, "auth_provider": provider, "session_epoch": 3, "session_never_expires": 1}
+    assert session_rejection({"session_epoch": 3}, user) == ("revoked" if refused else None)
+
+
+def test_a_session_is_refused_without_a_save_of_the_settings(admin, monkeypatch):
+    """The settings changed another way (a restored database, another app
+    process): no session epoch moved, the session is refused all the same."""
+    rita = user_client(admin, "rita")
+    user_id = int(_call(admin, db_module.get_user_by_username, "rita")["id"])
+    _call(admin, db_module.set_user_auth_provider, user_id, "radius")
+    assert rita.get("/api/auth/status").json()["authenticated"] is True
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("local", radius=True))
+
+    assert rita.get("/api/auth/status").json()["authenticated"] is False
+    assert _epoch(admin, user_id) == 0
     assert admin.get(AUTH_CONFIG).status_code == 200
 
 

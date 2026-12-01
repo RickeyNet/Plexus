@@ -35,7 +35,7 @@ from netcontrol.routes.shared import (
     session_from_token,
     session_rejection,
 )
-from netcontrol.routes.state import _env_flag
+from netcontrol.routes.state import _env_flag, sign_in_in_use
 from netcontrol.sso import (
     CONTROL_CHARS,
     DISPLAY_NAME_MAX_LENGTH,
@@ -402,6 +402,43 @@ async def _refuse_adoption(username: str, provider: str, owner: str, reason: str
         user=username,
         detail=f"source={provider or 'external'} account={owner} reason={reason}",
     )
+
+
+async def _bound_account_name(provider: str, identity: str, username: str, *, what: str, action: str) -> str:
+    """The name of the account a sign-in as ``username`` goes to, given the
+    ``identity`` the provider reports for the person (an SSO subject, an
+    LDAP entry id; ``what`` names it in messages).
+
+    The identity is the person; the username is a label the provider may
+    change. An account already bound to the identity is this person's,
+    whatever name the provider sends today: the sign-in uses it under its
+    stored name (audited as ``auth`` / ``action``) instead of creating a
+    second account, which would also be a way around an account an admin
+    disabled. ``username`` itself when no account is bound to the identity;
+    "" when several are and none carries the name (refused, audited)."""
+    bound_accounts = await db.get_users_by_external_id(provider, identity)
+    if not bound_accounts:
+        return username
+    named = [u for u in bound_accounts if str(u["username"]).lower() == username.lower()]
+    if len(bound_accounts) > 1 and len(named) != 1:
+        await _refuse_adoption(username, provider, provider, f"several accounts are bound to this {what}")
+        return ""
+    account = named[0] if len(named) == 1 else bound_accounts[0]
+    if not named:
+        LOGGER.warning(
+            "auth: %s sign-in as '%s' uses the account '%s' bound to the same %s",
+            provider,
+            username,
+            account["username"],
+            what,
+        )
+        await _audit(
+            "auth",
+            action,
+            user=str(account["username"]),
+            detail=f"source={provider} name at the provider='{username}' account='{account['username']}'",
+        )
+    return str(account["username"])
 
 
 async def _may_use_existing_account(user: dict, provider: str) -> bool:
@@ -872,27 +909,6 @@ def ldap_role_for_groups(groups: list[str], ldap_cfg: dict) -> str:
     return ldap_cfg.get("default_role", "user")
 
 
-# The providers a password sign-in asks; one of them at a time, named by
-# the ``provider`` setting.
-_PASSWORD_PROVIDERS = ("radius", "tacacs", "ldap")
-_SSO_PROVIDERS = ("oidc", "saml")
-
-
-def sign_in_in_use(provider: str, auth_config: dict) -> bool:
-    """Whether an account of ``provider`` (a ``users.auth_provider`` value)
-    can sign in with these settings. A local account ("" or "local") always
-    can. RADIUS, TACACS+ and LDAP are asked only while they are the
-    password provider and enabled; OIDC and SAML while they are enabled.
-    A name that is none of these has no sign-in."""
-    provider = provider or "local"
-    if provider == "local":
-        return True
-    enabled = bool((auth_config.get(provider) or {}).get("enabled"))
-    if provider in _PASSWORD_PROVIDERS:
-        return enabled and auth_config.get("provider", "local") == provider
-    return enabled and provider in _SSO_PROVIDERS
-
-
 def ldap_sign_in_in_use(auth_config: dict) -> bool:
     """Whether a password sign-in asks the LDAP directory."""
     return sign_in_in_use("ldap", auth_config)
@@ -1096,6 +1112,14 @@ async def upsert_ldap_user(username: str, ldap_attrs: dict) -> dict | None:
     owned objects. A sign-in that reads no identifier (a direct bind without
     a base DN, or an entry the bound user cannot read it from) is not
     checked and binds nothing.
+
+    The entry also finds the account: a sign-in from an entry an account is
+    bound to goes to that account under its stored name, whatever name was
+    typed or the directory gives the person today (``auth`` /
+    ``login.ldap_username_changed``). A person renamed in the directory, or
+    one who types another form of their name the search filter accepts,
+    gets no second account, and so no way around an account that was
+    disabled.
     """
     ldap_cfg = state.AUTH_CONFIG.get("ldap", {})
     role = ldap_role_for_groups(ldap_attrs.get("groups", []), ldap_cfg)
@@ -1105,6 +1129,12 @@ async def upsert_ldap_user(username: str, ldap_attrs: dict) -> dict | None:
     display_name = ldap_attrs.get("display_name", "") or username
 
     entry_id = str(ldap_attrs.get("entry_id") or "")
+    if entry_id:
+        username = await _bound_account_name(
+            "ldap", entry_id, username, what="directory entry", action="login.ldap_username_changed"
+        )
+        if not username:
+            return None
     existing, _ = await resolve_external_account(username, "ldap")
     ldap_managed = bool(existing) and (existing.get("auth_provider") or "") == "ldap"
     bound_entry = str((existing or {}).get("external_id") or "") if ldap_managed else ""
@@ -1146,32 +1176,12 @@ async def upsert_sso_user(identity: SsoIdentity, sso_cfg: dict, provider: str) -
     group on each login. When the groups are unknown (overage), an existing
     account keeps its role and groups.
     """
-    username = identity.username
-    # The subject is the identity; the username is a label the provider may
-    # change. An account already bound to this subject is this person's,
-    # whatever name the provider sends today: sign in to it under its stored
-    # name instead of creating a second account for the same person.
-    bound_accounts = await db.get_users_by_external_id(provider, identity.sub)
-    if bound_accounts:
-        named = [u for u in bound_accounts if str(u["username"]).lower() == username.lower()]
-        if len(bound_accounts) > 1 and len(named) != 1:
-            await _refuse_adoption(username, provider, provider, "several accounts are bound to this subject")
-            return None, "several accounts are bound to this subject"
-        account = named[0] if len(named) == 1 else bound_accounts[0]
-        if not named:
-            LOGGER.warning(
-                "auth: %s sign-in as '%s' uses the account '%s' bound to the same subject",
-                provider,
-                username,
-                account["username"],
-            )
-            await _audit(
-                "auth",
-                "login.sso_username_changed",
-                user=str(account["username"]),
-                detail=f"source={provider} name at the provider='{username}' account='{account['username']}'",
-            )
-        username = str(account["username"])
+    # An account already bound to this subject is used under its stored name.
+    username = await _bound_account_name(
+        provider, identity.sub, identity.username, what="subject", action="login.sso_username_changed"
+    )
+    if not username:
+        return None, "several accounts are bound to this subject"
     existing = await db.get_user_by_username(username)
     sso_managed = bool(existing) and (existing.get("auth_provider") or "") == provider
     bound_sub = str((existing or {}).get("external_id") or "") if sso_managed else ""
