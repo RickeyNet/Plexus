@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useLatestConfigBackupsPerHost } from '@/api/configuration';
-import type { DashboardAlert, DashboardTopology, DeviceHealth } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, type DashboardAlert, type DashboardTopology, type DeviceHealth } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
 import { type Issue, buildIssues, issueSummary, watchedSummary } from './criticalIssues';
@@ -25,7 +25,7 @@ const NO_SOURCES: TopologySource[] = [];
 // what is affected and goes to the panel or page with the detail. With
 // nothing wrong it says so, as long as something is being watched.
 export function CriticalIssuesBanner({ devices, alerts, criticalAlertCount, sources = NO_SOURCES, topology }: Props) {
-  const backups = useLatestConfigBackupsPerHost();
+  const backups = useLatestConfigBackupsPerHost(DASHBOARD_REFRESH_MS);
 
   const issues = useMemo(
     () => buildIssues({ devices, alerts, criticalAlertCount, backups: backups.data ?? [], sources, topology }),

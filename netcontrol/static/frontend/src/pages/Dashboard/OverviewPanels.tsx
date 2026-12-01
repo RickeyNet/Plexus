@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { useEChart } from '@/lib/useEChart';
 import { resolveThemeVars, useThemeName } from '@/lib/themeColors';
 
@@ -13,14 +13,28 @@ import {
   countNoun,
   devicesPanelLink,
 } from './dashboardLinks';
-import { HEALTH_COLORS, PANEL_BODY_HEIGHT } from './helpers';
+import { HEALTH_COLORS, PANEL_BODY_HEIGHT, countPingOnly, pingOnlyHint } from './helpers';
 
 /** The "Overall Health" card: the canonical global device-health count. */
-export function OverviewPanels({ devices }: { devices: DeviceHealth[] }) {
+export function OverviewPanels({
+  devices,
+  snmpProfilesLink,
+}: {
+  devices: DeviceHealth[];
+  /** Where to assign an SNMP profile; null when this user cannot (the hint then has no link). */
+  snmpProfilesLink: string | null;
+}) {
+  const pingOnly = useMemo(() => countPingOnly(devices), [devices]);
+  const advice = 'Assign an SNMP profile to their group for CPU, memory and interfaces.';
   return (
     <div className="glass-card card dashboard-overview-card">
       <h3 className="dashboard-overview-title">Overall Health</h3>
       <HealthDonut devices={devices} />
+      {pingOnly > 0 && (
+        <p className="form-help">
+          {pingOnlyHint(pingOnly)} {snmpProfilesLink ? <Link to={snmpProfilesLink}>{advice}</Link> : advice}
+        </p>
+      )}
     </div>
   );
 }
@@ -41,8 +55,9 @@ function HealthDonut({ devices }: { devices: DeviceHealth[] }) {
   // dashboard panels show.
   const slices = useMemo<Slice[]>(() => {
     const value = countDeviceHealthFilters(devices);
-    // Healthy first, as the donut has always drawn them.
-    const order: DeviceHealthFilter[] = ['healthy', 'warning', 'critical', 'unknown'];
+    // Healthy first, as the donut has always drawn them; reachable (up on
+    // the ping only) beside it.
+    const order: DeviceHealthFilter[] = ['healthy', 'reachable', 'warning', 'critical', 'unknown'];
     return order.map((filter) => ({
       filter,
       name: DEVICE_HEALTH_FILTERS.find((f) => f.key === filter)!.label,

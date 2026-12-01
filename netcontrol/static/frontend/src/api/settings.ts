@@ -293,6 +293,8 @@ export interface MonitoringConfig {
   escalation_after_minutes: number;
   escalation_check_interval: number;
   default_cooldown_minutes: number;
+  /** A host with no SNMP or SSH answer is down when it does not answer the ping. */
+  icmp_down_detection: boolean;
 }
 
 export interface MonitoringPollResult {
@@ -639,10 +641,11 @@ export function useUpdateLoginRules() {
 
 // ── Auth config ────────────────────────────────────────────────────────────
 
-export function useAuthConfig() {
+export function useAuthConfig(enabled = true) {
   return useQuery<AuthConfig>({
     queryKey: ['admin', 'auth-config'],
     queryFn: ({ signal }) => apiRequest('/admin/auth-config', { signal }),
+    enabled,
   });
 }
 
@@ -1048,10 +1051,11 @@ export function useDeleteStpRootPolicy() {
 
 // ── Monitoring ─────────────────────────────────────────────────────────────
 
-export function useMonitoringConfig() {
+export function useMonitoringConfig(enabled = true) {
   return useQuery<MonitoringConfig>({
     queryKey: ['admin', 'monitoring'],
     queryFn: ({ signal }) => apiRequest('/admin/monitoring', { signal }),
+    enabled,
   });
 }
 

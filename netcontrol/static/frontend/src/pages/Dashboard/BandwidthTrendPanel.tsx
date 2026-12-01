@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { useTopInterfaces, type TopInterface } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, useTopInterfaces, type TopInterface } from '@/api/dashboard';
 import { ClampedRangeHint } from '@/components/TimeRangeBar';
 import { TimeSeriesChart, type TimeSeries } from '@/lib/echart';
 import { SERIES_COLORS } from '@/lib/themeColors';
@@ -19,7 +19,7 @@ const LINE_COLORS = SERIES_COLORS.slice(0, 5);
 export function BandwidthTrendPanel() {
   const { range: globalRange } = useTimeRange();
   const range = clampPreset(globalRange, TOP_INTERFACE_RANGES);
-  const query = useTopInterfaces({ range, limit: 5 });
+  const query = useTopInterfaces({ range, limit: 5, refetchInterval: DASHBOARD_REFRESH_MS });
   const { data, isPending, error } = query;
 
   const series = useMemo<TimeSeries[]>(() => {
@@ -49,7 +49,7 @@ export function BandwidthTrendPanel() {
 
       {isPending ? (
         <div className="skeleton skeleton-card" style={PANEL_BODY_STYLE} />
-      ) : error ? (
+      ) : error && !data ? (
         <PanelError what="interface bandwidth" query={query} />
       ) : !hasData ? (
         <PanelRangeEmpty

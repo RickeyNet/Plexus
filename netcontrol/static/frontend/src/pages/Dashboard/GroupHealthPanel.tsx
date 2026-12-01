@@ -14,6 +14,8 @@ interface GroupRollup {
   name: string;
   total: number;
   healthy: number;
+  /** Up on the ping, no SNMP health. */
+  reachable: number;
   warning: number;
   bad: number;
   unknown: number;
@@ -33,6 +35,7 @@ export function GroupHealthPanel({ groups, devices }: GroupHealthPanelProps) {
         name,
         total: members.length,
         healthy: c.healthy,
+        reachable: c.reachable,
         warning: c.warning,
         bad: c.critical,
         unknown: c.unknown,
@@ -141,6 +144,7 @@ function GroupTile({ rollup }: { rollup: GroupRollup }) {
         aria-label={`${okPct.toFixed(0)}% healthy`}
       >
         <Bar value={rollup.healthy} total={rollup.total} color={TILE_COLORS.healthy} />
+        <Bar value={rollup.reachable} total={rollup.total} color={TILE_COLORS.reachable} />
         <Bar value={rollup.warning} total={rollup.total} color={TILE_COLORS.warning} />
         <Bar value={rollup.bad} total={rollup.total} color={TILE_COLORS.critical} />
         <Bar value={rollup.unknown} total={rollup.total} color={TILE_COLORS.unknown} />
@@ -157,12 +161,17 @@ function GroupTile({ rollup }: { rollup: GroupRollup }) {
             <Dot color={TILE_COLORS.critical} /> {rollup.bad} {CRITICAL_DOWN_LABEL}
           </CountLink>
         )}
+        {rollup.reachable > 0 && (
+          <CountLink to={link('reachable', rollup.reachable)} label={linkLabel(rollup.reachable, 'reachable ')}>
+            <Dot color={TILE_COLORS.reachable} /> {rollup.reachable} {HEALTH_LABELS.reachable}
+          </CountLink>
+        )}
         {rollup.unknown > 0 && (
           <CountLink to={link('unknown', rollup.unknown)} label={linkLabel(rollup.unknown, 'unknown ')}>
             <Dot color={TILE_COLORS.unknown} /> {rollup.unknown} {HEALTH_LABELS.unknown}
           </CountLink>
         )}
-        {rollup.warning === 0 && rollup.bad === 0 && rollup.unknown === 0 && (
+        {rollup.healthy === rollup.total && (
           <span>
             <Dot color={TILE_COLORS.healthy} /> All healthy
           </span>

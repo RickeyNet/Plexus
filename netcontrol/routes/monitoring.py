@@ -242,6 +242,28 @@ def _poll_backoff_record(host_id: int, *, ok: bool) -> None:
     _POLL_BACKOFF[host_id] = [failures, skip]
 
 
+def _ping_decides_down(host: dict, result: dict, *, cli_answered: bool) -> bool:
+    """Whether a ping with no reply fails this poll (the
+    ``icmp_down_detection`` setting): the host gave no other sign of life.
+
+    Not when SNMP read anything (CPU, memory, uptime, an interface table, a
+    UPS state), an SSH session was read, or an OPNsense source's API gave
+    its health. Not for a host the FDM poller reads either
+    (``hosts.fdm_api_enabled``): its state comes from that poller, and this
+    one would flip it back and forth."""
+    if not state.MONITORING_CONFIG.get("icmp_down_detection", state.MONITORING_DEFAULTS["icmp_down_detection"]):
+        return False
+    if cli_answered or host.get("fdm_api_enabled"):
+        return False
+    snmp_answered = (
+        any(result.get(key) is not None for key in ("cpu_percent", "memory_percent", "uptime_seconds"))
+        or bool(result.get("if_up_count"))
+        or bool(result.get("if_details"))
+        or bool(result.get("ups"))
+    )
+    return not snmp_answered and not result.get("opnsense_health")
+
+
 async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     """Poll a single host for CPU, memory, interfaces, VPN, and routes via SNMP + SSH."""
     import netmiko
@@ -634,6 +656,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     cli_host = bool(cred) and supports_cli(host.get("device_type"))
     snmp_answered = result["cpu_percent"] is not None or result["if_up_count"] > 0
     cli_now = time.monotonic()
+    # An SSH session that was read this poll: the host answered.
+    cli_answered = False
     if cli_host and snmp_answered and not _cli_poll_due(host["id"], cli_now):
         _carry_cli_result(host["id"], result)
     elif cli_host:
@@ -761,6 +785,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 ssh_outputs.get("route_summary_count"),
             )
             _CLI_POLL_STATE[host["id"]] = (cli_now, {key: result[key] for key in _CLI_RESULT_KEYS})
+            cli_answered = True
 
         except Exception as exc:
             # The next poll reads again; nothing stale is carried meanwhile.
@@ -794,14 +819,18 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
         result["icmp_rtt_ms"] = icmp_result["rtt_ms"]
         result["response_time_ms"] = icmp_result["rtt_ms"]
         result["packet_loss_pct"] = icmp_result["packet_loss_pct"]
-        # ICMP-only hosts (no SNMP/SSH credentials) rely on ping alone for
-        # liveness - promote ICMP failure to a real poll error so the
-        # availability state machine flips them to "down".
-        is_icmp_only = host.get("device_type") == "icmp_only"
-        if is_icmp_only:
-            if not icmp_result["alive"]:
-                result["poll_status"] = "error"
-                result["poll_error"] = icmp_result["error"] or "host did not respond to ICMP"
+        # A ping with no reply fails the poll of a host that has nothing else
+        # to tell it is up, so the availability state machine flips it to
+        # "down": always for an ICMP-only host, and for any other host that
+        # gave no SNMP, SSH or API answer (_ping_decides_down). The second
+        # only when the ping ran: a ping that could not be sent (no socket
+        # permission, a bad address) says nothing about the host.
+        if not icmp_result["alive"] and (
+            host.get("device_type") == "icmp_only"
+            or (not icmp_result["error"] and _ping_decides_down(host, result, cli_answered=cli_answered))
+        ):
+            result["poll_status"] = "error"
+            result["poll_error"] = icmp_result["error"] or "host did not respond to ICMP"
     else:
         # ICMP disabled or icmplib missing - fall back to the prior wall-clock
         # signal so dashboards built on response_time_ms keep working.

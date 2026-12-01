@@ -115,7 +115,9 @@ export type JobStatus =
   | 'pending_approval'
   | 'queued'
   | 'running'
-  | 'completed'
+  | 'success'
+  /** Some devices finished and some failed. */
+  | 'partial'
   | 'failed'
   | 'cancelled'
   | 'denied'
@@ -148,6 +150,9 @@ export interface Job {
   approved_at?: string | null;
   approval_comment?: string | null;
   finished_at?: string | null;
+  /** Devices the job finished on and failed on (set when it ends). */
+  hosts_ok?: number | null;
+  hosts_failed?: number | null;
 }
 
 export interface JobLaunchBody {

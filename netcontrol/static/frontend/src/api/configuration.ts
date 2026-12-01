@@ -212,11 +212,12 @@ export function useConfigSnapshot(snapshotId: number | null) {
   });
 }
 
-export function useConfigBackupSummary(enabled = true) {
+export function useConfigBackupSummary(enabled = true, refetchInterval: number | false = false) {
   return useQuery<ConfigBackupSummary>({
     queryKey: ['config-backup-summary'],
     queryFn: ({ signal }) => apiRequest('/config-backups/summary', { signal }),
     enabled,
+    refetchInterval,
   });
 }
 
@@ -236,10 +237,11 @@ export function useConfigBackups(limit = 100) {
   });
 }
 
-export function useLatestConfigBackupsPerHost() {
+export function useLatestConfigBackupsPerHost(refetchInterval: number | false = false) {
   return useQuery<ConfigBackup[]>({
     queryKey: ['config-backups', 'latest-per-host'],
     queryFn: ({ signal }) => apiRequest('/config-backups/latest-per-host', { signal }),
+    refetchInterval,
   });
 }
 

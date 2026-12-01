@@ -21,6 +21,7 @@ import {
   compareJobsDesc,
   isJobCancellable,
   isJobRetryable,
+  jobDeviceCounts,
   jobTargetLabel,
   parseDeps,
   priorityLabel,
@@ -35,7 +36,8 @@ type StatusFilter =
   | 'pending_approval'
   | 'queued'
   | 'running'
-  | 'completed'
+  | 'success'
+  | 'partial'
   | 'failed'
   | 'cancelled'
   | 'denied';
@@ -119,7 +121,8 @@ export function JobsTab() {
           <option value="pending_approval">Awaiting approval</option>
           <option value="queued">Queued</option>
           <option value="running">Running</option>
-          <option value="completed">Completed</option>
+          <option value="success">Success</option>
+          <option value="partial">Partial</option>
           <option value="failed">Failed</option>
           <option value="cancelled">Cancelled</option>
           <option value="denied">Denied</option>
@@ -240,6 +243,7 @@ function JobRow({
 }) {
   const showPri = job.priority != null && job.priority !== 2;
   const deps = parseDeps(job.depends_on);
+  const deviceCounts = jobDeviceCounts(job);
   const timeLabel = job.started_at ? `Started: ${formatBackendDateTime(job.started_at)}` :
     job.queued_at ? `Queued: ${formatBackendDateTime(job.queued_at)}` : '';
   return (
@@ -255,6 +259,7 @@ function JobRow({
         <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
           {jobTargetLabel(job)} • {timeLabel} •{' '}
           <StatusBadge status={job.status} size="sm" />
+          {deviceCounts && <> ({deviceCounts})</>}
           {job.dry_run
             ? <> • <span style={{ color: 'var(--warning)' }}>DRY RUN</span></>
             : <> • <span style={{ color: 'var(--danger)' }}>COMMIT</span></>}

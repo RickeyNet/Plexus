@@ -95,9 +95,13 @@ queued.
 
 A Python task can also declare its inputs in code (`parameters_schema`, see
 [Writing playbooks](writing-playbooks.md#run-inputs-and-dry-run)). The built-in
-**Enable NetFlow Export** task does. Its fields show under **Run inputs**
+tasks that change devices do: all four declare the two
+[device session inputs](#device-sessions-of-the-built-in-tasks), and
+**Enable NetFlow Export** its collector settings. These fields show under **Run inputs**
 with a note; a change you save there overrides the code, and removing every
-field goes back to the code version.
+field goes back to the code version. A schema saved before a code input
+was added does not have it: add the field by hand (same name and type) or
+remove every field.
 
 A secret input stores only the reference (`{{secret.NAME}}`) on the job. The
 value is decrypted when the job starts and removed from the job log. A
@@ -305,8 +309,33 @@ only **Run and commit**, with a warning. After launch the job output opens.
 **Commit** badge, the status, the job's inputs (secret inputs by name only)
 and the log. While the job is queued or running
 the log streams in and the window shows **Streaming**. An early log line
-states the mode (`DRY-RUN` or `LIVE MODE`). When the job ends a `[Job Complete]` line appears. For the
+states the mode (`DRY-RUN` or `LIVE MODE`). When the job ends a `[Job Complete]` line appears,
+with the status the job ended in. For the
 stream protocol see [WebSocket usage](websocket-usage.md).
+
+### The summary at the end of the log
+
+A Python task's log ends with a summary of its devices:
+
+```
+============================================================
+Summary: 3 of 4 devices finished, 1 failed. Failed devices:
+sw-access-2: Error configuring sw-access-2 (192.0.2.12): Pattern not detected: 'sw-access-2#' in output
+```
+
+- The first line counts the devices that finished, the ones that failed and,
+  when there are any, the ones the task reported nothing for. It is green
+  when every device finished, amber when some did not, and red when none
+  did.
+- Each failed device follows on a red line of its own with its error, as
+  the task logged it further up. A long error is cut to its first line and
+  300 characters; several errors of one device are joined with `|` (at most
+  three). The full text, with any traceback, is in the log above.
+- A device counts as failed when the task logged an error for it, even if
+  it went on to finish.
+- A task that reports no result for any device (it logs no error for a
+  device and no `Finished processing` line) gets no summary. Ansible tasks
+  end with Ansible's own play recap instead.
 
 The buttons at the bottom of the window:
 
@@ -314,12 +343,63 @@ The buttons at the bottom of the window:
 |---|---|---|
 | **Copy Output** | There is output | Copies the log as text. |
 | **Cancel Job** | Awaiting approval, queued or running | Stops the job after you confirm. |
-| **Retry** | Failed, cancelled or denied | Starts a new job with the same task, targets, credential, instructions, inputs, priority and mode. Dependencies are not copied. A task that requires approval asks for it again. |
+| **Retry** | Failed, partial, cancelled or denied | Starts a new job with the same task, targets, credential, instructions, inputs, priority and mode. A partial job runs again on all its devices, the ones that finished included. Dependencies are not copied. A task that requires approval asks for it again. |
 | **Run Live** | A finished dry run | Starts the same new job as **Retry**, but live, after you confirm. |
 
 The job row has **Cancel** and **Retry** buttons too. A job that needed
 approval shows an **Approval** block: waiting, or who approved or denied it,
 when, and the comment.
+
+## Device sessions of the built-in tasks
+
+**SNMPv3 Configurator**, **Template Configurator**, **VLAN 1 Remediation**
+and **Enable NetFlow Export** open one SSH session per device, in the same
+way.
+
+**Time.** A device has up to 120 seconds to answer one command or one
+configuration push, and up to 300 seconds to save its configuration. These
+are limits, not delays: a step ends when the device answers. The connection
+itself keeps its limits (10 seconds to connect, 30 for the login).
+
+**A device that answers in a form Plexus does not expect.** Plexus waits for
+the device to repeat each command and then to show its prompt. When that
+wait ends without a match although the device's last output is a prompt:
+
+- A show command is read once more, up to any prompt (a line that ends in
+  `#` or `>`). The log has an amber line that says so.
+- A save is done once more without the wait for the repeated command, with
+  an amber line.
+- A configuration push is never sent a second time, because lines sent
+  twice are not safe for every configuration. The device fails, and its
+  error line names the input below.
+
+Both inputs below are off by default. Tick them under **Task Inputs** when
+you launch the job; **Retry** keeps them as they were.
+
+| Input | What it does |
+|---|---|
+| **Log the device session** | Adds one line per device to the end of that device's part of the log, **Device session:**, with everything the device sent during the session: banners, prompts, each command as the device repeated it, and the output. A failed login is logged too. A long session keeps its last 256 KB. |
+| **Relaxed prompt matching** | Plexus does not wait for the device to repeat each command, in any step of the session. Use it for a device that fails with `Pattern not detected` although it answers, for example because console messages land in the middle of a command. Without that wait, a line the device answers with a question (`[confirm]`) is followed by the next lines at once, so read the template first. |
+
+The session log follows the rules of the job log: it is read under
+[Device secrets in job output](#device-secrets-in-job-output), it holds the
+configuration lines the task sent, with their keys, and it is deleted with
+the job. The login password and the enable secret are replaced by
+`********` before the log is stored.
+
+An error line of these tasks ends with the device's last output, up to five
+lines, which shows what the device was waiting for:
+
+```
+Error configuring sw-access-2 (192.0.2.12): Pattern not detected: 'sw-access-2#' in output.
+Last output from the device:
+copy running-config startup-config
+Destination filename [startup-config]?
+```
+
+A task of your own gets the two inputs and the same session by using
+`run_device_session` (see
+[Writing playbooks](writing-playbooks.md#device-sessions)).
 
 ## Reading the job list
 
@@ -333,8 +413,9 @@ the jobs it waits for.
 | `pending_approval` | Amber | Waiting for approval (see [Approvals](#approvals)). It does not run until approved. |
 | `queued` | Grey | Waiting for a free slot or for its dependencies. |
 | `running` | Blue, with a live dot | Running now. |
-| `success` | Green | Finished without the failures below. |
-| `failed` | Red | A Python task raised an error or every host that reported failed. An Ansible task failed on any host. Or setup failed: no credential, a missing secret, no hosts. |
+| `success` | Green | Finished, and no device failed. |
+| `partial` | Amber | A Python task finished on some devices and failed on others. The [summary](#the-summary-at-the-end-of-the-log) at the end of the log names the failed ones. |
+| `failed` | Red | A Python task raised an error outside its devices, or devices failed and none finished. An Ansible task failed on any host. Or setup failed: no credential, a missing secret, no hosts. |
 | `cancelled` | Grey | Stopped by a user. |
 | `denied` | Red | Its approval was denied. It never ran. |
 
@@ -342,7 +423,7 @@ When jobs are queued or running, a **Queue** panel above the list shows
 running jobs against the limit (for example `2/4 running`) and the queued
 jobs with their priority.
 
-Filters: the search box (task, group, status), the status list, **Dry+Live**
+When a device failed, the row shows the counts after the status, for example `(3 finished, 1 failed)`. Filters: the search box (task, group, status), the status list, **Dry+Live**
 / **Dry Run only** / **Live only**, and **All time**, **Today**, **Last 7
 days** or **Last 30 days**.
 
@@ -351,8 +432,20 @@ days** or **Last 30 days**.
 - **Concurrency.** At most 4 jobs run at once. The server setting
   `APP_MAX_CONCURRENT_JOBS` changes this. Waiting jobs start by priority,
   then by queue time.
+- **One device failing.** Devices are worked on several at a time (5 by
+  default; the server setting `APP_PLAYBOOK_HOST_CONCURRENCY` changes
+  this). A device that cannot be reached, refuses the login, stops
+  answering or raises an error in the task fails alone: its error is one
+  red line in the log with the device's name, and the other devices are
+  finished as usual. The job then ends as `partial`, or as `failed` when
+  no device finished, and the summary at the end of the log lists the
+  failed devices with their errors. A device that failed
+  after it began to send commands may hold part of the configuration, not
+  saved; the error line says so. Run the job again for that device. For
+  the time a device gets to answer, see
+  [Device sessions of the built-in tasks](#device-sessions-of-the-built-in-tasks).
 - **Dependencies.** A job with **Depends On** waits until every listed job
-  has status `success`. If one fails or is cancelled, the job stays queued
+  has status `success`. If one fails, ends as `partial` or is cancelled, the job stays queued
   until you cancel it. While it waits at the front of the queue, the jobs
   behind it wait too.
 - **Credentials are personal.** Each user sees and uses only the
@@ -381,7 +474,7 @@ days** or **Last 30 days**.
   effort: a value the device changes in another way (wrapped, hashed, part
   of a longer encoded blob) is not recognized, so do not echo secrets back
   in commands.
-- **After a live job.** When a live job succeeds, Plexus waits 15 seconds and
+- **After a live job.** When a live job ends as `success` or `partial`, Plexus waits 15 seconds and
   re-polls the inventory hosts by SNMP if SNMP discovery is on for their
   group.
 - **Server restart.** A job that was running when the server stopped is
@@ -395,7 +488,7 @@ days** or **Last 30 days**.
   back the next time the task list loads.
 - **No scheduling.** Jobs start when you launch them. There is no job
   schedule.
-- **Retention.** Finished jobs (`success`, `failed`, `cancelled`, `denied`) older
+- **Retention.** Finished jobs (`success`, `partial`, `failed`, `cancelled`, `denied`) older
   than the retention period are deleted. The default and minimum is 30
   days. An admin sets it under **Settings > System > Job history**. The
   cleanup runs at startup and every 6 hours.

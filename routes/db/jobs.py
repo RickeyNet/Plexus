@@ -283,7 +283,7 @@ async def delete_expired_jobs(retention_days: int) -> int:
         cursor = await db.execute(
             """
             DELETE FROM jobs
-            WHERE status IN ('success', 'failed', 'cancelled', 'denied')
+            WHERE status IN ('success', 'partial', 'failed', 'cancelled', 'denied')
               AND COALESCE(finished_at, started_at, queued_at) IS NOT NULL
               AND COALESCE(finished_at, started_at, queued_at)::timestamp <= (NOW() - (?::int * INTERVAL '1 day'))
             """,
@@ -524,7 +524,7 @@ async def get_dashboard_stats() -> dict:
                    COUNT(*),
                    COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0),
                    COALESCE(SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END), 0),
-                   COALESCE(SUM(CASE WHEN status IN ('success', 'failed') THEN 1 ELSE 0 END), 0)
+                   COALESCE(SUM(CASE WHEN status IN ('success', 'partial', 'failed') THEN 1 ELSE 0 END), 0)
                FROM jobs"""
         )
         row = await cursor.fetchone()

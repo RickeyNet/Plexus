@@ -5,6 +5,9 @@ import { canUseFeature } from '@/lib/tabGating';
 import type { BackupState } from './backupRollup';
 import { CRITICAL_DOWN_LABEL, HEALTH_LABELS, ISSUE_ANCHORS, countDeviceHealth, type HealthStatus } from './helpers';
 
+// countNoun lives with the health helpers (the ping-only hint uses it too).
+export { countNoun } from './helpers';
+
 // Where each count on the Dashboard links to, already filtered to what it
 // counted. Most device and backup counts open a Dashboard panel with its
 // filter selected (only the Dashboard's own data reproduces those sets);
@@ -23,13 +26,14 @@ export const HEALTH_STATUS_PARAM = 'health';
 export const BACKUP_STATE_PARAM = 'backups';
 
 /** A device health bucket the Dashboard filters by; `critical` is critical and down together. */
-export type DeviceHealthFilter = 'critical' | 'warning' | 'healthy' | 'unknown';
+export type DeviceHealthFilter = 'critical' | 'warning' | 'healthy' | 'reachable' | 'unknown';
 
 /** The buckets in the order the panels list them, with their labels. */
 export const DEVICE_HEALTH_FILTERS: readonly { key: DeviceHealthFilter; label: string }[] = [
   { key: 'critical', label: CRITICAL_DOWN_LABEL },
   { key: 'warning', label: HEALTH_LABELS.warning },
   { key: 'healthy', label: HEALTH_LABELS.healthy },
+  { key: 'reachable', label: HEALTH_LABELS.reachable },
   { key: 'unknown', label: HEALTH_LABELS.unknown },
 ];
 
@@ -41,7 +45,13 @@ export function deviceHealthFilterOf(status: HealthStatus): DeviceHealthFilter {
 /** How many devices fall in each bucket. */
 export function countDeviceHealthFilters(devices: readonly DeviceHealth[]): Record<DeviceHealthFilter, number> {
   const c = countDeviceHealth(devices);
-  return { critical: c.critical + c.down, warning: c.warning, healthy: c.healthy, unknown: c.unknown };
+  return {
+    critical: c.critical + c.down,
+    warning: c.warning,
+    healthy: c.healthy,
+    reachable: c.reachable,
+    unknown: c.unknown,
+  };
 }
 
 /** Reads a bucket parameter; null when absent or not a bucket. */
@@ -107,9 +117,4 @@ export function dashboardLinkAccess(auth: AuthStatus | undefined): DashboardLink
     monitoring: canUseFeature('monitoring', auth),
     topology: canUseFeature('topology', auth),
   };
-}
-
-/** "3 devices", "1 device". */
-export function countNoun(n: number, one: string, many: string): string {
-  return `${n} ${n === 1 ? one : many}`;
 }

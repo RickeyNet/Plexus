@@ -51,11 +51,16 @@ export function groupDevices(groups: readonly DashboardGroup[], devices: readonl
   return ungrouped ? [...byKey.values(), ungrouped] : [...byKey.values()];
 }
 
-export type HealthStatus = 'healthy' | 'warning' | 'critical' | 'down' | 'unknown';
+export type HealthStatus = 'healthy' | 'reachable' | 'warning' | 'critical' | 'down' | 'unknown';
 
-/** Theme token for each health status (dashboard tiles, rollups, donut). */
+/**
+ * Theme token for each health status (dashboard tiles, rollups, donut).
+ * Reachable (up on the ping, nothing more known) takes the info blue: an
+ * up state, set apart from the green of a device whose health was read.
+ */
 export const HEALTH_COLORS: Record<HealthStatus, string> = {
   healthy: 'var(--success)',
+  reachable: 'var(--info)',
   warning: 'var(--warning)',
   critical: 'var(--danger)',
   down: 'var(--danger)',
@@ -65,6 +70,7 @@ export const HEALTH_COLORS: Record<HealthStatus, string> = {
 /** Display name of each health status, used by every dashboard panel. */
 export const HEALTH_LABELS: Record<HealthStatus, string> = {
   healthy: 'Healthy',
+  reachable: 'Reachable',
   warning: 'Warning',
   critical: 'Critical',
   down: 'Down',
@@ -109,7 +115,42 @@ export function classifyDeviceHealth(poll: DeviceHealth | undefined | null): Hea
     return 'warning';
   }
   if (cpu != null || mem != null) return 'healthy';
+  // Polled and up on the ping, but no SNMP health to judge.
+  if (poll.poll_status === 'ok' && poll.icmp_alive) return 'reachable';
   return 'unknown';
+}
+
+/** The last poll got SNMP data: CPU, memory or interface counts. */
+export function hasSnmpData(d: DeviceHealth): boolean {
+  return (
+    d.cpu_percent != null ||
+    d.memory_percent != null ||
+    (d.if_up_count ?? 0) > 0 ||
+    (d.if_down_count ?? 0) > 0
+  );
+}
+
+/**
+ * Devices that answered the ping and gave no SNMP data. The Overall Health
+ * panel's ping-only hint counts them. A device with no ping reply is left
+ * out: it is not known to answer anything.
+ */
+export function countPingOnly(devices: readonly DeviceHealth[]): number {
+  let n = 0;
+  for (const d of devices) {
+    if (!hasSnmpData(d) && classifyDeviceHealth(d) === 'reachable') n++;
+  }
+  return n;
+}
+
+/** "3 devices", "1 device". */
+export function countNoun(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** First sentence of the ping-only hint: "3 devices answer ping only." */
+export function pingOnlyHint(n: number): string {
+  return `${countNoun(n, 'device answers', 'devices answer')} ping only.`;
 }
 
 export type SortBy = 'severity' | 'name' | 'cpu' | 'memory';
@@ -120,12 +161,13 @@ export const SEVERITY_ORDER: Record<HealthStatus, number> = {
   critical: 1,
   warning: 2,
   unknown: 3,
-  healthy: 4,
+  reachable: 4,
+  healthy: 5,
 };
 
 /** How many devices fall in each health status. */
 export function countDeviceHealth(devices: readonly DeviceHealth[]): Record<HealthStatus, number> {
-  const counts: Record<HealthStatus, number> = { healthy: 0, warning: 0, critical: 0, down: 0, unknown: 0 };
+  const counts: Record<HealthStatus, number> = { healthy: 0, reachable: 0, warning: 0, critical: 0, down: 0, unknown: 0 };
   for (const d of devices) counts[classifyDeviceHealth(d)]++;
   return counts;
 }

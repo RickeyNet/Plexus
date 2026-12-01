@@ -17,6 +17,8 @@ export const SETUP_LINKS = {
   discovery: '/inventory?open=discovery',
   snmpProfiles: '/inventory?open=snmp-profiles',
   monitoring: '/settings/monitoring',
+  /** Settings > Authentication, where the service credential is chosen. */
+  authentication: '/settings/auth',
   backupPolicy: '/configuration/backups?add=policy',
   notifications: '/settings/notifications',
   netflow: '/settings/netflow',
@@ -34,8 +36,14 @@ export interface SetupInputs {
   sources?: readonly TopologySource[];
   /** stats.total_hosts of GET /api/dashboard. */
   totalHosts?: number;
-  /** device_health of GET /api/dashboard: devices with an SNMP poll. */
+  /** device_health of GET /api/dashboard: devices with a poll result. */
   polledDevices?: number;
+  /** `enabled` of GET /api/admin/monitoring (requested for admins only). */
+  pollingEnabled?: boolean;
+  /** Rows of device_health with SNMP data (hasSnmpData). */
+  snmpDevices?: number;
+  /** service_credential_id of GET /api/admin/auth-config is set (requested for admins only). */
+  serviceCredentialSet?: boolean;
   /** GET /api/admin/snmp-profiles. */
   snmpProfiles?: number;
   /** GET /api/config-backups/summary. */
@@ -47,13 +55,23 @@ export interface SetupInputs {
   flowCollectorEnabled?: boolean;
 }
 
-export type SetupStepKey = 'source' | 'collection' | 'devices' | 'polling' | 'backups' | 'notifications';
+export type SetupStepKey =
+  | 'source'
+  | 'collection'
+  | 'devices'
+  | 'polling'
+  | 'snmp'
+  | 'credential'
+  | 'backups'
+  | 'notifications';
 
 export interface SetupLink {
   to: string;
   label: string;
   /** Opens the app-wide Add source dialog instead of following `to`, when the user may add one. */
   addSource?: boolean;
+  /** Switches monitoring polling on in place instead of following `to`. */
+  enablePolling?: boolean;
 }
 
 export interface SetupStep {
@@ -79,6 +97,20 @@ export function hasCollected(s: TopologySource, now: number = Date.now()): boole
   if (!isConnectedSource(s)) return false;
   const health = classifySourceHealth(s, now);
   return health !== 'never' && health !== 'failed';
+}
+
+function hasNoSnmpProfile(inp: SetupInputs): boolean {
+  return inp.snmpProfiles === undefined || inp.snmpProfiles === 0;
+}
+
+/**
+ * Where to get SNMP data: create a profile when there is none, else assign
+ * one to a group. Shared by the setup step and the Not set up yet entry.
+ */
+function snmpAction(inp: SetupInputs): SetupLink {
+  return hasNoSnmpProfile(inp)
+    ? { to: SETUP_LINKS.snmpProfiles, label: 'Create an SNMP profile' }
+    : { to: SETUP_LINKS.snmpProfiles, label: 'Assign a profile to a group' };
 }
 
 /**
@@ -118,20 +150,35 @@ export function buildSetupSteps(inp: SetupInputs, now: number = Date.now()): Set
     });
   }
 
-  if (isAdmin && can.inventory && inp.polledDevices !== undefined) {
-    // With no profile the first thing to do is create one; with one, assign
-    // it to a group and switch polling on.
-    const noProfile = inp.snmpProfiles === undefined || inp.snmpProfiles === 0;
+  if (isAdmin && inp.pollingEnabled !== undefined) {
     steps.push({
       key: 'polling',
+      title: 'Turn on polling',
+      why: 'Every inventory device is pinged for reachability and response time. SNMP and SSH add the rest.',
+      done: inp.pollingEnabled,
+      action: { to: SETUP_LINKS.monitoring, label: 'Turn on polling', enablePolling: true },
+    });
+  }
+
+  if (isAdmin && can.inventory && inp.snmpDevices !== undefined) {
+    steps.push({
+      key: 'snmp',
       title: 'Poll devices with SNMP',
-      why: noProfile
+      why: hasNoSnmpProfile(inp)
         ? 'An SNMP profile holds the credentials for health, interface and response-time polling.'
-        : 'Assign an SNMP profile to an inventory group and turn on polling to fill the health charts.',
-      done: inp.polledDevices > 0,
-      action: noProfile
-        ? { to: SETUP_LINKS.snmpProfiles, label: 'Create an SNMP profile' }
-        : { to: SETUP_LINKS.monitoring, label: 'Polling settings' },
+        : 'Assign an SNMP profile to an inventory group to read CPU, memory and interfaces of its devices.',
+      done: inp.snmpDevices > 0,
+      action: snmpAction(inp),
+    });
+  }
+
+  if (isAdmin && inp.serviceCredentialSet !== undefined) {
+    steps.push({
+      key: 'credential',
+      title: 'Set a service credential',
+      why: 'The SSH part of the poll (VPN tunnels and routes) signs in with it.',
+      done: inp.serviceCredentialSet,
+      action: { to: SETUP_LINKS.authentication, label: 'Authentication settings' },
     });
   }
 
@@ -201,7 +248,7 @@ export const PANEL_TITLES: Record<PanelKey, string> = {
   health: 'Device Health',
 };
 
-/** Panels whose data is the SNMP polls of inventory devices. */
+/** Panels whose data is the polls of inventory devices. */
 const DEVICE_PANELS = ['overview', 'groups', 'response', 'bandwidth', 'devices', 'health'] as const;
 
 export interface PanelPending {
@@ -232,17 +279,33 @@ export function panelVisibility(inp: SetupInputs, pending: PanelPending): Record
 
   const out = { talkers, backups } as Record<PanelKey, PanelVisibility>;
   for (const key of DEVICE_PANELS) out[key] = devices;
+  // Interface counters come only from SNMP: a fleet that answers ping only
+  // has no interface to rank.
+  if (devices === 'shown' && inp.snmpDevices === 0) out.bandwidth = 'hidden';
   return out;
 }
 
 export interface NotSetUpEntry {
   /** Stable key: the prerequisite. */
-  key: 'polling' | 'flows' | 'backups';
+  key: 'polling' | 'snmp' | 'flows' | 'backups';
   /** The hidden panels, by title, in page order. */
   panels: string[];
   needs: string;
-  /** Where to set it up; absent when this user cannot. */
+  /** Where to set it up; absent when this user cannot or nothing is left to do. */
   action?: SetupLink;
+  /** Tell the user to ask an administrator: there is no action and the user is not one. */
+  askAdmin: boolean;
+}
+
+/**
+ * The polling entry's next step: the polling settings when polling is known
+ * to be off, else discovery when there are no hosts, else none (the first
+ * poll is on its way).
+ */
+function pollingAction(inp: SetupInputs): SetupLink | undefined {
+  if (inp.isAdmin && inp.pollingEnabled === false) return { to: SETUP_LINKS.monitoring, label: 'Polling settings' };
+  if (inp.can.inventory && inp.totalHosts === 0) return { to: SETUP_LINKS.discovery, label: 'Discover devices' };
+  return undefined;
 }
 
 /** The hidden panels grouped by what they need, with where to set it up. */
@@ -251,23 +314,33 @@ export function notSetUpEntries(
   inp: SetupInputs,
 ): NotSetUpEntry[] {
   const out: NotSetUpEntry[] = [];
-  const devicePanels = DEVICE_PANELS.filter((k) => vis[k] === 'hidden').map((k) => PANEL_TITLES[k]);
+  const add = (entry: Omit<NotSetUpEntry, 'askAdmin'>) =>
+    out.push({ ...entry, askAdmin: !entry.action && !inp.isAdmin });
+  // No polled device hides every device panel; polled devices with no SNMP
+  // data hide only Busiest Interfaces.
+  const noPolls = inp.polledDevices === 0;
+  const devicePanels = noPolls
+    ? DEVICE_PANELS.filter((k) => vis[k] === 'hidden').map((k) => PANEL_TITLES[k])
+    : [];
   if (devicePanels.length) {
-    const noProfile = inp.snmpProfiles === undefined || inp.snmpProfiles === 0;
-    out.push({
+    add({
       key: 'polling',
       panels: devicePanels,
-      needs: 'Inventory devices polled over SNMP.',
-      action:
-        inp.isAdmin && inp.can.inventory
-          ? noProfile
-            ? { to: SETUP_LINKS.snmpProfiles, label: 'Create an SNMP profile' }
-            : { to: SETUP_LINKS.monitoring, label: 'Polling settings' }
-          : undefined,
+      needs:
+        'Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default).',
+      action: pollingAction(inp),
+    });
+  }
+  if (!noPolls && vis.bandwidth === 'hidden') {
+    add({
+      key: 'snmp',
+      panels: [PANEL_TITLES.bandwidth],
+      needs: 'An SNMP profile assigned to an inventory group.',
+      action: inp.isAdmin && inp.can.inventory ? snmpAction(inp) : undefined,
     });
   }
   if (vis.talkers === 'hidden') {
-    out.push({
+    add({
       key: 'flows',
       panels: [PANEL_TITLES.talkers],
       needs: 'The NetFlow / sFlow collector switched on.',
@@ -275,7 +348,7 @@ export function notSetUpEntries(
     });
   }
   if (vis.backups === 'hidden') {
-    out.push({
+    add({
       key: 'backups',
       panels: [PANEL_TITLES.backups],
       needs: 'A configuration backup policy.',

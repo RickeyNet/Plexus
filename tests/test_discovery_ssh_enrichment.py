@@ -290,9 +290,11 @@ class _FakeNmcShow(_FakeShow):
     `about` are read in one session (``_run_show_commands``). Output shapes
     as confirmed on an NMC3 in a Smart-UPS SRT; values invented."""
 
-    def __init__(self, upsabout: str, about: str = "") -> None:
+    def __init__(self, upsabout: str, about: str = "", system: str = "") -> None:
         super().__init__("")
         self.outputs = {"upsabout": upsabout, "about": about or ABOUT_CARD}
+        if system:
+            self.outputs["system"] = system
         self.sessions: list[tuple[dict, dict, tuple[str, ...], dict]] = []
 
     async def __call__(self, host, credentials, command, **kwargs):
@@ -320,6 +322,16 @@ ABOUT_CARD = (
 )
 
 
+def _system_output(name: str) -> str:
+    """`system` on the card (layout assumed from the vendor's CLI guide, not
+    confirmed on a card): the system name SNMP reports as sysName."""
+    return (
+        f"E000: Success\nName:           {name}\nContact:        Unknown\nLocation:       Unknown\n"
+        "Message:\nUser:           example\nUp Time:        0 Days 21 Hours 21 Minutes\n"
+        "Stat:           P+ N4+ N6+ A+\n"
+    )
+
+
 @pytest.mark.asyncio
 async def test_unknown_ssh_device_that_is_an_apc_card_is_identified(monkeypatch):
     # No SNMP profile yet: the platform is unknown, so a Cisco session runs
@@ -334,7 +346,7 @@ async def test_unknown_ssh_device_that_is_an_apc_card_is_identified(monkeypatch)
 
     assert [call[2] for call in show.calls] == ["show version"]
     # The UPS and the card are read in one more login, not one per command.
-    assert [session[2] for session in show.sessions] == [("upsabout", "about")]
+    assert [session[2] for session in show.sessions] == [("upsabout", "about", "system")]
     assert all(call[3]["enable_optional"] is True for call in show.calls)
     assert show.sessions[0][3]["enable_optional"] is True and show.sessions[0][3]["autodetect"] is False
     assert host["device_type"] == "apc_ups"
@@ -391,6 +403,48 @@ async def test_apc_card_version_falls_back_and_never_blocks_the_ups(monkeypatch,
     assert host["device_type"] == "apc_ups"
     assert host["serial_number"] == "ZA0000000001"
     assert host.get("software_version") == version
+
+
+@pytest.mark.asyncio
+async def test_apc_card_read_over_ssh_gets_its_system_name(monkeypatch):
+    # SNMP did not answer the scan, so nothing read sysName: the UPS had its
+    # model, serial and version but kept the placeholder name.
+    show = _FakeNmcShow(UPSABOUT_SRT, system=_system_output("ups-rack-a"))
+    show.install(monkeypatch)
+    host = _ssh_probe_hit("192.0.2.33")
+    host["device_type"] = "unknown"
+
+    await inventory._enrich_with_show_version(host, SERVICE)
+
+    assert host["device_type"] == "apc_ups"
+    assert (host["hostname"], host["sys_name"]) == ("ups-rack-a", "ups-rack-a")
+    # The planner takes it for the device's own name and renames the host.
+    assert inventory._normalize_discovered_entry(host)["sys_name_norm"] == "ups-rack-a"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "system",
+    [
+        _system_output("Unknown"),  # the card's factory name, the same on every card
+        "E102: Parameter Error\n",
+        "(command failed: ReadTimeout)",
+        "",  # `system` not answered at all
+    ],
+)
+async def test_apc_card_without_a_system_name_keeps_the_placeholder(monkeypatch, system):
+    show = _FakeNmcShow(UPSABOUT_SRT, system=system)
+    show.install(monkeypatch)
+    host = _ssh_probe_hit("192.0.2.34")
+    host["device_type"] = "unknown"
+
+    await inventory._enrich_with_show_version(host, SERVICE)
+
+    assert host["device_type"] == "apc_ups"
+    assert host["serial_number"] == "ZA0000000001"
+    assert host["hostname"] == "discovered-192-0-2-34"
+    assert not host.get("sys_name")
+    assert inventory._normalize_discovered_entry(host)["sys_name_norm"] == ""
 
 
 @pytest.mark.asyncio

@@ -4,9 +4,10 @@ import type { DashboardResponse } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 import { useSnmpProfiles } from '@/api/inventory';
 import { useFlowStatus } from '@/api/networkTools';
-import { useNotificationChannels } from '@/api/settings';
+import { useAuthConfig, useMonitoringConfig, useNotificationChannels } from '@/api/settings';
 import { canUseFeature } from '@/lib/tabGating';
 
+import { hasSnmpData } from './helpers';
 import {
   type NotSetUpEntry,
   type PanelKey,
@@ -29,7 +30,8 @@ export interface SetupGuide {
 /**
  * Gathers what the setup guide reads. Each request is made only when the
  * user may make it: SNMP profiles need the inventory feature, notification
- * channels are admin-only, backups and flows have their own features. The
+ * channels and the monitoring and authentication settings are admin-only,
+ * backups and flows have their own features. The
  * Dashboard already holds the dashboard response and the topology sources
  * (requested only with the topology feature) and passes them in.
  */
@@ -56,6 +58,11 @@ export function useSetupGuide(
   const profiles = useSnmpProfiles(wantProfiles);
   const wantChannels = authKnown && isAdmin;
   const channels = useNotificationChannels(wantChannels, false);
+  // The monitoring and authentication settings are admin-only.
+  const wantMonitoring = authKnown && isAdmin;
+  const monitoring = useMonitoringConfig(wantMonitoring);
+  const wantAuthConfig = authKnown && isAdmin;
+  const authConfig = useAuthConfig(wantAuthConfig);
   const wantBackups = authKnown && can.configBackups;
   const backupSummary = useConfigBackupSummary(wantBackups);
   const wantFlows = authKnown && can.trafficAnalysis;
@@ -67,6 +74,9 @@ export function useSetupGuide(
     sources: canTopology ? sources : undefined,
     totalHosts: dashboard?.stats?.total_hosts,
     polledDevices: dashboard?.device_health?.length,
+    pollingEnabled: monitoring.data?.enabled,
+    snmpDevices: dashboard?.device_health?.filter(hasSnmpData).length,
+    serviceCredentialSet: authConfig.data ? authConfig.data.service_credential_id != null : undefined,
     snmpProfiles: profiles.data?.length,
     backupPolicies: backupSummary.data?.total_policies,
     backups: backupSummary.data?.total_backups,
@@ -80,6 +90,8 @@ export function useSetupGuide(
     (canTopology && sourcesPending) ||
     (wantProfiles && profiles.isPending) ||
     (wantChannels && channels.isPending) ||
+    (wantMonitoring && monitoring.isPending) ||
+    (wantAuthConfig && authConfig.isPending) ||
     (wantBackups && backupSummary.isPending);
 
   const panels = panelVisibility(inputs, {

@@ -16,7 +16,6 @@ The collector IP and port come from (in priority order):
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import AsyncGenerator
 
@@ -29,7 +28,9 @@ from routes.runner import BasePlaybook, LogEvent, register_playbook
 
 from templates.playbooks._common import (
     NETMIKO_AVAILABLE,
-    connect_device,
+    SESSION_INPUTS,
+    DeviceSession,
+    run_device_session,
     simulate_connect,
 )
 
@@ -97,6 +98,7 @@ class NetflowEnabler(BasePlaybook):
             "min": 1,
             "help": "1 = sample every packet. Higher N reduces device CPU at the cost of resolution.",
         },
+        *SESSION_INPUTS,
     ]
 
     async def run(
@@ -206,26 +208,12 @@ class NetflowEnabler(BasePlaybook):
         verify_cmd: str,
         dry_run: bool,
     ) -> AsyncGenerator[LogEvent]:
-        async with connect_device(
-            self,
-            ip,
-            hostname,
-            device_type,
-            credentials,
-        ) as (conn, events):
-            for ev in events:
-                yield ev
-            if conn is None:
-                return
-
+        async def work(session: DeviceSession) -> AsyncGenerator[LogEvent]:
             # Show the operator what's already configured - useful when a
             # device is being re-pointed to a new collector.
             yield self.log_info("Checking existing flow configuration ...", host=hostname)
             try:
-                existing = await asyncio.to_thread(
-                    conn.send_command,
-                    "show running-config | include flow|ip flow-export",
-                )
+                existing = await session.show("show running-config | include flow|ip flow-export")
             except Exception as exc:  # noqa: BLE001
                 yield self.log_warn(
                     f"Could not read existing flow config: {exc}",
@@ -257,13 +245,13 @@ class NetflowEnabler(BasePlaybook):
                 f"Applying {len(commands)} line(s) of NetFlow config ...",
                 host=hostname,
             )
-            output = await asyncio.to_thread(conn.send_config_set, commands)
+            output = await session.configure(commands)
             yield self.log_info(output or "(no output)", host=hostname)
 
             # Verify the exporter actually came up.  The driver tells us
             # which show command to use, so the playbook stays vendor-neutral.
             try:
-                verify = await asyncio.to_thread(conn.send_command, verify_cmd)
+                verify = await session.show(verify_cmd)
                 yield self.log_info(
                     f"Exporter verification:\n{verify}",
                     host=hostname,
@@ -272,13 +260,16 @@ class NetflowEnabler(BasePlaybook):
                 yield self.log_warn(f"Verify step failed: {exc}", host=hostname)
 
             yield self.log_info("Saving running config to startup ...", host=hostname)
-            await asyncio.to_thread(conn.save_config)
+            await session.save()
             yield self.log_success("Config saved.", host=hostname)
 
             yield self.log_success(
                 f"Finished processing {hostname} ({ip}).",
                 host=hostname,
             )
+
+        async for event in run_device_session(self, ip, hostname, device_type, credentials, work):
+            yield event
 
     async def _process_simulated_device(
         self,

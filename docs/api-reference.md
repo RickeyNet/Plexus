@@ -396,10 +396,10 @@ resolved value. Audited as `secrets_providers`. See
 | Method | Endpoint                | Description                |
 |--------|-------------------------|----------------------------|
 | GET    | `/api/jobs`             | List job history           |
-| GET    | `/api/jobs/{id}`        | Job detail                 |
+| GET    | `/api/jobs/{id}`        | Job detail. `status` is `pending_approval`, `queued`, `running`, `success`, `partial` (some devices finished, some failed), `failed`, `cancelled` or `denied`; `hosts_ok` and `hosts_failed` count devices |
 | GET    | `/api/jobs/{id}/events` | All log events for a job, for its launcher or an admin. Configuration secrets in the messages are masked (`********`) unless the caller is an admin, the API token, or holds `config-backups.write` with write access to every target of the job (`docs/jobs.md#device-secrets-in-job-output`) |
 | POST   | `/api/jobs/launch`      | Launch a job (see below)   |
-| POST   | `/api/jobs/{id}/retry`  | Same job again; a live job needs the task's commit permission |
+| POST   | `/api/jobs/{id}/retry`  | Same job again, on all its targets, for a `failed`, `partial`, `cancelled` or `denied` job (`400` otherwise); a live job needs the task's commit permission |
 | POST   | `/api/jobs/{id}/rerun`  | Same job, live; needs the task's commit permission |
 | POST   | `/api/jobs/{id}/cancel` | Cancel a job awaiting approval, queued or running |
 | GET    | `/api/jobs/approvals`   | Needs `jobs.approve`. Jobs in `pending_approval` the caller may decide, oldest first: within the caller's object scope (every target writable) and not launched by the caller. `limit` 1 to 500 (200). Same fields as `GET /api/jobs/{id}` |

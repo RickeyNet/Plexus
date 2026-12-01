@@ -450,3 +450,76 @@ async def test_firewall_snmpv3_skips_engine_id_pin(fake_netmiko):
     assert any("engine ID is platform-managed" in e.message for e in events)
     # The PAN-OS show-existing command (driver-supplied) actually ran.
     assert any(c.startswith("show config running xpath") for c in conn.send_commands)
+
+
+# ── One device that answers too slowly ─────────────────────────────────────
+
+
+class ReadTimeout(Exception):
+    """Named as Netmiko names it: the prompt did not come back in time."""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("slow_step", ["send_command", "send_config_set", "save_config"])
+async def test_a_device_that_times_out_does_not_stop_the_others(fake_netmiko, monkeypatch, slow_step):
+    """A switch that stops answering fails alone: the switches being
+    configured at the same moment are still pushed, verified and saved."""
+    import time
+
+    import templates.playbooks._common as common
+    from templates.playbooks.snmpv3_configurator import Snmpv3Configurator
+
+    slow_ip = "192.0.2.12"
+    conns: dict[str, _FakeConn] = {}
+
+    class _Conn(_FakeConn):
+        def _step(self, name: str) -> None:
+            if self.kwargs["host"] != slow_ip:
+                time.sleep(0.02)  # still at work when the slow switch gives up
+            elif name == slow_step:
+                raise ReadTimeout("Pattern not detected: 'sw2#' in output.")
+
+        def send_command(self, cmd, *args, **kwargs):
+            self._step("send_command")
+            return super().send_command(cmd, *args, **kwargs)
+
+        def send_config_set(self, cmds, *args, **kwargs):
+            self._step("send_config_set")
+            return super().send_config_set(cmds, *args, **kwargs)
+
+        def save_config(self) -> str:
+            self._step("save_config")
+            return super().save_config()
+
+    def connect(**kwargs):
+        conns[kwargs["host"]] = _Conn(**kwargs)
+        return conns[kwargs["host"]]
+
+    monkeypatch.setattr(common, "ConnectHandler", connect)
+
+    events = await _drain(
+        Snmpv3Configurator().run(
+            hosts=[
+                {"ip_address": "192.0.2.11", "hostname": "sw1", "device_type": "cisco_xe"},
+                {"ip_address": slow_ip, "hostname": "sw2", "device_type": "cisco_xe"},
+                {"ip_address": "192.0.2.13", "hostname": "sw3", "device_type": "cisco_xe"},
+            ],
+            credentials={"username": "u", "password": "p", "secret": ""},
+            template_commands=["snmp-server user netops SECURE v3 auth sha s priv aes 256 p"],
+            dry_run=False,
+        )
+    )
+
+    for ip in ("192.0.2.11", "192.0.2.13"):
+        assert len(conns[ip].config_sets) == 1
+        assert conns[ip].save_calls == 1
+    finished = {e.host for e in events if e.level == "success" and "Finished processing" in e.message}
+    assert finished == {"sw1", "sw3"}
+    errors = [e for e in events if e.level == "error"]
+    assert [e.host for e in errors] == ["sw2"]
+    assert "Pattern not detected" in errors[0].message
+    assert "Traceback" not in errors[0].message
+    # Whether anything reached the switch decides what the operator is told.
+    pushed = slow_step != "send_command"
+    assert ("may not be saved" in errors[0].message) is pushed
+    assert conns[slow_ip].disconnect_calls == 1

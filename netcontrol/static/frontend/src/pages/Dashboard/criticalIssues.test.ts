@@ -68,6 +68,11 @@ describe('buildIssues', () => {
     expect(buildIssues(inputs({ devices: [healthy], sources: [source()] }))).toEqual([]);
   });
 
+  it('does not treat a device that answers ping only as a problem', () => {
+    const pingOnly: DeviceHealth = { host_id: 3, hostname: 'branch-rtr-1', poll_status: 'ok', icmp_alive: true };
+    expect(buildIssues(inputs({ devices: [healthy, pingOnly] }))).toEqual([]);
+  });
+
   it('names unreachable devices and points at the devices panel filtered to them', () => {
     const [issue] = buildIssues(inputs({ devices: [healthy, unreachable] }));
     expect(issue).toMatchObject({

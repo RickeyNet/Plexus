@@ -12,7 +12,10 @@ build your own dashboards with metric charts.
   left out without them: integration sources need `topology`, the
   integration counts and problems need `monitoring`, **Top Talkers** needs
   `traffic-analysis` and **Backup Status** needs `config-backups`.
-- Most panels show data only after devices are polled. See
+- Most panels show data only after devices are polled. Polling is on by
+  default on a new install. Each poll pings every inventory device, with no
+  SNMP profile or credential needed. SNMP adds CPU, memory and interfaces.
+  SSH, with a service credential, adds VPN tunnels and routes. See
   [Monitoring](monitoring.md) for how polling is set up.
 
 The time range bar at the top right of the page has the presets **1h**,
@@ -25,12 +28,12 @@ device detail page and Network Tools, Traffic Analysis.
 | Panel | What it shows | Data source |
 |---|---|---|
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail | Device polls, open alerts, latest backups, topology sources, integration entities |
-| **Get started with Plexus** | A setup checklist, until every step it shows is done | Counts of sources, hosts, polled devices, SNMP profiles, backup policies, notification channels |
+| **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
-| **Overall Health** | A donut of polled devices per health bucket | Latest poll of each device |
+| **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
-| **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out) | Interface counters from SNMP polls |
+| **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out). Shown once a polled device has SNMP data | Interface counters from SNMP polls |
 | **Top Talkers** | The 10 IP addresses with the most bytes, by **Source** or **Destination**. With the [optional ASN database](../deploy/DEPLOYMENT.md#netflow-network-labels-optional), public IPs can show their network operator; hover for the full label and ASN. | NetFlow / sFlow collector |
 | **Devices** | One tile per polled device, worst first, coloured by health. A tile opens the device detail page. The first 500 tiles show; **Show more** adds the rest | Latest poll of each device |
 | **Backup Status** | Hosts per backup state and a list of problem hosts | Configuration backups |
@@ -45,9 +48,17 @@ A panel whose prerequisite is missing is not drawn. It is listed on the
 
 | Panels | Need |
 |---|---|
-| Overall Health, Group Health, Average Response Time, Busiest Interfaces, Devices, Device Health | Inventory devices polled over SNMP |
+| Overall Health, Group Health, Average Response Time, Busiest Interfaces, Devices, Device Health | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
+| Busiest Interfaces, when devices are polled but none has SNMP data | An SNMP profile assigned to an inventory group |
 | Top Talkers | The NetFlow / sFlow collector switched on |
 | Backup Status | A configuration backup policy |
+
+The button on each row goes where it is set up. For polling, that is the
+polling settings when polling is off, else **Discover devices** when the
+inventory is empty. With polling on and devices in the inventory there is no
+button: the first poll is on its way. For SNMP, it is **Create an SNMP
+profile** when there is none, else **Assign a profile to a group**. A user
+who cannot set it up is told to ask an administrator.
 
 A panel that is set up but has no data in the selected range says so and
 offers a button for the next longer range.
@@ -55,10 +66,14 @@ offers a button for the next longer range.
 ## Using the page
 
 1. **Work through the setup guide.** The **Get started with Plexus** card
-   lists up to six steps: **Connect a source**, **Collect from it**, **Add or
-   discover devices**, **Poll devices with SNMP**, **Create a backup policy**
-   and **Add a notification channel**. Each step has a button that opens the
-   page where it is done. Steps you cannot do (most are admin-only) are not
+   lists up to eight steps: **Connect a source**, **Collect from it**, **Add
+   or discover devices**, **Turn on polling**, **Poll devices with SNMP**,
+   **Set a service credential**, **Create a backup policy** and **Add a
+   notification channel**. Each step has a button that opens the page where
+   it is done. **Turn on polling** switches polling on in place, without
+   leaving the page. **Poll devices with SNMP** is done once a polled device
+   has SNMP data. **Set a service credential** opens **Settings >
+   Authentication**. Steps you cannot do (most are admin-only) are not
    shown. **Hide guide** hides the card; **Setup guide** in the page header
    brings it back.
 2. **Triage from Needs attention.** Click a row to go to the detail. The
@@ -87,10 +102,21 @@ device:
 | Critical | CPU 90% or more, memory 95% or more, or packet loss 50% or more | Red |
 | Warning | CPU 75% or more, memory 80% or more, packet loss 10% or more, or any interface down | Amber |
 | Healthy | CPU or memory reported, and none of the above | Green |
-| Unknown | No CPU or memory value | Grey |
+| Reachable | The last poll is ok and the device answered the ping, but there is no CPU or memory value, and none of the above | Blue |
+| Unknown | No CPU or memory value, and no answer to the ping | Grey |
 
 The donut, the group tiles and the filters merge Critical and Down into one
-bucket, **Critical / Down**.
+bucket, **Critical / Down**. Reachable is not a problem: it is not listed in
+**Needs attention**.
+
+### Ping only
+
+When devices answer the ping and have no SNMP data (Reachable, with no
+interface counts), a line under **Overall Health** says so: "3 devices
+answer ping only. Assign an SNMP profile to their group for CPU, memory and
+interfaces." For an administrator with the `inventory` feature, the second
+sentence links to the SNMP profiles in **Inventory**. A device that does not
+answer the ping is not counted.
 
 ### Needs attention rows
 
@@ -166,9 +192,10 @@ There is no drag-and-drop layout: each panel has a width and height on a
 
 ## Rules worth knowing
 
-- **Refresh.** The page loads its data when you open it and does not refresh
-  on a timer. Open it again to see new data. The server caches the summary
-  for 10 seconds for all users.
+- **Refresh.** The page refreshes itself every 60 seconds while its browser
+  tab is visible: the summary, the topology sources and the panels. A
+  refresh keeps your filters, open rows and scroll position. In a hidden tab
+  it waits. The server caches the summary for 10 seconds for all users.
 - **Polled devices only.** The device panels and the backup **never** state
   count only devices that have a poll. They cover every polled device (or,
   for an account limited to inventory groups, every one in those groups).

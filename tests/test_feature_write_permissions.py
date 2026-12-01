@@ -197,6 +197,17 @@ def test_retry_and_rerun_of_an_ansible_job_need_an_admin(admin, job_env):
     _ok(admin.post(f"/api/jobs/{job_id}/retry"), 201)
 
 
+def test_a_partial_job_can_be_retried(job_env):
+    runner = job_env["runner"]
+    launch = {"playbook_id": job_env["playbook"], "host_ids": [job_env["host"]], "credential_id": job_env["cred"]}
+    job_id = _ok(runner.post("/api/jobs/launch", json=launch), 201)["job_id"]
+
+    asyncio.run(db.finish_job(job_id, status="success", hosts_ok=1))
+    assert runner.post(f"/api/jobs/{job_id}/retry").status_code == 400
+    asyncio.run(db.finish_job(job_id, status="partial", hosts_ok=1, hosts_failed=1))
+    assert _ok(runner.post(f"/api/jobs/{job_id}/retry"), 201)["retried_from"] == job_id
+
+
 def test_queue_does_not_start_an_ansible_job_of_a_non_admin(job_env, monkeypatch):
     # An earlier app shutdown (another test's client) leaves the queue draining.
     monkeypatch.setattr(jobs_module, "_shutting_down", False)

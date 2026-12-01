@@ -17,6 +17,7 @@ import ipaddress
 
 __all__ = [
     "RESERVED_HOST_NETWORKS",
+    "configured_device_name",
     "host_ip_problem",
     "interface_ip",
     "is_placeholder_hostname",
@@ -51,6 +52,20 @@ def is_placeholder_hostname(hostname: str, ip_address: str) -> bool:
         return False
     suffix = f"-{dashed}"
     return len(name) > len(suffix) and name.endswith(suffix)
+
+
+# What a device reports as its name while nobody has set one (compared in
+# lower case): an APC Network Management Card ships with the system name
+# "Unknown", the same on every card.
+_UNSET_DEVICE_NAMES = frozenset({"unknown"})
+
+
+def configured_device_name(name: str | None) -> str:
+    """``name`` as a device reported it (sysName, a card's system name), or
+    ``""`` when it is empty or the name of a device nobody named: no host
+    name, and no identity to group discovered addresses by."""
+    text = str(name or "").strip()
+    return "" if text.lower() in _UNSET_DEVICE_NAMES else text
 
 
 def interface_ip(value: str) -> str:

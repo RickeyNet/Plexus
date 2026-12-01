@@ -68,7 +68,12 @@ from netcontrol.routes.device_model import (
     matching_host_ids,
     sent_device_values,
 )
-from netcontrol.routes.host_identity import host_ip_problem, is_placeholder_hostname, placeholder_hostname
+from netcontrol.routes.host_identity import (
+    configured_device_name,
+    host_ip_problem,
+    is_placeholder_hostname,
+    placeholder_hostname,
+)
 from netcontrol.routes.icmp import _probe_discovery_target_icmp
 from netcontrol.routes.ipam_push import push_inventory_host_allocation
 from netcontrol.routes.shared import (
@@ -799,13 +804,15 @@ async def _enrich_with_show_version(host: dict, credential: dict) -> None:
 
 
 async def _read_apc_card_facts(target: dict, credential: dict) -> ShowVersionFacts:
-    """``upsabout`` and ``about`` from an APC Network Management Card, read
-    in one session, as the facts a ``show version`` would give: a card with
-    a UPS behind it (a UPS ID or model) is an ``apc_ups``; anything else (a
-    PDU or transfer switch card, a failed read) gives no facts. The host's
-    software version for this type is the card's firmware (``about``), the
-    one SNMP discovery takes from the sysDescr; when ``about`` is not
-    answered the UPS is still identified, without a version."""
+    """``upsabout``, ``about`` and ``system`` from an APC Network Management
+    Card, read in one session, as the facts a ``show version`` would give: a
+    card with a UPS behind it (a UPS ID or model) is an ``apc_ups``;
+    anything else (a PDU or transfer switch card, a failed read) gives no
+    facts. The host's software version for this type is the card's firmware
+    (``about``), the one SNMP discovery takes from the sysDescr, and its
+    hostname the card's system name (``system``), the one SNMP reads as
+    sysName; when ``about`` or ``system`` is not answered, or the card still
+    has its factory name, the UPS is still identified, without that fact."""
     try:
         async with state.device_op_semaphore():
             outputs = await asyncio.wait_for(
@@ -813,7 +820,7 @@ async def _read_apc_card_facts(target: dict, credential: dict) -> ShowVersionFac
                     _run_show_commands,
                     target,
                     credential,
-                    (nmc_cli.UPSABOUT, nmc_cli.ABOUT),
+                    (nmc_cli.UPSABOUT, nmc_cli.ABOUT, nmc_cli.SYSTEM),
                     read_timeout=_APC_CARD_READ_TIMEOUT_SECONDS,
                     autodetect=False,
                     enable_optional=True,
@@ -830,11 +837,13 @@ async def _read_apc_card_facts(target: dict, credential: dict) -> ShowVersionFac
         return ShowVersionFacts()
     card_output = outputs.get(nmc_cli.ABOUT, "")
     card_firmware = "" if nmc_cli.command_error(card_output) else nmc_cli.parse_about(card_output).firmware
+    system_name = configured_device_name(nmc_cli.parse_system_name(outputs.get(nmc_cli.SYSTEM, "")))
     return ShowVersionFacts(
         os_device_type=APC_UPS_DEVICE_TYPE,
         model=about.model or None,
         software_version=card_firmware or None,
         serial_number=about.serial or None,
+        hostname=system_name or None,
     )
 
 

@@ -28,6 +28,7 @@ from netcontrol.integrations.apc.firmware import (
 UPSABOUT = "upsabout"
 ABOUT = "about"
 ALARMCOUNT = "alarmcount"
+SYSTEM = "system"
 UPDATE_STATUS = "upsfwupdate -status"
 # Where the vendor procedure puts the firmware file: a directory on the
 # NMC, never opened on this server (hence the B108 exemption).
@@ -228,6 +229,18 @@ def parse_about(output: str | None) -> NmcAbout:
         model_number=model_number,
         aos_version=aos_version,
     )
+
+
+# ── system ───────────────────────────────────────────────────────────────────
+
+
+def parse_system_name(output: str | None) -> str:
+    """The card's system name from ``system`` (``Name: ...``, what SNMP
+    reports as sysName), as the card prints it: a card nobody named answers
+    its factory name. ``""`` when the command failed or printed no name."""
+    if command_error(output):
+        return ""
+    return _first(parse_key_values(output), "name", "system name")
 
 
 # ── alarmcount ───────────────────────────────────────────────────────────────

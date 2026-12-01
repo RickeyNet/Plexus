@@ -21,7 +21,6 @@ Streams progress as ``LogEvent`` yields so the UI can render it live,
 and falls back to simulation mode when Netmiko isn't installed.
 """
 
-import asyncio
 from collections.abc import AsyncGenerator
 
 from netcontrol.drivers import DriverCapabilityError, GenericDriver, get_driver
@@ -30,8 +29,10 @@ from routes.runner import BasePlaybook, LogEvent, register_playbook
 # Shared helpers - see _common.py for design notes.
 from templates.playbooks._common import (
     NETMIKO_AVAILABLE,
-    connect_device,
+    SESSION_INPUTS,
+    DeviceSession,
     pin_snmp_engine_id,
+    run_device_session,
     simulate_connect,
 )
 
@@ -50,6 +51,7 @@ class Snmpv3Configurator(BasePlaybook):
     )
     tags = ["snmp", "security"]
     requires_template = True
+    parameters_schema = [*SESSION_INPUTS]
 
     async def run(
         self,
@@ -164,14 +166,7 @@ class Snmpv3Configurator(BasePlaybook):
         template_commands: list[str],
         dry_run: bool,
     ) -> AsyncGenerator[LogEvent]:
-        # connect_device builds the device dict, opens the SSH session,
-        # promotes to enable mode, and disconnects on exit.
-        async with connect_device(self, ip, hostname, device_type, credentials) as (conn, events):
-            for ev in events:
-                yield ev
-            if conn is None:
-                return
-
+        async def work(session: DeviceSession) -> AsyncGenerator[LogEvent]:
             # Step 1 - show the operator what's already there.  Useful
             # context when troubleshooting after the run.  The command
             # comes from the driver because the include-style filter
@@ -183,7 +178,7 @@ class Snmpv3Configurator(BasePlaybook):
                 return
 
             yield self.log_info("Checking existing SNMP configuration ...", host=hostname)
-            existing = await asyncio.to_thread(conn.send_command, show_existing_cmd)
+            existing = await session.show(show_existing_cmd)
             if existing.strip():
                 yield self.log_info(f"Current SNMP config:\n{existing}", host=hostname)
             else:
@@ -194,7 +189,7 @@ class Snmpv3Configurator(BasePlaybook):
             # driver decides whether pinning applies; NX-OS-like
             # platforms short-circuit the helper.
             if not dry_run:
-                async for ev in pin_snmp_engine_id(self, conn, hostname, driver):
+                async for ev in pin_snmp_engine_id(self, session, hostname, driver):
                     yield ev
 
             # Step 3 - push the template (or just preview it).
@@ -204,7 +199,7 @@ class Snmpv3Configurator(BasePlaybook):
                     yield self.log_info(f"  {cmd}", host=hostname)
             else:
                 yield self.log_info("Applying SNMPv3 configuration ...", host=hostname)
-                output = await asyncio.to_thread(conn.send_config_set, template_commands)
+                output = await session.configure(template_commands)
                 yield self.log_info(output or "(no output)", host=hostname)
 
                 # Step 4 - verify users were actually created.
@@ -213,15 +208,20 @@ class Snmpv3Configurator(BasePlaybook):
                 except DriverCapabilityError as exc:
                     yield self.log_warn(f"Skipping verification: {exc}", host=hostname)
                 else:
-                    verify = await asyncio.to_thread(conn.send_command, verify_cmd)
+                    verify = await session.show(verify_cmd)
                     yield self.log_info(f"SNMPv3 user verification:\n{verify}", host=hostname)
 
                 # Step 5 - persist running-config so it survives a reload.
                 yield self.log_info("Saving running config to startup ...", host=hostname)
-                await asyncio.to_thread(conn.save_config)
+                await session.save()
                 yield self.log_success("Config saved.", host=hostname)
 
             yield self.log_success(f"Finished processing {hostname} ({ip}).", host=hostname)
+
+        # run_device_session connects, promotes to enable mode, reports a
+        # failure as this host's error line, and disconnects.
+        async for event in run_device_session(self, ip, hostname, device_type, credentials, work):
+            yield event
 
     async def _process_simulated_device(
         self,

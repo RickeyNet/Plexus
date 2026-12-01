@@ -15,21 +15,33 @@ export function priorityTone(p?: number): Tone {
 
 /** Statuses of a job that has not finished: awaiting approval, queued or running. */
 const UNFINISHED_JOB_STATUSES = new Set(['pending_approval', 'queued', 'running']);
-/** Statuses a job can be retried from (a denied one asks for approval again). */
-const RETRYABLE_JOB_STATUSES = new Set(['failed', 'cancelled', 'denied']);
+/**
+ * Statuses a job can be retried from (a denied one asks for approval again;
+ * a partial one runs on all its devices again).
+ */
+const RETRYABLE_JOB_STATUSES = new Set(['failed', 'partial', 'cancelled', 'denied']);
 
 /** Whether a job can still be cancelled (it has not finished). */
 export function isJobCancellable(status?: string | null): boolean {
   return UNFINISHED_JOB_STATUSES.has(status ?? '');
 }
 
-/** Whether a job has finished (success, failure, cancelled or denied). */
+/** Whether a job has finished (success, partial, failure, cancelled or denied). */
 export function isJobFinished(status?: string | null): boolean {
   return Boolean(status) && !UNFINISHED_JOB_STATUSES.has(status ?? '');
 }
 
 export function isJobRetryable(status?: string | null): boolean {
   return RETRYABLE_JOB_STATUSES.has(status ?? '');
+}
+
+/**
+ * A finished job's device counts for its list row, when a device failed:
+ * `3 finished, 1 failed`. Empty otherwise: the status says the rest.
+ */
+export function jobDeviceCounts(job: Pick<Job, 'hosts_ok' | 'hosts_failed'>): string {
+  const failed = job.hosts_failed ?? 0;
+  return failed > 0 ? `${job.hosts_ok ?? 0} finished, ${failed} failed` : '';
 }
 
 /** What a job targets, for its list row: its dynamic group, else its inventory group. */

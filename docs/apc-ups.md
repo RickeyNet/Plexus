@@ -50,12 +50,28 @@ not this type: add it as an **ICMP-only** host if it has an address.
    second GET, since the card has no ENTITY-MIB chassis row. Without SNMP, discovery
    with an SSH credential (the card's login) also recognises it: the card
    answers `show version` with `E101: Command Not Found`, so Plexus asks
-   `upsabout` and `about` in one more login and adds the UPS with its model
-   and serial and the card's firmware as its software version (the AOS
-   release in `about`, the same value SNMP discovery reads from the
+   `upsabout`, `about` and `system` in one more login and adds the UPS with
+   its model and serial, the card's firmware as its software version (the
+   AOS release in `about`, the same value SNMP discovery reads from the
    sysDescr; the application module's version when `about` lists no AOS
-   section). Monitoring, the UPS firmware row of the software tracker and
-   the alerts still need the SNMP profile.
+   section) and the card's system name as its host name (`Name` in
+   `system`, the same value SNMP discovery reads as sysName). Monitoring,
+   the UPS firmware row of the software tracker and the alerts still need
+   the SNMP profile.
+
+   The host name is the card's system name (*Configuration > General >
+   Identification > Name*, or `system -n <name>` on its command line). A
+   card ships with the name `Unknown`: Plexus takes that for no name, so
+   the host keeps the name it has, or gets a placeholder
+   (`snmp-192-0-2-10`, `discovered-192-0-2-10`) when it is new. Set the
+   name on the card and sync the group again.
+
+   A range scan or sync uses the group's SNMP settings, never a host's own
+   SNMP profile (`docs/discovery.md`). A UPS whose model, serial and
+   version are filled in but whose name is still a placeholder was read
+   over SSH because SNMP did not answer the scan: the server log has
+   `SNMP probe failed for <address>` with the reason (what each reason
+   means is under [No alerts, or no UPS state](#no-alerts-or-no-ups-state)).
 3. Turn on monitoring (Monitoring > Settings) if it is not on. Each poll
    keeps the UPS's model and serial on the host up to date.
 
@@ -168,9 +184,11 @@ from one Plexus cannot read, open **Monitoring > the device**: the *UPS*
 card shows the output and battery state of the last poll. When the card is
 missing:
 
-- **Monitoring is off.** It is off on a new installation: turn it on in
-  **Monitoring > Settings**. Nothing is polled, stored or alerted on until
-  then, and the `<host> (UPS)` row of the software tracker stays absent.
+- **Monitoring is off.** It is on from a new installation, and stays off
+  on one upgraded with hosts and no saved monitoring settings: turn it on
+  in **Settings > Monitoring**. Nothing is polled, stored or alerted on
+  until then, and the `<host> (UPS)` row of the software tracker stays
+  absent.
 - **The host has no SNMP profile**, or its group's profile is not the
   card's: the poll uses the host's own profile, else its group's.
 - **The card does not answer.** Each poll that reads no state logs

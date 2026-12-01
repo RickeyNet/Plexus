@@ -23,15 +23,21 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   **Host Templates** and **Graph Trees**.
 - You need the `monitoring` feature to see the page and `monitoring.write`
   to change anything on it.
-- An admin sets up polling:
-  1. **Settings > Monitoring**: tick **Enabled** and click **Save
-     Monitoring Settings**. Polling is off on a new install.
-  2. **Inventory > SNMP Profiles**: create an SNMP profile and assign it to
-     the inventory groups to poll over SNMP. A host can have its own
-     profile, which overrides its group's (see
-     [Discovery](discovery.md#set-up-snmp)).
-  3. **Settings > Authentication > Service Credentials**: the service
+- Polling is on from a new install. With nothing else set up, each poll
+  pings every inventory host: that gives reachability, response time and
+  packet loss, and a host that stops answering is reported down. An admin
+  adds the rest:
+  1. **Inventory > SNMP Profiles**: create an SNMP profile and assign it to
+     the inventory groups to poll over SNMP (CPU, memory, interfaces and
+     the health checks). A host can have its own profile, which overrides
+     its group's (see [Discovery](discovery.md#set-up-snmp)).
+  2. **Settings > Authentication > Service Credentials**: the service
      credential is used for the SSH part of the poll (VPN and routes).
+  3. **Settings > Monitoring**: **Enabled** switches polling off and on
+     (**Save Monitoring Settings**).
+- An install upgraded from a release where polling was off by default
+  keeps it off when it has inventory hosts and its monitoring settings were
+  never saved (migration 0153). Tick **Enabled** to start polling there.
 
 ## How a host is polled
 
@@ -69,9 +75,19 @@ Hosts with the platform `icmp_only` get the ping only. The CPU and memory
 OIDs depend on the host's platform; the built-in list is on **Configure >
 OID Profiles** under **Built-in Vendor OIDs**.
 
-A poll is marked failed when the SSH session fails and SNMP returned no CPU
-and no up interface, or when an ICMP-only host does not answer the ping.
-When ICMP is not available, the response time is the time the poll took.
+A poll is marked failed, and the host recorded as down, when:
+
+- the SSH session fails and SNMP returned no CPU and no up interface;
+- an ICMP-only host does not answer the ping;
+- the ping got no reply and the host gave no other answer in this poll: no
+  SNMP value (CPU, memory, uptime, interfaces, UPS state), no SSH session
+  read and no health from an OPNsense source's API. This is the **Ping
+  decides down** setting (`icmp_down_detection`, on by default; see
+  [Rules worth knowing](#rules-worth-knowing)).
+
+A host that answers SNMP or SSH and not the ping stays up, with 100% packet
+loss. When ICMP is not available, the response time is the time the poll
+took.
 
 A host whose poll times out or raises an error is skipped for 1, 2, 4 and
 then at most 8 cycles. **Poll Now** always polls every host.
@@ -784,6 +800,16 @@ Poll**, and the matching IPAM subnet when there is one.
   confirmed. The legacy default credential is used for the SSH part only
   when it is itself a service credential.
 - **Poll Now** runs even when polling is not enabled.
+- **Ping decides down** (`icmp_down_detection`, on by default): a host that
+  gave no SNMP, SSH or API answer in a poll is down when the ping got no
+  reply. So a host with no SNMP profile and no service credential is still
+  reported down when it stops answering. The rule never applies to a ping
+  that could not be sent (the server may not open the ICMP socket, or the
+  address is not valid), nor to a host the FDM poller reads. A host that
+  blocks ICMP and has no SNMP profile and no SSH read is reported down
+  while the setting is on: assign it an SNMP profile, add a suppression for
+  `host_down` on it, or switch the setting off. Off: only a failed SSH
+  session, or an ICMP-only host that does not answer, marks a host down.
 - **One manual poll at a time.** While a **Poll Now** from any user (or
   the admin run-now) runs, another one is refused with "A manual monitoring
   poll is already running. Try again when it finishes." (`409`). The

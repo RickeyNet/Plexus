@@ -64,12 +64,94 @@ class HostResult:
     message: str = ""
 
 
+# Job statuses a run can end in. ``partial``: some devices finished and
+# some failed.
+STATUS_SUCCESS = "success"
+STATUS_PARTIAL = "partial"
+STATUS_FAILED = "failed"
+
+# What a playbook's success event says when a device is done.
+_FINISHED_MARKER = "Finished processing"
+# Summary limits: errors shown per device, and characters per error.
+_SUMMARY_ERRORS_PER_HOST = 3
+_SUMMARY_ERROR_CHARS = 300
+
+
 @dataclass
 class PlaybookResult:
-    status: str  # success, failed
+    status: str  # success, partial, failed
     hosts_ok: int = 0
     hosts_failed: int = 0
     hosts_skipped: int = 0
+
+
+def _first_line(message: str) -> str:
+    """The first line of an event message that has text, cut to a length
+    that fits a summary."""
+    line = next((part.strip() for part in message.splitlines() if part.strip()), "")
+    return line if len(line) <= _SUMMARY_ERROR_CHARS else line[: _SUMMARY_ERROR_CHARS - 3] + "..."
+
+
+class HostOutcomes:
+    """What each device of a run came to, read from the run's events.
+
+    A device failed when an ``error`` event named it, however many did. It
+    finished when a ``success`` event said ``Finished processing`` and no
+    error named it. Playbooks report through events only, so this is the one
+    place that turns them into counts, a job status and the closing summary.
+    """
+
+    def __init__(self) -> None:
+        self._finished: set[str] = set()
+        self._finished_unnamed = 0
+        self._errors: dict[str, list[str]] = {}
+
+    def record(self, event: LogEvent) -> None:
+        if event.level == "success" and _FINISHED_MARKER in event.message:
+            if event.host:
+                self._finished.add(event.host)
+            else:
+                self._finished_unnamed += 1
+        elif event.level == "error" and event.host:
+            self._errors.setdefault(event.host, []).append(event.message)
+
+    @property
+    def ok(self) -> int:
+        return len(self._finished - self._errors.keys()) + self._finished_unnamed
+
+    @property
+    def failed(self) -> int:
+        return len(self._errors)
+
+    def status(self) -> str:
+        if not self.failed:
+            return STATUS_SUCCESS
+        return STATUS_PARTIAL if self.ok else STATUS_FAILED
+
+    def summary_events(self, total_hosts: int) -> list[LogEvent]:
+        """The lines that close a run's log: how many devices finished, then
+        each failed device with its errors. Empty for a run whose playbook
+        reported no device results."""
+        ok, failed = self.ok, self.failed
+        if not ok and not failed:
+            return []
+        total = max(total_hosts, ok + failed)
+        silent = total - ok - failed
+        text = f"Summary: {ok} of {total} devices finished"
+        if failed:
+            text += f", {failed} failed"
+        if silent:
+            text += f", {silent} reported no result"
+        text += ". Failed devices:" if failed else "."
+        level = "error" if not ok else "warn" if failed or silent else "success"
+        events = [LogEvent(level="sep", message="=" * 60), LogEvent(level=level, message=text)]
+        for host, messages in self._errors.items():
+            lines = list(dict.fromkeys(filter(None, map(_first_line, messages))))
+            shown = " | ".join(lines[:_SUMMARY_ERRORS_PER_HOST])
+            if len(lines) > _SUMMARY_ERRORS_PER_HOST:
+                shown += f" | and {len(lines) - _SUMMARY_ERRORS_PER_HOST} more"
+            events.append(LogEvent(level="error", message=shown, host=host))
+        return events
 
 
 # ── Base class ───────────────────────────────────────────────────────────────
@@ -176,8 +258,11 @@ class BasePlaybook:
         """Run a per-host async-generator worker with bounded concurrency.
 
         Events from different hosts may interleave, but each individual host's
-        event order is preserved. A worker failure cancels the remaining host
-        tasks and propagates so the job is marked failed by the executor.
+        event order is preserved. A worker that raises fails its own host
+        only: the error becomes that host's ``error`` event and the other
+        hosts run on. Stopping them would leave each one where its session
+        happened to be, with commands sent and the configuration not saved.
+        Cancellation (the job was cancelled) still stops every host.
         """
         if not hosts:
             return
@@ -198,6 +283,8 @@ class BasePlaybook:
                 async with semaphore:
                     async for event in worker(host):
                         await queue.put((event, None))
+            except Exception as exc:  # noqa: BLE001 - one host's failure stays with that host
+                await queue.put((self._host_failure_event(host, exc), None))
             except BaseException as exc:
                 await queue.put((None, exc))
             finally:
@@ -219,6 +306,18 @@ class BasePlaybook:
                 if not task.done():
                     task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+
+    def _host_failure_event(self, host: dict, exc: Exception) -> LogEvent:
+        """The ``error`` event for a host whose worker raised. It always
+        names a host, so the executor counts the host as failed."""
+        name = str(host.get("hostname") or host.get("ip_address") or host.get("host") or "unknown")
+        # The error first, on one line: the closing summary repeats that line.
+        error = " ".join(f"{type(exc).__name__}: {exc}".split())
+        trace = "".join(traceback.format_exception(exc))
+        return self.log_error(
+            f"Stopped by an error, the other devices are not affected: {error}\n{trace}",
+            host=name,
+        )
 
     # ── Convenience log helpers ──────────────────────────────────────────
 
@@ -261,34 +360,29 @@ async def execute_playbook(
     pb.inputs = pb.parameters
     pb.dry_run = dry_run
     pb.template_by_device_type = template_by_device_type or {}
-    hosts_ok = 0
-    hosts_failed = 0
-    hosts_skipped = 0
-    status = "success"
+    outcomes = HostOutcomes()
+    raised = False
 
     try:
         async for event in pb.run(hosts, credentials, template_commands, dry_run):
+            outcomes.record(event)
             if event_callback:
                 await event_callback(event)
-
-            # Track host-level results from event messages
-            if event.level == "success" and "Finished processing" in event.message:
-                hosts_ok += 1
-            elif event.level == "error" and event.host:
-                hosts_failed += 1
 
     except Exception as e:
         error_event = LogEvent(level="error", message=f"Playbook execution failed: {e}\n{traceback.format_exc()}")
         if event_callback:
             await event_callback(error_event)
-        status = "failed"
+        raised = True
 
-    if hosts_failed > 0 and hosts_ok == 0:
-        status = "failed"
+    # The summary goes out after the counting: its lines repeat the devices'
+    # errors and must not be counted as new ones.
+    if event_callback:
+        for event in outcomes.summary_events(len(hosts)):
+            await event_callback(event)
 
     return PlaybookResult(
-        status=status,
-        hosts_ok=hosts_ok,
-        hosts_failed=hosts_failed,
-        hosts_skipped=hosts_skipped,
+        status=STATUS_FAILED if raised else outcomes.status(),
+        hosts_ok=outcomes.ok,
+        hosts_failed=outcomes.failed,
     )

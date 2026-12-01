@@ -218,7 +218,11 @@ def device_op_semaphore() -> asyncio.Semaphore:
 # ── Monitoring defaults ─────────────────────────────────────────────────────
 
 MONITORING_DEFAULTS = {
-    "enabled": False,
+    # On from a new install: with nothing else set up a poll is one ping of
+    # each inventory host (SNMP needs a profile, SSH a service credential).
+    # An install that had hosts and never saved these settings keeps polling
+    # off (migration 0153).
+    "enabled": True,
     "interval_seconds": 300,
     "retention_days": 30,
     "cpu_threshold": 90,
@@ -244,6 +248,10 @@ MONITORING_DEFAULTS = {
     "icmp_count": 3,
     "icmp_timeout_seconds": 2.0,
     "icmp_privileged": False,
+    # A host that gave no SNMP, SSH or API answer is down when the ping ran
+    # and got no reply. Off: only a failed SSH session, or a ping-only host
+    # that does not answer, fails a poll.
+    "icmp_down_detection": True,
     # Max devices polled concurrently per cycle. Each in-flight poll borrows one
     # thread-pool worker for its blocking SSH session, so the IO executor is
     # sized to match this at startup (see netcontrol/app.py).
@@ -1522,6 +1530,7 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["default_cooldown_minutes"] = max(
             1, min(1440, int(data.get("default_cooldown_minutes", cfg["default_cooldown_minutes"])))
         )
+        cfg["icmp_down_detection"] = bool(data.get("icmp_down_detection", cfg["icmp_down_detection"]))
         cfg["sla_rollup_interval_seconds"] = max(
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))
         )

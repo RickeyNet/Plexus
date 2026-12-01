@@ -34,6 +34,9 @@ export interface DeviceHealth {
   response_time_ms?: number | null;
   uptime_seconds?: number | null;
   polled_at?: string | null;
+  /** The ping of the last poll; null when no ping ran. */
+  icmp_alive?: boolean | number | null;
+  icmp_rtt_ms?: number | null;
 }
 
 export interface DashboardAlert {
@@ -114,10 +117,21 @@ export interface DashboardResponse {
   topology?: DashboardTopology;
 }
 
+/**
+ * How often the Dashboard refetches its summary and its panels while its
+ * browser tab is visible. TanStack Query pauses an interval in a hidden tab
+ * (refetchIntervalInBackground is off).
+ */
+export const DASHBOARD_REFRESH_MS = 60_000;
+
+/** A query's `refetchInterval`: milliseconds, or false for none. */
+export type RefetchInterval = number | false;
+
 export function useDashboard() {
   return useQuery<DashboardResponse>({
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => apiRequest('/dashboard', { signal }),
+    refetchInterval: DASHBOARD_REFRESH_MS,
   });
 }
 
@@ -277,6 +291,7 @@ export interface MetricsQueryArgs {
   step?: string;
   group?: number | null;
   enabled?: boolean;
+  refetchInterval?: RefetchInterval;
 }
 
 export function useMetricsQuery({
@@ -286,6 +301,7 @@ export function useMetricsQuery({
   step = 'auto',
   group = null,
   enabled = true,
+  refetchInterval = false,
 }: MetricsQueryArgs) {
   return useQuery<MetricsQueryResponse>({
     queryKey: ['metrics-query', metric, host, range, step, group],
@@ -295,6 +311,7 @@ export function useMetricsQuery({
       return apiRequest(`/metrics/query?${params.toString()}`, { signal });
     },
     enabled,
+    refetchInterval,
   });
 }
 
@@ -326,9 +343,10 @@ export interface AnnotationsArgs {
   host?: string;
   range?: string;
   enabled?: boolean;
+  refetchInterval?: RefetchInterval;
 }
 
-export function useAnnotations({ host = '*', range = '24h', enabled = true }: AnnotationsArgs) {
+export function useAnnotations({ host = '*', range = '24h', enabled = true, refetchInterval = false }: AnnotationsArgs) {
   return useQuery<Annotation[]>({
     queryKey: ['annotations', host, range],
     queryFn: async ({ signal }) => {
@@ -345,6 +363,7 @@ export function useAnnotations({ host = '*', range = '24h', enabled = true }: An
       return res?.annotations ?? [];
     },
     enabled,
+    refetchInterval,
   });
 }
 
@@ -375,12 +394,14 @@ export interface TopInterfacesArgs {
   range?: '1h' | '6h' | '24h' | '7d';
   limit?: number;
   enabled?: boolean;
+  refetchInterval?: RefetchInterval;
 }
 
 export function useTopInterfaces({
   range = '6h',
   limit = 5,
   enabled = true,
+  refetchInterval = false,
 }: TopInterfacesArgs) {
   return useQuery<TopInterface[]>({
     queryKey: ['top-interfaces', range, limit],
@@ -393,5 +414,6 @@ export function useTopInterfaces({
       return res?.interfaces ?? [];
     },
     enabled,
+    refetchInterval,
   });
 }

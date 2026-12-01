@@ -7,7 +7,8 @@ const ws = new WebSocket("ws://localhost:8080/ws/jobs/1");
 ws.onmessage = (event) => {
   const data = JSON.parse(event.data);
   if (data.type === "job_complete") {
-    console.log("Job finished!");
+    // The status the job ended in: success, partial, failed, cancelled or denied.
+    console.log(`Job finished: ${data.status}`);
   } else {
     console.log(`[${data.level}] ${data.host ? data.host + ": " : ""}${data.message}`);
   }

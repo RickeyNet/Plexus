@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { useAnnotations, type Annotation } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, useAnnotations, type Annotation } from '@/api/dashboard';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { EVENT_CATEGORY_COLORS } from '@/lib/themeColors';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -23,7 +23,7 @@ const CATEGORY_LABELS: Record<Category, string> = {
 export function EventsFeedPanel() {
   const { range } = useTimeRange();
   const [filter, setFilter] = useState<Filter>('all');
-  const query = useAnnotations({ range });
+  const query = useAnnotations({ range, refetchInterval: DASHBOARD_REFRESH_MS });
   const { data, isPending, error } = query;
 
   const filtered = useMemo(() => {
@@ -60,7 +60,7 @@ export function EventsFeedPanel() {
 
       {isPending ? (
         <div className="skeleton skeleton-card" style={PANEL_BODY_STYLE} />
-      ) : error ? (
+      ) : error && !data ? (
         <PanelError what="recent events" query={query} />
       ) : filtered.length === 0 && filter !== 'all' && (data ?? []).length > 0 ? (
         // The range has events, just none of the chosen kind.

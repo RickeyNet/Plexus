@@ -195,6 +195,39 @@ async def test_failed_dependency_keeps_gate_closed():
     assert await db_module.check_job_dependencies_met(dependent) is False
 
 
+async def test_partial_dependency_keeps_gate_closed():
+    """Some devices of the dependency failed: what depends on it must not start."""
+    pb = await _init_clean_db()
+    dep = await db_module.create_job(pb, None)
+    dependent = await db_module.create_job(pb, None, depends_on=[dep])
+
+    await db_module.start_job(dep)
+    await db_module.finish_job(dep, "partial", hosts_ok=2, hosts_failed=1)
+    assert await db_module.check_job_dependencies_met(dependent) is False
+
+
+async def test_partial_job_counts_as_finished_and_not_as_a_success():
+    pb = await _init_clean_db()
+    before = await db_module.get_dashboard_stats()
+    for status in ("success", "partial"):
+        job = await db_module.create_job(pb, None)
+        await db_module.start_job(job)
+        await db_module.finish_job(job, status, hosts_ok=1)
+
+    db = await db_module.get_db()
+    try:
+        await db.execute("UPDATE jobs SET finished_at = '2024-01-01T00:00:00+00:00' WHERE status = 'partial'")
+        await db.commit()
+    finally:
+        await db.close()
+
+    if not before["total_jobs"]:
+        assert (await db_module.get_dashboard_stats())["success_rate"] == 50
+    # A partial job is a finished one: retention removes it like the others.
+    assert await db_module.delete_expired_jobs(30) >= 1
+    assert "partial" not in {job["status"] for job in await db_module.get_all_jobs(limit=200)}
+
+
 async def test_no_dependencies_is_always_met():
     pb = await _init_clean_db()
     job = await db_module.create_job(pb, None)

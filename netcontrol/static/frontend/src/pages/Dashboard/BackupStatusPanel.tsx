@@ -5,7 +5,7 @@ import {
   useConfigBackupSummary,
   useLatestConfigBackupsPerHost,
 } from '@/api/configuration';
-import type { DeviceHealth } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, type DeviceHealth } from '@/api/dashboard';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { formatRelativeTime } from '@/lib/datetime';
 import { useParamFilter } from '@/lib/useLinkedParam';
@@ -48,8 +48,8 @@ interface Props {
 }
 
 export function BackupStatusPanel({ devices }: Props) {
-  const summary = useConfigBackupSummary();
-  const backups = useLatestConfigBackupsPerHost();
+  const summary = useConfigBackupSummary(true, DASHBOARD_REFRESH_MS);
+  const backups = useLatestConfigBackupsPerHost(DASHBOARD_REFRESH_MS);
 
   const rollups = useMemo<HostRollup[]>(() => {
     return rollUpBackups(backups.data ?? [], devices);

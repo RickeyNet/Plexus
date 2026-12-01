@@ -26,7 +26,7 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict
 from routes.crypto import decrypt
-from routes.runner import LogEvent, execute_playbook, get_playbook_class
+from routes.runner import STATUS_PARTIAL, STATUS_SUCCESS, LogEvent, execute_playbook, get_playbook_class
 from routes.secret_resolver import (
     SecretResolutionError,
     SecretScrubber,
@@ -1221,6 +1221,7 @@ async def _run_ansible_job(
         await _broadcast_to_job_sockets(job_id, event.to_dict())
 
     job_succeeded = False
+    final_status = "failed"
     try:
         result = await execute_ansible_playbook(
             playbook_content=playbook_content,
@@ -1240,8 +1241,10 @@ async def _run_ansible_job(
             hosts_failed=result.hosts_failed,
             hosts_skipped=result.hosts_skipped,
         )
+        final_status = result.status
         job_succeeded = result.status == "success"
     except asyncio.CancelledError:
+        final_status = "cancelled"
         try:
             event = LogEvent(level="warning", message="Job cancelled by user")
             if event_writer.closed:
@@ -1267,8 +1270,8 @@ async def _run_ansible_job(
         except Exception:
             LOGGER.exception("job %s: failed to close Ansible event writer", job_id)
 
-    # Notify WebSocket clients that job is done
-    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": "done"})
+    # Tell WebSocket clients the job is done and how it ended.
+    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": final_status})
     await _end_job_stream(job_id)
 
     # Re-probe affected hosts via SNMP after a successful live job.
@@ -1288,30 +1291,21 @@ async def _run_job(
     template_by_device_type: dict[str, list[str]] | None = None,
 ):
     """Background task: execute playbook, store events, broadcast via WebSocket."""
-    hosts_ok = 0
-    hosts_failed = 0
     event_writer = _JobEventWriter(job_id)
     output = _JobOutputScrubber(job_id, secret_redact_values)
 
     async def on_event(event: LogEvent):
-        nonlocal hosts_ok, hosts_failed
-
         # Scrub any secret values from the log message before persisting
         event = output.scrub(event)
 
         # Queue persistence without blocking playbook execution on a commit.
         event_writer.enqueue(event)
 
-        # Track host results
-        if event.level == "success" and "Finished processing" in event.message:
-            hosts_ok += 1
-        elif event.level == "error" and event.host:
-            hosts_failed += 1
-
         # Broadcast to WebSocket subscribers
         await _broadcast_to_job_sockets(job_id, event.to_dict())
 
-    job_succeeded = False
+    devices_changed = False
+    final_status = "failed"
     try:
         result = await execute_playbook(
             pb_class,
@@ -1325,15 +1319,20 @@ async def _run_job(
         )
         await output.flush(event_writer)
         await event_writer.close()
+        # The device results (counts, status) are the runner's: it reads
+        # them from the same events this job stored.
         await db.finish_job(
             job_id,
             status=result.status,
-            hosts_ok=hosts_ok,
-            hosts_failed=hosts_failed,
+            hosts_ok=result.hosts_ok,
+            hosts_failed=result.hosts_failed,
             hosts_skipped=result.hosts_skipped,
         )
-        job_succeeded = result.status == "success"
+        final_status = result.status
+        # A partial job changed the devices that finished.
+        devices_changed = result.status in (STATUS_SUCCESS, STATUS_PARTIAL)
     except asyncio.CancelledError:
+        final_status = "cancelled"
         try:
             event = LogEvent(level="warning", message="Job cancelled by user")
             if event_writer.closed:
@@ -1359,13 +1358,14 @@ async def _run_job(
         except Exception:
             LOGGER.exception("job %s: failed to close event writer", job_id)
 
-    # Notify WebSocket clients that job is done
-    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": "done"})
+    # Tell WebSocket clients the job is done and how it ended, so an open
+    # job window shows the status the job list will.
+    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": final_status})
     await _end_job_stream(job_id)
 
-    # Re-probe affected hosts via SNMP after a successful live job so that
-    # any transient SNMP agent restart doesn't leave inventory stale.
-    if job_succeeded:
+    # Re-probe affected hosts via SNMP after a live job that changed devices
+    # so that any transient SNMP agent restart doesn't leave inventory stale.
+    if devices_changed:
         asyncio.ensure_future(_reprobe_hosts_after_job(hosts, credentials, dry_run))
 
 
@@ -1732,11 +1732,14 @@ async def cancel_job_endpoint(job_id: int, request: Request):
 @router.post("/api/jobs/{job_id}/retry", status_code=201)
 @scoped("job")
 async def retry_job_endpoint(job_id: int, request: Request):
-    """Retry a failed, cancelled or denied job by creating a new job with the
-    same parameters (awaiting approval again when its playbook needs it)."""
+    """Retry a failed, partial, cancelled or denied job by creating a new job
+    with the same parameters and targets (awaiting approval again when its
+    playbook needs it)."""
     job = await _require_job(request, job_id, write=True)
-    if job["status"] not in ("failed", "cancelled", db.JOB_DENIED):
-        raise HTTPException(400, f"Can only retry failed, cancelled or denied jobs, current status: '{job['status']}'")
+    if job["status"] not in ("failed", STATUS_PARTIAL, "cancelled", db.JOB_DENIED):
+        raise HTTPException(
+            400, f"Can only retry failed, partial, cancelled or denied jobs, current status: '{job['status']}'"
+        )
 
     await require_owner_or_admin(request, job.get("launched_by"))
     playbook = await db.get_playbook(job["playbook_id"])

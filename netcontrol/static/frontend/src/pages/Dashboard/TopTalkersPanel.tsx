@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useEChart } from '@/lib/useEChart';
 import { resolveThemeVars, useThemeName } from '@/lib/themeColors';
 
+import { DASHBOARD_REFRESH_MS } from '@/api/dashboard';
 import { FLOW_RANGES, type FlowTalker, useFlowStatus, useFlowTopTalkers } from '@/api/networkTools';
 import { SegmentedControl } from '@/components/SegmentedControl';
 import { ClampedRangeHint } from '@/components/TimeRangeBar';
@@ -23,12 +24,12 @@ const DIRECTIONS: { key: Direction; label: string }[] = [
 ];
 
 export function TopTalkersPanel() {
-  const status = useFlowStatus();
+  const status = useFlowStatus(true, DASHBOARD_REFRESH_MS);
   const { range } = useTimeRange();
   const flowRange = clampPreset(range, FLOW_RANGES);
   const hours = toHours(flowRange);
   const [direction, setDirection] = useState<Direction>('src');
-  const talkers = useFlowTopTalkers({ hours, direction, hostId: null, limit: 10 });
+  const talkers = useFlowTopTalkers({ hours, direction, hostId: null, limit: 10, refetchInterval: DASHBOARD_REFRESH_MS });
 
   const collectorOff = status.data && !status.data.enabled;
 
@@ -62,7 +63,7 @@ export function TopTalkersPanel() {
         />
       ) : talkers.isPending ? (
         <div className="skeleton skeleton-card" style={PANEL_BODY_STYLE} />
-      ) : talkers.error ? (
+      ) : talkers.error && !talkers.data ? (
         <PanelError what="top talkers" query={talkers} />
       ) : !talkers.data || talkers.data.length === 0 ? (
         <PanelRangeEmpty

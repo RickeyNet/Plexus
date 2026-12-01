@@ -20,7 +20,7 @@ import {
   parseDeviceHealthFilter,
   parseGroupKey,
 } from './dashboardLinks';
-import { ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, groupDevices } from './helpers';
+import { ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, classifyDeviceHealth, deviceGroupKey, groupDevices } from './helpers';
 import {
   AVAILABILITY_STATE_PARAM,
   AVAILABILITY_TYPE_PARAM,
@@ -45,6 +45,7 @@ describe('device health buckets', () => {
     expect(deviceHealthFilterOf('warning')).toBe('warning');
     expect(deviceHealthFilterOf('healthy')).toBe('healthy');
     expect(deviceHealthFilterOf('unknown')).toBe('unknown');
+    expect(deviceHealthFilterOf('reachable')).toBe('reachable');
   });
 
   it('counts each device under its bucket', () => {
@@ -54,8 +55,32 @@ describe('device health buckets', () => {
       { host_id: 3, cpu_percent: 80 },
       { host_id: 4, cpu_percent: 10 },
       { host_id: 5 },
+      { host_id: 6, poll_status: 'ok', icmp_alive: true },
     ];
-    expect(countDeviceHealthFilters(devices)).toEqual({ critical: 2, warning: 1, healthy: 1, unknown: 1 });
+    expect(countDeviceHealthFilters(devices)).toEqual({ critical: 2, warning: 1, healthy: 1, reachable: 1, unknown: 1 });
+  });
+
+  it('lists every bucket once, with reachable between healthy and unknown', () => {
+    expect(DEVICE_HEALTH_FILTERS.map((f) => f.key)).toEqual(['critical', 'warning', 'healthy', 'reachable', 'unknown']);
+    expect(DEVICE_HEALTH_FILTERS.find((f) => f.key === 'reachable')?.label).toBe('Reachable');
+  });
+
+  it('links each bucket count to a filter that selects exactly the devices it counted', () => {
+    const devices: DeviceHealth[] = [
+      { host_id: 1, poll_status: 'error' },
+      { host_id: 2, poll_status: 'ok', cpu_percent: 95 },
+      { host_id: 3, poll_status: 'ok', cpu_percent: 80 },
+      { host_id: 4, poll_status: 'ok', cpu_percent: 10 },
+      { host_id: 5, poll_status: 'ok', icmp_alive: true },
+      { host_id: 6, poll_status: 'ok', icmp_alive: false },
+    ];
+    const counts = countDeviceHealthFilters(devices);
+    for (const f of DEVICE_HEALTH_FILTERS) {
+      const selected = parseDeviceHealthFilter(paramsOf(devicesPanelLink(f.key)).get(DEVICES_FILTER_PARAM));
+      expect(selected).toBe(f.key);
+      const matched = devices.filter((d) => deviceHealthFilterOf(classifyDeviceHealth(d)) === selected);
+      expect(matched).toHaveLength(counts[f.key]);
+    }
   });
 
   it('parses every bucket it lists and ignores anything else', () => {

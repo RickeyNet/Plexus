@@ -1,7 +1,7 @@
 import { Suspense, lazy, useState } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
-import { useDashboard } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, useDashboard } from '@/api/dashboard';
 import { useTopologySources } from '@/api/meraki';
 import { isHelpDismissed, setHelpDismissed } from '@/lib/helpDismissed';
 import { canUseFeature } from '@/lib/tabGating';
@@ -19,7 +19,7 @@ import { GroupHealthPanel } from './GroupHealthPanel';
 import { HealthSection } from './HealthSection';
 import { IntegrationsSection } from './IntegrationsSection';
 import { NotSetUpCard, SetupGuideCard } from './SetupGuideCard';
-import { SETUP_GUIDE_KEY, setupProgress } from './setupGuide';
+import { SETUP_GUIDE_KEY, SETUP_LINKS, setupProgress } from './setupGuide';
 import { DashboardSwitcher } from './DashboardSwitcher';
 import { StatRings } from './StatRings';
 import { summarizeSources } from './sourceHealth';
@@ -61,7 +61,10 @@ export function Dashboard() {
   const { data: auth } = useAuthStatus();
   const canTopology = canUseFeature('topology', auth);
   const addSource = useAddSource();
-  const sourcesQuery = useTopologySources(canTopology);
+  const sourcesQuery = useTopologySources(canTopology, DASHBOARD_REFRESH_MS);
+  // The ping-only hint links to the SNMP profiles for those who can assign one.
+  const snmpProfilesLink =
+    auth?.role === 'admin' && canUseFeature('inventory', auth) ? SETUP_LINKS.snmpProfiles : null;
   const sources = canTopology ? (sourcesQuery.data?.sources ?? []) : [];
   const setup = useSetupGuide(data, sourcesQuery.data?.sources, sourcesQuery.isPending, canTopology);
   // Hidden with the same per-browser flag store as the PageHelp intros.
@@ -91,7 +94,9 @@ export function Dashboard() {
     );
   }
 
-  if (error) {
+  // A failed auto-refresh keeps the page as it was (panel filters, expanded
+  // rows and scroll stay); only a first load that failed shows the error.
+  if (error && !data) {
     return (
       <>
         <PageHeader title="Dashboard" />
@@ -114,7 +119,8 @@ export function Dashboard() {
   const setupOpen = !setup.stepsPending && !setupProgress(setup.steps).complete;
   const panels = setup.panels;
   // Panels that are not set up are not mounted (no requests, no echarts
-  // chunk); the device panels share one prerequisite, polled devices.
+  // chunk); the device panels share one prerequisite, polled devices, and
+  // Busiest Interfaces also needs a device with SNMP data.
   const showDevicePanels = panels.overview === 'shown';
 
   return (
@@ -141,7 +147,7 @@ export function Dashboard() {
         guide="Dashboard"
         pageKey="dashboard"
         title="Your Network at a Glance"
-        text="View device status, recent alerts, backup summaries, and quick stats. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, and topology sources whose last collection failed, was partial, is overdue or has warnings; each row names what is affected and opens the panel or page with the detail, and All clear takes its place when nothing is wrong. A panel with nothing in the selected time range says so and offers the next longer range. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, SNMP polling, a backup policy, a notification channel) with a link to each; hide it and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel or the health table with that filter selected, a backup count lists those hosts, and an integration count opens Monitoring > Availability filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
+        text="View device status, recent alerts, backup summaries, and quick stats. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, and topology sources whose last collection failed, was partial, is overdue or has warnings; each row names what is affected and opens the panel or page with the detail, and All clear takes its place when nothing is wrong. A panel with nothing in the selected time range says so and offers the next longer range. Every inventory device is pinged at each monitoring poll; SNMP adds CPU, memory and interfaces, and SSH adds VPN tunnels and routes. A device that answers the ping but gave no SNMP health shows as Reachable, and a line under Overall Health counts the devices that answer ping only. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, turn on polling, SNMP polling, a service credential, a backup policy, a notification channel) with a button for each; Turn on polling switches polling on in place. Hide the card and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel or the health table with that filter selected, a backup count lists those hosts, and an integration count opens Monitoring > Availability filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. The page refreshes itself every 60 seconds while its browser tab is visible. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
       />
       <div className="stack">
         <CriticalIssuesBanner
@@ -165,17 +171,20 @@ export function Dashboard() {
           <>
             <div className="dashboard-overview-grid">
               <Suspense fallback={<PanelSkeleton />}>
-                <OverviewPanels devices={devices} />
+                <OverviewPanels devices={devices} snmpProfilesLink={snmpProfilesLink} />
               </Suspense>
               <GroupHealthPanel groups={groups} devices={devices} />
             </div>
             <Suspense fallback={<PanelSkeleton height={CHART_CARD_HEIGHT + RESPONSE_SUMMARY_HEIGHT} />}>
               <ResponseTimePanel />
             </Suspense>
-            <Suspense fallback={<PanelSkeleton />}>
-              <BandwidthTrendPanel />
-            </Suspense>
           </>
+        )}
+        {/* Interface counters come only from SNMP: hidden while every device answers ping only. */}
+        {panels.bandwidth === 'shown' && (
+          <Suspense fallback={<PanelSkeleton />}>
+            <BandwidthTrendPanel />
+          </Suspense>
         )}
         {panels.talkers === 'pending' && <PanelSkeleton />}
         {panels.talkers === 'shown' && (

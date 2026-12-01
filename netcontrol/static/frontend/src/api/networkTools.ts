@@ -364,12 +364,13 @@ function withHost(base: string, hostId?: number | null): string {
   return hostId ? `${base}&host_id=${hostId}` : base;
 }
 
-export function useFlowStatus(enabled = true) {
+export function useFlowStatus(enabled = true, refetchInterval: number | false = false) {
   return useQuery({
     queryKey: ['flows', 'status'],
     queryFn: ({ signal }) => apiRequest<FlowStatus>('/flows/status', { signal }),
     staleTime: 10_000,
     enabled,
+    refetchInterval,
   });
 }
 
@@ -379,8 +380,9 @@ export function useFlowTopTalkers(args: {
   direction: FlowDirection;
   hostId?: number | null;
   limit?: number;
+  refetchInterval?: number | false;
 }) {
-  const { hours, direction, hostId, limit = 15 } = args;
+  const { hours, direction, hostId, limit = 15, refetchInterval = false } = args;
   return useQuery({
     queryKey: ['flows', 'top-talkers', hours, direction, limit, hostId ?? null],
     queryFn: ({ signal }) =>
@@ -391,6 +393,7 @@ export function useFlowTopTalkers(args: {
         ),
         { signal },
       ),
+    refetchInterval,
   });
 }
 

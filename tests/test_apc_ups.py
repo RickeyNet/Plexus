@@ -225,6 +225,32 @@ async def test_discovery_of_a_ups_that_does_not_answer_powernet(monkeypatch):
     assert (result["device_type"], result["model"], result["serial_number"]) == ("apc_ups", "", "")
 
 
+async def test_a_card_with_the_factory_system_name_has_no_name(monkeypatch):
+    """Every card ships with the system name "Unknown": taken for a name,
+    a sync named each UPS "Unknown" and merged them into one host."""
+    from netcontrol.routes.inventory import _build_discovery_plan, _normalize_discovered_entry
+    from netcontrol.routes.snmp import APC_UPS_SERIAL_OID, _snmp_get
+
+    probes = []
+    for address, serial in (("192.0.2.63", "AS0000000063"), ("192.0.2.64", "AS0000000064")):
+        _fake_snmp_agent(
+            monkeypatch,
+            {
+                "1.3.6.1.2.1.1.1.0": NMC3_DESCR,
+                "1.3.6.1.2.1.1.5.0": "Unknown",
+                f"{APC_UPS_SERIAL_OID}.0": serial,
+            },
+        )
+        result = await _snmp_get(address, 1.0, _V2C)
+        assert result is not None
+        assert (result["sys_name"], result["hostname"]) == ("", f"snmp-{address.replace('.', '-')}")
+        probes.append(_normalize_discovered_entry(result))
+
+    plan = _build_discovery_plan(probes, [], {}, {})
+    assert sorted(item["serial_number"] for item in plan["add"]) == ["AS0000000063", "AS0000000064"]
+    assert all(item["alias_ips"] == [] for item in plan["add"])
+
+
 async def test_other_devices_are_not_asked_for_powernet(monkeypatch):
     from netcontrol.routes.snmp import _snmp_get
 

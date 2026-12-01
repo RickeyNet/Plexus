@@ -22,7 +22,9 @@ from routes.runner import BasePlaybook, LogEvent, register_playbook
 # also hides the module from the playbook auto-loader.
 from templates.playbooks._common import (
     NETMIKO_AVAILABLE,
-    connect_device,
+    SESSION_INPUTS,
+    DeviceSession,
+    run_device_session,
     simulate_connect,
 )
 
@@ -85,6 +87,7 @@ class Vlan1Destroyer(BasePlaybook):
     )
     tags = ["vlan", "security", "remediation", "cisco"]
     requires_template = True  # The UI will gate the run until a template is picked.
+    parameters_schema = [*SESSION_INPUTS]
 
     async def run(self, hosts, credentials, template_commands=None, dry_run=True):
         # ── Header / banner output ─────────────────────────────────────
@@ -149,21 +152,13 @@ class Vlan1Destroyer(BasePlaybook):
 
     async def _process_real_device(self, ip, hostname, device_type, credentials, template_commands, dry_run):
         """Execute the workflow against an actual switch via Netmiko."""
-        # connect_device handles the device dict, exception mapping,
-        # enable-mode, and the "Connected to ..." event.  It yields
-        # ``conn=None`` if anything failed; we just emit any queued
-        # events and bail.
-        async with connect_device(self, ip, hostname, device_type, credentials) as (conn, events):
-            for ev in events:
-                yield ev
-            if conn is None:
-                return
 
-            # Step 1 - pull the switchport inventory.  ``delay_factor=2``
-            # gives the device extra time on big chassis where the
-            # output can take a while to render.
+        async def work(session: DeviceSession) -> AsyncGenerator[LogEvent]:
+            # Step 1 - pull the switchport inventory.  On a big chassis
+            # the output can take a while to render; the session gives
+            # the device the time.
             yield self.log_info("Gathering interface inventory ...", host=hostname)
-            output = await asyncio.to_thread(conn.send_command, "show interfaces switchport", delay_factor=2)
+            output = await session.show("show interfaces switchport")
             vlan1_ports = _parse_vlan1_access_ports(output)
 
             # Early-exit when there's nothing to do - saves a noisy log.
@@ -192,7 +187,7 @@ class Vlan1Destroyer(BasePlaybook):
                         yield self.log_info(f"  {cmd}", host=hostname)
                 else:
                     yield self.log_info(f"Applying template to {port} ...", host=hostname)
-                    await asyncio.to_thread(conn.send_config_set, config_set)
+                    await session.configure(config_set)
                     yield self.log_success(f"Applied template to {port}", host=hostname)
                 self._total_remediated += 1
 
@@ -201,10 +196,15 @@ class Vlan1Destroyer(BasePlaybook):
             # that actually changed something.
             if not dry_run and self._total_remediated > 0:
                 yield self.log_info("Saving running config ...", host=hostname)
-                await asyncio.to_thread(conn.save_config)
+                await session.save()
                 yield self.log_success("Config saved.", host=hostname)
 
             yield self.log_success(f"Finished processing {hostname} ({ip}).", host=hostname)
+
+        # run_device_session handles the connection, enable-mode, the
+        # "Connected to ..." event and the error line of a failed device.
+        async for event in run_device_session(self, ip, hostname, device_type, credentials, work):
+            yield event
 
     async def _process_simulated_device(self, ip, hostname, template_commands, dry_run):
         """Mirror the real workflow with fake data so dev/UI work flows."""

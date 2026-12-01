@@ -35,6 +35,27 @@ class MyScript(BasePlaybook):
         yield self.log_success("All done.")
 ```
 
+   `run_hosts_concurrently` runs `run_host` for several hosts at a time. An
+   exception raised in `run_host` fails that host only: it is written to the
+   job log as an error line for the host, with the traceback, and the other
+   hosts run on. Catch the errors you expect (a device that does not answer
+   in time) and yield `self.log_error(..., host=...)` yourself for a
+   clearer line.
+
+   Plexus reads each host's result from these events. Use the same `host`
+   value in every event of one host:
+
+   - `self.log_error(..., host=...)` marks the host as failed. Put the
+     cause in the first line of the message: the summary shows that line.
+   - `self.log_success("Finished processing ...", host=...)` marks it as
+     finished, unless an error named it.
+
+   The job ends as `success` when no host failed, `partial` when some
+   finished and some failed, and `failed` when hosts failed and none
+   finished (or `run()` itself raised). The log then ends with a summary
+   that Plexus writes: the counts and each failed host with its error. See
+   [Running jobs](jobs.md#the-summary-at-the-end-of-the-log).
+
 4. Restart the server - playbooks auto-register on import
 5. Register it in the DB via API:
 ```bash
@@ -95,6 +116,55 @@ all honour `dry_run`; **NTP Compliance Check** only reads.
 
 Ansible playbooks receive the inputs as extra vars (`{{ vlan_id }}`) and run
 with `--check --diff` in a dry run.
+
+## Device sessions
+
+The built-in playbooks that change devices open their SSH sessions through
+`run_device_session` in `templates/playbooks/_common.py`. It connects with
+Netmiko, enters enable mode, runs your work on the device, turns an error
+into the device's error line (with the device's last output) and
+disconnects.
+
+```python
+from templates.playbooks._common import SESSION_INPUTS, DeviceSession, run_device_session
+
+
+@register_playbook
+class SetBanner(BasePlaybook):
+    filename = "set_banner.py"
+    display_name = "Set Login Banner"
+    parameters_schema = [*SESSION_INPUTS]
+
+    async def run(self, hosts, credentials, template_commands=None, dry_run=True):
+        async def run_host(host):
+            ip, name = host["ip_address"], host.get("hostname", host["ip_address"])
+
+            async def work(session: DeviceSession):
+                current = await session.show("show running-config | include banner")
+                yield self.log_info(current or "No banner.", host=name)
+                if not dry_run:
+                    await session.configure(["banner login ^Authorised use only^"])
+                    await session.save()
+                yield self.log_success(f"Finished processing {name}", host=name)
+
+            async for event in run_device_session(
+                self, ip, name, host.get("device_type", "cisco_ios"), credentials, work
+            ):
+                yield event
+
+        async for event in self.run_hosts_concurrently(hosts, run_host):
+            yield event
+```
+
+- `session.show(command)` returns the output of a show command,
+  `session.configure(lines)` sends configuration lines and returns the
+  device's output, `session.save()` writes the configuration to startup.
+  Each gives the device the time limits described in
+  [Running jobs](jobs.md#device-sessions-of-the-built-in-tasks).
+  `session.conn` is the Netmiko connection, for anything else.
+- `SESSION_INPUTS` adds **Log the device session** and **Relaxed prompt
+  matching** to the launch dialog. `run_device_session` reads them from
+  `self.inputs`; leave them out and both stay off.
 
 ## Simulation Mode
 

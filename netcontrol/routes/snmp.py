@@ -20,7 +20,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from netcontrol.device_categories import device_type_category
-from netcontrol.routes.host_identity import interface_ip, placeholder_hostname
+from netcontrol.routes.host_identity import configured_device_name, interface_ip, placeholder_hostname
 from netcontrol.routes.state import _resolve_snmp_discovery_config  # noqa: F401
 from netcontrol.snmp_trap_codec import SNMP_TRAP_OID, decode_snmp_trap, snmp_inform_response
 from netcontrol.telemetry import configure_logging
@@ -726,6 +726,9 @@ async def _snmp_identity(
     # that str() converts to long descriptive strings - treat those as empty.
     if sys_name and any(m in sys_name.lower() for m in _SNMP_BAD_MARKERS):
         sys_name = ""
+    # A factory name ("Unknown" on an APC card) is shared by every such
+    # device: taken for a name, discovery merged them into one host.
+    sys_name = configured_device_name(sys_name)
     if sys_descr and any(m in sys_descr.lower() for m in _SNMP_BAD_MARKERS):
         sys_descr = ""
     if ent_model and any(m in ent_model.lower() for m in _SNMP_BAD_MARKERS):

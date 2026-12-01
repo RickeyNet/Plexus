@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { InventoryGroupFull } from '@/api/inventory';
 
-import { countTargetHosts, filterTargetGroups } from './helpers';
+import { countTargetHosts, filterTargetGroups, jobDeviceCounts } from './helpers';
 
 const GROUPS: InventoryGroupFull[] = [
   {
@@ -23,6 +23,18 @@ const GROUPS: InventoryGroupFull[] = [
   },
   { id: 3, name: 'Empty' },
 ];
+
+describe('jobDeviceCounts', () => {
+  it('counts the devices of a job on which one failed', () => {
+    expect(jobDeviceCounts({ hosts_ok: 3, hosts_failed: 1 })).toBe('3 finished, 1 failed');
+    expect(jobDeviceCounts({ hosts_ok: null, hosts_failed: 2 })).toBe('0 finished, 2 failed');
+  });
+
+  it('is empty when no device failed', () => {
+    expect(jobDeviceCounts({ hosts_ok: 4, hosts_failed: 0 })).toBe('');
+    expect(jobDeviceCounts({})).toBe('');
+  });
+});
 
 describe('filterTargetGroups', () => {
   it('returns the groups unchanged for a blank search', () => {

@@ -984,7 +984,11 @@ export interface TopologySource {
   next_collection_at?: string | null;
 }
 
-export function useTopologySources(enabled = true) {
+export function useTopologySources(
+  enabled = true,
+  /** Refetch this often (ms) when no collection runs; the Dashboard's auto-refresh. */
+  refreshMs: number | false = false,
+) {
   return useQuery({
     queryKey: ["meraki", "sources"],
     queryFn: ({ signal }) =>
@@ -993,7 +997,7 @@ export function useTopologySources(enabled = true) {
     // Collections are background jobs with no push channel; poll at the build
     // job's cadence while one runs so the progress bars move.
     refetchInterval: (query) =>
-      query.state.data?.sources.some((s) => s.collecting) ? 1500 : false,
+      query.state.data?.sources.some((s) => s.collecting) ? 1500 : refreshMs,
   });
 }
 

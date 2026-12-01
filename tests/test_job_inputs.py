@@ -342,7 +342,7 @@ class _FakeConn:
 
 def _fake_connect(conn):
     @asynccontextmanager
-    async def connect(pb, ip, hostname, device_type, credentials):
+    async def connect(pb, ip, hostname, device_type, credentials, **_session):
         yield conn, [pb.log_success(f"Connected to {hostname}", host=hostname)]
 
     return connect
@@ -361,6 +361,7 @@ async def test_builtin_playbooks_write_nothing_in_dry_run(monkeypatch, filename,
     import importlib
 
     import templates.playbooks  # noqa: F401
+    import templates.playbooks._common as common
     from routes.runner import execute_playbook
 
     cls = get_playbook_class(filename)
@@ -371,7 +372,8 @@ async def test_builtin_playbooks_write_nothing_in_dry_run(monkeypatch, filename,
 
     for dry_run, expect_writes in ((True, False), (False, True)):
         conn = _FakeConn()
-        monkeypatch.setattr(module, "connect_device", _fake_connect(conn))
+        # Every task opens its device sessions through the shared helper.
+        monkeypatch.setattr(common, "connect_device", _fake_connect(conn))
         await execute_playbook(cls, [host], {"username": "u", "password": "p"}, commands, dry_run, None, params)
         assert bool(conn.writes) is expect_writes, (filename, dry_run, conn.writes)
 

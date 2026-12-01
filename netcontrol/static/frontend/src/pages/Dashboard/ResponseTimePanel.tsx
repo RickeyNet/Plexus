@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 
-import { useMetricsQuery } from '@/api/dashboard';
+import { DASHBOARD_REFRESH_MS, useMetricsQuery } from '@/api/dashboard';
 import { TimeSeriesChart } from '@/lib/echart';
 import { useTimeRange } from '@/lib/timeRange-context';
 
@@ -9,7 +9,7 @@ import { PanelError, PanelRangeEmpty } from './PanelStates';
 
 export function ResponseTimePanel() {
   const { range } = useTimeRange();
-  const query = useMetricsQuery({ metric: 'response_time_ms', range });
+  const query = useMetricsQuery({ metric: 'response_time_ms', range, refetchInterval: DASHBOARD_REFRESH_MS });
 
   const { series, avgMs, maxMs } = useMemo(() => {
     const items = query.data?.data ?? [];
@@ -55,7 +55,7 @@ export function ResponseTimePanel() {
 
       {query.isPending ? (
         <div className="skeleton skeleton-card" style={PANEL_BODY_STYLE} />
-      ) : query.error ? (
+      ) : query.error && !query.data ? (
         <PanelError what="response times" query={query} />
       ) : series.length === 0 ? (
         <PanelRangeEmpty

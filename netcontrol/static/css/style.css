@@ -5499,6 +5499,8 @@ code {
 .status-dot.critical { background: var(--danger); box-shadow: 0 0 6px rgba(from var(--danger) r g b / 0.5); }
 .status-dot.down { background: var(--danger); box-shadow: 0 0 6px rgba(from var(--danger) r g b / 0.5); }
 .status-dot.unknown { background: var(--text-muted); }
+/* Up on the ping, no SNMP health (Dashboard health "Reachable"). */
+.status-dot.reachable { background: var(--info); }
 
 .device-health-status {
     display: flex;
@@ -5511,6 +5513,7 @@ code {
 .device-health-status.status-critical { color: var(--danger); }
 .device-health-status.status-down { color: var(--danger); }
 .device-health-status.status-unknown { color: var(--text-muted); }
+.device-health-status.status-reachable { color: var(--info); }
 
 /* Usage bars */
 .usage-bar-wrap {

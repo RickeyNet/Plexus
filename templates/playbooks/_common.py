@@ -10,6 +10,11 @@ would otherwise be copy-pasted across every playbook:
 * a ``connect_device`` helper that builds the device dict, opens the
   connection, handles timeout/auth errors, and yields the appropriate
   LogEvents,
+* ``run_device_session``, the way a task works on one device: it
+  connects, hands the task a ``DeviceSession`` (longer time limits than
+  Netmiko's, a second reading of a show command the device did answer),
+  reports a failure as that device's error line and, when the job asks
+  for it, adds the record of the session to the job log,
 * a ``pin_snmp_engine_id`` helper used by the SNMP-touching playbooks
   to keep SNMPv3 keys valid across config changes,
 * a ``simulate_connect`` helper that mimics a real connection (with an
@@ -23,9 +28,11 @@ simply remove the boilerplate so each playbook's file shows what is
 from __future__ import annotations
 
 import asyncio
+import io
 import random
 import re
-from collections.abc import AsyncGenerator
+import threading
+from collections.abc import AsyncGenerator, Buffer, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -39,6 +46,7 @@ try:
     from netmiko.exceptions import (  # type: ignore
         NetmikoAuthenticationException,
         NetmikoTimeoutException,
+        ReadTimeout as NetmikoReadTimeout,  # type: ignore
     )
 
     NETMIKO_AVAILABLE = True
@@ -48,10 +56,62 @@ except ImportError:  # pragma: no cover - exercised only without netmiko
     NetmikoTimeoutException = Exception  # type: ignore[assignment,misc]
     NETMIKO_AVAILABLE = False
 
+    class NetmikoReadTimeout(Exception):  # type: ignore[no-redef]
+        """Never raised without Netmiko; a class of its own so that
+        ``except NetmikoReadTimeout`` does not catch every error."""
+
 
 # Default Netmiko keepalive/banner timeouts used by every playbook.
 DEFAULT_TIMEOUT = 30
 DEFAULT_BANNER_TIMEOUT = 30
+
+# How long a device gets to answer one command. Netmiko's defaults (10 s
+# for a show command, 15 s for a configuration line) are too short for a
+# busy switch, or for one that filters its whole running configuration.
+# It is a limit, not a delay: the command returns when the prompt does.
+COMMAND_READ_TIMEOUT = 120
+
+# Writing the configuration to startup is the slowest step, on a stack above
+# all. Netmiko's own limit for it depends on the platform (100 s on Cisco).
+SAVE_READ_TIMEOUT = 300
+
+# Any prompt: the device's output ends in ">" or "#".
+ANY_PROMPT = r"[>#]\s*$"
+
+# A session record keeps the end of a long session.
+_TRANSCRIPT_BYTES = 256 * 1024
+
+# How much of the device's last output an error line quotes.
+_ERROR_TAIL_LINES = 5
+_ERROR_TAIL_CHARS = 600
+
+SESSION_LOG_INPUT = "session_log"
+RELAXED_INPUT = "relaxed_matching"
+_RELAXED_LABEL = "Relaxed prompt matching"
+
+# The inputs a task that opens device sessions offers at launch
+# (``parameters_schema``); ``run_device_session`` reads them.
+SESSION_INPUTS: list[dict] = [
+    {
+        "name": SESSION_LOG_INPUT,
+        "type": "boolean",
+        "label": "Log the device session",
+        "default": False,
+        "help": (
+            "Adds everything each device sent during its session to the job log. It can hold configuration secrets."
+        ),
+    },
+    {
+        "name": RELAXED_INPUT,
+        "type": "boolean",
+        "label": _RELAXED_LABEL,
+        "default": False,
+        "help": (
+            "Does not wait for the device to repeat each command. For a device "
+            "that fails with 'Pattern not detected' although it answers."
+        ),
+    },
+]
 
 # Probability used in simulation mode to mimic a flaky network.
 SIMULATED_TIMEOUT_RATE = 0.08
@@ -86,8 +146,16 @@ async def connect_device(
     hostname: str,
     device_type: str,
     credentials: dict,
+    *,
+    record: io.BufferedIOBase | None = None,
+    relaxed: bool = False,
 ) -> AsyncGenerator[tuple[Any | None, list[LogEvent]]]:
     """Async context manager that opens a Netmiko connection.
+
+    ``record`` receives everything the device sends (Netmiko's session
+    log, with the login password and the enable secret masked).
+    ``relaxed`` turns off the wait for the echo of each command, for the
+    whole session.
 
     Usage:
         async with connect_device(self, ip, hostname, dt, creds) as (conn, events):
@@ -107,6 +175,10 @@ async def connect_device(
     events: list[LogEvent] = []
     conn = None
     device = build_device_dict(ip, device_type, credentials)
+    if record is not None:
+        device["session_log"] = record
+    if relaxed:
+        device["global_cmd_verify"] = False
 
     try:
         # Netmiko is blocking, so push it onto a worker thread to keep
@@ -125,7 +197,7 @@ async def connect_device(
             if not conn.check_enable_mode():
                 await asyncio.to_thread(conn.enable)
             # Strip the trailing prompt char so the success message is clean.
-            prompt = conn.find_prompt().replace("#", "").replace(">", "").strip()
+            prompt = (await asyncio.to_thread(conn.find_prompt)).replace("#", "").replace(">", "").strip()
             events.append(pb.log_success(f"Connected to {prompt} ({ip})", host=hostname))
         except Exception as exc:  # noqa: BLE001
             events.append(pb.log_error(f"Post-connect error for {ip}: {exc}", host=hostname))
@@ -145,9 +217,229 @@ async def connect_device(
                 pass
 
 
+class SessionRecord(io.BufferedIOBase):
+    """What a device sent during one session, kept in memory: the sink of
+    Netmiko's session log. A long session keeps its last
+    ``_TRANSCRIPT_BYTES``."""
+
+    def __init__(self) -> None:
+        self._data = bytearray()
+        self._lock = threading.Lock()  # Netmiko writes from a worker thread
+        self.written = 0
+        self.truncated = False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: Buffer, /) -> int:
+        chunk = bytes(data)
+        with self._lock:
+            self._data += chunk
+            self.written += len(chunk)
+            excess = len(self._data) - _TRANSCRIPT_BYTES
+            if excess > 0:
+                del self._data[:excess]
+                self.truncated = True
+        return len(chunk)
+
+    def text(self, since: int = 0) -> str:
+        """The record as text, without the blank space at its end; from
+        ``since`` (an earlier value of ``written``) when given."""
+        with self._lock:
+            data = bytes(self._data[-(self.written - since) :]) if self.written > since else b""
+        text = data.decode("utf-8", errors="replace")
+        return text.replace("\r\n", "\n").replace("\r", "").rstrip()
+
+    def event(self, pb: BasePlaybook, hostname: str) -> LogEvent | None:
+        """The whole record as one job log line; ``None`` when the device
+        sent nothing."""
+        text = self.text()
+        if not text:
+            return None
+        cut = " (the end of it; the start was dropped)" if self.truncated else ""
+        return pb.log_info(f"Device session{cut}:\n{text}", host=hostname)
+
+
+def _save_config(conn: Any, *, verify_echo: bool) -> None:
+    """``conn.save_config()`` under ``SAVE_READ_TIMEOUT``. Netmiko's save
+    takes no time limit and no echo switch, so both are set on the
+    connection for the call and put back."""
+    limit = getattr(conn, "read_timeout_override", None)
+    echo = getattr(conn, "global_cmd_verify", None)
+    conn.read_timeout_override = SAVE_READ_TIMEOUT
+    if not verify_echo:
+        conn.global_cmd_verify = False
+    try:
+        conn.save_config()
+    finally:
+        conn.read_timeout_override = limit
+        conn.global_cmd_verify = echo
+
+
+class DeviceSession:
+    """One device's SSH session, as a task uses it.
+
+    * ``show``, ``configure`` and ``save`` give the device
+      ``COMMAND_READ_TIMEOUT`` (``SAVE_READ_TIMEOUT`` for the save) instead
+      of Netmiko's defaults.
+    * When Netmiko gives up on a show command or on the save although the
+      device's last output is a prompt, the step is done once more with the
+      strict checks off: up to any prompt, without the wait for the echo.
+      Both are safe to send twice. A configuration push is not, and is
+      never sent again: its error line names the relaxed input instead.
+    * ``notices`` are the warnings of those second attempts;
+      ``run_device_session`` puts them in the log.
+    """
+
+    def __init__(
+        self,
+        pb: BasePlaybook,
+        conn: Any,
+        ip: str,
+        hostname: str,
+        record: SessionRecord,
+        *,
+        relaxed: bool = False,
+    ) -> None:
+        self.conn = conn
+        self.ip = ip
+        self.hostname = hostname
+        self.record = record
+        # Configuration was sent, and not (yet) written to startup.
+        self.changed = False
+        self.saved = False
+        self.notices: list[LogEvent] = []
+        self._pb = pb
+        self._relaxed = relaxed
+
+    def _answered(self, since: int = 0) -> bool:
+        """True when the device's output (from ``since``) ends in a prompt:
+        it answered and waits for the next command."""
+        return re.search(ANY_PROMPT, self.record.text(since)) is not None
+
+    async def show(self, command: str) -> str:
+        """The output of a show command."""
+        mark = self.record.written
+        try:
+            return str(await asyncio.to_thread(self.conn.send_command, command, read_timeout=COMMAND_READ_TIMEOUT))
+        except NetmikoReadTimeout:
+            if not self._answered(mark):
+                raise
+        self.notices.append(
+            self._pb.log_warn(
+                f"The device answered '{command}', but not in the form expected. Reading it again, up to any prompt.",
+                host=self.hostname,
+            )
+        )
+        return str(
+            await asyncio.to_thread(
+                self.conn.send_command,
+                command,
+                expect_string=ANY_PROMPT,
+                cmd_verify=False,
+                read_timeout=COMMAND_READ_TIMEOUT,
+            )
+        )
+
+    async def configure(self, commands: list[str]) -> str:
+        """Send configuration lines; the device's output."""
+        self.changed, self.saved = True, False
+        return str(await asyncio.to_thread(self.conn.send_config_set, commands, read_timeout=COMMAND_READ_TIMEOUT))
+
+    async def save(self) -> None:
+        """Write the running configuration to startup."""
+        mark = self.record.written
+        try:
+            await asyncio.to_thread(_save_config, self.conn, verify_echo=True)
+        except NetmikoReadTimeout:
+            if not self._answered(mark):
+                raise
+            self.notices.append(
+                self._pb.log_warn(
+                    "The device answered the save, but not in the form expected. "
+                    "Saving again without the wait for the command's echo.",
+                    host=self.hostname,
+                )
+            )
+            await asyncio.to_thread(_save_config, self.conn, verify_echo=False)
+        self.saved = True
+
+    def take_notices(self) -> list[LogEvent]:
+        notices, self.notices = self.notices, []
+        return notices
+
+    def error_event(self, exc: Exception) -> LogEvent:
+        """A failure of the session as the device's error line.
+
+        The first line says what failed and whether configuration may be
+        left unsaved on the device: the job summary repeats that line. The
+        device's last output follows it.
+        """
+        timed_out = isinstance(exc, NetmikoReadTimeout)
+        # Netmiko follows its first sentence with general advice.
+        text = str(exc).split("\n\n")[0] if timed_out else str(exc)
+        detail = " ".join(text.split()).rstrip(".") or type(exc).__name__
+        unsaved = (
+            " after commands were sent (part of the configuration may be on the device and may not be saved)"
+            if self.changed and not self.saved
+            else ""
+        )
+        hint = ""
+        if timed_out and not self._relaxed and self._answered():
+            hint = f" The device's last output is a prompt: '{_RELAXED_LABEL}' at launch may help."
+        message = f"Error configuring {self.hostname} ({self.ip}){unsaved}: {detail}.{hint}"
+        last = "\n".join(self.record.text().splitlines()[-_ERROR_TAIL_LINES:])[-_ERROR_TAIL_CHARS:]
+        if last:
+            message += f"\nLast output from the device:\n{last}"
+        return self._pb.log_error(message, host=self.hostname)
+
+
+async def run_device_session(
+    pb: BasePlaybook,
+    ip: str,
+    hostname: str,
+    device_type: str,
+    credentials: dict,
+    work: Callable[[DeviceSession], AsyncGenerator[LogEvent]],
+) -> AsyncGenerator[LogEvent]:
+    """Connect to one device and run ``work(session)`` on it.
+
+    ``work`` is an async generator of the task's log events. An error it
+    raises ends this device only, as the device's error line. The job's
+    inputs ``SESSION_INPUTS`` choose relaxed prompt matching and whether
+    the record of the session is added to the job log.
+    """
+    options = pb.inputs or {}
+    relaxed = bool(options.get(RELAXED_INPUT))
+    record = SessionRecord()
+    async with connect_device(pb, ip, hostname, device_type, credentials, record=record, relaxed=relaxed) as (
+        conn,
+        events,
+    ):
+        for ev in events:
+            yield ev
+        if conn is not None:
+            session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed)
+            try:
+                async for ev in work(session):
+                    for notice in session.take_notices():
+                        yield notice
+                    yield ev
+            except Exception as exc:  # noqa: BLE001 - reported against this device
+                yield session.error_event(exc)
+            for notice in session.take_notices():
+                yield notice
+    # After the disconnect, so that the record holds the whole session; a
+    # login that failed is in it too.
+    if options.get(SESSION_LOG_INPUT):
+        logged = record.event(pb, hostname)
+        if logged is not None:
+            yield logged
+
+
 async def pin_snmp_engine_id(
     pb: BasePlaybook,
-    conn: Any,
+    session: DeviceSession,
     hostname: str,
     driver: Any,
 ) -> AsyncGenerator[LogEvent]:
@@ -173,7 +465,7 @@ async def pin_snmp_engine_id(
         )
         return
     try:
-        output = await asyncio.to_thread(conn.send_command, show_cmd)
+        output = await session.show(show_cmd)
         # Typical output: "Local SNMP engineID: 80000009030050568D9CDFC0"
         match = re.search(r"[Ll]ocal\s+.*[Ee]ngine\s*ID[:\s]+([0-9A-Fa-f]+)", output)
         if not match:
@@ -194,7 +486,7 @@ async def pin_snmp_engine_id(
             f"Pinning SNMP engine ID ({engine_id}) to prevent SNMPv3 key invalidation.",
             host=hostname,
         )
-        await asyncio.to_thread(conn.send_config_set, [pin_cmd])
+        await session.configure([pin_cmd])
     except Exception as exc:  # noqa: BLE001
         yield pb.log_warn(f"Could not pin SNMP engine ID: {exc}", host=hostname)
 

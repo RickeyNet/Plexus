@@ -257,6 +257,31 @@ Version: v2.5.4.4
 """
 
 
+# `system` (layout assumed from the vendor's CLI guide, not confirmed on a
+# card; values invented).
+SYSTEM = """apc>system
+E000: Success
+Name:           ups-rack-a
+Contact:        Unknown
+Location:       Unknown
+Message:
+User:           example
+Up Time:        0 Days 21 Hours 21 Minutes
+Stat:           P+ N4+ N6+ A+
+Host Name Sync: Disabled
+"""
+
+
+def test_parse_system_name():
+    assert nmc_cli.parse_system_name(SYSTEM) == "ups-rack-a"
+    assert nmc_cli.parse_system_name("E000: Success\nSystem Name: Rack 3 UPS\n") == "Rack 3 UPS"
+    # No name line, a failed command, no output: no name, never a guess.
+    assert nmc_cli.parse_system_name("E000: Success\nHost Name Sync: Disabled\n") == ""
+    assert nmc_cli.parse_system_name("E101: Command Not Found\nName: x\n") == ""
+    assert nmc_cli.parse_system_name("(command failed: ReadTimeout)") == ""
+    assert nmc_cli.parse_system_name(None) == ""
+
+
 def test_parse_upsabout():
     about = nmc_cli.parse_upsabout(UPSABOUT)
     assert about.ups_id == "1025"

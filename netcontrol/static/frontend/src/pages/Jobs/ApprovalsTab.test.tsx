@@ -53,8 +53,8 @@ describe('job status helpers', () => {
     expect(isJobFinished('')).toBe(false);
   });
 
-  it('retries failed, cancelled and denied jobs', () => {
-    expect(['failed', 'cancelled', 'denied'].every(isJobRetryable)).toBe(true);
+  it('retries failed, partial, cancelled and denied jobs', () => {
+    expect(['failed', 'partial', 'cancelled', 'denied'].every(isJobRetryable)).toBe(true);
     expect(isJobRetryable('pending_approval')).toBe(false);
     expect(isJobRetryable('success')).toBe(false);
   });

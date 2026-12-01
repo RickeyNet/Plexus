@@ -120,6 +120,15 @@ export function MonitoringTab() {
           'How often alerts are checked for escalation (30 to 3600).',
         )}
       </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
+          label="Ping decides down"
+          checked={draft.icmp_down_detection}
+          onChange={(v) => setDraft({ ...draft, icmp_down_detection: v })}
+          help="A host that gave no SNMP, SSH or API answer is down when it does not answer the ping. Off: only a failed SSH session, or a ping-only host that does not answer, marks a host down."
+        />
+      </FormRow>
 
       <SaveBar
         name="Monitoring"
