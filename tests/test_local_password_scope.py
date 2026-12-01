@@ -14,6 +14,7 @@ import asyncio
 
 import netcontrol.app as app_module
 import netcontrol.routes.auth as auth
+import netcontrol.routes.state as state
 import pytest
 import routes.database as db_module
 from fastapi import HTTPException
@@ -140,7 +141,10 @@ def test_admin_cannot_set_a_password_on_a_managed_account(admin):
 # ── the account's own change-password form ───────────────────────────────────
 
 
-def test_change_password_is_refused_for_a_managed_account(admin):
+def test_change_password_is_refused_for_a_managed_account(admin, monkeypatch):
+    # OIDC in use, or the session of an account of it is refused outright.
+    config = {**state.AUTH_CONFIG, "oidc": {**(state.AUTH_CONFIG.get("oidc") or {}), "enabled": True}}
+    monkeypatch.setattr(state, "AUTH_CONFIG", config)
     user_id = create_user(admin, "quinn")
     browser, resp = _login("quinn")
     session = CsrfClient(browser, resp.json()["csrf_token"])
