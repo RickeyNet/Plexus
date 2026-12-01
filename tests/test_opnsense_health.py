@@ -29,6 +29,7 @@ from __future__ import annotations
 import base64
 import copy
 import json
+from types import SimpleNamespace
 
 import httpx
 import netcontrol.app as app_module  # noqa: F401 - the app the database belongs to
@@ -618,6 +619,16 @@ async def test_a_backup_policy_finds_the_source_of_its_firewall_whatever_the_pol
     assert await health_poll.inventory_hosts([{**found, "provider": "meraki"}]) == {}
     other = await _host(8)
     assert await health_poll.source_of_host(other) is None
+
+
+async def test_the_host_map_is_read_on_a_machine_up_for_less_than_its_ttl(firewall_source, monkeypatch):
+    """The monotonic clock counts from the boot of the machine: a map that
+    was never read is not a fresh one while that count is under the TTL."""
+    monkeypatch.setattr(health_poll, "time", SimpleNamespace(monotonic=lambda: 30.0))
+    health_poll.forget_sources()
+    host_id = await _host(9)
+    org_ref = await _source_with_host(host_id)
+    assert (await health_poll._host_sources())[host_id] == org_ref
 
 
 async def test_the_poll_reuses_its_client_and_checks_the_address_every_time(firewall_source, monkeypatch):

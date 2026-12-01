@@ -81,9 +81,13 @@ POLL_TIMEOUT_SECONDS = 15.0
 POLL_FIELDS = ("cpu_percent", "memory_percent", "memory_used_mb", "memory_total_mb", "uptime_seconds")
 SUMMARY_KEY = "inventory_host_id"
 
-# host_id -> org_ref of its OPNsense source, and when it was read.
+# host_id -> org_ref of its OPNsense source, and when it was read. The
+# monotonic clock counts from the boot of the machine, so "never read" is
+# minus infinity: zero would pass for a fresh read on a machine up for less
+# than the TTL.
+_NEVER = float("-inf")
 _HOST_SOURCES: dict[int, int] = {}
-_loaded_at = 0.0
+_loaded_at = _NEVER
 _lock = asyncio.Lock()
 
 
@@ -141,7 +145,7 @@ def forget_sources() -> None:
     """Read the host map again at the next poll (tests, a source deleted),
     and the IDS of every source too."""
     global _loaded_at
-    _loaded_at = 0.0
+    _loaded_at = _NEVER
     _HOST_SOURCES.clear()
     opnsense_ids.forget()
 
