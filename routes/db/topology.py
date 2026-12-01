@@ -39,6 +39,7 @@ _LATEST_SCAN_JOIN = latest_row_lateral("compliance_scan_results", "host_id = h.i
 __all__ = [
     "upsert_topology_link",
     "get_topology_links",
+    "get_topology_host_pairs",
     "get_topology_link_stats",
     "get_topology_links_for_host",
     "delete_topology_links_for_host",
@@ -240,6 +241,26 @@ async def get_topology_links(group_id: int | None = None) -> list[dict]:
                    ORDER BY tl.source_host_id, tl.source_interface"""
             )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_topology_host_pairs(protocols: Iterable[str]) -> list[tuple[int, int]]:
+    """The distinct ``(source_host_id, target_host_id)`` pairs of the links
+    of these protocols whose neighbor resolved to an inventory host: the
+    host graph without the link details."""
+    wanted = sorted({str(p) for p in protocols})
+    if not wanted:
+        return []
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT DISTINCT source_host_id, target_host_id FROM topology_links
+                WHERE target_host_id IS NOT NULL AND LOWER(protocol) IN ({marks})""",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        return [(int(r["source_host_id"]), int(r["target_host_id"])) for r in rows_to_list(await cursor.fetchall())]
     finally:
         await db.close()
 

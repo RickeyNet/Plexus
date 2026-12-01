@@ -12,13 +12,23 @@ from typing import Any
 __all__: list[str] = []
 
 
+def _escape(text: str) -> str:
+    """``text`` with ``\\``, ``%`` and ``_`` escaped by a backslash so they
+    match themselves (PostgreSQL's default ``LIKE`` escape; ``ESCAPE '\\'``
+    says so explicitly)."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def like_contains(search: str) -> str:
     """The ``LIKE`` pattern that matches ``search`` anywhere in a lowered
-    column: trimmed, lowered, with ``\\``, ``%`` and ``_`` escaped by a
-    backslash so they match themselves (PostgreSQL's default ``LIKE``
-    escape; ``ESCAPE '\\'`` says so explicitly)."""
-    escaped = search.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
+    column: trimmed, lowered and escaped (``_escape``)."""
+    return f"%{_escape(search.strip().lower())}%"
+
+
+def like_prefix(prefix: str) -> str:
+    """The ``LIKE`` pattern that matches the values starting with
+    ``prefix`` (as given, escaped as ``_escape``)."""
+    return f"{_escape(prefix)}%"
 
 
 def search_clause(columns: Iterable[str], search: str | None, params: list[Any]) -> str:

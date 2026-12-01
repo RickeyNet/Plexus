@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import {
   MonitoringConfig,
@@ -28,6 +28,7 @@ export function MonitoringTab() {
   const runNow = useRunMonitoringPoll();
   const { draft, setDraft, dirty, discard, markSaved } = useSavedDraft(query.data);
   const [status, setStatus] = useState<FormStatus | null>(null);
+  const fid = useId();
 
   if (!draft) {
     if (query.isError)
@@ -105,13 +106,19 @@ export function MonitoringTab() {
           'Cooldown (min)',
           'default_cooldown_minutes',
           0,
-          'Minimum gap before the same alert is raised again.',
+          'A poll alert back within this long after it cleared reopens without a new notification (0 to 1440; 0: a new alert every time). A rule uses its own.',
+        )}
+        {num(
+          'Host down after (polls)',
+          'host_down_after_polls',
+          1,
+          'Failed polls in a row before a host is reported down (1 to 10).',
         )}
         {num(
           'Escalate after (min)',
           'escalation_after_minutes',
           0,
-          'An unacknowledged alert escalates after this long.',
+          'An unacknowledged alert escalates after this long (5 to 1440), unless its rule has its own wait.',
         )}
         {num(
           'Escalation check (s)',
@@ -121,6 +128,31 @@ export function MonitoringTab() {
         )}
       </FormRow>
       <FormRow>
+        <div className="form-group" style={{ flex: '0 1 260px' }}>
+          <label className="form-label" htmlFor={`${fid}-if-down-scope`}>Interface down alerts</label>
+          <select
+            id={`${fid}-if-down-scope`}
+            className="form-select"
+            value={draft.interface_down_alert_scope}
+            aria-describedby={`${fid}-if-down-scope-help`}
+            onChange={(e) =>
+              setDraft({ ...draft, interface_down_alert_scope: e.target.value === 'critical' ? 'critical' : 'all' })
+            }
+          >
+            <option value="all">All interfaces (count per device)</option>
+            <option value="critical">Critical interfaces only</option>
+          </select>
+          <div className="form-help" id={`${fid}-if-down-scope-help`}>
+            Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+          </div>
+        </div>
+        <CheckboxField
+          inRow
+          label="Linked interfaces are critical"
+          checked={draft.critical_links_auto}
+          onChange={(v) => setDraft({ ...draft, critical_links_auto: v })}
+          help="Interfaces with a CDP/LLDP link to another inventory device count as critical."
+        />
         <CheckboxField
           inRow
           label="Ping decides down"

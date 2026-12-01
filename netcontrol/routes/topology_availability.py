@@ -231,10 +231,16 @@ async def deliver_alert(
     dedup_key: str,
     value: float | None = None,
     threshold: float | None = None,
+    cooldown_minutes: int = 0,
+    hold_acknowledged: bool = False,
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
-    channels. Returns how: ``monitoring`` or ``notification``."""
+    channels. Returns how: ``monitoring`` or ``notification``.
+
+    ``cooldown_minutes`` and ``hold_acknowledged`` are passed to
+    ``create_monitoring_alert`` for an alert on a host (a source that
+    resolves its alerts when the condition clears: synthetic probes)."""
     if host_id and await db.get_host(int(host_id)):
         await db.create_monitoring_alert(
             host_id=int(host_id),
@@ -247,6 +253,8 @@ async def deliver_alert(
             threshold=threshold,
             dedup_key=dedup_key,
             hostname=name,
+            cooldown_minutes=cooldown_minutes,
+            hold_acknowledged=hold_acknowledged,
         )
         return "monitoring"
     event = {

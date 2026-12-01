@@ -21,7 +21,10 @@ of them was not. A source in two chains of a plan (the Cisco sensor
 threshold table: temperature, and optics) is read once per poll.
 
 Empty tables, for every table of every check alike. The memory is kept
-per host and column in the server process (a restart starts it over):
+per host and column in the server process, and a restart starts it over:
+unlike the routing and HA memory (``health_memory``) it is not saved, as
+losing it costs only walks (a table read empty is "not read" again for a
+few polls, which raises and resolves nothing):
 
 * A walk that ran to its end with no row is counted; a row resets the
   count, and marks the column as one that has answered rows on the host.
@@ -58,6 +61,7 @@ from typing import Any
 from netcontrol import (
     environment_health as env,
     ha_health as ha,
+    health_memory,
     module_health,
     poe_health as poe,
     routing_health as routing,
@@ -222,10 +226,13 @@ def plan_for_device(device_type: str | None) -> tuple[Chain, ...]:
 
 
 def forget_all() -> None:
-    """Drop every per-host memory (tests; host ids restart with the database)."""
+    """Drop every per-host memory (tests; host ids restart with the
+    database), and what ``health_memory`` loaded, so the next poll loads
+    the saved memory again. The database is left alone."""
     _COLUMNS.clear()
     routing.forget_all()
     ha.forget_all()
+    health_memory.forget()
 
 
 # A source's read in one poll: its table, and whether each column it walked

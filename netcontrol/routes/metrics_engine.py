@@ -24,6 +24,7 @@ import struct
 import time
 from collections import deque
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -35,6 +36,7 @@ import netcontrol.routes.state as state
 from netcontrol import (
     executors,
     health_checks,
+    interface_rules,
     listener_sources,
     snmpv3_engine,
     syslog_rules,
@@ -334,49 +336,149 @@ def _counter_delta(prev: int, cur: int) -> int | None:
     return None
 
 
-async def store_interface_ts_from_poll(host_id: int, if_details: list[dict]) -> int:
+@dataclass
+class InterfaceRates:
+    """One poll's per-interface rates (``compute_interface_rates``).
+
+    ``rates``: by ``if_index``, each of ``interface_rules.TRAFFIC_METRICS``
+    (bits per second in and out, utilization percent) and
+    ``interface_rules.ERROR_RATE_METRICS`` (errors and discards per second);
+    None for a value not read (the first poll of an interface, a counter
+    reset, speed 0 for utilization; an error rate also on the second poll,
+    which has no previous interval). ``error_baselines``: by ``(if_index,
+    counter metric)``, the error rate of the interval before (the spike
+    check's baseline)."""
+
+    rates: dict[int, dict[str, float | None]] = field(default_factory=dict)
+    error_baselines: dict[tuple[int, str], float] = field(default_factory=dict)
+
+
+def _if_index(iface: dict, position: int) -> int:
+    """An interface's index; its 1-based position when the poll gave none."""
+    return iface.get("if_index") or (position + 1)
+
+
+async def compute_interface_rates(
+    host_id: int, if_details: list[dict], *, traffic: bool = True, errors: bool = True
+) -> InterfaceRates:
+    """The rates of one poll's interfaces against the previous counters
+    (``interface_stats`` for the octets, ``interface_error_stats`` for the
+    errors and discards), each table read once. Computed once per poll,
+    before the alert rules run; ``store_interface_ts_from_poll`` and
+    ``store_interface_error_metrics_from_poll`` store from it. ``traffic`` /
+    ``errors``: compute only that part (a caller storing only one of them)."""
+    result = InterfaceRates()
+    if not if_details:
+        return result
+    prev_traffic: dict[str, dict] = {}
+    prev_errors: dict[str, dict] = {}
+    if traffic:
+        prev_traffic = {str(s["if_index"]): s for s in await db.get_interface_stats_for_host(host_id)}
+    if errors:
+        prev_errors = {str(s["if_index"]): s for s in await db.get_interface_error_stats_for_host(host_id)}
+    now = datetime.now(UTC)
+
+    for i, iface in enumerate(if_details):
+        if_index = _if_index(iface, i)
+        entry: dict[str, float | None] = result.rates.setdefault(if_index, {})
+        if traffic:
+            entry.update(_traffic_rates(iface, prev_traffic.get(str(if_index)), now))
+        if errors:
+            prev = prev_errors.get(str(if_index))
+            for (field_name, metric_name), rate_metric in zip(
+                db.INTERFACE_ERROR_COUNTERS, interface_rules.ERROR_RATE_METRICS, strict=True
+            ):
+                rate, baseline = _error_rate(iface.get(field_name, 0) or 0, field_name, prev, now)
+                entry[rate_metric] = rate
+                if baseline is not None:
+                    result.error_baselines[(if_index, metric_name)] = baseline
+    return result
+
+
+def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, float | None]:
+    """Bits per second in and out and utilization of one interface against
+    its previous ``interface_stats`` row."""
+    in_rate_bps = None
+    out_rate_bps = None
+    utilization_pct = None
+    speed_mbps = iface.get("speed_mbps", 0) or 0
+    t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None else None
+    if prev is not None and t_prev is not None:
+        dt_sec = (now - t_prev).total_seconds()
+        if dt_sec > 0:
+            delta_in = _counter_delta(prev.get("in_octets") or 0, iface.get("in_octets", 0) or 0)
+            delta_out = _counter_delta(prev.get("out_octets") or 0, iface.get("out_octets", 0) or 0)
+            # A None delta means a counter reset this interval — skip it
+            # rather than emit a fabricated spike.
+            if delta_in is not None and delta_out is not None:
+                in_rate_bps = (delta_in * 8) / dt_sec
+                out_rate_bps = (delta_out * 8) / dt_sec
+                if speed_mbps > 0:
+                    max_bps = speed_mbps * 1_000_000
+                    utilization_pct = max(in_rate_bps, out_rate_bps) / max_bps * 100
+                    utilization_pct = min(utilization_pct, 100.0)
+    return {
+        interface_rules.IN_RATE_METRIC: in_rate_bps,
+        interface_rules.OUT_RATE_METRIC: out_rate_bps,
+        interface_rules.UTILIZATION_METRIC: utilization_pct,
+    }
+
+
+def _error_rate(
+    counter_val: int, field_name: str, prev: dict | None, now: datetime
+) -> tuple[float | None, float | None]:
+    """One error counter's rate per second against its previous
+    ``interface_error_stats`` row, and the rate of the interval before it
+    (None when either is not known)."""
+    # A rate needs a previous sample that itself followed one.
+    t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None and prev.get("prev_polled_at") else None
+    if prev is None or t_prev is None:
+        return None, None
+    dt_sec = (now - t_prev).total_seconds()
+    delta = _counter_delta(prev.get(field_name) or 0, counter_val)
+    if dt_sec <= 0 or delta is None:
+        return None, None
+    rate = delta / dt_sec
+    # The baseline: the interval between the two previous samples.
+    prev_prev_val = prev.get(f"prev_{field_name}") or 0
+    prev_val = prev.get(field_name) or 0
+    t_pp = _parse_db_time(prev.get("prev_polled_at"))
+    t_p = _parse_db_time(prev.get("polled_at"))
+    prev_delta = _counter_delta(prev_prev_val, prev_val)
+    pp_dt = (t_p - t_pp).total_seconds() if (t_pp and t_p) else 0
+    if pp_dt > 0 and prev_delta is not None:
+        return rate, prev_delta / pp_dt
+    return rate, None
+
+
+async def store_interface_ts_from_poll(
+    host_id: int, if_details: list[dict], rates: InterfaceRates | None = None
+) -> int:
     """After a monitoring poll, store per-interface counters as time-series
-    and compute rates by comparing with the previous interface_stats row."""
+    with their rates (``rates``: the poll's ``compute_interface_rates``,
+    computed here when not given) and keep the counters in interface_stats
+    for the next poll's rates."""
     if not if_details:
         return 0
-
-    # Fetch previous counters from the live interface_stats table
-    prev_stats = await db.get_interface_stats_for_host(host_id)
-    prev_map: dict[str, dict] = {}
-    for s in prev_stats:
-        prev_map[str(s["if_index"])] = s
+    if rates is None:
+        rates = await compute_interface_rates(host_id, if_details, errors=False)
 
     rows: list[tuple] = []
     for i, iface in enumerate(if_details):
-        if_index = iface.get("if_index") or (i + 1)
-        if_name = iface.get("name", "")
-        speed_mbps = iface.get("speed_mbps", 0) or 0
-        in_octets = iface.get("in_octets", 0) or 0
-        out_octets = iface.get("out_octets", 0) or 0
-
-        in_rate_bps = None
-        out_rate_bps = None
-        utilization_pct = None
-
-        prev = prev_map.get(str(if_index))
-        t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None else None
-        if prev is not None and t_prev is not None:
-            dt_sec = (datetime.now(UTC) - t_prev).total_seconds()
-            if dt_sec > 0:
-                delta_in = _counter_delta(prev.get("in_octets") or 0, in_octets)
-                delta_out = _counter_delta(prev.get("out_octets") or 0, out_octets)
-                # A None delta means a counter reset this interval — skip it
-                # rather than emit a fabricated spike.
-                if delta_in is not None and delta_out is not None:
-                    in_rate_bps = (delta_in * 8) / dt_sec
-                    out_rate_bps = (delta_out * 8) / dt_sec
-                    if speed_mbps > 0:
-                        max_bps = speed_mbps * 1_000_000
-                        utilization_pct = max(in_rate_bps, out_rate_bps) / max_bps * 100
-                        utilization_pct = min(utilization_pct, 100.0)
-
+        if_index = _if_index(iface, i)
+        entry = rates.rates.get(if_index, {})
         rows.append(
-            (host_id, if_index, if_name, speed_mbps, in_octets, out_octets, in_rate_bps, out_rate_bps, utilization_pct)
+            (
+                host_id,
+                if_index,
+                iface.get("name", ""),
+                iface.get("speed_mbps", 0) or 0,
+                iface.get("in_octets", 0) or 0,
+                iface.get("out_octets", 0) or 0,
+                entry.get(interface_rules.IN_RATE_METRIC),
+                entry.get(interface_rules.OUT_RATE_METRIC),
+                entry.get(interface_rules.UTILIZATION_METRIC),
+            )
         )
 
     # Update interface_stats with current counters so the *next* poll
@@ -384,13 +486,13 @@ async def store_interface_ts_from_poll(host_id: int, if_details: list[dict]) -> 
     # interface_stats was only written by topology discovery.
     stat_rows: list[tuple] = []
     for iface in if_details:
-        if_index = iface.get("if_index")
-        if not if_index:
+        stat_index = iface.get("if_index")
+        if not stat_index:
             continue
         stat_rows.append(
             (
                 host_id,
-                if_index,
+                stat_index,
                 iface.get("name", ""),
                 iface.get("speed_mbps", 0) or 0,
                 iface.get("in_octets", 0) or 0,
@@ -419,86 +521,70 @@ _spike_cooldown: dict[tuple, float] = {}
 async def store_interface_error_metrics_from_poll(
     host_id: int,
     if_details: list[dict],
+    rates: InterfaceRates | None = None,
 ) -> int:
     """Store interface error/discard rates as metric_samples and detect spikes.
 
-    Computes per-second rates by comparing with the previous counters in
-    interface_error_stats and stores one ``<metric>_rate`` sample per counter
-    and interface. The raw counters themselves are not written as samples:
+    Stores one ``<metric>_rate`` sample per counter and interface from the
+    poll's rates (``rates``: its ``compute_interface_rates``, computed here
+    when not given) and keeps the counters in interface_error_stats for the
+    next poll. The raw counters themselves are not written as samples:
     the newest values live in interface_error_stats (which the error summary
     reads), and every chart, rollup and spike check works from the rates.
     Detects spikes by comparing current rate to recent baseline average.
     """
     if not if_details:
         return 0
-
-    prev_stats = await db.get_interface_error_stats_for_host(host_id)
-    prev_map: dict[str, dict] = {}
-    for s in prev_stats:
-        prev_map[str(s["if_index"])] = s
+    if rates is None:
+        rates = await compute_interface_rates(host_id, if_details, traffic=False)
 
     metric_rows: list[tuple] = []
     error_stat_rows: list[tuple] = []
-    counter_fields = db.INTERFACE_ERROR_COUNTERS
 
     for i, iface in enumerate(if_details):
-        if_index = iface.get("if_index") or (i + 1)
+        if_index = _if_index(iface, i)
         if_name = iface.get("name", "")
         labels = json.dumps({"if_index": if_index, "if_name": if_name})
+        entry = rates.rates.get(if_index, {})
 
-        prev = prev_map.get(str(if_index))
+        for (_field, metric_name), rate_metric in zip(
+            db.INTERFACE_ERROR_COUNTERS, interface_rules.ERROR_RATE_METRICS, strict=True
+        ):
+            rate = entry.get(rate_metric)
+            if rate is None:
+                continue
+            # Store the rate as a separate metric
+            metric_rows.append((host_id, rate_metric, labels, rate))
 
-        for field, metric_name in counter_fields:
-            counter_val = iface.get(field, 0) or 0
-
-            # Compute rate if we have a previous sample
-            t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None and prev.get("prev_polled_at") else None
-            if prev is not None and t_prev is not None:
-                dt_sec = (datetime.now(UTC) - t_prev).total_seconds()
-                delta = _counter_delta(prev.get(field) or 0, counter_val)
-                if dt_sec > 0 and delta is not None:
-                    rate = delta / dt_sec
-
-                    # Store the rate as a separate metric
-                    rate_metric = f"{metric_name}_rate"
-                    metric_rows.append((host_id, rate_metric, labels, rate))
-
-                    # Spike detection: compare to baseline from previous intervals
-                    prev_prev_val = prev.get(f"prev_{field}") or 0
-                    prev_val = prev.get(field) or 0
-                    t_pp = _parse_db_time(prev.get("prev_polled_at"))
-                    t_p = _parse_db_time(prev.get("polled_at"))
-                    prev_delta = _counter_delta(prev_prev_val, prev_val)
-                    pp_dt = (t_p - t_pp).total_seconds() if (t_pp and t_p) else 0
-                    if pp_dt > 0 and prev_delta is not None:
-                        baseline_rate = prev_delta / pp_dt
-
-                        # Check for spike
-                        if (
-                            rate >= _ERROR_MIN_RATE
-                            and baseline_rate >= 0
-                            and (baseline_rate == 0 or rate / max(baseline_rate, 0.001) >= _ERROR_SPIKE_FACTOR)
-                        ):
-                            cooldown_key = (host_id, if_index, metric_name)
-                            now_ts = datetime.now(UTC).timestamp()
-                            last_event = _spike_cooldown.get(cooldown_key, 0)
-                            if now_ts - last_event >= _SPIKE_COOLDOWN_SECONDS:
-                                _spike_cooldown[cooldown_key] = now_ts
-                                spike_factor = rate / max(baseline_rate, 0.001)
-                                severity = "critical" if spike_factor >= 20 or rate >= 100 else "warning"
-                                # Trigger root-cause correlation asynchronously
-                                _spawn_bg(
-                                    _create_correlated_error_event(
-                                        host_id=host_id,
-                                        if_index=if_index,
-                                        if_name=if_name,
-                                        metric_name=metric_name,
-                                        current_rate=rate,
-                                        baseline_rate=baseline_rate,
-                                        spike_factor=spike_factor,
-                                        severity=severity,
-                                    )
-                                )
+            # Spike detection: compare to baseline from previous intervals
+            baseline_rate = rates.error_baselines.get((if_index, metric_name))
+            if baseline_rate is None:
+                continue
+            if (
+                rate >= _ERROR_MIN_RATE
+                and baseline_rate >= 0
+                and (baseline_rate == 0 or rate / max(baseline_rate, 0.001) >= _ERROR_SPIKE_FACTOR)
+            ):
+                cooldown_key = (host_id, if_index, metric_name)
+                now_ts = datetime.now(UTC).timestamp()
+                last_event = _spike_cooldown.get(cooldown_key, 0)
+                if now_ts - last_event >= _SPIKE_COOLDOWN_SECONDS:
+                    _spike_cooldown[cooldown_key] = now_ts
+                    spike_factor = rate / max(baseline_rate, 0.001)
+                    severity = "critical" if spike_factor >= 20 or rate >= 100 else "warning"
+                    # Trigger root-cause correlation asynchronously
+                    _spawn_bg(
+                        _create_correlated_error_event(
+                            host_id=host_id,
+                            if_index=if_index,
+                            if_name=if_name,
+                            metric_name=metric_name,
+                            current_rate=rate,
+                            baseline_rate=baseline_rate,
+                            spike_factor=spike_factor,
+                            severity=severity,
+                        )
+                    )
 
         error_stat_rows.append(
             (
@@ -706,6 +792,10 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
     rows.extend(ups_metric_samples(host_id, poll_result.get("ups") or {}))
     # An OPNsense firewall read over its API: disks, temperature, state table, load.
     rows.extend(firewall_metric_samples(host_id, poll_result.get("opnsense_health") or {}))
+    # Custom OID profiles (netcontrol/custom_oids.py): each value read, already
+    # named custom_<metric_name> (a counter as its rate per second).
+    for metric, value in (poll_result.get("custom_metrics") or {}).items():
+        rows.append((host_id, metric, "{}", float(value)))
 
     return await db.create_metric_samples_batch(rows)
 
@@ -743,6 +833,11 @@ _DOWNSAMPLE_METRICS = [
     *FIREWALL_METRICS,
 ]
 
+# The metrics of custom OID profiles are this prefix and the profile's
+# metric_name (netcontrol/custom_oids.py); every one of them is rolled up.
+# No built-in metric starts with it.
+CUSTOM_METRIC_PREFIX = "custom_"
+
 
 # Raw retention of the two sample tables (run_retention_cleanup); the move
 # of their pre-0144 history (netcontrol.sample_history) uses the same.
@@ -774,7 +869,9 @@ async def _downsample_window(
             "metrics: %s rollup of %s deferred until the sample history move finishes", time_window, period_start
         )
         return 0
-    return await db.rollup_metric_samples(_DOWNSAMPLE_METRICS, time_window, period_start, period_end)
+    return await db.rollup_metric_samples(
+        _DOWNSAMPLE_METRICS, time_window, period_start, period_end, name_prefix=CUSTOM_METRIC_PREFIX
+    )
 
 
 async def roll_up_windows_around(swapped_at: str, now: datetime | None = None) -> int:

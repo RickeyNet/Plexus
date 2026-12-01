@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   setOffset: vi.fn(),
   alertArgs: [] as unknown[],
   pager: null as null | Record<string, unknown>,
+  alerts: null as null | MonitoringAlert[],
 }));
 
 vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
@@ -43,7 +44,7 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     ...real,
     useMonitoringAlerts: (q: unknown) => {
       state.alertArgs.push(q);
-      return { data: { alerts: [ALERT], total: 450 }, isPending: false, error: null };
+      return { data: { alerts: state.alerts ?? [ALERT], total: 450 }, isPending: false, error: null };
     },
     useAcknowledgeAlert: () => idle,
     useBulkAcknowledgeAlerts: () => idle,
@@ -55,6 +56,7 @@ beforeEach(() => {
   state.setOffset.mockReset();
   state.alertArgs = [];
   state.pager = null;
+  state.alerts = null;
 });
 
 describe('AlertsTab', () => {
@@ -77,5 +79,15 @@ describe('AlertsTab', () => {
       acknowledged: true,
       metric: '',
     });
+  });
+
+  it('marks an acknowledged alert whose condition is still there, and shows when one cleared', () => {
+    state.alerts = [
+      { ...ALERT, id: 12, metric: 'cpu', acknowledged: true, acknowledged_by: 'operator', still_active: 1, cleared_at: null },
+      { ...ALERT, id: 13, metric: 'memory', acknowledged: true, still_active: 0, cleared_at: '2026-01-02 03:04:05' },
+    ];
+    const html = renderToStaticMarkup(<AlertsTab />);
+    expect(html.match(/Still active/g)).toHaveLength(1);
+    expect(html).toContain('Cleared:');
   });
 });

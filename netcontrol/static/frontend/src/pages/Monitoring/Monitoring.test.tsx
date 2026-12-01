@@ -18,6 +18,7 @@ vi.mock('./AlertsTab', () => (state.loaded.add('alerts'), { AlertsTab: () => 'al
 vi.mock('./EventsTab', () => (state.loaded.add('events'), { EventsTab: () => 'events-tab-body' }));
 vi.mock('./SecurityTab', () => (state.loaded.add('security'), { SecurityTab: () => 'security-tab-body' }));
 vi.mock('./SlaTab', () => (state.loaded.add('sla'), { SlaTab: () => 'sla-tab-body' }));
+vi.mock('./ServicesTab', () => (state.loaded.add('services'), { ServicesTab: () => 'services-tab-body' }));
 vi.mock('./AvailabilityTab', () => (state.loaded.add('availability'), { AvailabilityTab: () => 'availability-tab-body' }));
 vi.mock('./CapacityTab', () => (state.loaded.add('capacity'), { CapacityTab: () => 'capacity-tab-body' }));
 vi.mock('./ConfigureTab', () => (state.loaded.add('configure'), { ConfigureTab: () => 'configure-tab-body' }));
@@ -51,6 +52,16 @@ describe('Monitoring tabs', () => {
     const configure = await renderAt('/monitoring/configure/rules');
     expect(configure).toContain('configure-tab-body');
     expect(state.loaded.has('events')).toBe(false);
+  });
+
+  it('lists Services between SLA and Availability and keeps its sub-tab path', async () => {
+    const html = await renderAt('/monitoring/services/probes');
+    expect(html).toContain('services-tab-body');
+    const sla = html.indexOf('>SLA<');
+    const services = html.indexOf('>Services<');
+    expect(sla).toBeGreaterThan(-1);
+    expect(services).toBeGreaterThan(sla);
+    expect(html.indexOf('>Availability<')).toBeGreaterThan(services);
   });
 
   it('keeps feature gating: a tab the user may not open is neither shown nor loaded', async () => {

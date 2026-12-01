@@ -1,15 +1,34 @@
 import { useMemo } from 'react';
 
+import { BusyButton } from '@/components/BusyButton';
+import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
+import { QueryError } from '@/components/QueryError';
 import { TimeSeriesChart, BarChart } from '@/lib/echart';
+import { canWriteFeature } from '@/lib/tabGating';
+import { usePendingKeys } from '@/lib/usePendingKeys';
+import { useAuthStatus } from '@/api/auth';
 import {
   InterfaceTimeSeriesEntry,
   InterfaceTimeSeriesResult,
   MonitoringPoll,
   PollIfDetail,
 } from '@/api/deviceDetail';
+import {
+  useCriticalInterfaces,
+  useSetCriticalInterfaces,
+  type CriticalInterfaceSource,
+} from '@/api/monitoring';
+import { useCanWriteHost } from '@/pages/Configuration/scopeGating';
 
+import {
+  CRITICAL_READ_ONLY_REASON,
+  LINK_CRITICAL_REASON,
+  criticalSources,
+  missingCritical,
+  nextManualNames,
+} from './criticalInterfaces';
 import {
   formatRate,
   formatSpeed,
@@ -37,6 +56,51 @@ interface Props {
   latestPoll: MonitoringPoll | null;
   /** The interface time series is still being fetched. */
   loading?: boolean;
+  /** The device: enables the critical interface column. */
+  hostId?: number | null;
+}
+
+/** The critical interface state and actions the tables share. */
+interface CriticalControl {
+  sources: Map<string, CriticalInterfaceSource>;
+  /** The user may change the critical interfaces of this device. */
+  canWrite: boolean;
+  isSaving: (name: string) => boolean;
+  /** A save is in flight: the other controls wait, since each PUT sends the whole list. */
+  anySaving: boolean;
+  setCritical: (name: string, critical: boolean) => void;
+}
+
+/** The critical interfaces of `hostId` with the flag/unflag action; null
+ *  without a host. A failed save is shown in an error dialog. */
+function useCriticalControl(hostId: number | null) {
+  const { alert } = useDialogs();
+  const query = useCriticalInterfaces(hostId);
+  const save = useSetCriticalInterfaces();
+  const saving = usePendingKeys<string>();
+  const canWriteHost = useCanWriteHost();
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data) && canWriteHost(hostId);
+  const sources = useMemo(() => criticalSources(query.data), [query.data]);
+  if (hostId == null || !query.data) return { query, control: null };
+  const control: CriticalControl = {
+    sources,
+    canWrite,
+    isSaving: saving.isPending,
+    anySaving: saving.anyPending,
+    setCritical: (name, critical) =>
+      void saving.run(name, async () => {
+        try {
+          await save.mutateAsync({ hostId, ifNames: nextManualNames(query.data, name, critical) });
+        } catch (e) {
+          void alert({
+            title: 'Critical interfaces not saved',
+            message: `Could not ${critical ? 'mark' : 'unmark'} ${name}: ${(e as Error).message}`,
+            variant: 'error',
+          });
+        }
+      }),
+  };
+  return { query, control };
 }
 
 // Narrowest column a table card may take before the grid drops to one column.
@@ -50,7 +114,9 @@ const SUMMARY_BAR_HEIGHT = 24;
 
 const formatPercent = (v: number) => `${v}%`;
 
-export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
+export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = null }: Props) {
+  const critical = useCriticalControl(hostId);
+  const control = critical.control;
   const tsInterfaces = useMemo(
     () => ifData?.data || ifData?.interfaces || [],
     [ifData],
@@ -116,6 +182,14 @@ export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
     else physicals.push(i);
   });
 
+  // Critical names without a row in a table that has the critical column.
+  const missing = control
+    ? missingCritical(critical.query.data, [...physicals, ...portChannels, ...tunnels].map((i) => i.name))
+    : [];
+  const criticalDown = control
+    ? merged.filter((i) => i.status === 'down' && control.sources.has(i.name)).length
+    : 0;
+
   const upCount = merged.filter((i) => i.status === 'up').length;
   const downCount = merged.filter((i) => i.status === 'down').length;
   const adminDownCount = merged.filter((i) => i.status === 'admin_down').length;
@@ -138,6 +212,9 @@ export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
           {adminDownCount > 0 && (
             <span className="badge badge-secondary">{adminDownCount} Admin Down</span>
           )}
+          {criticalDown > 0 && (
+            <span className="badge badge-danger">{criticalDown} Critical Down</span>
+          )}
           <span style={{ color: 'var(--text-light)' }}>|</span>
           <span style={{ color: 'var(--text-light)' }}>{physicals.length} Physical</span>
           {portChannels.length > 0 && (
@@ -154,6 +231,14 @@ export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
           )}
         </div>
       </div>
+
+      {hostId != null && critical.query.isError && !critical.query.data && (
+        <QueryError what="critical interfaces" query={critical.query} />
+      )}
+      {control && !control.canWrite && (
+        <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>{CRITICAL_READ_ONLY_REASON}</p>
+      )}
+      {control && missing.length > 0 && <MissingCritical items={missing} control={control} />}
 
       {summaryData.length > 0 && (
         <div className="card-inset">
@@ -178,7 +263,7 @@ export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
         }}
       >
         <SectionCard title={`Physical Interfaces (${physicals.length})`}>
-          <FullInterfaceTable interfaces={physicals} />
+          <FullInterfaceTable interfaces={physicals} critical={control} />
         </SectionCard>
         <SectionCard title={`VLANs (${vlans.length})`}>
           <VlanTable interfaces={vlans} />
@@ -195,12 +280,12 @@ export function InterfaceTab({ ifData, latestPoll, loading = false }: Props) {
         >
           {portChannels.length > 0 && (
             <SectionCard title={`Port-Channels (${portChannels.length})`}>
-              <CompactInterfaceTable interfaces={portChannels} />
+              <CompactInterfaceTable interfaces={portChannels} critical={control} />
             </SectionCard>
           )}
           {tunnels.length > 0 && (
             <SectionCard title={`Tunnels (${tunnels.length})`}>
-              <CompactInterfaceTable interfaces={tunnels} />
+              <CompactInterfaceTable interfaces={tunnels} critical={control} />
             </SectionCard>
           )}
           {other.length > 0 && (
@@ -309,7 +394,13 @@ function SectionCard({ title, children }: { title: string; children: React.React
   );
 }
 
-function FullInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }) {
+function FullInterfaceTable({
+  interfaces,
+  critical,
+}: {
+  interfaces: MergedInterface[];
+  critical: CriticalControl | null;
+}) {
   if (!interfaces.length)
     return (
       <p className="text-muted" style={{ padding: '0.5rem' }}>
@@ -323,6 +414,7 @@ function FullInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }) {
           <tr>
             <th>Name</th>
             <th>Status</th>
+            {critical && <th>Critical</th>}
             <th>Speed</th>
             <th>In</th>
             <th>Out</th>
@@ -338,6 +430,11 @@ function FullInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }) {
               <td>
                 <StatusBadge status={i.status} />
               </td>
+              {critical && (
+                <td>
+                  <CriticalCell name={i.name} status={i.status} control={critical} />
+                </td>
+              )}
               <td>{formatSpeed(i.speed_mbps)}</td>
               <td>{formatRate(i.in_rate_bps)}</td>
               <td>{formatRate(i.out_rate_bps)}</td>
@@ -404,7 +501,13 @@ function VlanTable({ interfaces }: { interfaces: MergedInterface[] }) {
   );
 }
 
-function CompactInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }) {
+function CompactInterfaceTable({
+  interfaces,
+  critical = null,
+}: {
+  interfaces: MergedInterface[];
+  critical?: CriticalControl | null;
+}) {
   if (!interfaces.length) return null;
   return (
     <div style={{ overflowX: 'auto' }}>
@@ -413,6 +516,7 @@ function CompactInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }
           <tr>
             <th>Name</th>
             <th>Status</th>
+            {critical && <th>Critical</th>}
             <th>Speed</th>
             <th>In</th>
             <th>Out</th>
@@ -427,6 +531,11 @@ function CompactInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }
               <td>
                 <StatusBadge status={i.status} />
               </td>
+              {critical && (
+                <td>
+                  <CriticalCell name={i.name} status={i.status} control={critical} />
+                </td>
+              )}
               <td>{formatSpeed(i.speed_mbps)}</td>
               <td>{formatRate(i.in_rate_bps)}</td>
               <td>{formatRate(i.out_rate_bps)}</td>
@@ -434,6 +543,91 @@ function CompactInterfaceTable({ interfaces }: { interfaces: MergedInterface[] }
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** "Linked": an interface critical through a discovered link, with the reason it cannot be unmarked here. */
+function LinkedNote({ name }: { name: string }) {
+  return (
+    <span className="text-muted" role="note" title={LINK_CRITICAL_REASON} aria-label={`${name}: ${LINK_CRITICAL_REASON}`}>
+      Linked
+    </span>
+  );
+}
+
+/** Whether an interface is critical, and the control to mark or unmark it. */
+function CriticalCell({ name, status, control }: { name: string; status: string; control: CriticalControl }) {
+  const source = control.sources.get(name);
+  const badge = source && (
+    <span className={`badge ${status === 'down' ? 'badge-danger' : 'badge-warning'}`}>
+      {status === 'down' ? 'Critical, down' : 'Critical'}
+    </span>
+  );
+  let action = null;
+  if (source === 'link') action = <LinkedNote name={name} />;
+  else if (control.canWrite)
+    action = (
+      <BusyButton
+        className="btn btn-sm btn-secondary"
+        busy={control.isSaving(name)}
+        busyLabel="Saving…"
+        disabled={control.anySaving}
+        aria-label={source ? `Unmark ${name} as critical` : `Mark ${name} as critical`}
+        onClick={() => control.setCritical(name, !source)}
+      >
+        {source ? 'Unmark' : 'Mark critical'}
+      </BusyButton>
+    );
+  else if (!source) return <span className="text-muted">No</span>;
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', whiteSpace: 'nowrap' }}>
+      {badge}
+      {action}
+    </span>
+  );
+}
+
+/** Critical interfaces without a row in the tables (renamed or removed), so
+ *  they can still be unmarked. */
+function MissingCritical({
+  items,
+  control,
+}: {
+  items: { if_name: string; source: CriticalInterfaceSource }[];
+  control: CriticalControl;
+}) {
+  return (
+    <div className="card-inset" style={{ minWidth: 0 }}>
+      <h4 style={{ margin: '0 0 var(--space-1)', fontSize: '0.95rem' }}>Other critical interfaces</h4>
+      <p className="text-muted" style={{ margin: '0 0 var(--space-2)', fontSize: '0.85rem' }}>
+        Not in the Physical, Port-Channel or Tunnel tables, for example renamed or removed.
+      </p>
+      <ul style={{ margin: 0, paddingLeft: '1.2rem', display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+        {items.map((i) => (
+          <li key={i.if_name}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+              <strong style={{ overflowWrap: 'anywhere' }}>{i.if_name}</strong>
+              {i.source === 'link' ? (
+                <LinkedNote name={i.if_name} />
+              ) : (
+                control.canWrite && (
+                  <BusyButton
+                    className="btn btn-sm btn-secondary"
+                    busy={control.isSaving(i.if_name)}
+                    busyLabel="Saving…"
+                    disabled={control.anySaving}
+                    aria-label={`Unmark ${i.if_name} as critical`}
+                    onClick={() => control.setCritical(i.if_name, false)}
+                  >
+                    Unmark
+                  </BusyButton>
+                )
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

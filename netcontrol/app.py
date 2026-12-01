@@ -325,6 +325,11 @@ from netcontrol.routes.organization import (
     admin_router as organization_admin_router,
     router as organization_router,
 )
+from netcontrol.routes.path_tests import (
+    admin_router as path_tests_admin_router,
+    path_test_loop,
+    router as path_tests_router,
+)
 from netcontrol.routes.playbooks import (
     PlaybookCreate,
     PlaybookUpdate,
@@ -338,6 +343,7 @@ from netcontrol.routes.playbooks import (
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
 from netcontrol.routes.reporting import (
     _report_scheduler_loop,
+    oid_profiles_admin_router,
     oid_profiles_router,
     router as reporting_router,
 )
@@ -355,6 +361,11 @@ from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
 from netcontrol.routes.secrets_providers import router as secrets_providers_router
 from netcontrol.routes.security_events import router as security_events_router
+from netcontrol.routes.services import (
+    admin_router as services_admin_router,
+    router as services_router,
+    service_evaluation_loop,
+)
 from netcontrol.routes.shared import caller_features
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
@@ -369,6 +380,11 @@ from netcontrol.routes.snmp import (
 from netcontrol.routes.software import _software_refresh_loop, router as software_router
 from netcontrol.routes.source_import import router as source_import_router
 from netcontrol.routes.sync import admin_router as sync_admin_router, router as sync_router
+from netcontrol.routes.synthetic_probes import (
+    admin_router as synthetic_probes_admin_router,
+    probe_scheduler_loop,
+    router as synthetic_probes_router,
+)
 from netcontrol.routes.syslog_rules import router as syslog_rules_router
 from netcontrol.routes.templates import TemplateCreate, TemplateUpdate, router as templates_router
 from netcontrol.routes.tool_history import router as tool_history_router
@@ -1925,6 +1941,9 @@ async def lifespan(app: FastAPI):
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
+            path_test_loop,
+            probe_scheduler_loop,
+            service_evaluation_loop,
             fdm_poll_loop,
             _alert_escalation_loop,
             _baseline_computation_loop,
@@ -2976,6 +2995,27 @@ app.include_router(
     monitoring_admin_router,
     dependencies=[Depends(require_admin)],
 )
+# Path tests (docs/path-tests.md): reads follow monitoring access; creating,
+# changing, deleting and running one sends traffic from the server: admin.
+app.include_router(
+    path_tests_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(path_tests_admin_router, dependencies=[Depends(require_admin)])
+# Synthetic probes and services (docs/service-monitoring.md): reads follow
+# monitoring access; a probe sends traffic from the server, so creating,
+# changing, deleting, testing and running one is admin only. Services are
+# changed with monitoring.write; evaluating them all now is admin only.
+app.include_router(
+    synthetic_probes_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(synthetic_probes_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(
+    services_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(services_admin_router, dependencies=[Depends(require_admin)])
 # Syslog alert rules (docs/syslog-rules.md): reads need monitoring, changes
 # monitoring.write, like the alert rules.
 app.include_router(
@@ -3068,11 +3108,15 @@ app.include_router(
     reporting_router,
     dependencies=[Depends(require_auth), Depends(require_feature("reports"))],
 )
-# Custom OID profiles (SNMP poller configuration) - monitoring, not reports
+# Custom OID profiles (SNMP poller configuration) - monitoring, not reports.
+# Read with monitoring; creating, changing and deleting one is admin-only (the
+# poller sends its OIDs to devices with the stored SNMP credentials), as the
+# vendor OID overrides are.
 app.include_router(
     oid_profiles_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
+app.include_router(oid_profiles_admin_router, dependencies=[Depends(require_admin)])
 # Audit Report Engine: read with reports; starting a run and changing a
 # schedule or an override need reports.write.
 app.include_router(

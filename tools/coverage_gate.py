@@ -74,6 +74,14 @@ DEFAULT_RULES = {
     # nobody found, too many at once, last admin). Measured by
     # tests/test_ldap_recheck.py (97%); do not lower it to land a change.
     "netcontrol/ldap_recheck.py": 90.0,
+    # Path tests: field validation, the path signature and change rules,
+    # the run store, the alerts and the API. Measured by
+    # tests/test_path_tests.py (engine 73%: the socket functions need Linux
+    # and are not run by the tests; routes 88%; store 94%); do not lower
+    # them to land a change.
+    "netcontrol/path_tests.py": 70.0,
+    "netcontrol/routes/path_tests.py": 85.0,
+    "routes/db/path_tests.py": 90.0,
     # The YAML loader for text someone else wrote (bulk import, config
     # contexts from Git): it refuses anchors with aliases. Measured by
     # tests/test_yaml_safe.py (100%); do not lower it to land a change.
@@ -249,6 +257,10 @@ DEFAULT_RULES = {
     # tests/test_apc_ups*.py (100%, 100%); do not lower them to land a change.
     "netcontrol/integrations/apc/snmp.py": 95.0,
     "netcontrol/integrations/apc/traps.py": 95.0,
+    # Host down root cause classification (which down host is the cause,
+    # which are unreachable behind it). Measured by
+    # tests/test_host_reachability.py (100%); do not lower it to land a change.
+    "netcontrol/host_reachability.py": 95.0,
     # Syslog alert rules: parsing, the built-in rules, the engine and its
     # triggers, storage and the API, and the shared re-poll scheduler.
     # Measured by tests/test_syslog_rules.py and tests/test_apc_ups_traps.py
@@ -308,6 +320,16 @@ DEFAULT_RULES = {
     # tests/test_host_address_collection_paths.py (87%); do not lower it to
     # land a change.
     "netcontrol/managed_targets.py": 85.0,
+    # Synthetic probes and services: validation, the four checks, the DNS
+    # packet code, the state machine, the service status rule, storage and
+    # the API. Measured by tests/test_synthetic_probes.py and
+    # tests/test_services.py (85-94%); do not lower them to land a change.
+    "netcontrol/synthetic_probes.py": 82.0,
+    "netcontrol/service_status.py": 90.0,
+    "netcontrol/routes/synthetic_probes.py": 88.0,
+    "netcontrol/routes/services.py": 90.0,
+    "routes/db/synthetic_probes.py": 90.0,
+    "routes/db/services.py": 88.0,
 }
 
 

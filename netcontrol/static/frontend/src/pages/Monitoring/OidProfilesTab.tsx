@@ -2,12 +2,14 @@ import { useId, useMemo, useState } from 'react';
 
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { useAuthStatus } from '@/api/auth';
 import { useDeleteOidProfile, useOidProfiles, type OidProfile } from '@/api/monitoring';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { OidProfileModal } from './OidProfileModal';
+import { parseOidEntries } from './oidProfiles';
 
 const VENDOR_DEFAULTS: { vendor: string; metric: string; oid: string }[] = [
   { vendor: 'Cisco IOS', metric: 'CPU 5min', oid: '1.3.6.1.4.1.9.9.109.1.1.1.1.8' },
@@ -29,6 +31,9 @@ export function OidProfilesTab() {
   const query = useOidProfiles(null);
   const del = useDeleteOidProfile();
   const deleting = usePendingKeys<number>();
+  // The poller sends a profile's OIDs to devices with the stored SNMP
+  // credentials, so creating, changing and deleting one is admin-only.
+  const isAdmin = useAuthStatus().data?.role === 'admin';
 
   const [modalId, setModalId] = useState<number | null | 'new'>(null);
 
@@ -71,8 +76,14 @@ export function OidProfilesTab() {
             {allVendors.map((v) => <option key={v} value={v}>{v}</option>)}
           </select>
         </div>
-        <button className="btn btn-primary" onClick={() => setModalId('new')}>+ New Profile</button>
+        {isAdmin && <button className="btn btn-primary" onClick={() => setModalId('new')}>+ New Profile</button>}
       </div>
+      <p className="text-muted" style={{ margin: 0 }}>
+        Each poll also reads the OIDs of the profiles that apply to a host and stores them as the metrics
+        custom_&lt;metric_name&gt;, for charts and alert rules. A profile with a device type applies to the hosts
+        whose device type contains it; else one with a vendor applies to the hosts of that vendor (the vendor of
+        their built-in OIDs below); a profile with neither applies to every host polled over SNMP.
+      </p>
 
       {query.error && !query.data ? (
         <QueryError what="OID profiles" query={query} />
@@ -81,13 +92,14 @@ export function OidProfilesTab() {
       )}
       {query.data && (profiles.length === 0 ? (
         <div className="empty-state">
-          {activeVendor ? `No custom OID profiles for ${activeVendor}.` : 'No custom OID profiles. Click "+ New Profile" to create one.'}
+          {activeVendor
+            ? `No custom OID profiles for ${activeVendor}.`
+            : isAdmin ? 'No custom OID profiles. Click "+ New Profile" to create one.' : 'No custom OID profiles.'}
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           {profiles.map((p) => {
-            let oidCount = 0;
-            try { oidCount = JSON.parse(p.oids_json || '[]').length; } catch { /* ignore */ }
+            const oidCount = parseOidEntries(p.oids_json).length;
             return (
               <div key={p.id} className="card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -95,12 +107,13 @@ export function OidProfilesTab() {
                     <strong>{p.name}</strong>
                     {p.vendor && <span className="badge badge-info" style={{ marginLeft: '0.5rem' }}>{p.vendor}</span>}
                     {p.device_type && <span className="text-muted" style={{ marginLeft: '0.5rem' }}>{p.device_type}</span>}
-                    {p.is_default && <span className="badge badge-success" style={{ marginLeft: '0.5rem' }}>Default</span>}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.5rem' }}>
-                    <button className="btn btn-sm btn-secondary" onClick={() => setModalId(p.id)}>Edit</button>
-                    <DeleteButton busy={deleting.isPending(p.id)} onClick={() => void handleDelete(p)} />
-                  </div>
+                  {isAdmin && (
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <button className="btn btn-sm btn-secondary" onClick={() => setModalId(p.id)}>Edit</button>
+                      <DeleteButton busy={deleting.isPending(p.id)} onClick={() => void handleDelete(p)} />
+                    </div>
+                  )}
                 </div>
                 <div className="text-muted" style={{ fontSize: '0.85em', marginTop: '0.25rem' }}>
                   {p.description || ''} · {oidCount} OID mapping{oidCount !== 1 ? 's' : ''}

@@ -43,6 +43,12 @@ export interface MonitoringPoll {
   polled_at?: string | null;
   if_details?: string | null;
   vpn_details?: string | null;
+  /** Reported down: `down` (the root cause, alert host_down), `unreachable`
+   *  (behind a down host, alert host_unreachable), or "" when not down. */
+  reachability?: 'down' | 'unreachable' | '';
+  down_since?: string | null;
+  /** For `unreachable`: the names of the down hosts it is behind. */
+  unreachable_behind?: string[];
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
@@ -63,6 +69,10 @@ export interface MonitoringAlert {
   escalated?: boolean;
   original_severity?: string | null;
   rule_id?: number | null;
+  /** When the source saw the condition gone; null while it is still there. */
+  cleared_at?: string | null;
+  /** 1: acknowledged, but the condition is still there (the alert is held until it clears). */
+  still_active?: number | boolean;
 }
 
 export interface MonitoringRouteSnapshot {
@@ -81,6 +91,7 @@ export interface AlertRule {
   value: number;
   severity: string;
   enabled: boolean;
+  consecutive?: number;
   cooldown_minutes: number;
   escalate_after_minutes: number;
   escalate_to?: string;
@@ -91,7 +102,14 @@ export interface AlertRule {
   group_id?: number | null;
   // JSON-encoded list of notification-channel ids; empty means "use defaults".
   channel_ids?: string | null;
+  /** Which interfaces a per-interface metric covers; "" for any other metric. */
+  interface_scope?: InterfaceScope;
+  /** Case-insensitive glob over the interface name; "" for none. */
+  interface_match?: string;
 }
+
+/** The interfaces a per-interface alert rule covers: "" when the rule metric is not per interface. */
+export type InterfaceScope = '' | 'all' | 'critical';
 
 export interface AlertSuppression {
   id: number;
@@ -581,6 +599,7 @@ export interface AlertRuleCreate {
   operator: string;
   value: number;
   severity: string;
+  consecutive?: number;
   cooldown_minutes: number;
   escalate_after_minutes: number;
   escalate_to?: string;
@@ -589,6 +608,10 @@ export interface AlertRuleCreate {
   host_id?: number | null;
   group_id?: number | null;
   channel_ids?: string[];
+  /** "all" or "critical" for a per-interface metric, "" for any other (the server answers 400 otherwise). */
+  interface_scope?: InterfaceScope;
+  /** Optional glob over the interface name (at most 128 characters); "" for none. */
+  interface_match?: string;
 }
 
 export function useCreateAlertRule() {
@@ -615,6 +638,51 @@ export function useDeleteAlertRule() {
     mutationFn: (id: number) =>
       apiRequest(`/monitoring/rules/${id}`, { method: 'DELETE' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['alert-rules'] }),
+  });
+}
+
+// ── Critical interfaces ───────────────────────────────────────────────────
+
+/** Why an interface is critical: flagged by an operator, or linked (CDP/LLDP)
+ *  to another inventory device while `critical_links_auto` is on. */
+export type CriticalInterfaceSource = 'manual' | 'link';
+
+export interface CriticalInterface {
+  if_name: string;
+  source: CriticalInterfaceSource;
+}
+
+/** GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces. */
+export interface CriticalInterfaces {
+  host_id: number;
+  /** Echoes the `critical_links_auto` monitoring setting. */
+  auto_links: boolean;
+  interfaces: CriticalInterface[];
+}
+
+export const criticalInterfacesKey = (hostId: number | null) => ['critical-interfaces', hostId] as const;
+
+export function useCriticalInterfaces(hostId: number | null) {
+  return useQuery<CriticalInterfaces>({
+    queryKey: criticalInterfacesKey(hostId),
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/critical-interfaces`, { signal }),
+    enabled: hostId != null,
+  });
+}
+
+/** Replaces the whole flagged (manual) set of a host; answers the same shape as the GET. */
+export function useSetCriticalInterfaces() {
+  const qc = useQueryClient();
+  return useMutation<CriticalInterfaces, Error, { hostId: number; ifNames: string[] }>({
+    mutationFn: ({ hostId, ifNames }) =>
+      apiRequest(`/monitoring/hosts/${hostId}/critical-interfaces`, {
+        method: 'PUT',
+        body: { if_names: ifNames },
+      }),
+    onSuccess: (data, { hostId }) => {
+      qc.setQueryData(criticalInterfacesKey(hostId), data);
+      void qc.invalidateQueries({ queryKey: criticalInterfacesKey(hostId) });
+    },
   });
 }
 
@@ -826,7 +894,6 @@ export interface OidProfile {
   device_type?: string;
   description?: string;
   oids_json?: string;
-  is_default?: boolean;
 }
 
 export interface OidProfilePayload {

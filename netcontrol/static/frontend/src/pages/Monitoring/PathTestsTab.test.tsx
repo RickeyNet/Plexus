@@ -1,0 +1,180 @@
+import type { ReactNode } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import type { PathHop, PathTest, PathTestRun } from '@/api/serviceMonitoring';
+
+import { PathTestDetailModal } from './PathTestDetailModal';
+import { PathTestFormModal } from './PathTestFormModal';
+import { PathTestsTab } from './PathTestsTab';
+
+const state = vi.hoisted(() => ({
+  auth: { role: 'admin', feature_access: [] as string[] } as Record<string, unknown>,
+  list: null as unknown,
+  runs: null as unknown,
+}));
+
+const query = (data: unknown) => ({
+  isError: false,
+  isPending: data == null,
+  isFetching: false,
+  data: data ?? undefined,
+  error: null,
+  refetch: () => {},
+});
+const mutation = () => ({ isPending: false, mutate: vi.fn(), mutateAsync: async () => ({}), reset: () => {} });
+
+vi.mock('@/components/Modal', () => ({
+  Modal: ({ isOpen, title, children, footer }: { isOpen: boolean; title?: string; children: ReactNode; footer?: ReactNode }) =>
+    isOpen ? <div role="dialog"><h3>{title}</h3>{children}{footer}</div> : null,
+}));
+vi.mock('@/components/DialogProvider-context', () => ({
+  useDialogs: () => ({ confirm: async () => true, alert: async () => {} }),
+}));
+vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
+vi.mock('@/api/inventory', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/inventory')>()),
+  useHostOptions: () => query([]),
+}));
+vi.mock('@/api/serviceMonitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/serviceMonitoring')>()),
+  usePathTests: () => query(state.list),
+  usePathTestRuns: () => query(state.runs),
+  useCreatePathTest: () => mutation(),
+  useUpdatePathTest: () => mutation(),
+  useDeletePathTest: () => mutation(),
+  useRunPathTest: () => mutation(),
+}));
+
+const hop = (ttl: number, address: string | null, host?: { id: number; name: string }): PathHop => ({
+  ttl,
+  address,
+  host_id: host?.id ?? null,
+  hostname: host?.name ?? null,
+  rtt_ms: address ? ttl * 1.2 : null,
+  loss_pct: address ? 0 : 100,
+});
+
+// Invented path tests in the shape of GET /api/monitoring/path-tests.
+function pathTest(over: Partial<PathTest>): PathTest {
+  return {
+    id: 1,
+    name: 'To data centre edge',
+    target: '198.51.100.10',
+    host_id: null,
+    hostname: null,
+    protocol: 'icmp',
+    port: null,
+    max_hops: 30,
+    interval_seconds: 900,
+    enabled: true,
+    alert_on_change: true,
+    latency_warn_ms: null,
+    failures_to_alert: 2,
+    status: 'reached',
+    status_since: '2026-11-30T08:00:00Z',
+    last_run_at: '2026-11-30T10:00:00Z',
+    last_rtt_ms: 12.4,
+    last_hop_count: 3,
+    last_error: '',
+    last_changed_at: null,
+    hops: [hop(1, '192.0.2.1', { id: 12, name: 'core-sw-1' }), hop(2, null), hop(3, '198.51.100.10')],
+    created_by: 'admin',
+    created_at: '2026-11-30T07:00:00Z',
+    updated_at: '2026-11-30T07:00:00Z',
+    ...over,
+  };
+}
+
+const list = (supported = true) => ({
+  path_tests: [
+    pathTest({ id: 1, name: 'A reached' }),
+    pathTest({ id: 2, name: 'B unreached', status: 'unreached', protocol: 'udp', port: 33434, last_changed_at: '2026-11-30T09:00:00Z' }),
+    pathTest({ id: 3, name: 'C never run', status: 'unknown', last_run_at: null, last_rtt_ms: null, last_hop_count: null, hops: [] }),
+  ],
+  supported,
+  unsupported_reason: supported ? '' : 'No traceroute program was found.',
+});
+
+const inRouter = (node: ReactNode) => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
+
+describe('PathTestsTab', () => {
+  beforeEach(() => {
+    state.auth = { role: 'admin', feature_access: [] };
+    state.list = { path_tests: [], supported: true, unsupported_reason: '' };
+  });
+
+  it('shows the empty state and the add button for an admin', () => {
+    const html = inRouter(<PathTestsTab />);
+    expect(html).toContain('No path tests defined');
+    expect(html).toContain('+ Add path test');
+    expect(html).not.toContain('cannot run on this server');
+  });
+
+  it('lists unreached tests first, with the protocol, hops and last path change', () => {
+    state.list = list();
+    const html = inRouter(<PathTestsTab />);
+    expect(html.indexOf('B unreached')).toBeLessThan(html.indexOf('C never run'));
+    expect(html.indexOf('C never run')).toBeLessThan(html.indexOf('A reached'));
+    expect(html).toContain('UDP 33434');
+    expect(html).toContain('12.4 ms');
+    expect(html).toContain('>Never<');
+    expect(html).toContain('Run now');
+    expect(html).toContain('Delete path test A reached');
+  });
+
+  it('says why path tests cannot run when the server has no traceroute', () => {
+    state.list = list(false);
+    const html = inRouter(<PathTestsTab />);
+    expect(html).toContain('Path tests cannot run on this server');
+    expect(html).toContain('No traceroute program was found.');
+    expect(html).toContain('A reached');
+  });
+
+  it('is read only for a non-admin, with the one-line note', () => {
+    state.auth = { role: 'user', feature_access: ['monitoring', 'monitoring.write'] };
+    state.list = list();
+    const html = inRouter(<PathTestsTab />);
+    expect(html).toContain('managed by administrators');
+    expect(html).not.toContain('+ Add path test');
+    expect(html).not.toContain('Run now');
+  });
+});
+
+describe('PathTestDetailModal', () => {
+  it('shows the newest hops with * for a silent hop and a link to the inventory host', () => {
+    const runs: PathTestRun[] = [
+      { id: 9, started_at: '2026-11-30T10:00:00Z', status: 'reached', hop_count: 3, rtt_ms: 12.4, changed: true, path_hash: 'b', hops: [] },
+      { id: 8, started_at: '2026-11-30T09:45:00Z', status: 'reached', hop_count: 3, rtt_ms: 12.1, changed: false, path_hash: 'a', hops: [] },
+    ];
+    state.runs = { path_test_id: 1, hours: 24, runs };
+    const html = inRouter(<PathTestDetailModal test={pathTest({})} onClose={() => {}} />);
+    expect(html).toContain('Path test: To data centre edge');
+    expect(html).toContain('<code>*</code>');
+    expect(html).toContain('href="/devices/12"');
+    expect(html).toContain('core-sw-1');
+    expect(html).toContain('Run history');
+    expect(html).toContain('Changes only');
+    expect(html).toContain('Path changed');
+  });
+
+  it('says when no run is in the period', () => {
+    state.runs = { path_test_id: 1, hours: 24, runs: [] };
+    const html = inRouter(<PathTestDetailModal test={pathTest({})} onClose={() => {}} />);
+    expect(html).toContain('No runs in this period.');
+  });
+});
+
+describe('PathTestFormModal', () => {
+  it('starts with the defaults and shows the port only for UDP', () => {
+    let html = inRouter(<PathTestFormModal test={null} onClose={() => {}} />);
+    expect(html).toContain('Add path test');
+    expect(html).toContain('value="30"');
+    expect(html).toContain('value="900"');
+    expect(html).not.toContain('>Port<');
+    html = inRouter(<PathTestFormModal test={pathTest({ protocol: 'udp', port: 33500 })} onClose={() => {}} />);
+    expect(html).toContain('>Port<');
+    expect(html).toContain('value="33500"');
+  });
+});

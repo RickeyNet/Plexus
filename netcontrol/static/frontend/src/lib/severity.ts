@@ -142,6 +142,9 @@ const STATUS_TONE: Record<string, Tone> = {
   synced: 'success',
   up: 'success',
   online: 'success',
+  // A path test whose traceroute reached (or did not reach) its target.
+  reached: 'success',
+  unreached: 'danger',
 
   failed: 'danger',
   failure: 'danger',

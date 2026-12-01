@@ -414,6 +414,7 @@ async def send_request(
     max_bytes: int | None = DEFAULT_MAX_RESPONSE_BYTES,
     total_timeout_s: float | None = None,
     truncate: bool = False,
+    inspect: Callable[[httpx.Response], None] | None = None,
 ) -> httpx.Response:
     """Guard ``url``, then send one request to an address the guard
     approved (``PinnedTransport``); redirects are never followed.
@@ -437,7 +438,12 @@ async def send_request(
     that sends a byte now and then never trips it; ``total_timeout_s``
     bounds the whole exchange (``ExchangeTimeoutError``). Left out, it is
     ``TOTAL_TIMEOUT_FACTOR`` times ``timeout_s`` and at least
-    ``MIN_TOTAL_TIMEOUT_SECONDS``."""
+    ``MIN_TOTAL_TIMEOUT_SECONDS``.
+
+    ``inspect`` (with a ``max_bytes``) is called with the streamed response
+    before its body is read, while its connection is open: a synthetic
+    probe reads the peer certificate there
+    (``extensions["network_stream"]``)."""
     deadline = (
         total_timeout_s
         if total_timeout_s is not None
@@ -459,19 +465,26 @@ async def send_request(
             async with asyncio.timeout(deadline):
                 if max_bytes is None:
                     return await client.send(request)
-                return await _send_bounded(client, request, max_bytes, truncate)
+                return await _send_bounded(client, request, max_bytes, truncate, inspect)
         except TimeoutError as exc:
             # httpx's own timeouts are not ``TimeoutError``: this is the deadline.
             raise ExchangeTimeoutError(f"No complete answer within {deadline:g} seconds", request=request) from exc
 
 
 async def _send_bounded(
-    client: httpx.AsyncClient, request: httpx.Request, max_bytes: int, truncate: bool = False
+    client: httpx.AsyncClient,
+    request: httpx.Request,
+    max_bytes: int,
+    truncate: bool = False,
+    inspect: Callable[[httpx.Response], None] | None = None,
 ) -> httpx.Response:
     """Send ``request`` and read at most ``max_bytes`` of decoded body: past
-    it the response is refused, or cut there with ``truncate``."""
+    it the response is refused, or cut there with ``truncate``. ``inspect``
+    sees the streamed response first (``send_request``)."""
     streamed = await client.send(request, stream=True)
     try:
+        if inspect is not None:
+            inspect(streamed)
         body = bytearray()
         async for chunk in streamed.aiter_bytes():
             body += chunk

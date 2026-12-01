@@ -16,8 +16,8 @@ What counts as down:
   Arista ``halted(1)``) is not a fault, and resolves its alert. A peer that
   has never been established is not alerted either: neither the device's
   ``FsmEstablishedTransitions`` counter (since its BGP process started) nor
-  this Plexus process has seen it up. That covers a peer configured ahead
-  of its turn-up and a decommissioned one left in the configuration; once
+  Plexus has seen it up. That covers a peer configured ahead of its
+  turn-up and a decommissioned one left in the configuration; once
   a peer has been up, it alerts until it is up again, is shut down
   (``neighbor ... shutdown`` is the per-peer way to silence it), or is
   removed from the configuration. A suppression on ``bgp_peer_down``
@@ -40,14 +40,15 @@ What counts as down:
   ``down(1)``, ``initializing(2)`` and ``failed(4)`` are down at the second
   poll in a row.
 * Gone (OSPF, EIGRP, IS-IS): a dynamic neighbor whose adjacency drops
-  leaves the table, so a neighbor this process has seen healthy and that
+  leaves the table, so a neighbor Plexus has seen healthy and that
   is gone from a table read completely is down ("gone from the neighbor
   table", also after two polls). It is remembered for
   ``NEIGHBOR_MEMORY_SECONDS`` (24 hours) after it was last seen healthy;
-  then it is forgotten and its alert resolves. The memory is the
-  process's: a restart forgets it (an open "gone" alert resolves at the
-  next poll). EIGRP and IS-IS neighbors are keyed by address or system ID,
-  not by the table's handle, which changes when an adjacency forms again.
+  then it is forgotten and its alert resolves. The memory is saved in the
+  database and survives a restart (``netcontrol.health_memory``): an open
+  "gone" alert stays open. EIGRP and IS-IS neighbors are keyed by address
+  or system ID, not by the table's handle, which changes when an adjacency
+  forms again.
 * IP SLA (CISCO-RTTMON-MIB ``rttMonLatestRttOperSense``): the sense code of
   the latest operation of each probe. ``ok`` is healthy; timeouts, no
   connection, drops, errors and ``overThreshold(3)`` are down at the second
@@ -163,14 +164,32 @@ CHECKS = (BGP, OSPF, EIGRP, ISIS, IP_SLA)
 # How long a healthy neighbor gone from its table is remembered.
 NEIGHBOR_MEMORY_SECONDS = 24 * 3600
 
-# Per-host memory of this process: BGP peers seen established,
+# Per-host memory: BGP peers seen established,
 # ``{host_id: {(source key, index)}}``. The neighbor tables keep theirs in a
-# ``NeighborMemory`` each.
+# ``NeighborMemory`` each. The working copy is this process's; it is saved
+# to the database after each host's health read and loaded at the first
+# poll after a start (``netcontrol.health_memory``, ``MEMORIES``).
 _BGP_SEEN_UP: dict[int, set[tuple[str, str]]] = {}
 
 
+class _BgpMemory:
+    """``_BGP_SEEN_UP`` as rows for ``netcontrol.health_memory``: one per
+    peer, kind = the peer table's source key, no time (a peer seen
+    established is remembered until its host is deleted)."""
+
+    name = KIND_BGP
+
+    def dump(self, host_id: int) -> dict[tuple[str, str], tuple[Any, float | None]]:
+        return {(source, index): (None, None) for source, index in _BGP_SEEN_UP.get(host_id, ())}
+
+    def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool:
+        _BGP_SEEN_UP.setdefault(host_id, set()).add((kind, key))
+        return True
+
+
 def forget_all() -> None:
-    """Drop the per-host memory (tests; host ids restart with the database)."""
+    """Drop the per-host memory (tests; host ids restart with the database).
+    The saved copy in the database is left alone."""
     _BGP_SEEN_UP.clear()
     for memory in (_OSPF_MEMORY, _EIGRP_MEMORY, _ISIS_MEMORY, _IP_SLA_MEMORY):
         memory.forget()
@@ -340,7 +359,7 @@ ARISTA_BGP_PEERS = _peer_table(
 
 def settle_bgp(source_key: str, host_id: int, table: dict[str, Any] | None) -> dict[str, Any] | None:
     """The never-established rule: a peer not up that neither the device's
-    counter nor this process has seen established is passing, not down.
+    counter nor Plexus has seen established is passing, not down.
     Remembers the peers seen established."""
     if not table:
         return table
@@ -362,13 +381,15 @@ class NeighborMemory:
     """The per-host memory of one dynamic table (OSPF, EIGRP, IS-IS, IP
     SLA) and its rules: a row down is a fault only when it was not healthy
     at the previous poll either (one poll may catch an adjacency forming);
-    with ``gone``, a row this process has seen healthy and that left a table
+    with ``gone``, a row Plexus has seen healthy and that left a table
     read completely is down too (``gone_status``), under the same two-poll
     rule, until ``NEIGHBOR_MEMORY_SECONDS`` after it was last seen healthy.
-    The memory is the server process's: a restart forgets it."""
+    The memory survives a restart (``netcontrol.health_memory``: ``dump``
+    and ``restore``)."""
 
     def __init__(self, kind: str, gone_status: str = "", gone_state: int = 0) -> None:
         self.kind = kind
+        self.name = kind
         self.gone = bool(gone_status)
         self.gone_status = gone_status
         self.gone_state = gone_state
@@ -380,6 +401,29 @@ class NeighborMemory:
     def forget(self) -> None:
         self.seen.clear()
         self.pending.clear()
+
+    def dump(self, host_id: int) -> dict[tuple[str, str], tuple[Any, float | None]]:
+        """A host's memory as ``{(kind, index): (value, time)}`` rows: kind
+        ``seen`` (value ``[name, model]``, the time last seen healthy) and
+        ``pending`` (no value, no time)."""
+        rows: dict[tuple[str, str], tuple[Any, float | None]] = {
+            ("seen", index): ([name, model], at) for index, (name, model, at) in self.seen.get(host_id, {}).items()
+        }
+        rows.update({("pending", index): (None, None) for index in self.pending.get(host_id, ())})
+        return rows
+
+    def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool:
+        """Put back one row of ``dump`` where the host has none in memory;
+        False for a row to drop (expired, or not one of this memory's)."""
+        if kind == "pending":
+            self.pending.setdefault(host_id, set()).add(key)
+            return True
+        if kind != "seen" or not self.gone or at is None or not isinstance(value, list) or len(value) != 2:
+            return False
+        if time.monotonic() - at > NEIGHBOR_MEMORY_SECONDS:
+            return False
+        self.seen.setdefault(host_id, {}).setdefault(key, (str(value[0]), str(value[1]), at))
+        return True
 
     def settle(self, host_id: int, table: dict[str, Any] | None, now: float | None = None) -> dict[str, Any] | None:
         """The two-poll rule and the gone rule, on a parsed table. A table
@@ -701,3 +745,6 @@ NEIGHBOR_RULES: dict[str, NeighborMemory] = {
     OSPF_NEIGHBORS.key: _OSPF_MEMORY,
     IP_SLA_PROBES.key: _IP_SLA_MEMORY,
 }
+
+# The memories saved to the database (``netcontrol.health_memory``).
+MEMORIES: tuple[_BgpMemory | NeighborMemory, ...] = (_BgpMemory(), _OSPF_MEMORY, _EIGRP_MEMORY, _ISIS_MEMORY, _IP_SLA_MEMORY)

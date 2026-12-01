@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel
 
+from netcontrol import custom_oids
 from netcontrol.csv_cells import csv_text_row
 from netcontrol.db_errors import client_error_for
 from netcontrol.object_scope import (
@@ -53,9 +54,13 @@ from netcontrol.telemetry import configure_logging, increment_metric, redact_val
 router = APIRouter()
 # Custom OID profiles configure what the SNMP poller collects, so they are
 # gated on `monitoring` (app.py) rather than `reports`; the UI shows them on
-# the Monitoring page. They are fleet-wide (no host data): every caller reads
-# them, a caller limited to selected inventory groups cannot change them.
+# the Monitoring page. They are fleet-wide (no host data): every caller with
+# `monitoring` reads them. The poller sends their OIDs to every matching
+# device with the stored SNMP credentials and stores the answers, so
+# creating, changing and deleting one is admin-only, as the vendor OID
+# overrides are (oid_profiles_admin_router).
 oid_profiles_router = APIRouter()
+oid_profiles_admin_router = APIRouter()
 LOGGER = configure_logging("plexus.reporting")
 
 REPORT_SCHEDULER_ENABLED = os.getenv("APP_REPORT_SCHEDULER_ENABLED", "true").strip().lower() not in {
@@ -1533,7 +1538,6 @@ class OidProfileCreate(BaseModel):
     device_type: str = ""
     description: str = ""
     oids_json: str = "[]"
-    is_default: int = 0
 
 
 class OidProfileUpdate(BaseModel):
@@ -1542,7 +1546,24 @@ class OidProfileUpdate(BaseModel):
     device_type: str | None = None
     description: str | None = None
     oids_json: str | None = None
-    is_default: int | None = None
+
+
+def _checked_oids_json(oids_json: str) -> str:
+    """A profile's ``oids_json`` as it is stored (validated and normalized
+    by ``custom_oids.parse_entries``); HTTP 400 with the reason when it is
+    not valid. Profiles no longer take ``is_default``: what a profile
+    applies to is its device type, else its vendor, else every host."""
+    try:
+        return custom_oids.entries_json(custom_oids.parse_entries(oids_json))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+def _checked_name(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Profile name is required")
+    return name
 
 
 @oid_profiles_router.get("/api/oid-profiles")
@@ -1560,46 +1581,64 @@ async def get_oid_profile(profile_id: int):
     return profile
 
 
-@oid_profiles_router.post("/api/oid-profiles", status_code=201)
-@scoped("refused")
+@oid_profiles_admin_router.post("/api/oid-profiles", status_code=201)
 async def create_oid_profile(payload: OidProfileCreate, request: Request):
-    await refuse_scoped(request)
+    name = _checked_name(payload.name)
+    oids_json = _checked_oids_json(payload.oids_json)
     owner = _session_user(request)
     profile = await db.create_custom_oid_profile(
-        name=payload.name,
-        vendor=payload.vendor,
-        device_type=payload.device_type,
+        name=name,
+        vendor=payload.vendor.strip(),
+        device_type=payload.device_type.strip(),
         description=payload.description,
-        oids_json=payload.oids_json,
-        is_default=payload.is_default,
+        oids_json=oids_json,
         created_by=owner,
+    )
+    custom_oids.clear_cache()
+    await _audit(
+        "monitoring",
+        "oid_profile.created",
+        user=owner,
+        detail=f"id={profile.get('id')} name={name}",
+        correlation_id=_corr_id(request),
     )
     return profile
 
 
-@oid_profiles_router.put("/api/oid-profiles/{profile_id}")
-@scoped("refused")
+@oid_profiles_admin_router.put("/api/oid-profiles/{profile_id}")
 async def update_oid_profile(profile_id: int, payload: OidProfileUpdate, request: Request):
-    await refuse_scoped(request)
     updated = await db.update_custom_oid_profile(
         profile_id,
-        name=payload.name,
-        vendor=payload.vendor,
-        device_type=payload.device_type,
+        name=_checked_name(payload.name) if payload.name is not None else None,
+        vendor=payload.vendor.strip() if payload.vendor is not None else None,
+        device_type=payload.device_type.strip() if payload.device_type is not None else None,
         description=payload.description,
-        oids_json=payload.oids_json,
-        is_default=payload.is_default,
+        oids_json=_checked_oids_json(payload.oids_json) if payload.oids_json is not None else None,
     )
     if not updated:
         raise HTTPException(status_code=404, detail="OID profile not found")
+    custom_oids.clear_cache()
+    await _audit(
+        "monitoring",
+        "oid_profile.updated",
+        user=_session_user(request),
+        detail=f"id={profile_id}",
+        correlation_id=_corr_id(request),
+    )
     return updated
 
 
-@oid_profiles_router.delete("/api/oid-profiles/{profile_id}")
-@scoped("refused")
+@oid_profiles_admin_router.delete("/api/oid-profiles/{profile_id}")
 async def delete_oid_profile(profile_id: int, request: Request):
-    await refuse_scoped(request)
     deleted = await db.delete_custom_oid_profile(profile_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="OID profile not found")
+    custom_oids.clear_cache()
+    await _audit(
+        "monitoring",
+        "oid_profile.deleted",
+        user=_session_user(request),
+        detail=f"id={profile_id}",
+        correlation_id=_corr_id(request),
+    )
     return {"status": "deleted"}

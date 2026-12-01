@@ -461,6 +461,45 @@ Latency, jitter and loss reported by an integration for an entity (OPNsense gate
 
 `GET /api/monitoring/hosts/{host_id}/vendor-status` (`monitoring` feature, follows the host's object scope) returns the newest vendor-specific state the poll read from the host: `kind` (`apc_ups` for an APC Smart-UPS), `status` and `polled_at` (UTC), or `kind` `""` and an empty `status` when there is none. For a UPS, `status` has `model`, `firmware` (as the UPS reports it), `firmware_version`, `serial`, `output_status` / `output_status_label`, `battery_status` / `battery_status_label`, `battery_capacity_pct`, `runtime_minutes`, `output_load_pct`, `battery_needs_replacing`, `input_voltage_v`, `input_frequency_hz`, `output_voltage_v`, `last_transfer_cause` / `last_transfer_cause_label`, `battery_temperature_c`, `probe_temperature_c` (each `null` when the UPS does not report it) and the card's `nmc_model`, `nmc_firmware`, `nmc_application`, `nmc_application_firmware`, `nmc_serial`, `nmc_hardware`. See [apc-ups.md](apc-ups.md).
 
+`GET /api/monitoring/polls` gives each row `reachability` (`down`: the host is reported down and is a root cause, alert `host_down`; `unreachable`: it is reported down behind another down host, alert `host_unreachable`; `""` otherwise), `down_since` (UTC, the down transition, `null` when not reported down) and `unreachable_behind` (for `unreachable`, the names of the root causes; a caller limited to selected inventory groups gets only those of hosts in its groups, so the list may be empty). `GET` / `PUT /api/admin/monitoring` carry `host_down_after_polls` (default 2, 1 to 10): how many failed polls in a row report a host down, and `icmp_down_detection` (default `true`): a ping with no reply fails the poll of a host that gave no SNMP, SSH or API answer. `enabled` is `true` on a new install. See [monitoring.md](monitoring.md#host-down-and-unreachable-hosts).
+
+### Path tests
+A traceroute from the Plexus server to a target, on a schedule, every run stored with its hops. Reads need the `monitoring` feature; changes and runs are admin only and audited (`monitoring` / `path_test.*`). A test with an inventory host follows that host's object scope; one with no host is for unrestricted callers only (`404` otherwise). See [path-tests.md](path-tests.md).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/path-tests` | `{"path_tests": [...], "supported", "unsupported_reason"}`, sorted by name. Each test has `id`, `name`, `target`, `host_id`, `hostname`, `protocol` (`icmp`, `udp`), `port`, `max_hops`, `interval_seconds`, `enabled`, `alert_on_change`, `latency_warn_ms`, `failures_to_alert`, `status` (`reached`, `unreached`, `error`, `unknown`), `status_since`, `last_run_at`, `last_rtt_ms`, `last_hop_count`, `last_error`, `last_changed_at`, `hops` (of the newest run: `ttl`, `address`, `host_id`, `hostname`, `rtt_ms`, `loss_pct`), `created_by`, `created_at`, `updated_at` (UTC). `supported` is false when the server cannot run a traceroute (not Linux) |
+| POST   | `/api/monitoring/path-tests` | Admin. Create from `name` (1 to 120, unique ignoring case), `target` (host name or IP address, 1 to 255; must pass the outbound address check), `host_id`, `protocol`, `port` (`udp` only, 1 to 65535, default 33434), `max_hops` (1 to 64, default 30), `interval_seconds` (300 to 86400, default 900), `enabled`, `alert_on_change`, `latency_warn_ms` (null or above 0), `failures_to_alert` (1 to 10, default 2). `201` with the test; `400` for an invalid field, a refused target or an unknown host; `409` for a name in use; at most 200 tests |
+| PUT    | `/api/monitoring/path-tests/{id}` | Admin. Any of the writable fields; a new target, protocol, port or host starts the stored path again and resolves the test's alerts. Returns the test |
+| DELETE | `/api/monitoring/path-tests/{id}` | Admin. Deletes the test and its runs, resolves its alerts |
+| POST   | `/api/monitoring/path-tests/{id}/run` | Admin. Runs the test now (stored, alerts evaluated) and returns the test; `409` for a disabled test |
+| GET    | `/api/monitoring/path-tests/{id}/runs` | `hours` (1 to 720, default 24), `changes_only` (default false). `{"path_test_id", "hours", "runs"}`: newest first, at most 500, each `id`, `started_at`, `status`, `hop_count`, `rtt_ms`, `changed` (the run confirmed a new path), `path_hash`, `hops` |
+
+### Synthetic probes
+Scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server. Reads need the `monitoring` feature; changes, tests and runs are admin only and audited (`monitoring` / `probe.*`). A probe with an inventory host follows that host's object scope; one with no host is for unrestricted callers only (`404` otherwise). Every target (and DNS server) must pass the outbound address check. See [service-monitoring.md](service-monitoring.md#synthetic-probes).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/probes` | `{"probes": [...]}`, sorted by name. Each probe has `id`, `name`, `probe_type` (`http`, `tcp`, `dns`, `icmp`), `target`, `port`, `host_id`, `hostname`, `enabled`, `interval_seconds`, `timeout_seconds`, `failures_to_alert`, `severity`, `latency_warn_ms`, `options`, `status` (`up`, `down`, `unknown`), `status_since`, `last_checked_at`, `last_latency_ms`, `last_packet_loss_pct` (ICMP only), `last_detail`, `consecutive_failures`, `cert_expires_at`, `created_by`, `created_at`, `updated_at` (UTC) |
+| POST   | `/api/monitoring/probes` | Admin. Create from `name` (1 to 120, unique ignoring case), `probe_type`, `target`, `port` (`tcp` only), `host_id`, `enabled`, `interval_seconds` (30 to 86400, default 60), `timeout_seconds` (1 to 30, default 5), `failures_to_alert` (1 to 10, default 2), `severity` (`critical`, `warning`), `latency_warn_ms` (null or above 0), `options` (per type; an unknown key is `400`). `201` with the probe; `400` for an invalid field, a refused target or an unknown host; `409` for a name in use; at most 500 probes |
+| PUT    | `/api/monitoring/probes/{id}` | Admin. Any of the writable fields; a new type, target, port, options or host, or disabling it, starts its state over and resolves its alerts. Returns the probe |
+| DELETE | `/api/monitoring/probes/{id}` | Admin. Deletes the probe and its checks, resolves its alerts |
+| POST   | `/api/monitoring/probes/{id}/run` | Admin. Checks now (stored, alerts evaluated) and returns the probe; `409` for a disabled probe |
+| POST   | `/api/monitoring/probes/test` | Admin. Checks the probe in the body once (the writable fields; `name` optional) and returns `status`, `latency_ms`, `packet_loss_pct`, `detail`, `cert_expires_at`; nothing is stored |
+| GET    | `/api/monitoring/probes/{id}/results` | `hours` (1 to 720, default 24). `{"probe_id", "hours", "results", "summary"}`: the checks oldest first (at most the newest 2000; `checked_at`, `status`, `latency_ms`, `packet_loss_pct`, `detail`) and the summary of the whole period (`checks`, `up_checks`, `uptime_pct`, `latency_avg_ms`, `latency_max_ms`, `packet_loss_avg_pct`) |
+
+### Services
+A named set of inventory hosts, interfaces and probes with a status, an availability history and an SLA. Reads need the `monitoring` feature; create, change and delete need `monitoring.write` and are audited (`monitoring` / `service.*`); evaluating every service now is admin only. A caller limited to selected inventory groups reads a service only when every member is readable to it and changes it only when every member, old and new, is writable (`404` outside the read scope, `403` read only). See [service-monitoring.md](service-monitoring.md#services).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/services` | `days` (1 to 365, default 30). `{"services": [...]}`, sorted by name. Each has `id`, `name`, `description`, `enabled`, `status` (`up`, `degraded`, `down`, `unknown`), `status_since`, `members` (`id`, `member_type` `host` / `interface` / `probe`, `host_id`, `hostname`, `if_name`, `probe_id`, `probe_name`, `group_name`, `state` `up` / `down` / `unknown`, `detail`), `sla` (`uptime_target_pct`, `uptime_warning_pct`, `latency_target_ms`, `latency_warning_ms`, `window_days`), `sla_status` (`uptime` and `latency`, each `status` `met` / `warn` / `breach` / `no_data` and `value`), `availability` (`days`, `uptime_pct`, `latency_avg_ms`, `packet_loss_avg_pct`, `down_seconds`, `degraded_seconds`, `unknown_seconds`), `created_by`, `created_at`, `updated_at` |
+| GET    | `/api/monitoring/services/{id}` | `days` as above. One service plus `history` (status periods newest first, at most 200: `status`, `started_at`, `ended_at`, null for the open one) and `daily` (one `{"day", "uptime_pct"}` per UTC day of the window, oldest first) |
+| POST   | `/api/monitoring/services` | `monitoring.write`. Create from `name` (1 to 120, unique ignoring case), `description` (up to 500), `enabled`, `sla`, `members` (at most 200 of `member_type`, `host_id`, `if_name`, `probe_id`, `group_name` up to 60). `201` with the service; `400` for an invalid field or an unknown host or probe; `409` for a name in use; at most 200 services |
+| PUT    | `/api/monitoring/services/{id}` | `monitoring.write`. Any of the writable fields; `members` replaces every member. Returns the service |
+| DELETE | `/api/monitoring/services/{id}` | `monitoring.write`. Deletes the service and its history |
+| POST   | `/api/monitoring/services/evaluate` | Admin. Evaluates the status and SLA of every service now: `{"services": n, "evaluated_at"}` |
+
 ### Meraki alerts
 Near-real-time Meraki alerts from the assurance-alert poll and the webhook receiver. See [meraki-alerts.md](meraki-alerts.md).
 
@@ -500,6 +539,27 @@ The built-in and custom SNMP trap alert rules. Reads need the `monitoring` featu
 | DELETE | `/api/monitoring/trap-rules/{id}` | Delete a custom rule and resolve its open alerts: `{ok, alerts_resolved}` |
 | PATCH  | `/api/monitoring/trap-rules/builtin/{key}` | `enabled`, `severity` of a built-in rule |
 | POST   | `/api/monitoring/trap-rules/test` | `event_id` (a stored SNMPv1 / v2c trap of a host the caller can read; `400` when it cannot be decoded again, `404` when absent) or `trap_oid` with `varbinds` (`[[oid, value], ...]`, at most 64), and optionally `rule` (an unsaved custom rule). Answers `name`, `trap_oid`, `message`, `varbinds` (each `oid`, `name`, `index`, `value`, `label`), `matches` (each rule that raises or clears: `key`, `name`, `builtin`, `enabled`, `action`, `instance`), `draft`, `config_change`, `repoll`, and for a `clogMessageGenerated` trap `syslog_line` and `syslog` (what the syslog rules do with it, as `/api/monitoring/syslog-rules/test` answers) |
+
+### Custom OID profiles
+Extra SNMP objects the monitoring poll reads from the hosts a profile applies to, stored as the metrics `custom_<metric_name>` (also usable as an alert rule `metric`). Reads need the `monitoring` feature; creating, changing and deleting a profile is admin only and audited (`monitoring` / `oid_profile.*`). See [monitoring.md](monitoring.md#custom-oid-profiles).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/oid-profiles` | `{profiles: [...]}`, optionally only one `vendor`: each `id`, `name`, `vendor`, `device_type`, `description`, `oids_json`, `created_by`, `created_at`, `updated_at` (and the unused `is_default`) |
+| GET    | `/api/oid-profiles/{id}` | One profile; `404` when absent |
+| POST   | `/api/oid-profiles` | Admin. `name`, optional `vendor`, `device_type`, `description`, `oids_json` (a JSON list of at most 50 `{oid, metric_name, label, type}`: `oid` dotted numeric, `metric_name` matching `^[a-z][a-z0-9_]{0,47}$` and unique in the profile, `label` up to 100 characters, `type` `gauge` or `counter`). `201` with the profile, `oids_json` stored as validated; `400` with the reason when invalid |
+| PUT    | `/api/oid-profiles/{id}` | Admin. The same fields, each optional (left out keeps its value); `400` as for POST, `404` when absent |
+| DELETE | `/api/oid-profiles/{id}` | Admin. `{status: "deleted"}`; `404` when absent |
+
+### Critical interfaces and per-interface rules
+Interfaces an operator flags as critical, and alert rules on per-interface metrics. See [monitoring.md](monitoring.md#critical-interfaces-and-per-interface-rules).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/hosts/{host_id}/critical-interfaces` | `monitoring` feature and read access to the host. `{"host_id": 7, "auto_links": false, "interfaces": [{"if_name": "Te1/1/1", "source": "manual"}, {"if_name": "Gi1/0/48", "source": "link"}]}`: `source` `manual` for a flagged interface, `link` for one critical only through a neighbor link (`critical_links_auto` on); sorted by name. `auto_links` is that setting. `404` for an unknown host or one outside the caller's scope |
+| PUT    | `/api/monitoring/hosts/{host_id}/critical-interfaces` | `monitoring.write` and write access to the host. Body `{"if_names": ["Te1/1/1", "Po1"]}` replaces the flagged set: names of 1 to 128 characters after trimming, at most 500, duplicates dropped; anything else is `400`. Answers as the `GET`. Audited (`monitoring` / `critical_interfaces.updated`, the host id and the count) |
+
+`GET/POST /api/monitoring/rules` and `GET/PUT /api/monitoring/rules/{id}` carry `interface_scope` and `interface_match`. For a rule whose `metric` is one of `if_down`, `if_utilization_pct`, `if_in_rate_bps`, `if_out_rate_bps`, `if_in_errors_rate`, `if_out_errors_rate`, `if_in_discards_rate`, `if_out_discards_rate`: `interface_scope` `all` (default when absent) or `critical`, `interface_match` an optional case-insensitive pattern (`*`, `?`) of at most 128 characters. For any other metric both are `""`, and a non-empty value is `400`. A `PUT` that changes the metric to a whole-host one clears both. `GET` / `PUT /api/admin/monitoring` carry `interface_down_alert_scope` (`all` or `critical`, default `all`; any other value is stored as `all`) and `critical_links_auto` (default false).
 
 ### Event webhooks
 Outbound requests sent when a tracked object is created, updated or deleted. Admin only; every write is audited. Payload, headers and signature: see [webhooks.md](webhooks.md).

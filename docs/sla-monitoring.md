@@ -84,8 +84,10 @@ warning thresholds and the window. The alerts appear on the **Alerts** tab and
 go to the notification channels like any other monitoring alert. While the
 alert is unacknowledged, later passes only bump its occurrence count (no new
 notification); a warning that turns into a breach escalates the open alert to
-critical. Acknowledge the alert to be notified again on the next warn or
-breach. An active alert suppression for the host, its group or globally, with
+critical. A host's alert resolves (`auto-resolved (target met)`) at the
+first pass that finds its target met again; no data resolves nothing.
+Acknowledge the alert, or let it resolve, to be notified again on the next
+warn or breach. An active alert suppression for the host, its group or globally, with
 metric empty or `sla_<metric>`, silences the alert; the status is still
 recorded.
 
@@ -149,6 +151,16 @@ these targets.
 
 The SLA Targets form does not offer this scope yet; create such targets
 through the API (`POST /api/sla/targets` with `provider`).
+
+## Service SLAs
+
+A service (a named set of hosts, interfaces and synthetic probes) carries an
+SLA of its own: an uptime target from its time-weighted status history and
+a latency target from the checks of its probes, each with a warning level,
+over its own window. It is evaluated with the same met / warn / breach rule
+at most every 15 minutes and alerts `sla_uptime` / `sla_latency` (type
+`sla_breach`) to the notification channels. See
+[Service Monitoring](service-monitoring.md#sla).
 
 ## API
 

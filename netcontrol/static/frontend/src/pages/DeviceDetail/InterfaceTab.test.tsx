@@ -1,9 +1,68 @@
+import type { ButtonHTMLAttributes } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult } from '@/api/deviceDetail';
+import { ApiError } from '@/api/client';
+import type { InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, MonitoringPoll } from '@/api/deviceDetail';
+import type { CriticalInterfaces } from '@/api/monitoring';
 
+import { LINK_CRITICAL_REASON } from './criticalInterfaces';
 import { InterfaceTab } from './InterfaceTab';
+
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; busyLabel?: string };
+
+// Rendered without a DOM: the BusyButton mock records each button's props so
+// a test can click it, and pending keys run the task at once.
+const state = vi.hoisted(() => ({
+  critical: null as unknown,
+  criticalError: null as unknown,
+  role: 'admin',
+  featureAccess: [] as string[],
+  hostWritable: true,
+  pendingKey: null as string | null,
+  buttons: [] as ButtonProps[],
+  mutateAsync: vi.fn(),
+  alert: vi.fn(),
+}));
+
+vi.mock('@/components/BusyButton', () => ({
+  BusyButton: (props: ButtonProps) => {
+    state.buttons.push(props);
+    const { busy, busyLabel, children, ...rest } = props;
+    return (
+      <button {...rest} disabled={busy || rest.disabled} aria-busy={busy || undefined}>
+        {busy && busyLabel ? busyLabel : children}
+      </button>
+    );
+  },
+}));
+vi.mock('@/lib/usePendingKeys', () => ({
+  usePendingKeys: () => ({
+    isPending: (k: string) => state.pendingKey === k,
+    anyPending: state.pendingKey != null,
+    run: async (_k: string, task: () => Promise<unknown>) => {
+      await task();
+    },
+  }),
+}));
+vi.mock('@/components/DialogProvider-context', () => ({
+  useDialogs: () => ({ alert: state.alert, confirm: vi.fn() }),
+}));
+vi.mock('@/api/auth', () => ({
+  useAuthStatus: () => ({ data: { role: state.role, feature_access: state.featureAccess } }),
+}));
+vi.mock('@/pages/Configuration/scopeGating', () => ({ useCanWriteHost: () => () => state.hostWritable }));
+vi.mock('@/api/monitoring', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/monitoring')>()),
+  useCriticalInterfaces: () => ({
+    data: state.critical ?? undefined,
+    isError: state.criticalError != null,
+    error: state.criticalError,
+    isFetching: false,
+    refetch: () => {},
+  }),
+  useSetCriticalInterfaces: () => ({ isPending: false, mutateAsync: state.mutateAsync }),
+}));
 
 // Invented rows in the shape GET /api/metrics/interfaces/{id}?range=30d returns:
 // bucket averages ordered by if_index then time, plus each interface's newest
@@ -39,6 +98,53 @@ function render(ifData: InterfaceTimeSeriesResult): string {
   return renderToStaticMarkup(<InterfaceTab ifData={ifData} latestPoll={null} />);
 }
 
+// Invented device: two access ports, an uplink, a port-channel and a VLAN.
+const POLL: MonitoringPoll = {
+  hostname: 'sw-lab-01.example.com',
+  if_details: [
+    { if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000 },
+    { if_index: 2, name: 'Gi1/0/2', status: 'down', speed_mbps: 1000 },
+    { if_index: 3, name: 'Te1/1/1', status: 'down', speed_mbps: 10000 },
+    { if_index: 4, name: 'Po1', status: 'up', speed_mbps: 20000 },
+    { if_index: 5, name: 'Vlan10', status: 'up', speed_mbps: 1000 },
+  ],
+};
+
+const CRITICAL: CriticalInterfaces = {
+  host_id: 7,
+  auto_links: true,
+  interfaces: [
+    { if_name: 'Te1/1/1', source: 'manual' },
+    { if_name: 'Gi1/0/2', source: 'link' },
+    { if_name: 'Te1/1/9', source: 'manual' },
+  ],
+};
+
+const renderDevice = () =>
+  renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={POLL} hostId={7} />);
+
+/** The recorded button with this aria-label. */
+function button(label: string): ButtonProps {
+  const found = state.buttons.find((b) => b['aria-label'] === label);
+  if (!found) throw new Error(`no button ${label}`);
+  return found;
+}
+
+const click = (label: string) => (button(label).onClick as () => void)();
+
+beforeEach(() => {
+  state.critical = CRITICAL;
+  state.criticalError = null;
+  state.role = 'admin';
+  state.featureAccess = [];
+  state.hostWritable = true;
+  state.pendingKey = null;
+  state.buttons = [];
+  state.mutateAsync.mockReset();
+  state.mutateAsync.mockResolvedValue(CRITICAL);
+  state.alert.mockReset();
+});
+
 describe('InterfaceTab', () => {
   it('shows current rates from the newest raw sample, not the last bucket average', () => {
     const html = render(BUCKETED);
@@ -58,5 +164,105 @@ describe('InterfaceTab', () => {
     const html = render({ data: BUCKETED.data });
     expect(html).toContain('2.0 Kbps');
     expect(html).toContain('1 bps');
+  });
+
+  it('has no critical column without a host', () => {
+    expect(render(BUCKETED)).not.toContain('<th>Critical</th>');
+  });
+});
+
+describe('InterfaceTab critical interfaces', () => {
+  it('adds a Critical column to the physical and port-channel tables, not to VLANs', () => {
+    const html = renderDevice();
+    // Physical and Port-Channel tables.
+    expect(html.match(/<th>Critical<\/th>/g)).toHaveLength(2);
+    expect(state.buttons.map((b) => b['aria-label'])).not.toContain('Mark Vlan10 as critical');
+    expect(state.buttons.map((b) => b['aria-label'])).toContain('Mark Po1 as critical');
+  });
+
+  it('makes a down critical interface stand out in text, not colour only', () => {
+    const html = renderDevice();
+    expect(html).toContain('<span class="badge badge-danger">2 Critical Down</span>');
+    expect(html).toContain('<span class="badge badge-danger">Critical, down</span>');
+  });
+
+  it('marks an interface by sending the whole manual list', async () => {
+    renderDevice();
+    click('Mark Gi1/0/1 as critical');
+    await vi.waitFor(() => expect(state.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(state.mutateAsync).toHaveBeenCalledWith({ hostId: 7, ifNames: ['Te1/1/1', 'Te1/1/9', 'Gi1/0/1'] });
+  });
+
+  it('unmarks an interface', async () => {
+    renderDevice();
+    click('Unmark Te1/1/1 as critical');
+    await vi.waitFor(() => expect(state.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(state.mutateAsync).toHaveBeenCalledWith({ hostId: 7, ifNames: ['Te1/1/9'] });
+  });
+
+  it('shows a linked interface as critical with the reason, and no control', () => {
+    const html = renderDevice();
+    expect(state.buttons.some((b) => String(b['aria-label']).includes('Gi1/0/2'))).toBe(false);
+    const escaped = LINK_CRITICAL_REASON.replace(/"/g, '&quot;').replace(/>/g, '&gt;');
+    expect(html).toContain(`title="${escaped}" aria-label="Gi1/0/2: ${escaped}"`);
+    expect(html).toContain('>Linked</span>');
+  });
+
+  it('keeps a critical name without a table row, with a way to unmark it', async () => {
+    const html = renderDevice();
+    expect(html).toContain('Other critical interfaces');
+    expect(html).toContain('<strong style="overflow-wrap:anywhere">Te1/1/9</strong>');
+    click('Unmark Te1/1/9 as critical');
+    await vi.waitFor(() => expect(state.mutateAsync).toHaveBeenCalledTimes(1));
+    expect(state.mutateAsync).toHaveBeenCalledWith({ hostId: 7, ifNames: ['Te1/1/1'] });
+  });
+
+  it('shows the state read only to a user who may not change monitoring', () => {
+    state.role = 'viewer';
+    state.featureAccess = ['monitoring.read'];
+    const html = renderDevice();
+    expect(state.buttons).toHaveLength(0);
+    expect(html).toContain('You can view critical interfaces of this device but not change them.');
+    expect(html).toContain('<span class="badge badge-danger">Critical, down</span>');
+    expect(html).toContain('Te1/1/9');
+  });
+
+  it('shows the state read only on a device outside the writable groups', () => {
+    state.hostWritable = false;
+    renderDevice();
+    expect(state.buttons).toHaveLength(0);
+  });
+
+  it('lets a monitoring writer change it', () => {
+    state.role = 'operator';
+    state.featureAccess = ['monitoring.write'];
+    renderDevice();
+    expect(state.buttons.length).toBeGreaterThan(0);
+  });
+
+  it('shows a refused save in an error dialog', async () => {
+    state.mutateAsync.mockRejectedValue(new ApiError(403, null, 'Not allowed to change this host'));
+    renderDevice();
+    click('Mark Gi1/0/1 as critical');
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalledTimes(1));
+    expect(state.alert.mock.calls[0][0]).toMatchObject({
+      variant: 'error',
+      message: 'Could not mark Gi1/0/1: Not allowed to change this host',
+    });
+  });
+
+  it('shows the saving control busy and holds the others', () => {
+    state.pendingKey = 'Gi1/0/1';
+    const html = renderDevice();
+    expect(html).toContain('disabled="" aria-label="Mark Gi1/0/1 as critical" aria-busy="true">Saving…');
+    expect(button('Mark Po1 as critical').disabled).toBe(true);
+  });
+
+  it('says when the critical interfaces could not be loaded', () => {
+    state.critical = null;
+    state.criticalError = new Error('Server unavailable');
+    const html = renderDevice();
+    expect(html).toContain('Failed to load critical interfaces');
+    expect(html).not.toContain('<th>Critical</th>');
   });
 });

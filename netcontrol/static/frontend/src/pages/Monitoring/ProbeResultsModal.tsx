@@ -1,0 +1,93 @@
+import { useId, useMemo, useState } from 'react';
+
+import { useProbeResults, type Probe } from '@/api/serviceMonitoring';
+import { EmptyState } from '@/components/EmptyState';
+import { LoadingState } from '@/components/LoadingState';
+import { Modal } from '@/components/Modal';
+import { QueryError } from '@/components/QueryError';
+import { StatGrid, StatTile } from '@/components/StatTile';
+import { formatBackendTimestamp } from '@/lib/datetime';
+import { TimeSeriesChart } from '@/lib/echart';
+
+import { formatUptimePct } from './helpers';
+import { failedChecks, latencyPoints, probeTargetText } from './probes';
+import { formatLossPct, formatMs, HOUR_WINDOWS } from './serviceMonitoring';
+import { PeriodSelect, StatusCell } from './ServiceMonitoringParts';
+
+const PERIODS = HOUR_WINDOWS.map((w) => ({ value: w.hours, label: w.label }));
+
+/** The checks of one probe over a period: summary, latency chart and the failed checks. */
+export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: () => void }) {
+  const fid = useId();
+  const [hours, setHours] = useState(24);
+  const query = useProbeResults(probe.id, hours);
+  const results = query.data?.results;
+  const series = useMemo(
+    () => [{ name: 'Latency', data: latencyPoints(results ?? []), color: 'var(--primary)' }],
+    [results],
+  );
+  const failed = useMemo(() => failedChecks(results ?? []), [results]);
+  const summary = query.data?.summary;
+
+  return (
+    <Modal isOpen onClose={onClose} title={`Probe: ${probe.name}`} size="large">
+      <div className="stack">
+        <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap', fontSize: '0.9em' }}>
+            <StatusCell status={probe.status} since={probe.status_since} />
+            <code>{probeTargetText(probe)}</code>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <PeriodSelect id={`${fid}-period`} value={hours} options={PERIODS} onChange={setHours} />
+          </div>
+        </div>
+
+        {query.error && !query.data ? (
+          <QueryError what="probe results" query={query} />
+        ) : query.isPending ? (
+          <LoadingState />
+        ) : (
+          <>
+            <StatGrid compact>
+              <StatTile center label="Uptime" value={formatUptimePct(summary?.uptime_pct)} hint={`${summary?.up_checks ?? 0} of ${summary?.checks ?? 0} checks up`} />
+              <StatTile center label="Avg latency" value={formatMs(summary?.latency_avg_ms)} />
+              <StatTile center label="Max latency" value={formatMs(summary?.latency_max_ms)} />
+              {probe.probe_type === 'icmp' && <StatTile center label="Avg loss" value={formatLossPct(summary?.packet_loss_avg_pct)} />}
+            </StatGrid>
+
+            <div className="card">
+              <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Latency (ms)</div>
+              {series[0].data.length === 0 ? (
+                <EmptyState compact message="No latency measured in this period." />
+              ) : (
+                <TimeSeriesChart series={series} unit=" ms" yAxisName="ms" yMin={0} height={220} />
+              )}
+            </div>
+
+            <div className="card card-sm">
+              <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Recent failed checks</div>
+              {failed.length === 0 ? (
+                <EmptyState compact message="No failed checks in this period." />
+              ) : (
+                <table className="data-table">
+                  <thead>
+                    <tr><th>Checked</th><th>Latency</th><th>Detail</th></tr>
+                  </thead>
+                  <tbody>
+                    {failed.map((r) => (
+                      <tr key={r.checked_at}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{formatBackendTimestamp(r.checked_at)}</td>
+                        <td>{formatMs(r.latency_ms)}</td>
+                        <td>{r.detail || '-'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}

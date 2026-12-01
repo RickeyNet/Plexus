@@ -22,19 +22,35 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 import routes.database as db
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
-from netcontrol import device_restart, ha_health, hardware_components, health_checks, monitoring_repoll, snmp_health
+from netcontrol import (
+    custom_oids,
+    device_restart,
+    ha_health,
+    hardware_components,
+    health_checks,
+    health_memory,
+    host_reachability,
+    interface_rules,
+    monitoring_repoll,
+    snmp_health,
+)
 from netcontrol.client_cache import fingerprint
 from netcontrol.drivers import supports_cli
 from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
 from netcontrol.integrations.opnsense import health as opnsense_health
-from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation, unattended_credential
+from netcontrol.managed_targets import (
+    ADDRESS_AWAITING_CONFIRMATION,
+    name_hosts,
+    split_by_confirmation,
+    unattended_credential,
+)
 from netcontrol.object_scope import (
     HOST_NOT_FOUND,
     READ_ONLY_DETAIL,
@@ -50,12 +66,16 @@ from netcontrol.object_scope import (
     require_row,
     scoped,
 )
+from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import opnsense_health as opnsense_health_poll, topology_availability as topology_tracking
 from netcontrol.routes.config_visibility import mask_config_rows
 from netcontrol.routes.icmp import ICMP_AVAILABLE, ping_host
 from netcontrol.routes.maintenance_windows import _parse_iso
 from netcontrol.routes.metrics_engine import (
+    CUSTOM_METRIC_PREFIX,
+    InterfaceRates,
     _parse_db_time,
+    compute_interface_rates,
     emit_metric_samples_from_poll,
     run_retention_cleanup as metrics_retention_cleanup,
     store_interface_error_metrics_from_poll,
@@ -173,7 +193,7 @@ _ROUTE_POLL_STATE: dict[int, tuple[float, int | None]] = {}
 # clear an alert) because the CLI was not read. In memory: the first poll
 # after a restart reads it.
 _CLI_POLL_STATE: dict[int, tuple[float, dict[str, Any]]] = {}
-_CLI_RESULT_KEYS = ("vpn_tunnels_up", "vpn_tunnels_down", "vpn_details", "route_count")
+_CLI_RESULT_KEYS = ("vpn_tunnels_up", "vpn_tunnels_down", "vpn_details", "route_count", "vpn_read", "routes_read")
 
 
 def _cli_poll_due(host_id: int, now: float) -> bool:
@@ -196,16 +216,20 @@ def _cli_poll_due(host_id: int, now: float) -> bool:
 
 def _carry_cli_result(host_id: int, result: dict) -> None:
     """Fill the VPN and route fields of a poll that skipped the CLI part
-    from the last CLI read (a part since switched off is not carried)."""
+    from the last CLI read (a part since switched off is not carried).
+    ``vpn_read`` / ``routes_read`` carry whether that read had the part,
+    which tells a real 0 from one not read (the alert resolve)."""
     _taken, fields = _CLI_POLL_STATE[host_id]
     config = state.MONITORING_CONFIG
     if config.get("collect_vpn", True):
         result["vpn_tunnels_up"] = fields["vpn_tunnels_up"]
         result["vpn_tunnels_down"] = fields["vpn_tunnels_down"]
         result["vpn_details"] = [dict(row) for row in fields["vpn_details"]]
+        result["vpn_read"] = bool(fields.get("vpn_read"))
     if config.get("collect_routes", True):
         # The count only: the snapshot is stored when it is read.
         result["route_count"] = fields["route_count"]
+        result["routes_read"] = bool(fields.get("routes_read"))
 
 
 def _cli_poll_reset(host_ids: Iterable[int]) -> None:
@@ -285,6 +309,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
         "vpn_details": [],
         "route_count": 0,
         "route_snapshot": "",
+        # Whether the CLI part read (or carried) the VPN and route fields:
+        # their 0 defaults also stand for "not read".
+        "vpn_read": False,
+        "routes_read": False,
         "poll_status": "ok",
         "poll_error": "",
         "response_time_ms": None,
@@ -618,11 +646,24 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             # for the items down. Not asked of a device that answered none of
             # the walks above: it would only wait out more timeouts.
             if uptime_vals or if_oper:
+                # The checks' memory (peers and neighbors seen up, HA roles)
+                # is loaded once per process and saved when it changed
+                # (netcontrol/health_memory.py), so it survives a restart.
+                await health_memory.ensure_loaded()
                 result.update(await health_checks.read_health(host["id"], device_type, _get, _walk_table))
+                await health_memory.flush(host["id"])
                 # Hardware components with serials (netcontrol/hardware_components.py):
                 # at most every few hours, sooner after a module or restart
                 # event; read and stored here, never raised.
                 await hardware_components.collect_in_poll(host, device_type, _get, _walk_table)
+                # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
+                # instances of the profiles that apply to the host, by device
+                # type or the vendor of its OID set; never fails the poll.
+                custom_metrics = await custom_oids.read_for_host(
+                    host["id"], device_type, str(oid_map.get("vendor") or ""), _get
+                )
+                if custom_metrics:
+                    result["custom_metrics"] = custom_metrics
 
             # An APC UPS: its battery, output and identity (PowerNet-MIB).
             if device_type == apc_snmp.STATUS_KIND:
@@ -784,6 +825,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 str(ssh_outputs.get("routes_vrf") or ""),
                 ssh_outputs.get("route_summary_count"),
             )
+            result["vpn_read"] = "vpn" in ssh_outputs
+            result["routes_read"] = "route_summary_count" in ssh_outputs
             _CLI_POLL_STATE[host["id"]] = (cli_now, {key: result[key] for key in _CLI_RESULT_KEYS})
             cli_answered = True
 
@@ -858,7 +901,28 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return apc_snmp.ups_metric_value(res.get("ups"), metric)
     if metric in opnsense_health.FIREWALL_METRICS:
         return opnsense_health.firewall_metric_value(res.get("opnsense_health"), metric)
+    if custom_oids.is_custom_metric(metric):
+        # A custom OID profile's value (none when this poll did not read it).
+        return (res.get("custom_metrics") or {}).get(metric)
     return metric_map.get(metric)
+
+
+def _metric_read_from_poll(res: dict, metric: str) -> float | None:
+    """The value of ``metric`` the poll actually read; None when it read
+    none. ``_metric_value_from_poll`` gives 0 for some values the poll did
+    not read (no interface table, no CLI read): a 0 that must not resolve
+    an alert. A failed poll read nothing."""
+    if res.get("poll_status") != "ok":
+        return None
+    if metric in ("interface_down", "if_up") and not res.get("if_details"):
+        return None
+    if metric == "vpn_down" and not res.get("vpn_read"):
+        return None
+    if metric == "route_count" and not res.get("routes_read"):
+        return None
+    if metric == "uptime" and res.get("uptime_seconds") is None:
+        return None
+    return _metric_value_from_poll(res, metric)
 
 
 def _check_threshold(value: float | None, operator: str, threshold: float) -> bool:
@@ -902,6 +966,180 @@ def _suppression_active_local(
     return False
 
 
+# The built-in poll checks that resolve when a poll reads their value and
+# finds the condition gone: (metric, alert_type) of their dedup key.
+_POLL_STATE_CHECKS: tuple[tuple[str, str], ...] = (
+    ("cpu", "threshold"),
+    ("memory", "threshold"),
+    ("interface_down", "status"),
+    ("vpn_down", "status"),
+)
+
+# A route table change: an event alert per host, resolved an hour after the
+# last change like a restart (_resolve_expired_poll_events).
+ROUTE_CHURN_METRIC = "route_churn"
+ROUTE_CHURN_ALERT_TYPE = "churn"
+
+
+def _default_cooldown_minutes() -> int:
+    """Settings > Monitoring's cooldown: how long after a poll alert
+    auto-resolved its condition coming back opens the same alert again
+    (no new notification). 0: a new alert every time."""
+    return max(
+        0,
+        int(
+            state.MONITORING_CONFIG.get(
+                "default_cooldown_minutes", state.MONITORING_DEFAULTS["default_cooldown_minutes"]
+            )
+        ),
+    )
+
+
+# (host id, rule id) -> polls in a row at which the rule's condition held,
+# for the rule's ``consecutive``. In memory: after a restart a rule waits
+# for that many polls again before it fires.
+_RULE_STREAKS: dict[tuple[int, int], int] = {}
+
+# The same for a rule on a per-interface metric: (host id, rule id) ->
+# interface name -> polls in a row at which the condition held.
+_INTERFACE_RULE_STREAKS: dict[tuple[int, int], dict[str, int]] = {}
+
+
+def _rule_alert_key(host_id: int, metric: str, rule_id: int) -> str:
+    return interface_rules.rule_alert_key(host_id, metric, rule_id)
+
+
+# The critical interfaces of every host (netcontrol/interface_rules.py),
+# loaded once for all hosts and kept _CRITICAL_CACHE_TTL seconds, keyed by
+# the critical_links_auto setting; cleared when a host's flags or the
+# setting change. A poll costs no query for them.
+_CRITICAL_CACHE_TTL = 300.0
+_CRITICAL_CACHE: PayloadCache[dict[int, interface_rules.CriticalSet]] = PayloadCache(
+    "critical-interfaces", ttl=_CRITICAL_CACHE_TTL, max_entries=2
+)
+# The neighbor links that make an interface critical with critical_links_auto.
+CRITICAL_LINK_PROTOCOLS: tuple[str, ...] = ("cdp", "lldp")
+_NO_CRITICAL = interface_rules.CriticalSet()
+
+
+def clear_critical_interface_cache() -> None:
+    _CRITICAL_CACHE.clear()
+
+
+def _critical_links_auto() -> bool:
+    return bool(state.MONITORING_CONFIG.get("critical_links_auto", state.MONITORING_DEFAULTS["critical_links_auto"]))
+
+
+async def _load_critical_sets(auto: bool, host_id: int | None = None) -> dict[int, interface_rules.CriticalSet]:
+    """The critical interfaces of one host, or of every host."""
+    flagged = await db.list_critical_interfaces(host_id)
+    linked = await db.list_linked_interfaces(CRITICAL_LINK_PROTOCOLS, host_id) if auto else []
+    return interface_rules.build_critical_sets(flagged, linked)
+
+
+async def _critical_sets() -> dict[int, interface_rules.CriticalSet]:
+    auto = _critical_links_auto()
+    return await _CRITICAL_CACHE.get_or_build(auto, lambda: _load_critical_sets(auto))
+
+
+def _interface_table_read(res: dict) -> bool:
+    """Whether the poll read the host's interface table: the only polls
+    that raise or resolve the per-interface alerts."""
+    return res.get("poll_status") == "ok" and bool(res.get("if_details"))
+
+
+async def _evaluate_interface_rule(
+    res: dict,
+    rule: dict,
+    poll_id: int,
+    hostname: str,
+    critical: interface_rules.CriticalSet,
+    suppressed: Callable[[str], Awaitable[bool]],
+    active_keys: Callable[[], Awaitable[set[str]]],
+) -> int:
+    """A rule on a per-interface metric over one poll: one alert per
+    interface it selects whose condition held for ``consecutive`` polls (at
+    most ``interface_rules.MAX_ALERTS_PER_RULE``, lowest ifIndex first, and a
+    summary alert for the rest); every other open alert of the rule on the
+    host's interfaces resolves (the value is back, the interface went down,
+    is no longer selected or left the table), except those of a value not
+    read. A poll that did not read the interface table changes nothing.
+    Returns the number of alerts raised."""
+    if not _interface_table_read(res):
+        return 0
+    host_id = res["host_id"]
+    rule_id = int(rule["id"])
+    metric = str(rule["metric"])
+    streak_key = (host_id, rule_id)
+    result = interface_rules.evaluate_interface_rule(
+        host_id,
+        rule,
+        res["if_details"],
+        res.get("if_rates") or {},
+        critical,
+        _INTERFACE_RULE_STREAKS.get(streak_key, {}),
+        _check_threshold,
+    )
+    if result.streaks:
+        _INTERFACE_RULE_STREAKS[streak_key] = result.streaks
+    else:
+        _INTERFACE_RULE_STREAKS.pop(streak_key, None)
+
+    keep = set(result.keep)
+    summary_key = interface_rules.summary_alert_key(host_id, metric, rule_id)
+    raised = [
+        (interface_rules.interface_alert_key(host_id, metric, rule_id, name), name, value)
+        for name, value in result.fire
+    ]
+    if await suppressed(metric):
+        # Suppressed: nothing raised, nothing resolved.
+        keep.update(key for key, _name, _value in raised)
+        keep.add(summary_key)
+        raised = []
+    created = 0
+    common: dict[str, Any] = {
+        "host_id": host_id,
+        "poll_id": poll_id,
+        "alert_type": rule.get("rule_type", "threshold"),
+        "metric": metric,
+        "severity": rule.get("severity", "warning"),
+        "threshold": rule["value"],
+        "rule_id": rule_id,
+        "channel_ids": rule.get("channel_ids", "") or "",
+        "hostname": hostname,
+        "cooldown_minutes": max(0, int(rule.get("cooldown_minutes") or 0)),
+        "hold_acknowledged": True,
+    }
+    for key, name, value in raised:
+        keep.add(key)
+        await db.create_monitoring_alert(
+            **common, message=interface_rules.interface_rule_message(rule, name, value), value=value, dedup_key=key
+        )
+        created += 1
+    if raised and result.extra:
+        keep.add(summary_key)
+        await db.create_monitoring_alert(
+            **common,
+            message=interface_rules.summary_message(rule, result.extra),
+            value=float(result.extra),
+            dedup_key=summary_key,
+        )
+        created += 1
+
+    for key in sorted(await active_keys()):
+        parsed = interface_rules.parse_rule_alert_key(key)
+        if (
+            parsed is not None
+            and parsed.per_interface
+            and parsed.host_id == host_id
+            and parsed.rule_id == rule_id
+            and parsed.metric == metric
+            and key not in keep
+        ):
+            await db.resolve_monitoring_alerts(key)
+    return created
+
+
 async def _evaluate_alerts_for_poll(
     res: dict,
     poll_id: int,
@@ -926,6 +1164,21 @@ async def _evaluate_alerts_for_poll(
         if suppressions is not None:
             return _suppression_active_local(suppressions, host_id, metric, group_id)
         return await db.is_alert_suppressed(host_id, metric, group_id)
+
+    # The host's alerts a resolve may close (open, or acknowledged and held
+    # until they clear): read once per poll, on first need, so a poll
+    # resolves only the keys present instead of one UPDATE per check.
+    active_keys: set[str] | None = None
+
+    async def _active_keys() -> set[str]:
+        nonlocal active_keys
+        if active_keys is None:
+            active_keys = set(await db.list_open_monitoring_alert_keys(host_id, include_held=True))
+        return active_keys
+
+    async def _resolve_if_active(dedup_key: str) -> None:
+        if dedup_key in await _active_keys():
+            await db.resolve_monitoring_alerts(dedup_key)
 
     # ── Built-in threshold checks (always active as fallbacks) ──
     built_in_checks = []
@@ -956,7 +1209,13 @@ async def _evaluate_alerts_for_poll(
             }
         )
 
-    if res["if_down_count"] > 0:
+    # The per-host count of down interfaces; with interface_down_alert_scope
+    # "critical" it is not raised (each critical interface raises its own,
+    # below) and an open one resolves at the next poll that read the table.
+    count_scope = state.MONITORING_CONFIG.get(
+        "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
+    )
+    if res["if_down_count"] > 0 and count_scope != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
         if down_names:
             built_in_checks.append(
@@ -991,7 +1250,7 @@ async def _evaluate_alerts_for_poll(
     ups_checks = apc_snmp.ups_alert_checks(ups_status)
     built_in_checks.extend(ups_checks)
     for metric in apc_snmp.ups_cleared_alerts(ups_status, ups_checks):
-        await db.resolve_monitoring_alerts(apc_snmp.alert_dedup_key(host_id, metric))
+        await _resolve_if_active(apc_snmp.alert_dedup_key(host_id, metric))
 
     # An OPNsense firewall read over its API: a nearly full file system, a
     # state table near its limit; each clears its open alert once below.
@@ -999,20 +1258,40 @@ async def _evaluate_alerts_for_poll(
     firewall_checks = opnsense_health.firewall_alert_checks(firewall_health)
     built_in_checks.extend(firewall_checks)
     for metric in opnsense_health.firewall_cleared_alerts(firewall_health, firewall_checks):
-        await db.resolve_monitoring_alerts(opnsense_health.alert_dedup_key(host_id, metric))
+        await _resolve_if_active(opnsense_health.alert_dedup_key(host_id, metric))
 
     # State-based health checks (modules, power supplies, fans, temperature,
     # BGP peers, OSPF neighbors, HA units and links, VRRP / HSRP groups): one
     # alert per item that is down, each cleared when its item reads OK, is
     # disabled by an operator or left the table. A poll that read no table of
-    # a check clears nothing (and costs no query).
+    # a check clears nothing.
     for check in health_checks.CHECKS:
         check_status = res.get(check.result_key) or {}
         built_in_checks.extend(snmp_health.alert_checks(check, host_id, check_status))
         if check_status:
-            open_keys = await db.list_open_monitoring_alert_keys(host_id, check.metric)
-            for key in snmp_health.cleared_keys(check, host_id, check_status, open_keys):
+            for key in snmp_health.cleared_keys(check, host_id, check_status, sorted(await _active_keys())):
                 await db.resolve_monitoring_alerts(key)
+
+    # Critical interfaces (netcontrol/interface_rules.py): one alert per
+    # critical interface that is down or, flagged, missing from the table;
+    # each cleared when it reads up or admin down or is no longer critical.
+    # Only a poll that read the interface table raises or clears them.
+    critical = _NO_CRITICAL
+    if _interface_table_read(res):
+        critical = (await _critical_sets()).get(host_id, _NO_CRITICAL)
+        critical_checks = interface_rules.critical_down_checks(host_id, res["if_details"], critical)
+        built_in_checks.extend(critical_checks)
+        for key in interface_rules.critical_down_cleared(host_id, critical_checks, await _active_keys()):
+            await db.resolve_monitoring_alerts(key)
+
+    # CPU, memory, interfaces and VPN tunnels: an alert resolves at the first
+    # poll that read the value and found the condition gone. A value the
+    # poll did not read (a failed poll, no SNMP answer, no interface table,
+    # no CLI read of the tunnels) resolves nothing.
+    raised_metrics = {chk["metric"] for chk in built_in_checks}
+    for metric, alert_type in _POLL_STATE_CHECKS:
+        if metric not in raised_metrics and _metric_read_from_poll(res, metric) is not None:
+            await _resolve_if_active(f"{host_id}:{metric}:{alert_type}")
 
     # Events the poll saw (one alert per host each, resolved an hour after
     # the last one by _resolve_expired_poll_events): the uptime says the
@@ -1025,7 +1304,10 @@ async def _evaluate_alerts_for_poll(
         if event is not None:
             built_in_checks.append(event)
 
-    # Fire built-in checks with dedup + suppression
+    # Fire built-in checks with dedup + suppression. Each alert is held by an
+    # acknowledgement until it clears, and one cleared less than the default
+    # cooldown ago is opened again instead of notified anew.
+    default_cooldown = _default_cooldown_minutes()
     for chk in built_in_checks:
         if await _suppressed(chk["metric"]):
             continue
@@ -1041,16 +1323,29 @@ async def _evaluate_alerts_for_poll(
             threshold=chk.get("threshold"),
             dedup_key=dedup_key,
             hostname=hostname,
+            cooldown_minutes=default_cooldown,
+            hold_acknowledged=True,
         )
         alerts_created += 1
 
     # ── User-defined rule checks ──
+    applicable: set[int] = set()
     for rule in rules:
         # Scope check: rule applies to this host?
         if rule.get("host_id") and rule["host_id"] != host_id:
             continue
         if rule.get("group_id") and rule["group_id"] != group_id:
             continue
+        rule_id = int(rule["id"])
+        applicable.add(rule_id)
+        if interface_rules.is_interface_metric(rule["metric"]):
+            # One alert per interface the rule selects.
+            alerts_created += await _evaluate_interface_rule(
+                res, rule, poll_id, hostname, critical, _suppressed, _active_keys
+            )
+            continue
+        dedup_key = _rule_alert_key(host_id, rule["metric"], rule_id)
+        streak_key = (host_id, rule_id)
 
         metric_val = _metric_value_from_poll(res, rule["metric"])
         if metric_val is None:
@@ -1058,13 +1353,22 @@ async def _evaluate_alerts_for_poll(
 
         triggered = _check_threshold(metric_val, rule.get("operator", ">="), rule["value"])
         if not triggered:
+            # Resolved only by a value the poll read (not a 0 it lacked).
+            if _metric_read_from_poll(res, rule["metric"]) is not None:
+                _RULE_STREAKS.pop(streak_key, None)
+                await _resolve_if_active(dedup_key)
+            continue
+
+        # ``consecutive``: the condition held at that many polls in a row.
+        streak = _RULE_STREAKS.get(streak_key, 0) + 1
+        _RULE_STREAKS[streak_key] = streak
+        if streak < max(1, int(rule.get("consecutive") or 1)):
             continue
 
         # Check suppression
         if await _suppressed(rule["metric"]):
             continue
 
-        dedup_key = f"{host_id}:{rule['metric']}:rule:{rule['id']}"
         msg = f"Rule '{rule['name']}': {rule['metric']} = {metric_val} {rule['operator']} {rule['value']}"
 
         await db.create_monitoring_alert(
@@ -1076,43 +1380,71 @@ async def _evaluate_alerts_for_poll(
             severity=rule.get("severity", "warning"),
             value=metric_val,
             threshold=rule["value"],
-            rule_id=rule["id"],
+            rule_id=rule_id,
             dedup_key=dedup_key,
             channel_ids=rule.get("channel_ids", "") or "",
             hostname=hostname,
+            cooldown_minutes=max(0, int(rule.get("cooldown_minutes") or 0)),
+            hold_acknowledged=True,
         )
         alerts_created += 1
+
+    # The streaks of rules no longer applying to the host are dropped, and
+    # their alerts (a rule disabled, deleted or scoped elsewhere) resolved;
+    # so are the alerts of a rule whose metric changed since they were
+    # raised (another metric, or between whole-host and per-interface).
+    for streak_key in [k for k in _RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
+        del _RULE_STREAKS[streak_key]
+    for if_streak_key in [k for k in _INTERFACE_RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
+        del _INTERFACE_RULE_STREAKS[if_streak_key]
+    if res.get("poll_status") == "ok":
+        rule_metrics = {int(r["id"]): str(r["metric"]) for r in rules if int(r["id"]) in applicable}
+        for key in sorted(await _active_keys()):
+            parsed = interface_rules.parse_rule_alert_key(key)
+            if parsed is None or parsed.host_id != host_id:
+                continue
+            metric_now = rule_metrics.get(parsed.rule_id)
+            if (
+                metric_now is None
+                or parsed.metric != metric_now
+                or parsed.per_interface != interface_rules.is_interface_metric(metric_now)
+            ):
+                await db.resolve_monitoring_alerts(key, db.RULE_REMOVED_RESOLVED_BY)
 
     return alerts_created
 
 
 async def _run_alert_escalation() -> int:
-    """Escalate unacknowledged alerts that have exceeded the escalation timeout."""
+    """Escalate unacknowledged alerts that have exceeded the escalation timeout.
+
+    An alert of a rule with ``escalate_after_minutes`` > 0 escalates after
+    the rule's wait to the rule's ``escalate_to``; every other alert after
+    the global wait to critical."""
     if not state.MONITORING_CONFIG.get("escalation_enabled", True):
         return 0
-    escalate_after = state.MONITORING_CONFIG.get("escalation_after_minutes", 30)
+    escalate_after = int(state.MONITORING_CONFIG.get("escalation_after_minutes", 30))
     if escalate_after <= 0:
         return 0
 
-    # Also check rules with per-rule escalation settings
-    rules = await db.get_alert_rules(enabled_only=True)
-    rule_escalation_map = {}
-    for r in rules:
-        if r.get("escalate_after_minutes", 0) > 0:
-            rule_escalation_map[r["id"]] = {
-                "after_minutes": r["escalate_after_minutes"],
-                "escalate_to": r.get("escalate_to", "critical"),
-            }
+    # Rules with their own escalation: rule id -> (wait in minutes, severity).
+    rule_escalation: dict[int, tuple[int, str]] = {}
+    for r in await db.get_alert_rules(enabled_only=True):
+        if int(r.get("escalate_after_minutes") or 0) > 0:
+            rule_escalation[int(r["id"])] = (int(r["escalate_after_minutes"]), str(r.get("escalate_to") or "critical"))
 
-    # Get alerts eligible for global escalation
-    alerts = await db.get_alerts_for_escalation(escalate_after)
+    # The alerts past the shortest wait, each then held to its own.
+    shortest = min([escalate_after, *(wait for wait, _target in rule_escalation.values())])
+    alerts = await db.get_alerts_for_escalation(shortest)
+    now = datetime.now(UTC)
     escalated = 0
     for alert in alerts:
         rule_id = alert.get("rule_id")
-        if rule_id and rule_id in rule_escalation_map:
-            target = rule_escalation_map[rule_id]["escalate_to"]
-        else:
-            target = "critical"
+        own = rule_escalation.get(int(rule_id)) if rule_id else None
+        wait, target = own or (escalate_after, "critical")
+        if wait > shortest:
+            created = _parse_db_time(str(alert.get("created_at") or ""))
+            if created is None or now - created < timedelta(minutes=wait):
+                continue
         await db.escalate_alert(alert["id"], target)
         escalated += 1
         LOGGER.info(
@@ -1197,9 +1529,14 @@ async def _run_retention_cleanup_throttled() -> None:
         await metrics_retention_cleanup()
         await db.purge_topology_availability(retention_days)
         await db.purge_topology_entity_metrics(retention_days, sla_retention_days)
+        # Synthetic probe checks go with the raw polls; their daily rollups
+        # and the service status periods with the SLA rollups.
+        await db.purge_synthetic_probe_data(retention_days, sla_retention_days)
+        await db.purge_service_history(sla_retention_days)
         await db.purge_meraki_alerts(retention_days)
         await db.purge_vendor_alerts(retention_days)
         await db.purge_security_events(retention_days)
+        await db.purge_path_test_runs(retention_days)
     except Exception as exc:
         LOGGER.warning("monitoring: retention cleanup failed: %s", redact_value(_exc_text(exc)))
 
@@ -1222,14 +1559,205 @@ async def _restart_since_last_poll(host_id: int, uptime_seconds: int) -> dict | 
 
 
 async def _resolve_expired_poll_events() -> int:
-    """Resolve the poll's event alerts (a restart, an HA role change) not
-    seen again for ``device_restart.RESOLVE_MINUTES``."""
+    """Resolve the poll's event alerts (a restart, an HA role change, a route
+    table change) not seen again for ``device_restart.RESOLVE_MINUTES``."""
     resolved = 0
-    for metric in (device_restart.METRIC, ha_health.ROLE_CHANGE_METRIC):
+    for alert_type, metric in (
+        (device_restart.ALERT_TYPE, device_restart.METRIC),
+        (device_restart.ALERT_TYPE, ha_health.ROLE_CHANGE_METRIC),
+        (ROUTE_CHURN_ALERT_TYPE, ROUTE_CHURN_METRIC),
+    ):
         resolved += await db.resolve_stale_monitoring_alerts(
-            device_restart.ALERT_TYPE, metric, device_restart.RESOLVE_MINUTES, "auto-resolved (no new event)"
+            alert_type, metric, device_restart.RESOLVE_MINUTES, "auto-resolved (no new event)"
         )
     return resolved
+
+
+# ── Host down and unreachable hosts (netcontrol.host_reachability) ──────────
+
+# One evaluation at a time: the scheduled sweep and a manual one may end
+# together, and two evaluations could each raise the same new alert.
+_HOST_REACHABILITY_LOCK = asyncio.Lock()
+# How many host names a host down alert lists before "and N more".
+_HOST_NAMES_IN_MESSAGE = 10
+
+
+def _host_down_after_polls() -> int:
+    """How many failed polls in a row report a host down (1 to 10)."""
+    config = state.MONITORING_CONFIG
+    return max(1, min(10, int(config.get("host_down_after_polls", state.MONITORING_DEFAULTS["host_down_after_polls"]))))
+
+
+async def _current_host_reachability() -> tuple[dict[int, dict], dict[int, host_reachability.Reachability]]:
+    """The hosts down now and the class of each.
+
+    First: every host whose last availability state is down, by id, with
+    ``reported`` set when its last ``host_down_after_polls`` polls all
+    failed (only a reported host is alerted on or shown down). A host whose
+    address awaits an admin's confirmation is not polled and never counts as
+    down. Second: the class of every down host when at least one is reported
+    (``host_reachability.classify``; a down host not yet reported still
+    counts as down for its neighbors), else nothing. One query, two when a
+    host is reported down."""
+    after = _host_down_after_polls()
+    confirmed, _awaiting = split_by_confirmation(await db.get_down_host_states(after))
+    down: dict[int, dict] = {}
+    for row in confirmed:
+        row["reported"] = int(row.get("failed_polls") or 0) >= after
+        down[int(row["host_id"])] = row
+    if not any(row["reported"] for row in down.values()):
+        return down, {}
+    pairs = await db.get_topology_host_pairs(host_reachability.LINK_PROTOCOLS)
+    return down, host_reachability.classify(down, host_reachability.neighbor_map(pairs))
+
+
+def _host_alert_key(host_id: int, metric: str) -> str:
+    return f"{int(host_id)}:{metric}:{host_reachability.ALERT_TYPE}"
+
+
+def _down_host_names(down: dict[int, dict], host_ids: Iterable[int], group_id: Any) -> str:
+    """These down hosts for the message of an alert on a host of inventory
+    group ``group_id``: the names of those in that group, by name, capped;
+    the others are only counted. An alert is read by the users who may see
+    its host's group, and its text must not name a host outside it."""
+    ids = list(host_ids)
+    rows = sorted(
+        (
+            {"hostname": down[h].get("hostname") or down[h].get("ip_address") or f"host {h}"}
+            for h in ids
+            if down[h].get("group_id") == group_id
+        ),
+        key=lambda r: str(r["hostname"]).lower(),
+    )
+    outside = len(ids) - len(rows)
+    named = name_hosts(rows, _HOST_NAMES_IN_MESSAGE)
+    if not outside:
+        return named
+    elsewhere = "1 host in another group" if outside == 1 else f"{outside} hosts in other groups"
+    return f"{named}, {elsewhere}" if named else elsewhere
+
+
+def _down_since_text(value: Any) -> str:
+    parsed = _parse_db_time(str(value or ""))
+    if parsed is None:
+        return str(value or "")[:16]
+    return parsed.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _host_reachability_message(down: dict[int, dict], cls: host_reachability.Reachability) -> str:
+    group_id = down[cls.host_id].get("group_id")
+    if not cls.root_cause:
+        return f"Unreachable behind {_down_host_names(down, cls.behind, group_id)} (down)"
+    message = f"Host is down since {_down_since_text(down[cls.host_id].get('down_since'))}"
+    count = len(cls.unreachable)
+    if count:
+        verb = "host behind it is" if count == 1 else "hosts behind it are"
+        message += f"; {count} {verb} unreachable: {_down_host_names(down, cls.unreachable, group_id)}"
+    return message
+
+
+async def _evaluate_host_reachability(suppressions: list[dict] | None = None) -> int:
+    """Raise and resolve the ``host_down`` / ``host_unreachable`` alerts
+    from the hosts down now; run after each poll sweep. Returns how many
+    alerts were raised or changed.
+
+    A reported down host (``_current_host_reachability``) that is a root
+    cause gets ``host_down`` (critical, notified); one unreachable behind a
+    root cause gets ``host_unreachable`` (info, not notified). A host that
+    is no longer down has both resolved, and a host whose class changed has
+    the other one resolved. A suppressed host (a suppression of its metric
+    or of ``host_down``) or one not yet reported raises nothing, and its open
+    alerts are left as they are. An alert whose message has not changed is
+    not written again: a sweep with nothing changed costs three reads. An
+    alert an operator acknowledged is held while the host stays down and
+    cleared when it answers (``create_monitoring_alert``)."""
+    async with _HOST_REACHABILITY_LOCK:
+        down, classes = await _current_host_reachability()
+        # Open, or acknowledged and held until the host answers: the held
+        # ones are resolved (cleared) too, so the next outage alerts again.
+        open_rows = await db.list_open_monitoring_alerts_by_metric(host_reachability.METRICS, include_held=True)
+        if not classes and not open_rows:
+            return 0
+        if suppressions is None:
+            suppressions = await db.get_active_alert_suppressions()
+        cooldown = int(
+            state.MONITORING_CONFIG.get(
+                "default_cooldown_minutes", state.MONITORING_DEFAULTS["default_cooldown_minutes"]
+            )
+        )
+        open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
+        keep: set[str] = set()
+        raised = 0
+        for host_id, row in down.items():
+            cls = classes.get(host_id)
+            metric = host_reachability.METRIC_DOWN if cls and cls.root_cause else host_reachability.METRIC_UNREACHABLE
+            if (
+                cls is None
+                or not row["reported"]
+                or any(
+                    _suppression_active_local(suppressions, host_id, m, row.get("group_id"))
+                    for m in (host_reachability.METRIC_DOWN, metric)
+                )
+            ):
+                keep.update(_host_alert_key(host_id, m) for m in host_reachability.METRICS)
+                continue
+            key = _host_alert_key(host_id, metric)
+            keep.add(key)
+            message = _host_reachability_message(down, cls)
+            existing = open_by_key.get(key)
+            if existing is not None and existing.get("message") == message:
+                continue
+            await db.create_monitoring_alert(
+                host_id=host_id,
+                poll_id=row.get("poll_id"),
+                alert_type=host_reachability.ALERT_TYPE,
+                metric=metric,
+                message=message,
+                severity="critical" if cls.root_cause else "info",
+                value=float(len(cls.unreachable)) if cls.root_cause else None,
+                dedup_key=key,
+                hostname=str(row.get("hostname") or ""),
+                notify=cls.root_cause,
+                cooldown_minutes=cooldown,
+                hold_acknowledged=True,
+            )
+            raised += 1
+        for key, alert in open_by_key.items():
+            if not key or key in keep:
+                continue
+            still_down = alert.get("host_id") is not None and int(alert["host_id"]) in down
+            await db.resolve_monitoring_alerts(
+                key, "auto-resolved (root cause changed)" if still_down else "auto-resolved (host answers again)"
+            )
+        return raised
+
+
+async def _annotate_host_reachability(polls: list[dict], scope: dict) -> None:
+    """Add to each poll row what the Devices tab shows: ``reachability``
+    (``down``, ``unreachable`` or ``""``), ``down_since`` and
+    ``unreachable_behind`` (the names of the root causes; for a scoped
+    caller only those of hosts in its groups)."""
+    if not polls:
+        return
+    down, classes = await _current_host_reachability()
+    readable = scope.get("group_ids")
+    for row in polls:
+        host_id = row.get("host_id")
+        info = down.get(int(host_id)) if host_id is not None else None
+        cls = classes.get(int(host_id)) if host_id is not None else None
+        if info is None or cls is None or not info["reported"]:
+            row.update(reachability="", down_since=None, unreachable_behind=[])
+            continue
+        behind = [
+            str(down[h].get("hostname") or down[h].get("ip_address") or "")
+            for h in cls.behind
+            if readable is None or (down[h].get("group_id") is not None and int(down[h]["group_id"]) in readable)
+        ]
+        row.update(
+            reachability="down" if cls.root_cause else "unreachable",
+            down_since=info.get("down_since"),
+            unreachable_behind=behind,
+        )
 
 
 # Per-poll interface counters: they change on every poll of a busy port and
@@ -1321,6 +1849,15 @@ async def _process_poll_result(
     except Exception as exc:
         LOGGER.debug("availability: tracking error for host %s: %s", res["host_id"], str(exc))
 
+    # ── Interface rates: computed once against the previous counters, read
+    # by the per-interface alert rules and stored by the metrics engine ──
+    if_rates: InterfaceRates | None = None
+    try:
+        if_rates = await compute_interface_rates(res["host_id"], res.get("if_details", []))
+    except Exception as exc:
+        LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
+    res["if_rates"] = if_rates.rates if if_rates is not None else {}
+
     # ── Alerting Engine: evaluate built-in thresholds + user rules ──
     alerts_created += await _evaluate_alerts_for_poll(
         res, poll_id, h.get("group_id"), alert_rules_cache, hostname=h.get("hostname", ""), suppressions=suppressions
@@ -1329,8 +1866,9 @@ async def _process_poll_result(
     # ── Metrics Engine: emit flexible metric samples + interface TS ──
     try:
         await emit_metric_samples_from_poll(res)
-        await store_interface_ts_from_poll(res["host_id"], res.get("if_details", []))
-        await store_interface_error_metrics_from_poll(res["host_id"], res.get("if_details", []))
+        if if_rates is not None:
+            await store_interface_ts_from_poll(res["host_id"], res.get("if_details", []), if_rates)
+            await store_interface_error_metrics_from_poll(res["host_id"], res.get("if_details", []), if_rates)
     except Exception as exc:
         LOGGER.debug("metrics: emission error for host %s: %s", res["host_id"], redact_value(str(exc)))
 
@@ -1349,17 +1887,22 @@ async def _process_poll_result(
         if written:
             if prev_snap is not None:
                 delta = abs(res["route_count"] - prev_snap["route_count"])
-                suppressed = await db.is_alert_suppressed(res["host_id"], "route_churn", h.get("group_id"))
+                suppressed = await db.is_alert_suppressed(res["host_id"], ROUTE_CHURN_METRIC, h.get("group_id"))
                 if not suppressed:
+                    # An event: resolved an hour after the last change
+                    # (_resolve_expired_poll_events), held by an
+                    # acknowledgement until then.
                     await db.create_monitoring_alert(
                         host_id=res["host_id"],
                         poll_id=poll_id,
-                        alert_type="churn",
-                        metric="route_churn",
+                        alert_type=ROUTE_CHURN_ALERT_TYPE,
+                        metric=ROUTE_CHURN_METRIC,
                         message=f"Route table changed: {prev_snap['route_count']} -> {res['route_count']} routes (delta: {delta})",
                         severity="warning" if delta < 10 else "critical",
                         value=float(delta),
-                        dedup_key=f"{res['host_id']}:route_churn:churn",
+                        dedup_key=f"{res['host_id']}:{ROUTE_CHURN_METRIC}:{ROUTE_CHURN_ALERT_TYPE}",
+                        cooldown_minutes=_default_cooldown_minutes(),
+                        hold_acknowledged=True,
                     )
                     alerts_created += 1
 
@@ -1517,6 +2060,13 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
                 "monitoring: post-process error for %s: %s", h.get("hostname", "?"), redact_value(_exc_text(exc))
             )
 
+    # Host down / unreachable: over the whole fleet, also after a partial
+    # sweep (one host coming back changes the class of those behind it).
+    try:
+        alerts_created += await _evaluate_host_reachability(suppressions_cache)
+    except Exception as exc:
+        LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
+
     try:
         await _resolve_expired_poll_events()
     except Exception as exc:
@@ -1667,6 +2217,11 @@ def _sla_alert_message(target: dict, status: str, value: float, window_days: int
     )
 
 
+def _sla_alert_key(target_id: int, host_id: int) -> str:
+    """The dedup key of the SLA alert of one (target, host)."""
+    return f"sla:{target_id}:{host_id}"
+
+
 async def _raise_sla_alert(target: dict, host: dict, status: str, value: float, window_days: int) -> int:
     """Open (or bump) the SLA alert of one (target, host). Severity is
     ``warning`` for warn and ``critical`` for breach; an open warning alert
@@ -1682,7 +2237,7 @@ async def _raise_sla_alert(target: dict, host: dict, status: str, value: float, 
         severity=severity,
         value=value,
         threshold=threshold,
-        dedup_key=f"sla:{target['id']}:{host['host_id']}",
+        dedup_key=_sla_alert_key(target["id"], host["host_id"]),
         hostname=host.get("hostname") or "",
     )
     if severity == "critical":
@@ -1762,6 +2317,14 @@ async def evaluate_sla_targets(now: datetime | None = None) -> dict:
                 host["host_id"],
                 redact_value(_exc_text(exc)),
             )
+
+    # A host whose target is met again has its SLA alert resolved (no data
+    # resolves nothing). The open keys are read once per pass.
+    met_keys = {_sla_alert_key(r["target_id"], r["host_id"]) for r in results if r["status"] == "met"}
+    if met_keys:
+        open_sla_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type="sla_breach", include_held=True))
+        for key in sorted(met_keys & open_sla_keys):
+            await db.resolve_monitoring_alerts(key, "auto-resolved (target met)")
 
     counts = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
     for res in results:
@@ -1932,6 +2495,8 @@ async def monitoring_polls(
     # of matching hosts, counted under the same scope and search.
     scope = await group_filter(request)
     polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, search=q, offset=offset, **scope)
+    # Down / unreachable behind (the host_down and host_unreachable alerts).
+    await _annotate_host_reachability(polls, scope)
     if not with_total:
         return polls
     total = await db.count_latest_monitoring_polls(group_id, search=q, **scope)
@@ -2173,6 +2738,12 @@ async def monitoring_poll_now_stream(request: Request):
                 status_icon = "ok" if res["poll_status"] == "ok" else "error"
                 yield f"data: {json.dumps({'type': 'host_done', 'completed': completed, 'total_hosts': total, 'hostname': hostname, 'status': status_icon, 'cpu': res.get('cpu_percent'), 'memory': res.get('memory_percent'), 'alerts': host_alerts})}\n\n"
 
+        # Host down / unreachable, as after the scheduled cycle.
+        try:
+            alerts_created += await _evaluate_host_reachability(suppressions_cache)
+        except Exception as exc:
+            LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
+
         await _run_retention_cleanup_throttled()
 
         await _audit("monitoring", "poll.manual", user=user, detail=f"hosts={hosts_polled} alerts={alerts_created}")
@@ -2194,6 +2765,8 @@ async def admin_get_monitoring_config():
 async def admin_update_monitoring_config(body: dict, request: Request):
     state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
+    # critical_links_auto changes which interfaces are critical.
+    clear_critical_interface_cache()
     session = _get_session(request)
     await _audit(
         "monitoring",
@@ -2263,6 +2836,16 @@ def _normalize_channel_ids(raw) -> str:
 _ALERT_RULE_OPERATORS = {">", ">=", "<", "<=", "==", "!="}
 
 
+# A rule's whole-number settings and their bounds: polls in a row before it
+# fires, the cooldown (0: a new alert every time) and its own escalation
+# wait (0: the global one).
+_ALERT_RULE_INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "consecutive": (1, 100),
+    "cooldown_minutes": (0, 1440),
+    "escalate_after_minutes": (0, 1440),
+}
+
+
 def _validate_alert_rule_fields(body: dict) -> dict:
     """Validated ``name`` / ``metric`` / ``operator`` / numeric fields present
     in ``body`` (HTTP 400 for a bad value). Shared by rule create and update."""
@@ -2270,11 +2853,14 @@ def _validate_alert_rule_fields(body: dict) -> dict:
     try:
         if "value" in body:
             out["value"] = float(body["value"])
-        for key in ("consecutive", "cooldown_minutes", "escalate_after_minutes"):
+        for key in _ALERT_RULE_INT_BOUNDS:
             if key in body:
                 out[key] = int(body[key])
     except ValueError, TypeError:
         raise HTTPException(status_code=400, detail="Numeric fields must be valid numbers")
+    for key, (low, high) in _ALERT_RULE_INT_BOUNDS.items():
+        if key in out and not low <= out[key] <= high:
+            raise HTTPException(status_code=400, detail=f"{key} must be {low} to {high}")
     if "name" in body:
         out["name"] = (body["name"] or "").strip()
         if not out["name"]:
@@ -2283,11 +2869,41 @@ def _validate_alert_rule_fields(body: dict) -> dict:
         out["metric"] = (body["metric"] or "").strip()
         if not out["metric"]:
             raise HTTPException(status_code=400, detail="Metric is required")
+        # A custom OID profile's metric: custom_ and a valid metric name.
+        if out["metric"].startswith(CUSTOM_METRIC_PREFIX) and not custom_oids.is_custom_metric(out["metric"]):
+            raise HTTPException(
+                status_code=400,
+                detail=f"A custom metric is {CUSTOM_METRIC_PREFIX} and the metric_name of an OID profile entry",
+            )
     if "operator" in body:
         if body["operator"] not in _ALERT_RULE_OPERATORS:
             raise HTTPException(status_code=400, detail=f"Operator must be one of {_ALERT_RULE_OPERATORS}")
         out["operator"] = body["operator"]
     return out
+
+
+_INTERFACE_RULE_FIELDS = ("interface_scope", "interface_match")
+
+
+def _interface_rule_fields(body: dict, metric: str, current: dict | None = None) -> dict:
+    """Validated ``interface_scope`` / ``interface_match`` of a rule on
+    ``metric`` (its metric after the change), HTTP 400 for a bad value.
+    ``current``: the stored rule of an update, whose values stand for those
+    not in ``body``; an update that changes neither them nor the metric
+    returns nothing. A change to a whole-host metric clears them."""
+    given = [k for k in _INTERFACE_RULE_FIELDS if k in body]
+    if current is not None and not given and "metric" not in body:
+        return {}
+    if given or interface_rules.is_interface_metric(metric):
+        scope = body.get("interface_scope", (current or {}).get("interface_scope", ""))
+        match = body.get("interface_match", (current or {}).get("interface_match", ""))
+    else:
+        scope = match = ""
+    try:
+        scope, match = interface_rules.validate_rule_fields(metric, scope, match)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    return {"interface_scope": scope, "interface_match": match}
 
 
 @router.get("/api/monitoring/rules")
@@ -2316,6 +2932,7 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
             **body,
         }
     )
+    interface_fields = _interface_rule_fields(body, fields["metric"])
     rule_id = await db.create_alert_rule(
         name=fields["name"],
         metric=fields["metric"],
@@ -2332,6 +2949,7 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         description=body.get("description", ""),
         created_by=user,
         channel_ids=_normalize_channel_ids(body.get("channel_ids")),
+        **interface_fields,
     )
     await _audit(
         "monitoring",
@@ -2354,10 +2972,15 @@ async def get_alert_rule_endpoint(rule_id: int, request: Request):
 @router.put("/api/monitoring/rules/{rule_id}")
 @scoped("rule")
 async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request):
-    await require_rule_change(request, await db.get_alert_rule(rule_id), body, not_found="Rule not found")
+    rule = await require_rule_change(request, await db.get_alert_rule(rule_id), body, not_found="Rule not found")
     if "channel_ids" in body:
         body["channel_ids"] = _normalize_channel_ids(body.get("channel_ids"))
-    await db.update_alert_rule(rule_id, **{**body, **_validate_alert_rule_fields(body)})
+    fields = _validate_alert_rule_fields(body)
+    interface_fields = _interface_rule_fields(body, fields.get("metric", str(rule.get("metric") or "")), rule)
+    await db.update_alert_rule(rule_id, **{**body, **fields, **interface_fields})
+    if "enabled" in body and not body["enabled"]:
+        # A disabled rule's alerts resolve now, not at the hosts' next polls.
+        await db.resolve_rule_alerts(rule_id)
     session = _get_session(request)
     await _audit(
         "monitoring",
@@ -2373,6 +2996,8 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
 @scoped("rule")
 async def delete_alert_rule_endpoint(rule_id: int, request: Request):
     rule = await require_rule_change(request, await db.get_alert_rule(rule_id), {}, not_found="Rule not found")
+    # Resolved before the delete: it unlinks the alerts from the rule.
+    resolved = await db.resolve_rule_alerts(rule_id)
     await db.delete_alert_rule(rule_id)
     session = _get_session(request)
     await _audit(
@@ -2382,7 +3007,60 @@ async def delete_alert_rule_endpoint(rule_id: int, request: Request):
         detail=f"rule_id={rule_id} name='{rule.get('name', '')}'",
         correlation_id=_corr_id(request),
     )
-    return {"ok": True}
+    return {"ok": True, "alerts_resolved": resolved}
+
+
+# ── Critical interfaces ──────────────────────────────────────────────────────
+
+
+async def _critical_interfaces_payload(host_id: int) -> dict:
+    """A host's critical interfaces: the flagged ones (``manual``) and, with
+    critical_links_auto on, those critical through a neighbor link
+    (``link``, spelled as the host's interface table spells them)."""
+    auto = _critical_links_auto()
+    critical = (await _load_critical_sets(auto, host_id)).get(host_id, _NO_CRITICAL)
+    known: list[str] = []
+    if critical.links:
+        known = [str(r.get("if_name") or "") for r in await db.get_interface_stats_for_host(host_id)]
+    return {"host_id": host_id, "auto_links": auto, "interfaces": critical.listing(known)}
+
+
+async def _require_critical_host(request: Request, host_id: int, *, write: bool = False) -> None:
+    await require_object_host(request, host_id, write=write, not_found=HOST_NOT_FOUND)
+    if await db.get_host(host_id) is None:
+        raise HTTPException(status_code=404, detail=HOST_NOT_FOUND)
+
+
+@router.get("/api/monitoring/hosts/{host_id}/critical-interfaces")
+@scoped("host")
+async def get_critical_interfaces(host_id: int, request: Request):
+    await _require_critical_host(request, host_id)
+    return await _critical_interfaces_payload(host_id)
+
+
+@router.put("/api/monitoring/hosts/{host_id}/critical-interfaces")
+@scoped("host")
+async def put_critical_interfaces(host_id: int, request: Request, body: Any = Body(default=None)):
+    """Replace the interfaces flagged critical on a host."""
+    await _require_critical_host(request, host_id, write=True)
+    if not isinstance(body, dict) or "if_names" not in body:
+        raise HTTPException(status_code=400, detail='The body must be {"if_names": [...]}')
+    try:
+        names = interface_rules.clean_flag_names(body["if_names"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    count = await db.replace_critical_interfaces(host_id, names, created_by=user)
+    clear_critical_interface_cache()
+    await _audit(
+        "monitoring",
+        "critical_interfaces.updated",
+        user=user,
+        detail=f"host_id={host_id} count={count}",
+        correlation_id=_corr_id(request),
+    )
+    return await _critical_interfaces_payload(host_id)
 
 
 # ── Alert Suppressions CRUD ──────────────────────────────────────────────────

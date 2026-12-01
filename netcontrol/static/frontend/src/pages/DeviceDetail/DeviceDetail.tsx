@@ -222,7 +222,7 @@ export function DeviceDetail() {
             ))}
           {tab === 'interfaces' && (
             <div className="stack">
-              <InterfaceTab ifData={ifData.data} latestPoll={latestPoll} loading={ifData.isLoading} />
+              <InterfaceTab ifData={ifData.data} latestPoll={latestPoll} loading={ifData.isLoading} hostId={hostId} />
               <div className="card-inset" style={{ minWidth: 0 }}>
                 <InterfaceAddressesTable hostId={hostId} />
               </div>

@@ -17,11 +17,12 @@ const AlertsTab = lazyNamed(() => import('./AlertsTab'), 'AlertsTab');
 const EventsTab = lazyNamed(() => import('./EventsTab'), 'EventsTab');
 const SecurityTab = lazyNamed(() => import('./SecurityTab'), 'SecurityTab');
 const SlaTab = lazyNamed(() => import('./SlaTab'), 'SlaTab');
+const ServicesTab = lazyNamed(() => import('./ServicesTab'), 'ServicesTab');
 const AvailabilityTab = lazyNamed(() => import('./AvailabilityTab'), 'AvailabilityTab');
 const CapacityTab = lazyNamed(() => import('./CapacityTab'), 'CapacityTab');
 const ConfigureTab = lazyNamed(() => import('./ConfigureTab'), 'ConfigureTab');
 
-type Tab = 'devices' | 'alerts' | 'events' | 'security' | 'sla' | 'availability' | 'capacity' | 'configure';
+type Tab = 'devices' | 'alerts' | 'events' | 'security' | 'sla' | 'services' | 'availability' | 'capacity' | 'configure';
 
 const BASE = '/monitoring';
 
@@ -36,13 +37,14 @@ const TABS: { key: Tab; label: string; feature: string | string[] }[] = [
   { key: 'events', label: 'Events', feature: 'monitoring' },
   { key: 'security', label: 'Security', feature: 'monitoring' },
   { key: 'sla', label: 'SLA', feature: 'monitoring' },
+  { key: 'services', label: 'Services', feature: 'monitoring' },
   { key: 'availability', label: 'Availability', feature: 'monitoring' },
   { key: 'capacity', label: 'Capacity', feature: 'monitoring' },
   { key: 'configure', label: 'Configure', feature: CONFIGURE_FEATURES },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
-// Configure resolves /monitoring/configure/<sub> with its own usePathTab.
-const NESTED: readonly Tab[] = ['configure'];
+// Configure and Services resolve /monitoring/<tab>/<sub> with their own usePathTab.
+const NESTED: readonly Tab[] = ['configure', 'services'];
 
 export function Monitoring() {
   const { data: auth } = useAuthStatus();
@@ -63,7 +65,7 @@ export function Monitoring() {
         guide="Monitoring"
         pageKey="monitoring"
         title="Real-Time Device Monitoring"
-        text="Track CPU, memory, response time, packet loss, and interface status. Includes alerts, the syslog and SNMP trap event log, the IDS alerts of OPNsense firewalls (Security), SLA tracking, availability history and capacity planning trends. The Configure tab holds the setup behind them: alert rules, suppressions, SLA targets, custom OID profiles, and graph / host templates and graph trees."
+        text="Track CPU, memory, response time, packet loss, and interface status. Includes alerts, the syslog and SNMP trap event log, the IDS alerts of OPNsense firewalls (Security), SLA tracking, services built from hosts, interfaces and synthetic probes (with scheduled path tests), availability history and capacity planning trends. The Configure tab holds the setup behind them: alert rules, suppressions, SLA targets, custom OID profiles, and graph / host templates and graph trees."
       />
 
       <TabBar tabs={shownTabs} active={tab} onChange={selectTab} aria-label="Monitoring sections" />
@@ -74,6 +76,7 @@ export function Monitoring() {
         {tab === 'events' && <EventsTab />}
         {tab === 'security' && <SecurityTab />}
         {tab === 'sla' && <SlaTab />}
+        {tab === 'services' && <ServicesTab />}
         {tab === 'availability' && <AvailabilityTab />}
         {tab === 'capacity' && <CapacityTab />}
         {tab === 'configure' && <ConfigureTab />}

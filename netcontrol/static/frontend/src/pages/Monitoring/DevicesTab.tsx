@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router';
 
+import { Badge } from '@/components/Badge';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
@@ -17,7 +18,7 @@ import { StatGrid, StatTile } from '@/components/StatTile';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
-import { formatUptime } from './helpers';
+import { formatUptime, reachabilityBadge } from './helpers';
 import {
   dismissPollProgress,
   getPollProgress,
@@ -186,6 +187,7 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
   const statusDot = poll.poll_status === 'error' ? 'danger' : 'success';
   const cpuVal = poll.cpu_percent != null ? `${poll.cpu_percent}%` : 'N/A';
   const memVal = poll.memory_percent != null ? `${poll.memory_percent}%` : 'N/A';
+  const reach = reachabilityBadge(poll);
   return (
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -194,6 +196,15 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
           <strong>{poll.hostname || 'Unknown'}</strong>
           <span className="text-muted" style={{ fontSize: '0.85em' }}>{poll.ip_address}</span>
           <span className="text-muted" style={{ fontSize: '0.8em' }}>{poll.device_type}</span>
+          {reach && (
+            <Badge
+              tone={reach.tone}
+              size="sm"
+              title={poll.down_since ? `Down since ${formatBackendDateTime(poll.down_since)}` : undefined}
+            >
+              {reach.label}
+            </Badge>
+          )}
         </div>
         <div style={{ display: 'flex', gap: '0.4rem' }}>
           <button className="btn btn-sm btn-secondary" onClick={onDetail}>Detail</button>

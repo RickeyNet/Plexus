@@ -28,6 +28,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
+from routes.db.like import like_prefix
 
 __all__ = [
     "create_metric_sample",
@@ -56,6 +57,7 @@ __all__ = [
     "move_sample_batch",
     "drop_sample_move_table",
     "INTERFACE_ERROR_COUNTERS",
+    "INTERFACE_ERROR_RATE_METRICS",
     "get_interface_error_stats_for_host",
     "upsert_interface_error_stat",
     "upsert_interface_error_stats_batch",
@@ -93,6 +95,7 @@ __all__ = [
     "record_availability_transition",
     "get_last_availability_state",
     "get_last_availability_states",
+    "get_down_host_states",
     "record_availability_transitions_batch",
     "get_availability_transitions",
     "get_availability_summary",
@@ -356,9 +359,13 @@ async def rollup_metric_samples(
     time_window: str,
     period_start: str,
     period_end: str,
+    *,
+    name_prefix: str = "",
 ) -> int:
     """Write one ``metric_rollups`` row per (host, metric, labels) from the
-    raw samples in ``[period_start, period_end)``, in one statement.
+    raw samples in ``[period_start, period_end)``, in one statement, for
+    the metrics ``metric_names`` and every metric that starts with
+    ``name_prefix`` (when given).
 
     ``val_p95`` is ``percentile_cont(0.95)``, the linear interpolation
     between the two nearest ranks the Python rollup used. Idempotent: a
@@ -367,9 +374,17 @@ async def rollup_metric_samples(
     Returns the number of rows written.
     """
     names = list(dict.fromkeys(metric_names))
-    if not names:
+    if not names and not name_prefix:
         return 0
-    placeholders = ",".join("?" for _ in names)
+    conditions = []
+    name_params: list[str] = []
+    if names:
+        conditions.append(f"s.metric_name IN ({','.join('?' for _ in names)})")
+        name_params.extend(names)
+    if name_prefix:
+        conditions.append("s.metric_name LIKE ? ESCAPE '\\'")
+        name_params.append(like_prefix(name_prefix))
+    name_condition = " OR ".join(conditions)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -387,7 +402,7 @@ async def rollup_metric_samples(
                           percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS val_p95,
                           COUNT(*) AS sample_count
                    FROM metric_samples s
-                   WHERE s.metric_name IN ({placeholders})
+                   WHERE ({name_condition})
                      AND s.sampled_at >= ? AND s.sampled_at < ?
                    GROUP BY s.host_id, s.metric_name, s.labels_json
                ) a
@@ -401,7 +416,7 @@ async def rollup_metric_samples(
                 time_window,
                 period_start,
                 period_end,
-                *names,
+                *name_params,
                 period_start,
                 period_end,
                 time_window,
@@ -1264,8 +1279,12 @@ INTERFACE_ERROR_COUNTERS: tuple[tuple[str, str], ...] = (
     ("in_discards", "if_in_discards"),
     ("out_discards", "if_out_discards"),
 )
+# The per-second rate sample of each counter, in the order above.
+INTERFACE_ERROR_RATE_METRICS: tuple[str, ...] = tuple(f"{metric}_rate" for _field, metric in INTERFACE_ERROR_COUNTERS)
 _ERROR_METRICS_SQL = ", ".join(
-    f"'{name}'" for _field, metric in INTERFACE_ERROR_COUNTERS for name in (metric, f"{metric}_rate")
+    f"'{name}'"
+    for (_field, metric), rate in zip(INTERFACE_ERROR_COUNTERS, INTERFACE_ERROR_RATE_METRICS, strict=True)
+    for name in (metric, rate)
 )
 
 
@@ -2245,6 +2264,40 @@ async def get_last_availability_states(
             (host_id, entity_type, host_id, entity_type),
         )
         return {row["entity_id"]: row["new_state"] for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def get_down_host_states(last_polls: int) -> list[dict]:
+    """Every host whose last availability state is ``down``, in one query:
+    ``host_id``, ``hostname``, ``ip_address``, ``group_id``,
+    ``address_confirmed``, ``down_since`` (the down transition),
+    ``poll_id`` (its newest poll) and ``failed_polls`` (how many of its
+    last ``last_polls`` polls failed), by host id."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT h.id AS host_id, h.hostname, h.ip_address, h.group_id,
+                      h.address_confirmed, t.transition_at AS down_since,
+                      (SELECT p.id FROM monitoring_polls p
+                       WHERE p.host_id = h.id
+                       ORDER BY p.polled_at DESC, p.id DESC LIMIT 1) AS poll_id,
+                      (SELECT COUNT(*) FROM (
+                           SELECT p.poll_status FROM monitoring_polls p
+                           WHERE p.host_id = h.id
+                           ORDER BY p.polled_at DESC, p.id DESC LIMIT ?
+                       ) lp WHERE lp.poll_status <> 'ok') AS failed_polls
+               FROM hosts h
+               JOIN LATERAL (
+                   SELECT a.new_state, a.transition_at FROM availability_transitions a
+                   WHERE a.host_id = h.id AND a.entity_type = 'host' AND a.entity_id = ''
+                   ORDER BY a.id DESC LIMIT 1
+               ) t ON TRUE
+               WHERE t.new_state = 'down'
+               ORDER BY h.id""",
+            (max(1, int(last_polls)),),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 

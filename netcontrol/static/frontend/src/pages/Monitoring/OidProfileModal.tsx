@@ -18,6 +18,7 @@ interface Props {
 }
 
 const DEFAULT_OIDS = '[\n  {"oid": "", "metric_name": "", "label": "", "type": "gauge"}\n]';
+const HINT_STYLE = { fontSize: '0.85em', marginTop: '0.25rem' } as const;
 
 export function OidProfileModal({ mode, profileId, onClose }: Props) {
   const isOpen = mode != null;
@@ -132,6 +133,11 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
               <input id={`${formId}-device-type`} className="form-input" value={deviceType} onChange={(e) => setDeviceType(e.target.value)} />
             </div>
           </div>
+          <p className="text-muted" style={{ ...HINT_STYLE, marginTop: 0 }}>
+            With a device type (for example cisco_ios) the profile applies to the hosts whose device type contains it.
+            Without one, a vendor (for example Cisco, Juniper, Generic) applies it to the hosts whose built-in OIDs are
+            that vendor&apos;s. With neither it applies to every host polled over SNMP.
+          </p>
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-description`}>Description</label>
             <input id={`${formId}-description`} className="form-input" value={description} onChange={(e) => setDescription(e.target.value)} />
@@ -148,6 +154,14 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
               style={{ fontFamily: 'monospace', fontSize: '0.85rem' }}
             />
             <FieldError>{jsonError}</FieldError>
+            <p className="text-muted" style={HINT_STYLE}>
+              A list of at most 50 entries, each{' '}
+              <code>{'{"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "TCP connections", "type": "gauge"}'}</code>.
+              oid: a dotted numeric instance OID, read with a GET (never walked). metric_name: lower-case letters, digits
+              and underscores, starting with a letter, at most 48, once per profile; it is stored as
+              custom_&lt;metric_name&gt;. type: gauge stores the value read; counter stores its change per second
+              between two polls. A host reads at most 100 custom OIDs.
+            </p>
           </div>
         </form>
       )}

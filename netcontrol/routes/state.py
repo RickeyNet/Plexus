@@ -217,6 +217,9 @@ def device_op_semaphore() -> asyncio.Semaphore:
 
 # ── Monitoring defaults ─────────────────────────────────────────────────────
 
+# The values of the interface_down_alert_scope setting (see below).
+INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical")
+
 MONITORING_DEFAULTS = {
     # On from a new install: with nothing else set up a poll is one ping of
     # each inventory host (SNMP needs a profile, SSH a service credential).
@@ -244,6 +247,16 @@ MONITORING_DEFAULTS = {
     "escalation_after_minutes": 30,
     "escalation_check_interval": 60,
     "default_cooldown_minutes": 15,
+    # A host is reported down (the host_down / host_unreachable alerts) once
+    # this many of its last polls in a row failed.
+    "host_down_after_polls": 2,
+    # The built-in per-host interface_down alert (a count of the down
+    # interfaces): "all" raises it for any down interface, "critical" does
+    # not raise it (each critical interface raises its own alert).
+    "interface_down_alert_scope": "all",
+    # Every interface with a CDP / LLDP neighbor that is an inventory host
+    # counts as critical, besides the ones an operator flagged.
+    "critical_links_auto": False,
     "icmp_enabled": True,
     "icmp_count": 3,
     "icmp_timeout_seconds": 2.0,
@@ -1528,8 +1541,17 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             30, min(3600, int(data.get("escalation_check_interval", cfg["escalation_check_interval"])))
         )
         cfg["default_cooldown_minutes"] = max(
-            1, min(1440, int(data.get("default_cooldown_minutes", cfg["default_cooldown_minutes"])))
+            0, min(1440, int(data.get("default_cooldown_minutes", cfg["default_cooldown_minutes"])))
         )
+        cfg["host_down_after_polls"] = max(
+            1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
+        )
+        down_scope = (
+            str(data.get("interface_down_alert_scope", cfg["interface_down_alert_scope"]) or "").strip().lower()
+        )
+        if down_scope in INTERFACE_DOWN_ALERT_SCOPES:
+            cfg["interface_down_alert_scope"] = down_scope
+        cfg["critical_links_auto"] = bool(data.get("critical_links_auto", cfg["critical_links_auto"]))
         cfg["icmp_down_detection"] = bool(data.get("icmp_down_detection", cfg["icmp_down_detection"]))
         cfg["sla_rollup_interval_seconds"] = max(
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))

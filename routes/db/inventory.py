@@ -52,6 +52,7 @@ __all__ = [
     "get_hosts_by_ids",
     "get_all_hosts",
     "find_host_by_ip",
+    "find_hosts_by_ips",
     "find_hosts_by_hostname",
     "get_host_ip_index",
     "set_host_ip_aliases",
@@ -673,6 +674,38 @@ async def find_host_by_ip(ip_address: str, include_aliases: bool = False) -> dic
             )
             row = await cursor.fetchone()
         return dict(row) if row else None
+    finally:
+        await db.close()
+
+
+async def find_hosts_by_ips(addresses: Iterable[str]) -> dict[str, dict]:
+    """The inventory host that owns each of ``addresses``, in one query:
+    ``{address: {"host_id", "hostname"}}`` for the addresses some host has
+    as its management address (``hosts.ip_address``), a recorded interface
+    IP (``host_ip_aliases``) or a stored interface address
+    (``interface_addresses``), in that order of preference, the lowest host
+    id first. Addresses no host owns are left out."""
+    wanted = sorted({str(a).strip() for a in addresses if a and str(a).strip()})
+    if not wanted:
+        return {}
+    marks = ", ".join("?" for _ in wanted)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT o.ip, o.host_id, h.hostname FROM (
+                    SELECT ip_address AS ip, id AS host_id, 0 AS rank FROM hosts WHERE ip_address IN ({marks})
+                    UNION ALL
+                    SELECT ip_address, host_id, 1 FROM host_ip_aliases WHERE ip_address IN ({marks})
+                    UNION ALL
+                    SELECT address, host_id, 2 FROM interface_addresses WHERE address IN ({marks})
+                ) o JOIN hosts h ON h.id = o.host_id
+                ORDER BY o.rank, o.host_id""",  # nosec B608 - placeholders only
+            (*wanted, *wanted, *wanted),
+        )
+        found: dict[str, dict] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            found.setdefault(str(row["ip"]), {"host_id": int(row["host_id"]), "hostname": str(row["hostname"] or "")})
+        return found
     finally:
         await db.close()
 

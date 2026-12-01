@@ -22,7 +22,8 @@ Related guides: [SLA monitoring](sla-monitoring.md),
   **Suppressions**, **SLA Targets**, **OID Profiles**, **Graph Templates**,
   **Host Templates** and **Graph Trees**.
 - You need the `monitoring` feature to see the page and `monitoring.write`
-  to change anything on it.
+  to change anything on it; OID profiles are changed by admins only (see
+  [Who can do what](#who-can-do-what)).
 - Polling is on from a new install. With nothing else set up, each poll
   pings every inventory host: that gives reachability, response time and
   packet loss, and a host that stops answering is reported down. An admin
@@ -73,7 +74,9 @@ API fills only what SNMP left empty (see
 
 Hosts with the platform `icmp_only` get the ping only. The CPU and memory
 OIDs depend on the host's platform; the built-in list is on **Configure >
-OID Profiles** under **Built-in Vendor OIDs**.
+OID Profiles** under **Built-in Vendor OIDs**. The SNMP part also reads
+the OIDs of the [custom OID profiles](#custom-oid-profiles) that apply to
+the host.
 
 A poll is marked failed, and the host recorded as down, when:
 
@@ -112,9 +115,63 @@ dashboard panels and graph templates:
 | `poe_port_fault`, `poe_supply_down`, `poe_budget_high` | PoE ports faulty, PoE power sources faulty, PoE budgets at their threshold (each only when the poll read the table) |
 | `bgp_peer_down`, `ospf_neighbor_down`, `eigrp_neighbor_down`, `isis_adjacency_down`, `ip_sla_down` | BGP peers, OSPF and EIGRP neighbors, IS-IS adjacencies down, IP SLA probes failing (each only when the poll read the table) |
 | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | HA units or members down, HA links down, VRRP / HSRP groups down (each only when the poll read its tables) |
+| `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) that applies to the host: the value read (`gauge`) or its change per second (`counter`, from the second poll on). Only when the poll read it |
 
 Interface traffic is stored separately per interface and shown on the
 device detail page.
+
+### Custom OID profiles
+
+**Configure > OID Profiles** adds SNMP objects of your choice to the poll.
+A profile has a **Name**, **Vendor**, **Device Type**, **Description** and
+its **OID Mappings**, a JSON list of at most 50 entries:
+
+```json
+[
+  {"oid": "1.3.6.1.2.1.6.9.0", "metric_name": "tcp_estab", "label": "TCP connections", "type": "gauge"},
+  {"oid": "1.3.6.1.2.1.7.1.0", "metric_name": "udp_in", "label": "UDP datagrams in", "type": "counter"}
+]
+```
+
+- `oid`: a dotted numeric instance OID (a leading dot is dropped). It is
+  read with a GET, never walked, so name the instance (`.0` for a scalar).
+- `metric_name`: 1 to 48 lower-case letters, digits and underscores,
+  starting with a letter, once per profile. The value is stored as the
+  metric `custom_<metric_name>`, so it never takes the name of a built-in
+  metric.
+- `label`: optional text, up to 100 characters, shown in the alert rule
+  form.
+- `type`: `gauge` (the default) stores the value read; `counter` stores the
+  change per second between two polls, from the second poll on (again after
+  Plexus restarts or the counter resets; a 32-bit counter that wraps is
+  counted through the wrap).
+
+A profile that breaks one of these rules is refused with the reason
+(`400`) and is stored as validated.
+
+**Which hosts read a profile.** A profile with a **Device Type** applies to
+every host whose device type contains it, ignoring case (`cisco_ios` also
+matches `cisco_ios_telnet`), as the built-in vendor OIDs match. Without a
+device type, a profile with a **Vendor** applies to every host whose
+built-in vendor OIDs (or the admin's vendor OID override) are that vendor,
+ignoring case: `Cisco`, `Juniper`, `Arista`, `Fortinet`, `Palo Alto`,
+`Aruba`, `APC`, or `Generic` for a platform with no entry. A profile with
+neither applies to every host polled over SNMP. The **Default** flag of
+older profiles is no longer offered and changes nothing.
+
+**What the poll does.** A host reads the OIDs of the profiles that apply,
+in profile order (oldest first), at most 100; when two profiles name the
+same `metric_name`, the older one is read. They are read after the health
+tables, in the poll's SNMP session and timeouts, 20 OIDs per GET, and only
+from a host that answered the poll's first walks. An OID the device does
+not have, or a value that is not a number, is skipped; a GET the device
+does not answer ends the custom read of that poll. None of it marks the
+poll failed. Profiles are read from the database at most every 5 minutes,
+and at once after one is created, changed or deleted.
+
+The values are metric samples like the built-in ones, with hourly and daily
+rollups: use `custom_<metric_name>` in graph templates, dashboard panels
+and alert rules.
 
 ### Hardware module health
 
@@ -311,9 +368,14 @@ such as `BGP peer 192.0.2.1 (AS 64500) is active`.
 
 Limits: OSPFv3 neighbors are not read, nor BGP peers in Cisco VRFs on
 software without `cbgpPeer3Table` (only an SNMP context shows them
-there). Plexus's memory of the peers and neighbors it
-has seen up is lost on a restart: a neighbor that is gone at that moment
-has its alert resolved at the next poll.
+there).
+
+Plexus keeps its memory of the peers and neighbors it has seen up in the
+database: it is saved after a host's poll when it changed (and at most
+once an hour for "last seen healthy" alone) and loaded at the first poll
+after a start. A restart or an upgrade of Plexus changes nothing: a peer
+that is down across it still alerts, and a neighbor that is gone keeps
+its alert.
 
 ### EIGRP, IS-IS and IP SLA
 
@@ -348,7 +410,7 @@ Limits: IPsec tunnels are not polled: CISCO-IPSEC-FLOW-MONITOR-MIB lists
 only the active tunnels, so a tunnel that failed cannot be told from an
 idle one whose security associations expired (see
 [Known gaps](vendor-monitoring-coverage.md#known-gaps-priority-order)). The memory of the
-neighbors seen is lost on a restart, as for OSPF.
+neighbors seen is kept in the database and survives a restart, as for OSPF.
 
 ### HA and redundancy state
 
@@ -420,11 +482,12 @@ Limits: Arista MLAG (no public MIB), Juniper SRX chassis clusters, AOS-CX
 VSFv2, AOS-Switch and Netgear stacking are not read (OPNsense CARP is read
 over the source's API, see
 [CARP pairs](opnsense-topology.md#carp-pairs)); a Cisco standby stuck in a cold
-sub-state is passing, not down; the memory of what Plexus has seen working
-is the server process's: after a restart, a peer that is down raises
-nothing until it has been seen up again (an open alert stays open), a
-member that is gone has its alert resolved at the next poll, and a role
-change across the restart is not reported. Per platform, see
+sub-state is passing, not down. The memory of what Plexus has seen
+working (units and members seen OK, groups pending the two-poll rule,
+roles, FortiGate cluster sizes) is kept in the database as for the
+routing neighbors, so a restart of Plexus changes nothing: a peer that is
+down across it still alerts, a member that is gone keeps its alert, and a
+role that changed across it is reported. Per platform, see
 [HA and redundancy state](vendor-monitoring-coverage.md#ha-and-redundancy-state).
 
 ### Device restarts
@@ -448,7 +511,8 @@ raises an alert:
 One `device_restarted` alert per device (warning, type `event`), such as
 `Device or SNMP agent restarted about 2026-01-02 11:57 UTC (uptime 3 min, was 14400 min at the previous poll)`.
 A second restart within the hour counts on the open alert; it resolves
-an hour after the last restart seen, or when acknowledged. Suppressions
+an hour after the last restart seen (an acknowledgement holds it until
+then, see [Alerts](#alerts)). Suppressions
 and maintenance windows apply as to every poll alert. The next poll also
 reads the host's hardware components (a restart may follow a module swap).
 
@@ -459,6 +523,78 @@ agent". HOST-RESOURCES-MIB `hrSystemUptime` is not read.
 A restart may also raise the trap rule `trap_device_restart` (coldStart,
 warmStart) and the syslog reload rules: those are separate alert families
 and stay independent, so one reboot can show as one alert in each.
+
+### Host down and unreachable hosts
+
+A host whose poll fails (no SNMP, SSH or ping answer) is recorded as down
+in the availability history. It is **reported down** once its last
+**Host down after (polls)** polls in a row failed (`host_down_after_polls`
+in **Settings > Monitoring**, default 2, 1 to 10). After each poll sweep
+(the scheduled cycle, **Poll Now**, a re-poll after a trap) the server
+looks at every host reported down, over the whole inventory, and decides
+which of them is the cause:
+
+- The graph is the inventory hosts joined by the neighbor links that
+  neighbor discovery stored (CDP, LLDP and the links inferred from MAC
+  address tables, in both directions). BGP and OSPF neighbors are not
+  links here: a routing peer can be several hops away.
+- A down host with at least one neighbor that is up is a **root cause**.
+- A down host whose neighbors are all down is **unreachable behind** the
+  root causes of the connected set of down hosts it is in.
+- A set of down hosts with no neighbor that is up at all (a whole site
+  down, a host with no links) gets one root cause: the host with the most
+  neighbors (the lowest host id on a tie); the rest are behind it. A host
+  with no links is always its own root cause, so without neighbor
+  discovery every down host gets its own alert.
+- A neighbor that is not down (up, never polled, awaiting confirmation)
+  counts as up. A host down for fewer polls than the setting raises
+  nothing yet but counts as down for its neighbors.
+
+Example: `core-01` links to `dist-01`, which links to `acc-01` and
+`acc-02`. When `dist-01` and both access switches stop answering,
+`dist-01` still has an up neighbor (`core-01`): it is the root cause and
+pages once, `Host is down since 2026-01-02 11:57 UTC; 2 hosts behind it are unreachable: acc-01, acc-02`.
+The access switches get `Unreachable behind dist-01 (down)`. When
+`dist-01` answers again but the access switches do not, they now have an
+up neighbor: their unreachable alerts are resolved and each raises its own
+`host_down` alert, with a notification.
+
+| Alert | Raised for | Severity | Notified |
+|---|---|---|---|
+| `host_down` (type `status`) | a root cause; the message names up to 10 hosts behind it in its own group, then "and N more" | Critical | Yes |
+| `host_unreachable` (type `status`) | a host unreachable behind a root cause | Info | No, and never escalated |
+
+One alert per host and metric (dedup key `<host id>:<metric>:status`). An
+open alert is written again only when its message changes (a host more or
+less behind it). A host that answers again has both alerts resolved as
+`auto-resolved (host answers again)`; a host whose class changed has the
+other one resolved as `auto-resolved (root cause changed)`. Suppressions
+apply as to every poll alert: a host suppressed for `host_down`, for its
+own metric or for all metrics raises nothing and keeps its open alerts,
+and it still counts as down in the graph (the hosts behind it stay behind
+it). The **Devices** tab shows **Down** or **Unreachable behind**
+`<host>` on the host's row. This works the same for every vendor: it uses
+only the poll result and the stored neighbor links.
+
+Limits:
+
+- A host whose poll raises an error or times out stores no poll row (and
+  is polled less often while it keeps failing), so it keeps its last
+  availability state: the hosts behind it may then be reported as root
+  causes themselves.
+- The alerts the neighbors of a dead device raise about it
+  (`interface_down`, `bgp_peer_down`, `ospf_neighbor_down`) are not tied
+  to its root cause.
+- There is no manual "depends on" link: a site whose uplink has no CDP or
+  LLDP neighbor in the inventory is not linked to it, and its hosts are
+  root causes of their own set.
+- When a set of down hosts has several root causes, every host behind
+  names all of them.
+- A message names only the hosts in the inventory group of the alert's
+  own host; hosts in other groups are counted (`acc-01, 2 hosts in other
+  groups`, `Unreachable behind 1 host in another group (down)`), so a
+  user limited to some groups never reads the name of a host outside
+  them. The **Devices** tab names every host the caller may see.
 
 ### Cost of the health reads
 
@@ -496,7 +632,14 @@ Empty tables are handled the same way for every check:
   as they are: when the host's last neighbor (or failing probe) leaves
   one, the empty table goes through the two-poll and gone rules at once.
 
-The memory is kept in the server process; a restart starts it over.
+This empty-table memory is kept in the server process and is not saved:
+after a restart, a table the device answers empty is "not read" again
+until its third empty poll, and a check that merges it with another table
+(a Catalyst's redundancy peer with its stack members) raises and resolves
+nothing until then. That delays an alert by a few polls; it never raises
+or resolves one wrongly. The memory of the peers, neighbors and HA units
+seen working is saved (see
+[BGP peers and OSPF neighbors](#bgp-peers-and-ospf-neighbors)).
 
 ### OPNsense firewall metrics
 
@@ -535,7 +678,10 @@ an IDS alert reaches Plexus within one poll interval.
 The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
 **VPN Up**, **VPN Down**, **Routes** and **Open Alerts**. Each host row
 shows its last poll; **Detail** opens the device detail page and **History**
-lists the last 50 polls. **Search devices…** finds hosts by hostname or IP
+lists the last 50 polls. A host reported down shows **Down**, or
+**Unreachable behind** and the down host it is behind (see
+[Host down and unreachable hosts](#host-down-and-unreachable-hosts)).
+**Search devices…** finds hosts by hostname or IP
 address across every polled host (the server searches, not the page). The
 list shows 200 hosts a page, by hostname; **Previous** and **Next** move
 between pages when there are more. **Poll Now** polls every host now and
@@ -556,14 +702,18 @@ shows the progress per host. The tab refreshes every 60 seconds.
 
 A row shows the severity, **Escalated** when it was escalated, **Nx** when
 the same condition was seen N times, the host, the metric, the message,
-**Created** and **Last seen**, and the rule number when a rule raised it.
+**Created**, **Last seen** and **Cleared** (when the condition went away),
+the rule number when a rule raised it, and **Still active** on an
+acknowledged alert whose condition is still there.
 
 Alerts come from these sources:
 
 | Source | Metric | Severity |
 |---|---|---|
 | CPU or memory at or above the threshold in **Settings > Monitoring** (default 90%) | `cpu`, `memory` | Warning, critical at 95% or more |
-| Interfaces down but not admin down | `interface_down` | Warning |
+| A host that stopped answering polls, as the root cause or behind one (one alert per host) | `host_down`, `host_unreachable` | Critical; info, not notified; see [Host down and unreachable hosts](#host-down-and-unreachable-hosts) |
+| Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`) | `interface_down` | Warning |
+| A critical interface down, or flagged and missing from the interface table (one alert per interface) | `interface_critical_down` | Critical; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
 | VPN tunnels down | `vpn_down` | Warning |
 | A hardware module not working (one alert per module) | `module_down` | Critical; see [Hardware module health](#hardware-module-health) |
 | A power supply or fan down, a temperature sensor in alarm (one alert per item) | `power_supply_down`, `fan_down`, `temperature_alarm` | Critical; warning; the device's; see [Power supplies, fans and temperature](#power-supplies-fans-and-temperature) |
@@ -574,23 +724,47 @@ Alerts come from these sources:
 | An HA unit or member down, an HA link down, a VRRP / HSRP group down (one alert per item) | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | Critical; warning; warning; see [HA and redundancy state](#ha-and-redundancy-state) |
 | An HA role change (one alert per device, resolved an hour after the last) | `ha_role_change` | Warning; see [HA and redundancy state](#ha-and-redundancy-state) |
 | A restart told from the uptime (one alert per device, resolved an hour after the last) | `device_restarted` | Warning; see [Device restarts](#device-restarts) |
-| Route table changed between full reads | `route_churn` | Warning, critical for a change of 10 routes or more |
-| Alert rules | the rule's metric | the rule's severity |
+| Route table changed between full reads (one alert per device, resolved an hour after the last change) | `route_churn` | Warning, critical for a change of 10 routes or more |
+| Alert rules (a rule on a per-interface metric: one alert per interface) | the rule's metric | the rule's severity |
 | SLA targets (of hosts, and of integration entities such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
 | Baseline deviations, Meraki alerts, Cato egress and shared host findings, integration entities | various | see the linked guides |
 
 While an alert is unacknowledged, the same condition on the same host only
 raises its count and **Last seen**; a notification is sent only for a new
-alert. After you acknowledge it, the next occurrence opens a new alert.
-There is no **Resolve** button: an alert stays open until someone
-acknowledges it. Hardware module and the other polled health alerts (HA, restarts), Meraki alerts, Cato egress and shared host findings and integration
+alert. There is no **Resolve** button: the alerts of a poll follow the
+state the device reports.
+
+- **They resolve on their own.** CPU, memory, interfaces down, VPN tunnels
+  down, alert rules, hardware modules and the other polled health checks,
+  UPS and OPNsense firewall alerts are acknowledged as `auto-resolved` at
+  the first poll that read the value and found the condition gone. A poll
+  that did not read the value resolves nothing: a failed poll, a device
+  that gave no CPU or memory, no interface table, or no SSH read of the VPN
+  tunnels (between SSH reads the last one counts). Restarts, HA role
+  changes and route churn are events: they resolve an hour after the last
+  one. An SLA alert of a host resolves when its target is met again.
+- **Acknowledging holds the alert until it clears.** A poll that still sees
+  the condition counts on the acknowledged alert (**Nx**, **Last seen**),
+  which shows **Still active**; no new alert and no notification. Once the
+  condition clears the alert gets **Cleared**, and the next occurrence is
+  a new alert.
+- **Cooldown.** An alert that resolved less than the cooldown ago and comes
+  back is opened again (its count goes up) without a new notification. A
+  rule uses its own **Cooldown (min)**, every other poll alert the one in
+  **Settings > Monitoring** (default 15). 0: a new alert every time.
+
+Meraki alerts, Cato egress and shared host findings and integration
 entities acknowledge their own alerts as `auto-resolved` when the condition
-clears.
+clears. Syslog, trap and the other alerts keep the old behaviour: after you
+acknowledge one, the next occurrence opens a new alert. Baseline deviation
+alerts do not resolve on their own yet: they stay open until acknowledged.
 
 **Escalation.** When **Escalation enabled** is on, an unacknowledged alert
-that is not critical becomes critical (or the rule's escalation severity)
-after **Escalate after (min)**, default 30. It is escalated once.
+that is not critical becomes critical after **Escalate after (min)**,
+default 30. An alert of a rule with its own **Escalate After** (more than
+0) becomes the rule's escalation severity after the rule's wait instead.
+It is escalated once. Host unreachable alerts are never escalated.
 
 **Muting** applies only to integration entities (sites, uplinks, tunnels,
 cloud links): see [Muting](meraki-topology.md#muting). For inventory hosts
@@ -618,9 +792,117 @@ use acknowledge and suppressions.
 | Route Count | Routes in the global table |
 | Uptime (seconds) | Device uptime |
 | Firewall disk used %, temperature, state table entries, state table %, load average | The [OPNsense firewall metrics](#opnsense-firewall-metrics) |
+| Interface down, utilization %, bits in / out per second, errors and discards in / out per second (per interface) | One value per interface the rule selects; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
+| *label* (custom OID), one per `metric_name` of the [custom OID profiles](#custom-oid-profiles) | The value the poll read (`custom_<metric_name>`); a counter's change per second. Through the API the metric is `custom_<metric_name>`, and any other name that starts with `custom_` is refused (`400`) |
 
 A rule is checked against every poll of the hosts in its scope. A rule on a
 metric the poll has no value for (for example CPU without SNMP) never fires.
+
+- **Polls in a row** (default 1, 1 to 100): the rule fires only when its
+  condition held at that many polls in a row. The count is kept in memory:
+  after a restart of Plexus the rule waits for that many polls again.
+- **Cooldown (min, 0=off)** (default 15, 0 to 1440): an alert of the rule
+  that resolved less than this long ago and comes back is opened again
+  without a new notification.
+- **Escalate After (min, 0=global)** (0 to 1440): see **Escalation** above.
+- The rule's alert resolves at the first poll that read the value and found
+  the condition gone. Disabling or deleting a rule resolves its alerts at
+  once (`auto-resolved (rule removed)`); a rule whose scope no longer covers
+  a host resolves that host's alert at the host's next poll.
+
+### Critical interfaces and per-interface rules
+
+The built-in `interface_down` alert counts the down interfaces of a host:
+an uplink weighs the same as an unplugged access port. Two features look
+at single interfaces instead.
+
+**Critical interfaces.** An operator flags interfaces of a host as
+critical: on the device page, **Interfaces** tab, click **Mark critical**
+in the row of a physical, port-channel or tunnel interface (**Unmark**
+removes the flag; API: `PUT /api/monitoring/hosts/{host_id}/critical-interfaces`).
+It needs `monitoring.write` and write access to the host. A flagged name
+that no table row has (a renamed or removed interface) is listed under
+**Other critical interfaces** on that tab, where it can be unmarked.
+A flag is kept by interface name, since an ifIndex can change after a
+reboot. With `critical_links_auto` on (**Settings > Monitoring**,
+default off), every interface of a host with a
+CDP or LLDP neighbor that is an inventory host is critical too. The
+neighbor table may spell an interface differently from the interface
+table (`GigabitEthernet1/0/1` and `Gi1/0/1`): names are compared after the
+usual abbreviations.
+
+Each poll that read the interface table raises `interface_critical_down`
+(type `status`, critical, one alert per interface, dedup key
+`<host id>:interface_critical_down:<interface>`):
+
+- `Critical interface Te1/1/1 is down`: a critical interface reads down
+  (an admin down interface is not down);
+- `Critical interface Po1 is missing from the interface table`: a flagged
+  interface the table does not have. An interface that is critical only
+  through its neighbor link and is missing raises nothing.
+
+The alert resolves when the interface reads up or admin down, or is no
+longer critical. A failed poll, or a poll without an interface table,
+raises and resolves nothing. Cooldown, suppression (by the metric) and
+acknowledgement work as for the other poll alerts. Flags and the setting
+are cached for up to 5 minutes; a change through the API or the settings
+clears the cache, while a new neighbor link is seen within 5 minutes.
+
+**The count alert.** `interface_down_alert_scope` in **Settings >
+Monitoring**: `all` (the default) raises the per-host `interface_down`
+count as before; `critical` does not raise it, and an open one resolves at
+the next poll that read the interface table. A rule on the metric
+`interface_down` (the count) works either way.
+
+**Per-interface rule metrics.** A rule on one of these metrics is checked
+once per interface, with one alert per interface (dedup key
+`<host id>:<metric>:rule:<rule id>:<interface>`):
+
+| Metric | Value | Unit |
+|---|---|---|
+| `if_down` | 1 when the interface is down, 0 when it is up | none |
+| `if_utilization_pct` | The higher of the in and out rate against the interface speed | % |
+| `if_in_rate_bps`, `if_out_rate_bps` | Traffic in and out since the previous poll | bits per second |
+| `if_in_errors_rate`, `if_out_errors_rate` | Errors in and out since the previous poll | per second |
+| `if_in_discards_rate`, `if_out_discards_rate` | Discards in and out since the previous poll | per second |
+
+Which interfaces a rule checks: `interface_scope` `all` (default) or
+`critical` (the critical interfaces only), and an optional
+`interface_match`, a case-insensitive pattern over the interface name (`Te*`,
+`GigabitEthernet1/0/4?`; `*` any text, `?` one character), at most 128
+characters. Both must hold. A rule on any other metric has neither (the
+API refuses them, `400`).
+
+A message reads `Rule 'Uplink busy': Te1/1/1 if_utilization_pct = 93.2 >= 90`.
+
+- **Not read.** A rate is not read on the first poll of an interface,
+  after a counter reset, and for utilization when the speed is 0; the
+  error and discard rates also need a second interval. A value not read
+  raises nothing and resolves nothing, and **Polls in a row** neither
+  breaks nor grows.
+- **Not up.** An interface that is not up has no traffic: its rate alerts
+  resolve. For `if_down` an admin down interface resolves.
+- **Polls in a row** counts per interface.
+- **Resolve.** An alert resolves at the next poll that read the interface
+  table when the value is back, the interface went down (rates), the rule
+  no longer selects it (scope or match changed, flag removed) or it left
+  the table. Disabling or deleting the rule resolves them all at once.
+- **At most 25 alerts per host and rule**, the interfaces with the lowest
+  ifIndex first. When more interfaces match, one more alert of the rule
+  says how many (`Rule 'Uplink busy': 7 more interface(s) match beyond the
+  25 with their own alert ...`); it resolves when the count is back within
+  25. When a lower ifIndex starts to match, the alert of the 25th interface
+  resolves to make room.
+
+Limits:
+
+- Only SNMP-polled inventory hosts have an interface table. Interfaces of
+  integration entities (Meraki, Cato, AWS, Azure) are not covered.
+- An interface alert is not tied to a neighbor host that is down: a down
+  switch raises `host_down` and its neighbors' critical interfaces to it
+  raise their own alerts.
+- A per-interface rule has no baseline; its value is the rate of the last
+  poll interval only.
 
 ### Suppressions (Configure > Suppressions)
 
@@ -741,6 +1023,34 @@ Tunnels Up), a **History** of 30, 90, 180 or 365 days, a **Group** and a
 each host, projects it forward, and lists in **Est. Date** when each rising
 host reaches the threshold.
 
+### Path tests
+
+A path test is a traceroute from the Plexus server to a target (a host name
+or an IP address), run on a schedule with `icmp` or `udp` probes. Every run
+is stored with its hops, each hop matched to the inventory host that owns its
+address. A path change counts only when two runs in a row show the same new
+path, and a single hop that did not answer is never a change. Alerts:
+`path_unreachable` (the destination did not answer `failures_to_alert` runs
+in a row), `path_changed` and `path_latency` (the destination round trip
+time above `latency_warn_ms`). Reading needs `monitoring`; creating,
+changing, deleting and running a test is for admins. It needs the Plexus
+server on Linux. See [Path Tests](path-tests.md).
+
+### Synthetic probes and services
+
+A synthetic probe is an HTTP, TCP, DNS or ICMP check the Plexus server runs
+on a schedule against any target it can reach (a web page, a database port,
+a DNS name, an address). A probe is `down` after `failures_to_alert` failed
+checks in a row and alerts `probe_down`, `probe_latency` (above
+`latency_warn_ms`) and `probe_cert_expiry` (a certificate about to expire);
+with a `host_id` the alerts are raised on that host and resolve on their
+own. A service groups hosts, interfaces and probes, with required members
+and redundancy groups, into one status (`up`, `degraded`, `down`,
+`unknown`), a time-weighted uptime, an availability history and an SLA of
+its own. Reading needs `monitoring`; probes are created, changed and run by
+admins, services with `monitoring.write`. See
+[Service Monitoring](service-monitoring.md).
+
 ## The device detail page
 
 Open it with **Detail** on the Devices tab or a tile on the Dashboard.
@@ -800,6 +1110,12 @@ Poll**, and the matching IPAM subnet when there is one.
   confirmed. The legacy default credential is used for the SSH part only
   when it is itself a service credential.
 - **Poll Now** runs even when polling is not enabled.
+- **Host down after (polls)** (`host_down_after_polls`, default 2, 1 to
+  10): how many failed polls in a row report a host down and raise its
+  `host_down` or `host_unreachable` alert (see
+  [Host down and unreachable hosts](#host-down-and-unreachable-hosts)). With
+  the default interval of 300 seconds and 2 polls, a host is reported 5 to
+  10 minutes after it stops answering.
 - **Ping decides down** (`icmp_down_detection`, on by default): a host that
   gave no SNMP, SSH or API answer in a poll is down when the ping got no
   reply. So a host with no SNMP profile and no service credential is still
@@ -810,18 +1126,16 @@ Poll**, and the matching IPAM subnet when there is one.
   while the setting is on: assign it an SNMP profile, add a suppression for
   `host_down` on it, or switch the setting off. Off: only a failed SSH
   session, or an ICMP-only host that does not answer, marks a host down.
+- **Interface alerts** (`interface_down_alert_scope`, `all` or `critical`,
+  default `all`; `critical_links_auto`, default off): see
+  [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
+  An unknown scope value is stored as `all`.
 - **One manual poll at a time.** While a **Poll Now** from any user (or
   the admin run-now) runs, another one is refused with "A manual monitoring
   poll is already running. Try again when it finishes." (`409`). The
   scheduled cycle is not affected and does not block **Poll Now**.
   A device is still polled by one of the two at a time: the poll that
   reaches it second waits for the first and uses its reading.
-- **Known gaps:** the **Cooldown (min)** of a rule and of **Settings >
-  Monitoring**, and a rule's **Escalate After** time, are saved but the
-  poller does not read them: repeats are folded by the open alert and
-  escalation uses the global wait. Custom **OID Profiles** are stored, but
-  the poller reads the built-in vendor OIDs and the overrides an admin adds
-  through `/api/metrics/vendor-oids`.
 - **Deleting a host** deletes its polls, alerts, metric samples and host
   graphs.
 
@@ -831,13 +1145,20 @@ Poll**, and the matching IPAM subnet when there is one.
 |---|---|
 | See every Monitoring tab and the device detail page | `monitoring` |
 | Poll Now, acknowledge alerts, manage rules and suppressions, mute entities | `monitoring.write` |
-| OID profiles | `monitoring` |
-| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides | Admin |
+| Flag the critical interfaces of a host | `monitoring.write` and write access to the host |
+| See OID profiles | `monitoring` |
+| Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials) | Admin |
+| See path tests and their runs | `monitoring` |
+| Create, change, delete and run path tests (the server sends traffic to the target) | Admin |
+| See synthetic probes, their checks and services | `monitoring` |
+| Create, change, delete, test and run synthetic probes (the server sends traffic to the target) | Admin |
+| Create, change and delete services | `monitoring.write` |
 | Graph templates, host templates and graph trees | `graph-templates` |
 | Device detail **Compliance** and **Flow** tabs | `compliance`, `traffic-analysis` |
 
-Acknowledging, rules, suppressions, Poll Now and settings changes are
-written to the audit log under `monitoring`.
+Acknowledging, rules, suppressions, critical interface flags (the host id
+and the count), OID profiles, Poll Now and settings changes are written to
+the audit log under `monitoring`.
 
 ## API
 
@@ -848,14 +1169,18 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/summary` | Tiles |
 | `GET /api/monitoring/polls?group_id=&q=&limit=&offset=&with_total=` | The latest poll per host, by hostname. `q` (up to 200 characters) matches hostname or IP address; `limit` defaults to 200. The answer is a JSON array; with `with_total=true` it is `{"polls": [...], "total": n}`, `total` counting every matching host |
 | `GET /api/monitoring/polls/{host_id}/history?limit=` | Poll history of one host |
-| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}` |
+| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null) and `still_active` (1: acknowledged, but the condition is still there) |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
-| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules |
+| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
+| `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
 | `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |
 | `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts |
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin) |
+| `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
+| `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
+| `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |
 
 Create a rule for one group:
 

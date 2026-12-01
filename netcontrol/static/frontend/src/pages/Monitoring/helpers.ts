@@ -1,5 +1,21 @@
-import type { SlaStatus } from '@/api/monitoring';
+import type { MonitoringPoll, SlaStatus } from '@/api/monitoring';
 import type { Tone } from '@/lib/severity';
+
+/**
+ * The Devices tab badge of a host reported down (GET /api/monitoring/polls):
+ * `Down` for a root cause, `Unreachable behind <host>` for a host behind
+ * one, none otherwise.
+ */
+export function reachabilityBadge(
+  poll: Pick<MonitoringPoll, 'reachability' | 'unreachable_behind'>,
+): { tone: Tone; label: string } | null {
+  if (poll.reachability === 'down') return { tone: 'danger', label: 'Down' };
+  if (poll.reachability === 'unreachable') {
+    const behind = poll.unreachable_behind ?? [];
+    return { tone: 'neutral', label: behind.length ? `Unreachable behind ${behind.join(', ')}` : 'Unreachable' };
+  }
+  return null;
+}
 
 /**
  * Tone of a "how many are bad" stat tile: `tone` while the count is above

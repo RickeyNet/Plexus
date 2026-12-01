@@ -252,6 +252,11 @@ function AlertRow({
           {onRouteHistory && (
             <button className="btn btn-sm btn-secondary" onClick={onRouteHistory}>Route history</button>
           )}
+          {alert.acknowledged && alert.still_active ? (
+            <Badge tone="warning" size="sm" title="Acknowledged, but the condition is still there. It clears on its own.">
+              Still active
+            </Badge>
+          ) : null}
           {alert.acknowledged ? (
             <span style={{ color: 'var(--success)', fontSize: '0.8em' }}>
               Acknowledged{alert.acknowledged_by ? ` by ${alert.acknowledged_by}` : ''}
@@ -265,6 +270,7 @@ function AlertRow({
       <div className="text-muted" style={{ marginTop: '0.2rem', fontSize: '0.8em' }}>
         Created: {formatBackendDateTime(alert.created_at)}
         {occurrences > 1 && ` · Last seen: ${formatBackendDateTime(alert.last_seen_at)}`}
+        {alert.cleared_at && ` · Cleared: ${formatBackendDateTime(alert.cleared_at)}`}
         {alert.rule_id ? ` · Rule #${alert.rule_id}` : ''}
       </div>
     </div>

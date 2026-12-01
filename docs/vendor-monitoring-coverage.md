@@ -38,6 +38,18 @@ server in the scheduled SLA pass for the tracked entities they cover
 them) into `monitoring_alerts` / notification channels
 (`netcontrol/routes/topology_sla.py`, `docs/sla-monitoring.md`).
 
+Synthetic probes and services are vendor neutral
+(`netcontrol/synthetic_probes.py`, `netcontrol/routes/services.py`,
+`docs/service-monitoring.md`): the HTTP, TCP, DNS and ICMP checks run from
+the Plexus server against any target it can reach, so they cover every
+vendor alike, an inventory host or not. Checks and their daily rollups are
+persisted (rollups for the SLA retention), alerts are raised on the server
+into `monitoring_alerts` (a probe with an inventory host) or the
+notification channels, and a service (hosts, interfaces and probes) has a
+persisted status history, time-weighted uptime and an SLA evaluated on the
+server. They add no vendor row to the table below: they do not read a
+vendor's own state.
+
 An inventory host whose address a non-admin added or changed is not polled
 (SNMP/SSH/ICMP and the FDM collector alike, every vendor) until an admin
 confirms it, so no shared credential or SNMP secret reaches it
@@ -255,8 +267,13 @@ table alerts as gone for 24 hours. Not run against a live device.
 | APC UPS, ICMP-only | Not read | Not read | |
 | Cato, Meraki, AWS, Azure, GCP and other API sources | n/a | n/a | Tunnels and peers of API sources are in their own availability tracking. |
 
-Gaps for every vendor: OSPFv3 neighbors (OSPFV3-MIB); the memory of peers
-and neighbors seen up is the server process's (lost on a restart).
+The memory of peers and neighbors seen up, and of rows pending the
+two-poll rule, is kept in the database for every vendor alike
+(`netcontrol/health_memory.py`, table `health_memory`): a restart of
+Plexus neither hides a peer down across it nor resolves a gone neighbor's
+alert.
+
+Gaps for every vendor: OSPFv3 neighbors (OSPFV3-MIB).
 
 ### EIGRP, IS-IS, IP SLA and IPsec tunnels
 
@@ -264,8 +281,9 @@ The monitoring poll reads the EIGRP neighbors, IS-IS adjacencies and IP
 SLA probes of an inventory host over SNMP and raises one server-side alert
 per item: `eigrp_neighbor_down` and `isis_adjacency_down` (critical: down
 at two polls in a row, or seen and gone from the table, remembered 24
-hours) and `ip_sla_down` (critical for a probe that gets no answer, warning
-for a result over the probe's own threshold, at two polls in a row)
+hours, also across a restart of Plexus) and `ip_sla_down` (critical for a
+probe that gets no answer, warning for a result over the probe's own
+threshold, at two polls in a row)
 (`netcontrol/routing_health.py`;
 `docs/monitoring.md#eigrp-is-is-and-ip-sla`). Not run against a live
 device.
@@ -295,8 +313,9 @@ faults; a role that changed between two polls raises one `ha_role_change`
 event alert per device (warning, resolved an hour after the last change).
 A standby, ring or port that has never been seen working is not alerted
 (a chassis without a standby, a single switch); once seen, it is
-remembered for 7 days in the server process (`netcontrol/ha_health.py` on
-`netcontrol/snmp_health.py`; `docs/monitoring.md#ha-and-redundancy-state`).
+remembered for 7 days, in the database so a restart of Plexus does not
+forget it (`netcontrol/ha_health.py` on `netcontrol/snmp_health.py`,
+`netcontrol/health_memory.py`; `docs/monitoring.md#ha-and-redundancy-state`).
 It is the state-based backstop of the HA syslog rules and traps. None of it
 has been run against a live device: every table is tested with invented
 rows shaped as its MIB text defines them.
@@ -315,9 +334,14 @@ rows shaped as its MIB text defines them.
 | OPNsense | Over its API | n/a | n/a | The CARP state is read over the source's API (`docs/opnsense-topology.md#carp-pairs`), re-collected on a CARP syslog message; not read again over SNMP. |
 | Cato, Meraki, AWS, Azure, GCP and other API sources | n/a | n/a | n/a | HA pairs of API sources (a Cato Socket HA pair, a Meraki warm spare) report through the vendor's own status (Availability and SLA). |
 
-Gaps for every vendor: the memory of what has been seen working is the
-server process's (a restart forgets it: a peer down at that moment raises
-nothing until seen up again, its open alert stays open).
+For every vendor alike, the memory of units and members seen working,
+rows pending the two-poll rule, roles and FortiGate cluster sizes is kept
+in the database: a peer down across a restart of Plexus still alerts, a
+member gone keeps its alert, and a role change across it is reported.
+Gap for every vendor: the empty-table memory is not saved, so after a
+restart a check that merges a table the device answers empty with another
+(a Catalyst's redundancy peer with its stack members) raises and resolves
+nothing until the third poll.
 
 ### Device restarts (polled uptime)
 
@@ -333,6 +357,65 @@ agent restart on a device that kept running reads the same on some
 platforms (HOST-RESOURCES-MIB `hrSystemUptime` is not read), so the alert
 says "device or SNMP agent". `netcontrol/device_restart.py`;
 `docs/monitoring.md#device-restarts`.
+
+### Host down and unreachable hosts (root cause)
+
+Every SNMP / SSH / ICMP polled inventory host, every vendor alike: once
+its last `host_down_after_polls` polls failed (default 2), the server
+raises one alert per host into `monitoring_alerts` after the poll sweep.
+Which alert comes from the stored layer 2 neighbor links between
+inventory hosts (CDP, LLDP and links inferred from MAC tables; not BGP or
+OSPF neighbors): a down host with a neighbor that is up is the root cause
+(`host_down`, critical, notified, naming the hosts behind it); a down
+host whose neighbors are all down is unreachable behind it
+(`host_unreachable`, info, not notified, never escalated); a set of down
+hosts with no up neighbor gets its best connected host as the root cause.
+Resolved when the host answers again or its class changes; suppressions
+apply; hosts awaiting address confirmation are never reported down. It
+reads only the poll result and the neighbor links, so it does not depend
+on the vendor; a host with no stored neighbor link (neither it nor a
+neighbor answered CDP or LLDP) is always its own root cause.
+`netcontrol/host_reachability.py`;
+`docs/monitoring.md#host-down-and-unreachable-hosts`.
+
+| Source | Down alert | Root cause (unreachable behind) |
+|---|---|---|
+| Inventory hosts of every vendor (Cisco, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, ICMP-only and the rest) | Yes (`host_down`) | Yes, over CDP / LLDP / MAC-inferred links between inventory hosts |
+| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense sources, AWS, Azure, GCP) | Yes, through the topology availability tracker (`netcontrol/integrations/availability.py`) | No (gap): a site down raises one alert per entity of it |
+
+Gaps for every vendor: a host whose poll raises an error or times out
+stores no poll row and keeps its last state, so the hosts behind it may be
+reported as root causes; the neighbor alerts about a dead device
+(`interface_down`, `bgp_peer_down`, `ospf_neighbor_down`) are not tied to
+its root cause; there is no manual "depends on" link for a site whose
+uplink is no CDP / LLDP neighbor in the inventory.
+
+### Critical interfaces and per-interface rules
+
+Every SNMP-polled inventory host with an interface table (IF-MIB, so
+every vendor alike): an operator flags interfaces as critical, or with
+`critical_links_auto` every interface with a CDP / LLDP neighbor that is
+an inventory host is critical. A critical interface down, or flagged and
+missing from the table, raises one server-side `interface_critical_down`
+alert per interface into `monitoring_alerts` (critical, notified,
+resolved when it reads up or admin down). Alert rules can use the
+per-interface metrics `if_down`, `if_utilization_pct`, `if_in_rate_bps`,
+`if_out_rate_bps` and the error and discard rates, one alert per
+interface, at most 25 per host and rule plus a summary alert.
+`interface_down_alert_scope` `critical` quiets the per-host count alert.
+`netcontrol/interface_rules.py`;
+`docs/monitoring.md#critical-interfaces-and-per-interface-rules`.
+
+| Source | Critical interfaces | Per-interface rules |
+|---|---|---|
+| SNMP-polled inventory hosts (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense and the rest) | Yes | Yes |
+| ICMP-only and SSH-only inventory hosts (no interface table) | No (gap) | No (gap) |
+| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense sources, AWS, Azure, GCP) | No (gap): their links and tunnels have the topology availability tracker and SLA targets instead | No (gap) |
+
+Gaps for every vendor: an interface alert is not tied to a neighbor host
+that is down; an interface critical only through its neighbor link raises
+nothing when it is missing from the table; the rates are those of the last
+poll interval (no baseline per interface).
 
 ## Software versions and CVE advisories
 
@@ -684,3 +767,8 @@ Monitoring > Security (`GET /api/monitoring/security-events`).
     PAN-OS, which need each vendor's system log reference; the matching
     vendor trap MIBs (Juniper, Arista, HPE Aruba, PAN-OS). See the Known
     gaps of `docs/syslog-rules.md` and `docs/snmp-traps.md`.
+12. Down root cause beyond inventory hosts: the API-collected entities
+    (Meraki, Cato, AWS, Azure and the rest) alert on down with no
+    unreachable-behind logic, and inventory hosts have no manual "depends
+    on" link or correlation of the neighbor alerts naming a dead device
+    (see Host down and unreachable hosts above).

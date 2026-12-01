@@ -14,14 +14,24 @@ import {
   useAlertRules,
   useCreateAlertRule,
   useDeleteAlertRule,
+  useOidProfiles,
   useUpdateAlertRule,
   type AlertRule,
   type AlertRuleCreate,
 } from '@/api/monitoring';
 import { useNotificationChannels } from '@/api/settings';
+import { parseBoundedInt } from '@/lib/numberInput';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { INACTIVE_OPACITY } from './helpers';
+import {
+  INTERFACE_MATCH_MAX,
+  INTERFACE_METRIC_OPTIONS,
+  interfaceRuleFields,
+  interfaceScopeText,
+  isInterfaceMetric,
+} from './interfaceRules';
+import { customMetricOptions } from './oidProfiles';
 
 const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'cpu', label: 'CPU %' },
@@ -152,7 +162,10 @@ export function RulesTab() {
                   </div>
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
-                  {scope} · Cooldown: {r.cooldown_minutes}m
+                  {scope}
+                  {interfaceScopeText(r)}
+                  {(r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
+                  {` · Cooldown: ${r.cooldown_minutes}m`}
                   {r.escalate_after_minutes > 0 && ` · Escalate to ${r.escalate_to} after ${r.escalate_after_minutes}m`}
                   {(() => {
                     const ids = parseChannelIds(r.channel_ids);
@@ -182,7 +195,7 @@ export function RulesTab() {
 
 // Create (rule == null) or edit (rule set) an alert rule. The parent mounts it
 // per open, keyed by rule, so the form starts from the rule each time.
-function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () => void }) {
+export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () => void }) {
   const formId = useId();
   const [saveError, setSaveError] = useState('');
   const createMut = useCreateAlertRule();
@@ -197,6 +210,7 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
   const [operator, setOperator] = useState(rule?.operator ?? '>=');
   const [value, setValue] = useState(rule ? String(rule.value) : '90');
   const [severity, setSeverity] = useState(rule?.severity ?? 'warning');
+  const [consecutive, setConsecutive] = useState(String(rule?.consecutive ?? 1));
   const [cooldown, setCooldown] = useState(rule ? String(rule.cooldown_minutes) : '15');
   const [escalateAfter, setEscalateAfter] = useState(rule ? String(rule.escalate_after_minutes) : '0');
   const [groupId, setGroupId] = useState(
@@ -205,11 +219,21 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
   const [hostId, setHostId] = useState(rule?.host_id != null ? String(rule.host_id) : '');
   const [description, setDescription] = useState(rule?.description ?? '');
   const [channelIds, setChannelIds] = useState<string[]>(() => parseChannelIds(rule?.channel_ids));
+  const [ifScope, setIfScope] = useState(rule?.interface_scope === 'critical' ? 'critical' : 'all');
+  const [ifMatch, setIfMatch] = useState(rule?.interface_match ?? '');
 
+  // The metrics of the custom OID profiles (custom_<metric_name>) after the built-in ones.
+  const profilesData = useOidProfiles(null).data;
+  const allMetricOptions = [
+    ...METRIC_OPTIONS,
+    ...customMetricOptions(Array.isArray(profilesData) ? profilesData : (profilesData?.profiles ?? [])),
+  ];
   // A rule made through the API can carry a value the lists below do not offer; keep it selectable.
-  const metricOptions = METRIC_OPTIONS.some((o) => o.value === metric)
-    ? METRIC_OPTIONS
-    : [...METRIC_OPTIONS, { value: metric, label: metric }];
+  const metricOptions =
+    allMetricOptions.some((o) => o.value === metric) || isInterfaceMetric(metric)
+      ? allMetricOptions
+      : [...allMetricOptions, { value: metric, label: metric }];
+  const perInterface = isInterfaceMetric(metric);
   const severityOptions = SEVERITY_OPTIONS.some((o) => o.value === severity)
     ? SEVERITY_OPTIONS
     : [...SEVERITY_OPTIONS, { value: severity, label: severity }];
@@ -224,10 +248,12 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
       operator,
       value: parseFloat(value) || 0,
       severity,
-      cooldown_minutes: parseInt(cooldown, 10) || 15,
-      escalate_after_minutes: parseInt(escalateAfter, 10) || 0,
+      consecutive: parseBoundedInt(consecutive, 1, 100, 1),
+      cooldown_minutes: parseBoundedInt(cooldown, 0, 1440, 15),
+      escalate_after_minutes: parseBoundedInt(escalateAfter, 0, 1440, 0),
       escalate_to: rule?.escalate_to || 'critical',
       description: description.trim(),
+      ...interfaceRuleFields(metric, ifScope, ifMatch),
     };
     const onError = (err: Error) => { setSaveError(err.message); };
     if (rule) {
@@ -269,9 +295,46 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-metric`}>Metric</label>
           <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => setMetric(e.target.value)}>
-            {metricOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            <optgroup label="Device metrics">
+              {metricOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </optgroup>
+            <optgroup label="Per-interface metrics (one alert per interface)">
+              {INTERFACE_METRIC_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </optgroup>
           </select>
         </div>
+        {perInterface && (
+          <>
+            <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+              <div className="form-group" style={{ flex: '1 1 10rem' }}>
+                <label className="form-label" htmlFor={`${formId}-if-scope`}>Interfaces</label>
+                <select id={`${formId}-if-scope`} className="form-select" value={ifScope} onChange={(e) => setIfScope(e.target.value)}>
+                  <option value="all">All interfaces</option>
+                  <option value="critical">Critical interfaces only</option>
+                </select>
+              </div>
+              <div className="form-group" style={{ flex: '1 1 10rem' }}>
+                <label className="form-label" htmlFor={`${formId}-if-match`}>Name matches (optional)</label>
+                <input
+                  id={`${formId}-if-match`}
+                  className="form-input"
+                  value={ifMatch}
+                  maxLength={INTERFACE_MATCH_MAX}
+                  onChange={(e) => setIfMatch(e.target.value)}
+                  placeholder="e.g. Te*"
+                  aria-describedby={`${formId}-if-match-help`}
+                />
+                <div className="form-help" id={`${formId}-if-match-help`}>
+                  Glob over the interface name, any case: * any text, ? one character (Gi1/0/4?).
+                </div>
+              </div>
+            </div>
+            <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '-0.4rem', marginBottom: '0.6rem' }}>
+              One alert per interface, at most 25 per device and rule, then one summary alert. Rates need two
+              polls. Interface down: use &gt;= 1. Admin-down interfaces never count as down.
+            </div>
+          </>
+        )}
         <div style={{ display: 'flex', gap: '0.5rem' }}>
           <div className="form-group" style={{ flex: 1 }}>
             <label className="form-label" htmlFor={`${formId}-operator`}>Operator</label>
@@ -290,15 +353,24 @@ function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClose: () 
             {severityOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <div className="form-group" style={{ flex: 1 }}>
-            <label className="form-label" htmlFor={`${formId}-cooldown`}>Cooldown (min)</label>
-            <input id={`${formId}-cooldown`} className="form-input" type="number" min="1" max="1440" value={cooldown} onChange={(e) => setCooldown(e.target.value)} />
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className="form-group" style={{ flex: '1 1 8rem' }}>
+            <label className="form-label" htmlFor={`${formId}-consecutive`}>Polls in a row</label>
+            <input id={`${formId}-consecutive`} className="form-input" type="number" min="1" max="100" value={consecutive} onChange={(e) => setConsecutive(e.target.value)} />
           </div>
-          <div className="form-group" style={{ flex: 1 }}>
-            <label className="form-label" htmlFor={`${formId}-escalate-after`}>Escalate After (min, 0=off)</label>
+          <div className="form-group" style={{ flex: '1 1 8rem' }}>
+            <label className="form-label" htmlFor={`${formId}-cooldown`}>Cooldown (min, 0=off)</label>
+            <input id={`${formId}-cooldown`} className="form-input" type="number" min="0" max="1440" value={cooldown} onChange={(e) => setCooldown(e.target.value)} />
+          </div>
+          <div className="form-group" style={{ flex: '1 1 8rem' }}>
+            <label className="form-label" htmlFor={`${formId}-escalate-after`}>Escalate After (min, 0=global)</label>
             <input id={`${formId}-escalate-after`} className="form-input" type="number" min="0" max="1440" value={escalateAfter} onChange={(e) => setEscalateAfter(e.target.value)} />
           </div>
+        </div>
+        <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '-0.4rem', marginBottom: '0.6rem' }}>
+          The rule fires when its condition holds at that many polls in a row, and resolves at the first poll
+          that reads it gone. An alert back within the cooldown reopens without a new notification. An
+          unacknowledged alert escalates after this wait (0: the global wait in Settings &gt; Monitoring).
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>

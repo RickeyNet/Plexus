@@ -274,7 +274,6 @@ WRITES = [
     ("floor-plan", "post", "/api/geo/sites", {"name": "s"}),
     ("upgrades", "post", "/api/upgrades/campaigns", {"name": "c"}),
     ("lab", "post", "/api/lab/environments", {"name": "e"}),
-    ("monitoring", "post", "/api/oid-profiles", {"name": "o"}),
     ("monitoring", "post", "/api/baseline-rules", {"name": "b"}),
     ("monitoring", "post", "/api/interface-error-events/1/acknowledge", {}),
     ("playbooks", "put", "/api/playbooks/1", {"name": "p"}),

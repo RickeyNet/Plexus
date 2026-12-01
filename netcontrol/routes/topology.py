@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 import netcontrol.routes.state as state
 from netcontrol.db_errors import client_error_for
 from netcontrol.integrations.meraki.unified import external_key, external_keys
+from netcontrol.interface_rules import normalize_interface_name as _normalize_iface
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, split_by_confirmation
 from netcontrol.object_scope import (
     ObjectScope,
@@ -55,30 +56,6 @@ admin_router = APIRouter()
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
-
-_IFACE_ABBREV = [
-    (re.compile(r"twentyfivegige(?:thernet)?", re.I), "25g"),
-    (re.compile(r"hundredgige(?:thernet)?", re.I), "100g"),
-    (re.compile(r"fortygigabitethernet", re.I), "40g"),
-    (re.compile(r"tengigabitethernet", re.I), "te"),
-    (re.compile(r"twogigabitethernet", re.I), "2g"),
-    (re.compile(r"fivegigabitethernet", re.I), "5g"),
-    (re.compile(r"gigabitethernet", re.I), "gi"),
-    (re.compile(r"fastethernet", re.I), "fa"),
-    (re.compile(r"port-channel", re.I), "po"),
-    (re.compile(r"ethernet", re.I), "eth"),
-]
-
-
-def _normalize_iface(name: str) -> str:
-    """Canonicalize an interface name for dedup comparison.
-
-    E.g. 'GigabitEthernet1/0/46' and 'Gi1/0/46' both become 'gi1/0/46'.
-    """
-    n = name.strip().lower().replace(" ", "")
-    for pattern, replacement in _IFACE_ABBREV:
-        n = pattern.sub(replacement, n)
-    return n
 
 
 def _normalize_link_key(

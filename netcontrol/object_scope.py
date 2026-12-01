@@ -161,6 +161,9 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.export_templates:router",
     # Monitoring and alerting.
     "netcontrol.routes.monitoring:router",
+    "netcontrol.routes.path_tests:router",
+    "netcontrol.routes.synthetic_probes:router",
+    "netcontrol.routes.services:router",
     "netcontrol.routes.syslog_rules:router",
     "netcontrol.routes.cato_egress_check:router",
     "netcontrol.routes.cato_shared_host_check:router",

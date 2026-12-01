@@ -39,6 +39,12 @@ Tables:
     route_snapshots        - route table captures for churn detection
     alert_rules            - user-defined threshold/anomaly alert rules
     alert_suppressions     - time-windowed alert suppression entries
+    critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
+    path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
+    synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
+                             synthetic_probe_daily (migration 0155)
+    services               - named sets of hosts, interfaces and probes, with service_members and
+                             service_status_history (migration 0155)
     report_artifacts       - persisted report outputs (CSV/SVG/etc) by run
     meraki_alerts          - Meraki alerts from the assurance poll and the webhook receiver
     vendor_alerts          - alerts of vendor alert feeds (the Cato events feed), with vendor_alert_feeds (migration 0132)
@@ -867,7 +873,12 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     escalated       INTEGER NOT NULL DEFAULT 0,
     escalation_count INTEGER NOT NULL DEFAULT 0,
     escalated_at    TEXT,
-    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    -- When the source saw the condition gone (NULL: not yet); migration 0150.
+    cleared_at      TEXT,
+    -- 1: the source resolves the alert when the condition clears, and an
+    -- acknowledgement holds it until then (the poll's alerts).
+    auto_clear      INTEGER NOT NULL DEFAULT 0
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention.
@@ -875,6 +886,12 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
     ON monitoring_alerts (dedup_key) WHERE acknowledged = 0;
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
     ON monitoring_alerts (host_id, metric) WHERE acknowledged = 0;
+-- The newest closed alert of a key (hold and cooldown), and a host's
+-- acknowledged alerts whose condition has not cleared (migration 0150).
+CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
+    ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
+CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_held_host
+    ON monitoring_alerts (host_id) WHERE acknowledged = 1 AND auto_clear = 1 AND cleared_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -903,6 +920,10 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
     group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE CASCADE,
     channel_ids     TEXT    NOT NULL DEFAULT '',
+    -- 0152: which interfaces a rule on a per-interface metric evaluates
+    -- (netcontrol/interface_rules.py); '' for a whole-host metric.
+    interface_scope TEXT    NOT NULL DEFAULT '',
+    interface_match TEXT    NOT NULL DEFAULT '',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -1022,6 +1043,189 @@ CREATE TABLE IF NOT EXISTS interface_ts_rollup_coverage (
     covered_from    TIMESTAMPTZ NOT NULL,
     covered_to      TIMESTAMPTZ NOT NULL
 );
+
+-- 0151: the polled health checks' per-host memory (BGP peers seen up,
+-- neighbors and HA units seen healthy, rows pending the two-poll rule, HA
+-- roles), so it survives a restart (netcontrol/health_memory.py).
+CREATE TABLE IF NOT EXISTS health_memory (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    scope           TEXT    NOT NULL,
+    item_key        TEXT    NOT NULL,
+    value           TEXT    NOT NULL DEFAULT 'null',
+    seen_at         TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, scope, item_key)
+);
+
+-- 0154: path tests, a scheduled traceroute from the Plexus server, and their
+-- runs (netcontrol/path_tests.py, routes/db/path_tests.py, docs/path-tests.md).
+CREATE TABLE IF NOT EXISTS path_tests (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                  TEXT    NOT NULL,
+    target                TEXT    NOT NULL,
+    host_id               INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    protocol              TEXT    NOT NULL DEFAULT 'icmp',
+    port                  INTEGER,
+    max_hops              INTEGER NOT NULL DEFAULT 30,
+    interval_seconds      INTEGER NOT NULL DEFAULT 900,
+    enabled               INTEGER NOT NULL DEFAULT 1,
+    alert_on_change       INTEGER NOT NULL DEFAULT 1,
+    latency_warn_ms       DOUBLE PRECISION,
+    failures_to_alert     INTEGER NOT NULL DEFAULT 2,
+    status                TEXT    NOT NULL DEFAULT 'unknown',
+    status_since          TIMESTAMPTZ,
+    last_run_at           TIMESTAMPTZ,
+    last_rtt_ms           DOUBLE PRECISION,
+    last_hop_count        INTEGER,
+    last_error            TEXT    NOT NULL DEFAULT '',
+    last_changed_at       TIMESTAMPTZ,
+    last_hops             TEXT    NOT NULL DEFAULT '[]',
+    path_signature        TEXT    NOT NULL DEFAULT '',
+    path_hash             TEXT    NOT NULL DEFAULT '',
+    pending_signature     TEXT    NOT NULL DEFAULT '',
+    baseline_signature    TEXT    NOT NULL DEFAULT '',
+    consecutive_unreached INTEGER NOT NULL DEFAULT 0,
+    consecutive_slow      INTEGER NOT NULL DEFAULT 0,
+    alert_state           TEXT    NOT NULL DEFAULT '{}',
+    claimed_at            TIMESTAMPTZ,
+    created_by            TEXT    NOT NULL DEFAULT '',
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_path_tests_name ON path_tests (LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_path_tests_host ON path_tests (host_id);
+
+CREATE TABLE IF NOT EXISTS path_test_runs (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    path_test_id    INTEGER NOT NULL REFERENCES path_tests(id) ON DELETE CASCADE,
+    started_at      TIMESTAMPTZ NOT NULL,
+    status          TEXT    NOT NULL,
+    hop_count       INTEGER NOT NULL DEFAULT 0,
+    rtt_ms          DOUBLE PRECISION,
+    changed         INTEGER NOT NULL DEFAULT 0,
+    path_hash       TEXT    NOT NULL DEFAULT '',
+    hops            TEXT    NOT NULL DEFAULT '[]',
+    error           TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
+
+-- 0152: interfaces an operator flagged as critical (netcontrol/interface_rules.py),
+-- by name: an ifIndex can renumber after a reboot.
+CREATE TABLE IF NOT EXISTS critical_interfaces (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_name         TEXT    NOT NULL,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, if_name)
+);
+
+-- 0155: synthetic probes and services (netcontrol/synthetic_probes.py,
+-- netcontrol/routes/services.py, docs/service-monitoring.md).
+CREATE TABLE IF NOT EXISTS synthetic_probes (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                  TEXT    NOT NULL,
+    probe_type            TEXT    NOT NULL,
+    target                TEXT    NOT NULL,
+    port                  INTEGER,
+    host_id               INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    enabled               INTEGER NOT NULL DEFAULT 1,
+    interval_seconds      INTEGER NOT NULL DEFAULT 60,
+    timeout_seconds       INTEGER NOT NULL DEFAULT 5,
+    failures_to_alert     INTEGER NOT NULL DEFAULT 2,
+    severity              TEXT    NOT NULL DEFAULT 'critical',
+    latency_warn_ms       REAL,
+    options_json          TEXT    NOT NULL DEFAULT '{}',
+    status                TEXT    NOT NULL DEFAULT 'unknown',
+    status_since          TIMESTAMPTZ,
+    last_checked_at       TIMESTAMPTZ,
+    last_latency_ms       REAL,
+    last_packet_loss_pct  REAL,
+    last_detail           TEXT    NOT NULL DEFAULT '',
+    consecutive_failures  INTEGER NOT NULL DEFAULT 0,
+    latency_streak        INTEGER NOT NULL DEFAULT 0,
+    cert_expires_at       TIMESTAMPTZ,
+    alert_down            INTEGER NOT NULL DEFAULT 0,
+    alert_latency         INTEGER NOT NULL DEFAULT 0,
+    alert_cert            INTEGER NOT NULL DEFAULT 0,
+    claimed_at            TIMESTAMPTZ,
+    created_by            TEXT    NOT NULL DEFAULT '',
+    created_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_synthetic_probes_name ON synthetic_probes (LOWER(name));
+CREATE INDEX IF NOT EXISTS idx_synthetic_probes_host ON synthetic_probes (host_id);
+
+CREATE TABLE IF NOT EXISTS synthetic_probe_results (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    probe_id        INTEGER NOT NULL REFERENCES synthetic_probes(id) ON DELETE CASCADE,
+    checked_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    status          TEXT    NOT NULL,
+    latency_ms      REAL,
+    packet_loss_pct REAL,
+    detail          TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_synthetic_probe_results_probe ON synthetic_probe_results (probe_id, checked_at);
+CREATE INDEX IF NOT EXISTS idx_synthetic_probe_results_time ON synthetic_probe_results (checked_at);
+
+CREATE TABLE IF NOT EXISTS synthetic_probe_daily (
+    probe_id        INTEGER NOT NULL REFERENCES synthetic_probes(id) ON DELETE CASCADE,
+    day             TEXT    NOT NULL,
+    checks          INTEGER NOT NULL DEFAULT 0,
+    up_checks       INTEGER NOT NULL DEFAULT 0,
+    latency_count   INTEGER NOT NULL DEFAULT 0,
+    latency_sum     REAL    NOT NULL DEFAULT 0,
+    latency_sum_sq  REAL    NOT NULL DEFAULT 0,
+    latency_max     REAL,
+    loss_count      INTEGER NOT NULL DEFAULT 0,
+    loss_sum        REAL    NOT NULL DEFAULT 0,
+    PRIMARY KEY (probe_id, day)
+);
+CREATE INDEX IF NOT EXISTS idx_synthetic_probe_daily_day ON synthetic_probe_daily (day);
+
+CREATE TABLE IF NOT EXISTS services (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    name                TEXT    NOT NULL,
+    description         TEXT    NOT NULL DEFAULT '',
+    enabled             INTEGER NOT NULL DEFAULT 1,
+    uptime_target_pct   REAL,
+    uptime_warning_pct  REAL,
+    latency_target_ms   REAL,
+    latency_warning_ms  REAL,
+    window_days         INTEGER NOT NULL DEFAULT 30,
+    status              TEXT    NOT NULL DEFAULT 'unknown',
+    status_since        TIMESTAMPTZ,
+    alert_level         INTEGER NOT NULL DEFAULT 0,
+    sla_status_json     TEXT    NOT NULL DEFAULT '{}',
+    sla_evaluated_at    TIMESTAMPTZ,
+    created_by          TEXT    NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_services_name ON services (LOWER(name));
+
+CREATE TABLE IF NOT EXISTS service_members (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    service_id  INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    member_type TEXT    NOT NULL,
+    host_id     INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    if_name     TEXT    NOT NULL DEFAULT '',
+    probe_id    INTEGER REFERENCES synthetic_probes(id) ON DELETE CASCADE,
+    group_name  TEXT    NOT NULL DEFAULT '',
+    state       TEXT    NOT NULL DEFAULT 'unknown',
+    detail      TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_service_members_service ON service_members (service_id);
+CREATE INDEX IF NOT EXISTS idx_service_members_host ON service_members (host_id);
+CREATE INDEX IF NOT EXISTS idx_service_members_probe ON service_members (probe_id);
+
+CREATE TABLE IF NOT EXISTS service_status_history (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    service_id  INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+    status      TEXT    NOT NULL,
+    started_at  TIMESTAMPTZ NOT NULL,
+    ended_at    TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_service_status_history_service ON service_status_history (service_id, started_at);
 
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3341,6 +3545,7 @@ from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
+from routes.db.critical_interfaces import *  # noqa: E402,F403
 from routes.db.custom_fields import *  # noqa: E402,F403
 from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
@@ -3353,6 +3558,7 @@ from routes.db.git_sources import *  # noqa: E402,F403
 from routes.db.graphs import *  # noqa: E402,F403
 from routes.db.hardware_components import *  # noqa: E402,F403
 from routes.db.hardware_lifecycle import *  # noqa: E402,F403
+from routes.db.health_memory import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
@@ -3373,14 +3579,17 @@ from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
 from routes.db.opnsense_filterlog import *  # noqa: E402,F403
 from routes.db.opnsense_rule_counters import *  # noqa: E402,F403
 from routes.db.organization import *  # noqa: E402,F403
+from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403
+from routes.db.services import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
+from routes.db.synthetic_probes import *  # noqa: E402,F403
 from routes.db.syslog_rules import *  # noqa: E402,F403
 from routes.db.tool_history import *  # noqa: E402,F403
 from routes.db.topology import *  # noqa: E402,F403

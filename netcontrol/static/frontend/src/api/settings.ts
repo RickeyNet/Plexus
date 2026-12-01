@@ -293,6 +293,12 @@ export interface MonitoringConfig {
   escalation_after_minutes: number;
   escalation_check_interval: number;
   default_cooldown_minutes: number;
+  /** Failed polls in a row before a host is reported down (1 to 10). */
+  host_down_after_polls: number;
+  /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
+  interface_down_alert_scope: 'all' | 'critical';
+  /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
+  critical_links_auto: boolean;
   /** A host with no SNMP or SSH answer is down when it does not answer the ping. */
   icmp_down_detection: boolean;
 }

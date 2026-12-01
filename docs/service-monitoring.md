@@ -1,0 +1,275 @@
+# Service Monitoring - Synthetic Probes and Services
+
+Plexus can check a service from the outside, the way a user reaches it, and
+roll hosts, interfaces and those checks up into a **service** with a status,
+an availability history and an SLA of its own. This page explains what a
+probe and a service are, how their status, uptime, latency and loss are
+computed, what alerts they raise, how long their data is kept and who may do
+what.
+
+Probes and services are vendor neutral: the checks run from the Plexus
+server and cover any target it can reach, whatever the vendor behind it.
+
+## Synthetic probes
+
+A probe is a check the Plexus server runs on a schedule: an HTTP request, a
+TCP connection, a DNS lookup or a ping. Each check is stored with its result
+(`up` or `down`), its latency, its packet loss (ICMP only) and a short
+detail (`HTTP 200`, `timeout`, `connection refused`, `certificate verify
+failed`...). Response bodies, headers and credentials are never stored or
+shown.
+
+| Field | Meaning |
+|---|---|
+| `name` | Unique (ignoring case), up to 120 characters |
+| `probe_type` | `http`, `tcp`, `dns` or `icmp` |
+| `target` | `http`: an `http://` or `https://` URL (up to 2000 characters, no `user:pass@`). `tcp`, `icmp`: a host name or an IP address. `dns`: the name to look up |
+| `port` | `tcp` only, 1 to 65535 |
+| `host_id` | Optional inventory host the probe belongs to: its alerts are raised on that host, and it follows the host's object permissions |
+| `interval_seconds` | 30 to 86400, default 60 |
+| `timeout_seconds` | 1 to 30, default 5. A check never takes longer (ICMP: plus a second per echo) |
+| `failures_to_alert` | 1 to 10, default 2 |
+| `severity` | `critical` (default) or `warning`: the severity of the probe's down alert |
+| `latency_warn_ms` | Optional latency threshold in milliseconds |
+| `options` | Per type, below. A key left out takes its default; an unknown key is refused |
+
+### Options by type
+
+| Type | Option | Default | Meaning |
+|---|---|---|---|
+| `http` | `method` | `GET` | `GET` or `HEAD` |
+| | `expected_status` | `200-399` | Status codes and ranges that count as up, e.g. `200,301-302`. Redirects are never followed, so a `301` is the answer |
+| | `body_contains` | `""` | Text some part of the body must contain (`GET` only). Up to 1 MiB of the body is read for it and then thrown away |
+| | `verify_tls` | `true` | Check the server certificate |
+| | `cert_warn_days` | `21` | Alert when the certificate expires within this many days (0: no certificate alert; https only) |
+| `tcp` | `tls` | `false` | Make a TLS handshake after connecting, and read the certificate |
+| | `verify_tls` | `true` | Check the certificate |
+| | `cert_warn_days` | `21` | As for `http` |
+| `dns` | `server` | `""` | The IP address of the DNS server to ask. Empty: the Plexus server's own resolver, which can only look up `A` and `AAAA` |
+| | `record_type` | `A` | `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR` or `SOA`. For `PTR` the target may be an IP address |
+| | `expected` | `""` | When set, some answer must contain this text |
+| `icmp` | `count` | `3` | Echo requests per check, 1 to 10 |
+
+A check is up when:
+
+- `http`: the status code is one of `expected_status` and, with
+  `body_contains`, the body contains the text;
+- `tcp`: the connection (and, with `tls`, the handshake) succeeds;
+- `dns`: the server answers without an error and with at least one record of
+  the type (and, with `expected`, one containing the text). With a `server`
+  the query goes over UDP and again over TCP when the answer is truncated;
+- `icmp`: at least one echo is answered. The latency is the mean round trip
+  time, the loss the share of echoes lost. The monitoring setting
+  `icmp_privileged` applies as it does to the poll.
+
+### Outbound address check
+
+A probe makes the Plexus server send traffic to an address an operator
+chose, so every target goes through the outbound address check of the
+webhooks and integrations ([Event Webhooks](webhooks.md)): when the probe is
+saved or tested and again at every check. The cloud metadata addresses
+(`169.254.169.254` and the like) are always refused; link-local, multicast
+and reserved addresses are refused; private and loopback ranges are allowed
+unless `APP_SSRF_BLOCK_PRIVATE=true`; a name that does not resolve is
+refused unless it is in `APP_SSRF_ALLOW`. The traffic goes to the address the
+check approved, so a second DNS answer cannot move it elsewhere. For a DNS
+probe the check covers the DNS server; the name looked up is only sent to
+it.
+
+### Status and schedule
+
+| Status | Meaning |
+|---|---|
+| `unknown` | Never checked, disabled, or what it checks changed |
+| `down` | `failures_to_alert` checks in a row failed |
+| `up` | The last check passed |
+
+A single failed check does not turn an `up` probe `down`: it shows in
+`last_detail` and `consecutive_failures` until `failures_to_alert` is
+reached. Changing the type, target, port, options or host of a probe, or
+disabling it, starts its state over and resolves its open alerts.
+
+The scheduler wakes every 5 seconds while monitoring is enabled and runs the
+probes that are due (enabled, last run at least `interval_seconds` ago), at
+most 20 at once, each in a task of its own: a slow or failing probe does not
+hold up the others. With several Plexus processes on one database each check
+is claimed by one of them.
+
+## Services
+
+A service is a named set of members. A member is an inventory host, one
+interface of a host, or a probe. Members with an empty `group_name` are
+**required**; members that share a `group_name` form a **redundancy group**
+(two core switches, two internet links).
+
+### Member state
+
+| Member | `up` | `down` | `unknown` |
+|---|---|---|---|
+| Host | The host's stored availability state is up | It is down (or unreachable behind a host that is down) | Never polled |
+| Interface | The newest interface table the poll stored for the host lists it up | Down or admin down, or the host is down | Not in the table, or no table stored |
+| Probe | The probe is up | The probe is down | Never checked, or disabled |
+
+Interface names are compared the way the critical interfaces are
+(`Te1/0/1` matches `TenGigabitEthernet1/0/1`).
+
+### Service status
+
+| Status | When |
+|---|---|
+| `down` | A required member is down, or every member of a redundancy group is down |
+| `degraded` | Not down, and some member of a redundancy group is down |
+| `unknown` | No member has a known state, the service has no members, or it is disabled |
+| `up` | Otherwise |
+
+The status of every service is evaluated about once a minute while
+monitoring is enabled (and right after a service is created or changed). A
+new row is written to the status history only when the status changes.
+
+### Uptime, latency and loss
+
+| Metric | Computed as |
+|---|---|
+| Uptime % | Time weighted from the status history: (up + degraded) / (up + degraded + down) x 100. Degraded counts as available; unknown time is left out, the rule of the availability page |
+| Latency | The mean latency of the checks of the service's probe members in the window (none without probe members) |
+| Packet loss % | The mean loss of the ICMP checks of its probe members |
+
+The detail of a service adds its status periods (newest first) and the
+uptime of each UTC day of the window.
+
+### SLA
+
+A service can carry its own SLA: an uptime target with a warning level
+(higher is better, the warning at or below the target, both 0 to 100) and a
+latency target with a warning level (lower is better, the warning at or
+above the target, the target above 0), over `window_days` (1 to 365, default
+30). Each target and its warning are set together; leaving both empty means
+no target for that metric. The status uses the same rule as the
+[SLA targets](sla-monitoring.md): `met`, `warn`, `breach`, or `no_data`
+without a value. The SLA of every enabled service is evaluated at most every
+15 minutes, and at once with `POST /api/monitoring/services/evaluate`.
+
+## Alerts
+
+| Source | Metric | Severity | Dedup key |
+|---|---|---|---|
+| Probe failed `failures_to_alert` checks in a row | `probe_down` | the probe's `severity` | `probe:{id}:down` |
+| Probe latency above `latency_warn_ms` for `failures_to_alert` checks in a row | `probe_latency` | warning | `probe:{id}:latency` |
+| Certificate expires within `cert_warn_days` | `probe_cert_expiry` | warning | `probe:{id}:cert` |
+| Service down / degraded | `service_down` / `service_degraded` | critical / warning | `service:{id}:status` |
+| Service SLA at warning / breached | `sla_uptime`, `sla_latency` (type `sla_breach`) | warning / critical | `service:{id}:sla:{metric}` |
+
+- A probe with a `host_id` raises its alerts on that host: they are listed
+  on the Alerts tab, go to the notification channels, honour the host's
+  alert suppressions and the monitoring cooldown, and resolve on their own
+  when the condition clears (a check passes, the latency falls back, a
+  renewed certificate is read).
+- A probe without a host, and every service alert, goes straight to the
+  notification channels. There is no alert row, so it is not listed on the
+  Alerts tab and no recovery message is sent.
+- Each alert is raised once per episode: a probe that stays down does not
+  notify again until it has been up. A service alert is sent when the status
+  gets worse than what was sent (degraded, then down) and can be sent again
+  after the service was up.
+- An SLA alert is sent when a metric's status gets worse than at the last
+  evaluation (to `warn`, or to `breach`).
+
+## Retention
+
+| Data | Kept for |
+|---|---|
+| Probe checks (`synthetic_probe_results`) | The monitoring `retention_days` (default 30) |
+| Probe daily rollups (`synthetic_probe_daily`: checks, up checks, latency count / sum / sum of squares / max, loss count / sum per UTC day) | `sla_retention_days` (default 400) |
+| Service status periods (`service_status_history`) | `sla_retention_days`; the open period is kept |
+
+The cleanup runs with the monitoring retention cleanup. A service latency
+over a window longer than the raw retention is read from the daily rollups.
+
+## Who can do what
+
+| Action | Needs |
+|---|---|
+| See probes, their checks and services | `monitoring` |
+| Create, change, delete, test and run probes | Admin (the server sends traffic to the target) |
+| Create, change and delete services | `monitoring.write` |
+| Evaluate every service now | Admin |
+
+Object permissions: a probe with a `host_id` is visible to an account
+limited to selected inventory groups when it can read that host; a probe
+without one is visible to unrestricted accounts only. A service is visible
+to such an account only when it can read every member (a probe member
+through the probe's host; a service with no members: unrestricted accounts
+only), and it may change or delete the service only when it can write every
+member, the old ones and the new ones. Outside its read scope a service or
+probe answers `404`.
+
+Creating, changing, deleting, testing and running probes and creating,
+changing, deleting and evaluating services are written to the audit log
+under `monitoring` (`probe.created`, `service.updated`...).
+
+## API
+
+Times are ISO 8601 UTC (`2026-11-30T10:00:00Z`). Unknown ids answer `404`,
+invalid bodies `400` with a `detail` saying what to fix, duplicate names
+`409`.
+
+| Method and path | Who | Purpose |
+|---|---|---|
+| `GET /api/monitoring/probes` | `monitoring` | `{"probes": [...]}` by name |
+| `POST /api/monitoring/probes` | Admin | Create (`201`); at most 500 probes |
+| `PUT /api/monitoring/probes/{id}` | Admin | Change any writable field |
+| `DELETE /api/monitoring/probes/{id}` | Admin | Delete; resolves its open alerts |
+| `POST /api/monitoring/probes/{id}/run` | Admin | Check now; the result is stored and alerts are evaluated. `409` for a disabled probe |
+| `POST /api/monitoring/probes/test` | Admin | Check the probe in the body once: `{"status", "latency_ms", "packet_loss_pct", "detail", "cert_expires_at"}`; nothing is stored |
+| `GET /api/monitoring/probes/{id}/results?hours=24` | `monitoring` | The checks of the last `hours` (1 to 720), oldest first, at most the newest 2000, and a `summary` of the whole period (`checks`, `up_checks`, `uptime_pct`, `latency_avg_ms`, `latency_max_ms`, `packet_loss_avg_pct`) |
+| `GET /api/monitoring/services?days=30` | `monitoring` | `{"services": [...]}` by name, each with its members and their state, `sla`, `sla_status` and the `availability` of the last `days` (1 to 365) |
+| `GET /api/monitoring/services/{id}?days=30` | `monitoring` | One service plus `history` (status periods, newest first, at most 200) and `daily` (uptime per UTC day) |
+| `POST /api/monitoring/services` | `monitoring.write` | Create (`201`); at most 200 services |
+| `PUT /api/monitoring/services/{id}` | `monitoring.write` | Change any writable field; `members` replaces every member |
+| `DELETE /api/monitoring/services/{id}` | `monitoring.write` | Delete |
+| `POST /api/monitoring/services/evaluate` | Admin | Evaluate the status and SLA of every service now: `{"services": n, "evaluated_at": "..."}` |
+
+Create a probe:
+
+```json
+POST /api/monitoring/probes
+{
+  "name": "Portal health page",
+  "probe_type": "http",
+  "target": "https://portal.example.com/health",
+  "failures_to_alert": 2,
+  "latency_warn_ms": 500,
+  "options": {"expected_status": "200", "body_contains": "ok"}
+}
+```
+
+Create a service with a redundant pair of core switches, one required
+uplink interface and the probe:
+
+```json
+POST /api/monitoring/services
+{
+  "name": "Imaging backbone",
+  "members": [
+    {"member_type": "host", "host_id": 12, "group_name": "core"},
+    {"member_type": "host", "host_id": 13, "group_name": "core"},
+    {"member_type": "interface", "host_id": 12, "if_name": "Te1/0/1"},
+    {"member_type": "probe", "probe_id": 1}
+  ],
+  "sla": {"uptime_target_pct": 99.9, "uptime_warning_pct": 99.5, "window_days": 30}
+}
+```
+
+A member is `{"member_type", "host_id", "if_name", "probe_id", "group_name"}`
+(at most 200): `host` needs `host_id`, `interface` needs `host_id` and
+`if_name`, `probe` needs `probe_id`; `group_name` is up to 60 characters.
+
+## Limits
+
+- Probes run from the central Plexus server only, not from remote pollers.
+- HTTP probes send no authentication headers.
+- Alerts of a probe without an inventory host and of services are not
+  listed on the Alerts tab and send no recovery message (an alert row needs
+  a host).
+- A service's latency and loss come from its probe members only; host
+  members contribute their availability, not the poll's response times.

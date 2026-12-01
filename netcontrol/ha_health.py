@@ -33,10 +33,10 @@ alert per host (warning, resolved an hour after the last change).
 
 The rules on top of the states (``HaRules``):
 
-* ``seen``: states that are only a fault for a row this process has seen
-  OK. A chassis that never had a standby supervisor reads its peer as
-  disabled, a single switch reads its stack as not a redundant ring and its
-  Virtual Chassis ports as down: never alerted. Once seen OK, the row in
+* ``seen``: states that are only a fault for a row Plexus has seen OK. A
+  chassis that never had a standby supervisor reads its peer as disabled,
+  a single switch reads its stack as not a redundant ring and its Virtual
+  Chassis ports as down: never alerted. Once seen OK, the row in
   that state is down until it reads OK again, or until
   ``HA_MEMORY_SECONDS`` (7 days) after it was last seen OK; then it is
   forgotten and its alert resolves (as for a row no longer in the table).
@@ -51,10 +51,11 @@ The rules on top of the states (``HaRules``):
   ``ifAdminStatus``): a group on an interface shut by an operator is not an
   alert.
 
-The memory is the server process's: a restart forgets it. An open alert of
-a row in a ``seen`` state then neither raises nor resolves until the row
-reads OK; a row that is gone at that moment has its alert resolved at the
-next poll; a role change across a restart is not reported.
+The memory (rows seen OK, rows in a ``confirm`` state, roles, cluster
+sizes) is saved in the database after each host's read and loaded at the
+first poll after a start (``netcontrol.health_memory``), so a restart
+changes nothing: a row down or gone across it still alerts, and a role
+that changed across it is reported.
 
 Sources, checked against the MIB texts (OIDs worked out from the
 MODULE-IDENTITY and OBJECT IDENTIFIER chain of each module):
@@ -187,22 +188,76 @@ class HaRules:
     interface: bool = False
 
 
-# Per-host memory of this process, by ``(host_id, table key)``: the rows
+# Per-host memory, by ``(host_id, table key)``: the rows
 # seen OK ``{index: (name, monotonic time)}``, the rows in a ``confirm``
 # state at the last poll, the role of each row, and (FortiGate) the largest
-# cluster seen ``(members, monotonic time last seen that large)``.
+# cluster seen ``(members, monotonic time last seen that large)``. The
+# working copy is this process's; it is saved to the database after each
+# host's health read and loaded at the first poll after a start
+# (``netcontrol.health_memory``, ``MEMORY``).
 _SEEN: dict[tuple[int, str], dict[str, tuple[str, float]]] = {}
 _PENDING: dict[tuple[int, str], set[str]] = {}
 _ROLES: dict[tuple[int, str], dict[str, str]] = {}
 _MEMBERS: dict[tuple[int, str], tuple[int, float]] = {}
+# ``{host_id: {table key}}``: the tables a host has memory of.
+_HOST_TABLES: dict[int, set[str]] = {}
 
 
 def forget_all() -> None:
-    """Drop the per-host memory (tests; host ids restart with the database)."""
+    """Drop the per-host memory (tests; host ids restart with the database).
+    The saved copy in the database is left alone."""
     _SEEN.clear()
     _PENDING.clear()
     _ROLES.clear()
     _MEMBERS.clear()
+    _HOST_TABLES.clear()
+
+
+class _HaMemory:
+    """The memory above as rows for ``netcontrol.health_memory``, kind
+    ``<table key>:<part>``: ``seen`` (value the name, the time last seen
+    OK), ``pending`` and ``role`` (value the role) without a time, and
+    ``members`` (key ``cluster``, value the size, the time last seen that
+    large)."""
+
+    name = "ha"
+
+    def dump(self, host_id: int) -> dict[tuple[str, str], tuple[Any, float | None]]:
+        rows: dict[tuple[str, str], tuple[Any, float | None]] = {}
+        for key in _HOST_TABLES.get(host_id, ()):
+            memo = (host_id, key)
+            for index, (name, at) in _SEEN.get(memo, {}).items():
+                rows[(f"{key}:seen", index)] = (name, at)
+            for index in _PENDING.get(memo, ()):
+                rows[(f"{key}:pending", index)] = (None, None)
+            for index, role in _ROLES.get(memo, {}).items():
+                rows[(f"{key}:role", index)] = (role, None)
+            if memo in _MEMBERS:
+                members, at = _MEMBERS[memo]
+                rows[(f"{key}:members", "cluster")] = (members, at)
+        return rows
+
+    def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool:
+        """Put back one row of ``dump`` where the host has none in memory;
+        False for a row to drop (expired, or not one of this memory's)."""
+        table, _, part = kind.rpartition(":")
+        memo = (host_id, table)
+        expired = at is None or time.monotonic() - at > HA_MEMORY_SECONDS
+        if part == "seen" and isinstance(value, str) and not expired and at is not None:
+            _SEEN.setdefault(memo, {}).setdefault(key, (value, at))
+        elif part == "pending":
+            _PENDING.setdefault(memo, set()).add(key)
+        elif part == "role" and isinstance(value, str):
+            _ROLES.setdefault(memo, {}).setdefault(key, value)
+        elif part == "members" and isinstance(value, int) and not expired and at is not None:
+            _MEMBERS.setdefault(memo, (value, at))
+        else:
+            return False
+        _HOST_TABLES.setdefault(host_id, set()).add(table)
+        return True
+
+
+MEMORY = _HaMemory()
 
 
 def _remembered(seen: dict[str, tuple[str, float]], index: str, now: float) -> bool:
@@ -238,6 +293,7 @@ def settle(
         return table
     now = time.monotonic() if now is None else now
     memo = (host_id, key)
+    _HOST_TABLES.setdefault(host_id, set()).add(key)
     seen = _SEEN.setdefault(memo, {})
     pending = _PENDING.get(memo, set())
     roles = _ROLES.setdefault(memo, {})
@@ -704,10 +760,11 @@ FG_STATES: dict[int, tuple[str, str]] = {
 
 
 def _cluster_size(host_id: int, key: str, members: int, now: float) -> int | None:
-    """The largest cluster this process has seen on the host when it now
+    """The largest cluster Plexus has seen on the host when it now
     has fewer members (and was that large within the memory); else None,
     remembering this size."""
     memo = (host_id, key)
+    _HOST_TABLES.setdefault(host_id, set()).add(key)
     known = _MEMBERS.get(memo)
     if known is None or members >= known[0] or now - known[1] > HA_MEMORY_SECONDS:
         _MEMBERS[memo] = (members, now)
