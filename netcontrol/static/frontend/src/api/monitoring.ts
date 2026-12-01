@@ -511,13 +511,19 @@ export function useSlaComplianceHistory(hostId: number | null = null, limit = 20
   });
 }
 
-export function useAvailabilitySummary(groupId: number | null = null, days = 7) {
+export function useAvailabilitySummary(
+  groupId: number | null = null,
+  days = 7,
+  /** Refetch on this interval (ms); the Dashboard passes its refresh interval. */
+  refetchInterval: number | false = false,
+) {
   const params = new URLSearchParams();
   params.set('days', String(days));
   if (groupId) params.set('group_id', String(groupId));
   return useQuery<AvailabilitySummary>({
     queryKey: ['availability-summary', groupId, days],
     queryFn: ({ signal }) => apiRequest(`/availability/summary?${params}`, { signal }),
+    refetchInterval,
   });
 }
 

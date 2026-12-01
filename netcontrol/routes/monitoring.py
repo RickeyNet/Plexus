@@ -1732,7 +1732,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
         return raised
 
 
-async def _annotate_host_reachability(polls: list[dict], scope: dict) -> None:
+async def annotate_host_reachability(polls: list[dict], scope: dict) -> None:
     """Add to each poll row what the Devices tab shows: ``reachability``
     (``down``, ``unreachable`` or ``""``), ``down_since`` and
     ``unreachable_behind`` (the names of the root causes; for a scoped
@@ -2496,7 +2496,7 @@ async def monitoring_polls(
     scope = await group_filter(request)
     polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, search=q, offset=offset, **scope)
     # Down / unreachable behind (the host_down and host_unreachable alerts).
-    await _annotate_host_reachability(polls, scope)
+    await annotate_host_reachability(polls, scope)
     if not with_total:
         return polls
     total = await db.count_latest_monitoring_polls(group_id, search=q, **scope)

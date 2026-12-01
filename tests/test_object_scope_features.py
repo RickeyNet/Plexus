@@ -452,6 +452,42 @@ def test_dashboard_counts_the_scope_only(admin, estate, writer):
     assert admin.get("/api/dashboard").json()["stats"]["total_hosts"] >= 2
 
 
+def test_dashboard_down_device_names_only_the_scope_s_root_cause(admin, estate, writer):
+    """edge-west (group B) is down and edge-east (group A) is unreachable
+    behind it: the dashboard of a user limited to group A says so without
+    the name of the host in group B."""
+    import netcontrol.app as app_module
+    from netcontrol.routes.monitoring import _track_availability_from_poll
+
+    resp = admin.post(
+        f"/api/inventory/{estate['B']}/hosts", json={"hostname": "core-west", "ip_address": "198.51.100.1"}
+    )
+    assert resp.status_code == 201, resp.text
+    core = int(resp.json()["id"])
+
+    async def _seed() -> None:
+        for source, target in ((core, estate["hB"]), (estate["hB"], estate["hA"])):
+            await db.upsert_topology_link(
+                source, "198.51.100.250", f"Gi0/{target}", target, "", f"peer-{target}", "Gi0/1", "cdp"
+            )
+        polls = [(core, "ok")] + [(estate[host], "error") for host in ("hB", "hA")] * 2
+        for host_id, status in polls:
+            poll_id = await db.create_monitoring_poll(host_id, poll_status=status)
+            await _track_availability_from_poll({"host_id": host_id, "poll_status": status, "if_details": []}, poll_id)
+
+    _run(_seed())
+    app_module._dashboard_cache.clear()
+
+    def east(client) -> dict:
+        rows = client.get("/api/dashboard").json()["device_health"]
+        return next(row for row in rows if row["host_id"] == estate["hA"])
+
+    seen = east(writer)
+    assert (seen["reachability"], seen["unreachable_behind"]) == ("unreachable", [])
+    assert seen["down_since"]
+    assert east(admin)["unreachable_behind"] == ["edge-west"]
+
+
 def test_unrestricted_user_sees_everything(admin, estate):
     from mcp_helpers import user_client
 

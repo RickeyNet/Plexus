@@ -32,6 +32,7 @@ device detail page and Network Tools, Traffic Analysis.
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
 | **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
+| **Availability** | The average uptime of the inventory hosts over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 hosts with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
 | **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out). Shown once a polled device has SNMP data | Interface counters from SNMP polls |
 | **Top Talkers** | The 10 IP addresses with the most bytes, by **Source** or **Destination**. With the [optional ASN database](../deploy/DEPLOYMENT.md#netflow-network-labels-optional), public IPs can show their network operator; hover for the full label and ASN. | NetFlow / sFlow collector |
@@ -48,7 +49,7 @@ A panel whose prerequisite is missing is not drawn. It is listed on the
 
 | Panels | Need |
 |---|---|
-| Overall Health, Group Health, Average Response Time, Busiest Interfaces, Devices, Device Health | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
+| Overall Health, Group Health, Availability, Average Response Time, Busiest Interfaces, Devices, Device Health | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
 | Busiest Interfaces, when devices are polled but none has SNMP data | An SNMP profile assigned to an inventory group |
 | Top Talkers | The NetFlow / sFlow collector switched on |
 | Backup Status | A configuration backup policy |
@@ -117,6 +118,28 @@ answer ping only. Assign an SNMP profile to their group for CPU, memory and
 interfaces." For an administrator with the `inventory` feature, the second
 sentence links to the SNMP profiles in **Inventory**. A device that does not
 answer the ping is not counted.
+
+### Down now (Availability panel)
+
+The list holds every device whose last poll failed, the devices the
+**Overall Health** donut counts as down. It shows 8; a link under it opens
+the **Devices** panel with the rest. A device name opens its detail page.
+
+| Badge | Meaning |
+|---|---|
+| **Down** | Plexus reports the host down, and it is the cause of its outage. The row says for how long, and how many listed devices are unreachable behind it |
+| **No answer** | The last poll failed, and the host is not reported down yet. A host is reported down after the number of failed polls in a row set by **Host down after (polls)** in **Settings > Monitoring** (2 by default) |
+| **Unreachable** | Plexus reports the host down behind another down host, which the row names. A user limited to selected inventory groups sees the name only when that host is in one of their groups |
+
+Root causes come first, then failed polls, then the devices behind a root
+cause; within each, the newest outage first. Which host is the cause comes
+from the layer 2 links Plexus discovered; see
+[Monitoring](monitoring.md#host-down-and-unreachable-hosts).
+
+The uptime figures are the ones **Monitoring > Availability** shows as
+**Avg Uptime** for 1 day and 7 days. They need no SNMP: a host that
+answers only the ping has an uptime. A host with no outage on record
+counts as 100%.
 
 ### Needs attention rows
 
@@ -240,7 +263,7 @@ API. The full list is in [API reference](api-reference.md).
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring`, `device_health` (the latest poll of every polled host), `open_alerts` (the newest 50 unacknowledged), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
+| `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring`, `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`), `open_alerts` (the newest 50 unacknowledged), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers |
 | `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |

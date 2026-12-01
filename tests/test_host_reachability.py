@@ -274,7 +274,7 @@ async def test_polls_rows_say_down_or_unreachable_behind(spy_alerts):
     await _fail(ids["dist"], ids["acc1"])
     rows = [{"host_id": ids[name]} for name in ("core", "dist", "acc1")] + [{"host_id": None}]
 
-    await monitoring._annotate_host_reachability(rows, {})
+    await monitoring.annotate_host_reachability(rows, {})
     core, dist, acc1, unpolled = rows
     assert (core["reachability"], core["unreachable_behind"], core["down_since"]) == ("", [], None)
     assert dist["reachability"] == "down" and dist["down_since"]
@@ -282,10 +282,26 @@ async def test_polls_rows_say_down_or_unreachable_behind(spy_alerts):
     assert unpolled["reachability"] == ""
 
     # A caller limited to another group is not told the root cause's name.
-    await monitoring._annotate_host_reachability(rows, {"group_ids": frozenset({other_group})})
+    await monitoring.annotate_host_reachability(rows, {"group_ids": frozenset({other_group})})
     assert (rows[2]["reachability"], rows[2]["unreachable_behind"]) == ("unreachable", [])
-    await monitoring._annotate_host_reachability(rows, {"group_ids": frozenset({ids["group"]})})
+    await monitoring.annotate_host_reachability(rows, {"group_ids": frozenset({ids["group"]})})
     assert rows[2]["unreachable_behind"] == ["dist-01"]
+
+
+async def test_dashboard_device_rows_say_down_since_and_behind(spy_alerts):
+    import netcontrol.app as app_module
+
+    ids = await _site()
+    await _fail(ids["dist"], ids["acc1"])
+
+    payload = await app_module._build_dashboard()
+    rows = {row["host_id"]: row for row in payload.value["device_health"]}
+    assert rows[ids["dist"]]["reachability"] == "down" and rows[ids["dist"]]["down_since"]
+    assert (rows[ids["acc1"]]["reachability"], rows[ids["acc1"]]["unreachable_behind"]) == (
+        "unreachable",
+        ["dist-01"],
+    )
+    assert (rows[ids["core"]]["reachability"], rows[ids["core"]]["down_since"]) == ("", None)
 
 
 async def test_sweep_runs_the_evaluation_with_its_suppressions(monkeypatch):

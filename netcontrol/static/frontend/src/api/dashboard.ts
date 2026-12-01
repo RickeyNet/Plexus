@@ -37,6 +37,12 @@ export interface DeviceHealth {
   /** The ping of the last poll; null when no ping ran. */
   icmp_alive?: boolean | number | null;
   icmp_rtt_ms?: number | null;
+  /** Reported down: `down` (a root cause), `unreachable` (behind a down host), or "" when neither. */
+  reachability?: 'down' | 'unreachable' | '';
+  /** When the outage began (backend time), for a host reported down. */
+  down_since?: string | null;
+  /** For `unreachable`: the names of the down hosts it is behind. */
+  unreachable_behind?: string[];
 }
 
 export interface DashboardAlert {

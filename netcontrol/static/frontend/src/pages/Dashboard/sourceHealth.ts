@@ -12,7 +12,9 @@ import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 export const SOURCES_LINK = '/topology?sources=1';
 /** Id of the integrations panel on Monitoring -> Availability. */
 export const TOPOLOGY_AVAILABILITY_ANCHOR = 'topology-availability';
-export const TOPOLOGY_AVAILABILITY_LINK = `/monitoring/availability#${TOPOLOGY_AVAILABILITY_ANCHOR}`;
+/** Monitoring -> Availability: the uptime and outages of the inventory hosts. */
+export const AVAILABILITY_LINK = '/monitoring/availability';
+export const TOPOLOGY_AVAILABILITY_LINK = `${AVAILABILITY_LINK}#${TOPOLOGY_AVAILABILITY_ANCHOR}`;
 /** Query parameter of that panel naming the source it opens filtered to. */
 export const AVAILABILITY_SOURCE_PARAM = 'source';
 /** Query parameter of that panel naming the entity type it opens filtered to. */
@@ -156,7 +158,7 @@ export function topologyAvailabilityLink(ref?: AvailabilitySourceRef | null, fil
   if (filter.entityType) params.set(AVAILABILITY_TYPE_PARAM, filter.entityType);
   if (filter.state) params.set(AVAILABILITY_STATE_PARAM, filter.state);
   const query = params.toString();
-  return query ? `/monitoring/availability?${query}#${TOPOLOGY_AVAILABILITY_ANCHOR}` : TOPOLOGY_AVAILABILITY_LINK;
+  return query ? `${AVAILABILITY_LINK}?${query}#${TOPOLOGY_AVAILABILITY_ANCHOR}` : TOPOLOGY_AVAILABILITY_LINK;
 }
 
 /** Reads the `?source=` value topologyAvailabilityLink writes; null when absent or malformed. */

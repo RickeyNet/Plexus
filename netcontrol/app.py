@@ -309,6 +309,7 @@ from netcontrol.routes.monitoring import (
     _run_monitoring_poll_once,
     _sla_rollup_loop,
     admin_router as monitoring_admin_router,
+    annotate_host_reachability,
     router as monitoring_router,
 )
 from netcontrol.routes.network_objects import (
@@ -2678,6 +2679,8 @@ async def _build_dashboard() -> JsonPayload:
         critical_open_alert_count(),
         dashboard_topology_summary(),
     )
+    # Down since when, and behind which down host (the Availability panel).
+    await annotate_host_reachability(latest_polls, {})
     return JsonPayload(
         {
             "stats": stats,
@@ -2700,6 +2703,8 @@ async def dashboard(request: Request) -> dict:
     if scope.restricted:
         # Limited to selected inventory groups: computed over its scope, uncached.
         data = await scoped_dashboard_data(scope, username)
+        # Names only the down hosts of the caller's own groups.
+        await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)
         if await caller_features(request) is None:
