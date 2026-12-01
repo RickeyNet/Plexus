@@ -83,6 +83,13 @@ _SECONDS_PER_DAY = 86400
 BREAKER_MIN_ACCOUNTS = 5
 BREAKER_SHARE = 0.25
 
+
+def breaker_limit(checked: int) -> int:
+    """The most accounts one run disables when it looked at ``checked``
+    (shared with the idle rule, ``netcontrol.idle_accounts``)."""
+    return max(BREAKER_MIN_ACCOUNTS, int(checked * BREAKER_SHARE))
+
+
 # How long the loop waits before it looks at the settings again while the
 # re-check is off.
 IDLE_SLEEP_SECONDS = 300
@@ -486,7 +493,7 @@ async def _run(run: RunState, ldap_cfg: dict) -> dict | None:
             to_disable.append((user, reason))
         run.pending[user_id] = reason
 
-    limit = max(BREAKER_MIN_ACCOUNTS, int(len(checks) * BREAKER_SHARE))
+    limit = breaker_limit(len(checks))
     disabled = 0
     if len(to_disable) > limit:
         await _refuse_run(

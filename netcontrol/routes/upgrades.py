@@ -72,6 +72,7 @@ from netcontrol.routes.shared import (
     require_owner_or_admin,
     resolve_state_root,
     service_credential,
+    unattended_refusal,
     uploaded_file,
     verify_ws_session,
 )
@@ -147,7 +148,9 @@ async def _resolve_campaign_credential(
     # never gets the service credential.
     creator = (created_by or "").strip()
     creator_user = await db.get_user_by_username(creator) if creator else None
-    creator_is_admin = bool(creator_user and creator_user.get("role") == "admin" and not creator_user.get("disabled"))
+    creator_is_admin = bool(
+        creator_user and creator_user.get("role") == "admin" and not unattended_refusal(creator_user)
+    )
     if creator_is_admin and cred.get("is_service"):
         return cred
     try:

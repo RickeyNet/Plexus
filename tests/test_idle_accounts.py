@@ -175,7 +175,7 @@ async def test_the_last_enabled_admin_is_kept():
 
     outcome = await idle_accounts.run_idle_check()
 
-    assert outcome == {"checked": 1, "disabled": 0, "kept": 1}
+    assert outcome == {"checked": 1, "disabled": 0, "kept": 1, "held": 0}
     assert not (await _row(user_id))["disabled"]
     assert await _idle_events() == []
     # Audited when it starts, not once per run.
@@ -239,7 +239,7 @@ async def test_a_lowered_limit_applies_after_the_grace_period(monkeypatch):
     outcome = await idle_accounts.run_idle_check()
 
     # The limit from before still applies: only the account past 90 days.
-    assert outcome == {"checked": 2, "disabled": 1, "kept": 0}
+    assert outcome == {"checked": 2, "disabled": 1, "kept": 0, "held": 0}
     assert (await _row(old))["disabled"] and not (await _row(between))["disabled"]
     (event,) = await _events("idle_rule.limit_stricter")
     assert event["category"] == "auth" and event["user"] == "scheduler"
@@ -311,6 +311,67 @@ def test_saving_a_lower_limit_starts_the_grace_period(monkeypatch, request):
     assert "1 account(s) not used for that long are disabled then: sam (SAML)." in waiting
     # Not also named as past the limit in effect, which is still 90 days.
     assert not any("are still enabled" in w for w in warnings)
+
+
+# ── a run that would disable many accounts waits ─────────────────────────────
+
+
+async def _six_accounts(idle_days: float) -> list[int]:
+    """One more than a run disables (``ldap_recheck.breaker_limit``)."""
+    return [await _account(f"user{n}", "ldap", idle_days=idle_days) for n in range(6)]
+
+
+async def _disabled(user_ids: list[int]) -> int:
+    # A list, not a generator: ``await`` in a generator makes it asynchronous.
+    return len([user_id for user_id in user_ids if (await _row(user_id))["disabled"]])
+
+
+async def test_a_run_that_would_disable_many_accounts_waits():
+    # A database restored from an old backup, or a clock that jumped.
+    user_ids = await _six_accounts(100)
+
+    assert await idle_accounts.run_idle_check() == {"checked": 6, "disabled": 0, "kept": 0, "held": 6}
+    assert await _disabled(user_ids) == 0
+    (event,) = await _events("idle_rule.run_held")
+    assert event["category"] == "auth" and event["user"] == "scheduler"
+    assert event["detail"].startswith(
+        "6 of 6 accounts are past the idle limit of 90 days, more than the 5 one run disables: they are disabled from "
+    )
+    (warning,) = await admin_module._idle_account_warnings()
+    assert "That is more than the 5 one hourly check disables, so they are disabled from " in warning
+
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS - 1)))["held"] == 6
+    assert await _disabled(user_ids) == 0
+    assert len(await _events("idle_rule.run_held")) == 1
+
+    outcome = await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS + 1))
+    assert outcome == {"checked": 6, "disabled": 6, "kept": 0, "held": 0}
+    assert (await idle_accounts.load_state()).held_at == ""
+
+
+async def test_a_raised_limit_ends_the_wait_of_a_run(monkeypatch):
+    user_ids = await _six_accounts(100)
+    assert (await idle_accounts.run_idle_check())["held"] == 6
+
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 120)
+    assert (await idle_accounts.run_idle_check())["held"] == 0
+    assert (await idle_accounts.load_state()).held_at == ""
+    assert await _disabled(user_ids) == 0
+
+
+async def test_the_change_of_the_limit_announces_the_number(monkeypatch):
+    user_ids = await _six_accounts(50)
+    await idle_accounts.note_limit()  # the rule has run with 90 days before
+
+    monkeypatch.setitem(state.LOGIN_RULES, "external_idle_days", 30)
+    assert (await idle_accounts.run_idle_check())["disabled"] == 0
+    rule = await idle_accounts.load_state()
+    assert rule.held_at == rule.stricter_at != ""
+
+    # The grace period was the wait: no second one after it.
+    assert (await idle_accounts.run_idle_check(_later(idle_accounts.GRACE_HOURS + 1)))["disabled"] == 6
+    assert await _disabled(user_ids) == 6
+    assert await _events("idle_rule.run_held") == []
 
 
 # ── security check ───────────────────────────────────────────────────────────

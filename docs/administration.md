@@ -424,6 +424,13 @@ to present it.
   an admin's session runs out at the usual limit. AI access tokens owned
   by such an account are refused
   for as long as its sign-in is not in use and work again when it is.
+  The same holds for work that runs in its name without a session, an
+  admin's included: a queued job, a backup policy or another schedule it
+  created is refused its credential when it starts (audited as
+  `credential` / `use_denied`, "Submitter account belongs to a sign-in
+  that is not in use"), and a chat identity mapped to it counts as not
+  linked. Hand such schedules to an account that can sign in before a
+  provider is taken out of use.
   The security check names the enabled accounts of a sign-in that is not
   in use: disable or delete those of people who left, and give the others
   another sign-in (`auth_provider`, above).
@@ -443,6 +450,14 @@ to present it.
   `idle_rule.limit_stricter` with the time it applies and the number of
   accounts past it, and the security check names those accounts, so a
   mistyped number can be taken back. A higher limit applies at once.
+  One hourly check disables at most 5 accounts, or a quarter of the
+  external accounts if that is more. With more than that past the limit
+  it disables nobody for 24 hours, counted from the check that first saw
+  them (audited as `auth` / `idle_rule.run_held`) or from the change of
+  the limit that announced the number, and the security check names the
+  accounts and the time. That many at once follow a lowered limit, a
+  database restored from an old backup or a server clock that jumped:
+  raise the limit or set it to 0 before then to keep the accounts.
   After an upgrade the
   clock of existing accounts starts at the upgrade. The security check
   warns when the rule is off while external accounts exist, names the

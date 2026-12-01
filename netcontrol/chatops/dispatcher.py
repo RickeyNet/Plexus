@@ -21,7 +21,7 @@ from netcontrol.chatops.commands import ChatUser, CommandError, Invocation
 from netcontrol.chatops.replies import Reply, error
 from netcontrol.mcp.dispatch import rate_limited
 from netcontrol.object_scope import scope_for_user
-from netcontrol.routes.shared import _audit
+from netcontrol.routes.shared import _audit, unattended_refusal
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.chatops")
@@ -54,8 +54,9 @@ async def resolve_user(platform: str, identities: list[str], display_name: str =
     """The chat identity (``identities[0]`` is the platform's user id; the
     rest are e-mail addresses) as a ``ChatUser``, mapped when a mapping
     matches any of them and the Plexus user still exists and may sign in:
-    a disabled account, or one that must change its password first, is
-    treated as unmapped, as its sessions and tokens are refused."""
+    a disabled account, one of a sign-in that is not in use, or one that
+    must change its password first, is treated as unmapped, as its
+    sessions and tokens are refused."""
     from netcontrol.routes.auth import _get_user_features
 
     chat_id = next((i for i in identities if i), "")
@@ -63,7 +64,7 @@ async def resolve_user(platform: str, identities: list[str], display_name: str =
     if mapping is None:
         return ChatUser(platform=platform, chat_user_id=chat_id, chat_user_name=display_name)
     user = await db.get_user_by_id(int(mapping["user_id"]))
-    if not user or user.get("disabled") or user.get("must_change_password"):
+    if user is None or unattended_refusal(user) or user.get("must_change_password"):
         return ChatUser(platform=platform, chat_user_id=chat_id, chat_user_name=display_name)
     return ChatUser(
         platform=platform,

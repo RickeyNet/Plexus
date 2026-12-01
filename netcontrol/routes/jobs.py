@@ -76,6 +76,7 @@ from netcontrol.routes.shared import (
     limit_websocket,
     require_credential_access,
     require_owner_or_admin,
+    unattended_refusal,
     verify_ws_session,
 )
 from netcontrol.telemetry import configure_logging
@@ -428,11 +429,12 @@ async def _launcher_is_admin(launched_by: str | None) -> bool:
     """Whether the launcher of a job is (still) an admin: an enabled admin
     account, or the server API token (admin-equivalent), whose jobs are
     stored under its reserved name, which no account holds. Fails closed on
-    an unknown or disabled user."""
+    an unknown or disabled user, and on one of a sign-in that is not in use
+    (``unattended_refusal``)."""
     user = await db.get_user_by_username(launched_by) if launched_by else None
     if user is None:
         return launched_by == API_TOKEN_USER
-    return bool(not user.get("disabled") and user.get("role") == "admin")
+    return bool(not unattended_refusal(user) and user.get("role") == "admin")
 
 
 async def _launcher_may_run(playbook: dict, launched_by: str | None) -> bool:

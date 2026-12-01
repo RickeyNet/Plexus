@@ -17,6 +17,13 @@ A stricter limit (a lower number, or the rule switched on) applies
 ``GRACE_HOURS`` after the change; until then the limit that was in effect
 before keeps applying. A mistyped number therefore disables nobody at the
 next run, and the security check names the accounts it would disable.
+
+A run that would disable more accounts than the breaker of the LDAP
+re-check allows (``ldap_recheck.breaker_limit``) disables nobody for
+``GRACE_HOURS`` from the run that first saw it, or from the change of the
+limit that announced it. That many accounts at once follow a lowered limit,
+a database restored from an old backup or a clock that jumped; the wait
+gives an admin the time to see which.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ from datetime import UTC, datetime, timedelta
 import routes.database as db
 
 import netcontrol.routes.state as state
-from netcontrol.ldap_recheck import AUDIT_USER
+from netcontrol.ldap_recheck import AUDIT_USER, breaker_limit
 from netcontrol.mcp.tools._common import db_time
 from netcontrol.routes.shared import _audit
 from netcontrol.telemetry import configure_logging
@@ -38,7 +45,8 @@ LOGGER = configure_logging("plexus.idle_accounts")
 INTERVAL_SECONDS = 3600
 # The security check names the accounts that are disabled within this many days.
 WARN_WITHIN_DAYS = 14
-# A stricter limit applies this long after the change.
+# A stricter limit applies this long after the change, and a run that would
+# disable more accounts than the breaker allows waits this long.
 GRACE_HOURS = 24
 # The ``auth_settings`` row that holds ``RuleState``.
 STATE_KEY = "idle_rule_state"
@@ -61,6 +69,10 @@ class RuleState:
     # kept: an account that stays as it is would otherwise write one audit
     # row per run.
     kept_noted: set[int] = field(default_factory=set)
+    # When a run first saw more accounts past the limit than one run
+    # disables, or the limit that brought them was set (UTC); "" while no
+    # run waits.
+    held_at: str = ""
 
     def stored(self) -> dict:
         """The form kept in the database."""
@@ -69,7 +81,15 @@ class RuleState:
             "previous": self.previous,
             "stricter_at": self.stricter_at,
             "kept_noted": sorted(self.kept_noted),
+            "held_at": self.held_at,
         }
+
+    def held_until(self) -> datetime | None:
+        """Until when a run that would disable more accounts than the
+        breaker allows disables nobody (aware UTC); None while none
+        waits."""
+        seen = db_time(self.held_at)
+        return seen + timedelta(hours=GRACE_HOURS) if seen else None
 
     def applies_from(self) -> datetime | None:
         """When the limit last seen starts to apply (aware UTC); None when
@@ -89,6 +109,7 @@ async def load_state() -> RuleState:
             previous=max(0, int(stored.get("previous") or 0)),
             stricter_at=str(stored.get("stricter_at") or ""),
             kept_noted={int(user_id) for user_id in stored.get("kept_noted") or []},
+            held_at=str(stored.get("held_at") or ""),
         )
     except AttributeError, TypeError, ValueError:
         LOGGER.warning("idle accounts: the stored state of the rule cannot be read; starting over")
@@ -125,7 +146,11 @@ async def note_limit(now: datetime | None = None) -> RuleState:
         rule.previous = limit_in_effect(rule, rule.limit, now)
         rule.stricter_at = now.strftime(_FMT)
         applies = (now + timedelta(hours=GRACE_HOURS)).strftime("%Y-%m-%d %H:%M")
-        past = sum(1 for account in await covered_accounts() if idle_since(account, now) >= limit)
+        accounts = await covered_accounts()
+        past = sum(1 for account in accounts if idle_since(account, now) >= limit)
+        # The audit row below announces the number, so the wait of a run
+        # that would disable that many ends with the grace period.
+        rule.held_at = rule.stricter_at if past > breaker_limit(len(accounts)) else ""
         was = f"{rule.previous} days" if rule.previous else "off"
         LOGGER.warning(
             "idle accounts: limit changed from %s to %d days; it applies from %s UTC (%d account(s) past it)",
@@ -189,19 +214,21 @@ def idle_since(account: dict, now: datetime) -> float:
 async def run_idle_check(now: datetime | None = None) -> dict | None:
     """One run of the rule. None when it is off (or a limit just set does
     not apply yet and none did before); otherwise the counts ``checked``,
-    ``disabled`` and ``kept`` (the last enabled admin, past the limit but
-    not disabled)."""
+    ``disabled``, ``kept`` (the last enabled admin, past the limit but
+    not disabled) and ``held`` (accounts past the limit that a run which
+    waits did not disable, see ``_held``)."""
     now = now or datetime.now(UTC)
     rule = await note_limit(now)
     limit = limit_in_effect(rule, idle_days(), now)
     if not limit:
         return None
-    checked = disabled = 0
+    accounts = await covered_accounts()
+    due = [account for account in accounts if idle_since(account, now) >= limit]
+    if await _held(rule, len(accounts), len(due), limit, now, settled=limit == idle_days()):
+        return {"checked": len(accounts), "disabled": 0, "kept": len(rule.kept_noted), "held": len(due)}
+    disabled = 0
     kept: set[int] = set()
-    for account in await covered_accounts():
-        checked += 1
-        if idle_since(account, now) < limit:
-            continue
+    for account in due:
         user_id = int(account["id"])
         name = str(account["username"])
         provider = str(account.get("auth_provider") or "")
@@ -237,7 +264,54 @@ async def run_idle_check(now: datetime | None = None) -> dict | None:
         # it comes back.
         rule.kept_noted = kept
         await db.set_auth_setting(STATE_KEY, rule.stored())
-    return {"checked": checked, "disabled": disabled, "kept": len(kept)}
+    return {"checked": len(accounts), "disabled": disabled, "kept": len(kept), "held": 0}
+
+
+async def _held(rule: RuleState, checked: int, due: int, limit: int, now: datetime, *, settled: bool) -> bool:
+    """Whether this run disables nobody because ``due`` of the ``checked``
+    accounts are past the limit, more than one run disables
+    (``breaker_limit``). The wait starts at the first such run (audited as
+    ``auth`` / ``idle_rule.run_held``) or at the change of the limit that
+    announced the number (``note_limit``) and lasts ``GRACE_HOURS``; the
+    run after it goes ahead. A run with fewer accounts past the limit ends
+    the wait, unless a stricter limit does not apply yet (``settled`` is
+    False): that run still judges by the limit from before."""
+    most = breaker_limit(checked)
+    if due <= most:
+        if rule.held_at and settled:
+            rule.held_at = ""
+            await db.set_auth_setting(STATE_KEY, rule.stored())
+        return False
+    until = rule.held_until()
+    if until is None:
+        rule.held_at = now.strftime(_FMT)
+        until = now + timedelta(hours=GRACE_HOURS)
+        await db.set_auth_setting(STATE_KEY, rule.stored())
+        applies = until.strftime("%Y-%m-%d %H:%M")
+        LOGGER.warning(
+            "idle accounts: %d of %d accounts are past the limit of %d days, more than the %d one run disables; "
+            "nobody is disabled before %s UTC",
+            due,
+            checked,
+            limit,
+            most,
+            applies,
+        )
+        await _audit(
+            "auth",
+            "idle_rule.run_held",
+            user=AUDIT_USER,
+            detail=f"{due} of {checked} accounts are past the idle limit of {limit} days, more than the {most} "
+            f"one run disables: they are disabled from {applies} UTC",
+        )
+        return True
+    if now < until:
+        return True
+    # Announced for long enough: this run goes ahead, and a later one with
+    # that many accounts waits again.
+    rule.held_at = ""
+    await db.set_auth_setting(STATE_KEY, rule.stored())
+    return False
 
 
 async def run_scheduled() -> dict | None:

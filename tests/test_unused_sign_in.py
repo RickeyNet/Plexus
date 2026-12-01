@@ -1,7 +1,8 @@
 """Accounts of an external sign-in that is no longer in use (another
 password provider chosen, or the provider switched off): saving the
-settings ends their sessions, their AI access tokens are refused while it
-lasts, and the security check names them. Every name is invented.
+settings ends their sessions, their AI access tokens and the work that
+runs in their name without a session are refused while it lasts, and the
+security check names them. Every name is invented.
 """
 
 from __future__ import annotations
@@ -12,9 +13,13 @@ import netcontrol.routes.admin as admin_module
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db_module
+from fastapi import HTTPException
+from netcontrol.chatops import dispatcher
 from netcontrol.mcp import auth as mcp_auth
+from netcontrol.routes import jobs as jobs_module
 from netcontrol.routes.auth import sign_in_in_use
-from netcontrol.routes.shared import session_rejection
+from netcontrol.routes.shared import require_credential_access, session_rejection
+from routes.crypto import encrypt
 
 from mcp_helpers import CsrfClient, admin_client, user_client
 
@@ -206,6 +211,63 @@ async def test_a_token_is_refused_while_its_owners_sign_in_is_not_in_use(monkeyp
     assert await mcp_auth.resolve_token(ldap_token) is not None
 
 
+# ── work that runs without a session ─────────────────────────────────────────
+
+
+async def _owned_credential(owner: int, name: str) -> int:
+    return await db_module.create_credential(name, "netops", encrypt("Owner-Only-Pw-1"), owner_id=owner)
+
+
+async def test_queued_and_scheduled_work_is_refused_while_the_sign_in_is_not_in_use(monkeypatch):
+    lars = await db_module.create_user("lars", "hash", "salt", auth_provider="ldap")
+    lena = await db_module.create_user("lena", "hash", "salt")
+    ldap_cred, local_cred = await _owned_credential(lars, "lars-ssh"), await _owned_credential(lena, "lena-ssh")
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("ldap", ldap=True))
+    assert (await require_credential_access(ldap_cred, submitter_username="lars"))["id"] == ldap_cred
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("radius", radius=True, ldap=True))
+    with pytest.raises(HTTPException) as exc:
+        await require_credential_access(ldap_cred, submitter_username="lars")
+    assert exc.value.status_code == 403
+    assert exc.value.detail == "Submitter account belongs to a sign-in that is not in use"
+    assert (await require_credential_access(local_cred, submitter_username="lena"))["id"] == local_cred
+
+    # Using the sign-in again lets the work run again.
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("ldap", ldap=True))
+    assert (await require_credential_access(ldap_cred, submitter_username="lars"))["id"] == ldap_cred
+
+
+async def test_an_admins_unattended_work_is_refused_too(monkeypatch):
+    """The session of an admin is left (to put the settings back); work
+    that runs without one is not."""
+    await db_module.create_user("ada", "hash", "salt", role="admin", auth_provider="ldap")
+    service = await db_module.create_credential("svc", "svc-login", encrypt("Svc-Pw-1"), is_service=True)
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("ldap", ldap=True))
+    assert await jobs_module._launcher_is_admin("ada") is True
+    assert await require_credential_access(service, submitter_username="ada", allow_service=True)
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("local", ldap=True))
+    assert await jobs_module._launcher_is_admin("ada") is False
+    with pytest.raises(HTTPException) as exc:
+        await require_credential_access(service, submitter_username="ada", allow_service=True)
+    assert exc.value.status_code == 403
+
+
+async def test_a_chat_identity_is_unmapped_while_the_sign_in_is_not_in_use(monkeypatch):
+    tess = await db_module.create_user("tess", "hash", "salt", auth_provider="tacacs")
+    await db_module.create_chatops_user_mapping(
+        platform="slack", chat_user_id="U0EXAMPLE7", chat_label="", user_id=tess, created_by="admin"
+    )
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("tacacs", tacacs=True))
+    assert (await dispatcher.resolve_user("slack", ["U0EXAMPLE7"])).user is not None
+
+    monkeypatch.setattr(state, "AUTH_CONFIG", _config("local", tacacs=True))
+    assert (await dispatcher.resolve_user("slack", ["U0EXAMPLE7"])).user is None
+
+
 # ── security check ───────────────────────────────────────────────────────────
 
 
@@ -221,6 +283,7 @@ async def test_the_security_check_names_the_accounts_of_a_sign_in_not_in_use():
     radius, tacacs = await admin_module._unused_sign_in_warnings(_config("ldap", ldap=True))
     assert radius.startswith("2 enabled account(s) belong to the RADIUS sign-in, which is not in use: ravi, rita.")
     assert "AI access tokens are refused" in radius
+    assert "jobs, schedules and chat commands in their name do not run" in radius
     assert tacacs.startswith("1 enabled account(s) belong to the TACACS+ sign-in, which is not in use: tess.")
 
     assert await admin_module._unused_sign_in_warnings(_config("radius", radius=True, tacacs=True)) == [

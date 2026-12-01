@@ -528,7 +528,9 @@ async def _ldap_recheck_refused_warnings(auth_config: dict) -> list[str]:
 async def _unused_sign_in_warnings(auth_config: dict) -> list[str]:
     """One warning per external sign-in that is not in use but still has
     enabled accounts, naming them: they cannot sign in, their AI access
-    tokens are refused, and nothing checks them against their provider."""
+    tokens are refused, work in their name does not run
+    (``shared.unattended_refusal``), and nothing checks them against their
+    provider."""
     by_provider: dict[str, list[str]] = {}
     for user in await db.get_all_users():
         provider = str(user.get("auth_provider") or "")
@@ -536,9 +538,9 @@ async def _unused_sign_in_warnings(auth_config: dict) -> list[str]:
             by_provider.setdefault(provider, []).append(str(user["username"]))
     return [
         f"{len(names)} enabled account(s) belong to the {_PROVIDER_LABELS.get(provider, provider)} sign-in, "
-        f"which is not in use: {_listed_names(names)}. They cannot sign in and their AI access tokens are "
-        "refused. Disable or delete the accounts of people who left; give the others another sign-in under "
-        "Edit User Account."
+        f"which is not in use: {_listed_names(names)}. They cannot sign in, their AI access tokens are "
+        "refused, and jobs, schedules and chat commands in their name do not run. Disable or delete the "
+        "accounts of people who left; give the others another sign-in under Edit User Account."
         for provider, names in sorted(by_provider.items())
     ]
 
@@ -590,7 +592,24 @@ async def _idle_account_warnings() -> list[str]:
             f"{len(soon)} external account(s) will be disabled for inactivity within "
             f"{idle_accounts.WARN_WITHIN_DAYS} days: {_listed_names(soon)}. A sign-in keeps an account."
         )
-    if past:
+    most = ldap_recheck.breaker_limit(len(accounts))
+    if len(past) > most:
+        # The hourly check waits before it disables this many
+        # (``idle_accounts._held``); until its first run saw them, the wait
+        # has no end yet.
+        held_until = rule.held_until()
+        when = (
+            f"from {held_until.strftime('%Y-%m-%d %H:%M')} UTC"
+            if held_until
+            else f"{idle_accounts.GRACE_HOURS} hours after the next hourly check"
+        )
+        warnings.append(
+            f"{len(past)} external account(s) have not been used for {in_effect} days or more and are still "
+            f"enabled: {_listed_names(past)}. That is more than the {most} one hourly check disables, so they "
+            f"are disabled {when}. Check the server's clock and whether the database was restored from an old "
+            "backup; raise the idle limit or set it to 0 before then to keep the accounts."
+        )
+    elif past:
         warnings.append(
             f"{len(past)} external account(s) have not been used for {in_effect} days or more and are still "
             f"enabled: {_listed_names(past)}. The last enabled admin is never disabled for inactivity; the "

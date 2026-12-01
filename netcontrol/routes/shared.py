@@ -671,6 +671,26 @@ def session_rejection(session: dict, user: dict | None) -> str | None:
     return None
 
 
+def unattended_refusal(user: dict | None) -> str:
+    """Why nothing may run in the name of ``user`` without a session of
+    theirs (work queued or scheduled earlier, an AI access token, a chat
+    command), or "" when it may. The text continues "The account ...".
+
+    A disabled account runs nothing. Neither does one of an external
+    sign-in that is not in use (``state.sign_in_in_use``): nobody can sign
+    in to it and nothing checks it against its provider. Admins are not
+    left out here, unlike in ``session_rejection``: putting the settings
+    back needs a session, not unattended work.
+    """
+    if not user:
+        return "is no longer valid"
+    if user.get("disabled"):
+        return "is disabled"
+    if not state.sign_in_in_use(str(user.get("auth_provider") or ""), state.AUTH_CONFIG):
+        return "belongs to a sign-in that is not in use"
+    return ""
+
+
 # ── Object-level authorization (ownership) ───────────────────────────────────
 
 
@@ -842,10 +862,12 @@ async def require_credential_access(
         if not user:
             # Submitter no longer exists (deleted account). Fail closed.
             raise await _deny(403, "Submitter account is no longer valid", cred)
-        if user.get("disabled"):
-            # A disabled account runs nothing: its sessions and tokens are
-            # refused, and so is work it queued or scheduled earlier.
-            raise await _deny(403, "Submitter account is disabled", cred)
+        refusal = unattended_refusal(user)
+        if refusal:
+            # A disabled account, or one of a sign-in that is not in use,
+            # runs nothing: its sessions and tokens are refused, and so is
+            # work it queued or scheduled earlier.
+            raise await _deny(403, f"Submitter account {refusal}", cred)
         if is_service_cred:
             if user.get("role") == "admin":
                 return await _allow(cred, override="admin-service-cred")

@@ -20,9 +20,9 @@ from datetime import UTC, date, datetime, timedelta
 
 import routes.database as db
 
-import netcontrol.routes.state as state
 from netcontrol.object_scope import scope_for_user
-from netcontrol.routes.auth import _get_user_features, sign_in_in_use
+from netcontrol.routes.auth import _get_user_features
+from netcontrol.routes.shared import unattended_refusal
 
 TOKEN_PREFIX = "plx_mcp_"  # nosec B105 - a public prefix, not a credential
 CATEGORIES = ("inventory", "configs", "compliance", "monitoring", "topology", "software", "traffic", "audit")
@@ -135,9 +135,7 @@ async def resolve_token(plaintext: str) -> McpContext | None:
     if row.get("revoked_at") or is_expired(str(row.get("expires_at") or "")):
         return None
     owner = await db.get_user_by_id(int(row["owner_user_id"]))
-    if not owner or owner.get("disabled"):
-        return None
-    if not sign_in_in_use(str(owner.get("auth_provider") or ""), state.AUTH_CONFIG):
+    if owner is None or unattended_refusal(owner):
         return None
     return McpContext(
         token_id=int(row["id"]),
