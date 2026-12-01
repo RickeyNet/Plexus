@@ -374,7 +374,11 @@ Resolved when the host answers again or its class changes; suppressions
 apply; hosts awaiting address confirmation are never reported down. It
 reads only the poll result and the neighbor links, so it does not depend
 on the vendor; a host with no stored neighbor link (neither it nor a
-neighbor answered CDP or LLDP) is always its own root cause.
+neighbor answered CDP or LLDP) is always its own root cause. A poll fails
+for a host with no SNMP profile and no service credential too: the ping
+that got no reply decides, when the host gave no SNMP, SSH or API answer
+(`icmp_down_detection`, on by default; not for a host the FDM poller
+reads), so down detection needs no per-vendor setup.
 `netcontrol/host_reachability.py`;
 `docs/monitoring.md#host-down-and-unreachable-hosts`.
 
