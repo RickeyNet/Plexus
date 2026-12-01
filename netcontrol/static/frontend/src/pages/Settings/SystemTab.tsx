@@ -1,11 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   type CheckResult,
   type CurrentVersion,
   type UpdateChannel,
-  type UpdateProgress,
   type UpdatesConfig,
+  formatVersion,
+  isSameVersion,
   isUpdateBusy,
   useAppVersion,
   useApplyUpdate,
@@ -21,9 +22,11 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { useSecondsSince } from '@/lib/useSecondsSince';
 
 import { SaveBar } from './SaveBar';
 import { FormStatus } from './StatusLine';
+import { AGENT_MISSING, UpdateProgressPanel } from './UpdateProgressPanel';
 import { useSavedDraft } from './useSavedDraft';
 
 const CHANNEL_LABELS: Record<UpdateChannel, string> = {
@@ -37,17 +40,21 @@ const CHANNEL_HELP: Record<UpdateChannel, string> = {
   release:
     'Polls api.github.com for the latest tagged release. Install pulls the matching image (<image repo>:<tag>). Requires outbound HTTPS to github.com and the registry.',
   edge:
-    'Compares the head of the tracked branch on GitHub with this build. Install pulls <image repo>:edge, which CI publishes after every green push to main.',
+    'Compares this build with the newest commit of the tracked branch that passed CI on GitHub. Install pulls the image CI published for that commit (<image repo>:sha-<commit>). A commit whose CI run failed or is still going is not offered.',
   git:
     'Runs `git fetch` on the configured remote/branch and reports how many commits HEAD is behind. Install checks out the branch and rebuilds the image on the host (slow on small servers).',
   disabled:
     'No upstream checks and no in-app install. Use this for air-gapped installs; upgrade via `bash deploy/upgrade.sh --image …` on the host.',
 };
 
-const AGENT_MISSING =
-  'Host updater not installed — run deploy/bootstrap.sh on the server to enable in-app installs.';
-
 const mutedSmall = { fontSize: '0.78rem' } as const;
+
+/** Seconds between a successful watched update and the page reload. */
+const RELOAD_DELAY_S = 5;
+
+function reloadPage() {
+  window.location.reload();
+}
 
 export function SystemTab() {
   const { confirm } = useDialogs();
@@ -68,7 +75,11 @@ export function SystemTab() {
   // the updater's result.json for this request ends the watch either way.
   const [watch, setWatch] = useState<{ id: string; base: CurrentVersion } | null>(null);
 
-  const appVersion = useAppVersion(watch != null);
+  // Set when the watched update succeeded: the page reloads RELOAD_DELAY_S
+  // later. `watch` lives in memory only, so the reloaded page cannot loop.
+  const [reloadDue, setReloadDue] = useState(false);
+
+  const appVersion = useAppVersion({ fast: watch != null });
   const progress = progressQ.data;
   if (watch) {
     const v = appVersion.data;
@@ -76,20 +87,36 @@ export function SystemTab() {
       progress?.result?.id === watch.id && progress.result.status !== 'running'
         ? progress.result
         : null;
-    const moved = v != null && (v.version !== watch.base.version || v.git_sha !== watch.base.git_sha);
+    const moved = v != null && !isSameVersion(v, watch.base);
     if (finished?.status === 'failed') {
       setWatch(null);
       setActionMsg(`Update failed: ${finished.message}`);
-    } else if (moved || finished) {
+    } else if (finished) {
+      // Only the updater's result ends a good run: the new version answers
+      // before the host has checked it, and a failed check puts the
+      // previous one back.
       const now = moved ? v : (progress?.current ?? v);
       setWatch(null);
-      setActionMsg(
-        now
-          ? `Restarted into v${now.version}${now.git_sha ? ` (${now.git_sha})` : ''}. Reload the page to load the new interface.`
-          : 'Update finished.',
-      );
+      setActionMsg(now ? `Restarted into ${formatVersion(now)}.` : 'Update finished.');
+      setReloadDue(true);
     }
   }
+  const watchedVersion = watch ? appVersion.data : undefined;
+  const restartedInto =
+    watch && watchedVersion && !isSameVersion(watchedVersion, watch.base)
+      ? formatVersion(watchedVersion)
+      : null;
+
+  // While the watched update restarts Plexus its polls fail; react-query
+  // keeps the last answers, so the steps and log stay on screen meanwhile.
+  const down = watch != null && (progressQ.isError || appVersion.isError);
+  const downFor = useSecondsSince(down);
+  const sinceDone = useSecondsSince(reloadDue);
+  useEffect(() => {
+    if (!reloadDue) return;
+    const timer = window.setTimeout(reloadPage, RELOAD_DELAY_S * 1000);
+    return () => window.clearTimeout(timer);
+  }, [reloadDue]);
 
   if (status.isError && !status.data) {
     return (
@@ -124,10 +151,10 @@ export function SystemTab() {
     const how =
       saved.channel === 'git'
         ? `check out ${saved.git_remote}/${saved.git_branch} and rebuild the image on the host`
-        : `pull ${saved.image_repo}:${saved.channel === 'edge' ? 'edge' : target}`;
+        : `pull ${saved.image_repo}:${saved.channel === 'edge' ? `sha-${target}` : target}`;
     const ok = await confirm({
       title: 'Install update',
-      message: `Install ${target}? The host will snapshot the database, ${how}, and restart Plexus. The UI is unavailable for a minute or two while the container restarts.`,
+      message: `Install ${target}? The host will snapshot the database, ${how}, bring its compose file, nginx configuration and deploy scripts to that version, and restart the services that changed. The UI is unavailable for a minute or two. If the new version does not start, the previous one is put back.`,
       confirmLabel: `Install ${target}`,
       confirmVariant: 'primary',
     });
@@ -270,8 +297,11 @@ export function SystemTab() {
           style={{ fontSize: '0.85rem', marginTop: 0, marginBottom: '0.5rem' }}
         >
           Checks the saved channel. Installing hands the upgrade to the host updater, which
-          snapshots the database, runs <code>deploy/upgrade.sh</code>, waits for the health
-          check, and keeps a rollback target.
+          snapshots the database and runs <code>deploy/upgrade.sh</code>: the app image, the
+          host's compose file, nginx configuration and deploy scripts, and every service that
+          changed. It waits for the health check and puts the previous version back when the
+          new one does not start. Docker itself and the host's operating system are not
+          updated.
         </p>
         {progressQ.isError && !progress && (
           <QueryError what="updater status" query={progressQ} />
@@ -324,6 +354,10 @@ export function SystemTab() {
         busy={busy}
         actionMsg={actionMsg}
         waitingForRestart={watch != null}
+        restartedInto={restartedInto}
+        outageSeconds={down ? downFor : null}
+        reloadIn={reloadDue ? Math.max(0, RELOAD_DELAY_S - sinceDone) : null}
+        onReloadNow={reloadPage}
         rollbackDisabled={busy || saved.channel === 'disabled'}
         rollbackPending={rollback.isPending}
         onRollback={onRollback}
@@ -458,119 +492,5 @@ function CheckResultBox({
         </div>
       )}
     </div>
-  );
-}
-
-function UpdateProgressPanel({
-  progress,
-  busy,
-  actionMsg,
-  waitingForRestart,
-  rollbackDisabled,
-  rollbackPending,
-  onRollback,
-}: {
-  progress: UpdateProgress | undefined;
-  busy: boolean;
-  actionMsg: string | null;
-  waitingForRestart: boolean;
-  rollbackDisabled: boolean;
-  rollbackPending: boolean;
-  onRollback: () => void;
-}) {
-  if (!progress) return null;
-  const { result, pending, in_progress: running } = progress;
-  if (!result && !pending && !running && !actionMsg && !progress.rollback_available) {
-    return null;
-  }
-
-  let statusLine: string;
-  if (pending) {
-    statusLine = `Queued: ${pending.action} to ${pending.target_version || 'previous version'} — waiting for the host updater.`;
-  } else if (running || result?.status === 'running') {
-    const req = running ?? result?.request;
-    statusLine = `Running: ${req?.action ?? 'update'}${req?.target_version ? ` to ${req.target_version}` : ''}…`;
-  } else if (result) {
-    statusLine = `Last run ${result.status === 'success' ? 'succeeded' : 'failed'}: ${result.message}`;
-  } else {
-    statusLine = 'No update has been run from the UI yet.';
-  }
-  const tone =
-    busy ? 'var(--primary)' : result?.status === 'failed' ? 'var(--danger)' : 'var(--border)';
-  const started = formatBackendDateTime(result?.started_at, '');
-  const finished = formatBackendDateTime(result?.finished_at, '');
-
-  return (
-    <section>
-      <h4 style={{ margin: '0 0 0.5rem 0' }}>Update progress</h4>
-      <div
-        style={{
-          padding: '0.75rem',
-          border: '1px solid var(--border)',
-          borderLeft: `3px solid ${tone}`,
-          borderRadius: 4,
-          display: 'grid',
-          gap: '0.5rem',
-        }}
-      >
-        <div style={{ fontWeight: 600 }}>{statusLine}</div>
-        {(started || finished) && !pending && (
-          <div className="text-muted" style={mutedSmall}>
-            {started && <>Started {started}</>}
-            {started && finished && ' · '}
-            {finished && <>Finished {finished}</>}
-          </div>
-        )}
-        {actionMsg && (
-          <div
-            className={/failed/i.test(actionMsg) ? 'error' : 'text-muted'}
-            style={{ fontSize: '0.85rem' }}
-          >
-            {actionMsg}
-          </div>
-        )}
-        {waitingForRestart && (
-          <div className="text-muted" style={mutedSmall}>
-            Waiting for Plexus to restart into the new version…
-          </div>
-        )}
-        {progress.log_tail && (
-          <pre
-            style={{
-              fontFamily: 'var(--font-mono, monospace)',
-              whiteSpace: 'pre-wrap',
-              fontSize: '0.75rem',
-              margin: 0,
-              maxHeight: 320,
-              overflow: 'auto',
-              padding: '0.5rem',
-              background: 'var(--bg-secondary)',
-              borderRadius: 4,
-            }}
-          >
-            {progress.log_tail}
-          </pre>
-        )}
-        {progress.rollback_available && (
-          <div>
-            <BusyButton
-              className="btn btn-secondary btn-sm"
-              busy={rollbackPending}
-              busyLabel="Queueing…"
-              disabled={rollbackDisabled || !progress.agent_installed}
-              title={!progress.agent_installed ? AGENT_MISSING : undefined}
-              onClick={onRollback}
-            >
-              Roll back to previous
-            </BusyButton>
-            {progress.rollback?.target && (
-              <span className="text-muted" style={{ ...mutedSmall, marginLeft: '0.5rem' }}>
-                {progress.rollback.target}
-              </span>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
   );
 }

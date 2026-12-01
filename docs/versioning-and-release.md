@@ -21,12 +21,15 @@ start the run from the tag, not from a branch. A run started anywhere else
 fails before anything is built.
 
 Edge images report `PLEXUS_VERSION=<base>+edge.<sha>` and the full commit
-SHA, so **Settings → System** on the `edge` channel compares the head of
-`main` with the running build's SHA. Version comparison drops the `+...`
-suffix, so a release check still sees the base version.
+SHA, so **Settings → System** on the `edge` channel compares the running
+build's SHA with the newest commit of `main` whose CI run passed. Only
+such a commit has an image: the publish job is the last one of the run. A
+commit whose run failed or is still going is not offered. Version
+comparison drops the `+...` suffix, so a release check still sees the base
+version.
 
 The in-app **Install** button maps channels to images: `release` →
-`<image repo>:<tag>`, `edge` → `<image repo>:edge`, `git` → a local build
-of the tracked branch. See `deploy/DEPLOYMENT.md`, *Update from the web UI*.
+`<image repo>:<tag>`, `edge` → `<image repo>:sha-<12-char sha>` of the
+commit the check reported, `git` → a local build of the tracked branch. See `deploy/DEPLOYMENT.md`, *Update from the web UI*.
 
 Interactive API docs: `http://localhost:8080/docs`

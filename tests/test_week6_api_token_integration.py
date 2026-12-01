@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import netcontrol.app as app_module
 import pytest
 from fastapi.testclient import TestClient
@@ -239,6 +241,23 @@ def test_health_and_version_details_need_a_session(session_client):
     assert resp.status_code == 200, resp.text
     health = session_client.get("/api/health").json()
     assert {"metrics", "uptime_seconds", "db"} <= set(health)
+    assert set(session_client.get("/api/version").json()) == {"version", "git_sha"}
+
+
+def test_version_tells_a_session_about_a_running_update(session_client, monkeypatch, tmp_path):
+    """Every open page asks ``/api/version`` whether a restart is coming."""
+    monkeypatch.setenv("PLEXUS_UPDATES_DIR", str(tmp_path))
+    monkeypatch.setenv("PLEXUS_UPDATE_STATUS_DIR", str(tmp_path / "no-status-dir"))
+    queued = {"id": "x", "action": "upgrade", "target_version": "v9.9.9"}
+    (tmp_path / "request.json").write_text(json.dumps(queued), encoding="utf-8")
+
+    # Not without a session: that an update runs is not public.
+    assert set(session_client.get("/api/version").json()) == {"version"}
+    resp = session_client.post("/api/auth/login", json={"username": "admin", "password": "netcontrol"})
+    assert resp.status_code == 200, resp.text
+    assert session_client.get("/api/version").json()["update"] == {"action": "upgrade", "target_version": "v9.9.9"}
+
+    (tmp_path / "request.json").unlink()
     assert set(session_client.get("/api/version").json()) == {"version", "git_sha"}
 
 

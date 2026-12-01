@@ -146,3 +146,12 @@ export function formatInterval(seconds: number | null | undefined): string {
   if (seconds % 60 === 0) return `${seconds / 60}m`;
   return `${seconds}s`;
 }
+
+/**
+ * A countdown or elapsed time as a clock, minutes:seconds: 75 -> "1:15",
+ * 5 -> "0:05", 3725 -> "62:05". Negative and fractional seconds floor to 0.
+ */
+export function formatClock(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}

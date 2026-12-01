@@ -770,8 +770,18 @@ date gets one 90 days from the day of the upgrade. See
   the upgrade to the host updater, which snapshots the database, runs
   `deploy/upgrade.sh`, waits for the health check and keeps a rollback
   target. Plexus restarts and the UI is away for a minute or two.
-- **Update progress** shows the queued, running or last result, the log
-  tail and **Roll back to previous**.
+- **What restarts:** the app, with every update. The database and the
+  nginx proxy keep running unless the new version changes their own
+  settings; the same holds for the Release, Edge and Git sources and for a
+  rollback. A version that does not start is taken out again and the
+  previous one is put back.
+- **Update progress** shows the queued, running or last result, the steps
+  of the run with the one it is at, the log tail and **Roll back to
+  previous**. During the restart the page says so, reconnects by itself and
+  reloads when the host's checks have passed.
+- **Other signed-in users** get a banner on the page they have open: an
+  update is being installed, Plexus is restarting, and then that a new
+  version runs, with **Reload**. Their page is not reloaded for them.
 - **Job history:** **Job Retention (days)**, at least 30.
 
 Install needs the host updater. Without it the tab says "Host updater not
@@ -780,7 +790,9 @@ the check must be less than an hour old: after that the tab shows no result
 and **Install** answers "The last update check is too old; check again"
 (`409`), so choose **Check now** first. How
 the updater works and how to roll back by hand: [deploy/DEPLOYMENT.md](../deploy/DEPLOYMENT.md),
-section "Update from the web UI".
+section "Update from the web UI". Which containers an update restarts, and
+how the update methods (web UI, `upgrade.sh`, by hand, air-gapped) differ:
+the same guide, "What an update restarts" and "Update methods compared".
 
 ## Rules worth knowing
 

@@ -551,6 +551,8 @@ Other forms:
 ```bash
 bash deploy/upgrade.sh --ref v1.2.3                 # pin to a tag, branch, or commit
 bash deploy/upgrade.sh --image ghcr.io/org/plexus:v1.2.3  # run a registry image (no local build)
+bash deploy/upgrade.sh --image <image> --no-host-files  # the app image only, host files untouched
+bash deploy/upgrade.sh --no-auto-rollback           # leave a failed upgrade as it is
 bash deploy/upgrade.sh --dry-run                    # print the plan only
 bash deploy/upgrade.sh --rollback                   # return to the previous commit / image
 ```
@@ -561,6 +563,40 @@ that image. Running the default git mode again clears it and goes back to
 the local build. Plain `git pull && docker compose up -d --build` still
 works, it just skips the snapshot and rollback bookkeeping.
 
+An update covers the whole stack, not only the app container:
+
+- **Host files.** An image is the app only; the stack around it is
+  described by files of this checkout (`docker-compose.yml`,
+  `deploy/nginx.conf`, the deploy scripts). `--image` moves the checkout to
+  the commit the image was built from (the image's `PLEXUS_GIT_SHA`). It
+  stays on its branch when that is a fast-forward and detaches `HEAD`
+  otherwise; it never rewrites a branch. The files stay as they are, and a
+  `WARN:` line says why, when a tracked file was edited (`git status
+  --short`), the folder is not a git checkout, the image names no commit,
+  `git fetch` fails, or the commit is neither on the remote's default
+  branch nor tagged. The app image is updated either way. Keep local
+  settings in `.env` or a `docker-compose.override.yml`, not in tracked
+  files. `--no-host-files` updates the image only.
+- **All services.** The script runs `docker compose up -d` for the whole
+  stack. Compose recreates the services whose image or settings changed
+  (nginx or postgres when their pinned image moved) and leaves the others
+  running, so with an unchanged `docker-compose.yml` only the app container
+  is replaced. nginx is recreated when `deploy/nginx.conf` changed. See
+  *What an update restarts* below.
+- **Checks.** The app has to answer `/api/health` (120 s), and then answer
+  it through nginx (60 s). On a slow host, raise the waits for a manual
+  run: `PLEXUS_HEALTHCHECK_TIMEOUT=300 bash deploy/upgrade.sh`
+  (`PLEXUS_PROXY_TIMEOUT` for nginx).
+- **Automatic rollback.** When a check fails, the script copies the end of
+  the new container's log into its output, puts the previous version back
+  (the image by its id, so a moving tag like `edge` really goes back, and
+  the host files), starts the stack, checks it and exits with code 3.
+  `--no-auto-rollback` leaves the failed version in place and prints the
+  rollback command.
+
+Not covered: the Docker engine, the host OS and its packages, and the two
+systemd units of the web updater (see *Update from the web UI*).
+
 The base images in `Dockerfile` and the `postgres` and `nginx` images in
 `docker-compose.yml` are pinned by digest (`name:tag@sha256:...`, the
 multi-arch index digest), and nginx names a version instead of the floating
@@ -570,7 +606,88 @@ pin in the repository changes. Dependabot proposes the digest bumps. To run a
 different image, put the change in a `docker-compose.override.yml` rather
 than editing the pinned line.
 
-`--rollback` restores the code or image only. If the failed version already
+#### What an update restarts
+
+Every update ends in one `docker compose up -d`. Compose compares each
+running container with what `docker-compose.yml` and `.env` describe now
+and replaces only the ones that differ. The app is replaced by every
+update, since any change to it ships as a new image:
+
+| The new version changes | App | nginx | Postgres |
+|---|---|---|---|
+| The app only (the usual case) | replaced | keeps running | keeps running |
+| `deploy/nginx.conf` | replaced | recreated | keeps running |
+| The nginx entry in `docker-compose.yml` (a new pinned image, ports, mounts) | replaced | recreated | keeps running |
+| The postgres entry in `docker-compose.yml` | replaced | keeps running | recreated |
+
+So a usual update is an outage of a minute or two for the app alone: nginx
+stays up and answers `502` until the new app is healthy, and the database
+is not interrupted. When Postgres is recreated, its data stays (it is in
+the `plexus-postgres` volume) and the app waits for it.
+
+The comparison is with the files, not with the version number:
+
+- **`.env` edits are applied.** A value changed in `.env` and not applied
+  yet (a Postgres memory setting, `PLEXUS_NGINX_IP`) takes effect at the
+  next update and recreates the service that reads it, also when the new
+  version changed nothing there.
+- **Stopped services are started.** `up -d` starts every service of the
+  stack that is not running.
+- **The same image again restarts nothing.** `upgrade.sh --image` with the
+  image that already runs leaves every container as it is.
+- **nginx is not restarted because the app was.** It is recreated only for
+  its own changes. `deploy/nginx.conf` is a mounted file, which Compose does
+  not look at, so `upgrade.sh` compares the file nginx has with the one on
+  disk and recreates nginx when they differ. After the app is healthy the
+  script asks for `/api/health` through nginx; when that fails for about
+  10 seconds it reloads nginx once (a reload, not a restart: nginx looked
+  the app's address up when it started, and a new app container can have
+  another one).
+- **A failure before the restart changes nothing.** A download or build
+  that fails ends the update while the old version is still running.
+
+The host files decide what Compose sees: when the host-files step left
+`docker-compose.yml` and `deploy/nginx.conf` as they were (a `WARN:` line
+in the log, or `--no-host-files`), only the app is replaced.
+
+#### Update methods compared
+
+All of them end in the same `docker compose up -d`, so all of them restart
+only what changed. They differ in what is around it:
+
+| Method | How the new version arrives | Database snapshot, health checks, automatic rollback | nginx configuration check |
+|---|---|---|---|
+| Web UI, `release` channel | pulls the image of the release | yes | yes |
+| Web UI, `edge` channel | pulls the image of the newest commit whose CI run passed | yes | yes |
+| Web UI, `git` channel | `git pull` and `docker compose build` on the host | yes | yes |
+| Web UI, **Roll back to previous** | the previous image or commit, and its host files | health checks only | yes |
+| `bash deploy/upgrade.sh` on the host | the script the web UI runs, with any of its options | yes | yes |
+| `git pull && docker compose up -d --build` | pull and build on the host | no | no |
+| `sudo bash deploy/bootstrap.sh` again | pull and build on the host; also installs the updater's systemd units | no (it waits for the app to be healthy, nothing more) | no |
+| Air-gapped: `sudo bash install.sh` from a new bundle | loads the images of the bundle and copies its files | no | no |
+
+- **A build on the host** (`git` channel, `upgrade.sh` without `--image`,
+  the two by-hand methods) takes minutes and peaks near 2 GB of memory. The
+  running app stays up during the build; the outage is still only the swap
+  of the container.
+- **The methods without checks** take no snapshot: run `bash
+  deploy/backup.sh` first. A changed `deploy/nginx.conf` is not picked up
+  until nginx is recreated, and nothing asks whether nginx reaches the new
+  app:
+
+  ```bash
+  docker compose up -d --force-recreate nginx   # after deploy/nginx.conf changed
+  docker compose restart nginx                  # 502 that stays although the app is healthy
+  ```
+
+- **The updater's systemd units** are installed by `bootstrap.sh` only. The
+  other methods leave them, and an update from the web UI says in its log
+  when they differ from `deploy/systemd/`.
+- **Air-gapped installs** have no channel to check (**Disabled**), see
+  [airgap/README.md](airgap/README.md).
+
+`--rollback` (and the automatic rollback) restores the code or image and
+the host files, not the database. If the failed version already
 applied schema migrations, restore its pre-upgrade `pg_dump` into a fresh
 database before rolling back (use your `POSTGRES_USER` / `POSTGRES_DB` in
 place of `plexus`):
@@ -644,8 +761,46 @@ To turn it off, clear the `APP_API_TOKEN=` line and run `docker compose up -d`
 
 **Settings → System** checks the configured channel and, when a newer
 version exists, offers **Install <version>**. The click runs the same
-`upgrade.sh` as above (DB snapshot, health gate, rollback record) on the
-host; the app container never gets the Docker socket.
+`upgrade.sh` as above on the host: database snapshot, the app image, the
+host files of that version, every service whose image or settings changed,
+the health checks, and the previous version back when a check fails. The
+app container never gets the Docker socket.
+
+While it runs, **Update progress** shows the steps of the run (back up the
+database, download, update the host files, restart the services, check
+that Plexus answers), the one it is at, and the log. `upgrade.sh` writes a
+`STAGES:` line with the steps of the run and a `STAGE:` line when a step
+starts; the app reads them from `upgrade.log`. During the restart the page
+says that Plexus is restarting and counts the time; it reconnects by itself
+and reloads once the host's checks of the new version have passed (not as
+soon as the new version answers: a failed check puts the previous one
+back).
+
+Every other signed-in user gets a banner on whatever page they have open:
+that an update is being installed and Plexus restarts shortly, then that it
+is restarting, and after it that a new version runs, with a **Reload**
+button (their page is not reloaded for them: a form may be half filled).
+The pages learn this from `/api/version`, which does not refresh the
+session, so an open page does not stay signed in because of it. A request
+older than two hours (a host that rebooted in the middle of an update) is
+no longer announced.
+
+When the new version does not start, the page reports *the previous version
+was put back* and the log below it ends with the new version's own error.
+When the update worked but something was left as it was (edited host
+files, changed systemd units), the result says how many warnings the log
+has.
+
+The updater cannot replace its own two systemd units: its service has
+`/etc` read-only. When an update changes `deploy/systemd/`, the log says
+so; run `sudo bash deploy/bootstrap.sh` on the host once. Updates keep
+working with the old units until then.
+
+The script that is on the host does the work of an update, so a host
+installed before this behaviour needs the new `deploy/upgrade.sh` once
+(`git pull --ff-only` in the install directory, or one manual
+`bash deploy/upgrade.sh`). From then on every update brings the next
+version's scripts with it.
 
 How it works:
 
@@ -675,7 +830,7 @@ How it works:
 | Channel | Check | Install runs |
 |---|---|---|
 | `release` | latest GitHub release | `upgrade.sh --image <image repo>:<tag>` |
-| `edge` | head of the tracked branch vs. the running build's SHA | `upgrade.sh --image <image repo>:edge` (built by CI on every green push to `main`) |
+| `edge` | newest commit of the tracked branch whose CI run passed vs. the running build's SHA | `upgrade.sh --image <image repo>:sha-<12-char sha>` (built by CI at the end of every green push to `main`; a commit whose run failed has no image and is not offered) |
 | `git` | `git fetch` of the tracked branch | `upgrade.sh --ref <branch>` (local `docker compose build`) |
 | `disabled` | nothing | nothing (manual `upgrade.sh` only) |
 
@@ -926,6 +1081,28 @@ docker exec plexus-nginx ls -la /etc/nginx/certs/
 # Test directly bypassing nginx
 curl http://localhost:8080/api/health
 ```
+
+### `502 Bad Gateway` after an update
+
+nginx answers `502` while the app container is being replaced; that ends
+when the new app is healthy, a minute or two. An update through
+`deploy/upgrade.sh` or the web UI checks this itself and puts the previous
+version back when the app does not come up. After an update done by hand
+(`git pull && docker compose up -d --build`, `bootstrap.sh`, the air-gapped
+`install.sh`) nothing checks it:
+
+```bash
+# Is the app healthy? (STATUS column)
+docker compose ps
+
+# Healthy, and still 502: nginx holds the address of the old app container
+docker compose restart nginx
+
+# Not healthy: the reason is at the end of its log
+docker compose logs --tail 60 plexus
+```
+
+See *Update methods compared* under *Update to Latest Code*.
 
 ### LDAP login not working
 

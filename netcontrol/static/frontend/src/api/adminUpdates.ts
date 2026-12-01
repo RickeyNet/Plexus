@@ -12,9 +12,32 @@ export interface UpdatesConfig {
   image_repo: string;
 }
 
+/** An update request queued or running on the host, as /api/version announces it. */
+export interface UpdateAnnouncement {
+  action: 'upgrade' | 'rollback';
+  target_version: string | null;
+}
+
 export interface CurrentVersion {
   version: string;
   git_sha: string | null;
+  /** /api/version only, for a signed-in caller: non-null while an update is queued or running. */
+  update?: UpdateAnnouncement | null;
+}
+
+/**
+ * Whether two answers name the same build (version and commit). Without a
+ * session /api/version leaves the commit out: an answer without one says
+ * nothing about the commit, so only the versions are compared.
+ */
+export function isSameVersion(a: CurrentVersion, b: CurrentVersion): boolean {
+  if (a.version !== b.version) return false;
+  return !a.git_sha || !b.git_sha || a.git_sha === b.git_sha;
+}
+
+/** "v1.2.3", or "v1.2.3 (abc1234)" when the commit is known. */
+export function formatVersion(v: CurrentVersion): string {
+  return `v${v.version}${v.git_sha ? ` (${v.git_sha})` : ''}`;
 }
 
 export interface CheckResult {
@@ -100,6 +123,29 @@ export interface UpdateResult {
   request: UpdateRequest | null;
 }
 
+/** The steps deploy/upgrade.sh announces in its log, in the order it may run them. */
+export type UpdateStageKey =
+  | 'snapshot'
+  | 'download'
+  | 'host_files'
+  | 'build'
+  | 'restart'
+  | 'health'
+  | 'restore';
+
+/** Where the last run's log says the updater is. */
+export interface UpdateStage {
+  /** The plan of this run, in order. */
+  steps: UpdateStageKey[];
+  /** The step running now; null before the first one starts. */
+  current: UpdateStageKey | null;
+  /** The upgrade failed its check and the previous version is being put back. */
+  rolling_back: boolean;
+}
+
+/** deploy/upgrade.sh: the upgrade failed and the previous version was put back. */
+export const UPDATE_EXIT_ROLLED_BACK = 3;
+
 export interface UpdateProgress {
   agent_installed: boolean;
   pending: UpdateRequest | null;
@@ -109,6 +155,8 @@ export interface UpdateProgress {
   rollback_available: boolean;
   rollback: { mode: string | null; target: string | null; recorded_at: string | null } | null;
   current: CurrentVersion;
+  /** Null when the host's upgrade script predates step markers, or nothing has run. */
+  stage?: UpdateStage | null;
 }
 
 export function isUpdateBusy(p: UpdateProgress | undefined): boolean {
@@ -124,12 +172,24 @@ export function useUpdateProgress() {
   });
 }
 
-export function useAppVersion(poll: boolean) {
+/**
+ * The running build, polled for the shell's update banner and the System
+ * tab. /api/version does not refresh the session's idle timer, so polling it
+ * in the background is safe; poll no other endpoint for this.
+ *
+ * Every 15 s normally; every 3 s when `fast` (the System tab watches an
+ * update it started) or while the last answer announced an update (react
+ * query keeps that answer while the restarting server does not reply).
+ */
+export function useAppVersion({
+  fast = false,
+  enabled = true,
+}: { fast?: boolean; enabled?: boolean } = {}) {
   return useQuery<CurrentVersion>({
     queryKey: ['app-version'],
     queryFn: ({ signal }) => apiRequest('/version', { signal }),
-    // While an upgrade runs, watch for the restarted container's new version.
-    refetchInterval: poll ? 3000 : false,
+    enabled,
+    refetchInterval: (query) => (fast || query.state.data?.update != null ? 3000 : 15000),
     retry: false,
   });
 }

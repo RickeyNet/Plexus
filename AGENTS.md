@@ -12,7 +12,7 @@ and IOS-XE upgrades via SNMP, Netmiko, and Ansible.
 - **Encryption**: AES-256-GCM (legacy Fernet values still decrypt) via `routes/crypto.py`, key in `netcontrol.key` at the repo root (override via `APP_ENCRYPTION_KEY_FILE`)
 - **Auth**: Session cookies (itsdangerous signed tokens), CSRF protection, PBKDF2-SHA256 passwords
 - **Playbooks**: Python classes in `templates/playbooks/` registered via `@register_playbook` decorator
-- **Migrations**: Versioned files in `routes/migrations/`, run by `routes/migrations/runner.py`
+- **Migrations**: Versioned files in `routes/migrations/`, run by `routes/migrations/runner.py`. The base schema (`routes.database.SCHEMA`) runs before the migrations on every start, and an installed database already has its tables: a new column goes into the base schema and into a migration, and an index, constraint or view that needs that column goes into the migration only. CI starts every change on the database of the last published build (`tools/upgrade_check.py`, see `docs/database-backends.md`)
 
 ## Key Patterns
 - All SQL uses parameterized queries (`?` placeholders, auto-converted to `$N` for Postgres)

@@ -15,9 +15,12 @@ Exposes:
 Channels:
   release   - GitHub Releases API (api.github.com/repos/<owner>/<repo>/releases/latest).
               Apply pulls the image ``<image_repo>:<tag>``.
-  edge      - GitHub commits API for the tracked branch; compares its HEAD
-              to the running build's git SHA. Apply pulls ``<image_repo>:edge``,
-              which CI publishes on every green push to main.
+  edge      - GitHub Actions API: the newest push of the tracked branch
+              whose CI run passed, compared to the running build's git SHA.
+              CI publishes ``<image_repo>:edge`` and ``:sha-<12 characters>``
+              at the end of such a run only, so a commit whose run failed
+              or is still going is not offered. Apply pulls the ``sha-`` tag
+              of the commit the check reported.
   git       - git fetch on the configured remote/branch; reports how many
               commits HEAD is behind. Apply runs upgrade.sh in git mode
               (fetch + local image build on the host).
@@ -62,6 +65,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import routes.database as db
@@ -109,6 +113,12 @@ _SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 _CHECK_MAX_AGE_SECONDS = 3600
 
 _HTTP_TIMEOUT = 10.0
+
+# The workflow whose passed push run has published the edge image
+# (.github/workflows/ci.yml, job publish-edge), and how many characters of
+# the commit SHA that job puts in the image tag ``sha-<short>``.
+_EDGE_WORKFLOW = "ci.yml"
+_EDGE_SHA_LENGTH = 12
 
 
 async def _load_config() -> dict[str, Any]:
@@ -248,20 +258,32 @@ async def _check_release_channel(cfg: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _check_edge_channel(cfg: dict[str, Any]) -> dict[str, Any]:
-    branch = cfg["git_branch"]
-    url = f"https://api.github.com/repos/{cfg['repo']}/commits/{branch}"
-    data, err = await _github_get(url, f"branch {branch!r} not found in {cfg['repo']!r}")
+    """The newest commit of the tracked branch that has a published image.
+
+    The head of the branch is not asked for: its CI run may have failed or
+    may still be going, and then no image of it exists. A push run of the
+    CI workflow passes only after its publish job has pushed the image, so
+    the newest passed run names the newest image.
+    """
+    repo, branch = cfg["repo"], cfg["git_branch"]
+    url = (
+        f"https://api.github.com/repos/{repo}/actions/workflows/{_EDGE_WORKFLOW}/runs"
+        f"?branch={quote(branch, safe='')}&event=push&status=success&per_page=1"
+    )
+    data, err = await _github_get(url, f"CI workflow {_EDGE_WORKFLOW!r} not found in {repo!r}, or the repo is private")
     if err is not None:
         return err
 
-    sha = str(data.get("sha") or "").strip().lower()
+    runs = data.get("workflow_runs")
+    run = runs[0] if isinstance(runs, list) and runs and isinstance(runs[0], dict) else None
+    if run is None:
+        return {"ok": False, "error": f"no CI run of branch {branch!r} in {repo!r} has passed, so it has no edge build"}
+    sha = str(run.get("head_sha") or "").strip().lower()
     if not _SHA_RE.match(sha):
-        return {"ok": False, "error": "commit response has no valid sha"}
-    commit = data.get("commit")
+        return {"ok": False, "error": "workflow run has no valid head_sha"}
+    commit = run.get("head_commit")
     commit = commit if isinstance(commit, dict) else {}
-    committer = commit.get("committer")
-    committer = committer if isinstance(committer, dict) else {}
-    short = sha[:12]
+    short = sha[:_EDGE_SHA_LENGTH]
     # An unknown local SHA (dev checkout without git) cannot be compared;
     # report newer so the operator can still move onto a known edge build.
     newer = not _sha_matches(sha, APP_GIT_SHA)
@@ -270,8 +292,9 @@ async def _check_edge_channel(cfg: dict[str, Any]) -> dict[str, Any]:
         "latest_version": short,
         "latest_name": f"{branch} ({short})",
         "release_notes": str(commit.get("message") or ""),
-        "published_at": committer.get("date"),
-        "html_url": data.get("html_url"),
+        # The end of the run: when the image was there to pull.
+        "published_at": run.get("updated_at"),
+        "html_url": f"https://github.com/{repo}/commit/{sha}",
         "is_newer": newer,
     }
 
@@ -502,12 +525,56 @@ def _read_log_tail(path: Path) -> str:
     return "\n".join(lines[-_LOG_TAIL_LINES:])
 
 
+# The steps of a run. deploy/upgrade.sh writes "[time] STAGES: a b c" once
+# (the steps of this run, in order) and "[time] STAGE: a" when a step
+# starts; "STAGE: rollback" says that a failed upgrade is being undone. The
+# log also holds the output of docker and of the new container, so only
+# these names are taken from it and the page shows its own text for each.
+_STAGE_KEYS = frozenset({"snapshot", "download", "host_files", "build", "restart", "health", "restore"})
+_STAGE_ROLLBACK = "rollback"
+_STAGE_LINE_RE = re.compile(rb"^\[[^\]\r\n]{1,40}\] (STAGES|STAGE): ([a-z_ ]{1,120})\r?$", re.MULTILINE)
+# Read from each end of the log: the first markers are at its start, the
+# last at its end, and a local image build in between can be long.
+_STAGE_SCAN_BYTES = 1024 * 1024
+
+
+def _read_stage(path: Path) -> dict[str, Any] | None:
+    """The steps of the run the log belongs to and the one it is at, or
+    None when the log has no plan (an upgrade.sh without markers)."""
+    try:
+        with path.open("rb") as fh:
+            size = fh.seek(0, os.SEEK_END)
+            fh.seek(0)
+            raw = fh.read(_STAGE_SCAN_BYTES)
+            if size > _STAGE_SCAN_BYTES:
+                fh.seek(max(_STAGE_SCAN_BYTES, size - _STAGE_SCAN_BYTES))
+                raw += b"\n" + fh.read(_STAGE_SCAN_BYTES)
+    except OSError:
+        return None
+    steps: list[str] = []
+    current: str | None = None
+    rolling_back = False
+    for kind, value in _STAGE_LINE_RE.findall(raw):
+        names = value.decode("ascii").split()
+        if kind == b"STAGES":
+            if not steps:
+                steps = list(dict.fromkeys(name for name in names if name in _STAGE_KEYS))
+        elif names == [_STAGE_ROLLBACK]:
+            rolling_back = True
+        elif len(names) == 1 and names[0] in steps and not rolling_back:
+            current = names[0]
+    if not steps:
+        return None
+    return {"steps": steps, "current": current, "rolling_back": rolling_back}
+
+
 def _empty_progress() -> dict[str, Any]:
     return {
         "agent_installed": False,
         "pending": None,
         "in_progress": None,
         "result": None,
+        "stage": None,
         "log_tail": "",
         "rollback_available": False,
         "rollback": None,
@@ -516,11 +583,15 @@ def _empty_progress() -> dict[str, Any]:
 
 def _read_progress(d: Path) -> dict[str, Any]:
     rollback = _read_json(_status_file(d, _ROLLBACK_FILE))
+    pending = _read_json(d / _REQUEST_FILE)
     return {
         "agent_installed": _status_file(d, _AGENT_MARKER).is_file(),
-        "pending": _read_json(d / _REQUEST_FILE),
+        "pending": pending,
         "in_progress": _read_json(_status_file(d, _INPROGRESS_FILE)),
         "result": _read_json(_status_file(d, _RESULT_FILE)),
+        # The updater empties the log when it starts a request: until then
+        # the log is the one of the run before.
+        "stage": None if pending else _read_stage(_status_file(d, _LOG_FILE)),
         "log_tail": _read_log_tail(_status_file(d, _LOG_FILE)),
         "rollback_available": bool(rollback and rollback.get("available") is True),
         "rollback": rollback,
@@ -538,6 +609,44 @@ def _busy_reason(d: Path) -> str | None:
     return None
 
 
+_NOTICE_VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,64}$")
+# The updater's service stops a run after an hour (TimeoutStartSec). A
+# request older than this is one a reboot interrupted: Settings > System
+# still shows it, but it is no reason to tell every user about a restart.
+_NOTICE_MAX_AGE_SECONDS = 2 * 3600
+
+
+def read_update_notice() -> dict[str, Any] | None:
+    """What every signed-in user is told about a queued or running update
+    (``/api/version``): that there is one, whether it is a rollback, and
+    the version it installs. None when there is none."""
+    d = _updates_dir()
+    try:
+        if _busy_reason(d) is None:
+            return None
+        req = _read_json(d / _REQUEST_FILE) or _read_json(_status_file(d, _INPROGRESS_FILE))
+        if req is None:
+            result = _read_json(_status_file(d, _RESULT_FILE)) or {}
+            req = result.get("request")
+    except OSError:
+        return None
+    if not isinstance(req, dict):
+        req = {}
+    try:
+        requested = datetime.fromisoformat(str(req.get("requested_at") or ""))
+        if requested.tzinfo is None:
+            requested = requested.replace(tzinfo=UTC)
+        if (datetime.now(UTC) - requested).total_seconds() > _NOTICE_MAX_AGE_SECONDS:
+            return None
+    except ValueError:
+        pass
+    if req.get("action") == "rollback":
+        return {"action": "rollback", "target_version": None}
+    target = req.get("target_version")
+    named = isinstance(target, str) and _NOTICE_VERSION_RE.match(target) is not None
+    return {"action": "upgrade", "target_version": target if named else None}
+
+
 def _write_request(d: Path, req: dict[str, Any]) -> None:
     # Write-then-rename so the host's PathExists watcher never sees a
     # half-written request.json.
@@ -551,7 +660,10 @@ def _plan_for(cfg: dict[str, Any], channel: str, target: str) -> dict[str, Any]:
     if channel == "release":
         return {"mode": "image", "image": f"{cfg['image_repo']}:{target}"}
     if channel == "edge":
-        return {"mode": "image", "image": f"{cfg['image_repo']}:edge"}
+        # The image of the commit the check reported, not the moving
+        # ``edge`` tag: what is installed is what was offered, and the
+        # rollback record names an image that stays the same.
+        return {"mode": "image", "image": f"{cfg['image_repo']}:sha-{target}"}
     if channel == "git":
         return {"mode": "git", "ref": cfg["git_branch"]}
     raise HTTPException(status_code=409, detail=f"channel {channel!r} cannot apply updates")

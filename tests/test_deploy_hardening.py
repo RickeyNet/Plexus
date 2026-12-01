@@ -361,6 +361,39 @@ def test_nginx_serves_http2_and_gzip_without_touching_streams():
         assert re.search(rf"add_header\s+{header}\s", conf), header
 
 
+def test_updater_reports_a_rolled_back_upgrade_and_warnings():
+    """The behaviour of ``upgrade.sh`` itself is in ``test_upgrade_script.py``."""
+    upgrade = _read(DEPLOY / "upgrade.sh")
+    script = _read(UPDATER)
+    assert "EXIT_ROLLED_BACK=3" in upgrade
+    assert 'exit "${EXIT_ROLLED_BACK}"' in upgrade
+    # Exit code 3 is its own outcome, not "roll back from the UI".
+    rolled_back = script.split('elif [[ ${RC} -eq 3 && "${ACTION}" == "upgrade" ]]; then', 1)[1].split("else", 1)[0]
+    assert "finish failed 3" in rolled_back
+    assert "the previous version was put back" in rolled_back
+    # A finished run counts the WARN lines both scripts write.
+    assert 'warn() { echo "[$(date -Iseconds)] WARN: $*"; }' in upgrade
+    assert "grep -c ' WARN: ' \"${LOG_FILE}\"" in script
+    assert script.count("$(warnings_note)") == 2
+
+
+def test_updater_compares_its_units_and_does_not_write_them():
+    """The service has /etc read-only (ProtectSystem=full): it can only say
+    that the installed units are older than the ones of this checkout."""
+    script = _read(UPDATER)
+    body = script.split("check_units() {", 1)[1].split("\n}\n", 1)[0]
+    # Rendered the way bootstrap.sh installs them.
+    bootstrap = _read(DEPLOY / "bootstrap.sh")
+    for placeholder in ("@INSTALL_DIR@", "@OWNER_HOME@"):
+        assert placeholder in body
+        assert placeholder in bootstrap
+    assert 'cmp -s - "${SYSTEMD_DIR}/${unit}"' in body
+    assert "deploy/bootstrap.sh" in body
+    writes = [line for line in body.splitlines() if ">" in line and "LOG_FILE" not in line and "/dev/null" not in line]
+    assert writes == [], writes
+    assert "ProtectSystem=full" in _read(UPDATER_UNIT)
+
+
 def test_postgres_settings_are_sized_and_overridable():
     postgres = yaml.safe_load(_read(ROOT / "docker-compose.yml"))["services"]["postgres"]
     command = postgres["command"]

@@ -12,6 +12,14 @@
 #   success/failed), output in upgrade.log, rollback target mirrored into
 #   rollback.json (all in state/update-status).
 #
+# upgrade.sh updates the whole stack: the app image, this checkout
+# (docker-compose.yml, deploy/, this script included, which the next request
+# then runs) and the containers whose image or settings changed. It puts
+# the previous version back by itself when the new one does not start
+# (exit code 3). What it cannot reach from here are the two systemd units
+# in /etc/systemd/system (this service has /etc read-only): when they
+# differ from deploy/systemd, the log says to run deploy/bootstrap.sh once.
+#
 # Two directories, because this script runs as root:
 #   state/updates        the container writes request.json here. Nothing
 #                        else is read from or written to it; the request is
@@ -273,6 +281,35 @@ run_as_owner() {
     fi
 }
 
+# The systemd units of this checkout, as bootstrap.sh installs them,
+# against the installed ones. Prints a WARN line into the log when they
+# differ (an upgrade moved deploy/systemd to a newer version).
+SYSTEMD_DIR="${PLEXUS_SYSTEMD_DIR:-/etc/systemd/system}"
+check_units() {
+    local unit owner owner_home changed=false
+    owner="$(stat -c %U "${INSTALL_DIR}")"
+    owner_home="$(getent passwd "${owner}" | cut -d: -f6 || true)"
+    for unit in plexus-updater.service plexus-updater.path; do
+        [[ -f "deploy/systemd/${unit}" && -f "${SYSTEMD_DIR}/${unit}" ]] || continue
+        if ! sed -e "s|@INSTALL_DIR@|${INSTALL_DIR}|g" -e "s|@OWNER_HOME@|${owner_home:-/root}|g" "deploy/systemd/${unit}" \
+            | cmp -s - "${SYSTEMD_DIR}/${unit}"; then
+            changed=true
+        fi
+    done
+    if ${changed}; then
+        echo "[plexus-updater $(date -Iseconds)] WARN: this version changed the updater's systemd units. Run 'sudo bash ${INSTALL_DIR}/deploy/bootstrap.sh' on the host once to install them; updates keep working with the old ones until then." >> "${LOG_FILE}"
+    fi
+}
+
+# "", or a sentence for the result when the log has WARN lines.
+warnings_note() {
+    local count
+    count="$(grep -c ' WARN: ' "${LOG_FILE}" 2>/dev/null || true)"
+    if [[ "${count:-0}" -gt 0 ]]; then
+        printf ' %s warning(s) in the log: read them, the update may be incomplete.' "${count}"
+    fi
+}
+
 command -v python3 >/dev/null || { log "python3 is required"; exit 1; }
 prepare_status_dir
 remove_legacy_status_files
@@ -391,11 +428,15 @@ RC=$?
 set -e
 
 if [[ ${RC} -eq 0 ]]; then
+    check_units || true
     if [[ "${ACTION}" == "rollback" ]]; then
-        finish success 0 "Rollback completed."
+        finish success 0 "Rollback completed.$(warnings_note)"
     else
-        finish success 0 "Upgrade completed (${ARGS[*]})."
+        finish success 0 "Upgrade completed (${ARGS[*]}).$(warnings_note)"
     fi
+elif [[ ${RC} -eq 3 && "${ACTION}" == "upgrade" ]]; then
+    # upgrade.sh, EXIT_ROLLED_BACK.
+    finish failed 3 "The new version did not start, so the previous version was put back. The log shows why (the end of the new version's own log is in it)."
 else
     finish failed "${RC}" "deploy/upgrade.sh exited with code ${RC}; see upgrade.log. Roll back from the UI or with 'bash deploy/upgrade.sh --rollback'."
 fi

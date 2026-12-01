@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
@@ -287,7 +288,8 @@ def test_apply_edge_and_git_plans(env):
     _seed_check("edge", "abcdef123456")
     req = asyncio.run(au.apply_update({"target": "abcdef123456"}, _FakeRequest()))
     assert req["mode"] == "image"
-    assert req["image"] == "ghcr.io/rickeynet/plexus:edge"
+    # The image of the commit that was offered, not the moving edge tag.
+    assert req["image"] == "ghcr.io/rickeynet/plexus:sha-abcdef123456"
 
     (env.dir / "request.json").unlink()
     _configure(env, channel="git", git_branch="main")
@@ -353,6 +355,7 @@ def test_progress_with_no_files(env):
     assert snap["in_progress"] is None
     assert snap["result"] is None
     assert snap["log_tail"] == ""
+    assert snap["stage"] is None
     assert snap["rollback_available"] is False
     assert set(snap["current"]) == {"version", "git_sha"}
 
@@ -399,6 +402,142 @@ def test_progress_log_tail_is_capped(env):
     # Lines longer than the byte cap: the partial first line is dropped.
     (env.dir / "upgrade.log").write_text("a" * (au._LOG_TAIL_BYTES * 2) + "\nlast\n", encoding="utf-8")
     assert asyncio.run(au.get_progress())["log_tail"] == "last"
+
+
+# ── steps of a run ───────────────────────────────────────────────────────
+
+
+def _log(env, *lines: str) -> None:
+    (env.dir / "upgrade.log").write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+
+
+def _stage(env):
+    return asyncio.run(au.get_progress())["stage"]
+
+
+_T = "[2030-01-02T03:04:05+00:00]"
+
+
+def test_stage_of_a_running_upgrade(env):
+    _log(
+        env,
+        "[plexus-updater 2030-01-02T03:04:05+00:00] request accepted",
+        f"{_T} STAGES: snapshot download host_files restart health",
+        f"{_T} STAGE: snapshot",
+        f"{_T} Snapshotting the database",
+        f"{_T} STAGE: download",
+        "sha256:0000 Pulling fs layer",
+    )
+    assert _stage(env) == {
+        "steps": ["snapshot", "download", "host_files", "restart", "health"],
+        "current": "download",
+        "rolling_back": False,
+    }
+
+
+def test_stage_before_the_first_step_and_without_a_plan(env):
+    assert _stage(env) is None
+    _log(env, f"{_T} Upgrade complete")
+    assert _stage(env) is None  # an upgrade.sh without markers
+    _log(env, f"{_T} STAGES: restore restart health")
+    assert _stage(env) == {"steps": ["restore", "restart", "health"], "current": None, "rolling_back": False}
+
+
+def test_stage_keeps_the_failed_step_while_rolling_back(env):
+    _log(
+        env,
+        f"{_T} STAGES: download build restart health",
+        f"{_T} STAGE: download",
+        f"{_T} STAGE: build",
+        f"{_T} STAGE: restart",
+        f"{_T} STAGE: health",
+        f"{_T} STAGE: rollback",
+        # Not written by upgrade.sh on the way back; ignored if it were.
+        f"{_T} STAGE: restart",
+    )
+    assert _stage(env) == {
+        "steps": ["download", "build", "restart", "health"],
+        "current": "health",
+        "rolling_back": True,
+    }
+
+
+def test_stage_takes_only_marker_lines_and_known_names(env):
+    _log(
+        env,
+        # A plan line with anything but step names is not a plan line.
+        f"{_T} STAGES: restore <b>markup</b> health",
+        f"{_T} STAGES: snapshot download unknown_step download health",
+        # The new container's log is copied in indented; other output may
+        # name a step in the middle of a line.
+        f"    {_T} STAGE: health",
+        f"note {_T} STAGE: health",
+        f"{_T} STAGE: unknown_step",
+        f"{_T} STAGE: snapshot download",
+        f"{_T} STAGES: restore",
+        f"{_T} STAGE: snapshot",
+    )
+    assert _stage(env) == {"steps": ["snapshot", "download", "health"], "current": "snapshot", "rolling_back": False}
+
+
+def test_stage_is_read_from_both_ends_of_a_long_log(env):
+    filler = ("x" * 199 + "\n") * (3 * au._STAGE_SCAN_BYTES // 200)
+    (env.dir / "upgrade.log").write_text(
+        f"{_T} STAGES: download build restart health\n{_T} STAGE: build\n{filler}{_T} STAGE: restart\n",
+        encoding="utf-8",
+    )
+    assert _stage(env)["current"] == "restart"
+
+
+def test_stage_is_not_the_previous_run_while_a_request_waits(env):
+    _log(env, f"{_T} STAGES: download restart health", f"{_T} STAGE: health")
+    (env.dir / "request.json").write_text(json.dumps({"id": "y", "action": "upgrade"}), encoding="utf-8")
+    assert _stage(env) is None
+
+
+# ── what every signed-in user is told ────────────────────────────────────
+
+
+def _request(**fields):
+    return json.dumps({"id": "x", "action": "upgrade", "requested_at": au._now_iso(), **fields})
+
+
+def test_notice_only_while_an_update_is_queued_or_running(env):
+    assert au.read_update_notice() is None
+
+    (env.dir / "request.json").write_text(_request(target_version="v1.2.3"), encoding="utf-8")
+    assert au.read_update_notice() == {"action": "upgrade", "target_version": "v1.2.3"}
+    (env.dir / "request.json").unlink()
+
+    (env.dir / "request.inprogress.json").write_text(
+        _request(action="rollback", target_version="registry.example.com/acme/plexus:edge"), encoding="utf-8"
+    )
+    assert au.read_update_notice() == {"action": "rollback", "target_version": None}
+    (env.dir / "request.inprogress.json").unlink()
+
+    running = {"id": "x", "status": "running", "request": json.loads(_request(target_version="abcdef123456"))}
+    (env.dir / "result.json").write_text(json.dumps(running), encoding="utf-8")
+    assert au.read_update_notice() == {"action": "upgrade", "target_version": "abcdef123456"}
+
+    (env.dir / "result.json").write_text(json.dumps({**running, "status": "success"}), encoding="utf-8")
+    assert au.read_update_notice() is None
+
+
+def test_notice_names_no_version_it_cannot_show(env):
+    (env.dir / "request.json").write_text(_request(target_version="<img src=x>"), encoding="utf-8")
+    assert au.read_update_notice() == {"action": "upgrade", "target_version": None}
+    (env.dir / "request.json").write_text("{not json", encoding="utf-8")
+    assert au.read_update_notice() == {"action": "upgrade", "target_version": None}
+
+
+def test_notice_ends_for_a_request_a_reboot_interrupted(env):
+    old = (datetime.now(UTC) - timedelta(seconds=au._NOTICE_MAX_AGE_SECONDS + 60)).isoformat(timespec="seconds")
+    (env.dir / "request.inprogress.json").write_text(
+        _request(target_version="v1.2.3", requested_at=old), encoding="utf-8"
+    )
+    assert au.read_update_notice() is None
+    # Settings > System still shows it.
+    assert asyncio.run(au.get_progress())["in_progress"]["id"] == "x"
 
 
 # ── split layout: requests dir (app writes) + status dir (host writes) ──
@@ -483,37 +622,56 @@ def _fake_github(monkeypatch, payload, status=200):
     return _get
 
 
-def test_edge_newer_when_sha_differs(monkeypatch):
+_EDGE_SHA = "abcdef1234567890abcdef1234567890abcdef12"
+
+
+def _passed_run(sha=_EDGE_SHA, **head_commit):
+    """GitHub's answer for the newest passed CI run of a branch."""
+    return {"total_count": 1, "workflow_runs": [{"head_sha": sha, "head_commit": head_commit}]}
+
+
+def test_edge_offers_the_newest_commit_ci_published(monkeypatch):
+    # The head of the branch is not asked for: a commit whose CI run failed
+    # or is still going has no image to pull.
     monkeypatch.setattr(au, "APP_GIT_SHA", "111111111111")
-    fake = _fake_github(
-        monkeypatch,
-        {
-            "sha": "abcdef1234567890abcdef1234567890abcdef12",
-            "html_url": "https://github.com/RickeyNet/Plexus/commit/abcdef1",
-            "commit": {"message": "feat: thing", "committer": {"date": "2026-10-01T00:00:00Z"}},
-        },
-    )
-    cfg = dict(au._DEFAULT_CONFIG, channel="edge")
+    payload = _passed_run(message="feat: thing")
+    payload["workflow_runs"][0]["updated_at"] = "2026-10-01T00:20:00Z"
+    fake = _fake_github(monkeypatch, payload)
+    cfg = dict(au._DEFAULT_CONFIG, channel="edge", git_branch="release/1.2")
     res = asyncio.run(au._check_edge_channel(cfg))
-    assert fake.url.endswith("/repos/RickeyNet/Plexus/commits/main")
+    assert fake.url == (
+        "https://api.github.com/repos/RickeyNet/Plexus/actions/workflows/ci.yml/runs"
+        "?branch=release%2F1.2&event=push&status=success&per_page=1"
+    )
     assert res["ok"] is True
     assert res["is_newer"] is True
     assert res["latest_version"] == "abcdef123456"
+    assert res["latest_name"] == "release/1.2 (abcdef123456)"
     assert res["release_notes"] == "feat: thing"
+    assert res["published_at"] == "2026-10-01T00:20:00Z"
+    assert res["html_url"] == f"https://github.com/RickeyNet/Plexus/commit/{_EDGE_SHA}"
 
 
-@pytest.mark.parametrize("local", ["abcdef123456", "ABCDEF1", "abcdef1234567890abcdef1234567890abcdef12"])
+@pytest.mark.parametrize("local", ["abcdef123456", "ABCDEF1", _EDGE_SHA])
 def test_edge_not_newer_when_sha_matches(monkeypatch, local):
     monkeypatch.setattr(au, "APP_GIT_SHA", local)
-    _fake_github(monkeypatch, {"sha": "abcdef1234567890abcdef1234567890abcdef12", "commit": {}})
+    _fake_github(monkeypatch, _passed_run())
     res = asyncio.run(au._check_edge_channel(dict(au._DEFAULT_CONFIG, channel="edge")))
     assert res["is_newer"] is False
 
 
 def test_edge_rejects_missing_sha(monkeypatch):
-    _fake_github(monkeypatch, {"sha": "not-a-sha"})
+    _fake_github(monkeypatch, _passed_run(sha="not-a-sha"))
     res = asyncio.run(au._check_edge_channel(dict(au._DEFAULT_CONFIG, channel="edge")))
     assert res["ok"] is False
+
+
+@pytest.mark.parametrize("payload", [{"total_count": 0, "workflow_runs": []}, {}, {"workflow_runs": ["x"]}])
+def test_edge_without_a_passed_run_offers_nothing(monkeypatch, payload):
+    _fake_github(monkeypatch, payload)
+    res = asyncio.run(au._check_edge_channel(dict(au._DEFAULT_CONFIG, channel="edge")))
+    assert res["ok"] is False
+    assert "has no edge build" in res["error"]
 
 
 def test_edge_propagates_github_error(monkeypatch):
@@ -526,7 +684,7 @@ def test_edge_propagates_github_error(monkeypatch):
 def test_check_route_caches_edge_result(env, monkeypatch):
     _configure(env, channel="edge")
     monkeypatch.setattr(au, "APP_GIT_SHA", "")
-    _fake_github(monkeypatch, {"sha": "abcdef1234567890abcdef1234567890abcdef12", "commit": {}})
+    _fake_github(monkeypatch, _passed_run())
     res = asyncio.run(au.check_for_updates(_FakeRequest()))
     assert res["channel"] == "edge"
     assert au._last_check_cache["edge"]["latest_version"] == "abcdef123456"

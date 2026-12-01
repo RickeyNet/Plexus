@@ -29,6 +29,43 @@ migrations are still written in a portable SQLite-style dialect (`?`
 placeholders, `datetime('now', ...)`, `INSERT OR IGNORE`), which the Postgres
 connection layer in `routes/database.py` translates at execution time.
 
+## Schema changes and updates
+
+Every start runs the base schema (`routes.database.SCHEMA`) and then the
+pending migrations (`routes/migrations/`). On an installed database the
+tables exist already, and `CREATE TABLE IF NOT EXISTS` leaves them as they
+are. So:
+
+- A new table goes into the base schema (and a migration, when it needs
+  data moved into it).
+- A new column of an existing table goes into the base schema, for new
+  databases, and into a migration (`ALTER TABLE ... ADD COLUMN IF NOT
+  EXISTS`), for installed ones.
+- An index, constraint or view that needs such a column goes into the
+  migration only. In the base schema it runs before the migration that
+  adds the column, fails with `UndefinedColumnError` and stops the app at
+  its first start after the update. A new database gets it from the same
+  migration.
+
+The test suite builds every database from nothing, so it cannot see this.
+Two checks do:
+
+- `tests/test_schema_index_order.py` reads the base schema for an index
+  on a column that a migration adds.
+- `tools/upgrade_check.py` does what an update does: the code of an
+  earlier commit makes a database, the working tree starts on it twice,
+  and the result must have every table and column of a database the
+  working tree makes from nothing. CI runs it against the newest commit
+  whose CI run passed, the build the edge channel installs. A failed run
+  publishes nothing, so that commit stays the starting point until the
+  update works again.
+
+```bash
+# needs PLEXUS_TEST_PG_URL, as the test suite does; it drops and creates
+# <name>_upgrade_test and <name>_upgrade_fresh_test on that server
+python tools/upgrade_check.py --from-ref origin/main
+```
+
 ## Migrating a legacy SQLite install
 
 The SQLite engine has been removed from the app, but installs that still have

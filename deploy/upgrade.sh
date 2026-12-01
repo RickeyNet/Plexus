@@ -9,13 +9,25 @@
 #     Works on any branch / tag / commit SHA.
 #
 #   image mode (--image):
-#     docker pull <image>, then up -d.  No local build, no git checkout.
+#     docker pull <image>, move this checkout (docker-compose.yml, deploy/)
+#     to the commit the image was built from, then up -d.  No local build.
 #     Use this when consuming pre-built images from a registry.
+#
+# Both modes start the whole stack from docker-compose.yml: compose
+# recreates the services whose image or settings changed (nginx and
+# postgres too, when their pinned image or their settings moved) and leaves
+# the others running. nginx is recreated when deploy/nginx.conf changed.
 #
 # Safety:
 #   • Snapshots the database before doing anything destructive.
-#   • Captures the old ref / image tag and prints a one-line rollback
-#     command if any step after the snapshot fails.
+#   • Captures the old ref / image and host files. When the new version
+#     does not start, or nginx does not reach it, the previous one is put
+#     back and the script exits with code 3 (--no-auto-rollback: stop and
+#     print the rollback command instead).
+#   • Host files move only when no tracked file of the checkout was edited
+#     and the image's commit is on the remote's default branch or a tag.
+#     Otherwise they stay, a WARN line says why, and only the app image is
+#     updated. --no-host-files never moves them.
 #   • --dry-run prints the plan without touching anything.
 #   • Migrations are idempotent (routes/migrations/runner.py) and run on
 #     app startup, so a partial restart will not re-apply anything.
@@ -27,6 +39,8 @@
 #   bash deploy/upgrade.sh --dry-run                 # show plan, do nothing
 #   bash deploy/upgrade.sh --rollback                # roll back to previous
 #   bash deploy/upgrade.sh --skip-backup             # skip the db snapshot
+#   bash deploy/upgrade.sh --image <ref> --no-host-files   # app image only
+#   bash deploy/upgrade.sh --no-auto-rollback        # leave a failed upgrade as it is
 # ═══════════════════════════════════════════════════════════════════════
 
 # -E so the ERR trap below also fires for failures inside functions; without
@@ -45,7 +59,17 @@ IMAGE=""
 DRY_RUN=false
 ROLLBACK=false
 SKIP_BACKUP=false
-HEALTHCHECK_TIMEOUT=120
+SYNC_HOST_FILES=true
+AUTO_ROLLBACK=true
+# Set once containers may have been replaced: a failure from then on puts
+# the previous version back.
+CUTOVER_STARTED=false
+# Seconds to wait for the app and for nginx. A slow host that needs longer
+# for its migrations can raise them in the environment.
+HEALTHCHECK_TIMEOUT="${PLEXUS_HEALTHCHECK_TIMEOUT:-120}"
+PROXY_TIMEOUT="${PLEXUS_PROXY_TIMEOUT:-60}"
+# Exit code of an upgrade that failed and was rolled back.
+EXIT_ROLLED_BACK=3
 ROLLBACK_FILE="${PROJECT_ROOT}/state/.upgrade-previous"
 BACKUP_DIR="${PROJECT_ROOT}/state/backups/upgrades"
 
@@ -57,6 +81,8 @@ while [[ $# -gt 0 ]]; do
         --dry-run) DRY_RUN=true; shift ;;
         --rollback) ROLLBACK=true; shift ;;
         --skip-backup) SKIP_BACKUP=true; shift ;;
+        --no-host-files) SYNC_HOST_FILES=false; shift ;;
+        --no-auto-rollback) AUTO_ROLLBACK=false; shift ;;
         -h|--help)
             sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
             exit 0
@@ -76,6 +102,17 @@ fi
 
 # ── Helpers ───────────────────────────────────────────────────────────
 log() { echo "[$(date -Iseconds)] $*"; }
+# Something the operator has to know although the upgrade goes on. The
+# host updater looks for "WARN:" in the log and says so in its result.
+warn() { echo "[$(date -Iseconds)] WARN: $*"; }
+# Progress for the web UI (netcontrol/routes/admin_updates.py reads these
+# lines from the log): `STAGES:` names the steps of this run once, in
+# order, and `STAGE:` the step that starts. Step names: snapshot, download,
+# host_files, build, restart, health, restore; `STAGE: rollback` says that
+# a failed upgrade is being undone.
+STAGES_QUIET=false
+stages() { echo "[$(date -Iseconds)] STAGES: $*"; }
+stage() { if ! $STAGES_QUIET; then echo "[$(date -Iseconds)] STAGE: $1"; fi; }
 run() {
     if $DRY_RUN; then
         echo "  DRY-RUN: $*"
@@ -83,8 +120,8 @@ run() {
         eval "$@"
     fi
 }
-# `exit` does not trigger the ERR trap, so print the rollback hint here too.
-die() { echo "ERROR: $*" >&2; rollback_hint 1; exit 1; }
+# `exit` does not trigger the ERR trap, so handle the failure here too.
+die() { echo "ERROR: $*" >&2; fail 1; }
 
 # Read a value from .env. Returns empty string if missing. The `|| true`
 # matters: grep exits 1 on no match and pipefail would turn that into a
@@ -130,6 +167,7 @@ preflight() {
 # ── Rollback flow ─────────────────────────────────────────────────────
 do_rollback() {
     [[ -f "${ROLLBACK_FILE}" ]] || die "no previous upgrade recorded - nothing to roll back to"
+    stage restore
     log "Rolling back using ${ROLLBACK_FILE}"
     # shellcheck disable=SC1090
     source "${ROLLBACK_FILE}"
@@ -140,21 +178,57 @@ do_rollback() {
         run "git checkout '${PREV_REF}'"
         run "compose build plexus"
     else
+        # The value goes through `run` (eval): an image reference only.
+        [[ "${PREV_IMAGE:-}" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "the recorded image is not an image reference - check ${ROLLBACK_FILE}"
         log "Restoring image ${PREV_IMAGE}"
-        # Image mode rollback assumes the previous image is still in the
-        # local docker cache. Pulled tags are not auto-pruned, so this
-        # holds unless the operator ran `docker image prune -a` between
-        # upgrade and rollback.
-        run "docker pull ${PREV_IMAGE} || true"
+        if [[ "${PREV_IMAGE_ID:-}" =~ ^sha256:[0-9a-f]{64}$ ]] && docker image inspect "${PREV_IMAGE_ID}" >/dev/null 2>&1; then
+            # A tag like `edge` moves: after the upgrade it names the new
+            # image, and pulling it again would not go back. The image that
+            # ran before is still on this host (a pull does not remove it),
+            # so point the tag at it again.
+            run "docker tag '${PREV_IMAGE_ID}' '${PREV_IMAGE}'"
+        else
+            # No image id on record (written by an older upgrade.sh) or the
+            # image was pruned: all that is left is the tag.
+            run "docker pull '${PREV_IMAGE}' || true"
+        fi
         if ! $DRY_RUN; then env_set PLEXUS_IMAGE "${PREV_IMAGE}"; fi
-        run "compose up -d plexus"
-        wait_healthy
-        log "Rollback complete"
-        return
+        restore_host_files
     fi
-    run "compose up -d plexus"
+    cutover
     wait_healthy
+    verify_proxy
     log "Rollback complete"
+}
+
+# Put docker-compose.yml and deploy/ back where they were before an image
+# upgrade moved them (PREV_HOST_REF, PREV_HOST_BRANCH of the rollback file).
+restore_host_files() {
+    [[ -d .git && "${PREV_HOST_REF:-}" =~ ^[0-9a-f]{40,64}$ ]] || return 0
+    if [[ "$(git rev-parse HEAD)" == "${PREV_HOST_REF}" ]]; then return 0; fi
+    if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+        warn "files of this checkout were edited, so docker-compose.yml and deploy/ are not moved back to ${PREV_HOST_REF:0:12}"
+        return 0
+    fi
+    log "Moving host files back to ${PREV_HOST_REF:0:12}"
+    # Back onto the branch it was on, so `git pull` keeps working there.
+    local branch=""
+    if [[ "${PREV_HOST_BRANCH:-}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]]; then
+        branch="${PREV_HOST_BRANCH}"
+    fi
+    if [[ -n "${branch}" && "$(git rev-parse -q --verify "refs/heads/${branch}" 2>/dev/null || true)" == "${PREV_HOST_REF}" ]]; then
+        # The branch still names that commit (the upgrade detached HEAD).
+        run "git checkout --quiet '${branch}'"
+    elif [[ -n "${branch}" && "$(git symbolic-ref -q --short HEAD 2>/dev/null || true)" == "${branch}" ]] \
+        && git merge-base --is-ancestor "${PREV_HOST_REF}" HEAD 2>/dev/null \
+        && git merge-base --is-ancestor HEAD "origin/$(default_branch)" 2>/dev/null; then
+        # The upgrade moved the branch forward, and every commit it has is
+        # on the remote: move it back. --keep refuses to lose a local edit.
+        run "git reset --quiet --keep '${PREV_HOST_REF}'"
+    else
+        # A branch with commits of its own is not moved.
+        run "git checkout --quiet --detach '${PREV_HOST_REF}'"
+    fi
 }
 
 # ── Database snapshot ─────────────────────────────────────────────────
@@ -163,6 +237,7 @@ snapshot_db() {
         log "Skipping database snapshot (--skip-backup)"
         return
     fi
+    stage snapshot
     # PostgreSQL is the only supported backend. A legacy SQLite install must
     # migrate first: the new app refuses to start on APP_DB_ENGINE=sqlite.
     local engine
@@ -205,16 +280,32 @@ PREV_REF=${prev_ref}
 PREV_AT=$(date -Iseconds)
 EOF
     else
-        # Capture the image tag the running container was created from.
-        local prev_image
+        # Capture the image the running container was created from: its
+        # tag and its id (a tag like `edge` names another image after the
+        # pull), and where the host files are.
+        local prev_image prev_image_id prev_host_ref="" prev_host_branch=""
         prev_image="$(docker inspect --format='{{.Config.Image}}' plexus-app 2>/dev/null || true)"
+        prev_image_id="$(docker inspect --format='{{.Image}}' plexus-app 2>/dev/null || true)"
         if [[ -z "${prev_image}" ]]; then
-            log "WARN: could not determine current image - rollback will not work"
+            warn "could not determine current image - rollback will not work"
             return
         fi
+        if [[ -d .git ]]; then
+            prev_host_ref="$(git rev-parse HEAD 2>/dev/null || true)"
+            prev_host_branch="$(git symbolic-ref -q --short HEAD 2>/dev/null || true)"
+        fi
+        # The file is sourced at rollback: nothing goes in that is not
+        # plainly an image id, a commit id or a simple branch name (git
+        # allows `$`, `;` and quotes in a branch name).
+        [[ "${prev_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]] || prev_image_id=""
+        [[ "${prev_host_ref}" =~ ^[0-9a-f]{40,64}$ ]] || prev_host_ref=""
+        [[ "${prev_host_branch}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || prev_host_branch=""
         cat > "${ROLLBACK_FILE}" <<EOF
 PREV_MODE=image
 PREV_IMAGE=${prev_image}
+PREV_IMAGE_ID=${prev_image_id}
+PREV_HOST_REF=${prev_host_ref}
+PREV_HOST_BRANCH=${prev_host_branch}
 PREV_AT=$(date -Iseconds)
 EOF
     fi
@@ -222,6 +313,7 @@ EOF
 
 # ── Apply the new code ────────────────────────────────────────────────
 apply_git() {
+    stage download
     log "Fetching from origin"
     run "git fetch --tags --prune origin"
 
@@ -259,12 +351,14 @@ apply_git() {
         if ! $DRY_RUN; then env_set PLEXUS_IMAGE ""; fi
     fi
 
+    stage build
     log "Building plexus image"
     run "compose build plexus"
 }
 
 apply_image() {
     [[ -n "${IMAGE}" ]] || die "--image requires a value"
+    stage download
     log "Pulling ${IMAGE}"
     run "docker pull '${IMAGE}'"
     # docker-compose.yml sets `image: ${PLEXUS_IMAGE:-plexus-app:local}`.
@@ -277,19 +371,152 @@ apply_image() {
         env_set PLEXUS_IMAGE "${IMAGE}"
     fi
     export PLEXUS_IMAGE="${IMAGE}"
+    sync_host_files
+}
+
+# ── Host files of an image ────────────────────────────────────────────
+# An image is the app only. The stack around it is described by files of
+# this checkout: docker-compose.yml (ports, mounts, the network, the pinned
+# nginx and postgres images), deploy/nginx.conf and the deploy scripts. An
+# image built from a newer commit expects that commit's files.
+
+# The commit an image was built from (PLEXUS_GIT_SHA, set by the CI build),
+# or nothing.
+image_commit() {
+    local sha
+    sha="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null \
+        | sed -n 's/^PLEXUS_GIT_SHA=//p' | head -n1 || true)"
+    if [[ "${sha}" =~ ^[0-9a-f]{40}$ ]]; then printf '%s\n' "${sha}"; fi
+}
+
+default_branch() {
+    local branch
+    branch="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+    branch="${branch#origin/}"
+    printf '%s\n' "${branch:-main}"
+}
+
+# Move the checkout to the commit of ${IMAGE}. Never fatal: when the files
+# cannot be moved safely they stay, a WARN line says why, and the upgrade
+# goes on with the app image alone (what this script did before).
+sync_host_files() {
+    local sha edited branch
+    if ! $SYNC_HOST_FILES; then
+        log "Host files stay as they are (--no-host-files)"
+        return 0
+    fi
+    stage host_files
+    if [[ ! -d .git ]]; then
+        log "Not a git checkout - docker-compose.yml and deploy/ stay as they are"
+        return 0
+    fi
+    if $DRY_RUN; then
+        echo "  DRY-RUN: move docker-compose.yml and deploy/ to the commit ${IMAGE} was built from"
+        return 0
+    fi
+    sha="$(image_commit "${IMAGE}")"
+    if [[ -z "${sha}" ]]; then
+        warn "${IMAGE} does not name the commit it was built from - docker-compose.yml and deploy/ stay as they are"
+        return 0
+    fi
+    if [[ "$(git rev-parse HEAD)" == "${sha}" ]]; then
+        log "Host files are at ${sha:0:12} already"
+        return 0
+    fi
+    edited="$(git status --porcelain --untracked-files=no)"
+    if [[ -n "${edited}" ]]; then
+        warn "files of this checkout were edited, so docker-compose.yml and deploy/ stay as they are and only the app image is updated. Edited:"
+        printf '%s\n' "${edited}" | head -n 20 | sed 's/^/    /'
+        warn "keep local settings in .env, undo the edits (git stash), then run: bash deploy/upgrade.sh --image ${IMAGE}"
+        return 0
+    fi
+    log "Fetching from origin"
+    if ! git fetch --quiet --prune --tags origin; then
+        warn "could not fetch from origin - docker-compose.yml and deploy/ stay as they are"
+        return 0
+    fi
+    # Only a commit of the remote's default branch or of a tag: the deploy
+    # scripts of this checkout run as root at the next update, and a commit
+    # id alone can name a commit that is on neither.
+    branch="$(default_branch)"
+    if ! git merge-base --is-ancestor "${sha}" "origin/${branch}" 2>/dev/null \
+        && [[ -z "$(git tag --points-at "${sha}" 2>/dev/null || true)" ]]; then
+        warn "commit ${sha:0:12} of ${IMAGE} is not on origin/${branch} or a tag - docker-compose.yml and deploy/ stay as they are"
+        return 0
+    fi
+    log "Moving host files (docker-compose.yml, deploy/) to ${sha:0:12}"
+    # Stay on the branch when this is a fast-forward of it, so `git pull`
+    # keeps working there. A branch that left the remote's history (a
+    # rewritten remote, local commits) is not touched: HEAD is detached.
+    if git symbolic-ref -q HEAD >/dev/null && git merge-base --is-ancestor HEAD "${sha}" 2>/dev/null; then
+        if ! git merge --quiet --ff-only "${sha}"; then
+            warn "could not move the checkout to ${sha:0:12} - docker-compose.yml and deploy/ stay as they are"
+        fi
+    elif ! git checkout --quiet --detach "${sha}"; then
+        warn "could not move the checkout to ${sha:0:12} - docker-compose.yml and deploy/ stay as they are"
+    fi
 }
 
 # ── Cutover + health wait ─────────────────────────────────────────────
 cutover() {
-    log "Recreating plexus container"
-    # `up -d plexus` recreates only the plexus service. Postgres and nginx
-    # keep running. Compose's healthcheck (in docker-compose.yml) gates
-    # nginx's dependency, so nginx briefly serves 502s during the swap.
-    run "compose up -d plexus"
+    CUTOVER_STARTED=true
+    stage restart
+    log "Starting the stack from docker-compose.yml"
+    # All services, not only plexus: compose recreates those whose image or
+    # settings changed and leaves the others running, so with an unchanged
+    # docker-compose.yml only the app container is replaced. nginx depends
+    # on a healthy app (docker-compose.yml) and serves 502 during the swap.
+    run "compose up -d"
+    refresh_nginx_conf
+}
+
+# deploy/nginx.conf is mounted as one file. git replaces a changed file
+# with a new one, the running container keeps the old one, and compose sees
+# no change in the service. Compare what nginx has with what is on disk.
+refresh_nginx_conf() {
+    if $DRY_RUN || [[ ! -f deploy/nginx.conf ]]; then return 0; fi
+    local in_container on_host
+    in_container="$(docker exec plexus-nginx sha256sum /etc/nginx/conf.d/default.conf 2>/dev/null | cut -d' ' -f1 || true)"
+    on_host="$(sha256sum deploy/nginx.conf | cut -d' ' -f1)"
+    if [[ -n "${in_container}" && "${in_container}" != "${on_host}" ]]; then
+        log "deploy/nginx.conf changed - recreating nginx"
+        compose up -d --force-recreate --no-deps nginx
+    fi
+}
+
+# One request to the app through nginx, sent from the app container (it
+# has Python; the host may have no curl). Over the compose network, so a
+# changed host port does not matter; the certificate is for the public
+# name, not for "nginx", so it is not checked.
+PROXY_PROBE="import ssl, urllib.request; urllib.request.urlopen('https://nginx/api/health', timeout=4, context=ssl._create_unverified_context())"
+
+verify_proxy() {
+    if $DRY_RUN; then return 0; fi
+    # An install that fronts the app with something else has no such container.
+    docker inspect plexus-nginx >/dev/null 2>&1 || return 0
+    log "Checking the app through nginx (up to ${PROXY_TIMEOUT}s)"
+    local elapsed=0 reloaded=false
+    while (( elapsed < PROXY_TIMEOUT )); do
+        if docker exec plexus-app python -c "${PROXY_PROBE}" >/dev/null 2>&1; then
+            log "  nginx reaches the app after ${elapsed}s"
+            return 0
+        fi
+        if ! $reloaded && (( elapsed >= 9 )); then
+            # nginx looked the app's address up when it started; a replaced
+            # app container can have another one.
+            log "  not yet - reloading nginx"
+            docker exec plexus-nginx nginx -s reload >/dev/null 2>&1 || true
+            reloaded=true
+        fi
+        sleep 3
+        elapsed=$((elapsed + 3))
+    done
+    die "nginx does not reach the app within ${PROXY_TIMEOUT}s - check 'docker compose logs nginx'"
 }
 
 wait_healthy() {
     if $DRY_RUN; then return; fi
+    stage health
     log "Waiting for /api/health (up to ${HEALTHCHECK_TIMEOUT}s)"
     local elapsed=0
     while (( elapsed < HEALTHCHECK_TIMEOUT )); do
@@ -324,10 +551,48 @@ rollback_hint() {
         echo "════════════════════════════════════════════════════════════════" >&2
     fi
 }
-on_failure() {
-    local rc=$?
+# Every failure ends here (the ERR trap and die). Once containers may have
+# been replaced, the previous version is put back: an update started from
+# the web UI has nobody at a shell, and the UI is down with the app.
+fail() {
+    local rc="$1" rollback_rc
+    trap - ERR
+    if $CUTOVER_STARTED && $AUTO_ROLLBACK && ! $ROLLBACK && ! $DRY_RUN && [[ -f "${ROLLBACK_FILE}" ]]; then
+        CUTOVER_STARTED=false
+        echo "" >&2
+        log "The new version did not come up. The end of its log:"
+        docker logs --tail 40 plexus-app 2>&1 | sed 's/^/    /' || true
+        # One marker for the whole way back: the steps of the rollback are
+        # not steps of this run's plan.
+        stage rollback
+        STAGES_QUIET=true
+        log "Putting the previous version back"
+        # A subshell: a failure in there (die, set -e) must come back here.
+        # Not as the condition of an `if`, where set -e would be off.
+        set +e
+        ( set -e; ROLLBACK=true; do_rollback )
+        rollback_rc=$?
+        set -e
+        if [[ ${rollback_rc} -eq 0 ]]; then
+            # What runs now is what the record names: nothing to go back to.
+            rm -f "${ROLLBACK_FILE}"
+            echo "" >&2
+            echo "════════════════════════════════════════════════════════════════" >&2
+            echo "  Upgrade failed and the previous version was put back." >&2
+            echo "  Database snapshot from before the upgrade: ${BACKUP_DIR}/" >&2
+            echo "  If the new version changed the database before it stopped and" >&2
+            echo "  the previous one misbehaves, restore that snapshot (steps in" >&2
+            echo "  deploy/DEPLOYMENT.md, \"Update to Latest Code\")." >&2
+            echo "════════════════════════════════════════════════════════════════" >&2
+            exit "${EXIT_ROLLED_BACK}"
+        fi
+        echo "ERROR: the previous version could not be put back either (exit ${rollback_rc})" >&2
+    fi
     rollback_hint "${rc}"
     exit "${rc}"
+}
+on_failure() {
+    fail $?
 }
 trap on_failure ERR
 
@@ -335,6 +600,7 @@ trap on_failure ERR
 preflight
 
 if $ROLLBACK; then
+    stages restore restart health
     do_rollback
     exit 0
 fi
@@ -349,6 +615,16 @@ echo "  dry-run: ${DRY_RUN}"
 echo "═══════════════════════════════════════════════════"
 echo ""
 
+plan=()
+if ! $SKIP_BACKUP; then plan+=(snapshot); fi
+plan+=(download)
+if [[ "${MODE}" == "git" ]]; then
+    plan+=(build)
+elif $SYNC_HOST_FILES; then
+    plan+=(host_files)
+fi
+stages "${plan[@]}" restart health
+
 snapshot_db
 record_rollback
 
@@ -360,6 +636,7 @@ fi
 
 cutover
 wait_healthy
+verify_proxy
 
 echo ""
 echo "═══════════════════════════════════════════════════"

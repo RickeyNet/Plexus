@@ -1,15 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAuthStatus, useLogout, useSessionHeartbeat } from '@/api/auth';
+import { formatClock } from '@/lib/datetime';
 
 const WARNING_WINDOW_SECONDS = 60;
-
-function formatRemaining(seconds: number): string {
-  const s = Math.max(0, Math.floor(seconds));
-  const mins = Math.floor(s / 60);
-  const secs = s % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
 
 export function IdleTimeoutWatcher() {
   const auth = useAuthStatus();
@@ -122,7 +116,7 @@ export function IdleTimeoutWatcher() {
       <div style={{ fontSize: '0.875rem', marginBottom: '0.5rem' }}>
         {expired
           ? 'You have been signed out due to inactivity.'
-          : `You will be signed out in ${formatRemaining(remaining)} due to inactivity.`}
+          : `You will be signed out in ${formatClock(remaining)} due to inactivity.`}
       </div>
       {!expired && (
         <button

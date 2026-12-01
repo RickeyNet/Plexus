@@ -5,6 +5,7 @@ import {
   formatBackendDateTime,
   formatBackendTime,
   formatBackendTimestamp,
+  formatClock,
   formatInterval,
   formatRelativeTime,
   localInputToIso,
@@ -171,6 +172,16 @@ describe('datetime-local input helpers', () => {
     expect(toLocalInputValue('not-a-date')).toBe('');
     expect(localInputToIso('')).toBe('');
     expect(localInputToIso('not-a-date')).toBe('');
+  });
+});
+
+describe('formatClock', () => {
+  it('formats seconds as m:ss', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(5)).toBe('0:05');
+    expect(formatClock(75.9)).toBe('1:15');
+    expect(formatClock(3725)).toBe('62:05');
+    expect(formatClock(-3)).toBe('0:00');
   });
 });
 

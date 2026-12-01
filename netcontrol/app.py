@@ -75,6 +75,7 @@ from netcontrol.routes.admin import (
     router as admin_router,
 )
 from netcontrol.routes.admin_updates import (
+    read_update_notice,
     router as admin_updates_router,
 )
 from netcontrol.routes.ansible_inventory import (
@@ -2645,7 +2646,14 @@ async def version(request: Request):
 
     if not await _public_path_caller_authenticated(request):
         return {"version": APP_VERSION}
-    return {"version": APP_VERSION, "git_sha": APP_GIT_SHA}
+    body: dict[str, object] = {"version": APP_VERSION, "git_sha": APP_GIT_SHA}
+    # While an update is queued or running, every open page tells its user
+    # that a restart is coming. The pages ask here because this path does
+    # not refresh the session: a page left open does not stay signed in.
+    update = await asyncio.to_thread(read_update_notice)
+    if update:
+        body["update"] = update
+    return body
 
 
 # The dashboard is the landing page and every SPA tab polls it; the data it

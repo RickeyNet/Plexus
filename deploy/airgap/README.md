@@ -152,6 +152,22 @@ transfer the new `plexus-airgap.tar.gz`, extract, and re-run
 images and `docker compose up -d` (compose recreates containers whose image
 changed and leaves state volumes intact).
 
+The app container is replaced by every new bundle. Postgres and nginx keep
+running unless the bundle brings another image or other settings for them.
+`install.sh` takes no database snapshot, runs no health check and puts
+nothing back when the new version does not start, so run
+`/opt/plexus/deploy/backup.sh` before it and look at `docker compose ps`
+after it. When the bundle changed `deploy/nginx.conf`, or the UI answers
+`502` although the app is healthy:
+
+```bash
+cd /opt/plexus
+docker compose up -d --force-recreate nginx
+```
+
+The other update methods and what each of them checks:
+[DEPLOYMENT.md](../DEPLOYMENT.md), "Update methods compared".
+
 ### Backups
 `/opt/plexus/deploy/backup.sh` dumps Postgres and tars the state volume
 (which holds `netcontrol.key` - losing it permanently breaks decryption of

@@ -11,6 +11,7 @@ import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
 import { TimeRangeBar } from '@/components/TimeRangeBar';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
 import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { pageLoaders } from '@/lib/pageLoaders';
@@ -177,6 +178,7 @@ export function App() {
           <Breadcrumb />
           <MetricTimeRangeBar />
         </div>
+        <UpdateBanner />
         <ErrorBoundary resetKey={pathname}>
         <Suspense fallback={<PageLoader />}>
         <Routes>
