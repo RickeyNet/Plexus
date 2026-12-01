@@ -87,6 +87,10 @@ pyjwt[crypto]==2.15.1
 # graphql-core is its parser and validator; Plexus imports it directly for
 # the query limits.
 strawberry-graphql==0.341.2
+# Strawberry needs only python-dateutil>=2.7; botocore (requirements-cloud.txt)
+# requires <3. Capped here so the base install, the cloud install and both
+# locks agree, and installing one on top of the other does not flip it.
+python-dateutil>=2.7,<3
 graphql-core>=3.2,<3.4
 # Reads the optional local GeoLite2 ASN database for NetFlow Top Talkers.
 maxminddb==3.3.0

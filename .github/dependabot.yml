@@ -10,11 +10,12 @@ updates:
         patterns:
           - "*"
     ignore:
-      # requirements-cloud-lock.txt pins python-dateutil 2.x because botocore
-      # requires <3, while requirements-lock.txt pins 4.x (see
-      # CLOUD_LOCK_DIVERGENT in tools/check_requirements_lock.py). A bump to
-      # 4.x in the cloud lock cannot be installed and fails the group pull
-      # request at the pip-audit step. Remove this once botocore accepts 4.x.
+      # requirements.txt caps python-dateutil below 3 because botocore
+      # (requirements-cloud.txt) requires <3, and both locks pin the same
+      # 2.x (tools/check_requirements_lock.py allows no difference). A bump
+      # to 4.x cannot be installed with the cloud SDKs and fails the group
+      # pull request at the pip-audit step. Remove this and the cap once
+      # botocore accepts 4.x.
       - dependency-name: "python-dateutil"
         update-types: ["version-update:semver-major"]
       # azure-monitor-query 2.0 removed MetricsQueryClient, which the Azure

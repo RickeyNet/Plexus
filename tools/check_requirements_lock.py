@@ -42,9 +42,11 @@ from packaging.version import InvalidVersion, Version
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 # Packages requirements-cloud-lock.txt may pin differently from
-# requirements-lock.txt: botocore requires python-dateutil<3, while the base
-# lock (strawberry-graphql) pins 4.x.
-CLOUD_LOCK_DIVERGENT = frozenset({"python-dateutil"})
+# requirements-lock.txt. Keep this empty: a package pinned differently flips
+# version whenever one set is installed over the other (pip then reports a
+# broken dependency). Cap the package in requirements.txt instead, as is
+# done for python-dateutil (botocore requires <3).
+CLOUD_LOCK_DIVERGENT: frozenset[str] = frozenset()
 
 
 def _logical_lines(path: Path) -> list[str]:
