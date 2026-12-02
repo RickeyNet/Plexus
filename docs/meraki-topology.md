@@ -359,6 +359,8 @@ security advisories. See [software-versions.md](software-versions.md).
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
 | Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
+| MR access points: clients online now, channel utilization per band over the last hour (option *Wireless*, `include_wireless`) | Organization wireless clients overview and channel utilization by device, two calls (see [below](#wireless-access-points)) |
+| DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
 
 Meraki has no API for an appliance's live routing table, so the *Effective
 routes (derived)* table is assembled from the sources above and labelled as
@@ -683,6 +685,35 @@ peer has none in this API (gap: its tunnel is tracked up / down only). A
 refused or failed call is one collection warning (scope *vpn stats*); a
 refused first window costs one call. Not checked against a live
 organization.
+
+### Wireless access points
+
+With the **Wireless** option (`include_wireless`, on by default) and at
+least one MR (or CW) access point in the organization, each collection
+makes two more organization calls, never one per AP:
+
+- `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
+  (`getOrganizationWirelessClientsOverviewByDevice`, `perPage` 1000):
+  per AP `serial` and `counts.byStatus.online`, the clients connected now;
+- `GET /organizations/{organizationId}/wireless/devices/channelUtilization/byDevice`
+  (`getOrganizationWirelessDevicesChannelUtilizationByDevice`, `perPage`
+  1000, `timespan` 3600, `interval` 3600): per AP and band (`2.4`, `5`,
+  `6`) the Wi-Fi, non-Wi-Fi and total utilization in percent, averaged
+  over the last hour.
+
+Both need the `wireless:telemetry:read` scope (any API key with read
+access). A refused call is one collection warning (scope *org*). Each AP
+is kept with its device status (online / alerting: joined, offline: down,
+dormant: unknown), clients and the total utilization of each band under
+Monitoring > [Wireless](monitoring.md#wireless-access-points), with a
+sample per collection; an MR removed from the organization is forgotten
+at the next collection. A band at or over the **Channel utilization alert
+%** for the **Busy reads in a row** collections, or an AP over the
+**Clients per AP alert**, alerts once when it starts (a monitoring alert
+on the matched inventory host, else the notification channels); an MR
+going down alerts through availability tracking and the Meraki alerts, as
+before. Connection failure statistics are not read (another call per
+network). Not checked against a live organization.
 
 ### Tunnel and circuit traffic of the clouds
 

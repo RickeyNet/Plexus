@@ -1028,8 +1028,12 @@ async def _snmp_get_values(
             transport = await snmp_transport_target(ip_address, port, timeout, retries)
         else:
             transport = await _engine_transport_target(engine, ip_address, port, timeout, retries)
+        # An optional SNMPv3 context, as for _snmp_walk (a Cisco VLAN's
+        # BRIDGE-MIB: "vlan-<id>").
+        context_name = str(snmp_config.get("snmp_context", "") or "").strip()
+        context_data = ContextData(contextName=context_name) if context_name else ContextData()
         error_indication, error_status, _error_index, var_binds = await get_cmd(
-            engine, auth_data, transport, ContextData(), *(ObjectType(ObjectIdentity(oid)) for oid in oids)
+            engine, auth_data, transport, context_data, *(ObjectType(ObjectIdentity(oid)) for oid in oids)
         )
     except Exception as exc:
         return {}, f"{type(exc).__name__}: {exc}"

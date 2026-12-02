@@ -46,6 +46,7 @@ from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_source
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
+from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.mcp.server import build_mcp_app
@@ -192,6 +193,7 @@ from netcontrol.routes.device_model import (
 )
 from netcontrol.routes.dhcp import router as dhcp_router, sync_dhcp_server
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
+from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
 from netcontrol.routes.export_templates import (
     admin_router as export_templates_admin_router,
@@ -344,6 +346,7 @@ from netcontrol.routes.playbooks import (
     write_playbook_file,
 )
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
+from netcontrol.routes.qos import router as qos_router
 from netcontrol.routes.reporting import (
     _report_scheduler_loop,
     oid_profiles_admin_router,
@@ -417,6 +420,7 @@ from netcontrol.routes.virtualization import (
     admin_router as virtualization_admin_router,
     router as virtualization_router,
 )
+from netcontrol.routes.wireless import router as wireless_router
 from netcontrol.sample_history import sample_history_move_loop
 from netcontrol.scoped_dashboard import critical_open_alert_count, dashboard_for_caller, scoped_dashboard_data
 from netcontrol.sso import safe_next
@@ -1539,6 +1543,8 @@ async def _dhcp_sync_loop() -> None:
                         f"{int(summary.get('lease_count', 0))} leases"
                     ),
                 )
+                # The scopes as DHCP pools (netcontrol/dhcp_pools.py); never raises.
+                await record_dhcp_server_pools(server_id)
                 LOGGER.info(
                     "DHCP scheduled sync: server_id=%s provider=%s success",
                     server_id,
@@ -3021,6 +3027,23 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(path_tests_admin_router, dependencies=[Depends(require_admin)])
+# QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
+# following monitoring access and the host's object scope.
+app.include_router(
+    qos_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Wireless controllers and access points (docs/monitoring.md): reads follow
+# monitoring access; forgetting an AP needs monitoring write access.
+app.include_router(
+    wireless_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# DHCP pool utilization (docs/monitoring.md#dhcp-pool-utilization): reads only.
+app.include_router(
+    dhcp_pools_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
 # Synthetic probes and services (docs/service-monitoring.md): reads follow
 # monitoring access; a probe sends traffic from the server, so creating,
 # changing, deleting, testing and running one is admin only. Services are

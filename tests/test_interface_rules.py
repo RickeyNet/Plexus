@@ -110,6 +110,7 @@ def test_metric_names():
         "if_out_errors_rate",
         "if_in_discards_rate",
         "if_out_discards_rate",
+        "lacp_active_members",
     )
     # The error rates are the names the poll stores as samples.
     assert ir.ERROR_RATE_METRICS == tuple(f"{m}_rate" for _f, m in db.INTERFACE_ERROR_COUNTERS)

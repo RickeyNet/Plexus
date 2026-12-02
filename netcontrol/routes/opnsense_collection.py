@@ -110,10 +110,12 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol.dhcp_pools import record_server_scopes
 from netcontrol.integrations.inventory_import import importable_devices
 from netcontrol.integrations.meraki.normalize import _add, kv_section
 from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.opnsense.collector import PATH_ARP, PATH_CONFIG, info_warning
+from netcontrol.integrations.opnsense.dhcp_ranges import range_scopes, ranges_of_scopes
 from netcontrol.integrations.opnsense.names import ORIGINS, STATUS_RESERVED, ipam_allocations
 from netcontrol.integrations.opnsense.normalize import (
     ADVISORY_SOURCE,
@@ -401,6 +403,7 @@ async def sync_clients(raw: dict, snapshot: dict) -> dict[str, Any] | None:
     rows += [(f"Leases ({name})", n) for name, n in counts["lease_backends"].items()]
 
     neighbours = arp_entries(clients) + ndp_entries(clients)
+    host: dict | None = None
     if clients.get("arp") is not None or clients.get("ndp") is not None:
         try:
             text, host = await _store_neighbours(neighbours, snapshot)
@@ -419,9 +422,14 @@ async def sync_clients(raw: dict, snapshot: dict) -> dict[str, Any] | None:
             elif not server.get("enabled"):
                 text = f"Not stored: DHCP server '{server.get('name')}' is disabled in IPAM"
             else:
+                # The DHCPv4 ranges of config.xml (else those stored before)
+                # with their use by these leases, for the DHCP pool monitoring.
+                ranges = raw.get("dhcp_ranges")
+                if ranges is None:
+                    ranges = ranges_of_scopes(await db.list_dhcp_scopes(server_id=int(server["id"])))
                 stored = await db.replace_dhcp_server_snapshot(
                     int(server["id"]),
-                    scopes=[],
+                    scopes=range_scopes(ranges, leases),
                     leases=leases,
                     sync_status="success",
                     sync_message=f"OPNsense collection: {len(leases)} leases",
@@ -429,6 +437,8 @@ async def sync_clients(raw: dict, snapshot: dict) -> dict[str, Any] | None:
                 result["leases_stored"] = stored["leases"]
                 result["dhcp_server_id"] = server["id"]
                 text = f"{stored['leases']} leases in DHCP server '{server.get('name')}'"
+                firewall_host = host if host is not None else await matching_host(snapshot)
+                await record_server_scopes(int(server["id"]), host_id=(firewall_host or {}).get("id"))
         except Exception as exc:  # noqa: BLE001 - the snapshot is stored anyway
             LOGGER.warning("opnsense: DHCP leases not stored: %s", type(exc).__name__)
             text = "Not stored: see the server log"

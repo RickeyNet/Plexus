@@ -10,6 +10,8 @@ import { InterfaceAddressesTable } from '@/components/InterfaceAddressesTable';
 import { DeviceCircuits } from '@/pages/Circuits/DeviceCircuits';
 import { DeviceDcim } from '@/pages/Dcim/DeviceDcim';
 import { useCanReadRouting } from '@/pages/Routing/routingHooks';
+import { DhcpPoolsPanel } from '@/pages/Monitoring/DhcpPoolsPanel';
+import { WirelessApsPanel } from '@/pages/Monitoring/WirelessApsPanel';
 import { DeviceLifecycle } from '@/pages/Software/DeviceLifecycle';
 import { HostClusters } from '@/pages/Virtualization/HostClusters';
 import { LoadingState } from '@/components/LoadingState';
@@ -48,6 +50,7 @@ const BgpIntentSection = lazyNamed(() => import('./BgpIntentSection'), 'BgpInten
 const ErrorTrendingTab = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorTrendingTab');
 const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
 const HardwareTab = lazyNamed(() => import('./HardwareTab'), 'HardwareTab');
+const QosTab = lazyNamed(() => import('./QosTab'), 'QosTab');
 
 const ALL_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -57,6 +60,7 @@ const ALL_TABS = [
   { id: 'alerts', label: 'Alerts' },
   { id: 'compliance', label: 'Compliance' },
   { id: 'syslog', label: 'Syslog' },
+  { id: 'qos', label: 'QoS' },
   { id: 'hardware', label: 'Hardware' },
   { id: 'changelog', label: 'Changelog' },
 ] as const;
@@ -90,6 +94,10 @@ const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   syslog: {
     title: 'Syslog from This Device',
     text: 'Recent syslog entries received from this device, in chronological order. Useful when an alert points here and you want to see what the device itself logged.',
+  },
+  qos: {
+    title: 'QoS Policy Statistics',
+    text: 'The classes of every service policy on this device per interface and direction, nested policies under their parent class, with the offered, transmitted and dropped rates, the drop % and the queue depth at the last read. A priority class that keeps dropping, or another class past its drop threshold, raises an alert. Select a class for its history.',
   },
   hardware: {
     title: 'Hardware Components',
@@ -193,6 +201,8 @@ export function DeviceDetail() {
         <HostDependencies hostId={hostId} />
         <DeviceDcim hostId={hostId} />
         <DeviceLifecycle hostId={hostId} />
+        <DhcpPoolsPanel hostId={hostId} />
+        <WirelessApsPanel hostId={hostId} />
       </div>
 
       {/* One help banner only: the per-tab one inside the card below. */}
@@ -254,6 +264,7 @@ export function DeviceDetail() {
           {tab === 'syslog' && (
             <SyslogTab events={syslog.data?.events || []} loading={syslog.isLoading} />
           )}
+          {tab === 'qos' && <QosTab hostId={hostId} range={range} />}
           {tab === 'hardware' && <HardwareTab hostId={hostId} />}
           {tab === 'changelog' && <ChangelogPanel objectType="host" objectId={hostId} title={null} />}
         </Suspense>

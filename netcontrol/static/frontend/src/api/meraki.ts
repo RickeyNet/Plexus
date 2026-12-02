@@ -17,6 +17,7 @@ export interface MerakiBuildOptions {
   include_clients: boolean;
   include_uplink_metrics: boolean;
   include_vpn_stats: boolean;
+  include_dhcp_subnets: boolean;
   inventory_enrich: boolean;
   ssh_enrich: boolean;
   max_concurrency: number;

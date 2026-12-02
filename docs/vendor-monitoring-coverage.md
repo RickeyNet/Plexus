@@ -388,6 +388,121 @@ restart a check that merges a table the device answers empty with another
 (a Catalyst's redundancy peer with its stack members) raises and resolves
 nothing until the third poll.
 
+### Layer 2: spanning tree and LACP
+
+The monitoring poll reads the spanning tree and the LACP port-channel
+members of an inventory host over SNMP and raises server-side alerts into
+`monitoring_alerts` / notification channels: `stp_root_change` (event,
+warning, one per host: the root bridge of an instance changed from the
+one remembered, or the root port changed; resolved an hour after the
+last), `stp_topology_storm` (warning, per instance: the topology change
+counter rose by 5 or more at two polls in a row), `lacp_member_down`
+(warning, per member: a port seen bundled left its bundle) and
+`lacp_bundle_degraded` (critical, per port-channel: down to its last
+member, or none). A member shut by an operator and a port never seen
+bundled raise nothing. The roots, members seen bundled and topology change
+counts are kept in the database across a restart (`netcontrol/layer2_health.py`;
+`docs/monitoring.md#spanning-tree-and-lacp-port-channels`). Each read has a
+switch in Settings > Monitoring. None of it has been run against a live
+device: the OIDs and LacpState bits are from the MIB texts, and the tests
+use invented rows in the MIBs' shape.
+
+| Vendor / platform | Spanning tree (BRIDGE-MIB) | LACP (IEEE8023-LAG-MIB) | Notes |
+|---|---|---|---|
+| Cisco IOS / IOS XE | VLAN 1 in the default context, each other operational VLAN (CISCO-VTP-MIB `vtpVlanState`) in its own (`community@vlan`, SNMPv3 context `vlan-<id>`), at most `stp_max_vlans` (16) | Yes | Gap: VLANs beyond the cap; MST instances other than the CIST. |
+| Cisco NX-OS | Default context only (VLAN 1 under PVST+) | Yes | Gap: per-VLAN trees (NX-OS maps VLANs to SNMP contexts by its own configuration). |
+| Cisco IOS XR | n/a (routers) | Yes | |
+| Cisco ASA / FTD | n/a | Gap | Not read: whether the firewalls answer IEEE8023-LAG-MIB is not confirmed. |
+| Juniper Junos | Default context (RSTP, or the MSTP CIST) | Yes | Gap: MSTI instances (IEEE8021-MSTP-MIB), VSTP. |
+| Arista EOS | Default context (MSTP CIST by default) | Yes | Gap: MSTI instances, Rapid-PVST per VLAN. |
+| HPE Aruba AOS-CX, AOS-Switch | Default context | Yes | Gap: MSTI instances. |
+| Netgear | Default context | Yes | |
+| Fortinet FortiOS | n/a (a FortiGate) | Yes | FortiSwitch has no device type of its own: its spanning tree is not read. |
+| Palo Alto PAN-OS | n/a | Gap | Not read (aggregate interfaces: not confirmed in the PAN-OS MIBs). |
+| Any other SNMP platform | n/a | Yes | |
+| Cisco Meraki and other API sources | Gap | Gap | The stored Meraki data holds the STP settings (RSTP on, bridge priorities) and port settings, no root, topology change or port-channel state; not read. |
+
+Not alerted on for any vendor: a port's role or state (blocking,
+discarding: what spanning tree does at any change, not a fault the MIB can
+tell). The topology STP scan (Settings > Discovery) records port state
+changes and, with a root policy per group and VLAN, raises
+`stp_unexpected_root_election`; the poll does not read those policies.
+
+### DHCP pool utilization
+
+Each pool's size, use and level are stored (`dhcp_pools`) with a sample
+per read (`dhcp_pool_samples`, monitoring retention), evaluated on the
+server against Settings > Monitoring (warning 80 %, critical 95 % or under
+5 free addresses, pools under 8 addresses only when full, 5 points of
+hysteresis) into `dhcp_pool` alerts (`netcontrol/dhcp_pools.py`;
+`docs/monitoring.md#dhcp-pool-utilization`). Poll-read pools alert as
+built-in checks; API-collected pools through `deliver_alert` (a host
+alert when matched to an inventory host, else the notification channels).
+None of the reads has been run against a live device or account: the
+shapes come from vendor documentation and the tests use invented samples
+in those shapes. DNS resolution is covered by the DNS synthetic probes
+(`docs/service-monitoring.md`).
+
+| Vendor / platform | Pool source | Status | Notes |
+|---|---|---|---|
+| Cisco IOS / IOS XE | `show ip dhcp pool` in the poll's SSH session, at the CLI read interval | Yes | Size = total - excluded, used = leased. SNMP (CISCO-IETF-DHCP-SERVER-MIB) not used: not implemented on most IOS XE releases. |
+| Cisco NX-OS, IOS XR, ASA / FTD | n/a | Gap | No pool read (NX-OS and IOS XR relay; ASA `show dhcpd` not parsed). |
+| Cisco Meraki MX / Z | `GET /devices/{serial}/appliance/dhcp/subnets` per appliance network | Yes | Switch (MS) DHCP servers not read. |
+| OPNsense | config.xml DHCPv4 ranges (ISC, Kea, Dnsmasq) counted against the collected leases | Yes | Needs the Config backup option for the ranges; IPv6 ranges not tracked. |
+| Kea, Windows DHCP, Infoblox (IPAM DHCP servers) | Scope counts of each IPAM sync | Yes | Only servers added under IPAM > DHCP. |
+| Cato | n/a | Gap | The API gives each site's DHCP range and a bounded known-host list, no lease or usage counter; not derived. |
+| AWS, Azure, GCP | n/a | n/a | No customer-run DHCP pools (the clouds assign addresses). |
+| Fortinet, Juniper, Arista, PAN-OS, Appgate, FMC, Panorama | n/a | Gap | Not read; the stored snapshots hold no pool usage. |
+
+### Wireless access points
+
+Each AP of a wireless controller host or Meraki organization is stored
+(`wireless_aps`) with its state, clients and radios, a sample per read
+(`wireless_ap_samples`, monitoring retention) and its state changes
+(`wireless_ap_transitions`, SLA retention: uptime % and outages per AP),
+evaluated on the server into `wireless_ap_down` (one per AP, one summary
+alert for a mass drop), `wireless_channel_util` and `wireless_ap_clients`
+(`netcontrol/wireless_health.py`; `docs/monitoring.md#wireless-access-points`).
+Controller APs are not inventory hosts and do not enter the topology
+availability tracker (it is keyed by integration source); their uptime is
+computed from their own transitions. Nothing was checked against a live
+controller or organization.
+
+| Vendor / platform | Source | AP state | Clients | Channel utilization | Notes |
+|---|---|---|---|---|---|
+| Cisco AireOS WLC | SNMP: AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB | Yes (oper / admin status, absent = down) | Yes, per radio | Yes, per radio | |
+| Cisco Catalyst 9800 (IOS XE) | SNMP: the same tables | Yes (listed = joined, absent = down) | Yes if the load table answers | Yes if the load table answers | Which AIRESPACE tables each 9800 release answers is not confirmed. |
+| Cisco Meraki MR / CW | Organization wireless clients overview and channel utilization by device, in each collection | Yes (device status; down alerts through availability tracking) | Yes, per AP | Yes, per band (hour average) | Connection failure statistics not read. |
+| HPE Aruba ArubaOS controller | SNMP: WLSX-WLAN-MIB | Yes (up / down) | Yes, per radio | Yes, per radio | 6 GHz radios read as 2.4 / 5 GHz (band told from the channel). |
+| Aruba Instant, Aruba Central | n/a | Gap | Gap | Gap | Not read (no virtual controller MIB read, no Central API integration). |
+| Juniper Mist, Fortinet FortiAP, Ubiquiti, others | n/a | Gap | Gap | Gap | No integration. |
+| Cato, AWS, Azure, GCP | n/a | n/a | n/a | n/a | No wireless. |
+
+### QoS class statistics (queue drops)
+
+The monitoring poll reads the class-based QoS statistics of an inventory
+host over SNMP, on its own cadence (at most every
+`qos_poll_interval_seconds`, 300 by default, with the configuration cached
+for an hour), stores each class's offered, transmitted and dropped rates,
+drop % and queue depth as labelled metric samples with hourly and daily
+rollups, and raises server-side `qos_class_drops` alerts into
+`monitoring_alerts` / notification channels: one per host, interface,
+direction and class whose drops held at two reads in a row; a priority
+class (priority queue, or a name matching the priority globs) at any drop,
+critical; another class past 1 % of its offered bytes and 8 kb/s, warning;
+`class-default` not by default (`netcontrol/qos_health.py`;
+`docs/monitoring.md#qos-policy-monitoring`). Nothing was checked against a
+live device: the OIDs and index joins are from the MIB text, and the tests
+use invented rows in the MIB's shape.
+
+| Vendor / platform | Source | Status | Notes |
+|---|---|---|---|
+| Cisco IOS / IOS XE | CISCO-CLASS-BASED-QOS-MIB: service policies, object tree, policy / class names, priority queueing, class, queueing and police statistics (64-bit) | Yes | Nested (parent / child) policies; at most `qos_max_classes` (200) classes per host, the rest named as truncated. Control plane policies (CoPP) not read. |
+| Cisco NX-OS, IOS XR | n/a | Gap | Not asked: whether they answer the tables used (and with the same object tree) is not confirmed. |
+| Cisco ASA / FTD | n/a | Gap | ASA QoS is per-flow priority and policing, not in this MIB as far as confirmed; not read. |
+| Juniper Junos | n/a | Gap | JUNIPER-COS-MIB `jnxCosQstatTable` (per interface and queue: queued, transmitted, tail and RED drops) is one bounded table, but its queues are numbered, not named: the forwarding class names come from the class-of-service configuration tables, a second join not built. The MIB text was not retrieved to check the OIDs. |
+| Arista EOS | n/a | Gap | No per-queue drop table confirmed in the Arista MIBs retrieved (ARISTA-QUEUE-MIB not found); not read. |
+| HPE Aruba, Fortinet, PAN-OS, Netgear, others | n/a | Gap | No vendor queue table read. |
 | Cisco Meraki, Cato | n/a | n/a | Traffic shaping is configuration in their APIs, with no queue or drop statistics; out of scope. |
 | AWS, Azure, GCP | n/a | n/a | No customer-run queues. |
 
@@ -834,3 +949,35 @@ Monitoring > Security (`GET /api/monitoring/security-events`).
     behind their manager, an inventory host depending on a collected
     entity, and classifying collected entities between their collections
     (see Host down and unreachable hosts above).
+13. Layer 2 beyond the standard tables: MSTP instances other than the
+    CIST (IEEE8021-MSTP-MIB), per-VLAN trees on NX-OS, Arista Rapid-PVST
+    and Juniper VSTP, the PVST+ VLANs beyond the cap, the poll checking the
+    topology scan's intended-root policies, LACP on ASA / FTD and PAN-OS,
+    FortiSwitch (no device type), and Meraki switch STP / port-channel
+    state (the API's settings only are stored). Nothing was checked
+    against a live device.
+14. Certificates beyond the TLS handshake to an inventory host's
+    management address: VPN PKI (IKE) and RADIUS (EAP) certificates, cloud
+    certificate stores (AWS Certificate Manager, Azure Key Vault) and FMC /
+    FDM internal certificates are manual entries only; a device speaking
+    only TLS 1.0 or ciphers the server's OpenSSL refuses has no
+    certificate read.
+15. Wireless beyond AP state, clients and channel utilization: rogue AP
+    detection, interference alerts (Meraki non-Wi-Fi utilization is read,
+    not alerted), an AP map overlay on the topology, Aruba Instant and
+    Aruba Central, other wireless vendors (Mist, FortiAP), Meraki
+    connection failure statistics, AP software versions in the version
+    tracker, and a check against a live controller (the 9800's AIRESPACE
+    table support above all). See Wireless access points above.
+16. QoS class statistics beyond Cisco IOS / IOS XE: Juniper
+    (`jnxCosQstatTable` with the forwarding class names), NX-OS and IOS XR
+    (once their support of the class-based QoS tables is confirmed),
+    Arista and the other vendors; control plane (CoPP) policies; DSCP
+    marking validation (traffic arriving with the marking its class
+    expects); per-class user alert rules (built-in thresholds only, plus
+    the whole-host `qos_drop_pct_max` and `qos_priority_drop_bps` rule
+    metrics); and a check against a live device. See QoS class statistics
+    above.
+17. DHCP pool usage for Cato sites (no lease counter in the API), Fortinet
+    and Juniper DHCP servers, Meraki switch DHCP servers and DHCP lease
+    churn (see DHCP pool utilization above).

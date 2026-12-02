@@ -49,6 +49,8 @@ interface MergedInterface {
   in_rate_bps: number | null;
   out_rate_bps: number | null;
   utilization_pct: number | null;
+  lacp_active_members?: number;
+  lacp_members?: number;
 }
 
 interface Props {
@@ -530,6 +532,11 @@ function CompactInterfaceTable({
               </td>
               <td>
                 <StatusBadge status={i.status} />
+                {i.lacp_members != null && (
+                  <span className="text-muted" style={{ marginLeft: '0.4rem', fontSize: '0.78rem', whiteSpace: 'nowrap' }}>
+                    {i.lacp_active_members ?? 0} of {i.lacp_members} members
+                  </span>
+                )}
               </td>
               {critical && (
                 <td>
@@ -669,6 +676,8 @@ function mergeInterfaces(
       in_rate_bps: null,
       out_rate_bps: null,
       utilization_pct: null,
+      lacp_active_members: iface.lacp_active_members,
+      lacp_members: iface.lacp_members,
     });
   });
 

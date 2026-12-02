@@ -238,8 +238,16 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="ha_link_down">HA Link Down</option>
             <option value="fhrp_group_down">VRRP / HSRP Group Down</option>
             <option value="ha_role_change">HA Role Change</option>
+            <option value="stp_root_change">STP Root Change</option>
+            <option value="stp_topology_storm">STP Topology Change Storm</option>
+            <option value="lacp_member_down">LACP Member Out of Bundle</option>
+            <option value="lacp_bundle_degraded">Port-Channel at Last Member</option>
             <option value="device_restarted">Device Restarted (uptime)</option>
             <option value="route_churn">Route Churn</option>
+            <option value="wireless_ap_down">Wireless AP Down</option>
+            <option value="wireless_channel_util">Wireless Channel Utilization</option>
+            <option value="wireless_ap_clients">Wireless AP Clients</option>
+            <option value="dhcp_pool">DHCP Pool Utilization</option>
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>
             <option value="ups_output">UPS Output Off / Bypass</option>

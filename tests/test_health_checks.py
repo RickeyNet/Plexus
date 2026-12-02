@@ -20,7 +20,12 @@ HA_UNITS = {"ha_peer_health", "ha_link_health"}
 POE = {"poe_port_health", "poe_supply_health", "poe_budget_health"}
 # EIGRP and IP SLA: Cisco only.
 CISCO_ONLY = {"eigrp_health", "ip_sla_health"}
-STANDARD = {"bgp_health", "ospf_health", "isis_health", "fhrp_health"} | POE
+# Layer 2: LACP on every platform but the firewalls, spanning tree on switches.
+LACP = {"lacp_member_health", "lacp_bundle_health"}
+STP = {"stp_storm_health"}
+STANDARD = {"bgp_health", "ospf_health", "isis_health", "fhrp_health"} | POE | LACP
+# Cisco IPsec tunnels (ipsec_health, a state-only check): IOS, IOS XE, ASA, FTD.
+IPSEC = {"ipsec_health"}
 
 
 @pytest.mark.parametrize(
@@ -29,13 +34,16 @@ STANDARD = {"bgp_health", "ospf_health", "isis_health", "fhrp_health"} | POE
         ("cisco_xe", ALL_KEYS | IPSEC),
         ("CISCO_IOS", ALL_KEYS | IPSEC),
         ("cisco_nxos", ALL_KEYS - POE),
-        ("cisco_asa", ALL_KEYS - {"module_health", "fhrp_health"} - POE),
+        ("cisco_asa", ALL_KEYS - {"module_health", "fhrp_health"} - POE - LACP - STP | IPSEC),
         ("juniper_junos", ALL_KEYS - {"temperature_health"} - CISCO_ONLY),
         ("arista_eos", ALL_KEYS - {"module_health"} - HA_UNITS - CISCO_ONLY),
-        ("paloalto_panos", ALL_KEYS - {"module_health", "ha_link_health", "fhrp_health"} - POE - CISCO_ONLY),
-        ("fortinet", ALL_KEYS - {"module_health", "ha_link_health", "optics_health"} - CISCO_ONLY),
+        (
+            "paloalto_panos",
+            ALL_KEYS - {"module_health", "ha_link_health", "fhrp_health"} - POE - CISCO_ONLY - LACP - STP,
+        ),
+        ("fortinet", ALL_KEYS - {"module_health", "ha_link_health", "optics_health"} - CISCO_ONLY - STP),
         ("aruba_osswitch", ALL_KEYS - {"module_health"} - HA_UNITS - CISCO_ONLY),
-        ("aruba_aoscx", {"power_supply_health", "fan_health"} | STANDARD | HA_UNITS),
+        ("aruba_aoscx", {"power_supply_health", "fan_health"} | STANDARD | HA_UNITS | STP),
         ("netgear_prosafe", ALL_KEYS - {"module_health", "optics_health"} - HA_UNITS - CISCO_ONLY),
         ("aruba_instant_on", STANDARD),
         ("", STANDARD),
@@ -143,6 +151,9 @@ def test_metric_values_and_sample_rows():
         "ha_peer_down",
         "ha_link_down",
         "fhrp_group_down",
+        "stp_topology_storm",
+        "lacp_member_down",
+        "lacp_bundle_degraded",
     }
     assert hc.metric_sample_rows({"host_id": 4, "fan_health": {"empty": True, "down_count": None}}) == []
 

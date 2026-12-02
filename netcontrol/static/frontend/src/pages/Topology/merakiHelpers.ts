@@ -28,6 +28,7 @@ export const FALLBACK_OPTIONS: MerakiBuildOptions = {
   include_clients: true,
   include_uplink_metrics: true,
   include_vpn_stats: true,
+  include_dhcp_subnets: true,
   inventory_enrich: true,
   ssh_enrich: false,
   max_concurrency: 5,
@@ -457,6 +458,10 @@ export const OPTION_TOGGLES: { key: ToggleKey; label: string; hint: string }[] =
       hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
     },
     {
+      key: "include_dhcp_subnets",
+      label: "DHCP subnets",
+      hint: "Each appliance's DHCP subnets with their used and free addresses: one API call per appliance network. Kept as DHCP pools in Monitoring > Capacity, which alert when a pool is close to full.",
+    },
     {
       key: "inventory_enrich",
       label: "Correlate with Plexus inventory",

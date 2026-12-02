@@ -564,6 +564,7 @@ async def _poll_routes(monkeypatch, host_id: int, device_type: str, outputs: dic
     monkeypatch.setattr(routes.crypto, "decrypt", lambda value: value)
     monkeypatch.setitem(state.MONITORING_CONFIG, "icmp_enabled", False)
     monkeypatch.setitem(state.MONITORING_CONFIG, "collect_vpn", False)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "collect_dhcp_pools", False)
     monkeypatch.setitem(state.MONITORING_CONFIG, "collect_routes", True)
     monitoring._ROUTE_POLL_STATE.pop(host_id, None)
     host = {"id": host_id, "ip_address": "192.0.2.10", "hostname": "sw1", "device_type": device_type}

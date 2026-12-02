@@ -534,6 +534,15 @@ async def _availability_changed(provider: str, org_ref: int, snapshot: dict, sna
     from netcontrol.routes.topology_availability import record_snapshot_states
 
     await record_snapshot_states(provider, org_ref, snapshot, snapshot_ref=snapshot_ref)
+    # The DHCP pools the snapshot carries (a Meraki collection's appliances).
+    from netcontrol.dhcp_pools import record_snapshot_pools
+
+    await record_snapshot_pools(provider, org_ref, snapshot)
+    if provider == PROVIDER_MERAKI:
+        # MR access points: clients and channel use (netcontrol/wireless_health.py).
+        from netcontrol.wireless_health import record_meraki_snapshot
+
+        await record_meraki_snapshot(org_ref, snapshot)
     if provider in (PROVIDER_CATO, *_CLOUD_BY_PROVIDER):
         await _egress_check_changed(f"{provider} collection")
     if provider in (PROVIDER_CATO, PROVIDER_AZURE):

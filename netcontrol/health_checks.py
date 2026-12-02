@@ -8,7 +8,12 @@ The checks (``snmp_health.HealthCheck``): ``module_down``
 (``poe_health``), ``bgp_peer_down``, ``ospf_neighbor_down``,
 ``eigrp_neighbor_down``, ``isis_adjacency_down``, ``ip_sla_down``
 (``routing_health``), ``ha_peer_down``, ``ha_link_down`` and
-``fhrp_group_down`` (``ha_health``).
+``fhrp_group_down`` (``ha_health``), ``stp_topology_storm``,
+``lacp_member_down`` and ``lacp_bundle_degraded`` (``layer2_health``:
+LACP on every SNMP platform with a plan of its own except the firewalls,
+and on any other; spanning tree on the switch platforms). The Cisco IPsec tunnel read
+(``ipsec_health``) is planned and read here too, but its state feeds the
+poll's existing VPN fields and ``vpn_down`` alerts (``STATE_ONLY_CHECKS``).
 
 A device type's plan is a list of chains; a chain is the tables that can
 answer some kinds of item, tried in order: the first that has rows is the
@@ -63,6 +68,7 @@ from netcontrol import (
     ha_health as ha,
     health_memory,
     ipsec_health as ipsec,
+    layer2_health as l2,
     module_health,
     poe_health as poe,
     routing_health as routing,
@@ -75,6 +81,7 @@ CHECKS: tuple[sh.HealthCheck, ...] = (
     *poe.CHECKS,
     *routing.CHECKS,
     *ha.CHECKS,
+    *l2.CHECKS,
 )
 METRICS: dict[str, sh.HealthCheck] = {check.metric: check for check in CHECKS}
 # Checks whose state is read here, but whose alerts, metric and samples
@@ -129,8 +136,14 @@ STANDARD_ROUTING = (_chain(routing.BGP4_PEERS), _OSPF, _ISIS)
 _VRRP = _chain(ha.VRRPV3_GROUPS, ha.VRRP_GROUPS)
 # PoE ports and power sources (POWER-ETHERNET-MIB).
 _POE = (_chain(poe.POE_PORTS), _chain(poe.MAIN_PSE))
+# LACP port-channel members (IEEE8023-LAG-MIB), and the spanning tree of a
+# switch (BRIDGE-MIB; Cisco: VLAN 1 by default, IOS / IOS XE per VLAN).
+_LACP = _chain(l2.LACP)
+_STP = _chain(l2.STP)
+_STP_PVST = _chain(l2.STP_PVST)
+_STP_PER_VLAN = _chain(l2.STP_PER_VLAN)
 # What any SNMP platform without a plan of its own reads.
-STANDARD = (*STANDARD_ROUTING, _VRRP, *_POE)
+STANDARD = (*STANDARD_ROUTING, _VRRP, *_POE, _LACP)
 _CISCO = (
     _chain(env.CISCO_ENVMON_SUPPLY, env.CISCO_FRU_POWER),
     _chain(env.CISCO_ENVMON_FAN, env.CISCO_FAN_TRAY),
@@ -153,10 +166,12 @@ _CISCO_HA = (
     _chain(ha.HSRP_GROUPS),
     _VRRP,
 )
-_CISCO_ROUTER = (*_CISCO_MODULE, *_CISCO, *_CISCO_HA)
+_CISCO_ROUTER = (*_CISCO_MODULE, *_CISCO, *_CISCO_HA, _LACP)
+# IPsec tunnels (CISCO-IPSEC-FLOW-MONITOR-MIB): IOS, IOS XE, ASA and FTD.
+_IPSEC = _chain(ipsec.IPSEC_TUNNELS)
 # IOS and IOS XE: the Catalyst switches too, with PoE.
-_CISCO_IOS = (*_CISCO_ROUTER, *_POE)
-_CISCO_FIREWALL = (*_CISCO, _chain(ha.CISCO_FAILOVER))
+_CISCO_IOS = (*_CISCO_ROUTER, *_POE, _IPSEC, _STP_PER_VLAN)
+_CISCO_FIREWALL = (*_CISCO, _chain(ha.CISCO_FAILOVER), _IPSEC)
 _JUNIPER = (
     _chain(module_health.JUNIPER),
     _chain(env.JUNIPER_DOM),
@@ -167,6 +182,8 @@ _JUNIPER = (
     _chain(ha.JUNIPER_VC_PORTS),
     _VRRP,
     *_POE,
+    _LACP,
+    _STP,
 )
 _ARISTA = (
     _chain(env.ENTITY_STATE_POWER),
@@ -177,6 +194,8 @@ _ARISTA = (
     _ISIS,
     _VRRP,
     *_POE,
+    _LACP,
+    _STP,
 )
 _PALOALTO = (
     _chain(env.ENTITY_STATE_POWER_FAN),
@@ -184,13 +203,13 @@ _PALOALTO = (
     *STANDARD_ROUTING,
     _chain(ha.PANOS_HA),
 )
-_AOS_SWITCH = (_chain(env.AOS_SWITCH_SENSORS), _chain(env.AOS_SWITCH_DOM), *STANDARD)
+_AOS_SWITCH = (_chain(env.AOS_SWITCH_SENSORS), _chain(env.AOS_SWITCH_DOM), *STANDARD, _STP)
 
 DEVICE_PLANS: dict[str, tuple[Chain, ...]] = {
     "cisco_ios": _CISCO_IOS,
     "cisco_xe": _CISCO_IOS,
-    "cisco_nxos": _CISCO_ROUTER,
-    "cisco_nxos_ssh": (*_CISCO, *_CISCO_HA),
+    "cisco_nxos": (*_CISCO_ROUTER, _STP_PVST),
+    "cisco_nxos_ssh": (*_CISCO, *_CISCO_HA, _LACP, _STP_PVST),
     "cisco_xr": _CISCO_ROUTER,
     "cisco_asa": _CISCO_FIREWALL,
     "cisco_ftd": _CISCO_FIREWALL,
@@ -209,12 +228,14 @@ DEVICE_PLANS: dict[str, tuple[Chain, ...]] = {
         *STANDARD,
         _chain(ha.ARUBA_VSF_MEMBERS),
         _chain(ha.ARUBA_VSX),
+        _STP,
     ),
     "netgear_prosafe": (
         _chain(env.NETGEAR_POWER),
         _chain(env.NETGEAR_FAN),
         _chain(env.NETGEAR_TEMPERATURE),
         *STANDARD,
+        _STP,
     ),
 }
 # Device types not read at all: a UPS (its own reader), a ping-only host.
@@ -316,19 +337,26 @@ async def read_health(host_id: int, device_type: str | None, get: sh.Get, walk_t
     tables = await asyncio.gather(*(_read_chain(chain, host_id, get, walk_table, shared) for chain in plan))
     states: dict[str, list[dict[str, Any]]] = {}
     role_changes: list[dict[str, str]] = []
+    lists: dict[str, list[dict[str, Any]]] = {}
     seen_tables: set[int] = set()
+    every = (*CHECKS, *STATE_ONLY_CHECKS)
     for chain, table in zip(plan, tables, strict=True):
-        for check in CHECKS:
+        for check in every:
             if check.kind in chain.kinds:
                 states.setdefault(check.result_key, []).append(sh.select(check, table))
         if table is not None and id(table) not in seen_tables:
             seen_tables.add(id(table))
             role_changes.extend(table.get("role_changes") or [])
+            # Layer 2 (``layer2_health.TABLE_LISTS``): STP root changes, LACP
+            # port-channel member counts.
+            for key in l2.TABLE_LISTS:
+                lists.setdefault(key, []).extend(table.get(key) or [])
     out: dict[str, Any] = {
-        check.result_key: sh.merge(check, states[check.result_key]) for check in CHECKS if check.result_key in states
+        check.result_key: sh.merge(check, states[check.result_key]) for check in every if check.result_key in states
     }
     if role_changes:
         out[ha.ROLE_CHANGES_KEY] = role_changes
+    out.update({key: rows for key, rows in lists.items() if rows})
     return out
 
 

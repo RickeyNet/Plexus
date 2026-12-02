@@ -1,0 +1,114 @@
+import { describe, expect, it } from 'vitest';
+
+import type { AccessPoint, AccessPointSample } from '@/api/wireless';
+
+import {
+  apStateCounts,
+  clientPoints,
+  controllerKey,
+  filterAccessPoints,
+  radioText,
+  stateDetail,
+  utilizationSeries,
+  utilizationTone,
+} from './wireless';
+
+function ap(over: Partial<AccessPoint>): AccessPoint {
+  return {
+    id: 1,
+    source: 'snmp',
+    vendor: 'cisco',
+    host_id: 3,
+    org_ref: null,
+    controller: 'wlc-1',
+    name: 'ap-lobby',
+    mac: '00:11:22:33:44:01',
+    model: 'AIR-AP-EXAMPLE',
+    serial: 'SN1',
+    location: 'Floor 2',
+    network: '',
+    state: 'up',
+    raw_status: 'associated',
+    missing: false,
+    clients: 7,
+    radios: [],
+    max_utilization: null,
+    joined_seconds: 3600,
+    alerting: [],
+    first_seen: null,
+    last_seen: null,
+    state_since: null,
+    ...over,
+  };
+}
+
+const APS = [
+  ap({ id: 1 }),
+  ap({ id: 2, name: 'ap-hall', state: 'down', raw_status: 'not joined (absent from the controller)', missing: true }),
+  ap({ id: 3, name: 'mr-cafe', source: 'meraki', vendor: 'meraki', host_id: null, org_ref: 5, controller: 'Example Org', network: 'Branch One' }),
+  ap({ id: 4, name: 'ap-store', state: 'disabled', raw_status: 'disabled' }),
+];
+
+describe('wireless helpers', () => {
+  it('keys an AP by its controller host or Meraki source', () => {
+    expect(controllerKey(APS[0])).toBe('host:3');
+    expect(controllerKey(APS[2])).toBe('meraki:5');
+  });
+
+  it('filters by controller, state and search', () => {
+    expect(filterAccessPoints(APS, { controller: 'host:3', state: '', search: '' }).map((a) => a.id)).toEqual([1, 2, 4]);
+    expect(filterAccessPoints(APS, { controller: '', state: 'down', search: '' }).map((a) => a.id)).toEqual([2]);
+    expect(filterAccessPoints(APS, { controller: '', state: '', search: 'branch' }).map((a) => a.id)).toEqual([3]);
+    expect(filterAccessPoints(APS, { controller: 'meraki:5', state: 'up', search: 'cafe' }).map((a) => a.id)).toEqual([3]);
+  });
+
+  it('counts the states', () => {
+    const counts = apStateCounts(APS);
+    expect(counts['']).toBe(4);
+    expect(counts.up).toBe(2);
+    expect(counts.down).toBe(1);
+    expect(counts.disabled).toBe(1);
+  });
+
+  it('words radios and states', () => {
+    expect(radioText({ slot: '1', band: '5 GHz', channel: 36, utilization: 41.6, clients: 3 })).toBe('5 GHz ch 36: 42%');
+    expect(radioText({ slot: '5', band: '5 GHz', channel: null, utilization: null, clients: null })).toBe('5 GHz');
+    expect(radioText({ slot: '1', band: '', channel: null, utilization: null, clients: null })).toBe('-');
+    expect(stateDetail(APS[0])).toBe('');
+    expect(stateDetail(APS[1])).toBe('not joined (absent from the controller)');
+  });
+
+  it('tones utilization against the threshold', () => {
+    expect(utilizationTone(null, 80)).toBe('neutral');
+    expect(utilizationTone(85, 80)).toBe('danger');
+    expect(utilizationTone(65, 80)).toBe('warning');
+    expect(utilizationTone(20, 80)).toBe('success');
+  });
+
+  it('builds the history series', () => {
+    const samples: AccessPointSample[] = [
+      {
+        sampled_at: '2026-11-30T10:00:00Z',
+        clients: 5,
+        radios: [
+          { slot: '0', band: '2.4 GHz', channel: 6, utilization: 30, clients: 2 },
+          { slot: '1', band: '5 GHz', channel: 36, utilization: 50, clients: 3 },
+          { slot: '2', band: '5 GHz', channel: 100, utilization: 10, clients: 0 },
+        ],
+      },
+      { sampled_at: '2026-11-30T10:15:00Z', clients: null, radios: [] },
+      {
+        sampled_at: '2026-11-30T10:30:00Z',
+        clients: 8,
+        radios: [{ slot: '1', band: '5 GHz', channel: 36, utilization: 70, clients: 8 }],
+      },
+    ];
+    expect(clientPoints(samples)).toEqual([
+      { time: '2026-11-30T10:00:00Z', value: 5 },
+      { time: '2026-11-30T10:30:00Z', value: 8 },
+    ]);
+    const series = utilizationSeries(samples);
+    expect(series.map((s) => s.name)).toEqual(['2.4 GHz', '5 GHz (radio 1)', '5 GHz (radio 2)']);
+    expect(series[1].data.map((p) => p.value)).toEqual([50, 70]);
+  });
+});

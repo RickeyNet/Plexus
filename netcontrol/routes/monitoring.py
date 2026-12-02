@@ -30,6 +30,7 @@ import netcontrol.routes.state as state
 from netcontrol import (
     custom_oids,
     device_restart,
+    dhcp_pools,
     ha_health,
     hardware_components,
     health_checks,
@@ -37,9 +38,14 @@ from netcontrol import (
     host_reachability,
     interface_rules,
     ipsec_health,
+    layer2_health,
+    monitored_hosts,
+    monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
+    qos_health,
     snmp_health,
+    wireless_health,
 )
 from netcontrol.client_cache import fingerprint
 from netcontrol.drivers import supports_cli
@@ -658,6 +664,16 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 # at most every few hours, sooner after a module or restart
                 # event; read and stored here, never raised.
                 await hardware_components.collect_in_poll(host, device_type, _get, _walk_table)
+                # Wireless controllers (netcontrol/wireless_health.py): their
+                # access points, clients and channel use, on their own cadence.
+                wireless = await wireless_health.collect_in_poll(host, _walk_table)
+                if wireless is not None:
+                    result[wireless_health.RESULT_KEY] = wireless
+                # QoS class statistics (netcontrol/qos_health.py): Cisco IOS /
+                # IOS XE, on their own cadence; never fails the poll.
+                qos = await qos_health.read_in_poll(host["id"], device_type, _get, _walk_table, if_details)
+                if qos is not None:
+                    result[qos_health.RESULT_KEY] = qos
                 # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
                 # instances of the profiles that apply to the host, by device
                 # type or the vendor of its OID set; never fails the poll.
@@ -773,6 +789,12 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         else:
                             _ROUTE_POLL_STATE[host["id"]] = (last_full_ts, summary_count)
 
+                    # DHCP pools of a Cisco IOS / IOS XE DHCP server (netcontrol/dhcp_pools.py).
+                    if dhcp_pools.enabled() and dhcp_pools.ios_reads_pools(host.get("device_type")):
+                        outputs["dhcp_pools"] = net_connect.send_command(
+                            dhcp_pools.IOS_COMMAND, read_timeout=read_timeout
+                        )
+
                     return outputs
                 finally:
                     # A read-timeout mid-command otherwise abandons the SSH
@@ -829,6 +851,11 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             )
             result["vpn_read"] = "vpn" in ssh_outputs
             result["routes_read"] = "route_summary_count" in ssh_outputs
+            if "dhcp_pools" in ssh_outputs:
+                # Only on a CLI read: the polls between store and clear nothing.
+                parsed_pools = dhcp_pools.parse_ios_dhcp_pools(str(ssh_outputs["dhcp_pools"] or ""))
+                if parsed_pools is not None:
+                    result[dhcp_pools.POOLS_KEY] = parsed_pools
             _CLI_POLL_STATE[host["id"]] = (cli_now, {key: result[key] for key in _CLI_RESULT_KEYS})
             cli_answered = True
 
@@ -899,6 +926,14 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
     }
     if metric in health_checks.METRICS:
         return health_checks.metric_value(res, metric)
+    if metric in wireless_health.METRICS:
+        return wireless_health.metric_value(res, metric)
+    if metric in layer2_health.METRICS:
+        return layer2_health.metric_value(res, metric)
+    if metric in qos_health.METRICS:
+        return qos_health.metric_value(res, metric)
+    if metric in dhcp_pools.METRICS:
+        return dhcp_pools.metric_value(res, metric)
     if metric in apc_snmp.UPS_METRICS:
         return apc_snmp.ups_metric_value(res.get("ups"), metric)
     if metric in opnsense_health.FIREWALL_METRICS:
@@ -1281,7 +1316,25 @@ async def _evaluate_alerts_for_poll(
     # no longer tracked or expected; the CLI's per-host alert is resolved
     # when this read has the host's VPN fields.
     built_in_checks.extend(ipsec_health.alert_checks(host_id, res))
+    # QoS class drops (netcontrol/qos_health.py): one alert per class whose
+    # drops held for the set reads; a QoS read clears every other one.
+    built_in_checks.extend(qos_health.alert_checks(host_id, res))
+    for key in qos_health.cleared_keys(host_id, res, sorted(await _active_keys())):
+        await db.resolve_monitoring_alerts(key)
+    # Wireless access points of a controller (netcontrol/wireless_health.py):
+    # AP down (one summary alert for a mass drop), channel utilization and
+    # client count; a read clears every one it did not raise again.
+    built_in_checks.extend(wireless_health.poll_alert_checks(res))
+    for key in wireless_health.cleared_keys(host_id, res, sorted(await _active_keys())):
+        await db.resolve_monitoring_alerts(key)
     for key in ipsec_health.cleared_keys(host_id, res, sorted(await _active_keys())):
+        await db.resolve_monitoring_alerts(key)
+
+    # DHCP pools read over the CLI (netcontrol/dhcp_pools.py): one alert per
+    # pool at warning or critical, the other level's and those of pools gone
+    # cleared; only a poll that read the pools raises or clears them.
+    built_in_checks.extend(dhcp_pools.alert_checks(host_id, res))
+    for key in dhcp_pools.cleared_keys(host_id, res, sorted(await _active_keys())):
         await db.resolve_monitoring_alerts(key)
 
     # Critical interfaces (netcontrol/interface_rules.py): one alert per
@@ -1308,10 +1361,11 @@ async def _evaluate_alerts_for_poll(
     # Events the poll saw (one alert per host each, resolved an hour after
     # the last one by _resolve_expired_poll_events): the uptime says the
     # device or its agent restarted; an HA unit or VRRP / HSRP group changed
-    # role.
+    # role; a spanning tree root (or root port) changed.
     for event in (
         device_restart.alert_check(host_id, res.get("restart")),
         ha_health.role_change_check(host_id, res.get(ha_health.ROLE_CHANGES_KEY) or []),
+        layer2_health.root_change_check(host_id, res.get(layer2_health.ROOT_CHANGES_KEY) or []),
     ):
         if event is not None:
             built_in_checks.append(event)
@@ -1549,6 +1603,9 @@ async def _run_retention_cleanup_throttled() -> None:
         await db.purge_vendor_alerts(retention_days)
         await db.purge_security_events(retention_days)
         await db.purge_path_test_runs(retention_days)
+        # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
+        await db.purge_wireless_data(retention_days, sla_retention_days)
+        await db.purge_dhcp_pool_samples(retention_days)
     except Exception as exc:
         LOGGER.warning("monitoring: retention cleanup failed: %s", redact_value(_exc_text(exc)))
 
@@ -1577,6 +1634,7 @@ async def _resolve_expired_poll_events() -> int:
     for alert_type, metric in (
         (device_restart.ALERT_TYPE, device_restart.METRIC),
         (device_restart.ALERT_TYPE, ha_health.ROLE_CHANGE_METRIC),
+        (device_restart.ALERT_TYPE, layer2_health.ROOT_CHANGE_METRIC),
         (ROUTE_CHURN_ALERT_TYPE, ROUTE_CHURN_METRIC),
     ):
         resolved += await db.resolve_stale_monitoring_alerts(
@@ -1608,9 +1666,10 @@ async def _current_host_reachability() -> tuple[dict[int, dict], dict[int, host_
     failed (only a reported host is alerted on or shown down). A host whose
     address awaits an admin's confirmation is not polled and never counts as
     down. Second: the class of every down host when at least one is reported
-    (``host_reachability.classify``; a down host not yet reported still
-    counts as down for its neighbors), else nothing. One query, two when a
-    host is reported down."""
+    (``host_reachability.classify`` over the neighbor links and the manual
+    "depends on" parents; a down host not yet reported still counts as down
+    for its neighbors), else nothing. One query, a few more when a host is
+    reported down."""
     after = _host_down_after_polls()
     confirmed, _awaiting = split_by_confirmation(await db.get_down_host_states(after))
     down: dict[int, dict] = {}
@@ -1620,7 +1679,9 @@ async def _current_host_reachability() -> tuple[dict[int, dict], dict[int, host_
     if not any(row["reported"] for row in down.values()):
         return down, {}
     pairs = await db.get_topology_host_pairs(host_reachability.LINK_PROTOCOLS)
-    return down, host_reachability.classify(down, host_reachability.neighbor_map(pairs))
+    # The manual "depends on" parents (host, else group): one-way ways in.
+    parents = await db.get_effective_host_parents()
+    return down, host_reachability.classify(down, host_reachability.neighbor_map(pairs), parents)
 
 
 def _host_alert_key(host_id: int, metric: str) -> str:
@@ -1876,6 +1937,11 @@ async def _process_poll_result(
     except Exception as exc:
         LOGGER.debug("metrics: interface rates failed for host %s: %s", res["host_id"], redact_value(str(exc)))
     res["if_rates"] = if_rates.rates if if_rates is not None else {}
+
+    # ── DHCP pools the CLI read: stored with their levels for the alerts ──
+    await dhcp_pools.record_poll(h, res)
+    # ── The newest QoS read, for the device page and the fleet view ──
+    await qos_health.record_poll(h, res)
 
     # ── Alerting Engine: evaluate built-in thresholds + user rules ──
     alerts_created += await _evaluate_alerts_for_poll(

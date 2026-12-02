@@ -159,6 +159,7 @@ from urllib.parse import quote, urlsplit
 from netcontrol.integrations.meraki.collector import scrub_secrets
 from netcontrol.integrations.opnsense.certificates import CERTIFICATE_PARTS, certificates_from_config, keep_rows
 from netcontrol.integrations.opnsense.client import OpnsenseApiError, OpnsenseClient
+from netcontrol.integrations.opnsense.dhcp_ranges import dhcp_ranges_from_config
 from netcontrol.integrations.opnsense.ids import (
     IDS_MAX_PAGES,
     IDS_MAX_RULE_LOOKUPS,
@@ -777,6 +778,8 @@ async def collect_opnsense(
     # The DNS names and DHCP reservations for IPAM (see ``names``): parsed
     # while the XML is in hand (CPU work, off the event loop); none without it.
     names = await asyncio.to_thread(names_from_config, config_xml) if config_xml else None
+    # The DHCPv4 ranges, counted against the leases for the DHCP pool monitoring.
+    dhcp_ranges = await asyncio.to_thread(dhcp_ranges_from_config, config_xml) if config_xml else None
 
     if not answered and first_error is not None:
         raise first_error
@@ -817,6 +820,8 @@ async def collect_opnsense(
         "alias_tables": alias_tables,
         # Never part of the snapshot: the caller stores them as IPAM allocations.
         "names": names,
+        # Never part of the snapshot: the caller stores them as IPAM DHCP scopes.
+        "dhcp_ranges": dhcp_ranges,
         "errors": errors,
         "stats": dict(client.stats),
         "options": opts,

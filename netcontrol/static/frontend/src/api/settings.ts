@@ -301,6 +301,52 @@ export interface MonitoringConfig {
   critical_links_auto: boolean;
   /** A host with no SNMP or SSH answer is down when it does not answer the ping. */
   icmp_down_detection: boolean;
+  /** Read the spanning tree root and topology changes of switches. */
+  stp_health_enabled: boolean;
+  /** Read LACP port-channel members. */
+  lacp_health_enabled: boolean;
+  /** VLANs read besides VLAN 1 on a Cisco PVST+ switch (0 to 256). */
+  stp_max_vlans: number;
+  /** Read Cisco IOS DHCP pools and keep Meraki / IPAM server pools (Monitoring > Capacity). */
+  collect_dhcp_pools: boolean;
+  /** DHCP pool warning level (%). */
+  dhcp_pool_warning_pct: number;
+  /** DHCP pool critical level (%). */
+  dhcp_pool_critical_pct: number;
+  /** Critical under this many free addresses; 0 turns it off. */
+  dhcp_pool_min_free: number;
+  /** A pool smaller than this alerts only when it is full. */
+  dhcp_pool_min_size: number;
+  /** Points below a threshold a pool must fall to leave its level. */
+  dhcp_pool_hysteresis_pct: number;
+  /** Read wireless controllers' access points (Monitoring > Wireless). */
+  wireless_health_enabled: boolean;
+  /** Seconds between reads of a wireless controller (60 to 86400). */
+  wireless_interval_seconds: number;
+  /** Channel utilization alert level (%). */
+  wireless_util_threshold: number;
+  /** Reads in a row at or over the level before it alerts (1 to 20). */
+  wireless_util_consecutive: number;
+  /** Alert on an AP with this many clients or more; 0 turns it off. */
+  wireless_clients_threshold: number;
+  /** APs of one controller down in one read that raise one summary alert (2 to 1000). */
+  wireless_down_summary_min: number;
+  /** Read the QoS class statistics of Cisco IOS / IOS XE hosts. */
+  qos_monitoring_enabled: boolean;
+  /** Seconds between QoS reads of a host (60 to 86400). */
+  qos_poll_interval_seconds: number;
+  /** Classes read per host at most (10 to 2000). */
+  qos_max_classes: number;
+  /** Drop % of the offered bytes at which a class that is not priority alerts. */
+  qos_drop_pct_threshold: number;
+  /** Drop rate (bps) a class that is not priority must also reach. */
+  qos_drop_min_bps: number;
+  /** QoS reads in a row with drops before a class alerts (1 to 20). */
+  qos_drop_consecutive: number;
+  /** Comma-separated globs naming priority classes ("*voice*,ef"). */
+  qos_priority_classes: string;
+  /** Alert on class-default drops too. */
+  qos_alert_class_default: boolean;
 }
 
 export interface MonitoringPollResult {

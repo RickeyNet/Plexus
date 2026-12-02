@@ -74,9 +74,14 @@ OUT_RATE_METRIC: Final = "if_out_rate_bps"
 TRAFFIC_METRICS: tuple[str, ...] = (IN_RATE_METRIC, OUT_RATE_METRIC, UTILIZATION_METRIC)
 # Errors and discards per second, the names the poll stores as samples.
 ERROR_RATE_METRICS: tuple[str, ...] = db.INTERFACE_ERROR_RATE_METRICS
+# The members of a port-channel bundled now (netcontrol/layer2_health.py):
+# read on the port-channels only, whatever their status.
+LACP_ACTIVE_METRIC: Final = "lacp_active_members"
 # Every metric a rule evaluates per interface.
-INTERFACE_METRICS: tuple[str, ...] = (IF_DOWN_METRIC, UTILIZATION_METRIC, IN_RATE_METRIC, OUT_RATE_METRIC) + tuple(
-    ERROR_RATE_METRICS
+INTERFACE_METRICS: tuple[str, ...] = (
+    (IF_DOWN_METRIC, UTILIZATION_METRIC, IN_RATE_METRIC, OUT_RATE_METRIC)
+    + tuple(ERROR_RATE_METRICS)
+    + (LACP_ACTIVE_METRIC,)
 )
 
 CRITICAL_DOWN_METRIC: Final = "interface_critical_down"
@@ -125,6 +130,13 @@ def interface_reading(metric: str, iface: Mapping[str, Any], rates: Mapping[str,
         if status == "admin_down":
             return GONE
         return None
+    if metric == LACP_ACTIVE_METRIC:
+        # Not a port-channel, or its members not read this poll: no value. A
+        # port-channel shut by an operator cannot fail.
+        if status == "admin_down":
+            return GONE
+        members = iface.get(LACP_ACTIVE_METRIC)
+        return None if members is None else float(members)
     if status != "up":
         return GONE
     value = (rates or {}).get(metric)

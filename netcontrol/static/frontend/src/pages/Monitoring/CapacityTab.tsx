@@ -17,6 +17,8 @@ import {
   parseThreshold,
   thresholdEstimates,
 } from './capacity';
+import { DhcpPoolsPanel } from './DhcpPoolsPanel';
+import { QosTopDropsPanel } from './QosTopDropsPanel';
 
 const PROJECTION_DAYS = 90;
 
@@ -170,6 +172,12 @@ export function CapacityTab() {
           </div>
         </div>
       )}
+
+      {/* Address capacity: not filtered by the metric, history or group above. */}
+      <div className="stack" style={{ marginTop: 'var(--space-4)' }}>
+        <DhcpPoolsPanel />
+        <QosTopDropsPanel />
+      </div>
     </div>
   );
 }

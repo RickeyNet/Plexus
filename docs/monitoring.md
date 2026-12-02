@@ -115,6 +115,9 @@ dashboard panels and graph templates:
 | `poe_port_fault`, `poe_supply_down`, `poe_budget_high` | PoE ports faulty, PoE power sources faulty, PoE budgets at their threshold (each only when the poll read the table) |
 | `bgp_peer_down`, `ospf_neighbor_down`, `eigrp_neighbor_down`, `isis_adjacency_down`, `ip_sla_down` | BGP peers, OSPF and EIGRP neighbors, IS-IS adjacencies down, IP SLA probes failing (each only when the poll read the table) |
 | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | HA units or members down, HA links down, VRRP / HSRP groups down (each only when the poll read its tables) |
+| `stp_topology_changes`, `stp_topology_storm` | Spanning tree topology changes counted at the poll over every instance read; instances in a topology change storm (only when the poll read the spanning tree) |
+| `lacp_member_down`, `lacp_bundle_degraded` | Port-channel members out of their bundle; port-channels at their last member or none (only when the poll read the LACP table) |
+| `qos_class_offered_bps`, `qos_class_post_bps`, `qos_class_drop_bps`, `qos_class_drop_pct`, `qos_class_queue_depth_bytes` | Per QoS class (labels `if_name`, `direction`, `policy`, `class`, `parent`): offered, transmitted and dropped bits per second, drop %, queue depth; `qos_drop_pct_max`, `qos_priority_drop_bps` per host. Cisco IOS / IOS XE, at the QoS reads only (see [QoS policy monitoring](#qos-policy-monitoring)) |
 | `custom_<metric_name>` | A value of a [custom OID profile](#custom-oid-profiles) that applies to the host: the value read (`gauge`) or its change per second (`counter`, from the second poll on). Only when the poll read it |
 
 Interface traffic is stored separately per interface and shown on the
@@ -569,6 +572,183 @@ down across it still alerts, a member that is gone keeps its alert, and a
 role that changed across it is reported. Per platform, see
 [HA and redundancy state](vendor-monitoring-coverage.md#ha-and-redundancy-state).
 
+### Spanning tree and LACP port-channels
+
+The poll reads the layer 2 state of a switch from the standard MIBs, on
+the shared rules of the other health reads (one walk of each column, a
+device without the MIB walked once an hour, the memory kept in the
+database across a restart).
+
+**Spanning tree** (BRIDGE-MIB): per instance, the designated root
+(`dot1dStpDesignatedRoot`), the root port, the topology change counter
+(`dot1dStpTopChanges`) and the time since the last change, and the
+switch's own bridge address. Read on Cisco IOS, IOS XE and NX-OS,
+Juniper, Arista, HPE Aruba AOS-CX and AOS-Switch and Netgear. The default
+context is the switch's spanning tree: the RSTP tree, the CIST of MSTP,
+VLAN 1 of a Cisco switch running PVST+. On Cisco IOS and IOS XE each other
+operational VLAN (CISCO-VTP-MIB `vtpVlanState`, the reserved 1002-1005 left
+out) is read in its own context, `community@vlan` over SNMPv2c or the
+context `vlan-<id>` over SNMPv3, one GET of the four scalars per VLAN, at
+most **PVST+ VLANs read** of them (Settings > Monitoring, 16 by default,
+lowest first).
+
+| Alert | When | Severity | Resolves |
+|---|---|---|---|
+| `stp_root_change` (event, one per host) | the root bridge of an instance is another bridge than the one remembered, or the switch reaches the same root through another root port | warning | an hour after the last change |
+| `stp_topology_storm` (one per instance) | the topology change counter rose by 5 or more at two polls in a row | warning | at the first poll it rose by less |
+
+The root change message names the old and the new root, as MAC and
+priority, with the inventory name of a switch whose own bridge address
+Plexus has read, and says when this switch became, or stopped being, the
+root. The first reading of an instance only remembers its root. A counter
+that went back (a reload) starts the storm count over. Root changes and
+storms are also written to the topology STP event list (Topology > STP
+events), next to those of the topology STP scan.
+
+Port roles and states are not alerted on: a port going to blocking or
+discarding is what spanning tree does at any change, and whether it was
+meant to is not in the MIB. The topology STP scan (Settings > Discovery)
+records port state changes as events, and its root policies (an expected
+root per group and VLAN) raise `stp_unexpected_root_election` when the
+scan runs; the poll does not read those policies.
+
+**LACP** (IEEE8023-LAG-MIB `dot3adAggPortTable`, three columns:
+the aggregator the port is attached to, the actor and the partner LACP
+state): read on every SNMP platform but the firewalls (Cisco ASA and FTD,
+PAN-OS) and the APC UPS. A port is bundled when it is attached to an
+aggregator and its actor state is in sync, collecting and distributing.
+
+| Alert | When | Severity |
+|---|---|---|
+| `lacp_member_down` (one per member) | a port seen bundled is no longer: not attached, out of sync, not collecting and distributing, or its link down | warning |
+| `lacp_bundle_degraded` (one per port-channel) | a port-channel that lost a member is down to its last member of two or more, or has none left | critical |
+
+The message names the port-channel and the member from the interface
+table, and the count: `Po1 member Gi1/0/2 is out of the bundle (link
+down): 1 of 2 members active`. Both resolve when the member is bundled
+again. A port never seen bundled raises nothing (a standby port, a member
+of a static channel without LACP). A member shut by an operator
+(`ifAdminStatus` down) is listed in the state as shut down and is not an
+alert, and does not count as lost for `lacp_bundle_degraded`. A port taken
+out of the channel (gone from the table) is forgotten; a member not seen
+bundled for 7 days is forgotten too.
+
+Each port-channel's active and known member counts are added to its row
+of the poll's interface table, which the device's Interfaces tab shows
+("1 of 2 members") and which the per-interface rule metric
+`lacp_active_members` tests (for example below 2 on `Po*`).
+
+Rule metrics: `stp_topology_changes` (topology changes counted at the
+poll over every instance it read), `stp_topology_storm`,
+`lacp_member_down` and `lacp_bundle_degraded` (counts of the items in that
+state), and the per-interface `lacp_active_members`.
+
+Settings (Settings > Monitoring): **Spanning tree health** and **LACP
+member health** turn each read off; a read turned off walks nothing and
+its open alerts resolve at the next poll. **PVST+ VLANs read** (0 to 256).
+
+Limits: the OIDs and the LacpState bits were checked against the MIB
+texts, not against a live device. MSTP instances other than the CIST
+(IEEE8021-MSTP-MIB), the per-VLAN trees of NX-OS and of other PVST
+platforms (Arista and Aruba run MSTP or RSTP by default), and the VLANs
+beyond the cap are not read. Fortinet FortiSwitch has no device type of its
+own (a FortiGate is not read for spanning tree). A static port-channel
+(mode on) has no LACP state and is not watched. Meraki switches are read
+over the Dashboard API, whose stored data holds the STP settings (RSTP on,
+bridge priorities) but no root or port-channel state. Per platform, see
+[Layer 2: spanning tree and LACP](vendor-monitoring-coverage.md#layer-2-spanning-tree-and-lacp).
+
+### DHCP pool utilization
+
+Plexus keeps the size and use of every DHCP pool it can read, raises an
+alert when a pool is close to running out, and keeps a history of each
+pool's utilization. DNS resolution latency and failures are covered by
+the DNS [synthetic probes](service-monitoring.md#synthetic-probes), not
+here.
+
+| Source | How | Size and use |
+|---|---|---|
+| Meraki appliance | `GET /devices/{serial}/appliance/dhcp/subnets` in each collection, one call per appliance network (the warm spare primary) | `usedCount` + `freeCount`, per subnet and VLAN |
+| OPNsense firewall | The DHCPv4 ranges of the `config.xml` it downloads (ISC, Kea, Dnsmasq) with the leases it collects | The range's addresses; used = its leases that are not free, expired or released |
+| IPAM DHCP server (Kea, Windows, Infoblox) | The scopes each sync stores | The scope's total and used counts |
+
+SNMP is not used for Cisco: CISCO-IETF-DHCP-SERVER-MIB is a draft-based
+MIB most IOS XE releases do not implement, while the command answers on
+every IOS / IOS XE DHCP server. A device that refuses the command (`%
+Invalid input`) keeps its stored pools; one with no DHCP server has none.
+Pools of more than 16,777,216 addresses (IPv6) are not tracked. Cato
+exposes its sites' DHCP ranges but no lease counts (see the [coverage
+matrix](vendor-monitoring-coverage.md)).
+
+**Levels** (Settings > Monitoring):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| DHCP pool monitoring (`collect_dhcp_pools`) | on | Off: the command is not sent, no pool is stored, and the open pool alerts of polled Cisco hosts resolve at their next poll (an open alert of a Meraki or IPAM pool stays until it is resolved by hand) |
+| DHCP pool warning % (`dhcp_pool_warning_pct`) | 80 | Warning at or above |
+| DHCP pool critical % (`dhcp_pool_critical_pct`) | 95 | Critical at or above |
+| Critical under free addresses (`dhcp_pool_min_free`) | 5 | Critical with fewer free addresses, whatever the percentage; 0 turns it off |
+| Smallest pool judged by % (`dhcp_pool_min_size`) | 8 | A smaller pool (a /29 or /30) is never judged on its percentage or free count: it is a warning only when it has no free address |
+| DHCP pool hysteresis (`dhcp_pool_hysteresis_pct`) | 5 | A pool leaves a level only this many points below its threshold (and that share of the pool above the free floor), so a pool at the edge does not flap |
+
+| Alert | When | Severity | Resolves |
+|---|---|---|---|
+| `dhcp_pool` (one per pool and level, key `dhcp_pool:<pool>:<level>`) | the pool enters warning or critical | warning / critical | when the pool leaves the level, or is no longer reported |
+
+A Cisco pool's alert is a built-in check of the poll: raised (and counted
+again) at each CLI read while the pool stays at its level, cleared by the
+first CLI read that finds it lower or gone; a poll that did not read the
+CLI changes nothing. Alert suppressions of the metric `dhcp_pool` apply. A
+Meraki, OPNsense or IPAM pool alerts once per level it enters, through the
+path of the collected entities: a monitoring alert on its inventory host
+when it has one (a Meraki appliance or OPNsense firewall matched to a
+host), otherwise straight to the notification channels; host or global
+suppressions of `dhcp_pool` apply, and so does a topology mute of the
+Meraki appliance. A pool seen for the first time at warning or critical
+alerts at once.
+
+The alert rule metric **DHCP Pool Utilization %**
+(`dhcp_pool_max_utilization`) is the highest utilization of the host's
+pools at a CLI read, for a rule of your own on Cisco hosts (for example a
+lower threshold for one group). Per-pool rules do not fit the rule model;
+use the settings above.
+
+The pools are listed on **Capacity** (most used first, with a
+history chart of the selected pool) and on the device detail page of a
+host that has any. The history keeps a sample per read for the
+monitoring **Retention** days. Known limits: lease churn (leases handed
+out per hour) is not tracked; a pool of a Meraki appliance or IPAM server
+that is gone from Plexus entirely (the organization removed) stays listed
+with its last read time; ISC or Windows servers that are neither inventory
+hosts nor IPAM DHCP servers are not read. The Cisco parser and the Meraki
+and OPNsense shapes were checked against vendor documentation, not a live
+device.
+
+### Wireless access points
+
+Plexus reads the access points (APs) of the wireless controllers it can
+reach, keeps each AP's state, clients and channel use, and alerts when an
+AP drops, a channel is busy or an AP is crowded. Controller-managed APs are
+not inventory hosts: each is listed under its controller.
+
+| Source | How | Per AP |
+|---|---|---|
+| Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`; `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
+| ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
+| Meraki MR | The Meraki collection, two organization calls (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour |
+
+**Which hosts are asked.** A host whose category is `wlc`, whose device
+type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe` or `aruba_os`, or that
+answered the tables before. The poll walks `bsnAPName` first, then
+`wlanAPName`; a host that answers both empty is not a controller and is
+asked again after 24 hours (an hour for category `wlc`). Model, serial
+and location are walked every 6 hours and when a read lists an AP not
+stored yet; the other columns at each read. Each walk may return up to
+20,000 rows; one cut short (a timeout, the row limit) makes the read "not
+read": nothing changes, and it is tried again after 5 minutes. On a
+Catalyst 9800, an AP the controller lists is joined (the 9800 lists joined
+APs only, and may not answer `bsnAPOperationStatus`).
+
 **States.** `up` (joined), `down` (not operational, or listed down on
 Aruba, or absent from a complete read after being joined), `disabled` (an
 operator disabled it: `bsnAPAdminStatus` disable), `joining` (downloading
@@ -580,6 +760,151 @@ never joined is forgotten when it leaves the controller.
 
 | Alert | When | Severity | Resolves |
 |---|---|---|---|
+| `wireless_ap_down` (one per AP, key `<host>:wireless_ap_down:<MAC>`) | an AP that was joined is down or absent | warning | at the first read that lists it joined or disabled, or when it is forgotten |
+| `wireless_ap_down` summary (key `<host>:wireless_ap_down:summary`) | **APs down for one summary alert** (5) or more APs of a controller go down in the same read: one alert naming the count and the first five, instead of one alert each (a controller uplink or a switch failure is one alert, not hundreds) | critical | when none of those APs is down any more |
+| `wireless_channel_util` (one per AP) | a radio at or above **Channel utilization alert %** (80) at **Busy reads in a row** (3) reads in a row | warning | at the first read below |
+| `wireless_ap_clients` (one per AP) | an AP with **Clients per AP alert** clients or more (0, the default: off) | warning | at the first read below |
+
+The controller alerts are built-in checks of the controller host's poll:
+suppressions, cooldown and acknowledgement work as for every poll alert.
+A read without the radio load table keeps the utilization streak and its
+alert. Meraki APs take the utilization and client rules once per
+collection (their down state alerts through the [availability
+tracker](#down-root-cause-of-collected-entities) and the Meraki alerts
+already): delivered when the condition starts, as a monitoring alert on
+the matched inventory host if any, else to the notification channels.
+
+**Settings** (Settings > Monitoring): **Wireless access points**
+(`wireless_health_enabled`, on; off: no read, and the controllers' open
+wireless alerts resolve), **Wireless read interval** (`wireless_interval_seconds`,
+900), **Channel utilization alert %** (`wireless_util_threshold`, 80),
+**Busy reads in a row** (`wireless_util_consecutive`, 3), **Clients per AP
+alert** (`wireless_clients_threshold`, 0), **APs down for one summary
+alert** (`wireless_down_summary_min`, 5).
+
+**Rule metrics** for alert rules on a controller host: `wireless_aps_down`
+(APs down), `wireless_clients` (clients of all APs), and
+`wireless_max_channel_util` (the busiest radio), at each wireless read.
+
+**Where to see it.** Monitoring > **Wireless**: the controllers with their
+AP and client totals, the AP table with state, clients, channel and
+utilization per radio, filtered by controller and state; a row opens the
+AP's client and utilization history and its uptime and outages over 30
+days. A controller's device page lists its APs. An AP that left its
+controller can be forgotten (monitoring write access). A sample per AP and
+read is kept for the monitoring **Retention** days, the state changes (the
+uptime and outages) for the SLA retention.
+
+**Cost.** A read of a Cisco controller is three walks (name, operation
+and admin status) and five of the radio and join columns, plus three
+every 6 hours; Aruba one plus five, plus three. A non-controller costs one
+walk of each name column a day. Per AP and radio each walk returns one
+row, so a controller with 1,000 APs is about 10,000 rows per read.
+
+### QoS policy monitoring
+
+On Cisco IOS and IOS XE hosts the SNMP part of the poll reads the
+statistics of every class of every QoS service policy
+(CISCO-CLASS-BASED-QOS-MIB), so a voice or video class that drops packets
+raises an alert before call quality complaints do. Each class is one row:
+interface, direction (input / output), policy map, class map, and for a
+nested (hierarchical) policy its parent policy and class, with, since the
+read before:
+
+- the offered rate (pre-policy bytes) and the transmitted rate
+  (post-policy bytes), in bits per second;
+- the drop rate (bits and packets per second), the drop % of the offered
+  bytes, and drops for lack of buffers;
+- the current queue depth (bytes) and queue discards of a class that
+  queues, and the conformed / exceeded / violated rates of a class that
+  polices;
+- whether the class is a priority class (below).
+
+**Where to see it.** The **QoS** tab of the device page lists the classes
+per interface and direction, nested classes under their parent class, with
+their state at the last read; selecting a class shows its history over the
+page's time range (offered, transmitted and dropped rates, and the drop
+%). **Monitoring > Capacity** lists the 20 classes dropping the most across
+the devices you may read (**Top Dropping QoS Classes**).
+
+**Alerts** (`qos_class_drops`, one per host, interface, direction and
+class). A class alerts when its drops held at **QoS reads with drops**
+reads in a row (`qos_drop_consecutive`, default 2):
+
+- a **priority class** alerts at any drop, critical: a class with a
+  `priority` (low latency) queue, or whose name matches one of the
+  **Priority QoS classes** patterns (`qos_priority_classes`,
+  comma-separated, `*` matches anything, case ignored; default
+  `*voice*,*video*,*voip*,*rtp*,*realtime*,*real-time*,ef,ef-*,*-ef,ef_*,*_ef,*priority*,*llq*`).
+  A real-time class that drops anything is a failure;
+- another class alerts, warning, when its drops reach **QoS drop threshold
+  (%)** of its offered bytes (`qos_drop_pct_threshold`, default 1) and at
+  least **QoS drop minimum (bps)** (`qos_drop_min_bps`, default 8000, so
+  a nearly idle class does not alert on a few packets);
+- `class-default` drops under congestion are what a policy is for: they
+  never alert unless **Alert on class-default drops**
+  (`qos_alert_class_default`) is on, and the name patterns never make
+  `class-default` a priority class.
+
+The alert message names the class, its policy (and parent), the interface
+and direction, the drop rate and its share of the offered rate. It
+resolves at the first read where the class drops below its threshold, or
+is no longer in the policies; a read with no rate for the class (its first
+read, a counter that went back after a reload or `clear counters`) keeps
+it as it is. Suppressions and maintenance windows apply to the
+`qos_class_drops` metric as to any other. The consecutive-read counts are
+kept in the server process: after a restart an alert takes the same number
+of reads to raise again.
+
+**Alert rules.** Two whole-host metrics are available to alert rules
+(**Configure > Alert Rules**): `qos_drop_pct_max`, the highest drop % of
+any class but `class-default` at the read, and `qos_priority_drop_bps`,
+the drops of the priority classes in bits per second. They have a value
+only at the polls that read QoS, so a rule's **consecutive** counts QoS
+reads. Per-class thresholds are the built-in alert's settings: the
+per-interface rule model (one value per interface) does not fit one value
+per class.
+
+**Cost.** The QoS read runs at most every **QoS read interval (s)**
+(`qos_poll_interval_seconds`, default 300, 60 to 86400) per host, not at
+every poll. The configuration tables (directions, the object tree, the
+policy and class names, which queueing actions are priority: eight walks)
+are read once and kept in the server process for an hour; they are read
+again sooner when the set of service policies changes (the one column
+walked at every read, `cbQosIfIndex`) or when the counters show a class
+the cached configuration does not know. Each read then walks only the
+counter columns used: five of `cbQosCMStatsTable`, two of
+`cbQosQueueingStatsTable` when a class queues, three of
+`cbQosPoliceStatsTable` when a class polices. A host with more classes
+than **QoS classes per device** (`qos_max_classes`, default 200, 10 to
+2000) reads the first ones (by interface, direction, policy and class
+index) with GETs of just their counters, and the device page says how many
+were left out. A configuration walk may return up to 20,000 rows; one cut
+short reads nothing. A host with no service policy costs one walk of
+`cbQosIfIndex` per read until its third empty read, then one an hour (see
+[Cost of the health reads](#cost-of-the-health-reads)). With **QoS
+monitoring** off (`qos_monitoring_enabled`, on by default) nothing is read
+and the open `qos_class_drops` alerts resolve at each host's next turn;
+the setting is global (there is no per-group switch: a group of fragile
+devices can be given a longer poll interval instead, which also spaces its
+QoS reads).
+
+**History.** The per-class values are metric samples
+(`qos_class_offered_bps`, `qos_class_post_bps`, `qos_class_drop_bps`,
+`qos_class_drop_pct`, `qos_class_queue_depth_bytes`) labelled
+`if_name`, `direction`, `policy`, `class` and `parent`, rolled up hourly
+and daily like every sample, so the history outlives the raw samples. The
+newest read of each host is kept in `qos_snapshots` for the device page.
+
+Not covered: control plane policies (CoPP; their drops are policing by
+design), NX-OS, IOS XR and ASA (not asked: their support of these tables
+is not confirmed), other vendors (see
+[QoS class statistics](vendor-monitoring-coverage.md#qos-class-statistics-queue-drops)),
+DSCP marking validation, and Meraki or Cato traffic shaping (configuration
+in their APIs, with no queue statistics). The OIDs and the index joins
+were checked against the MIB text; nothing was checked against a live
+device.
+
 ### Device restarts
 
 Each poll compares the uptime it read (sysUpTime) with the host's last
@@ -603,7 +928,9 @@ One `device_restarted` alert per device (warning, type `event`), such as
 A second restart within the hour counts on the open alert; it resolves
 an hour after the last restart seen (an acknowledgement holds it until
 then, see [Alerts](#alerts)). Suppressions
-and maintenance windows apply as to every poll alert. The next poll also
+apply as to every poll alert (a
+[maintenance window](maintenance-windows.md) gates changes; it does not
+mute alerts). The next poll also
 reads the host's hardware components (a restart may follow a module swap).
 
 sysUpTime is the SNMP agent's uptime: on some platforms an agent restart
@@ -706,7 +1033,25 @@ Juniper's optics one of the warnings, when the device has rows. A table the devi
 one walk an hour after its third empty poll (below), so most of these are
 not walked at every poll. The reads run at the same time. A health
 walk may return up to 5,000 rows; one that reaches that is treated as cut
-short.
+short. The layer 2 reads come on top
+([Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)):
+LACP one walk, three when the device has port-channel members, on every
+platform above but ASA, FTD and PAN-OS; spanning tree one walk and one GET
+on the switch platforms, and on Cisco IOS and IOS XE a walk of the VLAN
+list and one GET per VLAN read (at most **PVST+ VLANs read**, 16 by
+default). The [Cisco IPsec tunnel](#cisco-ipsec-tunnels) read adds two
+walks on IOS, IOS XE, ASA and FTD (the phase-2 and IKE peer columns), four
+more when the host has tunnels (octets and drops; six when the device
+lacks the 64-bit octet columns), and one GET of the active tunnel count
+when both tables are empty but a peer is expected (once an hour on an
+agent without the MIB). Its configured peers come from the stored backup:
+one query for the newest backup id every 10 minutes, the text only when
+it changed. The [wireless controller](#wireless-access-points) read has its
+own cadence (every 15 minutes by default), not every poll. So has the
+[QoS](#qos-policy-monitoring) read on Cisco IOS and IOS XE (every 5
+minutes by default): one walk of the service policies, five to ten counter
+walks when it has policies (or GETs of the first classes past the class
+cap), and eight configuration walks an hour.
 
 Empty tables are handled the same way for every check:
 
@@ -819,6 +1164,8 @@ Alerts come from these sources:
 | An EIGRP neighbor or IS-IS adjacency down, an IP SLA probe failing (one alert per neighbor or probe) | `eigrp_neighbor_down`, `isis_adjacency_down`, `ip_sla_down` | Critical; critical; critical or warning; see [EIGRP, IS-IS and IP SLA](#eigrp-is-is-and-ip-sla) |
 | An HA unit or member down, an HA link down, a VRRP / HSRP group down (one alert per item) | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | Critical; warning; warning; see [HA and redundancy state](#ha-and-redundancy-state) |
 | An HA role change (one alert per device, resolved an hour after the last) | `ha_role_change` | Warning; see [HA and redundancy state](#ha-and-redundancy-state) |
+| A spanning tree root or root port change (one alert per device, resolved an hour after the last); a topology change storm (one per instance) | `stp_root_change`, `stp_topology_storm` | Warning; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels) |
+| A port-channel member out of its bundle; a port-channel at its last member or none | `lacp_member_down`, `lacp_bundle_degraded` | Warning; critical |
 | A restart told from the uptime (one alert per device, resolved an hour after the last) | `device_restarted` | Warning; see [Device restarts](#device-restarts) |
 | Route table changed between full reads (one alert per device, resolved an hour after the last change) | `route_churn` | Warning, critical for a change of 10 routes or more |
 | Alert rules (a rule on a per-interface metric: one alert per interface) | the rule's metric | the rule's severity |
@@ -961,6 +1308,7 @@ once per interface, with one alert per interface (dedup key
 | `if_in_rate_bps`, `if_out_rate_bps` | Traffic in and out since the previous poll | bits per second |
 | `if_in_errors_rate`, `if_out_errors_rate` | Errors in and out since the previous poll | per second |
 | `if_in_discards_rate`, `if_out_discards_rate` | Discards in and out since the previous poll | per second |
+| `lacp_active_members` | The members of a port-channel bundled now (port-channels only; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)) | members |
 
 Which interfaces a rule checks: `interface_scope` `all` (default) or
 `critical` (the critical interfaces only), and an optional
@@ -1124,6 +1472,10 @@ Tunnels Up), a **History** of 30, 90, 180 or 365 days, a **Group** and a
 each host, projects it forward, and lists in **Est. Date** when each rising
 host reaches the threshold.
 
+Below it, **DHCP Pools** lists every [DHCP pool](#dhcp-pool-utilization)
+you can see, most used first, with its level; select a pool for its
+utilization over 24 hours, 7 or 30 days.
+
 ### Path tests
 
 A path test is a traceroute from the Plexus server to a target (a host name
@@ -1159,7 +1511,8 @@ Open it with **Detail** on the Devices tab or a tile on the Dashboard.
 
 The info bar shows **Hostname**, **IP**, **Type**, **Liveness**, **CPU**,
 **Memory**, **Interfaces** (up / down / admin down), **Uptime** and **Last
-Poll**, and the matching IPAM subnet when there is one.
+Poll**, and the matching IPAM subnet when there is one. A host serving
+DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Liveness | Meaning |
 |---|---|
@@ -1177,6 +1530,7 @@ Poll**, and the matching IPAM subnet when there is one.
 | **Alerts** | The last 50 alerts of the host; **Correlate** lists deployments and configuration drift in the 30 minutes before the alert |
 | **Compliance** | The latest compliance scan results of the host |
 | **Syslog** | The last 100 syslog messages from the host |
+| **QoS** | The classes of every QoS service policy per interface and direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
 
 ## Rules worth knowing
 
@@ -1231,6 +1585,10 @@ Poll**, and the matching IPAM subnet when there is one.
   default `all`; `critical_links_auto`, default off): see
   [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules).
   An unknown scope value is stored as `all`.
+- **Spanning tree health**, **LACP member health** (`stp_health_enabled`,
+  `lacp_health_enabled`, on by default) and **PVST+ VLANs read**
+  (`stp_max_vlans`, default 16, 0 to 256): see
+  [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels).
 - **One manual poll at a time.** While a **Poll Now** from any user (or
   the admin run-now) runs, another one is refused with "A manual monitoring
   poll is already running. Try again when it finishes." (`409`). The
@@ -1275,11 +1633,13 @@ The full list is in [API reference](api-reference.md).
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
+| `GET /api/monitoring/hosts/{host_id}/qos`, `GET /api/monitoring/hosts/{host_id}/qos/history?if_name=&direction=&policy=&class=&parent=&range=`, `GET /api/monitoring/qos/top-drops?limit=&group_id=` | [QoS](#qos-policy-monitoring): a host's classes at its last read, one class's history, the classes dropping the most |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
 | `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |
 | `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts |
-| `GET/PUT /api/admin/monitoring` | Polling settings (admin) |
+| `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
+| `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |
 | `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
 | `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
 | `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |

@@ -45,6 +45,9 @@ export interface PollIfDetail {
   speed_mbps?: number;
   in_octets?: number;
   out_octets?: number;
+  /** A port-channel's members bundled now, and its members known (LACP). */
+  lacp_active_members?: number;
+  lacp_members?: number;
 }
 
 export interface MonitoringPoll {

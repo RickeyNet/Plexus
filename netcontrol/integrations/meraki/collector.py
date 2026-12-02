@@ -27,6 +27,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.integrations.link_metrics import DEFAULT_LOOKBACK_SECONDS, aligned_windows
+from netcontrol.integrations.meraki import dhcp_subnets, vpn_stats, wireless as meraki_wireless
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
 from netcontrol.integrations.meraki.normalize import _device_kind
 from netcontrol.secret_keys import should_mask
@@ -58,6 +59,10 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     # (``appliance/vpn/stats``): one organization call per window (and per
     # 300 networks), at most 18. See ``_vpn_stats``.
     "include_vpn_stats": True,
+    # The DHCP subnets of the appliances, with their used and free counts
+    # (``appliance/dhcp/subnets``): one call per appliance network, see
+    # ``dhcp_subnets``. Fed to the DHCP pool monitoring.
+    "include_dhcp_subnets": True,
     # Attach data Plexus already collected over SNMP/SSH for inventory hosts
     # that match a Meraki device or one of its LLDP/CDP neighbors.
     "inventory_enrich": True,
@@ -77,6 +82,7 @@ _BOOL_OPTIONS = (
     "include_clients",
     "include_uplink_metrics",
     "include_vpn_stats",
+    "include_dhcp_subnets",
     "inventory_enrich",
     "ssh_enrich",
 )
@@ -375,6 +381,34 @@ async def collect_organization(
                 col.optional("org", f"{org_path}/switch/ports/bySwitch", paginated=True, per_page=50),
             )
         )
+    if opts["include_wireless"] and meraki_wireless.has_wireless(devices):
+        # Clients and channel utilization of every MR, two organization
+        # calls (netcontrol/integrations/meraki/wireless.py).
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.CLIENTS_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.CLIENTS_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.PER_PAGE,
+                ),
+            )
+        )
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.UTILIZATION_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.UTILIZATION_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.PER_PAGE,
+                    params=meraki_wireless.UTILIZATION_PARAMS,
+                ),
+            )
+        )
     await col.run(org_jobs)
 
     # ── Phase 2b: uplink loss and latency history ───────────────────────────
@@ -449,6 +483,10 @@ async def collect_organization(
     # ── Phase 4: per-device detail ─────────────────────────────────────────
     col.phase = "devices"
     dev_jobs: list[tuple[dict, str, Awaitable[Any]]] = []
+    # One appliance per network (the warm spare primary), bounded.
+    dhcp_serials: set[str] = set()
+    if opts["include_dhcp_subnets"]:
+        dhcp_serials = set(dhcp_subnets.appliance_serials(raw, devices, _device_kind))
     for dev in devices:
         serial = dev.get("serial")
         if not serial:
@@ -469,6 +507,8 @@ async def collect_organization(
                 )
             if opts["include_port_statuses"]:
                 dev_jobs.append((detail, "port_statuses", col.optional(scope, f"{base}/switch/ports/statuses")))
+        if serial in dhcp_serials:
+            dev_jobs.append((detail, dhcp_subnets.RAW_KEY, col.optional(scope, f"{base}/appliance/dhcp/subnets")))
     await col.run(dev_jobs)
 
     # Layer-3 interfaces of a switch stack live on the stack, not its members.

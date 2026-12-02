@@ -39,6 +39,7 @@ from netcontrol import (
     interface_rules,
     ipsec_health,
     listener_sources,
+    qos_health,
     snmpv3_engine,
     syslog_rules,
     syslog_stream,
@@ -791,6 +792,9 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
     rows.extend(health_checks.metric_sample_rows(poll_result))
     # Cisco IPsec tunnels read over SNMP: each peer's traffic rates (label "peer").
     rows.extend(ipsec_health.metric_sample_rows(poll_result))
+    # QoS class statistics: each class's rates (labels if_name, direction,
+    # policy, class, parent) and the whole-host drop metrics.
+    rows.extend(qos_health.metric_sample_rows(poll_result))
     # A UPS: battery, runtime, load and the output / battery state codes.
     rows.extend(ups_metric_samples(host_id, poll_result.get("ups") or {}))
     # An OPNsense firewall read over its API: disks, temperature, state table, load.
@@ -833,6 +837,8 @@ _DOWNSAMPLE_METRICS = [
     "if_out_discards_rate",
     *health_checks.METRICS,
     *ipsec_health.TRAFFIC_METRICS,
+    *qos_health.CLASS_METRICS,
+    *sorted(qos_health.METRICS),
     *UPS_METRICS,
     *FIREWALL_METRICS,
 ]

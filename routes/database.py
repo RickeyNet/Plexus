@@ -41,6 +41,10 @@ Tables:
     alert_suppressions     - time-windowed alert suppression entries
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
+    qos_snapshots          - the newest QoS class statistics read of each host (migration 0161)
+    wireless_aps           - access points of wireless controller hosts and Meraki organizations, with
+                             wireless_controllers, wireless_ap_samples, wireless_ap_transitions (migration 0162)
+    dhcp_pools             - DHCP pool size, use and alert level per pool, with dhcp_pool_samples (migration 0163)
     synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
                              synthetic_probe_daily (migration 0155)
     services               - named sets of hosts, interfaces and probes, with service_members and
@@ -1112,6 +1116,82 @@ CREATE TABLE IF NOT EXISTS path_test_runs (
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_test ON path_test_runs (path_test_id, started_at DESC);
 CREATE INDEX IF NOT EXISTS idx_path_test_runs_started ON path_test_runs (started_at);
 
+-- 0161: the newest QoS read of a host, its classes with their rates
+-- (netcontrol/qos_health.py, routes/db/qos.py); the history is metric samples.
+CREATE TABLE IF NOT EXISTS qos_snapshots (
+    host_id         INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    read_at         TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    detail          TEXT    NOT NULL DEFAULT '{}'
+);
+
+-- 0162: wireless controllers and their access points, the APs of Meraki
+-- organizations, their samples and state changes (netcontrol/wireless_health.py,
+-- routes/db/wireless.py).
+CREATE TABLE IF NOT EXISTS wireless_controllers (
+    host_id       INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    vendor        TEXT    NOT NULL DEFAULT '',
+    result        TEXT    NOT NULL DEFAULT '',
+    message       TEXT    NOT NULL DEFAULT '',
+    attempted_at  TIMESTAMPTZ,
+    read_at       TIMESTAMPTZ,
+    inventory_at  TIMESTAMPTZ,
+    aps_total     INTEGER NOT NULL DEFAULT 0,
+    aps_joined    INTEGER NOT NULL DEFAULT 0,
+    clients       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS wireless_aps (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope_ref       TEXT    NOT NULL,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    org_ref         INTEGER,
+    source          TEXT    NOT NULL DEFAULT 'snmp',
+    vendor          TEXT    NOT NULL DEFAULT '',
+    ap_key          TEXT    NOT NULL,
+    name            TEXT    NOT NULL DEFAULT '',
+    mac             TEXT    NOT NULL DEFAULT '',
+    model           TEXT    NOT NULL DEFAULT '',
+    serial          TEXT    NOT NULL DEFAULT '',
+    location        TEXT    NOT NULL DEFAULT '',
+    network         TEXT    NOT NULL DEFAULT '',
+    controller_name TEXT    NOT NULL DEFAULT '',
+    state           TEXT    NOT NULL DEFAULT 'unknown',
+    raw_status      TEXT    NOT NULL DEFAULT '',
+    ever_up         INTEGER NOT NULL DEFAULT 0,
+    missing         INTEGER NOT NULL DEFAULT 0,
+    clients         INTEGER,
+    radios          TEXT    NOT NULL DEFAULT '[]',
+    max_utilization DOUBLE PRECISION,
+    util_streak     INTEGER NOT NULL DEFAULT 0,
+    alert_state     TEXT    NOT NULL DEFAULT '{}',
+    joined_seconds  BIGINT,
+    first_seen      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    last_seen       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    state_since     TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_wireless_aps_key ON wireless_aps (scope_ref, ap_key);
+CREATE INDEX IF NOT EXISTS idx_wireless_aps_host ON wireless_aps (host_id);
+
+CREATE TABLE IF NOT EXISTS wireless_ap_samples (
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
+    ap_id       INTEGER NOT NULL REFERENCES wireless_aps(id) ON DELETE CASCADE,
+    sampled_at  TIMESTAMPTZ NOT NULL,
+    clients     INTEGER,
+    radios      TEXT    NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS idx_wireless_ap_samples_ap ON wireless_ap_samples (ap_id, sampled_at);
+CREATE INDEX IF NOT EXISTS idx_wireless_ap_samples_at ON wireless_ap_samples (sampled_at);
+
+CREATE TABLE IF NOT EXISTS wireless_ap_transitions (
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
+    ap_id       INTEGER NOT NULL REFERENCES wireless_aps(id) ON DELETE CASCADE,
+    old_state   TEXT    NOT NULL,
+    new_state   TEXT    NOT NULL,
+    changed_at  TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wireless_ap_transitions_ap ON wireless_ap_transitions (ap_id, changed_at);
+CREATE INDEX IF NOT EXISTS idx_wireless_ap_transitions_at ON wireless_ap_transitions (changed_at);
+
 -- 0152: interfaces an operator flagged as critical (netcontrol/interface_rules.py),
 -- by name: an ifIndex can renumber after a reboot.
 CREATE TABLE IF NOT EXISTS critical_interfaces (
@@ -1184,6 +1264,44 @@ CREATE TABLE IF NOT EXISTS synthetic_probe_daily (
     PRIMARY KEY (probe_id, day)
 );
 CREATE INDEX IF NOT EXISTS idx_synthetic_probe_daily_day ON synthetic_probe_daily (day);
+
+-- 0163: DHCP pool utilization (netcontrol/dhcp_pools.py, routes/db/dhcp_pools.py,
+-- docs/monitoring.md#dhcp-pool-utilization) and its samples.
+CREATE TABLE IF NOT EXISTS dhcp_pools (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    pool_key         TEXT    NOT NULL,
+    source           TEXT    NOT NULL,
+    source_ref       TEXT    NOT NULL,
+    host_id          INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    dhcp_server_id   INTEGER REFERENCES dhcp_servers(id) ON DELETE CASCADE,
+    device_name      TEXT    NOT NULL DEFAULT '',
+    site             TEXT    NOT NULL DEFAULT '',
+    pool_name        TEXT    NOT NULL DEFAULT '',
+    subnet           TEXT    NOT NULL DEFAULT '',
+    address_range    TEXT    NOT NULL DEFAULT '',
+    vlan             TEXT    NOT NULL DEFAULT '',
+    size             INTEGER NOT NULL DEFAULT 0,
+    used             INTEGER NOT NULL DEFAULT 0,
+    free             INTEGER NOT NULL DEFAULT 0,
+    utilization_pct  DOUBLE PRECISION NOT NULL DEFAULT 0,
+    level            TEXT    NOT NULL DEFAULT 'ok',
+    level_since      TIMESTAMPTZ,
+    first_seen_at    TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    last_seen_at     TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dhcp_pools_key ON dhcp_pools (pool_key);
+CREATE INDEX IF NOT EXISTS idx_dhcp_pools_source ON dhcp_pools (source_ref);
+CREATE INDEX IF NOT EXISTS idx_dhcp_pools_host ON dhcp_pools (host_id);
+
+CREATE TABLE IF NOT EXISTS dhcp_pool_samples (
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
+    pool_id     INTEGER NOT NULL REFERENCES dhcp_pools(id) ON DELETE CASCADE,
+    sampled_at  TIMESTAMPTZ NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    used        INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_dhcp_pool_samples_pool ON dhcp_pool_samples (pool_id, sampled_at);
+CREATE INDEX IF NOT EXISTS idx_dhcp_pool_samples_at ON dhcp_pool_samples (sampled_at);
 
 CREATE TABLE IF NOT EXISTS services (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3573,6 +3691,7 @@ from routes.db.custom_fields import *  # noqa: E402,F403
 from routes.db.dcim import *  # noqa: E402,F403
 from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
+from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
@@ -3605,6 +3724,7 @@ from routes.db.opnsense_rule_counters import *  # noqa: E402,F403
 from routes.db.organization import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
+from routes.db.qos import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
@@ -3625,3 +3745,4 @@ from routes.db.vendor_alerts import *  # noqa: E402,F403
 from routes.db.vendor_status import *  # noqa: E402,F403
 from routes.db.virtualization import *  # noqa: E402,F403
 from routes.db.webhooks import *  # noqa: E402,F403
+from routes.db.wireless import *  # noqa: E402,F403

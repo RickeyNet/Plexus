@@ -32,7 +32,9 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.integrations.meraki.dhcp_subnets import snapshot_pools as dhcp_snapshot_pools
 from netcontrol.integrations.meraki.forwarding import appliance_block, canonical, peer_block, share, switch_block
+from netcontrol.integrations.meraki.wireless import access_points as wireless_access_points
 
 SCHEMA_VERSION = 1
 
@@ -1753,4 +1755,8 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "sites": sites,
         "nodes": nodes,
         "edges": builder.edges,
+        # The appliances' DHCP subnets for the DHCP pool monitoring, when read.
+        **({"dhcp_pools": pools} if (pools := dhcp_snapshot_pools(raw)) else {}),
+        # The MR access points with clients and channel use, when read.
+        **({"wireless": aps} if (aps := wireless_access_points(raw)) is not None else {}),
     }

@@ -161,6 +161,114 @@ export function MonitoringTab() {
           help="A host that gave no SNMP, SSH or API answer is down when it does not answer the ping. Off: only a failed SSH session, or a ping-only host that does not answer, marks a host down."
         />
       </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
+          label="Spanning tree health"
+          checked={draft.stp_health_enabled}
+          onChange={(v) => setDraft({ ...draft, stp_health_enabled: v })}
+          help="Alert when a switch's spanning tree root changes or its topology changes come in a storm. Off: not read, and its open alerts resolve."
+        />
+        <CheckboxField
+          inRow
+          label="LACP member health"
+          checked={draft.lacp_health_enabled}
+          onChange={(v) => setDraft({ ...draft, lacp_health_enabled: v })}
+          help="Alert when a port-channel member that was bundled leaves its bundle. Off: not read, and its open alerts resolve."
+        />
+        {num(
+          'PVST+ VLANs read',
+          'stp_max_vlans',
+          0,
+          'On a Cisco IOS / IOS XE switch, the spanning tree of this many VLANs besides VLAN 1 is read, lowest first (0 to 256; one request each per poll).',
+        )}
+      </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
+          label="DHCP pool monitoring"
+          checked={draft.collect_dhcp_pools}
+          onChange={(v) => setDraft({ ...draft, collect_dhcp_pools: v })}
+          help="Read the DHCP pools of Cisco IOS / IOS XE hosts with the SSH reads and keep those of Meraki appliances and IPAM DHCP servers (Monitoring > Capacity)."
+        />
+        {num('DHCP pool warning %', 'dhcp_pool_warning_pct', 1)}
+        {num('DHCP pool critical %', 'dhcp_pool_critical_pct', 2)}
+        {num(
+          'Critical under free addresses',
+          'dhcp_pool_min_free',
+          0,
+          'A pool with fewer free addresses is critical whatever its percentage (0: off).',
+        )}
+        {num(
+          'Smallest pool judged by %',
+          'dhcp_pool_min_size',
+          1,
+          'A smaller pool (a /29 or /30) alerts only when it has no free address.',
+        )}
+        {num(
+          'DHCP pool hysteresis (points)',
+          'dhcp_pool_hysteresis_pct',
+          0,
+          'A pool leaves a level only this many points below its threshold, so one at the edge does not flap.',
+        )}
+      </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
+          label="Wireless access points"
+          checked={draft.wireless_health_enabled}
+          onChange={(v) => setDraft({ ...draft, wireless_health_enabled: v })}
+          help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Wireless). Off: not read, and the controllers' wireless alerts resolve."
+        />
+        {num('Wireless read interval (s)', 'wireless_interval_seconds', 60, 'Time between reads of a controller (60 to 86400).')}
+        {num('Channel utilization alert %', 'wireless_util_threshold', 1)}
+        {num('Busy reads in a row', 'wireless_util_consecutive', 1, 'Reads at or over the level before a radio alerts (1 to 20).')}
+        {num('Clients per AP alert', 'wireless_clients_threshold', 0, 'Alert on an AP with this many clients or more (0: off).')}
+        {num(
+          'APs down for one summary alert',
+          'wireless_down_summary_min',
+          2,
+          'When this many APs of one controller go down in one read, one alert names them instead of one alert each.',
+        )}
+      </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
+          label="QoS monitoring"
+          checked={draft.qos_monitoring_enabled}
+          onChange={(v) => setDraft({ ...draft, qos_monitoring_enabled: v })}
+          help="Read the class statistics of the service policies of Cisco IOS / IOS XE hosts and alert on drops. Off: not read, and its open alerts resolve."
+        />
+        {num('QoS read interval (s)', 'qos_poll_interval_seconds', 60, 'Time between QoS reads of a host (60 to 86400).')}
+        {num('QoS classes per device', 'qos_max_classes', 10, 'Classes read per device at most (10 to 2000); the rest are left out and the device page says how many.')}
+        <NumberField
+          label="QoS drop threshold (%)"
+          value={draft.qos_drop_pct_threshold}
+          min={0.01}
+          step="any"
+          flex="0 1 180px"
+          help="A class that is not priority alerts at this share of its offered bytes dropped."
+          onChange={(v) => setDraft({ ...draft, qos_drop_pct_threshold: v })}
+        />
+        {num('QoS drop minimum (bps)', 'qos_drop_min_bps', 0, 'And at this drop rate, so a near idle class does not alert.')}
+        {num('QoS reads with drops', 'qos_drop_consecutive', 1, 'Reads in a row with drops before a class alerts (1 to 20).')}
+      </FormRow>
+      <FormRow>
+        <TextField
+          label="Priority QoS classes"
+          value={draft.qos_priority_classes}
+          flex="1 1 420px"
+          help="Comma-separated name patterns (* matches anything, case ignored). A class with a priority queue, or whose name matches, alerts at any sustained drop, critical."
+          onChange={(v) => setDraft({ ...draft, qos_priority_classes: v })}
+        />
+        <CheckboxField
+          inRow
+          label="Alert on class-default drops"
+          checked={draft.qos_alert_class_default}
+          onChange={(v) => setDraft({ ...draft, qos_alert_class_default: v })}
+          help="Off: drops in class-default (normal under congestion) do not alert."
+        />
+      </FormRow>
 
       <SaveBar
         name="Monitoring"
@@ -182,7 +290,7 @@ export function MonitoringTab() {
                 const errors = res.errors ?? 0;
                 setStatus({
                   kind: errors > 0 ? 'error' : 'success',
-                  message: `Monitoring poll complete: ${res.hosts_polled ?? 0} hosts, ${res.alerts_created ?? 0} alerts, ${errors} errors`,
+                  message: `Monitoring poll complete: ${res.hosts_polled ?? 0} hosts, ${res.alerts_created ?? 0} alerts, ${errors} errors${res.remote_message ? `. ${res.remote_message}` : ''}`,
                 });
               },
               onError: (err) =>

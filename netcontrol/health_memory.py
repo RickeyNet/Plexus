@@ -5,7 +5,9 @@ The state-based checks remember things between polls: BGP peers seen
 established, OSPF / EIGRP / IS-IS neighbors and IP SLA probes seen healthy
 and the rows not healthy at the last poll (``routing_health``), HA units
 seen OK, rows in a ``confirm`` state, HA roles and FortiGate cluster sizes
-(``ha_health``). Without it, a restart would hide a peer down across it,
+(``ha_health``), IPsec peers seen up and peers no longer tracked
+(``ipsec_health``), LACP members seen bundled, spanning tree roots and
+topology change counts (``layer2_health``). Without it, a restart would hide a peer down across it,
 resolve a gone neighbor's alert and miss a role change.
 
 The modules keep their memory in process (their rules stay synchronous)
@@ -45,7 +47,7 @@ from typing import Any, Protocol
 
 import routes.database as db
 
-from netcontrol import ha_health, routing_health
+from netcontrol import ha_health, ipsec_health, layer2_health, routing_health
 from netcontrol.telemetry import redact_value
 
 LOGGER = logging.getLogger("plexus.health_memory")
@@ -65,7 +67,12 @@ class MemoryPart(Protocol):
     def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool: ...
 
 
-_PART_LIST: list[MemoryPart] = [*routing_health.MEMORIES, ha_health.MEMORY]
+_PART_LIST: list[MemoryPart] = [
+    *routing_health.MEMORIES,
+    ha_health.MEMORY,
+    ipsec_health.MEMORY,
+    layer2_health.MEMORY,
+]
 PARTS: dict[str, MemoryPart] = {part.name: part for part in _PART_LIST}
 
 # What the table holds, as this process last read or wrote it:

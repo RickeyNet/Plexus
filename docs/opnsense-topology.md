@@ -732,6 +732,16 @@ a lease):
   then Kea, then Dnsmasq). A delegated IPv6 prefix is not a lease address
   and is left out. The subnet of a lease is the network of the firewall
   interface its address is in.
+- **DHCP pools**: the DHCPv4 ranges of the downloaded config.xml (ISC
+  `dhcpd/<interface>/range` of an enabled interface, Kea
+  `subnet4/pools`, Dnsmasq `dhcp_ranges`) are stored as the scopes of
+  that DHCP server, each with the leases in it that are not free,
+  expired or released as its used addresses, and kept as
+  [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and
+  exhaustion alerts (on the firewall's inventory host when it has one).
+  Without the **Config backup** option the ranges of the last collection
+  that had config.xml are used. IPv6 ranges are not tracked. The element
+  names follow `opnsense/core`; not checked against a live firewall.
 
 | DHCP server | Call | Lease fields read |
 |---|---|---|

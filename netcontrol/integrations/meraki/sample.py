@@ -337,6 +337,18 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
             devices_detail[serial] = {}
 
         add_device(mx, "MX250" if is_hub else "MX68", f"{name}-MX", "appliance", 1, site_status)
+        # ``appliance/dhcp/subnets``: the DHCP VLANs below, branch 2's data
+        # VLAN nearly full (DHCP pool monitoring).
+        devices_detail[mx]["dhcp_subnets"] = [
+            {
+                "subnet": f"10.{idx}.10.0/24",
+                "vlanId": 10,
+                "usedCount": 248 if idx == 2 else 40 + idx,
+                "freeCount": 5 if idx == 2 else 213 - idx,
+            },
+            {"subnet": f"10.{idx}.20.0/24", "vlanId": 20, "usedCount": 12, "freeCount": 241},
+            {"subnet": f"10.{idx}.30.0/24", "vlanId": 30, "usedCount": 3, "freeCount": 250},
+        ]
         for n, serial in enumerate(switches, start=1):
             status = "alerting" if (idx == 3 and n == 1) else site_status
             add_device(serial, "MS390-48" if is_hub else "MS120-24P", f"{name}-SW{n}", "switch", 10 + n, status)

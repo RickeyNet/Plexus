@@ -14,6 +14,7 @@ export const INTERFACE_METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'if_out_errors_rate', label: 'Interface errors out (per second)' },
   { value: 'if_in_discards_rate', label: 'Interface discards in (per second)' },
   { value: 'if_out_discards_rate', label: 'Interface discards out (per second)' },
+  { value: 'lacp_active_members', label: 'Port-channel active LACP members' },
 ];
 
 /** Longest interface name glob the server accepts. */

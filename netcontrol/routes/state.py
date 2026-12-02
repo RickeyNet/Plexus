@@ -265,6 +265,50 @@ MONITORING_DEFAULTS = {
     # and got no reply. Off: only a failed SSH session, or a ping-only host
     # that does not answer, fails a poll.
     "icmp_down_detection": True,
+    # Layer 2 health reads of the poll (netcontrol/layer2_health.py): the
+    # spanning tree root and topology changes, LACP port-channel members;
+    # and how many VLANs a Cisco PVST+ switch is read in besides VLAN 1.
+    "stp_health_enabled": True,
+    "lacp_health_enabled": True,
+    "stp_max_vlans": 16,
+    # Wireless controllers and access points (netcontrol/wireless_health.py):
+    # read a controller host at most this often; alert on a radio at or over
+    # the channel utilization threshold at that many reads in a row, on an AP
+    # with that many clients (0: off), and with one summary alert when that
+    # many APs of a controller go down in one read.
+    "wireless_health_enabled": True,
+    "wireless_interval_seconds": 900,
+    "wireless_util_threshold": 80,
+    "wireless_util_consecutive": 3,
+    "wireless_clients_threshold": 0,
+    "wireless_down_summary_min": 5,
+    # DHCP pool utilization (netcontrol/dhcp_pools.py): read `show ip dhcp
+    # pool` in the CLI part of the poll of Cisco IOS / IOS XE hosts and keep
+    # the pools of Meraki appliances and IPAM DHCP servers; alert at these
+    # levels, or under min_free free addresses (0: off). A pool smaller than
+    # min_size alerts only when it is full; a level is left only
+    # hysteresis_pct points below its threshold.
+    "collect_dhcp_pools": True,
+    "dhcp_pool_warning_pct": 80,
+    "dhcp_pool_critical_pct": 95,
+    "dhcp_pool_min_free": 5,
+    "dhcp_pool_min_size": 8,
+    "dhcp_pool_hysteresis_pct": 5,
+    # QoS class statistics of Cisco IOS / IOS XE (netcontrol/qos_health.py):
+    # read at most every qos_poll_interval_seconds per host, at most
+    # qos_max_classes classes; a class alerts when its drops held for
+    # qos_drop_consecutive reads: a priority class (priority queue, or a name
+    # matching one of the qos_priority_classes globs) at any drop, another at
+    # qos_drop_pct_threshold % of the offered bytes and qos_drop_min_bps;
+    # class-default only with qos_alert_class_default.
+    "qos_monitoring_enabled": True,
+    "qos_poll_interval_seconds": 300,
+    "qos_max_classes": 200,
+    "qos_drop_pct_threshold": 1.0,
+    "qos_drop_min_bps": 8000,
+    "qos_drop_consecutive": 2,
+    "qos_priority_classes": "*voice*,*video*,*voip*,*rtp*,*realtime*,*real-time*,ef,ef-*,*-ef,ef_*,*_ef,*priority*,*llq*",
+    "qos_alert_class_default": False,
     # Max devices polled concurrently per cycle. Each in-flight poll borrows one
     # thread-pool worker for its blocking SSH session, so the IO executor is
     # sized to match this at startup (see netcontrol/app.py).
@@ -1575,6 +1619,54 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             cfg["interface_down_alert_scope"] = down_scope
         cfg["critical_links_auto"] = bool(data.get("critical_links_auto", cfg["critical_links_auto"]))
         cfg["icmp_down_detection"] = bool(data.get("icmp_down_detection", cfg["icmp_down_detection"]))
+        cfg["stp_health_enabled"] = bool(data.get("stp_health_enabled", cfg["stp_health_enabled"]))
+        cfg["lacp_health_enabled"] = bool(data.get("lacp_health_enabled", cfg["lacp_health_enabled"]))
+        cfg["stp_max_vlans"] = max(0, min(256, int(data.get("stp_max_vlans", cfg["stp_max_vlans"]))))
+        cfg["wireless_health_enabled"] = bool(data.get("wireless_health_enabled", cfg["wireless_health_enabled"]))
+        cfg["wireless_interval_seconds"] = max(
+            60, min(86400, int(data.get("wireless_interval_seconds", cfg["wireless_interval_seconds"])))
+        )
+        cfg["wireless_util_threshold"] = max(
+            1, min(100, int(data.get("wireless_util_threshold", cfg["wireless_util_threshold"])))
+        )
+        cfg["wireless_util_consecutive"] = max(
+            1, min(20, int(data.get("wireless_util_consecutive", cfg["wireless_util_consecutive"])))
+        )
+        cfg["wireless_clients_threshold"] = max(
+            0, min(1000, int(data.get("wireless_clients_threshold", cfg["wireless_clients_threshold"])))
+        )
+        cfg["wireless_down_summary_min"] = max(
+            2, min(1000, int(data.get("wireless_down_summary_min", cfg["wireless_down_summary_min"])))
+        )
+        cfg["collect_dhcp_pools"] = bool(data.get("collect_dhcp_pools", cfg["collect_dhcp_pools"]))
+        cfg["dhcp_pool_critical_pct"] = max(
+            2, min(100, int(data.get("dhcp_pool_critical_pct", cfg["dhcp_pool_critical_pct"])))
+        )
+        cfg["dhcp_pool_warning_pct"] = max(
+            1, min(cfg["dhcp_pool_critical_pct"], int(data.get("dhcp_pool_warning_pct", cfg["dhcp_pool_warning_pct"])))
+        )
+        cfg["dhcp_pool_min_free"] = max(0, min(1000, int(data.get("dhcp_pool_min_free", cfg["dhcp_pool_min_free"]))))
+        cfg["dhcp_pool_min_size"] = max(1, min(1024, int(data.get("dhcp_pool_min_size", cfg["dhcp_pool_min_size"]))))
+        cfg["dhcp_pool_hysteresis_pct"] = max(
+            0, min(20, int(data.get("dhcp_pool_hysteresis_pct", cfg["dhcp_pool_hysteresis_pct"])))
+        )
+        cfg["qos_monitoring_enabled"] = bool(data.get("qos_monitoring_enabled", cfg["qos_monitoring_enabled"]))
+        cfg["qos_poll_interval_seconds"] = max(
+            60, min(86400, int(data.get("qos_poll_interval_seconds", cfg["qos_poll_interval_seconds"])))
+        )
+        cfg["qos_max_classes"] = max(10, min(2000, int(data.get("qos_max_classes", cfg["qos_max_classes"]))))
+        cfg["qos_drop_pct_threshold"] = max(
+            0.01, min(100.0, float(data.get("qos_drop_pct_threshold", cfg["qos_drop_pct_threshold"])))
+        )
+        cfg["qos_drop_min_bps"] = max(0, min(10**12, int(data.get("qos_drop_min_bps", cfg["qos_drop_min_bps"]))))
+        cfg["qos_drop_consecutive"] = max(
+            1, min(20, int(data.get("qos_drop_consecutive", cfg["qos_drop_consecutive"])))
+        )
+        from netcontrol.qos_health import MAX_PATTERN_TEXT, parse_patterns
+
+        patterns = parse_patterns(data.get("qos_priority_classes", cfg["qos_priority_classes"]))
+        cfg["qos_priority_classes"] = ",".join(patterns)[:MAX_PATTERN_TEXT]
+        cfg["qos_alert_class_default"] = bool(data.get("qos_alert_class_default", cfg["qos_alert_class_default"]))
         cfg["sla_rollup_interval_seconds"] = max(
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))
         )

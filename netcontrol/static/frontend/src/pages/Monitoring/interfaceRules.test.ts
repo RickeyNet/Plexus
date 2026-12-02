@@ -18,6 +18,7 @@ describe('isInterfaceMetric', () => {
       'if_out_errors_rate',
       'if_in_discards_rate',
       'if_out_discards_rate',
+      'lacp_active_members',
     ]);
     for (const o of INTERFACE_METRIC_OPTIONS) expect(isInterfaceMetric(o.value)).toBe(true);
     expect(isInterfaceMetric('interface_down')).toBe(false);

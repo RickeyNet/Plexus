@@ -19,6 +19,7 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from netcontrol.dhcp_pools import record_server_scopes
 from netcontrol.object_scope import (
     ScopeModel,
     filter_rows,
@@ -286,6 +287,8 @@ async def sync_dhcp_server(server_id: int, *, triggered_by: str = "manual") -> d
         sync_status="success",
         sync_message=message,
     )
+    # The scopes as DHCP pools: utilization history and exhaustion alerts.
+    await record_server_scopes(server_id)
     return {"summary": summary, "message": message}
 
 
