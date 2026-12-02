@@ -280,6 +280,11 @@ export interface SyslogConfig {
 export interface MonitoringConfig {
   enabled: boolean;
   interval_seconds: number;
+  /**
+   * The shortest poll interval allowed: the global interval and every group
+   * or host override (never below 30).
+   */
+  min_interval_seconds: number;
   retention_days: number;
   cpu_threshold: number;
   memory_threshold: number;
@@ -295,6 +300,8 @@ export interface MonitoringConfig {
   default_cooldown_minutes: number;
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */
+  poller_offline_after_intervals: number;
   /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
   interface_down_alert_scope: 'all' | 'critical';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
@@ -353,6 +360,8 @@ export interface MonitoringPollResult {
   hosts_polled?: number;
   alerts_created?: number;
   errors?: number;
+  /** What happened to the hosts of remote pollers ('' when there are none). */
+  remote_message?: string;
 }
 
 export interface FlowCollectorConfig {

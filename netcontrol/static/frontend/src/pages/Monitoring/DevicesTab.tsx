@@ -16,6 +16,8 @@ import {
 } from '@/api/monitoring';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { describePollInterval } from '@/lib/pollInterval';
+import { polledByText } from '@/lib/remotePollers';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 import { formatUptime, reachabilityBadge } from './helpers';
@@ -188,6 +190,8 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
   const cpuVal = poll.cpu_percent != null ? `${poll.cpu_percent}%` : 'N/A';
   const memVal = poll.memory_percent != null ? `${poll.memory_percent}%` : 'N/A';
   const reach = reachabilityBadge(poll);
+  const interval = describePollInterval(poll.poll_interval_seconds, poll.poll_interval_source);
+  const remote = polledByText(poll.poller);
   return (
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -203,6 +207,11 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
               title={poll.down_since ? `Down since ${formatBackendDateTime(poll.down_since)}` : undefined}
             >
               {reach.label}
+            </Badge>
+          )}
+          {sourceBadge && (
+            <Badge tone={sourceBadge.tone} size="sm" title={poll.source?.raw_status || undefined}>
+              {sourceBadge.label}
             </Badge>
           )}
         </div>
@@ -234,7 +243,16 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
         <div><span className="text-muted">Routes:</span> {poll.route_count}</div>
         <div><span className="text-muted">Uptime:</span> {formatUptime(poll.uptime_seconds)}</div>
       </div>
-      <div className="text-muted" style={{ marginTop: '0.4rem', fontSize: '0.8em' }}>Last poll: {formatBackendDateTime(poll.polled_at)}</div>
+      <div className="text-muted" style={{ marginTop: '0.4rem', fontSize: '0.8em' }}>
+        Last poll: {formatBackendDateTime(poll.polled_at)}
+        {interval && <> · Polled {interval}</>}
+        {remote && (
+          <>
+            {' · '}
+            <span style={poll.poller?.state === 'offline' ? { color: 'var(--warning)' } : undefined}>{remote}</span>
+          </>
+        )}
+      </div>
     </div>
   );
 }

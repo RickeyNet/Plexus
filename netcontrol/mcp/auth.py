@@ -57,9 +57,10 @@ def hash_token(plaintext: str) -> str:
     return hashlib.sha256(plaintext.encode("utf-8")).hexdigest()
 
 
-def generate_token() -> tuple[str, str, str]:
-    """A new token as ``(plaintext, sha256 hex, display prefix)``."""
-    plaintext = TOKEN_PREFIX + secrets.token_urlsafe(32)
+def generate_token(prefix: str = TOKEN_PREFIX) -> tuple[str, str, str]:
+    """A new token as ``(plaintext, sha256 hex, display prefix)``. ``prefix``:
+    another kind of token (a remote poller's, ``netcontrol.remote_poller_protocol``)."""
+    plaintext = prefix + secrets.token_urlsafe(32)
     return plaintext, hash_token(plaintext), plaintext[:_DISPLAY_PREFIX_LEN]
 
 

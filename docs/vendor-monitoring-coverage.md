@@ -23,6 +23,10 @@ alike) is read every `cli_poll_interval_seconds` (900 s by default) instead
 of every poll, and the polls between carry its last reading; a host whose
 SNMP does not answer is still read over SSH at every poll, so its up / down
 state is detected as before (`docs/monitoring.md#how-a-host-is-polled`).
+Remote pollers (`docs/remote-pollers.md`) run the SNMP and ping part of this
+poll at a remote site for every SNMP vendor the same way and feed the same
+pipeline; they do not read SSH, and they do not cover API-collected vendors
+(Meraki, Cato, AWS, Azure and the rest stay collected by central).
 API-collected
 entities go through the topology availability tracker
 (`netcontrol/integrations/availability.py`,

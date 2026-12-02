@@ -180,6 +180,9 @@ class GroupCreate(BaseModel):
     description: str = ""
     # The parent group; None (or omitted) for a top-level group.
     parent_id: int | None = None
+    # The monitoring poll interval of the group's hosts (seconds); None uses
+    # the global one (netcontrol.poll_schedule).
+    poll_interval_seconds: int | None = None
 
 
 class GroupUpdate(BaseModel):
@@ -203,6 +206,9 @@ class HostCreate(HostDeviceValues):
     aws_instance_id: str = ""
     # The host's own SNMP profile, used instead of its group's; "" inherits.
     snmp_profile_id: str = ""
+    # The host's own monitoring poll interval (seconds); None inherits its
+    # group's, else the global one (netcontrol.poll_schedule).
+    poll_interval_seconds: int | None = None
 
 
 # The most hosts one bulk add request takes. The Topology page's "Add to
@@ -264,6 +270,32 @@ class HostUpdate(HostDeviceValues, HostPlacementValues):
     # Optional - when present, the host is moved to the new group as part
     # of the update so renaming and re-grouping happen in one round-trip.
     group_id: int | None = None
+    # Omitted leaves it as it is; null returns the host to its group's interval.
+    poll_interval_seconds: int | None = None
+
+
+def _checked_poll_interval(value: int | None) -> int | None:
+    """A group or host poll interval from a request, checked against the
+    floor and the upper bound (``poll_schedule.validate_override``); a 400
+    naming the field otherwise."""
+    try:
+        return poll_schedule.validate_override(value, poll_schedule.floor_of(state.MONITORING_CONFIG))
+    except ValueError as exc:
+        message = str(exc)
+        raise HTTPException(400, detail={"message": message, "fields": {"poll_interval_seconds": message}}) from None
+
+
+async def _audit_poll_interval(request: Request, kind: str, object_id: int, seconds: int | None) -> None:
+    """Audit a changed group or host poll interval (a fragile device's
+    interval is a safety setting: who changed it is kept)."""
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        f"{kind}.poll_interval_updated",
+        user=session["user"] if session else "",
+        detail=f"{kind}={object_id} poll_interval_seconds={seconds if seconds is not None else 'inherit'}",
+        correlation_id=_corr_id(request),
+    )
 
 
 class FetchSerialRequest(BaseModel):
@@ -1809,7 +1841,9 @@ async def create_group(body: GroupCreate, request: Request):
         if db._is_unique_violation(exc):
             raise HTTPException(409, _SIBLING_NAME_TAKEN)
         raise
-    return {"id": gid, "name": body.name, "parent_id": body.parent_id}
+    if poll_interval is not None:
+        await db.set_group_poll_interval(gid, poll_interval)
+    return {"id": gid, "name": body.name, "parent_id": body.parent_id, "poll_interval_seconds": poll_interval}
 
 
 @router.put("/api/inventory/{group_id}")
@@ -1817,6 +1851,12 @@ async def create_group(body: GroupCreate, request: Request):
 async def update_group(group_id: int, body: GroupUpdate, request: Request):
     group = await require_group(request, group_id, write=True)
     move = {"parent_id": body.parent_id} if "parent_id" in body.model_fields_set else {}
+    # Only a changed interval is checked: one stored under a floor raised
+    # since is kept (clamped at poll time) when the form sends it back.
+    set_interval = "poll_interval_seconds" in body.model_fields_set and body.poll_interval_seconds != group.get(
+        "poll_interval_seconds"
+    )
+    poll_interval = _checked_poll_interval(body.poll_interval_seconds) if set_interval else None
     scope = await request_scope(request)
     if move and scope.restricted and body.parent_id != group.get("parent_id"):
         # Moving needs write on where the group is and where it goes.
@@ -2168,6 +2208,11 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
     await check_device_values(device_values)
     prior = await db.get_host(host_id)
     prior_ip = (prior.get("ip_address") if prior else "") or ""
+    # Only a changed interval is checked (see update_group).
+    set_interval = "poll_interval_seconds" in body.model_fields_set and body.poll_interval_seconds != (
+        prior.get("poll_interval_seconds") if prior else None
+    )
+    poll_interval = _checked_poll_interval(body.poll_interval_seconds) if set_interval else None
     await enforce_validation_rules(
         "host",
         {
@@ -2202,6 +2247,9 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
     )
     if device_values and await db.set_host_device_fields(host_id, device_values, lock=True):
         await audit_device_write(request, "host_update", f"host={host_id} {describe_values(device_values)}")
+    if set_interval and prior:
+        await db.set_host_poll_interval(host_id, poll_interval)
+        await _audit_poll_interval(request, "host", host_id, poll_interval)
     if prior and placement_values and await apply_host_placement(host_id, placement_values):
         await audit_device_write(request, "host_place", f"host={host_id} {describe_values(placement_values)}")
     _invalidate_topology_cache()

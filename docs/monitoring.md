@@ -42,10 +42,13 @@ Related guides: [SLA monitoring](sla-monitoring.md),
 
 ## How a host is polled
 
-Each cycle polls every host of every inventory group, up to 16 at a time,
-with a limit of 90 seconds per host, except a host whose address awaits an
-admin's confirmation (see [Rules worth knowing](#rules-worth-knowing)). A
-poll has three independent parts:
+Each cycle polls every host of every inventory group that is due on its
+poll interval (see [Poll intervals per group and host](#poll-intervals-per-group-and-host);
+with no group or host interval set, that is every host at every cycle), up
+to 16 at a time, with a limit of 90 seconds per host, except a host whose
+address awaits an admin's confirmation (see
+[Rules worth knowing](#rules-worth-knowing)). A poll has three independent
+parts:
 
 | Part | When it runs | What it reads |
 |---|---|---|
@@ -93,7 +96,77 @@ loss. When ICMP is not available, the response time is the time the poll
 took.
 
 A host whose poll times out or raises an error is skipped for 1, 2, 4 and
-then at most 8 cycles. **Poll Now** always polls every host.
+then at most 8 of its own polls (a host on a one hour interval waits hours,
+not minutes). **Poll Now** always polls every host.
+
+### Poll intervals per group and host
+
+Medical and other fragile devices can fail under aggressive polling and
+want a long interval; core devices want a short one. Each inventory group
+and each host can have its own poll interval, in seconds:
+
+- **Poll interval (s)** on the group form (**Inventory > New Group / Edit
+  Group**) and the host form (**Add Host / Edit Host**), or
+  `poll_interval_seconds` in the group and host APIs. Empty (`null`)
+  inherits.
+- A host is polled at its own interval, else its group's, else the global
+  **Interval (s)** under **Settings > Monitoring** (`interval_seconds`). A
+  sub-group does not inherit its parent group's interval.
+- **Minimum interval (s)** under **Settings > Monitoring**
+  (`min_interval_seconds`, default 60, never below 30) is the floor of every
+  interval: the global one, a group's and a host's. The API refuses a value
+  under it (and over 86400, one day) with a message naming the minimum. An
+  interval stored before the minimum was raised is kept, and polled at the
+  minimum; an edit that sends it back unchanged is accepted.
+- The **Devices** tab of the Monitoring page shows each host's interval and
+  where it comes from (own, group's or global) next to its last poll; the
+  `GET /api/monitoring/polls` rows carry it as `poll_interval_seconds` and
+  `poll_interval_source`.
+
+With a group or host interval in use, the scheduler sleeps until the first
+host is due (never longer than the shortest interval in use, never less than
+10 seconds, plus the usual few seconds of jitter) and polls the hosts whose
+interval has passed since their last poll. A host is never polled before its
+interval has passed, and it is polled when it is due: a host on 120 seconds
+beside another on 90 is polled every 120 seconds, a few seconds late at most
+when another cycle is still running. An interval counts from the start of
+the cycle that polled the host. With no group or host interval set, every
+host is polled at every cycle, exactly as before.
+
+- **Restart**: the time of each host's last stored poll is read at the first
+  cycle after Plexus starts, so a host on a long interval is not delayed by
+  a whole interval, and a fragile device polled just before the restart is
+  not polled again until its interval has passed.
+- **Manual polls**: **Poll Now**, the admin run-now and the immediate
+  re-poll after a device event (an APC UPS trap, a syslog link-down or
+  reload message) ignore the schedule, and count as the host's poll: its
+  next scheduled poll is one interval later.
+- **What counts polls, not time**: the host down confirmation (**Host down
+  after (polls)**), an alert rule's `consecutive` and the poll backoff count
+  the host's own polls, so on a one hour interval two failed polls take
+  about two hours. The SSH read interval is never shorter than the host's
+  own poll interval: a host polled hourly reads SSH at every poll.
+- Interface rates divide by the time between the host's two stored polls,
+  so they are right on any interval; availability and the SLA figures come
+  from the host's own polls and up / down changes. A long interval only
+  makes them coarser: an outage shorter than the interval can go unseen, and
+  a 32-bit interface counter can wrap more than once between two polls on a
+  busy link, which reads as a lower rate than the real one.
+
+### Remote pollers
+
+A group or host can be polled by a **remote poller** instead of the central
+server: an agent at a remote site that runs the SNMP and ping part of this
+poll there and sends the results back over HTTPS, where they are stored and
+alerted on exactly as central polls (see [Remote pollers](remote-pollers.md)).
+Set it with **Polled by** in the group and host forms (admins), after adding
+the poller under **Settings > Monitoring > Remote pollers**. The central
+scheduler never polls such a host; **Poll Now** asks its poller to poll it
+at its next check-in and says so. The SSH part of the poll (VPN sessions,
+route tables, IOS DHCP pools) is not read for it. A poller that stops
+checking in for **Poller offline after (intervals)** poll intervals raises
+a `poller_offline` alert; its hosts are not reported down meanwhile, and
+the Devices tab says which poller polls a host and why its data is old.
 
 ### Metrics collected
 
@@ -668,6 +741,7 @@ here.
 
 | Source | How | Size and use |
 |---|---|---|
+| Cisco IOS / IOS XE host (`cisco_ios`, `cisco_xe`) | `show ip dhcp pool` in the SSH part of the poll: the same session as the VPN and route reads, every **CLI read interval** (`cli_poll_interval_seconds`), never a second session | Size = `Total addresses` less `Excluded addresses`, used = `Leased addresses` (Cisco's free count is total - (leased + excluded)) |
 | Meraki appliance | `GET /devices/{serial}/appliance/dhcp/subnets` in each collection, one call per appliance network (the warm spare primary) | `usedCount` + `freeCount`, per subnet and VLAN |
 | OPNsense firewall | The DHCPv4 ranges of the `config.xml` it downloads (ISC, Kea, Dnsmasq) with the leases it collects | The range's addresses; used = its leases that are not free, expired or released |
 | IPAM DHCP server (Kea, Windows, Infoblox) | The scopes each sync stores | The scope's total and used counts |
@@ -1221,7 +1295,10 @@ an IDS alert reaches Plexus within one poll interval.
 
 The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
 **VPN Up**, **VPN Down**, **Routes** and **Open Alerts**. Each host row
-shows its last poll; **Detail** opens the device detail page and **History**
+shows its last poll and its poll interval with where it comes from (own,
+group's or global; see
+[Poll intervals per group and host](#poll-intervals-per-group-and-host));
+**Detail** opens the device detail page and **History**
 lists the last 50 polls. A host reported down shows **Down**, or
 **Unreachable behind** and the down host it is behind (see
 [Host down and unreachable hosts](#host-down-and-unreachable-hosts)).

@@ -43,7 +43,9 @@ from netcontrol import (
     monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
+    poll_schedule,
     qos_health,
+    remote_pollers,
     snmp_health,
     wireless_health,
 )
@@ -202,19 +204,32 @@ _ROUTE_POLL_STATE: dict[int, tuple[float, int | None]] = {}
 # after a restart reads it.
 _CLI_POLL_STATE: dict[int, tuple[float, dict[str, Any]]] = {}
 _CLI_RESULT_KEYS = ("vpn_tunnels_up", "vpn_tunnels_down", "vpn_details", "route_count", "vpn_read", "routes_read")
+# The key _build_poll_targets puts each target host's effective poll interval
+# under (netcontrol.poll_schedule), and the key of where it comes from.
+_EFFECTIVE_INTERVAL_KEY = "poll_interval_effective"
+_INTERVAL_SOURCE_KEY = "poll_interval_source"
+# A host a remote poller collects (netcontrol/remote_poller.py) carries the
+# OID map of its device type central sent under this key. Such a poll reads
+# no database: its SNMP secrets are already resolved, the health checks'
+# memory stays in the poller's process, and the reads that keep state in
+# the database (hardware components, custom OIDs, the OPNsense API) are
+# skipped. Central never sets it.
+_REMOTE_OID_MAP_KEY = "remote_oid_map"
 
 
-def _cli_poll_due(host_id: int, now: float) -> bool:
+def _cli_poll_due(host_id: int, now: float, poll_interval: float | None = None) -> bool:
     """Whether a poll of the host reads the CLI part now: never read, or
     read ``cli_poll_interval_seconds`` ago (never less than the poll
     interval). Half a poll interval early counts, since a host is polled a
     little earlier or later in each sweep and an exact comparison would put
-    the read off by a whole poll."""
+    the read off by a whole poll. ``poll_interval``: the host's effective
+    interval (``netcontrol.poll_schedule``), else the global one."""
     last = _CLI_POLL_STATE.get(host_id)
     if last is None:
         return True
     config = state.MONITORING_CONFIG
-    poll_interval = float(config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"]))
+    if poll_interval is None:
+        poll_interval = float(config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"]))
     cli_interval = max(
         poll_interval,
         float(config.get("cli_poll_interval_seconds", state.MONITORING_DEFAULTS["cli_poll_interval_seconds"])),
@@ -354,6 +369,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     # as ping-only, so issuing v3 walks against them would just produce a
     # cycle of timeouts and noisy log lines.
     is_icmp_only_host = host.get("device_type") == "icmp_only"
+    remote_oid_map = host.get(_REMOTE_OID_MAP_KEY)
     # The one SNMP engine of this poll (below), closed when the poll ends.
     snmp_engine = None
     if PYSMNP_AVAILABLE and snmp_cfg.get("enabled") and not is_icmp_only_host:
@@ -366,7 +382,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             # is discovered once instead of once per walk. Never shared with
             # another device. The secrets are resolved once for all of them.
             snmp_engine = SnmpEngine()
-            snmp_cfg = await _resolve_snmp_secrets(snmp_cfg)
+            if remote_oid_map is None:
+                snmp_cfg = await _resolve_snmp_secrets(snmp_cfg)
             # An APC card's SNMP agent is small: it answers SNMPv3 slowly and
             # holds few requests, and loses some of the walks below when they
             # are sent together, and the UPS state with them. A UPS is asked
@@ -418,7 +435,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 )
 
             # Resolve vendor-specific OIDs (DB overrides → built-in map → fallback)
-            oid_map = await resolve_oids_for_device(device_type)
+            oid_map = dict(remote_oid_map) if remote_oid_map is not None else await resolve_oids_for_device(device_type)
             cpu_oid = oid_map.get("cpu_oid", "1.3.6.1.4.1.9.9.109.1.1.1.1.8")
             cpu_old_oid = "1.3.6.1.4.1.9.2.1.58.0"  # avgBusy5 (Cisco legacy fallback)
             mem_used_oid = oid_map.get("mem_used_oid", "1.3.6.1.4.1.9.9.48.1.1.1.5")
@@ -656,10 +673,30 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             if uptime_vals or if_oper:
                 # The checks' memory (peers and neighbors seen up, HA roles)
                 # is loaded once per process and saved when it changed
-                # (netcontrol/health_memory.py), so it survives a restart.
-                await health_memory.ensure_loaded()
-                result.update(await health_checks.read_health(host["id"], device_type, _get, _walk_table))
-                await health_memory.flush(host["id"])
+                # (netcontrol/health_memory.py), so it survives a restart. A
+                # remote poller keeps it in its own process only.
+                if remote_oid_map is None:
+                    await health_memory.ensure_loaded()
+
+                # A Cisco switch's spanning tree is read per VLAN, each in its
+                # own community / SNMPv3 context (netcontrol/layer2_health.py).
+                def _get_in_vlan(vlan_id: int) -> snmp_health.Get:
+                    vlan_cfg = layer2_health.vlan_snmp_config(snmp_cfg, vlan_id)
+
+                    async def _vlan_get(oids: tuple[str, ...]) -> dict:
+                        return (await _snmp_get_values(host["ip_address"], 5.0, vlan_cfg, oids, engine=snmp_engine))[0]
+
+                    return _vlan_get
+
+                health_get = layer2_health.VlanGet(_get, _get_in_vlan)
+                result.update(await health_checks.read_health(host["id"], device_type, health_get, _walk_table))
+                if remote_oid_map is None:
+                    await health_memory.flush(host["id"])
+                # Port-channel member counts on the interface rows.
+                layer2_health.annotate_interfaces(if_details, result.get(layer2_health.AGGREGATES_KEY))
+            # The reads below keep their state in the database: not by a
+            # remote poller (_REMOTE_OID_MAP_KEY).
+            if (uptime_vals or if_oper) and remote_oid_map is None:
                 # Hardware components with serials (netcontrol/hardware_components.py):
                 # at most every few hours, sooner after a module or restart
                 # event; read and stored here, never raised.
@@ -717,7 +754,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     cli_now = time.monotonic()
     # An SSH session that was read this poll: the host answered.
     cli_answered = False
-    if cli_host and snmp_answered and not _cli_poll_due(host["id"], cli_now):
+    if cli_host and snmp_answered and not _cli_poll_due(host["id"], cli_now, host.get(_EFFECTIVE_INTERVAL_KEY)):
         _carry_cli_result(host["id"], result)
     elif cli_host:
         try:
@@ -871,8 +908,14 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 result["poll_status"] = "error"
                 result["poll_error"] = str(exc)[:500]
 
-    # ── An OPNsense firewall's health over its API (no SNMP profile needed) ──
-    await opnsense_health_poll.add_to_poll(host, result)
+    # ── Cisco IPsec tunnels read over SNMP (netcontrol/ipsec_health.py): when
+    # that read has a state it fills the VPN fields, over the CLI read ──
+    ipsec_health.apply_to_result(result, bool(state.MONITORING_CONFIG.get("collect_vpn", True)))
+
+    # ── An OPNsense firewall's health over its API (no SNMP profile needed);
+    # not by a remote poller (central holds the API key) ──
+    if remote_oid_map is None:
+        await opnsense_health_poll.add_to_poll(host, result)
 
     # ── ICMP results: real RTT + loss override the wall-clock placeholder ──
     icmp_result = None
@@ -1556,14 +1599,23 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
     would get the service credential and the shared SNMP config. It is not
     polled, so no poll row, availability transition or alert is recorded
     for it (it never reads as down); the sweep counts it under
-    ``awaiting_confirmation``."""
+    ``awaiting_confirmation``.
+
+    Each host carries its effective poll interval and its source
+    (``_EFFECTIVE_INTERVAL_KEY``, ``_INTERVAL_SOURCE_KEY``)."""
     default_cred = await unattended_credential()
+    config = state.MONITORING_CONFIG
+    global_interval = config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    floor = poll_schedule.floor_of(config)
     targets: list[tuple[dict, dict | None, dict]] = []
     for group in await db.get_all_groups():
         hosts, _awaiting = split_by_confirmation(await db.get_hosts_for_group(group["id"]))
         # Every confirmed host is a target whatever its SNMP state, carrying
         # its own effective SNMP config.
         for h, snmp_cfg in state._hosts_with_snmp_config(hosts, group["id"], enabled_only=False):
+            h[_EFFECTIVE_INTERVAL_KEY], h[_INTERVAL_SOURCE_KEY] = poll_schedule.effective_interval(
+                h.get("poll_interval_seconds"), group.get("poll_interval_seconds"), global_interval, floor
+            )
             targets.append((h, default_cred, snmp_cfg))
     return targets
 
@@ -2072,6 +2124,62 @@ async def _poll_target(
             done.set_result(outcome)
 
 
+async def _due_poll_targets(
+    targets: list[tuple[dict, dict | None, dict]], now: float, *, prune: bool
+) -> tuple[list[tuple[dict, dict | None, dict]], int]:
+    """The targets due at ``now`` on their effective interval, and how many
+    are not (``netcontrol.poll_schedule``). The first call after a start
+    seeds the due state from each host's newest stored poll. ``prune``
+    (a sweep over the whole fleet): forget the hosts no longer targets."""
+    schedule = poll_schedule.SCHEDULE
+    if not schedule.seeded:
+        try:
+            stored = await db.get_last_poll_times()
+        except Exception as exc:  # no seed: every host counts as due, as before
+            LOGGER.warning("monitoring: reading the last poll times failed: %s", redact_value(_exc_text(exc)))
+        else:
+            schedule.seed({host_id: _parse_db_time(at) for host_id, at in stored.items()}, now)
+    global_interval = float(
+        state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    )
+    intervals = {int(h["id"]): float(h.get(_EFFECTIVE_INTERVAL_KEY) or global_interval) for h, _c, _s in targets}
+    if prune:
+        schedule.forget(intervals)
+        _SWEEP_INTERVALS.clear()
+        _SWEEP_INTERVALS.update(intervals)
+    due = set(poll_schedule.due_host_ids(intervals, schedule.last_polled, now))
+    return [t for t in targets if int(t[0]["id"]) in due], len(targets) - len(due)
+
+
+# ``{host_id: effective interval}`` of the targets of the last scheduled
+# sweep over the whole fleet (``_due_poll_targets``), for ``_poll_sleep_seconds``.
+_SWEEP_INTERVALS: dict[int, float] = {}
+
+
+async def _poll_sleep_seconds() -> float:
+    """The scheduled loop's sleep before its next sweep (before jitter).
+
+    With no interval override, or with monitoring off: the global interval,
+    counted from the end of the sweep, as before overrides existed. With an
+    override in use: until the first host of the last sweep is due
+    (``poll_schedule.sleep_before_sweep``), so a host on 120 seconds beside
+    hosts on 90 is polled every 120 seconds and not at every second sweep,
+    and the hosts on the global interval keep theirs."""
+    config = state.MONITORING_CONFIG
+    global_interval = int(config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"]))
+    floor = poll_schedule.floor_of(config)
+    try:
+        overrides = list(await db.get_poll_interval_overrides())
+    except Exception as exc:
+        LOGGER.warning("monitoring: reading the poll interval overrides failed: %s", redact_value(_exc_text(exc)))
+        overrides = []
+    shortest = poll_schedule.wake_interval(global_interval, overrides, floor)
+    if not overrides or not config.get("enabled"):
+        return float(shortest)
+    to_next_due = poll_schedule.seconds_to_next_due(_SWEEP_INTERVALS, poll_schedule.SCHEDULE.last_polled, time.time())
+    return poll_schedule.sleep_before_sweep(shortest, to_next_due)
+
+
 async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[int] | None = None) -> dict:
     """Run one monitoring poll cycle across all groups with SNMP enabled
     (``host_ids``: only those hosts, for a caller limited by object scope)."""
@@ -2110,13 +2218,27 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
             ADDRESS_AWAITING_CONFIRMATION,
             ", ".join(str(h.get("hostname") or h.get("ip_address") or h["id"]) for h in awaiting[:10]),
         )
-    for h, cred, snmp_cfg in await _build_poll_targets():
-        if host_ids is not None and int(h["id"]) not in host_ids:
-            continue
+    # A scheduled sweep polls only the hosts due on their own interval
+    # (netcontrol.poll_schedule); a manual one polls them all.
+    sweep_at = time.time()
+    candidates = [t for t in await _build_poll_targets() if host_ids is None or int(t[0]["id"]) in host_ids]
+    # Hosts a remote poller polls (netcontrol.remote_pollers) are never polled
+    # here; a manual poll asks their poller to poll them at its next check-in.
+    candidates, remote = await remote_pollers.split_remote_targets(candidates, queue_poll_now=force)
+    not_due = 0
+    if not force:
+        candidates, not_due = await _due_poll_targets(candidates, sweep_at, prune=host_ids is None)
+    for h, cred, snmp_cfg in candidates:
+        # The backoff counts the host's own polls: it is asked only when the
+        # host is due, and a skipped poll waits a whole interval again.
         if not force and _poll_backoff_should_skip(h["id"]):
             backed_off += 1
             continue
         targets.append((h, cred, snmp_cfg))
+    # Polled now, or skipped by the backoff: next due one interval later. A
+    # manual poll resets the due time too, so the schedule does not poll a
+    # device again right after it.
+    poll_schedule.SCHEDULE.mark((int(h["id"]) for h, _cred, _cfg in candidates), sweep_at)
     if force:
         # A manual poll (or a re-poll after a trap) reads the CLI part too.
         _cli_poll_reset(int(h["id"]) for h, _cred, _cfg in targets)
@@ -2162,6 +2284,11 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         alerts_created += await _evaluate_host_reachability(suppressions_cache)
     except Exception as exc:
         LOGGER.warning("monitoring: host down evaluation failed: %s", redact_value(_exc_text(exc)))
+    # Remote pollers that stopped checking in (netcontrol.remote_pollers).
+    try:
+        alerts_created += await remote_pollers.evaluate_offline(suppressions_cache, _suppression_active_local)
+    except Exception as exc:
+        LOGGER.warning("monitoring: remote poller offline check failed: %s", redact_value(_exc_text(exc)))
 
     try:
         await _resolve_expired_poll_events()
@@ -2170,11 +2297,12 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     await _run_retention_cleanup_throttled()
 
     LOGGER.info(
-        "monitoring: poll complete - %d hosts, %d alerts, %d errors, %d backed off",
+        "monitoring: poll complete - %d hosts, %d alerts, %d errors, %d backed off, %d not due",
         hosts_polled,
         alerts_created,
         errors,
         backed_off,
+        not_due,
     )
     return {
         "enabled": True,
@@ -2182,9 +2310,14 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         "alerts_created": alerts_created,
         "errors": errors,
         "backed_off": backed_off,
+        # Hosts a scheduled sweep left for later: not due on their interval.
+        "not_due": not_due,
         # Hosts left out because their address awaits an admin's confirmation.
         "awaiting_confirmation": len(awaiting),
         "skipped_reason": ADDRESS_AWAITING_CONFIRMATION if awaiting else "",
+        # Hosts left to remote pollers, and what a manual poll tells about them.
+        "remote": remote.count,
+        "remote_message": remote.message(),
     }
 
 
@@ -2570,6 +2703,22 @@ async def monitoring_summary(request: Request, group_id: int | None = Query(defa
     return await db.get_monitoring_summary(group_id, **await group_filter(request))
 
 
+def _annotate_poll_intervals(polls: list[dict]) -> None:
+    """Give each latest-poll row its host's effective poll interval
+    (``poll_interval_seconds``) and where it comes from
+    (``poll_interval_source``: ``host``, ``group`` or ``global``)."""
+    config = state.MONITORING_CONFIG
+    global_interval = config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
+    floor = poll_schedule.floor_of(config)
+    for poll in polls:
+        poll["poll_interval_seconds"], poll["poll_interval_source"] = poll_schedule.effective_interval(
+            poll.pop("host_poll_interval_seconds", None),
+            poll.pop("group_poll_interval_seconds", None),
+            global_interval,
+            floor,
+        )
+
+
 @router.get("/api/monitoring/polls")
 @scoped("list")
 async def monitoring_polls(
@@ -2766,6 +2915,8 @@ async def monitoring_poll_now_stream(request: Request):
         all_hosts = await _build_poll_targets()
         if allowed_hosts is not None:
             all_hosts = [t for t in all_hosts if int(t[0]["id"]) in allowed_hosts]
+        # Hosts of remote pollers: a poll-now request for their next check-in.
+        all_hosts, remote = await remote_pollers.split_remote_targets(all_hosts, queue_poll_now=True)
         alert_rules_cache = await db.get_alert_rules(enabled_only=True)
         suppressions_cache = await db.get_active_alert_suppressions()
 
@@ -2787,6 +2938,8 @@ async def monitoring_poll_now_stream(request: Request):
 
         poll_timeout = float(state.MONITORING_CONFIG.get("per_host_timeout_seconds", 90))
         _cli_poll_reset(int(h["id"]) for h, _cred, _cfg in all_hosts)
+        # A manual poll resets each host's due time (netcontrol.poll_schedule).
+        poll_schedule.SCHEDULE.mark((int(h["id"]) for h, _cred, _cfg in all_hosts), time.time())
 
         # A client disconnect lands GeneratorExit at a yield below: fan_out
         # then cancels the outstanding polls instead of letting the whole
@@ -2856,6 +3009,29 @@ async def monitoring_poll_now_stream(request: Request):
 # ── Admin Monitoring Routes ───────────────────────────────────────────────────
 
 
+def _check_poll_interval_settings(body: dict) -> None:
+    """400 when the settings put the floor (``min_interval_seconds``) under
+    its hard lower bound or the global interval under the floor; the
+    sanitizer would otherwise raise them silently. Overrides stored under a
+    floor raised here are clamped at poll time (``netcontrol.poll_schedule``)."""
+    if not isinstance(body, dict):
+        return
+    current = state.MONITORING_CONFIG
+    try:
+        floor = int(body.get("min_interval_seconds", poll_schedule.floor_of(current)))
+        interval = int(body.get("interval_seconds", current.get("interval_seconds", 0)))
+    except TypeError, ValueError:
+        raise HTTPException(status_code=400, detail="Poll intervals must be whole numbers of seconds") from None
+    hard = poll_schedule.HARD_MIN_INTERVAL_SECONDS
+    if floor < hard:
+        raise HTTPException(status_code=400, detail=f"The minimum poll interval cannot be below {hard} seconds")
+    if "interval_seconds" in body and interval < floor:
+        raise HTTPException(
+            status_code=400,
+            detail=f"The poll interval ({interval} s) is below the minimum poll interval ({floor} s)",
+        )
+
+
 @admin_router.get("/api/admin/monitoring")
 async def admin_get_monitoring_config():
     return state.MONITORING_CONFIG
@@ -2863,6 +3039,7 @@ async def admin_get_monitoring_config():
 
 @admin_router.put("/api/admin/monitoring")
 async def admin_update_monitoring_config(body: dict, request: Request):
+    _check_poll_interval_settings(body)
     state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
     # critical_links_auto changes which interfaces are critical.

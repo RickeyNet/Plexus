@@ -163,6 +163,11 @@ _GROUP_LISTING_HOST_COLUMNS = (
     "tenant_id",
     "location_detail",
     "address_confirmed",
+    "poll_interval_seconds",
+    "monitoring_mode",
+    "source_provider",
+    "source_org_ref",
+    "source_device_id",
 )
 # Host columns read back as '' when NULL.
 _GROUP_LISTING_TEXT_COLUMNS = (

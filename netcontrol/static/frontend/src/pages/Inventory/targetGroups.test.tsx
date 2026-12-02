@@ -14,7 +14,10 @@ const state = vi.hoisted(() => ({
   scope: { restricted: true, write_group_ids: [5, 6] } as { restricted: boolean; write_group_ids: number[] },
 }));
 
-vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { role: 'user', object_scope: state.scope } }) }));
+vi.mock('@/api/auth', () => ({
+  useAuthStatus: () => ({ data: { role: 'user', object_scope: state.scope } }),
+  useIsAdmin: () => false,
+}));
 // The real Modal portals into document.body; render it in place.
 vi.mock('@/components/Modal', () => ({
   Modal: ({ title, children, footer }: { title?: string; children: ReactNode; footer?: ReactNode }) => (

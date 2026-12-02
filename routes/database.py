@@ -54,6 +54,8 @@ Tables:
                              service_status_history (migration 0155)
     host_dependencies      - manual "depends on" parents of a host, and group_dependencies of every host
                              of a group, for the host down root cause (migration 0159)
+    remote_pollers         - remote polling agents (token hash, last check-in), with group_poller_assignments
+                             and host_poller_assignments (migration 0166)
     report_artifacts       - persisted report outputs (CSV/SVG/etc) by run
     meraki_alerts          - Meraki alerts from the assurance poll and the webhook receiver
     vendor_alerts          - alerts of vendor alert feeds (the Cato events feed), with vendor_alert_feeds (migration 0132)
@@ -363,7 +365,9 @@ CREATE TABLE IF NOT EXISTS inventory_groups (
     environment TEXT    DEFAULT NULL,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     discovery_credential_id INTEGER DEFAULT NULL,
-    parent_id   INTEGER DEFAULT NULL
+    parent_id   INTEGER DEFAULT NULL,
+    -- 0156: the poll interval of the group's hosts; NULL uses the global one.
+    poll_interval_seconds INTEGER DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS hosts (
@@ -386,6 +390,8 @@ CREATE TABLE IF NOT EXISTS hosts (
     fdm_verify_tls    INTEGER NOT NULL DEFAULT 1,
     aws_instance_id   TEXT    NOT NULL DEFAULT '',
     snmp_profile_id   TEXT    NOT NULL DEFAULT '',
+    -- 0156: the host's own poll interval; NULL uses its group's (else the global one).
+    poll_interval_seconds INTEGER DEFAULT NULL,
     UNIQUE(group_id, ip_address)
 );
 
@@ -1448,6 +1454,42 @@ CREATE TABLE IF NOT EXISTS group_dependencies (
     PRIMARY KEY (group_id, parent_host_id)
 );
 CREATE INDEX IF NOT EXISTS idx_group_dependencies_parent ON group_dependencies (parent_host_id);
+
+-- 0166: remote polling agents and the groups / hosts they poll
+-- (netcontrol/remote_pollers.py, routes/db/remote_pollers.py, docs/remote-pollers.md).
+-- host_poller_assignments.poller_id NULL: the host is polled centrally over
+-- its group's poller.
+CREATE TABLE IF NOT EXISTS remote_pollers (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    name              TEXT    NOT NULL,
+    description       TEXT    NOT NULL DEFAULT '',
+    token_hash        TEXT    NOT NULL,
+    token_prefix      TEXT    NOT NULL DEFAULT '',
+    enabled           INTEGER NOT NULL DEFAULT 1,
+    created_by        TEXT    NOT NULL DEFAULT '',
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    token_rotated_at  TIMESTAMPTZ,
+    last_seen_at      TIMESTAMPTZ,
+    agent_version     TEXT    NOT NULL DEFAULT '',
+    last_address      TEXT    NOT NULL DEFAULT '',
+    last_counts       TEXT    NOT NULL DEFAULT '{}',
+    last_error        TEXT    NOT NULL DEFAULT '',
+    poll_now_host_ids TEXT    NOT NULL DEFAULT '[]'
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_name ON remote_pollers (LOWER(name));
+CREATE UNIQUE INDEX IF NOT EXISTS idx_remote_pollers_token ON remote_pollers (token_hash);
+
+CREATE TABLE IF NOT EXISTS group_poller_assignments (
+    group_id   INTEGER PRIMARY KEY REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    poller_id  INTEGER NOT NULL REFERENCES remote_pollers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_group_poller_assignments_poller ON group_poller_assignments (poller_id);
+
+CREATE TABLE IF NOT EXISTS host_poller_assignments (
+    host_id    INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    poller_id  INTEGER REFERENCES remote_pollers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_host_poller_assignments_poller ON host_poller_assignments (poller_id);
 
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3805,7 +3847,9 @@ from routes.db.opnsense_rule_counters import *  # noqa: E402,F403
 from routes.db.organization import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
+from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
+from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403

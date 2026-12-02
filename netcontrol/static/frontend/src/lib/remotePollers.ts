@@ -1,0 +1,110 @@
+/**
+ * Pure helpers of the remote poller screens: the "Polled by" select value,
+ * state labels and the commands that start an agent.
+ */
+import type { HostPollerMode, PollRowPoller, PollerChoice, PollerState } from '@/api/remotePollers';
+
+/** The select value: `inherit`, `central` or `poller:<id>`. */
+export type PolledByValue = string;
+
+export function polledByValue(mode: HostPollerMode, pollerId: number | null): PolledByValue {
+  if (mode === 'poller' && pollerId != null) return `poller:${pollerId}`;
+  return mode === 'poller' ? 'central' : mode;
+}
+
+/** A group's value: its poller, else `central`. */
+export function groupPolledByValue(pollerId: number | null | undefined): PolledByValue {
+  return pollerId != null ? `poller:${pollerId}` : 'central';
+}
+
+export function parsePolledBy(value: PolledByValue): { mode: HostPollerMode; poller_id: number | null } {
+  const match = /^poller:(\d+)$/.exec(value);
+  if (match) return { mode: 'poller', poller_id: Number(match[1]) };
+  return { mode: value === 'inherit' ? 'inherit' : 'central', poller_id: null };
+}
+
+function choiceLabel(choice: PollerChoice): string {
+  return choice.enabled ? choice.name : `${choice.name} (disabled: polled centrally)`;
+}
+
+/** The options of the "Polled by" select of a host or a group. */
+export function polledByOptions(
+  kind: 'host' | 'group',
+  choices: PollerChoice[],
+  groupPollerId: number | null = null,
+): { value: PolledByValue; label: string }[] {
+  const options: { value: PolledByValue; label: string }[] = [];
+  if (kind === 'host') {
+    const groupPoller = choices.find((c) => c.id === groupPollerId);
+    options.push({ value: 'inherit', label: `Its group's (${groupPoller ? choiceLabel(groupPoller) : 'central'})` });
+  }
+  options.push({ value: 'central', label: 'Central (this server)' });
+  for (const choice of choices) options.push({ value: `poller:${choice.id}`, label: choiceLabel(choice) });
+  return options;
+}
+
+export const STATE_LABEL: Record<PollerState, string> = {
+  online: 'Online',
+  offline: 'Offline',
+  disabled: 'Disabled',
+  never: 'Not connected yet',
+};
+
+export const STATE_TONE: Record<PollerState, 'success' | 'danger' | 'neutral' | 'warning'> = {
+  online: 'success',
+  offline: 'danger',
+  disabled: 'neutral',
+  never: 'warning',
+};
+
+/** What the Devices tab says about a host a remote poller polls; '' when central. */
+export function polledByText(poller: PollRowPoller | null | undefined): string {
+  if (!poller) return '';
+  if (poller.state === 'offline') {
+    return `Polled by ${poller.name}, which is offline: no new data since it last checked in (not reported down).`;
+  }
+  if (poller.state === 'never') return `Polled by ${poller.name}, which has not checked in yet.`;
+  return `Polled by ${poller.name}.`;
+}
+
+/** The image name of the compose file's default build (PLEXUS_IMAGE); the container user is uid 1000. */
+export const AGENT_IMAGE = 'plexus-app:local';
+
+/**
+ * The commands that start an agent for `origin` with `token`: the agent
+ * reads the token from a file, so it never shows in a process list.
+ */
+export function agentCommands(origin: string, token: string): { label: string; hint: string; text: string }[] {
+  const url = origin.replace(/\/+$/, '');
+  return [
+    {
+      label: 'Docker',
+      hint: 'On the remote site. Uses the Plexus image; no database, no inbound port.',
+      text: [
+        `printf '%s' '${token}' > poller_token && chmod 600 poller_token && sudo chown 1000 poller_token`,
+        'docker run -d --name plexus-poller --restart unless-stopped \\',
+        '  -v "$PWD/poller_token:/run/secrets/poller_token:ro" \\',
+        `  -e PLEXUS_CENTRAL_URL=${url} \\`,
+        '  -e PLEXUS_POLLER_TOKEN_FILE=/run/secrets/poller_token \\',
+        `  ${AGENT_IMAGE} python -m netcontrol.remote_poller`,
+      ].join('\n'),
+    },
+    {
+      label: 'Python',
+      hint: 'From a Plexus checkout with its requirements installed.',
+      text: [
+        `printf '%s' '${token}' > poller_token && chmod 600 poller_token`,
+        `python -m netcontrol.remote_poller --central-url ${url} --token-file poller_token`,
+      ].join('\n'),
+    },
+  ];
+}
+
+export const POLLER_NAME_MAX = 100;
+
+export function validatePollerName(name: string): string | undefined {
+  const trimmed = name.trim();
+  if (!trimmed) return 'Enter a name.';
+  if (trimmed.length > POLLER_NAME_MAX) return `Use at most ${POLLER_NAME_MAX} characters.`;
+  return undefined;
+}

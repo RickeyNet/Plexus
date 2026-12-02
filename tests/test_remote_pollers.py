@@ -1,0 +1,738 @@
+"""Tests for remote polling agents (``netcontrol.remote_pollers``,
+``netcontrol.routes.remote_pollers``, ``netcontrol.remote_poller``,
+``netcontrol.remote_poller_protocol``; migration 0166). Invented data only.
+
+Covers:
+  * token auth      - wrong token, disabled / deleted poller, rotated token,
+                      the server API token and a session on the poller API,
+                      a poller token on a user route; HTTPS only
+  * work            - only the assigned hosts, SNMP settings but never an
+                      SSH credential, poll-now requests handed out once
+  * results         - a host not assigned is refused and counted; the bounds
+                      of a result; the same stored poll and alerts as a
+                      central poll of the same data
+  * scheduler       - a central sweep skips assigned hosts and a manual poll
+                      queues a poll-now request and says so
+  * offline         - one alert raised and resolved at the check-in, hosts
+                      not reported down meanwhile
+  * assignment      - host over group, central override, disabled poller,
+                      no inheritance by a sub-group
+  * collection      - a remote poll reads no database
+  * agent           - due hosts, poll-now, buffering while central is
+                      unreachable, the backoff, batches, the client
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import time
+
+import httpx
+import netcontrol.app as app_module
+import netcontrol.routes.monitoring as monitoring
+import netcontrol.routes.state as state
+import pytest
+import routes.database as db
+from netcontrol import remote_poller as rp, remote_pollers
+from netcontrol.remote_poller_protocol import (
+    MAX_INTERFACES,
+    RESULTS_PATH,
+    WORK_PATH,
+    InvalidResult,
+    clean_result,
+)
+from netcontrol.routes.monitoring import _track_availability_from_poll
+
+import snmp_health_fakes as fakes
+from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
+
+
+def _iface(index: int, status: str) -> dict:
+    return {
+        "if_index": index,
+        "name": f"Gi0/{index}",
+        "status": status,
+        "speed_mbps": 1000,
+        "in_octets": 1000 * index,
+        "out_octets": 2000 * index,
+        "in_errors": 0,
+        "out_errors": 0,
+        "in_discards": 0,
+        "out_discards": 0,
+    }
+
+
+def _sample(host_id: int, cpu: float = 97.0) -> dict:
+    """A poll result in the shape ``_poll_host_monitoring`` returns."""
+    return {
+        "host_id": host_id,
+        "cpu_percent": cpu,
+        "memory_percent": 40.0,
+        "memory_used_mb": 400.0,
+        "memory_total_mb": 1000.0,
+        "uptime_seconds": 86400,
+        "if_up_count": 1,
+        "if_down_count": 1,
+        "if_admin_down": 0,
+        "if_details": [_iface(1, "up"), _iface(2, "down")],
+        "vpn_tunnels_up": 0,
+        "vpn_tunnels_down": 0,
+        "vpn_details": [],
+        "route_count": 0,
+        "route_snapshot": "",
+        "vpn_read": False,
+        "routes_read": False,
+        "poll_status": "ok",
+        "poll_error": "",
+        "response_time_ms": 3.5,
+        "packet_loss_pct": 0.0,
+        "icmp_alive": True,
+        "icmp_rtt_ms": 3.5,
+    }
+
+
+# ── Result bounds ────────────────────────────────────────────────────────────
+
+
+def test_a_result_is_rebuilt_in_the_central_shape():
+    raw = {**_sample(5), "route_snapshot": "S 0.0.0.0/0", "restart": {"x": 1}, "if_rates": {}, "bogus": 1}
+    raw["if_details"][0]["name"] = "x" * 1000
+    raw["poll_error"] = "e" * 2000
+    result, dropped = clean_result(5, raw)
+    # Never taken from a poller: the CLI snapshot and what central computes.
+    assert result["route_snapshot"] == "" and "restart" not in result and "if_rates" not in result
+    assert dropped == 3
+    assert len(result["if_details"][0]["name"]) == 128 and len(result["poll_error"]) == 500
+    assert result["host_id"] == 5 and result["cpu_percent"] == 97.0
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"cpu_percent": 150},
+        {"cpu_percent": float("nan")},
+        {"cpu_percent": "90"},
+        {"if_up_count": -1},
+        {"uptime_seconds": True},
+        {"poll_status": "maybe"},
+        {"icmp_alive": "yes"},
+        {"if_details": [{"if_index": 1, "status": "sideways"}]},
+        {"if_details": [_iface(1, "up")] * (MAX_INTERFACES + 1)},
+        {"if_details": [{**_iface(1, "up"), "in_octets": 2**64}]},
+        {"vpn_details": "peer"},
+        {"bgp_health": {"a": {"b": {"c": {"d": {"e": {"f": {"g": 1}}}}}}}},
+        {"bgp_health": {"items": list(range(5000))}},
+        {"ups": "on battery"},
+    ],
+)
+def test_a_result_out_of_bounds_is_refused(change):
+    with pytest.raises(InvalidResult):
+        clean_result(5, {**_sample(5), **change})
+
+
+def test_health_entries_are_kept_bounded():
+    state_in = {"items": [{"name": "peer " + "p" * 900, "state": "down"}], "read": True}
+    result, dropped = clean_result(5, {**_sample(5), "bgp_health": state_in, "custom_metrics": {"x": 1}})
+    assert dropped == 1  # custom OIDs are not read by a poller
+    assert len(result["bgp_health"]["items"][0]["name"]) == 512
+
+
+# ── Assignment ───────────────────────────────────────────────────────────────
+
+
+def test_the_host_choice_wins_over_the_group_and_a_sub_group_does_not_inherit():
+    hosts = [
+        {"id": 1, "group_id": 10},  # follows its group
+        {"id": 2, "group_id": 10},  # own choice: central
+        {"id": 3, "group_id": 10},  # own choice: another poller
+        {"id": 4, "group_id": 11},  # a sub-group of 10, nothing of its own
+        {"id": 5, "group_id": 11},  # own choice: a poller
+        {"id": 6, "group_id": None},
+    ]
+    groups = {10: 100}
+    own = {2: None, 3: 101, 5: 100}
+    assert remote_pollers.effective_pollers(hosts, groups, own, [100, 101]) == {1: 100, 3: 101, 5: 100}
+    # A disabled poller polls nothing: its hosts are polled centrally.
+    assert remote_pollers.effective_pollers(hosts, groups, own, [101]) == {3: 101}
+
+
+def test_the_poller_state_and_the_offline_threshold(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 60)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "poller_offline_after_intervals", 3)
+    assert remote_pollers.offline_after_seconds() == remote_pollers.MIN_OFFLINE_SECONDS
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 600)
+    assert remote_pollers.offline_after_seconds() == 1800
+    poller = {"enabled": True, "last_seen_epoch": 1000.0, "created_epoch": 0.0}
+    assert remote_pollers.poller_state(poller, 2000.0, 1800) == "online"
+    assert remote_pollers.poller_state(poller, 3000.0, 1800) == "offline"
+    assert remote_pollers.poller_state({**poller, "enabled": False}, 2000.0, 1800) == "disabled"
+    fresh = {"enabled": True, "last_seen_epoch": None, "created_epoch": 1000.0}
+    assert remote_pollers.poller_state(fresh, 2000.0, 1800) == "never"
+    assert remote_pollers.poller_state(fresh, 4000.0, 1800) == "offline"
+    assert (
+        state._sanitize_monitoring_config({"poller_offline_after_intervals": 99})["poller_offline_after_intervals"]
+        == 20
+    )
+
+
+# ── Offline ──────────────────────────────────────────────────────────────────
+
+
+async def _poll_row(host_id: int, status: str) -> None:
+    poll_id = await db.create_monitoring_poll(host_id, poll_status=status)
+    await _track_availability_from_poll({"host_id": host_id, "poll_status": status, "if_details": []}, poll_id)
+
+
+async def _open(metric: str) -> list[dict]:
+    return [a for a in await db.get_monitoring_alerts(acknowledged=False) if a["metric"] == metric]
+
+
+async def test_an_offline_poller_raises_one_alert_resolved_at_its_check_in(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 300)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "poller_offline_after_intervals", 3)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "host_down_after_polls", 2)
+    group = await db.create_group("site-north")
+    first = await db.add_host(group, "edge-01", "192.0.2.11", address_confirmed=True)
+    second = await db.add_host(group, "edge-02", "192.0.2.12", address_confirmed=True)
+    poller_id = await db.create_remote_poller("north-poller", "", "hash-north", "plx_poller_abcdef")
+    await db.set_group_poller(group, poller_id)
+    for host_id in (first, second):
+        await _poll_row(host_id, "ok")
+
+    later = time.time() + 3600
+    is_suppressed = monitoring._suppression_active_local
+    assert await remote_pollers.evaluate_offline([], is_suppressed, now=later) == 1
+    (alert,) = await _open(remote_pollers.OFFLINE_METRIC)
+    assert alert["host_id"] == min(first, second) and alert["severity"] == "critical"
+    assert alert["dedup_key"] == f"poller:{poller_id}:poller_offline"
+    assert "north-poller" in alert["message"] and "2 hosts it polls have no new poll data" in alert["message"]
+    # Raised once, not again at every sweep.
+    assert await remote_pollers.evaluate_offline([], is_suppressed, now=later + 600) == 0
+
+    # No data is not down: the hosts are not reported down meanwhile.
+    assert await monitoring._evaluate_host_reachability([]) == 0
+    assert await _open("host_down") == []
+    rows = [{"host_id": first, "group_id": group}, {"host_id": 999_999, "group_id": None}]
+    await remote_pollers.annotate_polls(rows, now=later)
+    assert rows[0]["poller"]["name"] == "north-poller" and rows[0]["poller"]["state"] == "offline"
+    assert rows[1]["poller"] is None
+
+    # The next check-in resolves it.
+    await db.record_remote_poller_check_in(poller_id, address="198.51.100.7")
+    await remote_pollers.resolve_offline(poller_id)
+    assert await _open(remote_pollers.OFFLINE_METRIC) == []
+    assert await remote_pollers.evaluate_offline([], is_suppressed, now=time.time()) == 0
+
+
+async def test_a_suppressed_or_disabled_poller_raises_nothing(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interval_seconds", 300)
+    group = await db.create_group("site-south")
+    host = await db.add_host(group, "edge-31", "192.0.2.31", address_confirmed=True)
+    poller_id = await db.create_remote_poller("south-poller", "", "hash-south", "plx_poller_south1")
+    await db.set_host_poller(host, "poller", poller_id)
+    later = time.time() + 7200
+    suppressions = [{"host_id": None, "group_id": group, "metric": remote_pollers.OFFLINE_METRIC}]
+    assert await remote_pollers.evaluate_offline(suppressions, monitoring._suppression_active_local, now=later) == 0
+    assert await remote_pollers.evaluate_offline([], monitoring._suppression_active_local, now=later) == 1
+    # Disabled: its host is polled centrally, and its open alert resolves.
+    await db.update_remote_poller(poller_id, enabled=False)
+    assert await remote_pollers.evaluate_offline([], monitoring._suppression_active_local, now=later) == 0
+    assert await _open(remote_pollers.OFFLINE_METRIC) == []
+
+
+# ── Collection without a database ────────────────────────────────────────────
+
+
+async def test_a_remote_poll_reads_no_database(monkeypatch):
+    def refuse(name):
+        async def _refused(*_args, **_kwargs):
+            raise AssertionError(f"{name} must not run in a remote poll")
+
+        return _refused
+
+    seen: list[str] = []
+
+    def record(name, value=None):
+        async def _recorded(*_args, **_kwargs):
+            seen.append(name)
+            return value
+
+        return _recorded
+
+    import netcontrol.routes.metrics_engine as metrics_engine
+
+    targets = {
+        "resolve_oids": (metrics_engine, "resolve_oids_for_device", {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"}),
+        "secrets": (monitoring, "_resolve_snmp_secrets", {"enabled": True}),
+        "memory_load": (monitoring.health_memory, "ensure_loaded", None),
+        "memory_flush": (monitoring.health_memory, "flush", None),
+        "hardware": (monitoring.hardware_components, "collect_in_poll", None),
+        "custom_oids": (monitoring.custom_oids, "read_for_host", {}),
+        "opnsense": (monitoring.opnsense_health_poll, "add_to_poll", None),
+    }
+    rows = {
+        f"{fakes.SYS_UPTIME}.0": 360000,
+        "1.3.6.1.4.1.9.9.109.1.1.1.1.8.1": 42,
+        "1.3.6.1.2.1.2.2.1.8.1": 1,
+        "1.3.6.1.2.1.2.2.1.7.1": 1,
+    }
+    host = {"id": 7, "hostname": "edge-07", "ip_address": "192.0.2.70", "device_type": "cisco_ios"}
+
+    # Central: every one of them runs.
+    for name, (module, attr, value) in targets.items():
+        monkeypatch.setattr(module, attr, record(name, value))
+    central = await fakes.poll(monkeypatch, dict(host), fakes.Agent(dict(rows)))
+    assert {"resolve_oids", "secrets", "memory_load", "memory_flush", "hardware", "custom_oids", "opnsense"} <= set(
+        seen
+    )
+
+    # A remote poll: none of them, and the same reading.
+    for name, (module, attr, _value) in targets.items():
+        monkeypatch.setattr(module, attr, refuse(name))
+    remote_host = {
+        **host,
+        monitoring._REMOTE_OID_MAP_KEY: {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"},
+    }
+    remote = await fakes.poll(monkeypatch, remote_host, fakes.Agent(dict(rows)))
+    assert remote["cpu_percent"] == central["cpu_percent"] == 42.0
+    assert remote["uptime_seconds"] == central["uptime_seconds"] == 3600
+    assert remote["if_details"] == central["if_details"]
+
+
+# ── API: tokens, work, results, the central sweep ────────────────────────────
+
+
+def _poller_call(client, token: str, method: str = "get", path: str = WORK_PATH, *, https: bool = True, **kwargs):
+    headers = {"Authorization": f"Bearer {token}", **kwargs.pop("headers", {})}
+    if https:
+        headers["X-Forwarded-Proto"] = "https"
+    return getattr(client._c, method)(path, headers=headers, **kwargs)
+
+
+def _post_results(client, token: str, entries: list[dict], agent: dict | None = None):
+    body = json.dumps({"agent": agent or {"counts": {"polled": len(entries)}}, "results": entries})
+    return _poller_call(client, token, "post", RESULTS_PATH, content=body, headers={"Content-Type": "application/json"})
+
+
+def _setup(client) -> dict:
+    """Group north (two hosts, polled by the poller) and group south (one
+    host, central); the poller's token."""
+    ids: dict = {}
+    for name in ("north", "south"):
+        made = client.post("/api/inventory", json={"name": f"site-{name}"})
+        assert made.status_code == 201, made.text
+        ids[name] = made.json()["id"]
+    for key, group, octet in (("n1", "north", 21), ("n2", "north", 22), ("s1", "south", 23)):
+        host = {"hostname": f"edge-{octet}", "ip_address": f"192.0.2.{octet}", "device_type": "cisco_ios"}
+        made = client.post(f"/api/inventory/{ids[group]}/hosts", json=host)
+        assert made.status_code == 201, made.text
+        ids[key] = made.json()["id"]
+    created = client.post("/api/admin/remote-pollers", json={"name": "north-poller", "description": "Building N"})
+    assert created.status_code == 201, created.text
+    ids["poller"] = created.json()["poller"]["id"]
+    ids["token"] = created.json()["token"]
+    assert ids["token"].startswith("plx_poller_")
+    assigned = client.put(f"/api/inventory/{ids['north']}/poller", json={"poller_id": ids["poller"]})
+    assert assigned.status_code == 200, assigned.text
+    return ids
+
+
+def test_the_poller_api_takes_only_a_poller_token_over_https(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    ids = _setup(api)
+    token = ids["token"]
+    listing = api.get("/api/admin/remote-pollers").json()
+    assert "token_hash" not in json.dumps(listing) and token not in json.dumps(listing)
+
+    # Plain HTTP: refused before the token is looked at.
+    assert _poller_call(api, token, https=False).status_code == 403
+    monkeypatch.setenv("PLEXUS_POLLER_ALLOW_HTTP", "1")
+    assert _poller_call(api, token, https=False).status_code == 200
+    monkeypatch.delenv("PLEXUS_POLLER_ALLOW_HTTP")
+
+    assert _poller_call(api, token).status_code == 200
+    assert _poller_call(api, token[:-2] + "xx").status_code == 401
+    assert _poller_call(api, "plx_mcp_" + token[11:]).status_code == 401
+    # The session alone (the client carries one) and the server API token: refused.
+    assert api._c.get(WORK_PATH, headers={"X-Forwarded-Proto": "https"}).status_code == 401
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "server-api-token-invented")
+    assert _poller_call(api, "server-api-token-invented").status_code == 401
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "")
+
+    # A poller token on a user route.
+    api._c.cookies.clear()
+    assert api._c.get("/api/monitoring/polls", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert api._c.get("/api/admin/remote-pollers", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+
+
+def test_a_disabled_rotated_or_deleted_poller_is_refused_at_once(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    ids = _setup(api)
+    old = ids["token"]
+    assert api.put(f"/api/admin/remote-pollers/{ids['poller']}", json={"enabled": False}).status_code == 200
+    assert _poller_call(api, old).status_code == 401
+    assert api.put(f"/api/admin/remote-pollers/{ids['poller']}", json={"enabled": True}).status_code == 200
+    assert _poller_call(api, old).status_code == 200
+
+    rotated = api.post(f"/api/admin/remote-pollers/{ids['poller']}/token")
+    assert rotated.status_code == 200
+    new = rotated.json()["token"]
+    assert new != old and _poller_call(api, old).status_code == 401
+    assert _poller_call(api, new).status_code == 200
+
+    assert api.delete(f"/api/admin/remote-pollers/{ids['poller']}").status_code == 200
+    assert _poller_call(api, new).status_code == 401
+    # Its group is polled centrally again.
+    assert api.get(f"/api/inventory/{ids['north']}/poller").json()["poller_id"] is None
+
+
+def test_work_lists_only_the_assigned_hosts_and_no_ssh_credential(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    ids = _setup(api)
+    work = _poller_call(api, ids["token"])
+    assert work.status_code == 200 and work.headers["cache-control"] == "no-store"
+    body = work.json()
+    assert sorted(h["id"] for h in body["hosts"]) == sorted([ids["n1"], ids["n2"]])
+    assert body["protocol"] == 1 and body["poller"]["name"] == "north-poller"
+    for host in body["hosts"]:
+        assert set(host) == {
+            "id",
+            "hostname",
+            "ip_address",
+            "device_type",
+            "fdm_api_enabled",
+            "poll_interval_seconds",
+            "snmp",
+        }
+    text = json.dumps(body)
+    assert "password" not in text.replace("auth_password", "").replace("priv_password", "")
+    assert "username" not in json.dumps([h["snmp"] for h in body["hosts"] if not h["snmp"].get("v3")])
+    assert set(body["settings"]) <= set(rp.clean_settings(body["settings"]))
+
+    # A host of the group choosing central leaves the work.
+    assert api.put(f"/api/hosts/{ids['n2']}/poller", json={"mode": "central"}).status_code == 200
+    assert [h["id"] for h in _poller_call(api, ids["token"]).json()["hosts"]] == [ids["n1"]]
+    own = api.get(f"/api/hosts/{ids['n2']}/poller").json()
+    assert own["mode"] == "central" and own["group_poller_id"] == ids["poller"] and own["effective_poller_id"] is None
+    # The south host choosing the poller joins it.
+    assert (
+        api.put(f"/api/hosts/{ids['s1']}/poller", json={"mode": "poller", "poller_id": ids["poller"]}).status_code
+        == 200
+    )
+    assert sorted(h["id"] for h in _poller_call(api, ids["token"]).json()["hosts"]) == sorted([ids["n1"], ids["s1"]])
+    assert api.put(f"/api/hosts/{ids['s1']}/poller", json={"mode": "poller"}).status_code == 400
+    assert api.put(f"/api/inventory/{ids['south']}/poller", json={"poller_id": 99999}).status_code == 400
+    choices = api.get("/api/remote-pollers").json()
+    assert choices == [{"id": ids["poller"], "name": "north-poller", "enabled": True}]
+
+    # Monitoring off: no host, no credential.
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", False)
+    assert _poller_call(api, ids["token"]).json()["hosts"] == []
+
+
+def test_results_for_a_host_not_assigned_are_refused(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    ids = _setup(api)
+    now = time.time()
+    entries = [
+        {"host_id": ids["s1"], "polled_at": now, "result": _sample(ids["s1"])},
+        {"host_id": ids["n1"], "polled_at": now, "result": {**_sample(ids["n1"]), "cpu_percent": 900}},
+        {"host_id": ids["n2"], "polled_at": now + 3600, "result": _sample(ids["n2"])},
+        {"host_id": ids["n2"], "polled_at": now - 86400, "result": _sample(ids["n2"])},
+        {"host_id": "x", "polled_at": now, "result": {}},
+    ]
+    answer = _post_results(api, ids["token"], entries)
+    assert answer.status_code == 200, answer.text
+    counts = answer.json()
+    assert counts["accepted"] == 0 and counts["rejected"] == 1 and counts["invalid"] == 3 and counts["stale"] == 1
+    assert api.get(f"/api/monitoring/polls/{ids['s1']}/history").json() == []
+    assert api.get(f"/api/monitoring/polls/{ids['n1']}/history").json() == []
+
+    # Of two results of one host only the newest is stored.
+    two = [
+        {"host_id": ids["n1"], "polled_at": now - 30, "result": _sample(ids["n1"], cpu=10.0)},
+        {"host_id": ids["n1"], "polled_at": now, "result": _sample(ids["n1"], cpu=20.0)},
+    ]
+    counts = _post_results(api, ids["token"], two).json()
+    assert counts["accepted"] == 1 and counts["superseded"] == 1
+    history = api.get(f"/api/monitoring/polls/{ids['n1']}/history").json()
+    assert [row["cpu_percent"] for row in history] == [20.0]
+
+    # Body and batch limits; JSON only.
+    assert _poller_call(api, ids["token"], "post", RESULTS_PATH, content="[]").status_code == 415
+    too_many = [{"host_id": ids["n1"], "polled_at": now, "result": {}}] * 201
+    assert _post_results(api, ids["token"], too_many).status_code == 413
+    listing = api.get("/api/admin/remote-pollers").json()["pollers"][0]
+    assert listing["state"] == "online" and listing["host_count"] == 2
+    assert listing["last_counts"]["central_accepted"] == 1
+
+
+def _alert_shape(client, host_id: int) -> set[tuple[str, str, str]]:
+    rows = client.get(f"/api/monitoring/alerts?host_id={host_id}&acknowledged=false").json()
+    return {(a["metric"], a["severity"], a["alert_type"]) for a in rows}
+
+
+def test_a_remote_result_is_stored_and_alerted_as_a_central_poll(api, monkeypatch):  # noqa: F811
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    monkeypatch.setitem(state.MONITORING_CONFIG, "cpu_threshold", 90)
+    ids = _setup(api)
+    polled: list[int] = []
+
+    async def collect(host, cred, snmp_cfg):
+        polled.append(int(host["id"]))
+        return _sample(int(host["id"]))
+
+    monkeypatch.setattr(monitoring, "_poll_host_monitoring", collect)
+    # A manual sweep polls the central host only and asks the poller for its hosts.
+    swept = api.post("/api/admin/monitoring/run-now")
+    assert swept.status_code == 200, swept.text
+    # (The dev bootstrap's demo hosts are polled centrally too.)
+    assert ids["s1"] in polled and ids["n1"] not in polled and ids["n2"] not in polled
+    assert swept.json()["remote"] == 2 and "north-poller" in swept.json()["remote_message"]
+    assert "requested for its next check-in" in swept.json()["remote_message"]
+    work = _poller_call(api, ids["token"]).json()
+    assert work["poll_now"] == sorted([ids["n1"], ids["n2"]])
+    assert _poller_call(api, ids["token"]).json()["poll_now"] == []
+
+    # The poller sends the same reading for its host (through JSON).
+    entry = {"host_id": ids["n1"], "polled_at": time.time(), "result": json.loads(json.dumps(_sample(ids["n1"])))}
+    assert _post_results(api, ids["token"], [entry]).json()["accepted"] == 1
+
+    central = api.get(f"/api/monitoring/polls/{ids['s1']}/history").json()[0]
+    remote = api.get(f"/api/monitoring/polls/{ids['n1']}/history").json()[0]
+    for key in ("cpu_percent", "memory_percent", "uptime_seconds", "if_up_count", "if_down_count", "poll_status"):
+        assert central[key] == remote[key], key
+    assert _alert_shape(api, ids["s1"]) == _alert_shape(api, ids["n1"])
+    assert "cpu" in {metric for metric, _severity, _type in _alert_shape(api, ids["n1"])}
+
+    # The Devices list names the poller of its hosts.
+    polls = {p["host_id"]: p for p in api.get("/api/monitoring/polls").json()}
+    assert polls[ids["n1"]]["poller"]["name"] == "north-poller" and polls[ids["n1"]]["poller"]["state"] == "online"
+    assert polls[ids["s1"]]["poller"] is None
+
+
+async def test_the_scheduled_sweep_skips_the_hosts_of_an_enabled_poller(monkeypatch):
+    monkeypatch.setitem(state.MONITORING_CONFIG, "enabled", True)
+    monkeypatch.setattr(monitoring.poll_schedule, "SCHEDULE", monitoring.poll_schedule.PollSchedule())
+    monkeypatch.setattr(monitoring, "_POLL_BACKOFF", {})
+    polled: list[int] = []
+
+    async def collect(host, cred, snmp_cfg):
+        polled.append(int(host["id"]))
+        return _sample(int(host["id"]), cpu=5.0)
+
+    monkeypatch.setattr(monitoring, "_poll_host_monitoring", collect)
+    group = await db.create_group("site-east")
+    remote_host = await db.add_host(group, "edge-41", "192.0.2.41", address_confirmed=True)
+    central_host = await db.add_host(group, "edge-42", "192.0.2.42", address_confirmed=True)
+    poller_id = await db.create_remote_poller("east-poller", "", "hash-east", "plx_poller_east01")
+    await db.set_group_poller(group, poller_id)
+    await db.set_host_poller(central_host, "central")
+
+    result = await monitoring._run_monitoring_poll_once()
+    assert polled == [central_host]
+    assert result["remote"] == 1 and "not polled here" in result["remote_message"]
+    assert (await db.get_remote_poller(poller_id))["poll_now_host_ids"] == []
+    # A disabled poller's hosts are polled centrally.
+    await db.update_remote_poller(poller_id, enabled=False)
+    polled.clear()
+    assert (await monitoring._run_monitoring_poll_once(force=True))["remote"] == 0
+    assert sorted(polled) == sorted([remote_host, central_host])
+
+
+# ── Agent ────────────────────────────────────────────────────────────────────
+
+
+_WORK = {
+    "protocol": 1,
+    "settings": {
+        "enabled": True,
+        "interval_seconds": 300,
+        "min_interval_seconds": 60,
+        "poll_concurrency": 4,
+        "per_host_timeout_seconds": 30,
+    },
+    "oid_maps": {"cisco_ios": {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"}},
+    "hosts": [
+        {
+            "id": 1,
+            "hostname": "edge-01",
+            "ip_address": "192.0.2.21",
+            "device_type": "cisco_ios",
+            "poll_interval_seconds": 60,
+            "snmp": {"enabled": True, "version": "2c", "community": "invented-community"},
+        },
+        {
+            "id": 2,
+            "hostname": "edge-02",
+            "ip_address": "192.0.2.22",
+            "device_type": "cisco_ios",
+            "poll_interval_seconds": 300,
+            "snmp": {"enabled": True, "version": "2c", "community": "invented-community"},
+        },
+        {"id": "bad", "ip_address": "192.0.2.99", "poll_interval_seconds": 60},
+    ],
+    "poll_now": [],
+}
+
+
+class _FakeCentral:
+    base = "https://plexus.example.com"
+
+    def __init__(self) -> None:
+        self.work = copy.deepcopy(_WORK)
+        self.down = False
+        self.gets = 0
+        self.posts: list[tuple[list[dict], dict]] = []
+
+    async def get_work(self) -> dict:
+        self.gets += 1
+        if self.down:
+            raise rp.CentralError("ConnectError: connection refused")
+        return copy.deepcopy(self.work)
+
+    async def post_results(self, entries: list[dict], report: dict) -> dict:
+        if self.down:
+            raise rp.CentralError("ConnectError: connection refused")
+        self.posts.append((entries, report))
+        return {}
+
+
+@pytest.fixture
+def agent(monkeypatch):
+    monkeypatch.setattr(state, "MONITORING_CONFIG", dict(state.MONITORING_CONFIG))
+    monkeypatch.setattr(monitoring, "_POLL_BACKOFF", {})
+    monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
+    polled: list[int] = []
+
+    async def collect(host, cred, snmp_cfg):
+        # Never an SSH credential; always the remote (no database) collection.
+        assert cred == {} and monitoring._REMOTE_OID_MAP_KEY in host
+        assert snmp_cfg["community"] == "invented-community"
+        polled.append(int(host["id"]))
+        return _sample(int(host["id"]), cpu=float(len(polled)))
+
+    monkeypatch.setattr(monitoring, "_poll_host_monitoring", collect)
+    clock = {"now": 1_000_000.0}
+    central = _FakeCentral()
+    instance = rp.Agent(central, clock=lambda: clock["now"], jitter=lambda: 0.0)  # type: ignore[arg-type]
+
+    class Harness:
+        def __init__(self):
+            self.agent, self.central, self.polled, self.clock = instance, central, polled, clock
+
+        async def cycle(self) -> list[int]:
+            self.polled.clear()
+            self.sleep = await self.agent.run_cycle()
+            return sorted(self.polled)
+
+        def advance(self, seconds: float) -> None:
+            self.clock["now"] += seconds
+
+    return Harness()
+
+
+async def test_the_agent_polls_the_hosts_due_on_their_interval(agent):
+    assert await agent.cycle() == [1, 2]
+    entries, report = agent.central.posts[-1]
+    assert sorted(e["host_id"] for e in entries) == [1, 2] and report["counts"]["polled"] == 2
+    assert all(e["polled_at"] == 1_000_000.0 for e in entries)
+    assert agent.sleep == 60
+    agent.advance(61)
+    assert await agent.cycle() == [1]
+    agent.advance(240)
+    assert await agent.cycle() == [1, 2]
+    # A poll-now request: polled at once, whatever its schedule.
+    agent.central.work["poll_now"] = [2]
+    agent.advance(10)
+    assert await agent.cycle() == [2]
+    agent.central.work["poll_now"] = []
+    assert state.MONITORING_CONFIG["interval_seconds"] == 300
+
+
+async def test_the_agent_buffers_while_central_is_unreachable_and_backs_off(agent):
+    assert await agent.cycle() == [1, 2]
+    agent.central.down = True
+    delays = []
+    for _ in range(3):
+        agent.advance(61)
+        before = agent.central.gets
+        assert await agent.cycle() == [1]  # it goes on polling with the last work
+        assert agent.central.gets == before + 1
+        delays.append(agent.agent.next_contact - agent.clock["now"])
+    # Exponential, with the jitter at its lowest (half).
+    assert delays == [5.0, 10.0, 20.0]
+    # The newest result of each host is kept; the older ones are dropped and counted.
+    assert len(agent.agent.buffer) == 1 and agent.agent.buffer.dropped == 2
+    # Within the backoff central is not tried.
+    agent.advance(1)
+    before = agent.central.gets
+    await agent.cycle()
+    assert agent.central.gets == before
+
+    agent.central.down = False
+    agent.advance(120)
+    await agent.cycle()
+    entries, report = agent.central.posts[-1]
+    # This cycle's poll of host 1 pushed out the one buffered while central was away.
+    assert report["counts"]["dropped"] == 3 and agent.agent.failures == 0
+    host_one = [e for e in entries if e["host_id"] == 1]
+    assert len(host_one) == 1 and host_one[0]["polled_at"] == agent.clock["now"]
+    assert len(agent.agent.buffer) == 0
+
+
+async def test_an_agent_without_work_waits_for_central(agent):
+    agent.central.down = True
+    assert await agent.cycle() == []
+    assert agent.sleep == 10.0 and not agent.agent.have_work
+
+
+def test_the_buffer_and_the_batches():
+    buffer = rp.ResultBuffer(per_host=2)
+    for at in (3.0, 1.0, 2.0):
+        buffer.add({"host_id": 1, "polled_at": at, "result": {}})
+    assert buffer.dropped == 1 and [e["polled_at"] for e in buffer.take()] == [2.0, 3.0]
+    entries = [{"host_id": i, "polled_at": 1.0, "result": {"x": "y" * 10}} for i in range(5)]
+    groups, too_large = rp.batches(entries, max_count=2)
+    assert [len(g) for g in groups] == [2, 2, 1] and too_large == 0
+    big = {"host_id": 9, "polled_at": 1.0, "result": {"x": "y" * 200_000}}
+    groups, too_large = rp.batches([*entries[:1], big], max_bytes=150_000)
+    assert [len(g) for g in groups] == [1] and too_large == 1
+
+
+def test_parse_work_skips_malformed_hosts_and_marks_remote_collection():
+    settings, hosts, poll_now = rp.parse_work({**copy.deepcopy(_WORK), "poll_now": [2, "x"]})
+    assert [h["id"] for h, _snmp in hosts] == [1, 2] and poll_now == {2}
+    host = hosts[0][0]
+    assert host[monitoring._EFFECTIVE_INTERVAL_KEY] == 60
+    assert host[monitoring._REMOTE_OID_MAP_KEY] == {"cpu_oid": "1.3.6.1.4.1.9.9.109.1.1.1.1.8"}
+    assert settings["poll_concurrency"] == 4
+
+
+async def test_the_client_never_shows_the_token():
+    token = "plx_poller_" + "s" * 43
+
+    async def unreachable(*_args, **kwargs):
+        raise httpx.ConnectError(f"failed sending {kwargs['headers']['Authorization']}")
+
+    client = rp.CentralClient("https://plexus.example.com", token, send=unreachable)
+    with pytest.raises(rp.CentralError) as failed:
+        await client.get_work()
+    assert token not in str(failed.value)
+
+    async def refused(*_args, **_kwargs):
+        return httpx.Response(401, json={"detail": {"message": "Missing or invalid poller token"}})
+
+    client = rp.CentralClient("https://plexus.example.com", token, send=refused)
+    with pytest.raises(rp.CentralRefusedError, match="invalid poller token"):
+        await client.get_work()
+
+
+def test_the_agent_refuses_plain_http_and_a_missing_token():
+    with pytest.raises(SystemExit):
+        rp.check_url("http://plexus.example.com", allow_http=False)
+    assert rp.check_url("http://plexus.example.com", allow_http=True) == "http://plexus.example.com"
+    assert rp.check_url("https://plexus.example.com", allow_http=False) == "https://plexus.example.com"
+    with pytest.raises(SystemExit):
+        rp.read_token("", "not-a-poller-token")

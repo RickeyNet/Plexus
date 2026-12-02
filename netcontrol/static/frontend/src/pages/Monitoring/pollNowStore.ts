@@ -142,6 +142,11 @@ export async function startPollNow(): Promise<void> {
         logBuffer.push({ ok, hostname: event.hostname ?? '', detail });
         return;
       }
+      if (event.type === 'remote') {
+        // Hosts of remote pollers are not polled here: their pollers were asked to.
+        logBuffer.push({ ok: true, hostname: 'Remote pollers', detail: event.message ?? '' });
+        return;
+      }
       logBuffer.flush();
       setState((prev) => {
         if (event.type === 'start') {

@@ -10,7 +10,9 @@ import { BusyButton } from '@/components/BusyButton';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 
-import { CheckboxField, CheckboxRow, FormRow, NumberField } from './FormFields';
+import { HARD_MIN_POLL_INTERVAL } from '@/lib/pollInterval';
+
+import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { FormStatus } from './StatusLine';
 import { useSavedDraft } from './useSavedDraft';
@@ -82,7 +84,18 @@ export function MonitoringTab() {
         {check('Escalation enabled', 'escalation_enabled')}
       </CheckboxRow>
       <FormRow>
-        {num('Interval (s)', 'interval_seconds', 30, 'Time between polls of each monitored host.')}
+        {num(
+          'Interval (s)',
+          'interval_seconds',
+          draft.min_interval_seconds,
+          'Time between polls of a host with no interval of its own or of its group.',
+        )}
+        {num(
+          'Minimum interval (s)',
+          'min_interval_seconds',
+          HARD_MIN_POLL_INTERVAL,
+          "No poll interval can be set below this: the global one, a group's or a host's (30 to 86400). A stored one under it is polled at this.",
+        )}
         {num('Retention (days)', 'retention_days', 1, 'Raw poll results older than this are purged.')}
         {num('CPU threshold (%)', 'cpu_threshold', 0, 'Alert when CPU use goes above this.')}
         {num('Memory threshold (%)', 'memory_threshold', 0, 'Alert when memory use goes above this.')}
@@ -113,6 +126,12 @@ export function MonitoringTab() {
           'host_down_after_polls',
           1,
           'Failed polls in a row before a host is reported down (1 to 10).',
+        )}
+        {num(
+          'Poller offline after (intervals)',
+          'poller_offline_after_intervals',
+          2,
+          'Poll intervals without a check-in before a remote poller raises its offline alert (2 to 20; at least 5 minutes).',
         )}
         {num(
           'Escalate after (min)',

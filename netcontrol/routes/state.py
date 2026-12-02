@@ -12,6 +12,7 @@ import asyncio
 import os
 import re
 
+from netcontrol import poll_schedule
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.telemetry import configure_logging
 
@@ -227,6 +228,10 @@ MONITORING_DEFAULTS = {
     # off (migration 0153).
     "enabled": True,
     "interval_seconds": 300,
+    # The shortest poll interval allowed anywhere: the global interval and
+    # every group or host override (netcontrol.poll_schedule). Never below
+    # poll_schedule.HARD_MIN_INTERVAL_SECONDS.
+    "min_interval_seconds": poll_schedule.DEFAULT_MIN_INTERVAL_SECONDS,
     "retention_days": 30,
     "cpu_threshold": 90,
     "memory_threshold": 90,
@@ -250,6 +255,10 @@ MONITORING_DEFAULTS = {
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
+    # A remote poller (netcontrol/remote_pollers.py) with hosts that has not
+    # checked in for this many global poll intervals (at least 5 minutes)
+    # raises a poller_offline alert.
+    "poller_offline_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
     # not raise it (each critical interface raises its own alert).
@@ -1582,9 +1591,15 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
     cfg = dict(MONITORING_DEFAULTS)
     if isinstance(data, dict):
         cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+        cfg["min_interval_seconds"] = clamp_interval(
+            data.get("min_interval_seconds", cfg["min_interval_seconds"]),
+            poll_schedule.HARD_MIN_INTERVAL_SECONDS,
+            MONITORING_MAX_INTERVAL,
+            cfg["min_interval_seconds"],
+        )
         cfg["interval_seconds"] = int(data.get("interval_seconds", cfg["interval_seconds"]))
         cfg["interval_seconds"] = max(
-            MONITORING_MIN_INTERVAL,
+            cfg["min_interval_seconds"],
             min(MONITORING_MAX_INTERVAL, cfg["interval_seconds"]),
         )
         cfg["retention_days"] = max(1, min(365, int(data.get("retention_days", cfg["retention_days"]))))
@@ -1611,6 +1626,9 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         )
         cfg["host_down_after_polls"] = max(
             1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
+        )
+        cfg["poller_offline_after_intervals"] = max(
+            2, min(20, int(data.get("poller_offline_after_intervals", cfg["poller_offline_after_intervals"])))
         )
         down_scope = (
             str(data.get("interface_down_alert_scope", cfg["interface_down_alert_scope"]) or "").strip().lower()

@@ -54,6 +54,8 @@ export interface InventoryHost {
   tenant?: { id: number; name: string } | null;
   /** The host's own SNMP profile ('' or absent: it uses its group's profile). */
   snmp_profile_id?: string;
+  /** The host's own monitoring poll interval in seconds (null: its group's, else the global one). */
+  poll_interval_seconds?: number | null;
   /**
    * 1 when an admin set or confirmed the host's address, 0 while it awaits
    * an admin's confirmation (no shared credential or SNMP secret is sent to
@@ -447,7 +449,13 @@ export function useReorderInventoryGroups() {
 export function useCreateInventoryGroup() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; description?: string; parent_id?: number | null }) =>
+    mutationFn: (input: {
+      name: string;
+      description?: string;
+      parent_id?: number | null;
+      /** The poll interval of the group's hosts (omitted: the global one). */
+      poll_interval_seconds?: number;
+    }) =>
       apiRequest<{ id: number; name: string }>('/inventory', {
         method: 'POST',
         body: input,
@@ -464,6 +472,8 @@ export function useUpdateInventoryGroup() {
       name,
       description,
       parent_id,
+      poll_interval_seconds,
+      monitoring_mode,
     }: {
       id: number;
       name: string;
@@ -473,7 +483,12 @@ export function useUpdateInventoryGroup() {
     }) =>
       apiRequest(`/inventory/${id}`, {
         method: 'PUT',
-        body: { name, description, ...(parent_id !== undefined ? { parent_id } : {}) },
+        body: {
+          name,
+          description,
+          ...(parent_id !== undefined ? { parent_id } : {}),
+          ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
+        },
       }),
     onSuccess: () => invalidateInventory(qc),
   });
@@ -498,6 +513,8 @@ export function useAddHost() {
       device_type,
       aws_instance_id,
       snmp_profile_id,
+      poll_interval_seconds,
+      monitoring_mode,
       device,
       network,
     }: {
@@ -691,6 +708,8 @@ export function useUpdateHost() {
       group_id,
       aws_instance_id,
       snmp_profile_id,
+      poll_interval_seconds,
+      monitoring_mode,
       device,
       network,
     }: {
@@ -703,6 +722,8 @@ export function useUpdateHost() {
       aws_instance_id?: string;
       /** The host's own SNMP profile; '' clears it (back to the group's), omitted leaves it unchanged. */
       snmp_profile_id?: string;
+      /** The host's own poll interval; null clears it (back to the group's), omitted leaves it unchanged. */
+      poll_interval_seconds?: number | null;
       /** Changed device model values only: setting a device type or role locks it against discovery. */
       device?: HostDeviceFields;
       /** VRF and VLAN id; with neither key the stored values stay (build it with `hostNetworkBody`). */

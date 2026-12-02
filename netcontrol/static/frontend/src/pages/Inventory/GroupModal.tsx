@@ -4,6 +4,7 @@ import { useSaveObjectData } from '@/api/customData';
 import { Callout } from '@/components/Callout';
 import { CustomDataSection } from '@/components/CustomDataSection';
 import { DependsOnField } from '@/components/DependsOnField';
+import { PolledByField } from '@/components/PolledByField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import {
@@ -13,9 +14,16 @@ import {
   useUpdateInventoryGroup,
 } from '@/api/inventory';
 import { TOP_LEVEL_GROUP_REASON, useObjectScope } from '@/lib/objectScope';
+import {
+  HARD_MIN_POLL_INTERVAL,
+  parsePollInterval,
+  pollIntervalText,
+  pollIntervalToSend,
+} from '@/lib/pollInterval';
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
 import { useDependsOnDraft } from '@/lib/useDependsOnDraft';
+import { usePolledByDraft } from '@/lib/usePolledByDraft';
 
 import { descendantIds } from './helpers';
 
@@ -37,6 +45,8 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
   const draft = useCustomDataDraft('group', !isCreate && group ? { type: 'group', id: group.id } : null);
   // Manual "depends on" parents of every host of the group, saved after the group.
   const dependsOn = useDependsOnDraft('group', !isCreate && group ? group.id : null);
+  // Which remote poller polls the group's hosts (docs/remote-pollers.md), saved after the group.
+  const polledBy = usePolledByDraft('group', !isCreate && group ? group.id : null);
   // Set once the group itself is saved; a retry after a failed custom-data
   // save then sends only the custom data.
   const [savedId, setSavedId] = useState<number | null>(null);
@@ -47,6 +57,8 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
   );
   const [nameError, setNameError] = useState<string | null>(null);
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
+  const [pollText, setPollText] = useState(pollIntervalText(group?.poll_interval_seconds));
+  const [pollError, setPollError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // A group cannot be its own parent or move under one of its sub-groups.
@@ -74,6 +86,13 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       setNameError('Group name is required.');
       return;
     }
+    // The server checks the minimum interval set in Settings > Monitoring.
+    const poll = parsePollInterval(pollText, HARD_MIN_POLL_INTERVAL);
+    if (poll.error) {
+      setPollError(poll.error);
+      return;
+    }
+    const pollToSend = pollIntervalToSend(group?.poll_interval_seconds, poll.value, !isCreate);
     const withData = draft.ready && (draft.dirty || (isCreate && draft.hasData));
     if (withData && Object.keys(draft.checkRequired()).length > 0) return;
     let groupId = savedId;
@@ -81,7 +100,12 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       if (groupId !== null) {
         // Saved on an earlier try; only the custom data is left.
       } else if (isCreate) {
-        const created = await create.mutateAsync({ name: trimmedName, description, parent_id: parentId });
+        const created = await create.mutateAsync({
+          name: trimmedName,
+          description,
+          parent_id: parentId,
+          ...(pollToSend != null ? { poll_interval_seconds: pollToSend } : {}),
+        });
         groupId = created.id;
       } else if (group) {
         await update.mutateAsync({
@@ -89,6 +113,7 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
           name: trimmedName,
           description,
           parent_id: parentId,
+          poll_interval_seconds: pollToSend,
         });
         groupId = group.id;
       }
@@ -97,6 +122,7 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       const fields = serverFieldErrors(err);
       if (fields.name) setNameError(fields.name);
       if (fields.description) setDescriptionError(fields.description);
+      if (fields.poll_interval_seconds) setPollError(fields.poll_interval_seconds);
       setSaveError((err as Error).message);
       return;
     }
@@ -109,6 +135,13 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       const failure = await dependsOn.save(groupId);
       if (failure) {
         setSaveError(`The group was saved, but not what its hosts depend on: ${failure}`);
+        return;
+      }
+    }
+    if (polledBy.dirty) {
+      const failure = await polledBy.save(groupId);
+      if (failure) {
+        setSaveError(`The group was saved, but not which poller polls it: ${failure}`);
         return;
       }
     }
@@ -194,6 +227,17 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
             />
             <FieldError>{descriptionError}</FieldError>
           </div>
+          <PollIntervalField
+            id={`${formId}-poll-interval`}
+            value={pollText}
+            onChange={(text) => {
+              setPollText(text);
+              setPollError(null);
+            }}
+            onBlur={() => setPollError(parsePollInterval(pollText, HARD_MIN_POLL_INTERVAL).error)}
+            error={pollError}
+            inherits="the global interval"
+          />
           <DependsOnField
             id={`${formId}-depends-on`}
             selfId={null}
@@ -202,6 +246,16 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
             savedRows={dependsOn.savedRows}
             help="Optional. Hosts every host of this group is reached through (a remote site's WAN router), unless a host names its own. When they are all down, the group's hosts are reported unreachable behind them."
           />
+          {polledBy.visible && (
+            <PolledByField
+              id={`${formId}-polled-by`}
+              kind="group"
+              value={polledBy.value}
+              onChange={polledBy.setValue}
+              choices={polledBy.choices}
+              canEdit={polledBy.canEdit}
+            />
+          )}
         </fieldset>
         <CustomDataSection objectType="group" draft={draft} canCreateTags />
       </form>

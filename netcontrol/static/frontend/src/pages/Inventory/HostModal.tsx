@@ -6,6 +6,7 @@ import { useVlans, useVrfs } from '@/api/networkObjects';
 import { Callout } from '@/components/Callout';
 import { CustomDataSection } from '@/components/CustomDataSection';
 import { DependsOnField } from '@/components/DependsOnField';
+import { PolledByField } from '@/components/PolledByField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import {
@@ -28,9 +29,16 @@ import {
 import { DEFAULT_DEVICE_TYPE, DEVICE_TYPES } from '@/lib/deviceTypes';
 import { hostNetworkBody } from '@/lib/networkObjects';
 import { useObjectScope } from '@/lib/objectScope';
+import {
+  HARD_MIN_POLL_INTERVAL,
+  parsePollInterval,
+  pollIntervalText,
+  pollIntervalToSend,
+} from '@/lib/pollInterval';
 import { pickFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
 import { useDependsOnDraft } from '@/lib/useDependsOnDraft';
+import { usePolledByDraft } from '@/lib/usePolledByDraft';
 
 import { type DeviceFieldErrors, DeviceModelFields } from './DeviceModelFields';
 import {
@@ -48,6 +56,7 @@ interface HostFormErrors {
   awsInstanceId?: string;
   vrf?: string;
   vlan?: string;
+  pollInterval?: string;
   save?: string;
 }
 
@@ -59,6 +68,7 @@ const HOST_FIELD_ERRORS: Record<string, keyof HostFormErrors> = {
   aws_instance_id: 'awsInstanceId',
   vrf_name: 'vrf',
   vlan_id: 'vlan',
+  poll_interval_seconds: 'pollInterval',
 };
 
 interface Props {
@@ -78,6 +88,8 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
   const draft = useCustomDataDraft('host', isEdit ? { type: 'host', id: host.id } : null);
   // Manual "depends on" parents (host down root cause), saved after the host.
   const dependsOn = useDependsOnDraft('host', isEdit ? host.id : null);
+  // Which remote poller polls the host (docs/remote-pollers.md), saved after the host.
+  const polledBy = usePolledByDraft('host', isEdit ? host.id : null);
   // Set once the host itself is saved; a retry after a failed custom-data
   // save then sends only the custom data.
   const [savedId, setSavedId] = useState<number | null>(null);
@@ -102,6 +114,8 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
   // '' = the host uses its group's profile.
   const savedSnmpProfileId = host?.snmp_profile_id ?? '';
   const [snmpProfileId, setSnmpProfileId] = useState(savedSnmpProfileId);
+  // '' = the host uses its group's poll interval (else the global one).
+  const [pollText, setPollText] = useState(pollIntervalText(host?.poll_interval_seconds));
   const profilesQ = useSnmpProfiles();
   const testSnmp = useTestHostSnmpProfile();
   const [snmpTest, setSnmpTest] = useState<SnmpTestOutcome | null>(null);
@@ -149,8 +163,12 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
     if (instanceId && !isAwsInstanceId(instanceId)) {
       next.awsInstanceId = 'AWS instance ID must look like i-0123456789abcdef0.';
     }
+    // The server checks the minimum interval set in Settings > Monitoring.
+    const poll = parsePollInterval(pollText, HARD_MIN_POLL_INTERVAL);
+    if (poll.error) next.pollInterval = poll.error;
     setErrors(next);
-    if (next.hostname || next.ip || next.awsInstanceId) return;
+    if (next.hostname || next.ip || next.awsInstanceId || next.pollInterval) return;
+    const pollToSend = pollIntervalToSend(host?.poll_interval_seconds, poll.value, isEdit);
     const deviceFields = changedHostDeviceFields(deviceInitial, device);
     const network = hostNetworkBody(
       isEdit && host ? { vrf_name: host.vrf_name, vlan_id: host.vlan_id } : null,
@@ -173,6 +191,7 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
           group_id: selectedGroupId,
           aws_instance_id: instanceId,
           snmp_profile_id: snmpProfileToSend,
+          poll_interval_seconds: pollToSend,
           device: deviceFields,
           network,
         });
@@ -185,6 +204,7 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
           device_type: deviceType,
           aws_instance_id: instanceId,
           snmp_profile_id: snmpProfileToSend,
+          ...(pollToSend != null ? { poll_interval_seconds: pollToSend } : {}),
           device: deviceFields,
           network,
         });
@@ -212,6 +232,13 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
       const failure = await dependsOn.save(hostId);
       if (failure) {
         setErrors({ save: `The host was saved, but not what it depends on: ${failure}` });
+        return;
+      }
+    }
+    if (polledBy.dirty) {
+      const failure = await polledBy.save(hostId);
+      if (failure) {
+        setErrors({ save: `The host was saved, but not which poller polls it: ${failure}` });
         return;
       }
     }
@@ -421,6 +448,22 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
               </div>
             )}
           </div>
+          <PollIntervalField
+            id={`${formId}-poll-interval`}
+            value={pollText}
+            onChange={(text) => {
+              setPollText(text);
+              setErrors((prev) => ({ ...prev, pollInterval: undefined }));
+            }}
+            onBlur={() =>
+              setErrors((prev) => ({
+                ...prev,
+                pollInterval: parsePollInterval(pollText, HARD_MIN_POLL_INTERVAL).error ?? undefined,
+              }))
+            }
+            error={errors.pollInterval}
+            inherits="the group's interval, else the global one"
+          />
           {isEdit && (
             <div className="form-group">
               <label className="form-label" htmlFor={`${formId}-group`}>Group</label>
@@ -447,6 +490,17 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
             groupParents={dependsOn.groupParents}
             help="Optional. Hosts this one is reached through (a WAN router, a firewall) when no CDP / LLDP link shows it. When they are all down, this host is reported unreachable behind them, without a page of its own. Empty uses the group's."
           />
+          {polledBy.visible && (
+            <PolledByField
+              id={`${formId}-polled-by`}
+              kind="host"
+              value={polledBy.value}
+              onChange={polledBy.setValue}
+              choices={polledBy.choices}
+              canEdit={polledBy.canEdit}
+              groupPollerId={polledBy.groupPollerId}
+            />
+          )}
           <section className="custom-data-section">
             <h4 className="custom-data-section-title">Device</h4>
             <DeviceModelFields

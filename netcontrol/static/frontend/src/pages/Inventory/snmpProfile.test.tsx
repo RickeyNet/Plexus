@@ -38,6 +38,7 @@ vi.mock('@/api/inventory', async (importOriginal) => {
 });
 vi.mock('@/api/auth', () => ({
   useAuthStatus: () => ({ data: { role: 'admin', object_scope: { restricted: false, write_group_ids: [] } } }),
+  useIsAdmin: () => true,
 }));
 // The real Modal portals into document.body; render it in place.
 vi.mock('@/components/Modal', () => ({

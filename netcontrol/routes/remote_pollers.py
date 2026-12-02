@@ -1,0 +1,580 @@
+"""Remote polling agents: the admin API, the group / host assignment API and
+the poller API (docs/remote-pollers.md).
+
+Three routers, registered in ``app.py``:
+
+* ``admin_router`` (admin only): list, create (the token is answered once),
+  rename, enable / disable, rotate the token, delete.
+* ``router`` (``inventory`` feature, object scope): the pollers' names for
+  the group and host forms, and which poller polls a group or a host. Reads
+  follow the group / host scope; a change is admin only, since it decides
+  which machine receives the group's SNMP credentials.
+* ``poller_router``: ``/api/poller/v1/*``, authenticated by a poller token
+  and nothing else (no session, no API token; ``app.py`` lists the paths
+  with the webhook receivers: no session, no CSRF, rate limited on their own
+  per-address budget). It answers only over HTTPS (``X-Forwarded-Proto``
+  behind a reverse proxy, as for the session cookie's scheme) unless
+  ``PLEXUS_POLLER_ALLOW_HTTP`` is set for a lab. A disabled or deleted
+  poller is refused at once (401).
+
+A poller's results are processed as a central poll's
+(``monitoring._process_poll_result``, then the host down evaluation) after
+``remote_poller_protocol.clean_result`` rebuilt each one. A poller can
+write polls only for its own hosts; results for any other host are refused,
+counted and logged. Of several results of one host in a POST only the
+newest is stored, and one older than ``STALE_AFTER_INTERVALS`` of the
+host's poll intervals is dropped: the stored series (rates, availability
+transitions) are timed by central's clock when they are stored.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+from typing import Any, Literal
+
+import routes.database as db
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+import netcontrol.routes.monitoring as monitoring
+import netcontrol.routes.state as state
+from netcontrol import remote_pollers
+from netcontrol.managed_targets import split_by_confirmation
+from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
+from netcontrol.object_scope import require_group, require_host, scope_exempt, scoped
+from netcontrol.remote_poller_protocol import (
+    ALLOW_HTTP_ENV,
+    MAX_CLOCK_AHEAD_SECONDS,
+    MAX_RESULTS_BODY_BYTES,
+    MAX_RESULTS_PER_BATCH,
+    PROTOCOL_VERSION,
+    RESULTS_PATH,
+    TOKEN_PREFIX,
+    VERSION_HEADER,
+    WORK_PATH,
+    InvalidResult,
+    clean_agent_report,
+    clean_result,
+    clean_version,
+    extra_result_keys,
+    truthy,
+    work_settings,
+)
+from netcontrol.routes.metrics_engine import resolve_oids_for_device
+from netcontrol.routes.shared import _audit, _corr_id, _request_scheme, _session_user, admin_session, read_bounded_body
+from netcontrol.routes.snmp import _resolve_snmp_secrets
+from netcontrol.telemetry import configure_logging, redact_value
+
+router = APIRouter()
+admin_router = APIRouter()
+poller_router = APIRouter()
+LOGGER = configure_logging("plexus.remote_pollers")
+
+NAME_MAX = 100
+DESCRIPTION_MAX = 500
+# A result older than this many poll intervals of its host (at least
+# STALE_MIN_SECONDS) is not stored.
+STALE_AFTER_INTERVALS = 2
+STALE_MIN_SECONDS = 600.0
+# The SNMP settings a poller receives (enable_inferred_topology and the
+# like are central's).
+_SNMP_KEYS = ("enabled", "version", "community", "port", "timeout_seconds", "retries", "v3", "_secret_error")
+_POLLER_NOT_FOUND = "Remote poller not found"
+_AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
+
+
+# ── Models ───────────────────────────────────────────────────────────────────
+
+
+class PollerCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=NAME_MAX)
+    description: str = Field(default="", max_length=DESCRIPTION_MAX)
+
+
+class PollerUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
+    description: str | None = Field(default=None, max_length=DESCRIPTION_MAX)
+    enabled: bool | None = None
+
+
+class GroupPollerUpdate(BaseModel):
+    poller_id: int | None = None
+
+
+class HostPollerUpdate(BaseModel):
+    mode: Literal["inherit", "central", "poller"] = "inherit"
+    poller_id: int | None = None
+
+
+# ── Helpers ──────────────────────────────────────────────────────────────────
+
+
+def _new_token() -> tuple[str, str, str]:
+    """``(token, its hash, display prefix)``: the token generator of the MCP
+    tokens with the poller prefix."""
+    plaintext, digest, _prefix = generate_token(TOKEN_PREFIX)
+    return plaintext, digest, plaintext[: len(TOKEN_PREFIX) + 6]
+
+
+def _public(row: dict, state_name: str, host_count: int) -> dict:
+    """A poller row as the admin API answers it (never the token hash)."""
+    return {
+        "id": row["id"],
+        "name": row["name"],
+        "description": row["description"],
+        "enabled": row["enabled"],
+        "state": state_name,
+        "token_prefix": row["token_prefix"],
+        "created_by": row["created_by"],
+        "created_at": row["created_at"],
+        "token_rotated_at": row["token_rotated_at"],
+        "last_seen_at": row["last_seen_at"],
+        "agent_version": row["agent_version"],
+        "last_address": row["last_address"],
+        "last_counts": row["last_counts"],
+        "last_error": row["last_error"],
+        "host_count": host_count,
+    }
+
+
+async def _host_counts() -> dict[int, int]:
+    """Hosts assigned to each poller, enabled or not."""
+    hosts = split_by_confirmation(await db.get_all_hosts())[0]
+    groups, own, pollers = await db.get_poller_assignment_rows()
+    counts: dict[int, int] = {}
+    for poller_id in remote_pollers.effective_pollers(hosts, groups, own, pollers).values():
+        counts[poller_id] = counts.get(poller_id, 0) + 1
+    return counts
+
+
+async def _poller_payload(row: dict) -> dict:
+    counts = await _host_counts()
+    state_name = remote_pollers.poller_state(row, time.time(), remote_pollers.offline_after_seconds())
+    return _public(row, state_name, counts.get(row["id"], 0))
+
+
+async def _require_poller(poller_id: int) -> dict:
+    row = await db.get_remote_poller(poller_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail=_POLLER_NOT_FOUND)
+    return row
+
+
+async def _check_name(name: str, exclude_id: int | None = None) -> str:
+    cleaned = name.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if await db.remote_poller_name_taken(cleaned, exclude_id):
+        raise HTTPException(status_code=409, detail=f"A remote poller named '{cleaned}' exists already")
+    return cleaned
+
+
+async def _check_poller_id(poller_id: int | None) -> None:
+    if poller_id is not None and await db.get_remote_poller(poller_id) is None:
+        raise HTTPException(status_code=400, detail=_POLLER_NOT_FOUND)
+
+
+# ── Admin API ────────────────────────────────────────────────────────────────
+
+
+@admin_router.get("/api/admin/remote-pollers")
+@scoped("admin")
+async def list_pollers() -> dict:
+    """Every poller with its state (online, offline, disabled, never) and
+    how many hosts it is assigned."""
+    rows = await db.list_remote_pollers()
+    counts = await _host_counts()
+    now = time.time()
+    threshold = remote_pollers.offline_after_seconds()
+    return {
+        "pollers": [_public(r, remote_pollers.poller_state(r, now, threshold), counts.get(r["id"], 0)) for r in rows],
+        "offline_after_seconds": threshold,
+        "allow_http": truthy(os.getenv(ALLOW_HTTP_ENV)),
+    }
+
+
+@admin_router.post("/api/admin/remote-pollers", status_code=201)
+@scoped("admin")
+async def create_poller(body: PollerCreate, request: Request) -> dict:
+    """Register a poller; its token is in this answer and never again."""
+    name = await _check_name(body.name)
+    token, digest, prefix = _new_token()
+    poller_id = await db.create_remote_poller(name, body.description.strip(), digest, prefix, _session_user(request))
+    await _audit(
+        "monitoring",
+        "remote_poller.created",
+        user=_session_user(request),
+        detail=f"poller_id={poller_id} name={name}",
+        correlation_id=_corr_id(request),
+    )
+    return {"poller": await _poller_payload(await _require_poller(poller_id)), "token": token}
+
+
+@admin_router.put("/api/admin/remote-pollers/{poller_id}")
+@scoped("admin")
+async def update_poller(poller_id: int, body: PollerUpdate, request: Request) -> dict:
+    """Rename, describe, enable or disable a poller. A disabled poller is
+    refused at once and its hosts are polled centrally."""
+    row = await _require_poller(poller_id)
+    name = await _check_name(body.name, poller_id) if body.name is not None else None
+    description = body.description.strip() if body.description is not None else None
+    await db.update_remote_poller(poller_id, name=name, description=description, enabled=body.enabled)
+    if body.enabled is not None and body.enabled != row["enabled"]:
+        await _audit(
+            "monitoring",
+            "remote_poller.enabled" if body.enabled else "remote_poller.disabled",
+            user=_session_user(request),
+            detail=f"poller_id={poller_id} name={name or row['name']}",
+            correlation_id=_corr_id(request),
+        )
+        if not body.enabled:
+            await remote_pollers.resolve_offline(poller_id)
+    if (name is not None and name != row["name"]) or (description is not None and description != row["description"]):
+        await _audit(
+            "monitoring",
+            "remote_poller.updated",
+            user=_session_user(request),
+            detail=f"poller_id={poller_id} name={name or row['name']}",
+            correlation_id=_corr_id(request),
+        )
+    return {"poller": await _poller_payload(await _require_poller(poller_id))}
+
+
+@admin_router.post("/api/admin/remote-pollers/{poller_id}/token")
+@scoped("admin")
+async def rotate_poller_token(poller_id: int, request: Request) -> dict:
+    """A new token for the poller; the old one stops working at once. The
+    token is in this answer and never again."""
+    row = await _require_poller(poller_id)
+    token, digest, prefix = _new_token()
+    await db.set_remote_poller_token(poller_id, digest, prefix)
+    await _audit(
+        "monitoring",
+        "remote_poller.token_rotated",
+        user=_session_user(request),
+        detail=f"poller_id={poller_id} name={row['name']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"poller": await _poller_payload(await _require_poller(poller_id)), "token": token}
+
+
+@admin_router.delete("/api/admin/remote-pollers/{poller_id}")
+@scoped("admin")
+async def delete_poller(poller_id: int, request: Request) -> dict:
+    """Delete a poller and its assignments; its hosts are polled centrally."""
+    row = await _require_poller(poller_id)
+    await remote_pollers.resolve_offline(poller_id)
+    await db.delete_remote_poller(poller_id)
+    await _audit(
+        "monitoring",
+        "remote_poller.deleted",
+        user=_session_user(request),
+        detail=f"poller_id={poller_id} name={row['name']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"deleted": poller_id}
+
+
+# ── Assignments (inventory) ──────────────────────────────────────────────────
+
+
+@router.get("/api/remote-pollers")
+@scope_exempt("the names of the remote pollers only, for the group and host forms")
+async def poller_choices() -> list[dict]:
+    """The pollers a group or host can be assigned to."""
+    return [{"id": r["id"], "name": r["name"], "enabled": r["enabled"]} for r in await db.list_remote_pollers()]
+
+
+@router.get("/api/inventory/{group_id}/poller")
+@scoped("group")
+async def get_group_poller(group_id: int, request: Request) -> dict:
+    """The poller that polls the group's hosts (None: central)."""
+    await require_group(request, group_id)
+    groups, _own, _pollers = await db.get_poller_assignment_rows()
+    return {"group_id": group_id, "poller_id": groups.get(group_id)}
+
+
+@router.put("/api/inventory/{group_id}/poller")
+@scoped("group")
+async def set_group_poller(
+    group_id: int, body: GroupPollerUpdate, request: Request, _admin: dict = Depends(admin_session)
+) -> dict:
+    """Assign the group to a poller (``null``: central). Admin only."""
+    await require_group(request, group_id, write=True)
+    await _check_poller_id(body.poller_id)
+    groups, _own, _pollers = await db.get_poller_assignment_rows()
+    if groups.get(group_id) != body.poller_id:
+        await db.set_group_poller(group_id, body.poller_id)
+        await _audit(
+            "monitoring",
+            "remote_poller.assignment",
+            user=_session_user(request),
+            detail=f"group_id={group_id} poller_id={body.poller_id if body.poller_id is not None else 'central'}",
+            correlation_id=_corr_id(request),
+        )
+    return {"group_id": group_id, "poller_id": body.poller_id}
+
+
+async def _host_poller_payload(host: dict) -> dict:
+    groups, own, pollers = await db.get_poller_assignment_rows()
+    host_id = int(host["id"])
+    group_id = host.get("group_id")
+    if host_id not in own:
+        mode, poller_id = remote_pollers.MODE_INHERIT, None
+    elif own[host_id] is None:
+        mode, poller_id = remote_pollers.MODE_CENTRAL, None
+    else:
+        mode, poller_id = remote_pollers.MODE_POLLER, own[host_id]
+    enabled = [pid for pid, p in pollers.items() if p["enabled"]]
+    effective = remote_pollers.effective_pollers([host], groups, own, enabled).get(host_id)
+    return {
+        "host_id": host_id,
+        "mode": mode,
+        "poller_id": poller_id,
+        "group_poller_id": groups.get(int(group_id)) if group_id is not None else None,
+        "effective_poller_id": effective,
+    }
+
+
+@router.get("/api/hosts/{host_id}/poller")
+@scoped("host")
+async def get_host_poller(host_id: int, request: Request) -> dict:
+    """The host's own choice (``inherit``, ``central`` or ``poller``), its
+    group's poller and the poller that polls it now (None: central)."""
+    return await _host_poller_payload(await require_host(request, host_id))
+
+
+@router.put("/api/hosts/{host_id}/poller")
+@scoped("host")
+async def set_host_poller(
+    host_id: int, body: HostPollerUpdate, request: Request, _admin: dict = Depends(admin_session)
+) -> dict:
+    """Set the host's own choice. Admin only."""
+    host = await require_host(request, host_id, write=True)
+    if body.mode == remote_pollers.MODE_POLLER and body.poller_id is None:
+        raise HTTPException(status_code=400, detail="Choose a remote poller")
+    poller_id = body.poller_id if body.mode == remote_pollers.MODE_POLLER else None
+    await _check_poller_id(poller_id)
+    before = await _host_poller_payload(host)
+    if (before["mode"], before["poller_id"]) != (body.mode, poller_id):
+        await db.set_host_poller(host_id, body.mode, poller_id)
+        await _audit(
+            "monitoring",
+            "remote_poller.assignment",
+            user=_session_user(request),
+            detail=f"host_id={host_id} mode={body.mode} poller_id={poller_id if poller_id is not None else '-'}",
+            correlation_id=_corr_id(request),
+        )
+    return await _host_poller_payload(host)
+
+
+# ── Poller API ───────────────────────────────────────────────────────────────
+
+
+def _refuse(status: int, code: str, message: str) -> HTTPException:
+    headers = _AUTH_HEADERS if status == 401 else None
+    return HTTPException(status_code=status, detail={"code": code, "message": message}, headers=headers)
+
+
+async def _authenticate(request: Request) -> dict:
+    """The poller a request comes from: HTTPS (unless allowed for a lab),
+    a bearer poller token whose hash matches an enabled poller. Nothing
+    else authenticates here."""
+    if _request_scheme(request) != "https" and not truthy(os.getenv(ALLOW_HTTP_ENV)):
+        raise _refuse(403, "https_required", "The poller API answers over HTTPS only")
+    token = extract_bearer(request.headers.get("authorization", ""))
+    if not token.startswith(TOKEN_PREFIX) or len(token) > 200:
+        raise _refuse(401, "invalid_token", "Missing or invalid poller token")
+    digest = hash_token(token)
+    row = await db.get_remote_poller_by_token_hash(digest)
+    if row is None or not secrets.compare_digest(str(row.get("token_hash") or ""), digest) or not row["enabled"]:
+        raise _refuse(401, "invalid_token", "Missing or invalid poller token")
+    return row
+
+
+async def _check_in(request: Request, poller: dict, *, counts: dict | None = None, error: str | None = None) -> None:
+    """Record the check-in and resolve the poller's offline alert."""
+    address = (request.client.host if request.client else "")[:64]
+    version = clean_version(request.headers.get(VERSION_HEADER))
+    await db.record_remote_poller_check_in(
+        poller["id"], address=address, agent_version=version or None, counts=counts, error=error
+    )
+    await remote_pollers.resolve_offline(poller["id"])
+
+
+async def _poller_targets(poller_id: int) -> list[tuple[dict, Any, dict]]:
+    """The poll targets (``monitoring._build_poll_targets``) this poller polls."""
+    targets = await monitoring._build_poll_targets()
+    assigned, _pollers = await remote_pollers.assigned_pollers(t[0] for t in targets)
+    return [t for t in targets if assigned.get(int(t[0]["id"])) == poller_id]
+
+
+@poller_router.get(WORK_PATH, include_in_schema=False)
+async def poller_work(request: Request) -> JSONResponse:
+    """The poller's hosts with what a poll needs: address, device type,
+    effective interval and SNMP settings with their credentials (never an
+    SSH credential), the collection settings, the OID map of each device
+    type and the hosts a manual poll asked for."""
+    poller = await _authenticate(request)
+    await _check_in(request, poller)
+    config = state.MONITORING_CONFIG
+    settings = work_settings(config, state.MONITORING_DEFAULTS)
+    targets = await _poller_targets(poller["id"]) if settings.get("enabled") else []
+    ids = {int(h["id"]) for h, _cred, _cfg in targets}
+    poll_now = sorted(set(await db.take_remote_poller_poll_now(poller["id"])) & ids)
+    oid_maps: dict[str, dict] = {}
+    hosts: list[dict] = []
+    for host, _cred, snmp_cfg in targets:
+        device_type = str(host.get("device_type") or "cisco_ios")
+        if device_type != "icmp_only" and device_type not in oid_maps:
+            oid_maps[device_type] = {k: v for k, v in (await resolve_oids_for_device(device_type)).items() if v}
+        snmp = {"enabled": False}
+        if snmp_cfg.get("enabled"):
+            resolved = await _resolve_snmp_secrets(snmp_cfg)
+            snmp = {key: resolved[key] for key in _SNMP_KEYS if key in resolved}
+        hosts.append(
+            {
+                "id": int(host["id"]),
+                "hostname": str(host.get("hostname") or ""),
+                "ip_address": str(host.get("ip_address") or ""),
+                "device_type": device_type,
+                "fdm_api_enabled": bool(host.get("fdm_api_enabled")),
+                "poll_interval_seconds": int(
+                    host.get(monitoring._EFFECTIVE_INTERVAL_KEY) or settings["interval_seconds"]
+                ),
+                "snmp": snmp,
+            }
+        )
+    body = {
+        "protocol": PROTOCOL_VERSION,
+        "poller": {"id": poller["id"], "name": poller["name"]},
+        "settings": settings,
+        "oid_maps": oid_maps,
+        "hosts": hosts,
+        "poll_now": poll_now,
+        "server_time": time.time(),
+    }
+    return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+
+def _stale_after(host: dict) -> float:
+    interval = float(host.get(monitoring._EFFECTIVE_INTERVAL_KEY) or 0)
+    return max(STALE_MIN_SECONDS, STALE_AFTER_INTERVALS * interval)
+
+
+@poller_router.post(RESULTS_PATH, include_in_schema=False)
+async def poller_results(request: Request) -> JSONResponse:
+    """A batch of the poller's results, stored and evaluated as central
+    polls of the same hosts. A POST with no result is a heartbeat."""
+    poller = await _authenticate(request)
+    raw = await read_bounded_body(request, MAX_RESULTS_BODY_BYTES)
+    if raw is None:
+        raise _refuse(413, "too_large", f"The body is larger than {MAX_RESULTS_BODY_BYTES} bytes")
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise _refuse(415, "unsupported_media_type", "Send application/json")
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get("results", []), list):
+        raise _refuse(400, "bad_request", "The body must be an object with a results list")
+    entries = payload.get("results") or []
+    if len(entries) > MAX_RESULTS_PER_BATCH:
+        raise _refuse(413, "too_many_results", f"Send at most {MAX_RESULTS_PER_BATCH} results per request")
+    report = clean_agent_report(payload.get("agent"))
+    outcome = await _store_results(poller, entries)
+    counts = {**report["counts"], **{f"central_{k}": v for k, v in outcome.items()}}
+    await _check_in(request, poller, counts=counts, error=report["errors"][0] if report["errors"] else "")
+    return JSONResponse(outcome)
+
+
+async def _store_results(poller: dict, entries: list) -> dict[str, int]:
+    """Check each entry and store the newest valid result of each of the
+    poller's hosts as a central poll. Returns the counts."""
+    counts = {
+        "accepted": 0,
+        "rejected": 0,
+        "invalid": 0,
+        "superseded": 0,
+        "stale": 0,
+        "dropped_keys": 0,
+        "alerts_created": 0,
+    }
+    if not entries:
+        return counts
+    mine = {int(h["id"]): h for h, _cred, _cfg in await _poller_targets(poller["id"])}
+    now = time.time()
+    newest: dict[int, tuple[float, Any]] = {}
+    rejected: list[int] = []
+    for entry in entries:
+        host_id = entry.get("host_id") if isinstance(entry, dict) else None
+        polled_at = entry.get("polled_at") if isinstance(entry, dict) else None
+        if (
+            isinstance(host_id, bool)
+            or not isinstance(host_id, int)
+            or isinstance(polled_at, bool)
+            or not isinstance(polled_at, (int, float))
+            or polled_at > now + MAX_CLOCK_AHEAD_SECONDS
+        ):
+            counts["invalid"] += 1
+            continue
+        if host_id not in mine:
+            counts["rejected"] += 1
+            rejected.append(host_id)
+            continue
+        previous = newest.get(host_id)
+        if previous is not None:
+            counts["superseded"] += 1
+            if previous[0] >= polled_at:
+                continue
+        newest[host_id] = (float(polled_at), entry.get("result"))
+    if rejected:
+        LOGGER.warning(
+            "remote poller %s sent results for %d host(s) it does not poll: %s",
+            poller["name"],
+            len(rejected),
+            ", ".join(str(h) for h in sorted(set(rejected))[:10]),
+        )
+    if not newest:
+        return counts
+    if not state.MONITORING_CONFIG.get("enabled"):
+        counts["stale"] += len(newest)
+        return counts
+    alert_rules = await db.get_alert_rules(enabled_only=True)
+    suppressions = await db.get_active_alert_suppressions()
+    extra = extra_result_keys()
+    for host_id, (polled_at, raw_result) in sorted(newest.items()):
+        host = mine[host_id]
+        if now - polled_at > _stale_after(host):
+            counts["stale"] += 1
+            continue
+        try:
+            result, dropped = clean_result(host_id, raw_result, extra)
+        except InvalidResult as exc:
+            counts["invalid"] += 1
+            LOGGER.warning("remote poller %s: result for host %s refused: %s", poller["name"], host_id, exc)
+            continue
+        counts["dropped_keys"] += dropped
+        try:
+            counts["alerts_created"] += await monitoring._process_poll_result(
+                host, result, alert_rules, suppressions=suppressions
+            )
+            counts["accepted"] += 1
+        except Exception as exc:  # one host's persistence must not abort the batch
+            counts["invalid"] += 1
+            LOGGER.warning(
+                "remote poller %s: storing the result for host %s failed: %s",
+                poller["name"],
+                host_id,
+                redact_value(str(exc)),
+            )
+    if counts["accepted"]:
+        try:
+            counts["alerts_created"] += await monitoring._evaluate_host_reachability(suppressions)
+        except Exception as exc:
+            LOGGER.warning("remote poller %s: host down evaluation failed: %s", poller["name"], redact_value(str(exc)))
+    return counts

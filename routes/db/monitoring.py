@@ -313,7 +313,9 @@ async def get_latest_monitoring_polls(
                        {detail_cols},
                        h.hostname, h.ip_address, h.device_type, h.group_id,
                        h.model, h.software_version, h.status AS host_status,
-                       h.last_seen, g.name AS group_name
+                       h.last_seen, g.name AS group_name,
+                       h.poll_interval_seconds AS host_poll_interval_seconds,
+                       g.poll_interval_seconds AS group_poll_interval_seconds
                 FROM hosts h
                 {_LATEST_POLL_JOIN}
                 LEFT JOIN inventory_groups g ON g.id = h.group_id

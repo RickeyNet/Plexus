@@ -431,7 +431,9 @@ def test_migration_0072_moves_name_uniqueness_to_siblings():
             )
         }
         return {
-            "columns": await pg_raw.table_columns("inventory_groups"),
+            # Sorted: re-adding parent_id puts it after the columns of later
+            # migrations (poll_interval_seconds, 0156).
+            "columns": sorted(await pg_raw.table_columns("inventory_groups")),
             "indexes": indexes,
             "constraints": constraints,
         }

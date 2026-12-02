@@ -7,6 +7,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
+import type { PollRowPoller } from './remotePollers';
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -49,6 +50,12 @@ export interface MonitoringPoll {
   down_since?: string | null;
   /** For `unreachable`: the names of the down hosts it is behind. */
   unreachable_behind?: string[];
+  /** The host's effective poll interval in seconds (latest-poll list only). */
+  poll_interval_seconds?: number;
+  /** Where that interval comes from: the host's own, its group's or the global one. */
+  poll_interval_source?: 'host' | 'group' | 'global';
+  /** The remote poller that polls the host (latest-poll list only); null when polled centrally. */
+  poller?: PollRowPoller | null;
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
@@ -331,8 +338,10 @@ export interface CapacityPlanningResponse {
 
 export interface PollNowEvent {
   /** `error`: the poll did not run (another poll started first); see `error`. */
-  type: 'start' | 'host_done' | 'host_error' | 'done' | 'error';
+  /** `remote`: hosts left to remote pollers, which were asked to poll them; see `message`. */
+  type: 'start' | 'host_done' | 'host_error' | 'done' | 'error' | 'remote';
   error?: string;
+  message?: string;
   total_hosts?: number;
   completed?: number;
   hostname?: string;
@@ -404,6 +413,8 @@ export function useMonitoringPollHistory(hostId: number | null, limit = 50) {
 }
 
 export interface MonitoringAlertsQuery {
+  /** Only the alerts of this host. */
+  host_id?: number | null;
   acknowledged?: boolean | null;
   severity?: string;
   /** Hostname, message or metric contains this (server side). */
@@ -428,6 +439,7 @@ export function monitoringAlertsPath(q: MonitoringAlertsQuery): string {
 /** Monitoring alerts, newest first, one server page (filtered on the server). */
 export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   const query = {
+    ...(params.host_id != null ? { host_id: params.host_id } : {}),
     acknowledged: params.acknowledged ?? null,
     severity: params.severity ?? '',
     q: params.q ?? '',

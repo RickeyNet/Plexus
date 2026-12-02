@@ -37,6 +37,9 @@ const ChangeLogRetentionSection = lazy(() =>
 );
 const LoggingTab = lazy(() => import('./LoggingTab').then((m) => ({ default: m.LoggingTab })));
 const MonitoringTab = lazy(() => import('./MonitoringTab').then((m) => ({ default: m.MonitoringTab })));
+const RemotePollersSection = lazy(() =>
+  import('./RemotePollersSection').then((m) => ({ default: m.RemotePollersSection })),
+);
 const CertificateSettingsSection = lazy(() =>
   import('./CertificateSettingsSection').then((m) => ({ default: m.CertificateSettingsSection })),
 );
@@ -339,7 +342,13 @@ export function Settings() {
               {tab === 'logging' && <LoggingTab />}
               {tab === 'siem' && <SiemTab />}
               {tab === 'discovery' && <DiscoveryTab />}
-              {tab === 'monitoring' && <MonitoringTab />}
+              {tab === 'monitoring' && (
+                <div className="stack">
+                  <MonitoringTab />
+                  <CertificateSettingsSection />
+                  <RemotePollersSection />
+                </div>
+              )}
               {tab === 'netflow' && <NetFlowTab />}
               {tab === 'event-receivers' && <EventReceiversTab />}
               {tab === 'notifications' && <NotificationsTab />}

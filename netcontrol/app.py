@@ -53,6 +53,7 @@ from netcontrol.mcp.server import build_mcp_app
 from netcontrol.object_scope import request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
+from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
 from netcontrol.routes import notification_channels, object_changes, siem_forwarder, webhooks
 from netcontrol.routes.admin import (
     AdminAccessGroupCreateRequest,
@@ -347,6 +348,11 @@ from netcontrol.routes.playbooks import (
 )
 from netcontrol.routes.plugins import mount_plugin_routers, router as plugins_router
 from netcontrol.routes.qos import router as qos_router
+from netcontrol.routes.remote_pollers import (
+    admin_router as remote_pollers_admin_router,
+    poller_router as remote_poller_api_router,
+    router as remote_pollers_router,
+)
 from netcontrol.routes.reporting import (
     _report_scheduler_loop,
     oid_profiles_admin_router,
@@ -969,6 +975,9 @@ SAML_ACS_PATH = "/api/auth/saml/acs"
 # neither; each authenticates its body itself). Unlike PUBLIC_PATHS they stay
 # rate limited, under their own per-IP budget (``api_rate_limit_guard``).
 WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
+# The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
+# same way: each route authenticates a poller token itself, never a session.
+WEBHOOK_PATHS |= REMOTE_POLLER_PATHS
 # Webhook deliveries per rate-limit window per source IP. Meraki bursts when
 # many devices alert at once, so this is above the anonymous write limit.
 WEBHOOK_RATE_LIMIT_MAX = 600
@@ -2777,6 +2786,15 @@ app.include_router(
     host_dependencies_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
 )
+# Remote polling agents (docs/remote-pollers.md): which poller polls a group
+# or host is read with inventory (changed by admins only); managing pollers
+# is admin-only; the poller API authenticates a poller token only.
+app.include_router(
+    remote_pollers_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
+)
+app.include_router(remote_pollers_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(remote_poller_api_router)
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.
 app.include_router(

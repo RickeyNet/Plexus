@@ -1,0 +1,168 @@
+/**
+ * Remote polling agents (docs/remote-pollers.md): the admin list and its
+ * actions, and which poller polls a group or a host.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { apiRequest } from './client';
+
+export type PollerState = 'online' | 'offline' | 'disabled' | 'never';
+
+export interface RemotePoller {
+  id: number;
+  name: string;
+  description: string;
+  enabled: boolean;
+  state: PollerState;
+  token_prefix: string;
+  created_by: string;
+  created_at: string | null;
+  token_rotated_at: string | null;
+  last_seen_at: string | null;
+  agent_version: string;
+  last_address: string;
+  last_counts: Record<string, number>;
+  last_error: string;
+  host_count: number;
+}
+
+export interface RemotePollerList {
+  pollers: RemotePoller[];
+  offline_after_seconds: number;
+  allow_http: boolean;
+}
+
+export interface RemotePollerWithToken {
+  poller: RemotePoller;
+  token: string;
+}
+
+export interface PollerChoice {
+  id: number;
+  name: string;
+  enabled: boolean;
+}
+
+export type HostPollerMode = 'inherit' | 'central' | 'poller';
+
+export interface HostPoller {
+  host_id: number;
+  mode: HostPollerMode;
+  poller_id: number | null;
+  group_poller_id: number | null;
+  effective_poller_id: number | null;
+}
+
+export interface GroupPoller {
+  group_id: number;
+  poller_id: number | null;
+}
+
+/** The remote poller of a Devices row (null: polled centrally). */
+export interface PollRowPoller {
+  id: number;
+  name: string;
+  state: PollerState;
+  last_seen_at: string | null;
+}
+
+export const remotePollerKeys = {
+  list: ['admin', 'remote-pollers'] as const,
+  choices: ['remote-pollers', 'choices'] as const,
+  host: (id: number) => ['remote-pollers', 'host', id] as const,
+  group: (id: number) => ['remote-pollers', 'group', id] as const,
+};
+
+export function useRemotePollers() {
+  return useQuery<RemotePollerList>({
+    queryKey: remotePollerKeys.list,
+    queryFn: ({ signal }) => apiRequest('/admin/remote-pollers', { signal }),
+    refetchInterval: 60_000,
+  });
+}
+
+function useInvalidatePollers() {
+  const qc = useQueryClient();
+  return () => qc.invalidateQueries({ queryKey: ['admin', 'remote-pollers'] }).then(() =>
+    qc.invalidateQueries({ queryKey: ['remote-pollers'] }),
+  );
+}
+
+export function useCreateRemotePoller() {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: (data: { name: string; description: string }) =>
+      apiRequest<RemotePollerWithToken>('/admin/remote-pollers', { method: 'POST', body: data }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useUpdateRemotePoller() {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: ({ id, ...data }: { id: number; name?: string; description?: string; enabled?: boolean }) =>
+      apiRequest<{ poller: RemotePoller }>(`/admin/remote-pollers/${id}`, { method: 'PUT', body: data }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRotateRemotePollerToken() {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: (id: number) =>
+      apiRequest<RemotePollerWithToken>(`/admin/remote-pollers/${id}/token`, { method: 'POST' }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteRemotePoller() {
+  const invalidate = useInvalidatePollers();
+  return useMutation({
+    mutationFn: (id: number) => apiRequest(`/admin/remote-pollers/${id}`, { method: 'DELETE' }),
+    onSuccess: invalidate,
+  });
+}
+
+/** The pollers a group or host can be assigned to (names only). */
+export function usePollerChoices() {
+  return useQuery<PollerChoice[]>({
+    queryKey: remotePollerKeys.choices,
+    queryFn: ({ signal }) => apiRequest('/remote-pollers', { signal }),
+    staleTime: 60_000,
+  });
+}
+
+export function useHostPoller(hostId: number | null) {
+  return useQuery<HostPoller>({
+    queryKey: remotePollerKeys.host(hostId ?? 0),
+    queryFn: ({ signal }) => apiRequest(`/hosts/${hostId}/poller`, { signal }),
+    enabled: hostId != null,
+  });
+}
+
+export function useGroupPoller(groupId: number | null) {
+  return useQuery<GroupPoller>({
+    queryKey: remotePollerKeys.group(groupId ?? 0),
+    queryFn: ({ signal }) => apiRequest(`/inventory/${groupId}/poller`, { signal }),
+    enabled: groupId != null,
+  });
+}
+
+/** Save which poller polls a group (null: central) or a host; refreshes the assignment queries. */
+export function useSavePolledBy() {
+  const qc = useQueryClient();
+  return async (
+    owner: { kind: 'host' | 'group'; id: number },
+    choice: { mode: HostPollerMode; poller_id: number | null },
+  ): Promise<void> => {
+    if (owner.kind === 'group') {
+      await apiRequest(`/inventory/${owner.id}/poller`, { method: 'PUT', body: { poller_id: choice.poller_id } });
+    } else {
+      await apiRequest(`/hosts/${owner.id}/poller`, { method: 'PUT', body: choice });
+    }
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ['remote-pollers'] }),
+      qc.invalidateQueries({ queryKey: ['admin', 'remote-pollers'] }),
+    ]);
+  };
+}
