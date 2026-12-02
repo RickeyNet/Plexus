@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 
 import httpx
 import netcontrol.app as app_module
@@ -1284,11 +1285,13 @@ def test_api_build_job_runs_collector_and_stores_snapshot(api, monkeypatch):
     started = api.post(f"/api/sources/{org['id']}/build")
     assert started.status_code == 202, started.text
 
-    job = {}
-    for _ in range(200):
+    # Wait on the clock, not a request count: a loaded CI runner can answer
+    # hundreds of status reads before the build's background task finishes.
+    deadline = time.monotonic() + 30
+    job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
+    while job["status"] == "running" and time.monotonic() < deadline:
+        time.sleep(0.02)
         job = api.get(f"/api/sources/builds/{started.json()['job_id']}").json()
-        if job["status"] != "running":
-            break
     assert job["status"] == "completed", job
     assert job["result"]["summary"]["sites"] == 4
     refreshed = api.get("/api/sources").json()["orgs"][0]

@@ -275,7 +275,7 @@ _AUTHZ_WRITE = re.compile(
 # decorated writers (create_access_group, update_access_group).
 _IN_CALLER_TRANSACTION = {"_replace_inventory_scopes"}
 # inventory_groups columns that do not shape the group tree.
-_NOT_TREE = re.compile(r"UPDATE\s+inventory_groups\s+SET\s+(discovery_credential_id|environment)\s*=")
+_NOT_TREE = re.compile(r"UPDATE\s+inventory_groups\s+SET\s+(discovery_credential_id|environment|poll_interval_seconds|monitoring_mode)\s*=")
 
 
 def _writers(path: Path):
