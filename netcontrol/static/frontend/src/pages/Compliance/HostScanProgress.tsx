@@ -1,7 +1,7 @@
 import { useComplianceScanJob } from '@/api/compliance';
 import { ProgressBar } from '@/components/ProgressBar';
 
-import { ScanBanner } from './ScanBanner';
+import { ScanBanner, ScanPollProblemBanner } from './ScanBanner';
 import { hostScanOutcome, scanPercent } from './scanHelpers';
 
 /**
@@ -21,15 +21,11 @@ export function HostScanProgress({
 }) {
   const job = useComplianceScanJob(jobId);
 
-  if (job.isError) {
-    return (
-      <ScanBanner tone="danger" onDismiss={onDismiss}>
-        The scan job is no longer available (it may have expired). Check Scan Results for its
-        outcome.
-      </ScanBanner>
-    );
-  }
   const data = job.data;
+  // An outcome already read stays on screen whatever a later poll does.
+  if (job.isError && (!data || data.status === 'running')) {
+    return <ScanPollProblemBanner error={job.error} onDismiss={onDismiss} />;
+  }
   if (!data || data.status === 'running') {
     const p = data?.progress;
     const total = p?.hosts_total ?? 0;

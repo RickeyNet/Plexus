@@ -30,6 +30,7 @@ from netcontrol.integrations.link_metrics import DEFAULT_LOOKBACK_SECONDS, align
 from netcontrol.integrations.meraki import dhcp_subnets, vpn_stats, wireless as meraki_wireless
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
 from netcontrol.integrations.meraki.normalize import _device_kind
+from netcontrol.integrations.meraki.payload_cache import is_reusable
 from netcontrol.secret_keys import should_mask
 from netcontrol.telemetry import configure_logging
 
@@ -94,6 +95,8 @@ _LOSS_LATENCY_DELAY_SECONDS = 120
 _MAX_RECORDED_ERRORS = 200
 
 ProgressCallback = Callable[[dict[str, Any]], None]
+# Receives ``(path, scrubbed payload or None)`` of a reusable read.
+RememberCallback = Callable[[str, Any], None]
 
 
 def sanitize_options(raw: object) -> dict[str, Any]:
@@ -143,10 +146,16 @@ def _network_selected(network: dict, options: dict) -> bool:
 class _Collection:
     """Mutable state shared by the concurrent collection tasks."""
 
-    def __init__(self, client: MerakiClient, progress: ProgressCallback | None) -> None:
+    def __init__(
+        self,
+        client: MerakiClient,
+        progress: ProgressCallback | None,
+        remember: RememberCallback | None = None,
+    ) -> None:
         self.client = client
         self.errors: list[dict[str, Any]] = []
         self._progress = progress
+        self._remember = remember
         self.done = 0
         self.total = 0
         self.phase = "starting"
@@ -171,7 +180,10 @@ class _Collection:
         per_page: int | None = None,
         params: dict[str, Any] | None = None,
     ) -> Any:
-        """Best-effort GET: ``None`` when not applicable or failed."""
+        """Best-effort GET: ``None`` when not applicable or failed. A read of
+        a reusable path (``payload_cache.is_reusable``) that answered or was
+        not applicable is passed to ``remember``; a failed one is not."""
+        keep = self._remember if self._remember is not None and params is None and is_reusable(path) else None
         try:
             if paginated:
                 data: Any = await self.client.get_all(path, params=params, per_page=per_page)
@@ -180,10 +192,16 @@ class _Collection:
         except MerakiApiError as exc:
             if exc.status_code not in _NOT_APPLICABLE_STATUSES:
                 self._record_error(scope, path, exc)
+            elif keep is not None:
+                keep(path, None)
             return None
         finally:
             self.done += 1
             self.report()
+        if keep is not None:
+            # Its own scrubbed structure: the build goes on to use the one
+            # returned, and the kept one must not depend on what it does.
+            keep(path, scrub_secrets(data))
         return scrub_secrets(data)
 
     async def run(self, jobs: list[tuple[dict, str, Awaitable[Any]]]) -> None:
@@ -311,14 +329,18 @@ async def collect_organization(
     *,
     metrics_lookback_seconds: int = DEFAULT_LOOKBACK_SECONDS,
     now: datetime | None = None,
+    remember: RememberCallback | None = None,
 ) -> dict[str, Any]:
     """Collect one organization. Raises ``MerakiApiError`` only if the core
     inventory (organization / networks / devices) cannot be read.
     ``metrics_lookback_seconds``: how far back the uplink loss and latency
     are read (the time since the newest sample stored, see
-    ``topology_availability.metrics_lookback_seconds``)."""
+    ``topology_availability.metrics_lookback_seconds``). ``remember``
+    receives ``(path, payload)`` of each reusable configuration read
+    (``payload_cache.is_reusable``) for a later compliance scan; ``None``
+    payload = not applicable."""
     opts = sanitize_options(options)
-    col = _Collection(client, progress)
+    col = _Collection(client, progress, remember)
     org_path = f"organizations/{org_id}"
 
     # ── Phase 1: required org inventory ────────────────────────────────────

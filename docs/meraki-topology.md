@@ -491,6 +491,12 @@ do not need (per-device LLDP/CDP and live port status are the most expensive)
 in the organization's settings. Lower *API requests per second* if other
 tools share the organization's API budget.
 
+Plexus itself counts as one consumer: a collection, a compliance scan and
+the alert poll of one organization take their requests from one schedule,
+so running at the same time they stay inside *API requests per second*
+together. When Meraki answers HTTP 429, all of them wait for its
+`Retry-After`, not only the request that was refused.
+
 Endpoints that do not apply to a network (for example VLANs on a network with
 VLANs disabled) are skipped silently. Anything else that fails - such as an
 endpoint the key lacks access to - is counted as a collection warning and the

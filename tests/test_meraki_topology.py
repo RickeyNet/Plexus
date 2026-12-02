@@ -20,7 +20,7 @@ import httpx
 import netcontrol.app as app_module
 import pytest
 import routes.database as db_module
-from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient, validate_base_url
+from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient, pacer_for_org, validate_base_url
 from netcontrol.integrations.meraki.clients import client_records
 from netcontrol.integrations.meraki.collector import collect_organization, sanitize_options, scrub_secrets
 from netcontrol.integrations.meraki.enrich import enrich_snapshot, load_inventory_index, show_commands_for
@@ -84,6 +84,51 @@ async def test_client_retries_rate_limit_then_succeeds(monkeypatch):
     async with _client(handler) as client:
         assert await client.get("organizations/1") == {"ok": True}
         assert client.stats["rate_limited"] == 2
+
+
+@pytest.mark.asyncio
+async def test_clients_of_one_organization_share_the_request_schedule(monkeypatch):
+    """A collection and a scan of one organization pace themselves on one
+    schedule, and the Retry-After of a 429 holds both."""
+    import netcontrol.integrations.meraki.client as client_module
+
+    sleeps: list[float] = []
+
+    async def _record_sleep(seconds):
+        sleeps.append(seconds)
+
+    monkeypatch.setattr(client_module.asyncio, "sleep", _record_sleep)
+    monkeypatch.setattr(client_module.time, "monotonic", lambda: 100.0)
+    org = {"id": 7, "org_id": "1", "base_url": ""}
+    assert pacer_for_org(org) is not pacer_for_org({"id": 8, "org_id": "2", "base_url": ""})
+    answers = [httpx.Response(200, json={}), httpx.Response(200, json={})]
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return answers.pop(0)
+
+    async with (
+        _client(handler, requests_per_second=8, pacer=pacer_for_org(org)) as collection,
+        _client(handler, requests_per_second=8, pacer=pacer_for_org(org)) as scan,
+    ):
+        await collection.get("organizations/1")
+        await scan.get("organizations/1")
+        # The second client waits for the slot after the first one's.
+        assert sleeps == [0.125]
+
+        del sleeps[:]
+        answers.extend([httpx.Response(429, headers={"Retry-After": "2"}), httpx.Response(200, json={})])
+        await collection.get("organizations/1")
+        answers.append(httpx.Response(200, json={}))
+        await scan.get("organizations/1")
+    # collection: its slot, Retry-After, then the first slot after the hold;
+    # scan: the slot after that one, not its own schedule.
+    assert sleeps == pytest.approx([0.25, 2.0, 2.0, 2.125])
+
+    async with _client(handler, requests_per_second=8) as alone:
+        answers.append(httpx.Response(200, json={}))
+        del sleeps[:]
+        await alone.get("organizations/1")
+    assert sleeps == []
 
 
 @pytest.mark.asyncio

@@ -57,7 +57,13 @@ import netcontrol.routes.state as state
 from netcontrol.client_cache import ClientCache, fingerprint
 from netcontrol.integrations.http_common import guard_api_host
 from netcontrol.integrations.meraki import alerts as meraki_alerts
-from netcontrol.integrations.meraki.client import DEFAULT_BASE_URL, MerakiApiError, MerakiClient, validate_base_url
+from netcontrol.integrations.meraki.client import (
+    DEFAULT_BASE_URL,
+    MerakiApiError,
+    MerakiClient,
+    pacer_for_org,
+    validate_base_url,
+)
 from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
@@ -377,6 +383,7 @@ async def _poll_client(org: dict) -> tuple[MerakiClient, str]:
             max_concurrency=1,
             max_retries=1,
             transport=transport,
+            pacer=pacer_for_org(org),
         )
         built.append(client)
         return client

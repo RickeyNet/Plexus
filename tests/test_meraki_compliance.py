@@ -16,11 +16,14 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 
 import httpx
 import netcontrol.app as app_module
 import pytest
+from netcontrol.integrations.meraki import payload_cache
 from netcontrol.integrations.meraki.client import MerakiClient
+from netcontrol.integrations.meraki.collector import collect_organization
 from netcontrol.integrations.meraki.compliance import (
     CHECKS,
     ENDPOINTS,
@@ -35,6 +38,16 @@ from netcontrol.integrations.meraki.compliance import (
     summarise_results,
 )
 from routes.builtin_compliance_profiles import BUILTIN_PROFILES
+
+
+@pytest.fixture(autouse=True)
+def _empty_payload_cache():
+    """Payloads kept by one test (keyed by row ids that restart with every
+    test database) must not reach the next."""
+    payload_cache.clear()
+    yield
+    payload_cache.clear()
+
 
 # ── Catalog ──────────────────────────────────────────────────────────────────
 
@@ -334,8 +347,22 @@ async def test_collector_fetches_only_what_the_rules_need():
                     "rules": [{"comment": "Wireless clients accessing LAN", "policy": "deny", "destCidr": "Local LAN"}]
                 },
             )
+        if path == "organizations/1/devices/syslog/servers/byNetwork":
+            servers = [{"host": "192.0.2.10", "port": 514, "roles": ["applianceEventLog"]}]
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"network": {"id": "N1"}, "servers": servers},
+                        {"network": {"id": "N2"}, "servers": []},
+                        # A network outside the organization's selection is ignored.
+                        {"network": {"id": "N9"}, "servers": servers},
+                    ],
+                    "meta": {"counts": {"items": {"total": 3, "remaining": 0}}},
+                },
+            )
         if path.endswith("syslogServers"):
-            return httpx.Response(200, json={"servers": [{"host": "10.0.0.1", "port": 514, "roles": ["Flows"]}]})
+            return httpx.Response(200, json={"servers": [{"host": "192.0.2.11", "port": 514, "roles": ["Flows"]}]})
         raise AssertionError(f"unexpected call {path}")
 
     rules = [
@@ -348,10 +375,13 @@ async def test_collector_fetches_only_what_the_rules_need():
     async with _client(handler) as client:
         raw = await collect_compliance_data(client, "1", rules)
 
-    # Switch endpoints only for the switch network; syslog for both; no
-    # wireless, appliance or organization endpoints were requested.
+    # Switch endpoints only for the switch network; no wireless, appliance
+    # or organization settings were requested. Syslog comes from one
+    # organization call; only Site C, missing from it, is read by itself.
     assert "networks/N2/switch/dhcpServerPolicy" not in seen
-    assert "networks/N2/syslogServers" in seen and "networks/N1/syslogServers" in seen
+    assert [p for p in seen if p.endswith("syslogServers")] == ["networks/N3/syslogServers"]
+    assert raw["networks_detail"]["N1"]["syslog"]["servers"][0]["host"] == "192.0.2.10"
+    assert raw["networks_detail"]["N2"]["syslog"] == {"servers": []} and "N9" not in raw["networks_detail"]
     assert not any("loginSecurity" in p for p in seen)
     # The per-SSID firewall is read for the enabled SSID only, and never for the switch network.
     assert "networks/N2/wireless/ssids/0/firewall/l3FirewallRules" in seen
@@ -378,6 +408,45 @@ async def test_collector_fetches_only_what_the_rules_need():
 
 
 @pytest.mark.asyncio
+async def test_collector_falls_back_to_syslog_per_network():
+    seen: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.split("/api/v1/", 1)[1]
+        seen.append(path)
+        if path == "organizations/1":
+            return httpx.Response(200, json={"id": "1", "name": "Acme"})
+        if path == "organizations/1/networks":
+            return httpx.Response(
+                200,
+                json=[{"id": n, "name": f"Site {n}", "productTypes": ["appliance"]} for n in ("N1", "N2")],
+            )
+        if path == "organizations/1/devices":
+            return httpx.Response(200, json=[])
+        if path == "organizations/1/devices/syslog/servers/byNetwork":
+            return httpx.Response(403, json={"errors": ["forbidden"]})
+        if path == "networks/N1/syslogServers":
+            return httpx.Response(200, json={"servers": [{"host": "192.0.2.10", "port": 514, "roles": ["Flows"]}]})
+        if path == "networks/N2/syslogServers":
+            return httpx.Response(200, json={"servers": []})
+        raise AssertionError(f"unexpected call {path}")
+
+    rules = [rule_template("net_syslog_configured")]
+    async with _client(handler) as client:
+        raw = await collect_compliance_data(client, "1", rules)
+
+    assert sorted(p for p in seen if p.endswith("syslogServers")) == [
+        "networks/N1/syslogServers",
+        "networks/N2/syslogServers",
+    ]
+    # The refused organization call is no collection warning: every network was read.
+    assert raw["errors"] == []
+    results = evaluate_profile(rules, raw)
+    assert _target(results, "network", "Site N1")["status"] == "compliant"
+    assert _failed(_target(results, "network", "Site N2")) == {"net_syslog_configured"}
+
+
+@pytest.mark.asyncio
 async def test_collector_requires_the_inventory():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(401, json={"errors": ["Invalid API key"]})
@@ -388,6 +457,84 @@ async def test_collector_requires_the_inventory():
         with pytest.raises(MerakiApiError) as exc:
             await collect_compliance_data(client, "1", [rule_template("org_admins_2fa")])
     assert exc.value.status_code == 401
+
+
+def _port_status_handler(seen: list[str], by_switch: httpx.Response):
+    """An organization of three switches for the unused-port check;
+    ``by_switch`` answers the organization-wide port status call."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.split("/api/v1/", 1)[1]
+        seen.append(path)
+        if path == "organizations/1":
+            return httpx.Response(200, json={"id": "1", "name": "Acme"})
+        if path == "organizations/1/networks":
+            return httpx.Response(200, json=[{"id": "N1", "name": "Site A", "productTypes": ["switch"]}])
+        if path == "organizations/1/devices":
+            return httpx.Response(
+                200,
+                json=[
+                    {"serial": s, "name": f"sw-{s}", "model": "MS120", "networkId": "N1", "productType": "switch"}
+                    for s in ("S1", "S2", "S3")
+                ],
+            )
+        if path == "organizations/1/switch/ports/bySwitch":
+            return httpx.Response(
+                200,
+                json=[{"serial": s, "ports": [{"portId": "1", "enabled": True}]} for s in ("S1", "S2", "S3")],
+            )
+        if path == "organizations/1/switch/ports/statuses/bySwitch":
+            return by_switch
+        if path.startswith("devices/") and path.endswith("/switch/ports/statuses"):
+            return httpx.Response(200, json=[{"portId": "1", "enabled": True, "status": "Connected"}])
+        raise AssertionError(f"unexpected call {path}")
+
+    return handler
+
+
+@pytest.mark.asyncio
+async def test_collector_reads_port_statuses_organization_wide():
+    seen: list[str] = []
+    by_switch = httpx.Response(
+        200,
+        json={
+            "items": [
+                {"serial": "S1", "ports": [{"portId": "1", "enabled": True, "status": "Disconnected"}]},
+                {"serial": "S2", "ports": [{"portId": "1", "enabled": True, "status": "Connected"}]},
+                # A switch of a network outside the selection is ignored.
+                {"serial": "S9", "ports": [{"portId": "1", "enabled": True, "status": "Disconnected"}]},
+            ],
+            "meta": {"counts": {"items": {"total": 3, "remaining": 0}}},
+        },
+    )
+    rules = [rule_template("switch_port_unused_disabled")]
+    async with _client(_port_status_handler(seen, by_switch)) as client:
+        raw = await collect_compliance_data(client, "1", rules)
+
+    # One organization call covers S1 and S2; only S3, missing from it, is read by itself.
+    assert [p for p in seen if p.startswith("devices/")] == ["devices/S3/switch/ports/statuses"]
+    assert raw["devices_detail"]["S1"]["port_statuses"][0]["status"] == "Disconnected"
+    assert "S9" not in raw["devices_detail"] and raw["errors"] == []
+    results = evaluate_profile(rules, raw)
+    assert _failed(_target(results, "device", "sw-S1")) == {"switch_port_unused_disabled"}
+    assert _target(results, "device", "sw-S2")["status"] == "compliant"
+    assert _target(results, "device", "sw-S3")["status"] == "compliant"
+
+
+@pytest.mark.asyncio
+async def test_collector_falls_back_to_port_statuses_per_switch():
+    seen: list[str] = []
+    refused = httpx.Response(404, json={"errors": ["not found"]})
+    rules = [rule_template("switch_port_unused_disabled")]
+    async with _client(_port_status_handler(seen, refused)) as client:
+        raw = await collect_compliance_data(client, "1", rules)
+
+    assert sorted(p for p in seen if p.startswith("devices/")) == [
+        f"devices/{s}/switch/ports/statuses" for s in ("S1", "S2", "S3")
+    ]
+    # The refused organization call is no collection warning: every switch was read.
+    assert raw["errors"] == []
+    assert all(r["status"] == "compliant" for r in evaluate_profile(rules, raw) if r["target_kind"] == "device")
 
 
 # ── Host scans ignore Meraki rules ───────────────────────────────────────────
@@ -627,8 +774,9 @@ def test_api_scan_requires_an_api_key_unless_sample(api, monkeypatch):
     # With a key, the collector is called with the resolved organization id.
     import netcontrol.routes.meraki_compliance as routes_module
 
-    async def _fake_collect(_client, org_id, rules, _options, progress):
+    async def _fake_collect(_client, org_id, rules, _options, progress, *, recall=None):
         assert org_id == "1" and all(r["type"] == "meraki" for r in rules)
+        assert recall is None  # a scan someone starts reads everything live
         progress({"phase": "networks"})
         raw = build_sample_compliance_raw()
         raw["organization"] = {"id": "1", "name": "Acme"}
@@ -667,3 +815,452 @@ def test_scheduled_loop_runs_due_meraki_assignments(api):
     listed = api.get("/api/compliance/meraki/assignments").json()
     assert listed[0]["last_scan_status"] == "non-compliant"
     del asyncio
+
+
+# ── Bulk assign and bulk scan ────────────────────────────────────────────────
+
+_BULK_PROFILES = ("Meraki Switch Security Baseline", "Meraki Dashboard Access Hardening")
+
+
+def _bulk_assign(api, profile_ids: list[int], org_refs: list[int]):
+    return api.post(
+        "/api/compliance/meraki/assignments/bulk",
+        json={"profile_ids": profile_ids, "org_refs": org_refs, "interval_seconds": 7200},
+    )
+
+
+def _acme_org(api) -> dict:
+    """A second Meraki organization with a key (its collection is monkeypatched)."""
+    org = api.post("/api/sources", json={"name": "Acme", "org_id": "1"}).json()["org"]
+    api.put(f"/api/sources/{org['id']}", json={"api_key": "k"})
+    return org
+
+
+def test_scheduled_loop_collects_an_organization_once_for_all_its_profiles(api, monkeypatch):
+    import netcontrol.routes.compliance as compliance_module
+    import netcontrol.routes.meraki_compliance as routes_module
+
+    org = _acme_org(api)
+    _bulk_assign(api, [_meraki_profile_id(api, name) for name in _BULK_PROFILES], [org["id"]])
+    calls: list[int] = []
+
+    async def _fake_collect(_client, org_id, rules, _options, _progress, **_kwargs):
+        calls.append(len(rules))
+        raw = build_sample_compliance_raw()
+        raw["organization"] = {"id": org_id, "name": "Acme"}
+        return raw
+
+    monkeypatch.setattr(routes_module, "collect_compliance_data", _fake_collect)
+    portal = api._c.portal
+    assert portal is not None
+    stats = portal.call(lambda: compliance_module._run_compliance_check_once(force=True))
+    assert stats["meraki_assignments_run"] == 2
+    assert len(calls) == 1
+    listed = api.get("/api/compliance/meraki/assignments").json()
+    assert {a["last_scan_status"] for a in listed} == {"non-compliant"}
+    assert len({r["scan_id"] for r in api.get("/api/compliance/meraki/results").json()}) == 2
+    assert routes_module._running_scans == {}
+
+
+def test_scheduled_loop_marks_every_profile_of_a_failed_organization(api, monkeypatch):
+    import netcontrol.routes.compliance as compliance_module
+    import netcontrol.routes.meraki_compliance as routes_module
+    from netcontrol.integrations.meraki.client import MerakiApiError
+
+    org = _acme_org(api)
+    _bulk_assign(api, [_meraki_profile_id(api, name) for name in _BULK_PROFILES], [org["id"]])
+
+    async def _failing_collect(*_args, **_kwargs):
+        raise MerakiApiError("denied", status_code=401)
+
+    monkeypatch.setattr(routes_module, "collect_compliance_data", _failing_collect)
+    portal = api._c.portal
+    assert portal is not None
+    stats = portal.call(lambda: compliance_module._run_compliance_check_once(force=True))
+    assert stats["meraki_assignments_run"] == 0
+    listed = api.get("/api/compliance/meraki/assignments").json()
+    assert [a["last_scan_status"] for a in listed] == ["failed", "failed"]
+    assert all("API key was rejected" in a["last_scan_message"] for a in listed)
+    assert routes_module._running_scans == {}
+
+
+def test_api_bulk_assign_creates_every_pair_once(api):
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    profile_ids = [_meraki_profile_id(api, name) for name in _BULK_PROFILES]
+
+    created = _bulk_assign(api, profile_ids + profile_ids[:1], [org_ref, org_ref])
+    assert created.status_code == 201, created.text
+    body = created.json()
+    assert body["created_count"] == 2 and body["skipped_count"] == 0
+    assert {(c["profile_id"], c["org_ref"]) for c in body["created"]} == {(p, org_ref) for p in profile_ids}
+    listed = api.get("/api/compliance/meraki/assignments").json()
+    assert len(listed) == 2 and all(a["interval_seconds"] == 7200 for a in listed)
+
+    again = _bulk_assign(api, profile_ids, [org_ref]).json()
+    assert again["created_count"] == 0 and again["skipped_count"] == 2
+    assert again["created"] == [] and {s["profile_id"] for s in again["skipped"]} == set(profile_ids)
+
+
+def test_api_bulk_assign_validates_everything_first(api):
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    meraki = _meraki_profile_id(api, _BULK_PROFILES[0])
+    ios = next(p for p in api.get("/api/compliance/profiles").json() if p["name"].startswith("CIS IOS"))
+
+    refused = _bulk_assign(api, [meraki, ios["id"]], [org_ref])
+    assert refused.status_code == 400 and ios["name"] in refused.text
+    assert _bulk_assign(api, [meraki, 99999], [org_ref]).status_code == 404
+    assert _bulk_assign(api, [meraki], [org_ref, 99999]).status_code == 404
+    assert api.get("/api/compliance/meraki/assignments").json() == []
+
+    assert _bulk_assign(api, [], [org_ref]).status_code == 422
+    assert _bulk_assign(api, [meraki], []).status_code == 422
+
+
+def test_api_bulk_scan_of_named_and_all_enabled_assignments(api):
+    import netcontrol.routes.meraki_compliance as routes_module
+
+    assert api.post("/api/compliance/meraki/scan-bulk", json={}).status_code == 400
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    profile_ids = [_meraki_profile_id(api, name) for name in _BULK_PROFILES]
+    created = _bulk_assign(api, profile_ids, [org_ref]).json()["created"]
+    ids = [c["id"] for c in created]
+    assert api.post("/api/compliance/meraki/scan-bulk", json={"assignment_ids": [ids[0], 99999]}).status_code == 404
+
+    started = api.post("/api/compliance/meraki/scan-bulk", json={"assignment_ids": ids})
+    assert started.status_code == 202, started.text
+    assert started.json()["assignments_total"] == 2 and started.json()["skipped"] == []
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["kind"] == "meraki-compliance-bulk-scan"
+    assert job["status"] == "completed", job
+    assert job["progress"]["assignments_done"] == 2 and job["progress"]["orgs_done"] == 1
+    result = job["result"]
+    assert result["bulk"] is True and result["assignments_scanned"] == 2 and result["assignments_failed"] == 0
+    rows = result["results"]
+    assert {r["assignment_id"] for r in rows} == set(ids)
+    assert [r["profile_name"] for r in rows] == sorted(_BULK_PROFILES)
+    assert len({r["scan_id"] for r in rows}) == 2
+    for row in rows:
+        stored = api.get(f"/api/compliance/meraki/results?scan_id={row['scan_id']}&limit=500").json()
+        assert len(stored) == row["targets"] > 0
+        assert all(s["assignment_id"] == row["assignment_id"] for s in stored)
+    assert result["targets"] == sum(r["targets"] for r in rows)
+    listed = api.get("/api/compliance/meraki/assignments").json()
+    assert all(a["last_scan_status"] == "non-compliant" for a in listed)
+    assert routes_module._running_scans == {}
+
+    # A disabled assignment is left out of the all-enabled form ...
+    api.put(f"/api/compliance/meraki/assignments/{ids[1]}", json={"enabled": False})
+    started = api.post("/api/compliance/meraki/scan-bulk", json={})
+    assert started.status_code == 202, started.text
+    assert started.json()["assignments_total"] == 1
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert [r["assignment_id"] for r in job["result"]["results"]] == [ids[0]]
+    # ... but scanned when named.
+    started = api.post("/api/compliance/meraki/scan-bulk", json={"assignment_ids": [ids[1]]})
+    assert started.status_code == 202, started.text
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "completed" and job["result"]["results"][0]["assignment_id"] == ids[1]
+    assert routes_module._running_scans == {}
+
+    # Every assignment disabled: nothing to scan.
+    api.put(f"/api/compliance/meraki/assignments/{ids[0]}", json={"enabled": False})
+    assert api.post("/api/compliance/meraki/scan-bulk", json={}).status_code == 400
+
+
+def test_api_bulk_scan_refuses_an_organization_already_scanning(api):
+    import netcontrol.routes.meraki_compliance as routes_module
+
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    profile_id = _meraki_profile_id(api, _BULK_PROFILES[0])
+    assignment_id = _bulk_assign(api, [profile_id], [org_ref]).json()["created"][0]["id"]
+    routes_module._running_scans[org_ref] = "other-job"
+    try:
+        busy = api.post("/api/compliance/meraki/scan-bulk", json={"assignment_ids": [assignment_id]})
+    finally:
+        routes_module._running_scans.pop(org_ref, None)
+    assert busy.status_code == 409 and "already running" in busy.text
+
+
+def test_api_bulk_scan_collects_each_organization_once(api, monkeypatch):
+    import netcontrol.routes.meraki_compliance as routes_module
+    from netcontrol.integrations.meraki.compliance import meraki_rules
+
+    org = _acme_org(api)
+    profile_ids = [_meraki_profile_id(api, name) for name in _BULK_PROFILES]
+    _bulk_assign(api, profile_ids, [org["id"]])
+    calls: list[set[str]] = []
+
+    async def _fake_collect(_client, org_id, rules, _options, progress, **_kwargs):
+        calls.append({r["check"] for r in rules})
+        progress({"phase": "networks", "calls_done": 3, "calls_total": 7})
+        raw = build_sample_compliance_raw()
+        raw["organization"] = {"id": org_id, "name": "Acme"}
+        return raw
+
+    monkeypatch.setattr(routes_module, "collect_compliance_data", _fake_collect)
+    started = api.post("/api/compliance/meraki/scan-bulk", json={})
+    assert started.status_code == 202, started.text
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "completed", job
+    assert len(calls) == 1
+    # The API calls of the collection show in the job's progress.
+    assert job["progress"]["calls_done"] == 3 and job["progress"]["calls_total"] == 7
+    # The one collection covers the checks of both profiles.
+    profiles = {p["id"]: p for p in api.get("/api/compliance/profiles").json()}
+    wanted = {r["check"] for pid in profile_ids for r in meraki_rules(routes_module._profile_rules(profiles[pid]))}
+    assert calls[0] == wanted
+    assert len({r["scan_id"] for r in job["result"]["results"]}) == 2
+
+
+def test_api_bulk_scan_failure_of_one_organization_spares_the_others(api, monkeypatch):
+    import netcontrol.routes.meraki_compliance as routes_module
+    from netcontrol.integrations.meraki.client import MerakiApiError
+
+    sample_ref = api.post("/api/sources/sample").json()["org_ref"]
+    acme = _acme_org(api)
+    profile_ids = [_meraki_profile_id(api, name) for name in _BULK_PROFILES]
+    _bulk_assign(api, profile_ids, [sample_ref, acme["id"]])
+
+    async def _failing_collect(*_args, **_kwargs):
+        raise MerakiApiError("denied", status_code=401)
+
+    monkeypatch.setattr(routes_module, "collect_compliance_data", _failing_collect)
+    started = api.post("/api/compliance/meraki/scan-bulk", json={})
+    assert started.status_code == 202, started.text
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "partial", job
+    result = job["result"]
+    assert result["assignments_total"] == 4 and result["assignments_failed"] == 2 and result["orgs_total"] == 2
+    failed = [r for r in result["results"] if r["status"] == "failed"]
+    assert {r["org_ref"] for r in failed} == {acme["id"]} and all(r["scan_id"] is None for r in failed)
+    assert all("API key was rejected" in r["message"] for r in failed)
+    ok = [r for r in result["results"] if r["org_ref"] == sample_ref]
+    assert len(ok) == 2 and all(r["scan_id"] and r["status"] == "non-compliant" for r in ok)
+    listed = api.get("/api/compliance/meraki/assignments").json()
+    assert {a["last_scan_status"] for a in listed if a["org_ref"] == acme["id"]} == {"failed"}
+    assert routes_module._running_scans == {}
+
+
+# ── Reuse of a topology collection's payloads ────────────────────────────────
+
+_REUSE_RULES = [
+    "switch_rstp_enabled",  # stp: reusable
+    "switch_port_bpdu_guard",  # switch ports by switch: reusable
+    "mx_l3_firewall_logging",  # l3 firewall: reusable
+    "mx_port_forwarding_restricted",  # port forwarding: reusable, 404 here
+    "mx_one_to_one_nat_restricted",  # 1:1 NAT: reusable, 403 here (never kept)
+    "ssid_requires_auth",  # SSID list: reusable
+    "switch_dhcp_server_policy",  # not reusable
+]
+
+
+def _reuse_handler(seen: list[str]):
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.split("/api/v1/", 1)[1]
+        seen.append(path)
+        routes = {
+            "organizations/1": {"id": "1", "name": "Acme"},
+            "organizations/1/networks": [
+                {"id": "N1", "name": "Site A", "productTypes": ["switch", "appliance"]},
+                {"id": "N2", "name": "Site B", "productTypes": ["wireless"]},
+            ],
+            "organizations/1/devices": [
+                {"serial": "S1", "name": "sw1", "model": "MS120", "networkId": "N1", "productType": "switch"},
+                {"serial": "M1", "name": "mx1", "model": "MX68", "networkId": "N1", "productType": "appliance"},
+                {"serial": "A1", "name": "ap1", "model": "MR46", "networkId": "N2", "productType": "wireless"},
+            ],
+            "organizations/1/switch/ports/bySwitch": [
+                {
+                    "serial": "S1",
+                    "ports": [
+                        {"portId": "1", "enabled": True, "type": "access", "stpGuard": "disabled", "vlan": 10},
+                        {"portId": "2", "enabled": True, "type": "access", "stpGuard": "bpdu guard", "vlan": 10},
+                    ],
+                }
+            ],
+            "networks/N1/switch/stp": {"rstpEnabled": False},
+            "networks/N1/switch/dhcpServerPolicy": {"defaultPolicy": "allow"},
+            "networks/N1/appliance/firewall/l3FirewallRules": {
+                "rules": [{"comment": "Default rule", "policy": "allow", "destCidr": "Any", "syslogEnabled": False}]
+            },
+            "networks/N2/wireless/ssids": [
+                {"number": 0, "name": "Lobby", "enabled": True, "authMode": "open"},
+                {"number": 1, "name": "Unused", "enabled": False, "authMode": "open"},
+            ],
+        }
+        if path in routes:
+            return httpx.Response(200, json=routes[path])
+        if path == "networks/N1/appliance/firewall/oneToOneNatRules":
+            return httpx.Response(403, json={"errors": ["forbidden"]})
+        return httpx.Response(404, json={"errors": ["not found"]})
+
+    return handler
+
+
+_TOPOLOGY_OPTIONS = {"include_uplink_metrics": False, "include_vpn_stats": False, "include_clients": False}
+
+
+@pytest.mark.asyncio
+async def test_compliance_reuses_what_a_topology_collection_read(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(payload_cache, "_clock", lambda: now[0])
+    rules = [rule_template(check) for check in _REUSE_RULES]
+
+    topology_seen: list[str] = []
+    async with _client(_reuse_handler(topology_seen)) as client:
+        topology = await collect_organization(
+            client, "1", _TOPOLOGY_OPTIONS, remember=partial(payload_cache.remember, 7)
+        )
+    # The kept payload is not the object the topology build goes on to use.
+    kept = payload_cache.recall(7, "networks/N1/switch/stp", 3600)[1]
+    assert kept == topology["networks_detail"]["N1"]["stp"] and kept is not topology["networks_detail"]["N1"]["stp"]
+    assert "networks/N1/appliance/firewall/portForwardingRules" in topology_seen
+
+    live_seen: list[str] = []
+    async with _client(_reuse_handler(live_seen)) as client:
+        live = await collect_compliance_data(client, "1", rules)
+
+    now[0] += 840
+    seen: list[str] = []
+    progress: list[dict] = []
+    async with _client(_reuse_handler(seen)) as client:
+        raw = await collect_compliance_data(
+            client,
+            "1",
+            rules,
+            progress=progress.append,
+            recall=partial(payload_cache.recall, 7, max_age_seconds=3600),
+        )
+
+    reusable = {
+        "organizations/1/switch/ports/bySwitch",
+        "networks/N1/switch/stp",
+        "networks/N1/appliance/firewall/l3FirewallRules",
+        "networks/N1/appliance/firewall/portForwardingRules",  # the remembered 404
+        "networks/N2/wireless/ssids",
+    }
+    assert reusable <= set(live_seen)
+    assert not reusable & set(seen)
+    # The inventory, a path that is not reusable and a reusable one that
+    # failed for the topology collection are read live.
+    assert sorted(seen) == sorted(
+        [
+            "organizations/1",
+            "organizations/1/networks",
+            "organizations/1/devices",
+            "networks/N1/switch/dhcpServerPolicy",
+            "networks/N1/appliance/firewall/oneToOneNatRules",
+        ]
+    )
+    assert evaluate_profile(rules, raw) == evaluate_profile(rules, live)
+    assert raw["reused"] == {"payloads": 5, "oldest_seconds": 840}
+    assert "reused" not in live
+    # A reused payload is no API call: the progress counts the live calls only.
+    assert progress[-1]["calls_done"] == progress[-1]["calls_total"] == len(seen)
+    assert payload_cache.recall(7, "networks/N1/appliance/firewall/portForwardingRules", 3600)[:2] == (True, None)
+    assert payload_cache.recall(7, "networks/N1/appliance/firewall/oneToOneNatRules", 3600)[0] is False
+
+
+def test_payload_cache_keeps_reusable_paths_within_their_age(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(payload_cache, "_clock", lambda: now[0])
+    assert payload_cache.is_reusable("networks/N1/wireless/ssids")
+    assert not payload_cache.is_reusable("networks/N1/wireless/ssids/0/firewall/l3FirewallRules")
+    assert not payload_cache.is_reusable("organizations/1/devices")
+    assert not payload_cache.is_reusable("devices/S1/switch/ports/statuses")
+    assert not payload_cache.is_reusable("organizations/1/switch/ports/statuses/bySwitch")
+
+    payload_cache.remember(1, "organizations/1/devices", [{"serial": "S1"}])
+    assert payload_cache.recall(1, "organizations/1/devices", 600) == (False, None, 0.0)
+
+    payload_cache.remember(1, "networks/N1/switch/stp", {"rstpEnabled": True})
+    now[0] = 599
+    assert payload_cache.recall(1, "networks/N1/switch/stp", 600) == (True, {"rstpEnabled": True}, 599)
+    now[0] = 601
+    assert payload_cache.recall(1, "networks/N1/switch/stp", 600)[0] is False
+    assert payload_cache.recall(2, "networks/N1/switch/stp", 600)[0] is False
+    # Never past the retention limit, whatever the reader asks; a write purges.
+    now[0] = payload_cache.RETENTION_SECONDS + 1
+    assert payload_cache.recall(1, "networks/N1/switch/stp", 10 * payload_cache.RETENTION_SECONDS)[0] is False
+    payload_cache.remember(2, "networks/N2/switch/stp", None)
+    assert 1 not in payload_cache._entries
+    payload_cache.forget(2)
+    assert payload_cache._entries == {}
+
+
+def test_only_scheduled_scans_reuse_payloads(api, monkeypatch):
+    import netcontrol.routes.compliance as compliance_module
+    import netcontrol.routes.meraki_compliance as routes_module
+
+    org = _acme_org(api)
+    created = _bulk_assign(api, [_meraki_profile_id(api, _BULK_PROFILES[0])], [org["id"]]).json()["created"]
+    windows: list[int] = []
+
+    async def _fake_raw(_org, _rules, *, progress=None, reuse_seconds=0):
+        windows.append(reuse_seconds)
+        raw = build_sample_compliance_raw()
+        raw["organization"] = {"id": "1", "name": "Acme"}
+        return raw
+
+    monkeypatch.setattr(routes_module, "collect_meraki_compliance_raw", _fake_raw)
+    portal = api._c.portal
+    assert portal is not None
+    stats = portal.call(lambda: compliance_module._run_compliance_check_once(force=True))
+    assert stats["meraki_assignments_run"] == 1
+    assert windows == [routes_module._SCHEDULED_REUSE_SECONDS] == [3600]
+
+    profile_id = created[0]["profile_id"]
+    started = api.post("/api/compliance/meraki/scan", json={"profile_id": profile_id, "org_ref": org["id"]})
+    assert _wait_for_job(api, started.json()["job_id"])["status"] == "completed"
+    started = api.post(f"/api/compliance/meraki/assignments/{created[0]['id']}/scan-now")
+    assert _wait_for_job(api, started.json()["job_id"])["status"] == "completed"
+    started = api.post("/api/compliance/meraki/scan-bulk", json={})
+    assert _wait_for_job(api, started.json()["job_id"])["status"] == "completed"
+    assert windows == [3600, 0, 0, 0]
+
+
+def test_scan_message_names_the_reused_payloads(api):
+    import netcontrol.routes.meraki_compliance as routes_module
+    import routes.database as db
+    from netcontrol.integrations.meraki.compliance import meraki_rules
+
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    profile_id = _meraki_profile_id(api, _BULK_PROFILES[0])
+    portal = api._c.portal
+    assert portal is not None
+    org = portal.call(db.get_meraki_org, org_ref)
+    profile = portal.call(db.get_compliance_profile, profile_id)
+    rules = meraki_rules(routes_module._profile_rules(profile))
+
+    live_raw = build_sample_compliance_raw()
+    live = portal.call(lambda: routes_module.store_meraki_compliance_scan(org, profile, rules, live_raw))
+    raw = build_sample_compliance_raw()
+    raw["reused"] = {"payloads": 12, "oldest_seconds": 805}
+    reused = portal.call(lambda: routes_module.store_meraki_compliance_scan(org, profile, rules, raw))
+
+    assert live["reused_payloads"] == 0 and "reused" not in live["message"]
+    assert live["message"].startswith(f"{live['targets']} targets, ")
+    assert reused["reused_payloads"] == 12
+    assert reused["message"] == live["message"] + ", 12 payloads reused from a collection up to 14 min old"
+
+
+def test_topology_build_keeps_payloads_only_for_an_organization_with_compliance(api):
+    import netcontrol.routes.meraki_topology as topology_module
+
+    org = _acme_org(api)
+    portal = api._c.portal
+    assert portal is not None
+    assert portal.call(topology_module._compliance_payload_sink, org["id"]) is None
+
+    created = _bulk_assign(api, [_meraki_profile_id(api, _BULK_PROFILES[0])], [org["id"]]).json()["created"]
+    sink = portal.call(topology_module._compliance_payload_sink, org["id"])
+    assert sink is not None
+    sink("networks/N1/switch/stp", {"rstpEnabled": True})
+    assert payload_cache.recall(org["id"], "networks/N1/switch/stp", 60)[:2] == (True, {"rstpEnabled": True})
+
+    api.put(f"/api/compliance/meraki/assignments/{created[0]['id']}", json={"enabled": False})
+    assert portal.call(topology_module._compliance_payload_sink, org["id"]) is None
+
+    # Deleting the organization entry drops what was kept for it.
+    assert api.delete(f"/api/sources/{org['id']}").status_code == 200
+    assert payload_cache.recall(org["id"], "networks/N1/switch/stp", 60)[0] is False

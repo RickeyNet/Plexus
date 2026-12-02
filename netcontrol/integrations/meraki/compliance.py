@@ -47,13 +47,19 @@ from __future__ import annotations
 import asyncio
 import copy
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Generator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
-from netcontrol.integrations.meraki.collector import _device_kind, _network_selected, sanitize_options, scrub_secrets
+from netcontrol.integrations.meraki.collector import (
+    _NOT_APPLICABLE_STATUSES,
+    _device_kind,
+    _network_selected,
+    sanitize_options,
+    scrub_secrets,
+)
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.meraki.compliance")
@@ -75,7 +81,6 @@ CATEGORIES = {
 }
 
 _MAX_EVIDENCE = 50
-_NOT_APPLICABLE_STATUSES = {400, 404}
 
 
 class Unreadable:
@@ -139,12 +144,28 @@ ENDPOINTS: dict[str, tuple[str, str, bool, tuple[str, ...]]] = {
         ("wireless",),
     ),
     # network - services (any product)
+    # Read for the whole organization where possible (``_SYSLOG_BY_NETWORK``).
     "syslog": (SCOPE_NETWORK, "networks/{net}/syslogServers", False, ()),
     "net_snmp": (SCOPE_NETWORK, "networks/{net}/snmp", False, ()),
     "alerts": (SCOPE_NETWORK, "networks/{net}/alerts/settings", False, ()),
-    # device - live port status (one call per switch; only when a check needs it)
+    # device - live port status, only when a check needs it. Read for the
+    # whole organization where possible (``_PORT_STATUSES_BY_SWITCH``).
     "port_statuses": (SCOPE_DEVICE, "devices/{serial}/switch/ports/statuses", False, ("switch",)),
 }
+
+# Page size of the paginated endpoints that do not take the usual 1000.
+_PER_PAGE = {"switch_ports": 50}
+# The live port status of every switch of the organization, 20 switches a
+# page. It carries what the checks read (``portId``, ``enabled``, ``status``),
+# so it replaces the ``port_statuses`` call per switch wherever it answers.
+_PORT_STATUSES_BY_SWITCH = "organizations/{org}/switch/ports/statuses/bySwitch"
+_PORT_STATUSES_PER_PAGE = 20
+# The syslog servers of every network of the organization, 1000 networks a
+# page. Meraki names it as the replacement of the deprecated ``syslog`` call
+# per network; an entry carries the same ``servers`` (``host``, ``port``,
+# ``roles``), so it replaces that call wherever it answers.
+_SYSLOG_BY_NETWORK = "organizations/{org}/devices/syslog/servers/byNetwork"
+_SYSLOG_PER_PAGE = 1000
 
 # ``passed`` is ``None`` when the check does not concern the target (skipped).
 CheckResult = tuple[bool | None, str, list[str]]
@@ -637,7 +658,7 @@ def _eval_port_storm_control(data: dict, params: dict, _ctx: dict) -> tuple[bool
     category="switching",
     description=(
         "Ports with nothing connected must be administratively disabled. Uses the live port "
-        "status (one API call per switch), so it reflects the moment of the scan."
+        "status (one API call per 20 switches), so it reflects the moment of the scan."
     ),
     ios_equivalent="shutdown",
     requires=("ports", "port_statuses"),
@@ -1532,16 +1553,40 @@ def required_endpoints(rules: Any) -> set[str]:
 # ── Collector ────────────────────────────────────────────────────────────────
 
 ProgressCallback = Callable[[dict[str, Any]], None]
+# ``path -> (hit, payload, age_seconds)``: a payload a topology collection of
+# the same organization read recently (``payload_cache.recall``).
+RecallCallback = Callable[[str], tuple[bool, Any, float]]
+
+
+class _Reused:
+    """A payload taken from a recent collection: awaits to it, no API call."""
+
+    __slots__ = ("payload",)
+
+    def __init__(self, payload: Any) -> None:
+        self.payload = payload
+
+    def __await__(self) -> Generator[Any, None, Any]:
+        return self.payload
+        yield  # pragma: no cover - makes this a generator
 
 
 class _Fetcher:
-    def __init__(self, client: MerakiClient, progress: ProgressCallback | None) -> None:
+    def __init__(
+        self,
+        client: MerakiClient,
+        progress: ProgressCallback | None,
+        recall: RecallCallback | None = None,
+    ) -> None:
         self.client = client
         self.errors: list[dict[str, Any]] = []
         self.done = 0
         self.total = 0
         self.phase = "starting"
         self._progress = progress
+        self._recall = recall
+        self.reused = 0
+        self.oldest_reused = 0.0
 
     def report(self, **fields: Any) -> None:
         if self._progress is None:
@@ -1550,15 +1595,29 @@ class _Fetcher:
         payload.update(fields)
         self._progress(payload)
 
-    async def fetch(self, scope: str, path: str, *, paginated: bool) -> Any:
-        """``None`` when not applicable, :class:`Unreadable` on failure."""
+    def fetch(
+        self, scope: str, path: str, *, paginated: bool, per_page: int = 1000, quiet: bool = False
+    ) -> Awaitable[Any]:
+        """Awaits to the payload, ``None`` when not applicable,
+        :class:`Unreadable` on failure. ``quiet``: a failure is no collection
+        warning and gives ``None`` (the caller reads the same data another
+        way). A payload ``recall`` holds is reused without an API call."""
+        if self._recall is not None:
+            hit, payload, age = self._recall(path)
+            if hit:
+                self.reused += 1
+                self.oldest_reused = max(self.oldest_reused, age)
+                return _Reused(payload)
+        return self._get(scope, path, paginated=paginated, per_page=per_page, quiet=quiet)
+
+    async def _get(self, scope: str, path: str, *, paginated: bool, per_page: int, quiet: bool) -> Any:
         try:
             if paginated:
-                data: Any = await self.client.get_all(path, per_page=1000 if "bySwitch" not in path else 50)
+                data: Any = await self.client.get_all(path, per_page=per_page)
             else:
                 data = await self.client.get(path)
         except MerakiApiError as exc:
-            if exc.status_code in _NOT_APPLICABLE_STATUSES:
+            if quiet or exc.status_code in _NOT_APPLICABLE_STATUSES:
                 return None
             if len(self.errors) < 200:
                 self.errors.append({"scope": scope, "path": path, "status": exc.status_code, "message": str(exc)})
@@ -1569,7 +1628,8 @@ class _Fetcher:
         return scrub_secrets(data)
 
     async def run(self, jobs: list[tuple[dict, str, Awaitable[Any]]]) -> None:
-        self.total += len(jobs)
+        # A reused payload is no API call: it counts in neither total nor done.
+        self.total += sum(1 for _target, _key, aw in jobs if not isinstance(aw, _Reused))
         self.report()
 
         async def _one(target: dict, key: str, aw: Awaitable[Any]) -> None:
@@ -1584,6 +1644,8 @@ async def collect_compliance_data(
     rules: Any,
     options: dict[str, Any] | None = None,
     progress: ProgressCallback | None = None,
+    *,
+    recall: RecallCallback | None = None,
 ) -> dict[str, Any]:
     """Collect only what the Meraki rules of a profile need.
 
@@ -1593,10 +1655,15 @@ async def collect_compliance_data(
     required; everything else is best-effort and marked :class:`Unreadable`
     when it fails for a reason other than "not applicable". Raises
     ``MerakiApiError`` only if the inventory cannot be read.
+
+    ``recall`` (``path -> (hit, payload, age_seconds)``) offers payloads a
+    recent topology collection read; a hit is used instead of an API call.
+    The inventory is always read live. When anything was reused, ``raw``
+    carries ``reused``: ``{"payloads": count, "oldest_seconds": age}``.
     """
     opts = sanitize_options(options)
     needed = required_endpoints(rules)
-    fetcher = _Fetcher(client, progress)
+    fetcher = _Fetcher(client, progress, recall)
     org_path = f"organizations/{org_id}"
 
     fetcher.phase = "inventory"
@@ -1635,8 +1702,64 @@ async def collect_compliance_data(
             continue
         if products and "switch" in products and not has_switches:
             continue
-        org_jobs.append((raw["org"], key, fetcher.fetch("org", template.format(org=org_id), paginated=paginated)))
+        org_jobs.append(
+            (
+                raw["org"],
+                key,
+                fetcher.fetch(
+                    "org", template.format(org=org_id), paginated=paginated, per_page=_PER_PAGE.get(key, 1000)
+                ),
+            )
+        )
+    # Port status of all switches in pages of 20, unless reading the selected
+    # switches one by one takes fewer calls (a few networks of a large
+    # organization). A switch it leaves out is read by itself below.
+    by_switch: dict[str, Any] = {}
+    if "port_statuses" in needed:
+        selected = sum(1 for d in devices if _device_kind(d) == "switch")
+        in_org = sum(1 for d in all_devices if isinstance(d, dict) and _device_kind(d) == "switch")
+        if selected > -(-in_org // _PORT_STATUSES_PER_PAGE):
+            org_jobs.append(
+                (
+                    by_switch,
+                    "items",
+                    fetcher.fetch(
+                        "org",
+                        _PORT_STATUSES_BY_SWITCH.format(org=org_id),
+                        paginated=True,
+                        per_page=_PORT_STATUSES_PER_PAGE,
+                        quiet=True,
+                    ),
+                )
+            )
+    # Syslog servers of all networks in pages of 1000, unless the selected
+    # networks are fewer than those pages. A network it leaves out is read
+    # by itself below.
+    by_network: dict[str, Any] = {}
+    if "syslog" in needed and networks and len(networks) >= -(-len(all_networks) // _SYSLOG_PER_PAGE):
+        org_jobs.append(
+            (
+                by_network,
+                "items",
+                fetcher.fetch(
+                    "org",
+                    _SYSLOG_BY_NETWORK.format(org=org_id),
+                    paginated=True,
+                    per_page=_SYSLOG_PER_PAGE,
+                    quiet=True,
+                ),
+            )
+        )
     await fetcher.run(org_jobs)
+    for entry in by_network.get("items") or []:
+        network = entry.get("network") if isinstance(entry, dict) else None
+        detail = raw["networks_detail"].get(network.get("id")) if isinstance(network, dict) else None
+        if detail is not None and isinstance(entry.get("servers"), list):
+            detail["syslog"] = {"servers": entry["servers"]}
+    for entry in by_switch.get("items") or []:
+        detail = raw["devices_detail"].get(entry.get("serial")) if isinstance(entry, dict) else None
+        if detail is not None and isinstance(entry.get("ports"), list):
+            detail["port_statuses"] = [p for p in entry["ports"] if isinstance(p, dict)]
 
     fetcher.phase = "networks"
     net_jobs: list[tuple[dict, str, Awaitable[Any]]] = []
@@ -1648,6 +1771,8 @@ async def collect_compliance_data(
             if scope != SCOPE_NETWORK:
                 continue
             if products and not products_here & set(products):
+                continue
+            if key in detail:  # already read organization-wide
                 continue
             path = template.format(net=net["id"])
             net_jobs.append(
@@ -1663,6 +1788,8 @@ async def collect_compliance_data(
         for key in sorted(needed):
             scope, template, paginated, products = ENDPOINTS[key]
             if scope != SCOPE_DEVICE or (products and kind not in products):
+                continue
+            if key in detail:  # already read organization-wide
                 continue
             path = template.format(serial=dev["serial"])
             dev_jobs.append(
@@ -1705,12 +1832,15 @@ async def collect_compliance_data(
     fetcher.report()
     raw["errors"] = fetcher.errors
     raw["stats"] = dict(client.stats)
+    if fetcher.reused:
+        raw["reused"] = {"payloads": fetcher.reused, "oldest_seconds": int(fetcher.oldest_reused)}
     LOGGER.info(
-        "meraki compliance: collected org %s - %d networks, %d devices, %d calls, %d errors",
+        "meraki compliance: collected org %s - %d networks, %d devices, %d calls, %d reused, %d errors",
         org_id,
         len(networks),
         len(devices),
         client.stats["requests"],
+        fetcher.reused,
         len(fetcher.errors),
     )
     return raw

@@ -193,7 +193,9 @@ limit gets HTTP 429 with `Retry-After`, which the Plexus client honours.
 The alert poll costs one request per organization per interval: at the
 default 60 seconds that is about 0.02 requests per second, far below the
 budget. The interval can be set from 30 seconds to one hour. The heavy
-topology collection (hourly by default) shares the same budget, and other
+topology collection (hourly by default) and a compliance scan share the
+same budget: Plexus takes the requests of all three from one schedule per
+organization, so the poll waits its turn while one of them runs. Other
 tools that use the organization's API also count, so keep the poll interval
 at 60 seconds or more unless you need faster detection.
 

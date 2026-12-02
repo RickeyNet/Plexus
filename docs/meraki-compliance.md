@@ -24,16 +24,22 @@ network, per switch and per SSID.
    added: **Meraki Switch Security Baseline**, **Meraki Security Appliance
    Baseline**, **Meraki Wireless Security Baseline** and **Meraki Dashboard
    Access Hardening**.
-3. Open the **Meraki** tab and click **Assign to Organization**: pick a
-   profile, tick the organizations, set the interval. Or click **Run Scan**
-   in the page header, choose **Meraki Organization**, and scan once.
-4. Click **Scan Now** on the assignment. The scan runs in the background
-   (collection progress is shown) and the **Target Status** and **Scan
+3. Open the **Meraki** tab and click **Assign to Organizations**: tick one
+   or more profiles and one or more organizations, set the interval, and
+   optionally tick **Scan now after assigning**. Every profile is assigned
+   to every organization; a pair that is already assigned is skipped. Or
+   click **Run Scan** in the page header, choose **Meraki Organization**,
+   and scan once.
+4. Click **Scan Now** on an assignment, or tick several assignments and
+   click **Scan Selected**, or click **Scan All Enabled**. The scan runs in
+   the background (progress is shown) and the **Target Status** and **Scan
    Results** views fill in. **View findings** on a target lists every check
    with the offending ports, SSIDs, rules or administrators.
 
 Scheduled scans run from the same compliance scheduler as host scans
-(**Admin → Compliance**), each assignment at its own interval.
+(**Admin → Compliance**), each assignment at its own interval. The
+assignments of one organization that are due together share one collection,
+as in a bulk scan.
 
 ## How a scan works
 
@@ -58,11 +64,27 @@ rule JSON with its default parameters; `GET /api/compliance/meraki/checks`
 returns the same catalog.
 
 A scan reads only what the profile's checks need (one call per endpoint per
-network, one organization-wide call for all switch ports, one call per
-enabled SSID for the SSID firewall, plus one call per switch only for the
-live port-status check), honouring the Dashboard API rate
-limit like a topology collection, and limited to the same networks (the
-organization's network tag / name filter). It then produces one result per
+network, one organization-wide call for all switch ports and one for the
+syslog servers of all networks, one call per
+enabled SSID for the SSID firewall, plus one call per 20 switches only for
+the live port-status check), on the same request schedule as a topology
+collection of the organization, so the two together stay inside the
+Dashboard API rate limit, and limited to the same networks (the
+organization's network tag / name filter).
+
+A scan you start (**Scan**, **Scan now**, a bulk scan) reads everything
+from the Dashboard API at that moment, so a setting you just fixed shows
+its new value. A scheduled scan reuses what a topology collection of the
+same organization read in the last hour, for the settings both read the
+same way: the switch ports, STP, the MX layer-3 firewall, port forwarding
+and 1:1 NAT rules, and the SSID list. Everything else, and the
+organization inventory, is read live. The scan's message then says how
+many payloads were reused and how old the oldest was (*12 payloads reused
+from a collection up to 14 min old*). The payloads are kept in memory
+only, for one hour, and only for an organization with an enabled
+assignment; after a restart a scan reads live.
+
+A scan produces one result per
 **target**:
 
 | Target | Checks evaluated | Example |
@@ -108,7 +130,7 @@ are never counted.
 | `switch_port_trunk_pruned` | trunk ports do not allow *all* VLANs | `switchport trunk allowed vlan` |
 | `switch_port_dai_trusted` | access ports are not ARP-inspection trusted | `ip arp inspection trust` on uplinks only |
 | `switch_port_storm_control` | access ports have per-port storm control | per-interface `storm-control` |
-| `switch_port_unused_disabled` | ports with nothing connected (live status, one call per switch) are disabled | `shutdown` |
+| `switch_port_unused_disabled` | ports with nothing connected (live status, one call per 20 switches) are disabled | `shutdown` |
 
 ### Security appliance (per network)
 
@@ -167,14 +189,38 @@ access `none` or `users`, never a community string) and
 | `GET /api/compliance/meraki/checks` | the check catalog with the rule JSON for each check |
 | `GET /api/compliance/meraki/orgs` | Meraki organizations a profile can be scanned against |
 | `GET/POST /api/compliance/meraki/assignments`, `PUT/DELETE .../{id}` | assignments (`profile_id`, `org_ref`, `interval_seconds`, `enabled`) |
+| `POST /api/compliance/meraki/assignments/bulk` | assign every profile to every organization (`profile_ids`, `org_refs`, `interval_seconds`; `201`, `created` and `skipped` pairs with their counts) |
 | `POST /api/compliance/meraki/assignments/{id}/scan-now` | start a scan of the assignment (`202`, `job_id`) |
 | `POST /api/compliance/meraki/scan` | start a one-off scan (`profile_id`, `org_ref`; `202`, `job_id`) |
-| `GET /api/compliance/meraki/scans/{job_id}` | scan progress and result |
+| `POST /api/compliance/meraki/scan-bulk` | start one bulk scan job of the named assignments (`assignment_ids`; empty = every enabled assignment; `202`, `job_id`, `assignments_total`, `skipped`) |
+| `GET /api/compliance/meraki/scans/{job_id}` | progress and result of a single or bulk scan |
 | `GET /api/compliance/meraki/results`, `GET/DELETE .../{id}` | stored results (filters `org_ref`, `profile_id`, `scan_id`, `status`, `target_kind`); the detail carries the findings |
 | `GET /api/compliance/meraki/status` | the latest result per target and profile |
 | `GET /api/compliance/meraki/summary` | counts for the summary strip |
 
-One scan runs per organization at a time (`409` otherwise). Results are
+One scan runs per organization at a time (`409` otherwise).
+
+A bulk assign validates every profile and organization before it creates
+anything: an unknown profile or organization is `404`, a profile without
+Meraki rules is `400`. A bulk scan collects each organization once for the
+union of the checks of all its profiles in the batch, then evaluates and
+stores each assignment as its own scan (its own `scan_id`, last scan status
+and audit entry). Organizations run three at a time. An assignment that
+cannot run is skipped with a reason: its organization is already being
+scanned, the organization has no stored API key, its profile has no Meraki
+rules, or the organization or profile no longer exists. When nothing can
+run, the request is refused with the first reason (`409` when every
+organization is already being scanned, `400` otherwise). An organization
+that fails (API key rejected, timeout) marks its own assignments failed
+without stopping the others. Poll `GET /api/compliance/meraki/scans/{job_id}`:
+the progress carries `assignments_done` of `assignments_total`, `orgs_done`
+of `orgs_total`, the organizations being scanned now (`running_orgs`) and
+the Dashboard API calls of their collections (`calls_done` of `calls_total`);
+the result has one row per assignment. The job ends `completed`, `partial`
+(some assignments failed or some payloads could not be read) or `failed`
+(every assignment failed).
+
+Results are
 kept for the compliance retention period (**Admin → Compliance**). Tables:
 `meraki_compliance_assignments`, `meraki_compliance_results` (migration
 0068).

@@ -10,6 +10,11 @@ client's job rather than each caller's:
   - a slot scheduler spaces request starts to ``requests_per_second``
   - 429s honour ``Retry-After``; 5xx and transport errors back off and retry
 
+The budget belongs to the organization, not to a client: the clients of
+one organization (a topology collection, a compliance scan and the alert
+poll can run at the same time) share one :class:`RatePacer`
+(:func:`pacer_for_org`), so together they stay inside it.
+
 Scope
 -----
 Read-only. Only GET is issued - Plexus stays a non-mutating observer of the
@@ -28,6 +33,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -82,6 +89,45 @@ def meraki_domain_for(url: str) -> str | None:
     return None
 
 
+class RatePacer:
+    """Spaces the request starts of every client that shares it.
+
+    Each client takes its slots at its own ``requests_per_second``; sharing
+    one pacer puts those slots on one schedule. No lock: a slot is taken
+    without awaiting, which is atomic under asyncio, so one pacer serves
+    clients on any event loop."""
+
+    def __init__(self) -> None:
+        self._next_slot = 0.0
+
+    def reserve(self, min_interval: float) -> float:
+        """Take the next request slot; returns the seconds to wait for it."""
+        now = time.monotonic()
+        start = max(now, self._next_slot)
+        self._next_slot = start + min_interval
+        return start - now
+
+    def hold(self, seconds: float) -> None:
+        """Start no request for ``seconds``: the ``Retry-After`` of a 429
+        applies to every client of the organization, not only the one told."""
+        self._next_slot = max(self._next_slot, time.monotonic() + seconds)
+
+
+# Held only while a client uses the pacer: an idle organization keeps nothing.
+_PACERS: weakref.WeakValueDictionary[tuple[str, str], RatePacer] = weakref.WeakValueDictionary()
+
+
+def pacer_for_org(org: Mapping[str, Any]) -> RatePacer:
+    """The pacer shared by every client of one organization entry (its
+    ``base_url`` and ``org_id``, or its own ``id`` while no organization
+    ID is stored)."""
+    key = (str(org.get("base_url") or DEFAULT_BASE_URL), str(org.get("org_id") or "") or f"entry:{org.get('id')}")
+    pacer = _PACERS.get(key)
+    if pacer is None:
+        pacer = _PACERS[key] = RatePacer()
+    return pacer
+
+
 def validate_base_url(url: str) -> str:
     """Normalise and validate a Dashboard API base URL.
 
@@ -113,6 +159,7 @@ class MerakiClient:
         requests_per_second: float = DEFAULT_REQUESTS_PER_SECOND,
         max_retries: int = DEFAULT_MAX_RETRIES,
         transport: httpx.AsyncBaseTransport | None = None,
+        pacer: RatePacer | None = None,
     ) -> None:
         self._base_url = validate_base_url(base_url)
         self._domain = meraki_domain_for(self._base_url)
@@ -124,8 +171,9 @@ class MerakiClient:
 
         self._sem = asyncio.Semaphore(max(1, int(max_concurrency)))
         self._min_interval = 1.0 / max(0.1, float(requests_per_second))
-        self._slot_lock = asyncio.Lock()
-        self._next_slot = 0.0
+        # ``pacer_for_org`` to share the organization's budget with its other
+        # clients; a client on its own paces itself.
+        self._pacer = pacer or RatePacer()
 
         # Counters surfaced in the snapshot's collection report.
         self.stats = {"requests": 0, "retries": 0, "rate_limited": 0}
@@ -150,11 +198,7 @@ class MerakiClient:
 
     async def _wait_for_slot(self) -> None:
         """Space request starts so the org rate budget is never exceeded."""
-        async with self._slot_lock:
-            now = time.monotonic()
-            start = max(now, self._next_slot)
-            self._next_slot = start + self._min_interval
-        delay = start - now
+        delay = self._pacer.reserve(self._min_interval)
         if delay > 0:
             await asyncio.sleep(delay)
 
@@ -225,6 +269,7 @@ class MerakiClient:
                 except ValueError:
                     pass
                 delay = min(max(delay, 1.0), _MAX_RETRY_AFTER_SECONDS)
+                self._pacer.hold(delay)
             await asyncio.sleep(delay)
 
     @staticmethod

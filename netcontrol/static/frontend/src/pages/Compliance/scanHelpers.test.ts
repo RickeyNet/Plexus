@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import type { RunScanBulkResult } from '@/api/compliance';
+import { ApiError } from '@/api/client';
+import type { MerakiBulkScanResult, RunScanBulkResult } from '@/api/compliance';
 
-import { findingOutcome, hostScanOutcome, scanPercent } from './scanHelpers';
+import {
+  findingOutcome,
+  hostScanOutcome,
+  merakiBulkScanOutcome,
+  merakiBulkScanRunning,
+  scanPercent,
+  scanPollProblem,
+} from './scanHelpers';
 
 const result = (partial: Partial<RunScanBulkResult>): RunScanBulkResult => ({
   hosts_scanned: 0,
@@ -69,5 +77,138 @@ describe('findingOutcome', () => {
     expect(findingOutcome({ passed: true })).toEqual({ label: 'PASS', tone: 'success' });
     expect(findingOutcome({ passed: false })).toEqual({ label: 'FAIL', tone: 'danger' });
     expect(findingOutcome({ passed: null, unreadable: true })).toEqual({ label: 'UNREADABLE', tone: 'warning' });
+  });
+});
+
+const bulk = (partial: Partial<MerakiBulkScanResult>): MerakiBulkScanResult => ({
+  bulk: true,
+  assignments_total: 4,
+  assignments_scanned: 4,
+  assignments_failed: 0,
+  orgs_total: 2,
+  targets: 30,
+  non_compliant: 0,
+  errors: 0,
+  collection_warnings: 0,
+  results: [],
+  skipped: [],
+  ...partial,
+});
+
+const skip = {
+  assignment_id: 9,
+  org_ref: 1,
+  org_name: 'Example Org',
+  profile_id: 2,
+  profile_name: 'Switch Baseline',
+  reason: 'already being scanned',
+};
+
+describe('merakiBulkScanRunning', () => {
+  it('counts assignments and names the organizations being collected', () => {
+    expect(
+      merakiBulkScanRunning({
+        bulk: true,
+        assignments_total: 12,
+        assignments_done: 3,
+        orgs_total: 3,
+        orgs_done: 1,
+        non_compliant: 2,
+        errors: 1,
+        failed: 0,
+        running_orgs: ['Org A', 'Org B'],
+      }),
+    ).toEqual({
+      headline: 'Scanning 3 of 12 assignments…',
+      detail: 'Collecting Org A, Org B · 1 of 3 organizations done · 2 non-compliant, 1 unreadable so far',
+    });
+  });
+
+  it('shows the API calls of the collections under way', () => {
+    expect(
+      merakiBulkScanRunning({ assignments_total: 2, running_orgs: ['Org A'], calls_done: 40, calls_total: 310 })
+        .detail,
+    ).toBe('Collecting Org A · 40 of 310 API calls · 0 non-compliant, 0 unreadable so far');
+  });
+
+  it('says it is starting before the first progress arrives', () => {
+    expect(merakiBulkScanRunning(undefined).headline).toBe('Starting scan…');
+  });
+});
+
+describe('merakiBulkScanOutcome', () => {
+  it('is a success when every assignment is compliant', () => {
+    expect(merakiBulkScanOutcome({ status: 'completed', error: null, result: bulk({}) })).toEqual({
+      tone: 'success',
+      message: '4 of 4 assignments scanned, 30 targets checked, 0 non-compliant, 0 unreadable.',
+    });
+  });
+
+  it('warns on non-compliant targets and lists skipped assignments', () => {
+    expect(
+      merakiBulkScanOutcome({ status: 'completed', error: null, result: bulk({ non_compliant: 5, skipped: [skip] }) }),
+    ).toEqual({
+      tone: 'warning',
+      message: '4 of 4 assignments scanned, 30 targets checked, 5 non-compliant, 0 unreadable, 1 skipped.',
+    });
+  });
+
+  it('is danger on unreadable targets without findings, warning on collection warnings alone', () => {
+    const unreadable = merakiBulkScanOutcome({ status: 'completed', error: null, result: bulk({ errors: 2 }) });
+    expect(unreadable.tone).toBe('danger');
+    const warned = merakiBulkScanOutcome({
+      status: 'partial',
+      error: null,
+      result: bulk({ collection_warnings: 1 }),
+    });
+    expect(warned.tone).toBe('warning');
+    expect(warned.message).toContain('1 collection warning');
+  });
+
+  it('is danger when an assignment failed, even with findings', () => {
+    const out = merakiBulkScanOutcome({
+      status: 'partial',
+      error: null,
+      result: bulk({ assignments_scanned: 3, assignments_failed: 1, non_compliant: 2 }),
+    });
+    expect(out.tone).toBe('danger');
+    expect(out.message).toContain('1 failed');
+  });
+
+  it('reports a failed job with its error', () => {
+    expect(merakiBulkScanOutcome({ status: 'failed', error: 'no API key', result: null })).toEqual({
+      tone: 'danger',
+      message: 'Scan failed: no API key',
+    });
+    const withRows = merakiBulkScanOutcome({
+      status: 'failed',
+      error: 'all assignments failed',
+      result: bulk({ assignments_scanned: 0, assignments_failed: 4, targets: 0 }),
+    });
+    expect(withRows.tone).toBe('danger');
+    expect(withRows.message.startsWith('Scan failed: all assignments failed. 0 of 4')).toBe(true);
+  });
+});
+
+describe('scanPollProblem', () => {
+  it('says the job record expired on a 404', () => {
+    const out = scanPollProblem(new ApiError(404, null, '404 Scan job not found'));
+    expect(out.final).toBe(true);
+    expect(out.message).toContain('may have expired');
+  });
+
+  it('names another refusal instead of calling it expired', () => {
+    const out = scanPollProblem(new ApiError(403, null, '403 Forbidden'));
+    expect(out.final).toBe(true);
+    expect(out.message).toContain('403 Forbidden');
+    expect(out.message).not.toContain('expired');
+  });
+
+  it('says the scan keeps running when the server could not be reached', () => {
+    for (const error of [new TypeError('Failed to fetch'), new ApiError(504, null, '504 Gateway Timeout')]) {
+      const out = scanPollProblem(error);
+      expect(out.final).toBe(false);
+      expect(out.message).toContain('keeps running');
+    }
   });
 });

@@ -67,6 +67,7 @@ import socket
 import time
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 
 import routes.database as db
@@ -124,10 +125,12 @@ from netcontrol.integrations.gcp.normalize import build_snapshot as build_gcp_sn
 from netcontrol.integrations.gcp.reachability import Reachability as GcpReachability
 from netcontrol.integrations.gcp.sample import build_sample as build_gcp_sample
 from netcontrol.integrations.http_common import guard_api_host
+from netcontrol.integrations.meraki import payload_cache
 from netcontrol.integrations.meraki.client import (
     DEFAULT_BASE_URL,
     MerakiApiError,
     MerakiClient,
+    pacer_for_org,
     validate_base_url,
 )
 from netcontrol.integrations.meraki.clients import client_records
@@ -1134,6 +1137,7 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
     if org_ref in _running_builds:
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
+    payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(
         "meraki_topology",
@@ -1485,6 +1489,20 @@ _SNAPSHOT_BUILDERS = {
 }
 
 
+async def _compliance_payload_sink(org_ref: int) -> Callable[[str, Any], None] | None:
+    """Where a Meraki collection keeps the payloads a scheduled compliance
+    scan may reuse (``payload_cache``): only an organization with an enabled
+    Meraki compliance assignment, so the others hold nothing in memory."""
+    try:
+        assignments = await db.list_meraki_compliance_assignments(org_ref=org_ref)
+    except Exception as exc:  # noqa: BLE001 - the collection does not depend on it
+        LOGGER.warning("meraki: could not list compliance assignments of org %s: %s", org_ref, type(exc).__name__)
+        return None
+    if not any(a.get("enabled") for a in assignments):
+        return None
+    return partial(payload_cache.remember, org_ref)
+
+
 async def _run_build(job_id: str, org: dict, user: str) -> None:
     """Background task: collect -> normalise -> enrich -> store."""
     org_ref = org["id"]
@@ -1516,12 +1534,18 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
                 base_url=org.get("base_url") or DEFAULT_BASE_URL,
                 max_concurrency=options["max_concurrency"],
                 requests_per_second=options["requests_per_second"],
+                pacer=pacer_for_org(org),
             ) as client:
                 org_id = await _resolve_org_id(client, org)
                 # The uplinks' loss and latency since the newest sample stored.
                 lookback = await metrics_lookback_seconds(PROVIDER_MERAKI, org_ref)
                 raw = await collect_organization(
-                    client, org_id, options, progress, metrics_lookback_seconds=lookback
+                    client,
+                    org_id,
+                    options,
+                    progress,
+                    metrics_lookback_seconds=lookback,
+                    remember=await _compliance_payload_sink(org_ref),
                 )
 
         progress({"phase": "building map"})

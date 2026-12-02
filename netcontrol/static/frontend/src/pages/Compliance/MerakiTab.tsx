@@ -7,6 +7,7 @@ import {
   useMerakiAssignments,
   useMerakiResults,
   useMerakiStatus,
+  useRunMerakiScanBulk,
   useScanMerakiAssignmentNow,
   useUpdateMerakiAssignment,
 } from '@/api/compliance';
@@ -90,7 +91,7 @@ export function MerakiTab({ query }: { query: string }) {
         <SegmentedControl options={VIEWS} value={view} onChange={setView} aria-label="Meraki view" />
         <span className="toolbar-spacer" />
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowAssign(true)}>
-          Assign to Organization
+          Assign to Organizations
         </button>
       </div>
 
@@ -141,7 +142,7 @@ export function MerakiTab({ query }: { query: string }) {
           />
         ))}
 
-      {showAssign && <MerakiAssignModal onClose={() => setShowAssign(false)} />}
+      {showAssign && <MerakiAssignModal onClose={() => setShowAssign(false)} onScanStarted={setJobId} />}
       {findingsId != null && (
         <MerakiFindingsModal resultId={findingsId} onClose={() => setFindingsId(null)} />
       )}
@@ -164,7 +165,11 @@ function AssignmentsView({
   const toggle = useUpdateMerakiAssignment();
   const remove = useDeleteMerakiAssignment();
   const scanNow = useScanMerakiAssignmentNow();
+  const scanBulk = useRunMerakiScanBulk();
   const pending = usePendingKeys<string>();
+  // Ids the user ticked; the selection is that set narrowed to the cards on
+  // screen, so a deleted or filtered-out assignment drops out by itself.
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
 
   const filtered = useMemo(() => {
     if (!query.trim()) return assignments;
@@ -175,6 +180,32 @@ function AssignmentsView({
         (a.org_name || '').toLowerCase().includes(q),
     );
   }, [assignments, query]);
+  const selected = useMemo(
+    () => new Set(filtered.filter((a) => picked.has(a.id)).map((a) => a.id)),
+    [filtered, picked],
+  );
+  // With nothing ticked the button scans every enabled assignment; under a
+  // search that is the enabled ones shown, never ones the search hides.
+  const searching = query.trim() !== '';
+  const enabledShown = useMemo(() => filtered.filter((a) => a.enabled).map((a) => a.id), [filtered]);
+
+  const setPick = (id: number, on: boolean) => {
+    const next = new Set(selected);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
+
+  const scanSelected = () =>
+    void pending.run('scan-bulk', async () => {
+      try {
+        const res = await scanBulk.mutateAsync(selected.size > 0 ? [...selected] : searching ? enabledShown : []);
+        onScanStarted(res.job_id);
+        setPicked(new Set());
+      } catch (e) {
+        void alert({ title: 'Scan failed to start', message: (e as Error).message, variant: 'error' });
+      }
+    });
 
   if (loading) return <LoadingState text="Loading Meraki assignments…" />;
   if (!filtered.length) {
@@ -187,6 +218,48 @@ function AssignmentsView({
 
   return (
     <>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '0.5rem',
+        }}
+      >
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85em', cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            aria-label="Select all assignments shown"
+            checked={selected.size === filtered.length}
+            ref={(el) => {
+              if (el) el.indeterminate = selected.size > 0 && selected.size < filtered.length;
+            }}
+            onChange={(e) => setPicked(new Set(e.target.checked ? filtered.map((a) => a.id) : []))}
+          />
+          {selected.size > 0 ? `${selected.size} selected` : 'Select all'}
+        </label>
+        <BusyButton
+          className="btn btn-sm btn-primary"
+          title={
+            selected.size > 0
+              ? 'Scan the selected assignments as one background job'
+              : searching
+                ? 'Scan the enabled assignments shown as one background job'
+                : 'Scan every enabled assignment as one background job'
+          }
+          busy={pending.isPending('scan-bulk')}
+          busyLabel="Starting…"
+          disabled={selected.size === 0 && enabledShown.length === 0}
+          onClick={scanSelected}
+        >
+          {selected.size > 0
+            ? `Scan Selected (${selected.size})`
+            : searching
+              ? `Scan Enabled Shown (${enabledShown.length})`
+              : 'Scan All Enabled'}
+        </BusyButton>
+      </div>
       {filtered.map((a) => {
         const lastColor =
           a.last_scan_status === 'compliant'
@@ -207,18 +280,24 @@ function AssignmentsView({
                 gap: '0.5rem',
               }}
             >
-              <div>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${a.profile_name || '?'} on ${a.org_name || '?'}`}
+                  checked={selected.has(a.id)}
+                  onChange={(e) => setPick(a.id, e.target.checked)}
+                />
                 <strong>{a.profile_name || '?'}</strong>
-                <span style={{ marginLeft: '0.5rem', fontSize: '0.85em', color: 'var(--text-muted)' }}>
+                <span style={{ fontSize: '0.85em', color: 'var(--text-muted)' }}>
                   → {a.org_name || '?'}
                 </span>
                 {!a.org_has_api_key && (
-                  <span className="badge badge-warning" style={{ marginLeft: '0.5rem' }}>
+                  <span className="badge badge-warning">
                     {a.org_identifier === 'sample' ? 'demo data' : 'no API key'}
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
                 <BusyButton
                   className="btn btn-sm btn-primary"
                   title="Collect this organization's configuration and evaluate the profile now"

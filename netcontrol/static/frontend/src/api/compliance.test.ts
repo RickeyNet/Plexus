@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+
+import { ApiError } from './client';
+import { scanJobPollInterval, scanJobPollIsFinal } from './compliance';
+
+describe('scanJobPollIsFinal', () => {
+  it('is final when the job record is gone or the request is refused', () => {
+    expect(scanJobPollIsFinal(new ApiError(404, null, '404 Scan job not found'))).toBe(true);
+    expect(scanJobPollIsFinal(new ApiError(403, null, '403 Forbidden'))).toBe(true);
+  });
+
+  it('is transient for a network failure, a timeout, throttling and a server error', () => {
+    expect(scanJobPollIsFinal(new TypeError('Failed to fetch'))).toBe(false);
+    expect(scanJobPollIsFinal(new ApiError(408, null, '408 Request Timeout'))).toBe(false);
+    expect(scanJobPollIsFinal(new ApiError(429, null, '429 Too Many Requests'))).toBe(false);
+    expect(scanJobPollIsFinal(new ApiError(502, null, '502 Bad Gateway'))).toBe(false);
+    expect(scanJobPollIsFinal(new ApiError(504, null, '504 Gateway Timeout'))).toBe(false);
+  });
+});
+
+describe('scanJobPollInterval', () => {
+  it('polls every 1.5 s until the first answer and while the job runs', () => {
+    expect(scanJobPollInterval({ status: 'pending', data: undefined, error: null })).toBe(1500);
+    expect(scanJobPollInterval({ status: 'success', data: { status: 'running' }, error: null })).toBe(1500);
+  });
+
+  it('stops once the job settled, even if a later poll failed', () => {
+    expect(scanJobPollInterval({ status: 'success', data: { status: 'completed' }, error: null })).toBe(false);
+    expect(
+      scanJobPollInterval({
+        status: 'error',
+        data: { status: 'partial' },
+        error: new ApiError(404, null, '404 Scan job not found'),
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps polling, slower, after a transient failure of a running job', () => {
+    expect(
+      scanJobPollInterval({
+        status: 'error',
+        data: { status: 'running' },
+        error: new ApiError(504, null, '504 Gateway Timeout'),
+      }),
+    ).toBe(5000);
+    expect(scanJobPollInterval({ status: 'error', data: undefined, error: new TypeError('Failed to fetch') })).toBe(
+      5000,
+    );
+  });
+
+  it('stops when the job record is gone', () => {
+    expect(
+      scanJobPollInterval({
+        status: 'error',
+        data: { status: 'running' },
+        error: new ApiError(404, null, '404 Scan job not found'),
+      }),
+    ).toBe(false);
+  });
+});

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -307,10 +307,44 @@ export function useScanAssignmentNow() {
 }
 
 /**
+ * True when polling a scan job again cannot help: the job record is gone
+ * (404) or the request is refused (another 4xx). A network failure, a
+ * timeout, throttling and a server or proxy error (5xx) are transient: the
+ * scan runs on the server whatever happens to one poll.
+ */
+export function scanJobPollIsFinal(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status >= 400 &&
+    error.status < 500 &&
+    error.status !== 408 &&
+    error.status !== 429
+  );
+}
+
+/**
+ * Milliseconds until the next poll of a scan job, `false` to stop: every
+ * 1.5 s while it runs, every 5 s after a transient failure, never once it
+ * settled or its record is gone.
+ */
+export function scanJobPollInterval(state: {
+  status: string;
+  data?: { status: string };
+  error: unknown;
+}): number | false {
+  if (state.data && state.data.status !== 'running') return false;
+  if (state.status === 'error') return scanJobPollIsFinal(state.error) ? false : 5000;
+  return 1500;
+}
+
+/**
  * Polls one background scan job until it settles. Scans have no push
  * channel, so this refetches every 1.5 s while the job runs and stops on a
- * terminal status or an error (a 404 once the job record expired). When the
- * job settles it has written results, so every compliance list is refreshed.
+ * terminal status or once the job record is gone (a 404 after it expired).
+ * One failed poll does not end it: a transient failure is retried and the
+ * poll goes on, slower. It also runs while the tab is hidden, since a job
+ * record is kept only a few minutes after the job ends. When the job settles
+ * it has written results, so every compliance list is refreshed.
  */
 function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown[], path: string | null) {
   const qc = useQueryClient();
@@ -322,11 +356,9 @@ function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown
       return job;
     },
     enabled: path != null,
-    refetchInterval: (query) => {
-      if (query.state.status === 'error') return false;
-      return !query.state.data || query.state.data.status === 'running' ? 1500 : false;
-    },
-    retry: false,
+    refetchInterval: (query) => scanJobPollInterval(query.state),
+    refetchIntervalInBackground: true,
+    retry: (failureCount, error) => !scanJobPollIsFinal(error) && failureCount < 2,
   });
 }
 
@@ -472,12 +504,97 @@ export interface MerakiScanResult {
   errors: number;
 }
 
+/** One assignment of a bulk Meraki scan and how its scan ended. */
+export interface MerakiBulkScanRow {
+  assignment_id: number;
+  org_ref: number;
+  org_name: string;
+  profile_id: number;
+  profile_name: string;
+  status: 'compliant' | 'non-compliant' | 'error' | 'failed' | string;
+  message: string;
+  /** Set when the scan stored results ("Show results" filters on it). */
+  scan_id: string | null;
+  targets: number;
+  non_compliant: number;
+  errors: number;
+}
+
+/** An assignment a bulk Meraki scan left out, and why (e.g. already being scanned). */
+export interface MerakiBulkScanSkip {
+  assignment_id: number;
+  org_ref: number;
+  org_name: string;
+  profile_id: number;
+  profile_name: string;
+  reason: string;
+}
+
+/** Outcome of a settled bulk Meraki scan job; `bulk` tells it apart from a single scan. */
+export interface MerakiBulkScanResult {
+  bulk: true;
+  assignments_total: number;
+  assignments_scanned: number;
+  assignments_failed: number;
+  orgs_total: number;
+  targets: number;
+  non_compliant: number;
+  errors: number;
+  collection_warnings: number;
+  results: MerakiBulkScanRow[];
+  skipped: MerakiBulkScanSkip[];
+}
+
+/** Progress of a running bulk Meraki scan job. */
+export interface MerakiBulkScanProgress {
+  bulk: true;
+  assignments_total: number;
+  assignments_done: number;
+  orgs_total: number;
+  orgs_done: number;
+  non_compliant: number;
+  errors: number;
+  failed: number;
+  /** Names of the organizations being collected right now. */
+  running_orgs: string[];
+  /** Dashboard API calls made, and known so far, by the collections of this job. */
+  calls_done?: number;
+  calls_total?: number;
+}
+
+/** What starting a bulk Meraki scan returns (202). */
+export interface MerakiBulkScanStart extends ScanJobStart {
+  assignments_total: number;
+  skipped: MerakiBulkScanSkip[];
+}
+
+/**
+ * A Meraki scan job, single (one assignment) or bulk (several assignments,
+ * `kind` "meraki-compliance-bulk-scan"); both are polled on the same path.
+ */
 export interface MerakiScanJob {
   job_id: string;
+  kind?: string;
   status: 'running' | 'completed' | 'partial' | 'failed' | string;
   progress: Record<string, unknown>;
-  result: MerakiScanResult | null;
+  result: MerakiScanResult | MerakiBulkScanResult | null;
   error: string | null;
+}
+
+/** True when a Meraki scan job result is the outcome of a bulk scan. */
+export function isMerakiBulkScanResult(
+  r: MerakiScanResult | MerakiBulkScanResult | null | undefined,
+): r is MerakiBulkScanResult {
+  return !!r && (r as Partial<MerakiBulkScanResult>).bulk === true;
+}
+
+/** True when a Meraki scan job (running or settled) is a bulk scan. */
+export function isMerakiBulkScanJob(job: Pick<MerakiScanJob, 'kind' | 'progress' | 'result'>): boolean {
+  return (
+    job.kind === 'meraki-compliance-bulk-scan' ||
+    job.progress?.bulk === true ||
+    isMerakiBulkScanResult(job.result)
+  );
 }
 
 export interface MerakiSummary {
@@ -550,17 +667,29 @@ export function useMerakiScanJob(jobId: string | null) {
   );
 }
 
-export interface MerakiAssignmentPayload {
-  profile_id: number;
-  org_ref: number;
+export interface MerakiBulkAssignPayload {
+  profile_ids: number[];
+  org_refs: number[];
   interval_seconds: number;
 }
 
-export function useCreateMerakiAssignment() {
+/** What a bulk assign returns: the pairs created and the ones that already existed. */
+export interface MerakiBulkAssignResult {
+  created: { id: number; profile_id: number; org_ref: number }[];
+  skipped: { profile_id: number; org_ref: number }[];
+  created_count: number;
+  skipped_count: number;
+}
+
+/** Assign every profile to every organization in one request; existing pairs are skipped. */
+export function useBulkCreateMerakiAssignments() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: MerakiAssignmentPayload) =>
-      apiRequest<{ id: number }>('/compliance/meraki/assignments', { method: 'POST', body: data }),
+    mutationFn: (data: MerakiBulkAssignPayload) =>
+      apiRequest<MerakiBulkAssignResult>('/compliance/meraki/assignments/bulk', {
+        method: 'POST',
+        body: data,
+      }),
     onSuccess: () => invalidateCompliance(qc),
   });
 }
@@ -603,6 +732,22 @@ export function useScanMerakiAssignmentNow() {
         `/compliance/meraki/assignments/${assignmentId}/scan-now`,
         { method: 'POST' },
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['compliance-meraki', 'assignments'] }),
+  });
+}
+
+/**
+ * Scan several Meraki assignments as one background job; an empty list scans
+ * every enabled assignment.
+ */
+export function useRunMerakiScanBulk() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (assignmentIds: number[]) =>
+      apiRequest<MerakiBulkScanStart>('/compliance/meraki/scan-bulk', {
+        method: 'POST',
+        body: { assignment_ids: assignmentIds },
+      }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['compliance-meraki', 'assignments'] }),
   });
 }
