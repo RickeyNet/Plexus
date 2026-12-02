@@ -6,6 +6,8 @@ topology inventory collection (``netcontrol.routes.inventory_collection``):
 both read the table with the commands of the host's driver, assemble the
 global table and the VRF tables into one text the same way, and write a
 ``route_snapshots`` row only when the text changed since the host's latest.
+Each stored read is then compared with the one before it by the route table
+monitoring (``netcontrol.route_monitor``: per-prefix history and alerts).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol import route_monitor
 from netcontrol.drivers import IOS_ROUTE_TABLE_COMMANDS, DriverCapabilityError, RouteTableCommands, get_driver
 from netcontrol.integrations.pathtrace.inventory import CAPTURE_LIMIT
 from netcontrol.telemetry import configure_logging
@@ -120,17 +123,23 @@ def route_text_hash(routes_text: str) -> str:
     return hashlib.sha256(routes_text.encode()).hexdigest()[:16]
 
 
-async def store_route_snapshot(host_id: int, routes_text: str, route_count: int) -> tuple[bool, dict | None]:
+async def store_route_snapshot(
+    host_id: int, routes_text: str, route_count: int, *, host: dict | None = None, monitor: bool = True
+) -> tuple[bool, dict | None]:
     """Write a ``route_snapshots`` row unless the text equals the host's latest.
 
     The hash is of the whole text; the stored text is capped at the path
     trace's ``CAPTURE_LIMIT``. Returns ``(written, previous)``: whether a row
     was written, and the host's previous latest snapshot (``None`` for its
-    first), which the monitoring poll compares for its route churn alert.
+    first). With ``monitor`` the route table monitoring
+    (``netcontrol.route_monitor``) records the changes and raises its alerts
+    at once; the monitoring poll passes False and calls it with its poll.
     """
     route_hash = route_text_hash(routes_text)
     previous = await db.get_latest_route_snapshot(host_id)
     if previous is not None and previous["routes_hash"] == route_hash:
+        if monitor:
+            await route_monitor.process_capture(host_id, routes_text, route_count, previous, False, host=host)
         return False, previous
     await db.create_route_snapshot(
         host_id=host_id,
@@ -138,4 +147,6 @@ async def store_route_snapshot(host_id: int, routes_text: str, route_count: int)
         routes_text=routes_text[:CAPTURE_LIMIT],
         routes_hash=route_hash,
     )
+    if monitor:
+        await route_monitor.process_capture(host_id, routes_text, route_count, previous, True, host=host)
     return True, previous

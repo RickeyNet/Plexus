@@ -173,7 +173,11 @@ def route_entry(
     vrf: str = "",
     metric: int | None = None,
     source: str,
+    distance: int | None = None,
 ) -> dict[str, Any]:
+    """One forwarding route of a capture. ``distance`` is the administrative
+    distance (preference) where the table prints it (``[AD/metric]``), read
+    by the route table monitoring (``netcontrol.route_monitor``)."""
     if iface.lower().startswith("null") or iface.lower() in _DISCARD:
         kind = "blackhole"
     elif kind == "static" and prefix in _DEFAULTS:
@@ -186,6 +190,7 @@ def route_entry(
         "peer": None,
         "vrf": vrf,
         "metric": metric,
+        "distance": distance,
         "enabled": True,
         "source": source,
         "advertised": None,
@@ -264,6 +269,7 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
         if more and current is not None:
             hop, iface = _next_hop_and_interface(more.group("body"))
             metric = int(more.group("metric")) if more.group("metric") else current["metric"]
+            ad = int(more.group("ad")) if more.group("ad") else current["distance"]
             routes.append(
                 route_entry(
                     current["prefix"],
@@ -273,6 +279,7 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
                     vrf=vrf,
                     metric=metric,
                     source=current["source"],
+                    distance=ad,
                 )
             )
             continue
@@ -288,7 +295,8 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
         rest = match.group("rest")
         distance = _DISTANCE.search(rest)
         metric = int(distance.group(2)) if distance else None
-        current = {"prefix": prefix, "kind": kind, "source": source, "metric": metric}
+        ad = int(distance.group(1)) if distance else None
+        current = {"prefix": prefix, "kind": kind, "source": source, "metric": metric, "distance": ad}
         if "directly connected" in rest:
             # IOS: ``, Vlan10``; IOS-XR: ``, 2w0d, GigabitEthernet0/0/0/0`` (the uptime first).
             fields = [f.strip() for f in rest.split("directly connected", 1)[1].split(",") if f.strip()]
@@ -296,7 +304,9 @@ def parse_cisco(lines: list[str], eos: bool) -> list[dict]:
             routes.append(route_entry(prefix, kind, iface=iface, vrf=vrf, source=source))
         elif " via " in f" {rest} ":
             hop, iface = _next_hop_and_interface(rest.split("via", 1)[1])
-            routes.append(route_entry(prefix, kind, next_hop=hop, iface=iface, vrf=vrf, metric=metric, source=source))
+            routes.append(
+                route_entry(prefix, kind, next_hop=hop, iface=iface, vrf=vrf, metric=metric, source=source, distance=ad)
+            )
         elif "connected by VPN" in rest:
             # An ASA's route to a remote access VPN client.
             fields = [f.strip() for f in rest.split(",") if f.strip()]
@@ -342,11 +352,13 @@ def parse_nxos(lines: list[str]) -> list[dict]:
         hop = fields[0].split("%", 1)[0] if fields else ""
         iface = ""
         metric: int | None = None
+        ad: int | None = None
         protocol = ""
         for field in fields[1:]:
             distance = _DISTANCE.match(field)
             if distance:
                 metric = int(distance.group(2))
+                ad = int(distance.group(1))
             elif metric is None and re.match(r"^[A-Za-z]", field) and not iface:
                 iface = field.split()[0]
             elif metric is not None and re.match(r"^[A-Za-z]", field) and not protocol:
@@ -363,6 +375,7 @@ def parse_nxos(lines: list[str]) -> list[dict]:
                 vrf=vrf,
                 metric=metric,
                 source=source,
+                distance=ad,
             )
         )
     return routes

@@ -211,6 +211,46 @@ export function MonitoringTab() {
       <FormRow>
         <CheckboxField
           inRow
+          label="Route table monitoring"
+          checked={draft.route_monitoring_enabled}
+          onChange={(v) => setDraft({ ...draft, route_monitoring_enabled: v })}
+          help="Keep the per-prefix history of each route table read (device page > Routes) and alert on watched prefixes, mass withdrawals and churn."
+        />
+        <CheckboxField
+          inRow
+          label="Alert on default route lost"
+          checked={draft.route_alert_default_lost}
+          onChange={(v) => setDraft({ ...draft, route_alert_default_lost: v })}
+          help="A default route (0.0.0.0/0 or ::/0) that was in the table and is withdrawn alerts, watched or not."
+        />
+        {num(
+          'Mass withdrawal (prefixes)',
+          'route_mass_withdraw_count',
+          0,
+          'Prefixes withdrawn between two reads that raise one mass withdrawal alert (0: off).',
+        )}
+        {num(
+          'Mass withdrawal (%)',
+          'route_mass_withdraw_pct',
+          0,
+          'Or this share of the table withdrawn between two reads (0 to 100; 0: off).',
+        )}
+        {num(
+          'Smallest table judged by %',
+          'route_mass_withdraw_min_routes',
+          1,
+          'A smaller table is judged by the prefix count only.',
+        )}
+        {num(
+          'Route churn alert (prefixes)',
+          'route_churn_threshold',
+          0,
+          'Prefixes added, withdrawn or changed in one read that raise a route churn alert (0: off). Smaller changes are history only.',
+        )}
+      </FormRow>
+      <FormRow>
+        <CheckboxField
+          inRow
           label="DHCP pool monitoring"
           checked={draft.collect_dhcp_pools}
           onChange={(v) => setDraft({ ...draft, collect_dhcp_pools: v })}

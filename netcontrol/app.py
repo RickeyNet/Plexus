@@ -370,6 +370,7 @@ from netcontrol.routes.risk_analysis import (
     _simulate_config_change,
     router as risk_analysis_router,
 )
+from netcontrol.routes.route_monitoring import router as route_monitoring_router
 from netcontrol.routes.routing import router as routing_router
 from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
@@ -3087,6 +3088,12 @@ app.include_router(path_tests_admin_router, dependencies=[Depends(require_admin)
 # following monitoring access and the host's object scope.
 app.include_router(
     qos_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Route table monitoring (docs/monitoring.md#route-table-monitoring): reads
+# follow monitoring access; changing the watched prefixes needs monitoring.write.
+app.include_router(
+    route_monitoring_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Wireless controllers and access points (docs/monitoring.md): reads follow

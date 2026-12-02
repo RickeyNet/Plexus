@@ -1066,6 +1066,68 @@ in their APIs, with no queue statistics). The OIDs and the index joins
 were checked against the MIB text; nothing was checked against a live
 device.
 
+### Route table monitoring
+
+A prefix withdrawn in silence black-holes its traffic long before an
+interface counter shows anything. Plexus keeps the history of every
+host's route table and alerts on the prefixes that matter
+(`netcontrol/route_monitor.py`).
+
+**Where the tables come from.** The table is the route capture the path
+trace already reads: the full `show ip route` (or the platform's
+equivalent, every VRF where the platform lists them) of the SSH part of the
+poll, read every **Full route table interval** and at once when the summary
+route count moves; the topology inventory collection; and the OPNsense
+collection's routing table. A capture is stored only when it changed. Each
+stored capture is read with the platform's route parser into one entry per
+VRF and prefix (protocol, next hops with every ECMP path, administrative
+distance and metric) and compared with the capture before it. Nothing is
+copied per poll: the current table is the newest capture.
+
+**History.** Every prefix added, withdrawn or changed (next hops,
+protocol, distance or metric) between two captures is a row of
+`route_changes` with its time and the route before and after, kept for
+**Retention (days)** like the route captures. At most 5000 changes of one
+read are stored, watched and default prefixes first. The device page's
+**Routes** tab shows the current table (filter it, select a prefix for its
+history), the recent changes and the net diff of the table over the last
+hour, 24 hours, 7 or 30 days (a prefix back where it started is left out).
+
+**Watched prefixes.** On the **Routes** tab, list the prefixes a device
+must carry, for the device or for every device of its inventory group: a
+prefix (`192.0.2.0/24`, `default` for `0.0.0.0/0`, `default6` for `::/0`),
+its VRF (empty: the global table) and, optionally, the next hop it must
+point to. Saving runs the rules on the device's newest table at once.
+
+**Alerts** (raised on the server into the alert list and the notification
+channels, held by an acknowledgement until they clear; a suppression on
+the metric silences them):
+
+| Alert | Metric | Raised | Resolved |
+|---|---|---|---|
+| A watched prefix missing (one per prefix) | `route_withdrawn` | Critical, at the first read without it | When it is back, or no longer watched |
+| A default route lost (one per VRF) | `route_withdrawn` | Critical, when a default route in the previous read is gone (**Alert on default route lost**, on by default) | When it is back, or the setting is off |
+| A watched prefix on another next hop (one per prefix) | `route_next_hop_changed` | Warning: not via its expected next hop, or (with none set) its next hops changed | When the next hop is back; with no expected next hop, also once the new one has held 24 hours |
+| A mass withdrawal (one per device) | `route_mass_withdrawal` | Critical: **Mass withdrawal (prefixes)** (default 100) or **Mass withdrawal (%)** (default 20) of a table of at least **Smallest table judged by %** (default 10) routes withdrawn between two reads | When the table is back within those bounds of its size before, or after 24 hours |
+| Route churn (one per device, an event) | `route_churn` | Warning, critical at five times the threshold: **Route churn alert (prefixes)** (default 50) prefixes changed in one read; not with a mass withdrawal | An hour after the last one |
+
+Single changes of a full BGP table are history only: they never alert on
+their own. A platform whose captures are not parsed (PAN-OS) gets the churn
+alert from its route count. A capture cut at the path trace's size limit
+(250,000 characters) is partial: only the prefixes in both reads are
+compared, and a missing prefix raises nothing. The next-hop baselines and
+the size of a table before a mass withdrawal are kept through a restart
+(`health_memory`). **Route table monitoring** in **Settings > Monitoring**
+turns history and alerts off.
+
+Not covered: AS paths (the captures do not carry them, so no hijack or
+AS-path anomaly detection), SNMP route tables (`inetCidrRouteTable` is not
+walked; a host without an SSH read has no table), the route tables of
+cloud and API sources (AWS, Azure and GCP route tables, Meraki and Cato
+routes are read into the path trace's topology snapshots, not this
+history), and PAN-OS tables (stored, not parsed). Per vendor:
+[Route tables](vendor-monitoring-coverage.md#route-tables).
+
 ### Device restarts
 
 Each poll compares the uptime it read (sysUpTime) with the host's last
@@ -1464,7 +1526,8 @@ Alerts come from these sources:
 | A spanning tree root or root port change (one alert per device, resolved an hour after the last); a topology change storm (one per instance) | `stp_root_change`, `stp_topology_storm` | Warning; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels) |
 | A port-channel member out of its bundle; a port-channel at its last member or none | `lacp_member_down`, `lacp_bundle_degraded` | Warning; critical |
 | A restart told from the uptime (one alert per device, resolved an hour after the last) | `device_restarted` | Warning; see [Device restarts](#device-restarts) |
-| Route table changed between full reads (one alert per device, resolved an hour after the last change) | `route_churn` | Warning, critical for a change of 10 routes or more |
+| Route churn over the threshold between two full reads (one alert per device, resolved an hour after the last) | `route_churn` | Warning, critical at five times the threshold; see [Route table monitoring](#route-table-monitoring) |
+| A watched prefix or default route withdrawn, a watched prefix on another next hop, a mass withdrawal | `route_withdrawn`, `route_next_hop_changed`, `route_mass_withdrawal` | Critical; warning; critical; see [Route table monitoring](#route-table-monitoring) |
 | Alert rules (a rule on a per-interface metric: one alert per interface) | the rule's metric | the rule's severity |
 | SLA targets (of hosts, and of integration entities such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
@@ -1848,6 +1911,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | **Interfaces** | Every interface with status, speed, in, out and utilization, traffic charts for the 12 busiest, and the interface addresses |
 | **Interface Errors** | Error and discard counts, trend charts and error events |
 | **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
+| **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
 | **Alerts** | The last 50 alerts of the host; **Correlate** lists deployments and configuration drift in the 30 minutes before the alert |
 | **Compliance** | The latest compliance scan results of the host |
 | **Syslog** | The last 100 syslog messages from the host |
@@ -1857,7 +1921,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 - **Defaults:** interval 300 seconds (60 to 86400; up to 5% random delay is
   added), CPU and memory thresholds 90%, poll history 30 days.
-- **Retention:** polls, alerts and route snapshots are deleted after
+- **Retention:** polls, alerts, route snapshots and route changes are deleted after
   **Retention (days)** (1 to 365), checked at most once an hour after a poll
   cycle. Metric samples are kept 48 hours, hourly rollups 30 days and daily
   rollups 365 days; interface traffic 35 days; syslog / trap events 30 days;
@@ -1926,6 +1990,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | See every Monitoring tab and the device detail page | `monitoring` |
 | Poll Now, acknowledge alerts, manage rules and suppressions, mute entities | `monitoring.write` |
 | Flag the critical interfaces of a host | `monitoring.write` and write access to the host |
+| Change the watched prefixes of a host or a group | `monitoring.write` and write access to the host or group |
 | See OID profiles | `monitoring` |
 | Settings > Monitoring, Settings > Syslog & Traps (the syslog and trap receivers), vendor OID overrides, creating, changing and deleting OID profiles (the poller sends their OIDs to devices with the stored SNMP credentials) | Admin |
 | See path tests and their runs | `monitoring` |
@@ -1937,7 +2002,8 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Device detail **Compliance** and **Flow** tabs | `compliance`, `traffic-analysis` |
 
 Acknowledging, rules, suppressions, critical interface flags (the host id
-and the count), OID profiles, Poll Now and settings changes are written to
+and the count), watched prefixes (`route_watches.updated`, the host or
+group id and the count), OID profiles, Poll Now and settings changes are written to
 the audit log under `monitoring`.
 
 ## API
@@ -1955,6 +2021,8 @@ The full list is in [API reference](api-reference.md).
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
 | `GET /api/monitoring/hosts/{host_id}/qos`, `GET /api/monitoring/hosts/{host_id}/qos/history?if_name=&direction=&policy=&class=&parent=&range=`, `GET /api/monitoring/qos/top-drops?limit=&group_id=` | [QoS](#qos-policy-monitoring): a host's classes at its last read, one class's history, the classes dropping the most |
+| `GET /api/monitoring/hosts/{host_id}/routes?q=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/history?prefix=&since=&until=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/diff?since=&until=` | [Route table monitoring](#route-table-monitoring): the current table, the changes newest first (`limit` up to 2000), the net change of each prefix between two ISO 8601 times (`until`: now, `since`: a day before; at most 366 days) |
+| `GET/PUT /api/monitoring/hosts/{host_id}/route-watches`, `GET/PUT /api/monitoring/groups/{group_id}/route-watches` | Watched prefixes; `PUT` takes `{"watches": [{"prefix", "vrf", "expected_next_hop", "note"}]}` (at most 200) and replaces the host's or the group's |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
 | `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |

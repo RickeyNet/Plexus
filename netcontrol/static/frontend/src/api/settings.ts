@@ -291,6 +291,18 @@ export interface MonitoringConfig {
   collect_routes: boolean;
   /** Seconds between full route table reads; 0 reads it at every SSH read. */
   route_full_interval_seconds: number;
+  /** Keep the per-prefix history of each read route table and alert on it. */
+  route_monitoring_enabled: boolean;
+  /** Alert when a default route (0.0.0.0/0, ::/0) that was in the table is withdrawn. */
+  route_alert_default_lost: boolean;
+  /** Mass withdrawal: this % of a table withdrawn in one read (0: off). */
+  route_mass_withdraw_pct: number;
+  /** Mass withdrawal: this many prefixes withdrawn in one read (0: off). */
+  route_mass_withdraw_count: number;
+  /** The % bound applies to tables of at least this many routes. */
+  route_mass_withdraw_min_routes: number;
+  /** Prefixes changed in one read that raise route_churn (0: off). */
+  route_churn_threshold: number;
   collect_vpn: boolean;
   /** Seconds between SSH reads (VPN and routes); never below interval_seconds. */
   cli_poll_interval_seconds: number;

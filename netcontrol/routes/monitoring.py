@@ -46,6 +46,7 @@ from netcontrol import (
     poll_schedule,
     qos_health,
     remote_pollers,
+    route_monitor,
     snmp_health,
     wireless_health,
 )
@@ -1061,24 +1062,14 @@ _POLL_STATE_CHECKS: tuple[tuple[str, str], ...] = (
     ("vpn_down", "status"),
 )
 
-# A route table change: an event alert per host, resolved an hour after the
-# last change like a restart (_resolve_expired_poll_events).
-ROUTE_CHURN_METRIC = "route_churn"
-ROUTE_CHURN_ALERT_TYPE = "churn"
+# A route table change over the churn threshold (netcontrol/route_monitor.py):
+# an event alert per host, resolved an hour after the last change like a
+# restart (_resolve_expired_poll_events).
+ROUTE_CHURN_METRIC = route_monitor.CHURN_METRIC
+ROUTE_CHURN_ALERT_TYPE = route_monitor.CHURN_ALERT_TYPE
 
 
-def _default_cooldown_minutes() -> int:
-    """Settings > Monitoring's cooldown: how long after a poll alert
-    auto-resolved its condition coming back opens the same alert again
-    (no new notification). 0: a new alert every time."""
-    return max(
-        0,
-        int(
-            state.MONITORING_CONFIG.get(
-                "default_cooldown_minutes", state.MONITORING_DEFAULTS["default_cooldown_minutes"]
-            )
-        ),
-    )
+_default_cooldown_minutes = state.default_cooldown_minutes
 
 
 # (host id, rule id) -> polls in a row at which the rule's condition held,
@@ -1654,6 +1645,7 @@ async def _run_retention_cleanup_throttled() -> None:
         await db.delete_old_monitoring_polls(retention_days)
         await db.delete_old_monitoring_alerts(retention_days)
         await db.delete_old_route_snapshots(retention_days)
+        await db.purge_route_changes(retention_days)
         await db.delete_expired_suppressions()
         sla_retention_days = int(
             state.MONITORING_CONFIG.get("sla_retention_days", state.MONITORING_DEFAULTS["sla_retention_days"])
@@ -2042,30 +2034,23 @@ async def _process_poll_result(
     except Exception as exc:
         LOGGER.debug("baseline: evaluation error for host %s: %s", res["host_id"], redact_value(str(exc)))
 
-    # Route churn detection
+    # Route table monitoring (netcontrol/route_monitor.py): the per-prefix
+    # history against the previous read, and the withdrawn / next hop / mass
+    # withdrawal / churn alerts. The churn event resolves an hour after the
+    # last one (_resolve_expired_poll_events).
     if res["route_snapshot"]:
-        written, prev_snap = await store_route_snapshot(res["host_id"], res["route_snapshot"], res["route_count"])
-        if written:
-            if prev_snap is not None:
-                delta = abs(res["route_count"] - prev_snap["route_count"])
-                suppressed = await db.is_alert_suppressed(res["host_id"], ROUTE_CHURN_METRIC, h.get("group_id"))
-                if not suppressed:
-                    # An event: resolved an hour after the last change
-                    # (_resolve_expired_poll_events), held by an
-                    # acknowledgement until then.
-                    await db.create_monitoring_alert(
-                        host_id=res["host_id"],
-                        poll_id=poll_id,
-                        alert_type=ROUTE_CHURN_ALERT_TYPE,
-                        metric=ROUTE_CHURN_METRIC,
-                        message=f"Route table changed: {prev_snap['route_count']} -> {res['route_count']} routes (delta: {delta})",
-                        severity="warning" if delta < 10 else "critical",
-                        value=float(delta),
-                        dedup_key=f"{res['host_id']}:{ROUTE_CHURN_METRIC}:{ROUTE_CHURN_ALERT_TYPE}",
-                        cooldown_minutes=_default_cooldown_minutes(),
-                        hold_acknowledged=True,
-                    )
-                    alerts_created += 1
+        written, prev_snap = await store_route_snapshot(
+            res["host_id"], res["route_snapshot"], res["route_count"], monitor=False
+        )
+        alerts_created += await route_monitor.process_capture(
+            res["host_id"],
+            res["route_snapshot"],
+            res["route_count"],
+            prev_snap,
+            written,
+            host={**h, "id": res["host_id"]},
+            poll_id=poll_id,
+        )
 
     return alerts_created
 

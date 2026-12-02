@@ -241,6 +241,18 @@ MONITORING_DEFAULTS = {
     # immediate full pull whenever the summary route count changes. 0 restores
     # the legacy full-table-every-tick behavior.
     "route_full_interval_seconds": 900,
+    # Route table monitoring (netcontrol/route_monitor.py): the per-prefix
+    # history of each read table; alert on a default route lost, a mass
+    # withdrawal (at least route_mass_withdraw_count prefixes, or
+    # route_mass_withdraw_pct % of a table of at least
+    # route_mass_withdraw_min_routes; 0 turns a bound off) and churn (at
+    # least route_churn_threshold prefixes changed in one read; 0: off).
+    "route_monitoring_enabled": True,
+    "route_alert_default_lost": True,
+    "route_mass_withdraw_pct": 20,
+    "route_mass_withdraw_count": 100,
+    "route_mass_withdraw_min_routes": 10,
+    "route_churn_threshold": 50,
     "collect_vpn": True,
     # Read the CLI part of the poll (VPN and routes, one SSH session) at most
     # this often, never more often than interval_seconds; the polls between
@@ -1645,6 +1657,20 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["collect_routes"] = bool(data.get("collect_routes", cfg["collect_routes"]))
         cfg["route_full_interval_seconds"] = max(
             0, min(86400, int(data.get("route_full_interval_seconds", cfg["route_full_interval_seconds"])))
+        )
+        cfg["route_monitoring_enabled"] = bool(data.get("route_monitoring_enabled", cfg["route_monitoring_enabled"]))
+        cfg["route_alert_default_lost"] = bool(data.get("route_alert_default_lost", cfg["route_alert_default_lost"]))
+        cfg["route_mass_withdraw_pct"] = max(
+            0, min(100, int(data.get("route_mass_withdraw_pct", cfg["route_mass_withdraw_pct"])))
+        )
+        cfg["route_mass_withdraw_count"] = max(
+            0, min(1_000_000, int(data.get("route_mass_withdraw_count", cfg["route_mass_withdraw_count"])))
+        )
+        cfg["route_mass_withdraw_min_routes"] = max(
+            1, min(1_000_000, int(data.get("route_mass_withdraw_min_routes", cfg["route_mass_withdraw_min_routes"])))
+        )
+        cfg["route_churn_threshold"] = max(
+            0, min(1_000_000, int(data.get("route_churn_threshold", cfg["route_churn_threshold"])))
         )
         cfg["collect_vpn"] = bool(data.get("collect_vpn", cfg["collect_vpn"]))
         cfg["cli_poll_interval_seconds"] = max(

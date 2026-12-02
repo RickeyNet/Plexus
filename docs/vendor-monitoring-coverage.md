@@ -525,6 +525,44 @@ use invented rows in the MIB's shape.
 | Cisco Meraki, Cato | n/a | n/a | Traffic shaping is configuration in their APIs, with no queue or drop statistics; out of scope. |
 | AWS, Azure, GCP | n/a | n/a | No customer-run queues. |
 
+### Route tables
+
+Every stored route table capture of an inventory host (the SSH part of the
+monitoring poll, the topology inventory collection, the OPNsense
+collection) is parsed with the path trace's route parser of its platform
+and compared with the capture before it: each prefix added, withdrawn or
+changed (next hops, protocol, administrative distance, metric) is a row of
+`route_changes` (kept for the monitoring `retention_days`), and
+server-side alerts go into `monitoring_alerts` / notification channels:
+`route_withdrawn` (a watched prefix missing, a default route lost),
+`route_next_hop_changed` (a watched prefix on another next hop),
+`route_mass_withdrawal` and `route_churn` over their thresholds
+(`netcontrol/route_monitor.py`; `docs/monitoring.md#route-table-monitoring`).
+The memory the rules need is kept through a restart (`health_memory`).
+Tests read each platform's sample capture from the path trace tests; nothing
+was checked against a live device.
+
+| Vendor / platform | Table source | Parsed into history | Distance / metric | Status | Notes |
+|---|---|---|---|---|---|
+| Cisco IOS / IOS XE | SSH `show ip route` + `show ip route vrf *` | Yes | Yes | Yes | |
+| Cisco NX-OS | SSH `show ip route` + `vrf all` | Yes (best paths, ECMP) | Yes | Yes | |
+| Cisco IOS XR | SSH `show route` + `vrf all` | Yes | Yes | Yes | |
+| Cisco ASA / FTD | SSH (LINA) `show route` | Yes | Yes | Yes | No VRFs. An FTD read only through FDM or FMC (no SSH credential) has no capture, so no history (gap). |
+| Arista EOS | SSH `show ip route` + `vrf all` | Yes | Yes | Yes | |
+| Juniper Junos | SSH `show route` (every routing instance) | Yes | Preference as the metric when no metric is printed | Yes | |
+| Fortinet FortiOS | SSH `get router info routing-table all` | Yes | Yes | Yes | No summary command: the whole table is read at every SSH read. |
+| HPE Aruba AOS-CX, AOS-Switch | SSH `show ip route` (+ `all-vrfs` on AOS-CX) | Yes | Metric only | Yes | |
+| OPNsense | Routing table over the OPNsense API (collection) | Yes | n/a | Yes | Read at each collection, not each poll. |
+| Netgear | SSH `show ip route` | Read with the IOS parser | As printed | Partial | Not checked against a sample of its own. |
+| Palo Alto PAN-OS | SSH `show routing route` (stored) | No: no parser | n/a | Partial | Only `route_churn` from the route count; watched prefixes, withdrawals and next hops are a gap until a PAN-OS route parser exists. |
+| Any SNMP-only host | n/a | No | n/a | Gap | `inetCidrRouteTable` / `ipCidrRouteTable` are not walked; a host with no SSH read has no table. |
+| Cisco Meraki, Cato | Routes in the topology snapshot (path trace) | No | n/a | Gap | Route changes of API sources are not in this history; their alerts are keyed to inventory hosts. |
+| AWS, Azure, GCP | VPC / VNet route tables in the topology snapshot (path trace) | No | n/a | Gap | Cloud route tables are configuration read at each collection; a diff of them and its alerts are not built (alerts here are keyed to inventory hosts). |
+
+Gaps for every vendor: AS paths (not in the captures: no hijack or AS-path
+anomaly detection), IPv6 tables on the Cisco family where only `show ip
+route` is read.
+
 ### Device restarts (polled uptime)
 
 Every SNMP-polled inventory host: a polled sysUpTime lower than the
@@ -1012,3 +1050,9 @@ Monitoring > Security (`GET /api/monitoring/security-events`).
 17. DHCP pool usage for Cato sites (no lease counter in the API), Fortinet
     and Juniper DHCP servers, Meraki switch DHCP servers and DHCP lease
     churn (see DHCP pool utilization above).
+18. Route table history beyond the SSH captures of inventory hosts: a
+    PAN-OS route parser, SNMP `inetCidrRouteTable` for hosts with no SSH
+    read, IPv6 tables on the Cisco family, AS paths (hijack and AS-path
+    anomaly detection), and the route tables of API sources (AWS and Azure
+    route tables first, then Meraki, Cato and GCP) with alerts not keyed to
+    an inventory host. See Route tables above.

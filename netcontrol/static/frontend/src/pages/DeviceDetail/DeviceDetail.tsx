@@ -51,6 +51,7 @@ const ErrorTrendingTab = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorTre
 const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
 const HardwareTab = lazyNamed(() => import('./HardwareTab'), 'HardwareTab');
 const QosTab = lazyNamed(() => import('./QosTab'), 'QosTab');
+const RoutesTab = lazyNamed(() => import('./RoutesTab'), 'RoutesTab');
 const DeviceCertificates = lazyNamed(() => import('@/pages/Monitoring/DeviceCertificates'), 'DeviceCertificates');
 
 const ALL_TABS = [
@@ -58,6 +59,7 @@ const ALL_TABS = [
   { id: 'interfaces', label: 'Interfaces' },
   { id: 'errors', label: 'Interface Errors' },
   { id: 'flow', label: 'Flow' },
+  { id: 'routes', label: 'Routes' },
   { id: 'alerts', label: 'Alerts' },
   { id: 'compliance', label: 'Compliance' },
   { id: 'syslog', label: 'Syslog' },
@@ -84,6 +86,10 @@ const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   flow: {
     title: 'Flow Traffic for This Device',
     text: 'NetFlow/sFlow/IPFIX records this device has exported. Top talkers, applications, conversations, and a bps timeline - scoped to this host and the selected time range.',
+  },
+  routes: {
+    title: 'Route Table and Its Changes',
+    text: 'The route table at the last full read, every prefix added, withdrawn or changed (next hop, protocol, distance or metric) between two reads, and the net diff over a window. Watched prefixes alert when they go missing or move to another next hop, so a silent withdrawal shows before the traffic counters do.',
   },
   alerts: {
     title: 'Open Alerts on This Device',
@@ -258,6 +264,7 @@ export function DeviceDetail() {
           )}
           {tab === 'errors' && <ErrorTrendingTab hostId={hostId} range={range} />}
           {tab === 'flow' && !flowHidden && <FlowTab hostId={hostId} range={range} />}
+          {tab === 'routes' && <RoutesTab hostId={hostId} />}
           {tab === 'alerts' && (
             <AlertsTab alerts={alerts.data?.alerts || []} loading={alerts.isLoading} />
           )}

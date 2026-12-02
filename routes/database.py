@@ -37,6 +37,7 @@ Tables:
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
+    route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
     alert_rules            - user-defined threshold/anomaly alert rules
     alert_suppressions     - time-windowed alert suppression entries
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
@@ -926,6 +927,44 @@ CREATE TABLE IF NOT EXISTS route_snapshots (
     captured_at     TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_route_snapshots_host_id ON route_snapshots(host_id, id);
+
+-- 0169: route table monitoring (netcontrol/route_monitor.py,
+-- routes/db/route_history.py): the per-prefix changes between two reads of
+-- a host's table, and the prefixes an operator watches per host or group.
+CREATE TABLE IF NOT EXISTS route_changes (
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
+    host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    changed_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    vrf                 TEXT    NOT NULL DEFAULT '',
+    prefix              TEXT    NOT NULL,
+    change              TEXT    NOT NULL,
+    protocol_before     TEXT    NOT NULL DEFAULT '',
+    protocol_after      TEXT    NOT NULL DEFAULT '',
+    next_hops_before    TEXT    NOT NULL DEFAULT '',
+    next_hops_after     TEXT    NOT NULL DEFAULT '',
+    distance_before     INTEGER,
+    distance_after      INTEGER,
+    metric_before       BIGINT,
+    metric_after        BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_route_changes_host_time ON route_changes (host_id, changed_at);
+CREATE INDEX IF NOT EXISTS idx_route_changes_host_prefix ON route_changes (host_id, prefix);
+CREATE INDEX IF NOT EXISTS idx_route_changes_changed_at ON route_changes (changed_at);
+
+CREATE TABLE IF NOT EXISTS route_watches (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_id            INTEGER REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    host_id             INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    vrf                 TEXT    NOT NULL DEFAULT '',
+    prefix              TEXT    NOT NULL,
+    expected_next_hop   TEXT    NOT NULL DEFAULT '',
+    note                TEXT    NOT NULL DEFAULT '',
+    created_by          TEXT    NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    CHECK ((group_id IS NULL) <> (host_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_route_watches_host ON route_watches (host_id);
+CREATE INDEX IF NOT EXISTS idx_route_watches_group ON route_watches (group_id);
 
 CREATE TABLE IF NOT EXISTS alert_rules (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3860,6 +3899,7 @@ from routes.db.poll_intervals import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
+from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
