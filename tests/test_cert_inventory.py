@@ -28,8 +28,9 @@ import pytest
 import routes.database as db
 import routes.db.monitoring as db_monitoring
 from cryptography import x509
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric import dsa, ec, ed448, ed25519, rsa
 from cryptography.x509.oid import NameOID
 from netcontrol import cert_inventory as ci, synthetic_probes as sp, tls_pem
 from netcontrol.routes import tls_certificates as cert_routes, topology_availability
@@ -146,6 +147,66 @@ def test_weak_key_and_signature():
     strong, _ = _cert(key=rsa.generate_private_key(public_exponent=65537, key_size=2048))
     assert ci.weak_findings(tls_pem.certificate_details(strong)) == []
     assert ci.weak_findings({"key_type": "EC", "key_bits": 256, "signature_hash": "md5"}) == ["MD5 signature"]
+
+
+def test_parser_key_types_without_a_separate_hash():
+    now = datetime.now(UTC)
+    for key, expected in (
+        (ed25519.Ed25519PrivateKey.generate(), ("Ed25519", 256)),
+        (ed448.Ed448PrivateKey.generate(), ("Ed448", 456)),
+    ):
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(_name("edge.example.com"))
+            .issuer_name(_name("edge.example.com"))
+            .public_key(key.public_key())
+            .serial_number(7)
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=30))
+            .sign(key, None)
+        )
+        details = tls_pem.certificate_details(cert)
+        assert (details["key_type"], details["key_bits"]) == expected
+        assert details["signature_hash"] == "" and details["self_signed"] is True
+    dsa_cert, _ = _cert(key=dsa.generate_private_key(key_size=2048))
+    assert tls_pem.certificate_details(dsa_cert)["key_type"] == "DSA"
+    assert tls_pem.load_der_certificate(b"") is None and tls_pem.load_der_certificate(None) is None
+
+
+def test_parser_falls_back_on_what_it_cannot_read():
+    # Same subject and issuer name, signed by another key: not self-signed.
+    other = ec.generate_private_key(ec.SECP256R1())
+    impostor, _ = _cert("fw1.example.com", issuer_key=other)
+    assert tls_pem.certificate_details(impostor)["self_signed"] is False
+
+    class _Unreadable:
+        signature_algorithm_oid = x509.ObjectIdentifier("1.2.3.4")
+
+        def public_key(self):
+            raise UnsupportedAlgorithm("unknown key")
+
+        @property
+        def signature_hash_algorithm(self):
+            raise UnsupportedAlgorithm("unknown hash")
+
+        def rfc4514_string(self):
+            raise ValueError("bad name")
+
+    class _OddKey:
+        def public_key(self):
+            return object()
+
+    assert tls_pem._key_type(_Unreadable()) == ("", None)
+    assert tls_pem._key_type(_OddKey()) == ("object", None)
+    assert tls_pem._signature(_Unreadable())[1] == ""
+    assert tls_pem._name_text(_Unreadable()) == ""
+
+
+def test_name_match_exact_names_and_ip_alternative_names():
+    details = {"sans": ["DNS:fw1.example.com", "IP:192.0.2.10", "IP:not-an-address"], "common_name": ""}
+    assert tls_pem.name_matches(details, ["FW1.Example.com."]) is True
+    assert tls_pem.name_matches(details, ["192.0.2.10"]) is True
+    assert tls_pem.name_matches(details, ["192.0.2.11", "fw2.example.com"]) is False
 
 
 # ── Settings and the host plan ───────────────────────────────────────────────
