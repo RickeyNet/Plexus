@@ -16,4 +16,4 @@ types-requests==2.33.0.20261030
 pip-audit==2.10.1
 bandit==1.9.4
 # Lock-file generator: `uv pip compile --universal --generate-hashes` (see README).
-uv>=0.13.9,<1
+uv>=0.13.10,<1
