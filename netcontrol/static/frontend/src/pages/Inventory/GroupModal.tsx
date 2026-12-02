@@ -7,6 +7,7 @@ import { DependsOnField } from '@/components/DependsOnField';
 import { PolledByField } from '@/components/PolledByField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
+import { MonitoringModeField } from '@/components/MonitoringModeField';
 import { PollIntervalField } from '@/components/PollIntervalField';
 import {
   groupLabel,
@@ -14,6 +15,7 @@ import {
   useCreateInventoryGroup,
   useUpdateInventoryGroup,
 } from '@/api/inventory';
+import { monitoringModeToSend, parseMonitoringMode } from '@/lib/monitoringMode';
 import { TOP_LEVEL_GROUP_REASON, useObjectScope } from '@/lib/objectScope';
 import {
   HARD_MIN_POLL_INTERVAL,
@@ -60,6 +62,7 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
   const [pollText, setPollText] = useState(pollIntervalText(group?.poll_interval_seconds));
   const [pollError, setPollError] = useState<string | null>(null);
+  const [modeText, setModeText] = useState<string>(group?.monitoring_mode ?? 'full');
   const [saveError, setSaveError] = useState<string | null>(null);
 
   // A group cannot be its own parent or move under one of its sub-groups.
@@ -94,6 +97,9 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       return;
     }
     const pollToSend = pollIntervalToSend(group?.poll_interval_seconds, poll.value, !isCreate);
+    // A group always has a mode: an edit sends it only when it changed.
+    const modeToSend =
+      monitoringModeToSend(group?.monitoring_mode ?? 'full', parseMonitoringMode(modeText), !isCreate) ?? undefined;
     const withData = draft.ready && (draft.dirty || (isCreate && draft.hasData));
     if (withData && Object.keys(draft.checkRequired()).length > 0) return;
     let groupId = savedId;
@@ -106,6 +112,7 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
           description,
           parent_id: parentId,
           ...(pollToSend != null ? { poll_interval_seconds: pollToSend } : {}),
+          ...(modeToSend ? { monitoring_mode: modeToSend } : {}),
         });
         groupId = created.id;
       } else if (group) {
@@ -115,6 +122,7 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
           description,
           parent_id: parentId,
           poll_interval_seconds: pollToSend,
+          monitoring_mode: modeToSend,
         });
         groupId = group.id;
       }
@@ -238,6 +246,12 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
             onBlur={() => setPollError(parsePollInterval(pollText, HARD_MIN_POLL_INTERVAL).error)}
             error={pollError}
             inherits="the global interval"
+          />
+          <MonitoringModeField
+            id={`${formId}-monitoring-mode`}
+            kind="group"
+            value={modeText}
+            onChange={setModeText}
           />
           <DependsOnField
             id={`${formId}-depends-on`}

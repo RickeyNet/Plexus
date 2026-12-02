@@ -248,6 +248,11 @@ MONITORING_DEFAULTS = {
     # of a host whose SNMP did not answer (the SSH session is then its only
     # liveness signal).
     "cli_poll_interval_seconds": 900,
+    # Seconds between status-only reads of each topology source (Meraki,
+    # Cato, AWS, Azure; netcontrol.routes.source_status): the state of its
+    # devices, links and tunnels between two full collections. 0 turns
+    # them off; never below min_interval_seconds. A source may set its own.
+    "source_status_interval_seconds": 300,
     "escalation_enabled": True,
     "escalation_after_minutes": 30,
     "escalation_check_interval": 60,
@@ -1587,6 +1592,38 @@ def _sanitize_compliance_check_config(data: dict | None) -> dict:
     return cfg
 
 
+def _whole_seconds(value: object, default: int) -> int:
+    """``value`` as whole seconds; ``default`` when it is not a number."""
+    try:
+        return int(value) if isinstance(value, int | float | str) else default
+    except ValueError:
+        return default
+
+
+def clean_source_status_interval(value: object, min_interval: object = None) -> int:
+    """A source status interval (global or a source's own): 0 (off), or
+    seconds between ``min_interval`` (the monitoring floor; by default the
+    ``min_interval_seconds`` in force) and ``MONITORING_MAX_INTERVAL``.
+    Anything not a number is the default."""
+    default = _whole_seconds(MONITORING_DEFAULTS["source_status_interval_seconds"], 300)
+    seconds = _whole_seconds(value, default)
+    if seconds <= 0:
+        return 0
+    floor = _whole_seconds(
+        MONITORING_CONFIG.get("min_interval_seconds") if min_interval is None else min_interval,
+        poll_schedule.DEFAULT_MIN_INTERVAL_SECONDS,
+    )
+    return max(floor, min(MONITORING_MAX_INTERVAL, seconds))
+
+
+def default_cooldown_minutes() -> int:
+    """Settings > Monitoring's cooldown: how long after a poll alert
+    auto-resolved its condition coming back opens the same alert again
+    (no new notification). 0: a new alert every time."""
+    value = MONITORING_CONFIG.get("default_cooldown_minutes", MONITORING_DEFAULTS["default_cooldown_minutes"])
+    return max(0, int(value or 0))
+
+
 def _sanitize_monitoring_config(data: dict | None) -> dict:
     cfg = dict(MONITORING_DEFAULTS)
     if isinstance(data, dict):
@@ -1613,6 +1650,10 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["cli_poll_interval_seconds"] = max(
             cfg["interval_seconds"],
             min(MONITORING_MAX_INTERVAL, int(data.get("cli_poll_interval_seconds", cfg["cli_poll_interval_seconds"]))),
+        )
+        cfg["source_status_interval_seconds"] = clean_source_status_interval(
+            data.get("source_status_interval_seconds", cfg["source_status_interval_seconds"]),
+            cfg["min_interval_seconds"],
         )
         cfg["escalation_enabled"] = bool(data.get("escalation_enabled", cfg["escalation_enabled"]))
         cfg["escalation_after_minutes"] = max(

@@ -147,6 +147,11 @@ export async function startPollNow(): Promise<void> {
         logBuffer.push({ ok: true, hostname: 'Remote pollers', detail: event.message ?? '' });
         return;
       }
+      if (event.type === 'not_polled') {
+        // Hosts in monitoring mode source or off are never polled.
+        logBuffer.push({ ok: true, hostname: 'Monitoring mode', detail: event.message ?? '' });
+        return;
+      }
       logBuffer.flush();
       setState((prev) => {
         if (event.type === 'start') {

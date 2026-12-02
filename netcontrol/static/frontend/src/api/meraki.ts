@@ -215,6 +215,11 @@ export interface MerakiOrg {
   collect_interval_seconds: number;
   /** When the scheduler collects it next; null when it never will. */
   next_collection_at: string | null;
+  /**
+   * Seconds between its status-only reads (Meraki and Cato); null uses the
+   * global source status interval of Settings > Monitoring, 0 turns them off.
+   */
+  status_interval_seconds?: number | null;
 }
 
 export interface MerakiOrgInput {
@@ -228,6 +233,8 @@ export interface MerakiOrgInput {
   auto_collect?: boolean;
   /** 0 uses the global interval; otherwise clamped to the schedule's bounds. */
   collect_interval_seconds?: number;
+  /** null uses the global source status interval; 0 turns status reads off. */
+  status_interval_seconds?: number | null;
 }
 
 /** The schedule that collects the organization sources (Meraki, Cato, FMC, Panorama, Appgate, OPNsense). */

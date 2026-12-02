@@ -34,6 +34,7 @@ or the corresponding API endpoint without a restart.
 | Meraki alerts (resolved)         | 30 days           | `Settings > Monitoring` (`retention_days`); open alerts are kept |
 | SNMP trap / syslog events        | 30 days           | `Settings > Monitoring`                                       |
 | Availability transitions (`availability_transitions`) | 400 days | `Settings > Monitoring` (`sla_retention_days`, the SLA rollup retention, 30 to 3650); pruned by the monitoring retention pass. The newest transition of each host/entity is kept however old: it holds the current state |
+| Source status reads (`source_status_reads`) | The last read only | None. One row per topology source: when its last status read ran and last worked, its error, the warnings of refused calls and how many entities it read and changed; no vendor data (the states go to the availability tracker). Deleted with its source (`docs/monitoring.md`, "Source status reads") |
 | IP history (IPAM, closed rows)   | 365 days          | Fixed; pruned by the monitoring retention pass (`routes.database.prune_ip_history`). Open rows (current assignments) are kept |
 | Subnet utilization snapshots (`ipam_subnet_utilization`) | 365 days | Fixed; pruned by the monitoring retention pass (`routes.database.prune_subnet_utilization`), next to the closed IP history rows |
 | **Cloud flow records**           | **48 hours**      | Shares `flow_records` + NetFlow `retention_hours`; pruned by the cloud flow sync loop even when the NetFlow collector is disabled |

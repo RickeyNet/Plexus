@@ -56,6 +56,37 @@ export interface MonitoringPoll {
   poll_interval_source?: 'host' | 'group' | 'global';
   /** The remote poller that polls the host (latest-poll list only); null when polled centrally. */
   poller?: PollRowPoller | null;
+  /** The host's own monitoring mode; null inherits its group's (latest-poll list only). */
+  monitoring_mode?: MonitoringMode | null;
+  /** The mode the host is monitored in, and where it comes from. */
+  effective_monitoring_mode?: MonitoringMode;
+  monitoring_mode_source?: 'host' | 'group';
+  /** What monitors the host. */
+  monitored_by?: MonitoredBy | null;
+  /** Whether the host is linked to a topology source device. */
+  source_linked?: boolean;
+  /** For a `source` host: its source device's state; null with no link or no stored state. */
+  source?: MonitoringSource | null;
+}
+
+/** How an inventory group or host is monitored (netcontrol.monitoring_mode). */
+export type MonitoringMode = 'full' | 'ping' | 'source' | 'off';
+
+/** What monitors a host: the central poller, a remote poller, ping only, its topology source, nothing. */
+export type MonitoredBy = 'poll' | 'remote' | 'ping' | 'source' | 'off';
+
+/** The topology source device a `source` host takes its state from. */
+export interface MonitoringSource {
+  provider: string;
+  org_ref: number | null;
+  org_name: string;
+  device_id: string;
+  name: string;
+  state: 'up' | 'degraded' | 'down' | 'unknown';
+  raw_status: string;
+  state_since?: string | null;
+  last_collected_at?: string | null;
+  missing: boolean;
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
@@ -339,7 +370,7 @@ export interface CapacityPlanningResponse {
 export interface PollNowEvent {
   /** `error`: the poll did not run (another poll started first); see `error`. */
   /** `remote`: hosts left to remote pollers, which were asked to poll them; see `message`. */
-  type: 'start' | 'host_done' | 'host_error' | 'done' | 'error' | 'remote';
+  type: 'start' | 'host_done' | 'host_error' | 'done' | 'error' | 'remote' | 'not_polled';
   error?: string;
   message?: string;
   total_hosts?: number;
@@ -374,6 +405,10 @@ export interface MonitoringPollsQuery {
   q?: string;
   limit?: number;
   offset?: number;
+  /** Every inventory host, also those never polled (a `source` or `off` host). */
+  all_hosts?: boolean | null;
+  /** Only the hosts monitored this way. */
+  monitored_by?: MonitoredBy | null;
 }
 
 export interface MonitoringPollsPage {
@@ -394,6 +429,8 @@ export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
     q: q.q ?? '',
     limit: q.limit ?? MONITORING_PAGE_SIZE,
     offset: q.offset ?? 0,
+    all_hosts: q.all_hosts ?? null,
+    monitored_by: q.monitored_by ?? null,
   };
   return useQuery<MonitoringPollsPage>({
     queryKey: ['monitoring-polls', query],
@@ -1047,6 +1084,13 @@ export interface TopologyAvailabilityOrg {
   org_ref: number;
   org_name: string;
   entity_count: number;
+  /** Its last full collection (a cloud: the newest discovery of its accounts); null when never. */
+  last_collection_at?: string | null;
+  /** Its last status-only read, and the last one that worked; null when none. */
+  last_status_read_at?: string | null;
+  last_status_ok_at?: string | null;
+  /** Why the last status read failed; empty when it worked. */
+  status_read_error?: string;
 }
 
 export interface TopologyAvailabilitySummary {

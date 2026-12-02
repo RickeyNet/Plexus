@@ -41,6 +41,7 @@ import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 import { formatBackendDateTime } from '@/lib/datetime';
 
 import { AVAILABILITY_TABLE_MAX_HEIGHT, countTone, formatUptime, formatUptimePct } from './helpers';
+import { SourceReadTimes } from './SourceReadTimes';
 import { TopologyEntityMetricsModal } from './TopologyEntityMetricsModal';
 import { formatTraffic, hasEntityMetrics } from './topologyMetrics';
 
@@ -126,7 +127,8 @@ export function TopologyAvailabilityPanel({ days }: { days: number }) {
       <h3 style={{ marginBottom: '0.5rem' }}>Integrations and cloud</h3>
       <p className="text-muted" style={{ marginTop: 0, fontSize: '0.85em' }}>
         Devices, sites, uplinks, tunnels and cloud connections reported by each collection of a Meraki, Cato, FMC,
-        Panorama, Appgate or OPNsense source and each AWS, Azure or GCP discovery.
+        Panorama, Appgate or OPNsense source and each AWS, Azure or GCP discovery. Meraki, Cato, AWS and Azure states
+        are also refreshed between collections by status reads (Settings &gt; Monitoring).
       </p>
 
       <div className="toolbar">
@@ -206,6 +208,10 @@ export function TopologyAvailabilityPanel({ days }: { days: number }) {
           <StatTile key={c.label} center label={c.label} value={c.value} tone={c.tone} />
         ))}
       </StatGrid>
+
+      <SourceReadTimes
+        orgs={orgs.filter((o) => (!provider || o.provider === provider) && (orgRef == null || o.org_ref === orgRef))}
+      />
 
       <TabBar tabs={SUB_TABS} active={subTab} onChange={setSubTab} size="sm" aria-label="Integration availability views" />
 

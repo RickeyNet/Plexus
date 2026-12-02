@@ -367,7 +367,9 @@ CREATE TABLE IF NOT EXISTS inventory_groups (
     discovery_credential_id INTEGER DEFAULT NULL,
     parent_id   INTEGER DEFAULT NULL,
     -- 0156: the poll interval of the group's hosts; NULL uses the global one.
-    poll_interval_seconds INTEGER DEFAULT NULL
+    poll_interval_seconds INTEGER DEFAULT NULL,
+    -- 0167: how the group's hosts are monitored (netcontrol.monitoring_mode).
+    monitoring_mode TEXT NOT NULL DEFAULT 'full'
 );
 
 CREATE TABLE IF NOT EXISTS hosts (
@@ -392,6 +394,12 @@ CREATE TABLE IF NOT EXISTS hosts (
     snmp_profile_id   TEXT    NOT NULL DEFAULT '',
     -- 0156: the host's own poll interval; NULL uses its group's (else the global one).
     poll_interval_seconds INTEGER DEFAULT NULL,
+    -- 0167: the host's own monitoring mode (NULL: its group's) and the
+    -- topology source device it was imported from ('' / NULL: none).
+    monitoring_mode TEXT DEFAULT NULL,
+    source_provider TEXT NOT NULL DEFAULT '',
+    source_org_ref INTEGER DEFAULT NULL,
+    source_device_id TEXT NOT NULL DEFAULT '',
     UNIQUE(group_id, ip_address)
 );
 
@@ -3839,6 +3847,7 @@ from routes.db.meraki_alerts import *  # noqa: E402,F403
 from routes.db.meraki_compliance import *  # noqa: E402,F403
 from routes.db.metrics import *  # noqa: E402,F403
 from routes.db.monitoring import *  # noqa: E402,F403
+from routes.db.monitoring_modes import *  # noqa: E402,F403
 from routes.db.network_objects import *  # noqa: E402,F403
 from routes.db.object_changes import *  # noqa: E402,F403
 from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
@@ -3858,6 +3867,7 @@ from routes.db.security_events import *  # noqa: E402,F403
 from routes.db.services import *  # noqa: E402,F403
 from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
+from routes.db.source_status import *  # noqa: E402,F403
 from routes.db.synthetic_probes import *  # noqa: E402,F403
 from routes.db.syslog_rules import *  # noqa: E402,F403
 from routes.db.tls_certificates import *  # noqa: E402,F403

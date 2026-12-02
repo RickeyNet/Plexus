@@ -26,10 +26,13 @@ from routes.database import (
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import search_clause as _search_clause
+from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
 
 # Each host's newest poll as ``p``, joined after ``FROM hosts h`` (probes
 # idx_monitoring_polls_host_id, migration 0046).
 _LATEST_POLL_JOIN = latest_row_lateral("monitoring_polls", "host_id = h.id", "p")
+# The same, keeping the hosts never polled (the Devices tab's every-host list).
+_LATEST_POLL_OUTER_JOIN = latest_row_lateral("monitoring_polls", "host_id = h.id", "p", outer=True)
 # Each host's newest route snapshot as ``r`` (probes idx_route_snapshots_host_id).
 _LATEST_ROUTE_SNAPSHOT_JOIN = latest_row_lateral("route_snapshots", "host_id = h.id", "r")
 
@@ -254,11 +257,17 @@ async def _fill_poll_details(db, host_id: int, rows: list[dict]) -> None:
             _copy_poll_details(row, sources[row["details_digest"]])
 
 
-def _latest_polls_where(group_id: int | None, group_ids: Iterable[int] | None, search: str | None) -> tuple[str, list]:
+def _latest_polls_where(
+    group_id: int | None, group_ids: Iterable[int] | None, search: str | None, monitored_by: str | None = None
+) -> tuple[str, list]:
     """The WHERE of the latest-poll list and of its count, built once so
-    the object scope (``group_ids``) and the search narrow both alike."""
+    the object scope (``group_ids``), the search and the monitored-by
+    filter (``netcontrol.monitoring_mode.MONITORED_BY``) narrow both alike."""
     clauses: list[str] = []
     params: list = []
+    if monitored_by:
+        clauses.append(f"({MONITORED_BY_SQL}) = ?")
+        params.append(str(monitored_by))
     if group_id is not None:
         clauses.append("h.group_id = ?")
         params.append(group_id)
@@ -292,19 +301,28 @@ async def get_latest_monitoring_polls(
     group_ids: Iterable[int] | None = None,
     search: str = "",
     offset: int = 0,
+    all_hosts: bool = False,
+    monitored_by: str | None = None,
 ) -> list[dict]:
     """Return the most recent poll per host, with host info joined, by
     hostname. ``group_ids`` keeps the hosts of those inventory groups
     (object scope); ``search`` keeps the hosts whose hostname or IP address
     contains it (case-insensitive, wildcards literal). ``limit=None`` returns
-    every matching host; ``count_latest_monitoring_polls`` counts them."""
+    every matching host; ``count_latest_monitoring_polls`` counts them.
+    ``all_hosts``: every inventory host, a host never polled with its poll
+    columns NULL (else only the hosts with a poll); ``monitored_by`` keeps
+    the hosts monitored that way (``poll``, ``remote``, ``ping``, ``source``,
+    ``off``). Each row carries the monitoring mode columns
+    (``host_monitoring_mode``, ``group_monitoring_mode``, the source link)
+    and ``monitored_by``."""
     detail_cols = ", p.if_details, p.vpn_details, p.route_snapshot" if include_details else ""
+    poll_join = _LATEST_POLL_OUTER_JOIN if all_hosts else _LATEST_POLL_JOIN
     db = await _dbcore.get_db(read_only=True)
     try:
-        where, params = _latest_polls_where(group_id, group_ids, search)
+        where, params = _latest_polls_where(group_id, group_ids, search, monitored_by)
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
-            f"""SELECT p.id, p.host_id, p.cpu_percent, p.memory_percent,
+            f"""SELECT p.id, h.id AS host_id, p.cpu_percent, p.memory_percent,
                        p.memory_used_mb, p.memory_total_mb, p.uptime_seconds,
                        p.if_up_count, p.if_down_count, p.if_admin_down,
                        p.vpn_tunnels_up, p.vpn_tunnels_down, p.route_count,
@@ -315,9 +333,13 @@ async def get_latest_monitoring_polls(
                        h.model, h.software_version, h.status AS host_status,
                        h.last_seen, g.name AS group_name,
                        h.poll_interval_seconds AS host_poll_interval_seconds,
-                       g.poll_interval_seconds AS group_poll_interval_seconds
+                       g.poll_interval_seconds AS group_poll_interval_seconds,
+                       h.monitoring_mode AS host_monitoring_mode,
+                       g.monitoring_mode AS group_monitoring_mode,
+                       h.source_provider, h.source_org_ref, h.source_device_id,
+                       {MONITORED_BY_SQL} AS monitored_by
                 FROM hosts h
-                {_LATEST_POLL_JOIN}
+                {poll_join}
                 LEFT JOIN inventory_groups g ON g.id = h.group_id
                 WHERE {where}
                 ORDER BY h.hostname, h.id{page_sql}""",
@@ -333,15 +355,19 @@ async def count_latest_monitoring_polls(
     *,
     group_ids: Iterable[int] | None = None,
     search: str = "",
+    all_hosts: bool = False,
+    monitored_by: str | None = None,
 ) -> int:
     """How many hosts ``get_latest_monitoring_polls`` returns with the same
     filters and no limit."""
-    where, params = _latest_polls_where(group_id, group_ids, search)
+    where, params = _latest_polls_where(group_id, group_ids, search, monitored_by)
     db = await _dbcore.get_db(read_only=True)
     try:
+        # Every host: no poll join needed to count them.
+        poll_join = "" if all_hosts else _LATEST_POLL_JOIN
         cursor = await db.execute(
             f"""SELECT COUNT(*) FROM hosts h
-                {_LATEST_POLL_JOIN}
+                {poll_join}
                 WHERE {where}""",
             tuple(params),
         )
@@ -404,7 +430,9 @@ async def delete_old_monitoring_polls(retention_days: int) -> int:
 
 async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iterable[int] | None = None) -> dict:
     """Fleet health totals; ``group_ids`` counts only the hosts of those
-    inventory groups (object scope)."""
+    inventory groups (object scope). Only the hosts polled now (monitoring
+    mode ``full`` or ``ping``) count: the last poll of a host since set to
+    ``source`` or ``off`` is not its state."""
     db = await _dbcore.get_db(read_only=True)
     try:
         group_filter = ""
@@ -431,7 +459,7 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
                            OVER () AS last_poll_at
                 FROM hosts h
                 {_LATEST_POLL_JOIN}
-                WHERE 1=1 {group_filter}""",
+                WHERE {POLLED_HOST_SQL} {group_filter}""",
             tuple(params),
         )
         latest_polls = rows_to_list(await cursor.fetchall())
@@ -1737,7 +1765,9 @@ async def _sla_host_aggregates(
     outer_day = "x.day," if by_day else ""
     outer_day_group = ", x.day" if by_day else ""
     scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
-    outer_where = f"WHERE {scope_sql}" if scope_sql else ""
+    # Only the hosts polled now: a host set to ``source`` or ``off`` has no
+    # inventory SLA (a source host's is its entity's).
+    outer_where = f"WHERE {POLLED_HOST_SQL}" + (f" AND {scope_sql}" if scope_sql else "")
 
     cursor = await db.execute(
         f"""SELECT h.id AS host_id, h.hostname, h.ip_address, h.group_id, {outer_day}
@@ -2221,13 +2251,16 @@ async def delete_old_availability_transitions(retention_days: int) -> int:
 async def get_sla_target_hosts(host_id: int | None = None, group_id: int | None = None) -> list[dict]:
     """The hosts a target scoped to ``host_id`` / ``group_id`` applies to: the
     host, every host of the group and of its sub-groups, or (neither set)
-    every host."""
+    every host. Only the hosts polled now (monitoring mode ``full`` or
+    ``ping``): a ``source`` or ``off`` host is not evaluated, so it raises
+    no "no data" status."""
     if host_id is not None:
         where, params = "h.id = ?", (host_id,)
     elif group_id is not None:
         where, params = f"h.group_id IN {_GROUP_SUBTREE_SQL}", (group_id,)
     else:
         where, params = "1=1", ()
+    where = f"{where} AND {POLLED_HOST_SQL}"
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(

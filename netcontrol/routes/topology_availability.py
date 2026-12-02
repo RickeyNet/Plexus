@@ -441,6 +441,17 @@ async def _record_metrics(provider: str, org_ref: int, entities: list[dict], now
         return 0
 
 
+async def _tracked_entities(provider: str, org_ref: int, fallback: list[dict]) -> list[dict]:
+    """Every tracked entity of a source as stored (after a status read
+    applied its states), for the down root cause; ``fallback`` when they
+    cannot be read. Never raises."""
+    try:
+        return await db.list_topology_entity_states(provider, org_ref)
+    except Exception as exc:  # noqa: BLE001 - the states are already stored
+        LOGGER.warning("topology availability: %s org %s states not read: %s", provider, org_ref, type(exc).__name__)
+        return fallback
+
+
 async def record_snapshot_states(
     provider: str,
     org_ref: int,
@@ -448,11 +459,22 @@ async def record_snapshot_states(
     *,
     snapshot_ref: str = "",
     now: str | None = None,
+    status_read: bool = False,
+    base_snapshot: dict | None = None,
 ) -> dict[str, Any]:
     """Track the availability of everything ``snapshot`` reports. An entity
     the snapshot no longer reports is deleted when the collection proves it
-    is gone (``clean_entity_types``). Never raises."""
-    clean = clean_entity_types(provider, snapshot)
+    is gone (``clean_entity_types``). Never raises.
+
+    ``status_read``: ``snapshot`` was built by a status-only read of the
+    source (``netcontrol.routes.source_status``), not a collection: only
+    the state of the entities already tracked changes (no entity is added,
+    removed or marked missing; see ``apply_topology_entity_states``), no
+    measurement is stored, and the down root cause is judged on every
+    tracked entity of the source with the dependency graph of
+    ``base_snapshot`` (its last collection; ``snapshot`` when not given).
+    Alerts, mutes and recoveries work as for a collection."""
+    clean = frozenset() if status_read else clean_entity_types(provider, snapshot)
     try:
         snapshot = snapshot or {}
         entities = [e.as_dict() for e in extract_entity_states(provider, org_ref, snapshot)]
@@ -466,6 +488,7 @@ async def record_snapshot_states(
             snapshot_ref=snapshot_ref,
             now=now,
             clean_types=clean,
+            status_read=status_read,
         )
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("topology availability: %s org %s not recorded: %s", provider, org_ref, type(exc).__name__)
@@ -480,7 +503,8 @@ async def record_snapshot_states(
             "failovers": [],
             "expiries": [],
         }
-    await _record_metrics(provider, org_ref, entities, now)
+    if not status_read:
+        await _record_metrics(provider, org_ref, entities, now)
     removed = await finish_removal(result["removed"])
     if "device" in clean:
         await _drop_site_mutes_of_gone_sites(provider, org_ref, snapshot)
@@ -488,8 +512,15 @@ async def record_snapshot_states(
     changes = failovers(entities, roles_before)
     expiries, renewed = certificate_changes(entities, roles_before)
     # Down root cause: what is down behind another entity or inventory host.
+    cause_snapshot, cause_entities = snapshot, entities
+    if status_read:
+        cause_snapshot, cause_entities = base_snapshot or snapshot, await _tracked_entities(provider, org_ref, entities)
     cause = await entity_root_cause.evaluate(
-        provider, org_ref, snapshot, entities, [(t["entity_type"], t["entity_id"]) for t in result["alerts"]]
+        provider,
+        org_ref,
+        cause_snapshot,
+        cause_entities,
+        [(t["entity_type"], t["entity_id"]) for t in result["alerts"]],
     )
     released = [{**r, "org_name": str((snapshot.get("org") or {}).get("name") or "")} for r in cause.released]
     alerts = result["alerts"] + released

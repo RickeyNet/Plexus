@@ -94,6 +94,16 @@ _CLIENT_TIMESPAN_SECONDS = 86400
 _LOSS_LATENCY_DELAY_SECONDS = 120
 _MAX_RECORDED_ERRORS = 200
 
+# The organization calls that carry the state of the devices, uplinks and
+# AutoVPN / third-party VPN tunnels: ``(raw["org"] key, path under the
+# organization, per page)``. Phase 2 of every collection reads them, and so
+# does a status-only read (``read_statuses``).
+STATUS_READS: tuple[tuple[str, str, int], ...] = (
+    ("device_statuses", "devices/statuses", 1000),
+    ("uplink_statuses", "uplinks/statuses", 1000),
+    ("vpn_statuses", "appliance/vpn/statuses", 300),
+)
+
 ProgressCallback = Callable[[dict[str, Any]], None]
 # Receives ``(path, scrubbed payload or None)`` of a reusable read.
 RememberCallback = Callable[[str, Any], None]
@@ -321,6 +331,27 @@ async def _windowed_reads(
     return found
 
 
+async def read_statuses(client: MerakiClient, org_id: str) -> dict[str, Any]:
+    """A status-only read of one organization: the ``STATUS_READS`` calls
+    and nothing else (three paginated organization calls). Returns ``{"org":
+    {"device_statuses", "uplink_statuses", "vpn_statuses"}, "errors"}``,
+    each read the way a collection reads it. Raises ``MerakiApiError`` when
+    the device statuses cannot be read (nothing to apply without them); a
+    failed uplink or VPN call is recorded in ``errors`` (scope ``org``) and
+    leaves its key out."""
+    col = _Collection(client, None)
+    org_path = f"organizations/{org_id}"
+    (key, suffix, per_page), *rest = STATUS_READS
+    org_data: dict[str, Any] = {key: scrub_secrets(await client.get_all(f"{org_path}/{suffix}", per_page=per_page))}
+    await col.run(
+        [
+            (org_data, key, col.optional("org", f"{org_path}/{suffix}", paginated=True, per_page=per_page))
+            for key, suffix, per_page in rest
+        ]
+    )
+    return {"org": org_data, "errors": col.errors}
+
+
 async def collect_organization(
     client: MerakiClient,
     org_id: str,
@@ -375,23 +406,12 @@ async def collect_organization(
     col.phase = "organization"
     org_data = raw["org"]
     org_jobs: list[tuple[dict, str, Awaitable[Any]]] = [
-        (
-            org_data,
-            "device_statuses",
-            col.optional("org", f"{org_path}/devices/statuses", paginated=True, per_page=1000),
-        ),
-        (
-            org_data,
-            "uplink_statuses",
-            col.optional("org", f"{org_path}/uplinks/statuses", paginated=True, per_page=1000),
-        ),
-        (
-            org_data,
-            "vpn_statuses",
-            col.optional("org", f"{org_path}/appliance/vpn/statuses", paginated=True, per_page=300),
-        ),
-        (org_data, "third_party_vpn_peers", col.optional("org", f"{org_path}/appliance/vpn/thirdPartyVPNPeers")),
+        (org_data, key, col.optional("org", f"{org_path}/{suffix}", paginated=True, per_page=per_page))
+        for key, suffix, per_page in STATUS_READS
     ]
+    org_jobs.append(
+        (org_data, "third_party_vpn_peers", col.optional("org", f"{org_path}/appliance/vpn/thirdPartyVPNPeers"))
+    )
     if opts["include_firewall"]:
         # Organisation-wide: applied to traffic leaving over AutoVPN.
         org_jobs.append((org_data, "vpn_firewall", col.optional("org", f"{org_path}/appliance/vpn/vpnFirewallRules")))

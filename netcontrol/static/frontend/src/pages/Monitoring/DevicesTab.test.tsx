@@ -75,7 +75,7 @@ describe('DevicesTab', () => {
   it('sends what is typed in the search box to the server as q', () => {
     state.typed = 'edge-sw-09';
     const html = render();
-    expect(state.pollArgs.at(-1)).toEqual({ q: 'edge-sw-09', offset: 0 });
+    expect(state.pollArgs.at(-1)).toEqual({ q: 'edge-sw-09', offset: 0, all_hosts: true, monitored_by: null });
     expect(html).toContain('edge-sw-09.example.com');
     expect(monitoringPollsPath({ q: 'edge-sw-09', limit: MONITORING_PAGE_SIZE, offset: 0 })).toBe(
       '/monitoring/polls?q=edge-sw-09&limit=200&offset=0&with_total=true',
@@ -96,6 +96,6 @@ describe('DevicesTab', () => {
 
     state.offset = 200;
     render();
-    expect(state.pollArgs.at(-1)).toEqual({ q: '', offset: 200 });
+    expect(state.pollArgs.at(-1)).toEqual({ q: '', offset: 200, all_hosts: true, monitored_by: null });
   });
 });

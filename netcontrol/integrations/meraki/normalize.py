@@ -1692,6 +1692,48 @@ def _layout(sites: list[dict], nodes: dict[str, dict], edges: list[dict]) -> Non
 # ── Public API ───────────────────────────────────────────────────────────────
 
 
+def status_snapshot(base: dict, statuses: dict) -> dict[str, Any]:
+    """The snapshot of a status-only read (``collector.read_statuses``):
+    ``build_snapshot`` of the networks and Meraki devices of ``base`` (the
+    source's last stored snapshot: the same networks are selected, and a
+    device added since is left to the next collection) with the fresh
+    device, uplink and VPN statuses. Its devices, uplinks and tunnels carry
+    the ids and states a full collection would give them; nothing else of
+    a collection is in it (no LAN links, configuration or clients)."""
+    org = base.get("org") or {}
+    networks = [
+        {"id": str(s["id"]), "name": s.get("name") or ""}
+        for s in base.get("sites") or []
+        if isinstance(s, dict) and s.get("id") and not str(s["id"]).startswith("__")
+    ]
+    wanted = {n["id"] for n in networks}
+    org_data = dict(statuses.get("org") or {})
+    # A device node is "d:<serial>"; its kind is the product type it was built from.
+    devices = [
+        {
+            "serial": str(node.get("serial") or str(node["id"])[2:]),
+            "name": node.get("label") or "",
+            "model": node.get("model") or "",
+            "mac": node.get("mac") or "",
+            "networkId": str(node.get("site") or ""),
+            "productType": node.get("kind") or "",
+        }
+        for node in base.get("nodes") or []
+        if isinstance(node, dict) and str(node.get("id") or "").startswith("d:") and str(node.get("site")) in wanted
+    ]
+    raw = {
+        "organization": {"id": org.get("id") or "", "name": org.get("name") or "", "url": org.get("url") or ""},
+        "networks": networks,
+        "devices": devices,
+        "org": org_data,
+        "networks_detail": {n["id"]: {} for n in networks},
+        "devices_detail": {d["serial"]: {} for d in devices},
+        "errors": list(statuses.get("errors") or []),
+        "options": {},
+    }
+    return build_snapshot(raw)
+
+
 def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[str, Any]:
     """Build the positioned topology snapshot from raw collector output."""
     builder = _Builder(raw, inventory or InventoryIndex())

@@ -9,6 +9,7 @@ import { DependsOnField } from '@/components/DependsOnField';
 import { PolledByField } from '@/components/PolledByField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
+import { MonitoringModeField } from '@/components/MonitoringModeField';
 import { PollIntervalField } from '@/components/PollIntervalField';
 import {
   type InventoryGroupFull,
@@ -36,6 +37,7 @@ import {
   pollIntervalText,
   pollIntervalToSend,
 } from '@/lib/pollInterval';
+import { INHERIT_MODE, monitoringModeToSend, parseMonitoringMode } from '@/lib/monitoringMode';
 import { pickFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
 import { useDependsOnDraft } from '@/lib/useDependsOnDraft';
@@ -117,6 +119,10 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
   const [snmpProfileId, setSnmpProfileId] = useState(savedSnmpProfileId);
   // '' = the host uses its group's poll interval (else the global one).
   const [pollText, setPollText] = useState(pollIntervalText(host?.poll_interval_seconds));
+  // '' (INHERIT_MODE) = the host uses its group's monitoring mode.
+  const [modeText, setModeText] = useState<string>(host?.monitoring_mode ?? INHERIT_MODE);
+  const modeGroup = groups.find((g) => g.id === selectedGroupId);
+  const shownMode = parseMonitoringMode(modeText) ?? modeGroup?.monitoring_mode ?? 'full';
   const profilesQ = useSnmpProfiles();
   const testSnmp = useTestHostSnmpProfile();
   const [snmpTest, setSnmpTest] = useState<SnmpTestOutcome | null>(null);
@@ -170,6 +176,7 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
     setErrors(next);
     if (next.hostname || next.ip || next.awsInstanceId || next.pollInterval) return;
     const pollToSend = pollIntervalToSend(host?.poll_interval_seconds, poll.value, isEdit);
+    const modeToSend = monitoringModeToSend(host?.monitoring_mode, parseMonitoringMode(modeText), isEdit);
     const deviceFields = changedHostDeviceFields(deviceInitial, device);
     const network = hostNetworkBody(
       isEdit && host ? { vrf_name: host.vrf_name, vlan_id: host.vlan_id } : null,
@@ -193,6 +200,7 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
           aws_instance_id: instanceId,
           snmp_profile_id: snmpProfileToSend,
           poll_interval_seconds: pollToSend,
+          monitoring_mode: modeToSend,
           device: deviceFields,
           network,
         });
@@ -206,6 +214,7 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
           aws_instance_id: instanceId,
           snmp_profile_id: snmpProfileToSend,
           ...(pollToSend != null ? { poll_interval_seconds: pollToSend } : {}),
+          ...(modeToSend != null ? { monitoring_mode: modeToSend } : {}),
           device: deviceFields,
           network,
         });
@@ -464,6 +473,14 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
             }
             error={errors.pollInterval}
             inherits="the group's interval, else the global one"
+          />
+          <MonitoringModeField
+            id={`${formId}-monitoring-mode`}
+            kind="host"
+            value={modeText}
+            onChange={setModeText}
+            groupMode={modeGroup?.monitoring_mode ?? null}
+            noSourceLink={shownMode === 'source' && !host?.source_linked}
           />
           {isEdit && (
             <div className="form-group">

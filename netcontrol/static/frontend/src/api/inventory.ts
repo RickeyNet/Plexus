@@ -12,6 +12,7 @@ import type { HostNetworkFields } from '@/lib/networkObjects';
 
 import { apiRequest, errorMessage, getCsrfToken } from './client';
 import type { CustomValue, TagRef } from './customData';
+import type { MonitoringMode } from './monitoring';
 import { invalidateTopologyMaps } from './topology';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -56,6 +57,13 @@ export interface InventoryHost {
   snmp_profile_id?: string;
   /** The host's own monitoring poll interval in seconds (null: its group's, else the global one). */
   poll_interval_seconds?: number | null;
+  /** The host's own monitoring mode (null: its group's). */
+  monitoring_mode?: MonitoringMode | null;
+  /** The mode the host is monitored in, and whether it is its own or its group's. */
+  effective_monitoring_mode?: MonitoringMode;
+  monitoring_mode_source?: 'host' | 'group';
+  /** Whether the host is linked to the topology source device it was imported from. */
+  source_linked?: boolean;
   /**
    * 1 when an admin set or confirmed the host's address, 0 while it awaits
    * an admin's confirmation (no shared credential or SNMP secret is sent to
@@ -115,6 +123,8 @@ export interface InventoryGroupFull {
   host_count?: number | null;
   /** The monitoring poll interval of the group's hosts in seconds (null: the global one). */
   poll_interval_seconds?: number | null;
+  /** How the group's hosts are monitored (absent on an older server: full). */
+  monitoring_mode?: MonitoringMode;
   hosts?: InventoryHost[];
   /** The group's tags (inline from the listing). */
   tags?: TagRef[];
@@ -457,6 +467,8 @@ export function useCreateInventoryGroup() {
       parent_id?: number | null;
       /** The poll interval of the group's hosts (omitted: the global one). */
       poll_interval_seconds?: number;
+      /** How the group's hosts are monitored (omitted: full). */
+      monitoring_mode?: MonitoringMode;
     }) =>
       apiRequest<{ id: number; name: string }>('/inventory', {
         method: 'POST',
@@ -475,6 +487,7 @@ export function useUpdateInventoryGroup() {
       description,
       parent_id,
       poll_interval_seconds,
+      monitoring_mode,
     }: {
       id: number;
       name: string;
@@ -483,6 +496,8 @@ export function useUpdateInventoryGroup() {
       parent_id?: number | null;
       /** The hosts' poll interval (null: the global one); omitted leaves it unchanged. */
       poll_interval_seconds?: number | null;
+      /** How the group's hosts are monitored; omitted leaves it unchanged. */
+      monitoring_mode?: MonitoringMode;
     }) =>
       apiRequest(`/inventory/${id}`, {
         method: 'PUT',
@@ -491,6 +506,7 @@ export function useUpdateInventoryGroup() {
           description,
           ...(parent_id !== undefined ? { parent_id } : {}),
           ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
+          ...(monitoring_mode !== undefined ? { monitoring_mode } : {}),
         },
       }),
     onSuccess: () => invalidateInventory(qc),
@@ -517,6 +533,7 @@ export function useAddHost() {
       aws_instance_id,
       snmp_profile_id,
       poll_interval_seconds,
+      monitoring_mode,
       device,
       network,
     }: {
@@ -530,6 +547,8 @@ export function useAddHost() {
       snmp_profile_id?: string;
       /** The host's own poll interval (omitted: its group's, else the global one). */
       poll_interval_seconds?: number;
+      /** The host's own monitoring mode (omitted: its group's). */
+      monitoring_mode?: MonitoringMode;
       /** Device model values to store with the host. */
       device?: HostDeviceFields;
       /** The host's VRF and VLAN id (omitted keys stay unset). */
@@ -544,6 +563,7 @@ export function useAddHost() {
           ...(aws_instance_id !== undefined ? { aws_instance_id } : {}),
           ...(snmp_profile_id !== undefined ? { snmp_profile_id } : {}),
           ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
+          ...(monitoring_mode !== undefined ? { monitoring_mode } : {}),
           ...device,
           ...network,
         },
@@ -714,6 +734,7 @@ export function useUpdateHost() {
       aws_instance_id,
       snmp_profile_id,
       poll_interval_seconds,
+      monitoring_mode,
       device,
       network,
     }: {
@@ -728,6 +749,8 @@ export function useUpdateHost() {
       snmp_profile_id?: string;
       /** The host's own poll interval; null clears it (back to the group's), omitted leaves it unchanged. */
       poll_interval_seconds?: number | null;
+      /** The host's own monitoring mode; null clears it (back to the group's), omitted leaves it unchanged. */
+      monitoring_mode?: MonitoringMode | null;
       /** Changed device model values only: setting a device type or role locks it against discovery. */
       device?: HostDeviceFields;
       /** VRF and VLAN id; with neither key the stored values stay (build it with `hostNetworkBody`). */
@@ -743,6 +766,7 @@ export function useUpdateHost() {
           ...(aws_instance_id !== undefined ? { aws_instance_id } : {}),
           ...(snmp_profile_id !== undefined ? { snmp_profile_id } : {}),
           ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
+          ...(monitoring_mode !== undefined ? { monitoring_mode } : {}),
           ...device,
           ...network,
         },
@@ -873,6 +897,24 @@ export function useSetHostsSnmpProfile() {
         body: { host_ids: hostIds, snmp_profile_id: profileId },
       }),
     // The profile id rides on the host rows.
+    onSuccess: () => invalidateInventory(qc),
+  });
+}
+
+/** Gives the hosts their own monitoring mode; null puts them back on their group's. */
+export function useSetHostsMonitoringMode() {
+  const qc = useQueryClient();
+  return useMutation<
+    { ok: boolean; updated: number },
+    Error,
+    { hostIds: number[]; mode: MonitoringMode | null }
+  >({
+    mutationFn: ({ hostIds, mode }) =>
+      apiRequest('/hosts/monitoring-mode', {
+        method: 'POST',
+        body: { host_ids: hostIds, monitoring_mode: mode },
+      }),
+    // The mode rides on the host rows.
     onSuccess: () => invalidateInventory(qc),
   });
 }

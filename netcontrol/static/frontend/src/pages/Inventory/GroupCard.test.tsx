@@ -52,6 +52,7 @@ function render(canWrite: boolean, selected: number[] = []): string {
         onBulkTag={noop}
         onBulkEdit={noop}
         onBulkSnmpProfile={noop}
+        onBulkMonitoringMode={noop}
       />
     </QueryClientProvider>,
   );

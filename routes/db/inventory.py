@@ -164,6 +164,10 @@ _GROUP_LISTING_HOST_COLUMNS = (
     "location_detail",
     "address_confirmed",
     "poll_interval_seconds",
+    "monitoring_mode",
+    "source_provider",
+    "source_org_ref",
+    "source_device_id",
 )
 # Host columns read back as '' when NULL.
 _GROUP_LISTING_TEXT_COLUMNS = (
@@ -196,6 +200,7 @@ def _groups_with_hosts_from_rows(rows) -> list[dict]:
                 "description": row["group_description"] or "",
                 "parent_id": row["group_parent_id"],
                 "poll_interval_seconds": row["group_poll_interval_seconds"],
+                "monitoring_mode": row["group_monitoring_mode"],
                 "host_count": 0,
                 "hosts": [],
             }
@@ -225,6 +230,7 @@ async def get_all_groups_with_hosts() -> list[dict]:
                 g.description AS group_description,
                 g.parent_id AS group_parent_id,
                 g.poll_interval_seconds AS group_poll_interval_seconds,
+                g.monitoring_mode AS group_monitoring_mode,
                 {_GROUP_LISTING_HOST_SELECT}
             FROM inventory_groups g
             LEFT JOIN hosts h ON h.group_id = g.id
@@ -277,6 +283,7 @@ async def get_all_groups_with_hosts_for_user(user_id: int) -> list[dict]:
                 g.description AS group_description,
                 g.parent_id AS group_parent_id,
                 g.poll_interval_seconds AS group_poll_interval_seconds,
+                g.monitoring_mode AS group_monitoring_mode,
                 {_GROUP_LISTING_HOST_SELECT}
             FROM inventory_groups g
             LEFT JOIN hosts h ON h.group_id = g.id

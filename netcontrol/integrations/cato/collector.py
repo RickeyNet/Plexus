@@ -1182,6 +1182,32 @@ _OBJECTS: tuple[tuple[str, str], ...] = (
 )
 
 
+async def read_sites(client: CatoClient, account_id: str, errors: list[dict[str, Any]]) -> dict[str, Any]:
+    """``accountSnapshot`` of the account's sites (``SITES_QUERY``: each
+    site's connectivity and operational status, its Sockets and their WAN
+    links / tunnels with their state), scrubbed. When Cato refuses the
+    query, the reduced ``SITES_QUERY_WAN`` and then ``SITES_QUERY_BASIC``
+    are asked instead, each refusal recorded in ``errors``. Raises
+    ``CatoApiError`` when none can be read. One query when nothing is
+    refused: the first call of every collection, and the whole of a
+    status-only read."""
+    variables = {"accountID": account_id}
+    try:
+        data = await client.query("plexusSites", SITES_QUERY, variables)
+    except CatoApiError as exc:
+        if not exc.graphql:
+            raise
+        errors.append(error_entry("account", "accountSnapshot.sites (full detail)", exc))
+        try:
+            data = await client.query("plexusSitesWan", SITES_QUERY_WAN, variables)
+        except CatoApiError as exc:
+            if not exc.graphql:
+                raise
+            errors.append(error_entry("account", "accountSnapshot.sites (WAN links)", exc))
+            data = await client.query("plexusSitesBasic", SITES_QUERY_BASIC, variables)
+    return scrub_secrets(data.get("accountSnapshot") or {})
+
+
 async def collect_account(
     client: CatoClient,
     account_id: str,
@@ -1221,21 +1247,8 @@ async def collect_account(
     variables = {"accountID": account_id}
 
     report("cato sites")
-    try:
-        data = await client.query("plexusSites", SITES_QUERY, variables)
-    except CatoApiError as exc:
-        if not exc.graphql:
-            raise
-        errors.append(error_entry("account", "accountSnapshot.sites (full detail)", exc))
-        try:
-            data = await client.query("plexusSitesWan", SITES_QUERY_WAN, variables)
-        except CatoApiError as exc:
-            if not exc.graphql:
-                raise
-            errors.append(error_entry("account", "accountSnapshot.sites (WAN links)", exc))
-            data = await client.query("plexusSitesBasic", SITES_QUERY_BASIC, variables)
+    snapshot = await read_sites(client, account_id, errors)
     done += 1
-    snapshot = scrub_secrets(data.get("accountSnapshot") or {})
     needle = opts["site_name_contains"].lower()
     sites = [
         s

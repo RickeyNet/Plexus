@@ -15,8 +15,21 @@ with them:
     of a platform Config Backups can read.
 
 Nothing is imported automatically, existing hosts are never changed (a
-device already in the inventory is skipped and reported), and no
-credential or SNMP community is ever created here.
+device already in the inventory is skipped and reported; only its link to
+the source device is recorded when it has none), and no credential or SNMP
+community is ever created here.
+
+Each host added or found is linked to the source device it is
+(``hosts.source_provider`` / ``source_org_ref`` / ``source_device_id``,
+migration 0167), and a host the import adds is monitored from the source
+(monitoring mode ``source``, ``netcontrol.monitoring_mode``): not polled,
+its up/down is the device's state in the source's collections. The mode is
+set on the group when the import creates it (one switch then changes every
+imported host), and on each added host when it goes into an existing group
+(the group's other hosts keep their mode). The hosts imported before links
+existed are linked best effort by ``monitored_hosts.backfill_source_links``,
+run at every import for the source and by
+``POST /api/sources/link-inventory-hosts`` for every source.
 
 Which devices qualify and what Plexus can do with each is decided by
 ``netcontrol.integrations.inventory_import`` from the snapshot alone.
@@ -35,6 +48,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
+from netcontrol import monitored_hosts, monitoring_mode
 from netcontrol.integrations.inventory_import import PROVIDER_NOTES, importable_devices, provider_key
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.config_backups import ConfigBackupPolicyCreate, create_backup_policy
@@ -176,6 +190,29 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         entries = [HostBulkEntry(hostname=d["name"], ip_address=d["ip"], device_type=d["device_type"]) for d in to_add]
         result = await _bulk_add(entries, group_id, request)
 
+    # ── Source links and monitoring mode ─────────────────────────────────
+    provider = provider_key(meraki_topology._provider_of(org))
+    key_by_ip = {d["ip"]: d["key"] for d in selected}
+    added_ids = [int(a["id"]) for a in result["added"] if a.get("id") is not None]
+    links = {int(a["id"]): key_by_ip.get(str(a.get("ip_address") or "")) for a in result["added"] if a.get("id")}
+    # A device already in the inventory (by address, serial or name).
+    for row in already + result.get("skipped", []):
+        if row.get("host_id") is not None:
+            links.setdefault(int(row["host_id"]), row.get("key") or key_by_ip.get(str(row.get("ip_address") or "")))
+    linked = await _link_hosts(provider, org_ref, links, set(added_ids))
+    mode: dict[str, Any] = {"mode": monitoring_mode.MODE_SOURCE, "set_on": "none"}
+    if added_ids and group_created:
+        await db.set_group_monitoring_mode(group_id, monitoring_mode.MODE_SOURCE)
+        mode["set_on"] = "group"
+    elif added_ids:
+        await db.set_hosts_monitoring_mode(added_ids, monitoring_mode.MODE_SOURCE)
+        mode["set_on"] = "hosts"
+    # The hosts added before links existed, for this source.
+    try:
+        backfill = await monitored_hosts.backfill_source_links(org_ref)
+    except Exception:  # noqa: BLE001 - best effort; the import itself is done
+        backfill = {"checked": 0, "linked": 0}
+
     # ── SNMP profile ─────────────────────────────────────────────────────
     snmp: dict[str, Any] = {"status": "none", "profile_id": "", "profile_name": ""}
     if profile_id:
@@ -234,4 +271,44 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
         "snmp_profile": snmp,
         "backup_policy": backup,
         "monitoring_enabled": bool(state.MONITORING_CONFIG.get("enabled")),
+        # How the added hosts are monitored, and the source links recorded.
+        "monitoring_mode": mode,
+        "source_links": {"linked": linked, "backfilled": backfill["linked"]},
     }
+
+
+async def _link_hosts(provider: str, org_ref: int, links: dict[int, str | None], added: set[int]) -> int:
+    """Record the source device of each host (``links``: host id -> node
+    id). An added host always gets its link; a host already in the
+    inventory only when it has none. Returns how many were written."""
+    if not links:
+        return 0
+    current = {int(h["host_id"]): h for h in await db.get_monitoring_mode_hosts(host_ids=links)}
+    written = 0
+    for host_id, device_id in links.items():
+        host = current.get(host_id)
+        if not device_id or host is None:
+            continue
+        if host_id not in added and monitoring_mode.has_source_link(host):
+            continue
+        await db.set_host_source_link(host_id, provider, org_ref, device_id)
+        written += 1
+    return written
+
+
+@router.post("/api/sources/link-inventory-hosts")
+async def link_inventory_hosts_api(request: Request):
+    """Link the inventory hosts with no source link to a device of the
+    stored collections, best effort (``monitored_hosts.backfill_source_links``:
+    the device the collection matched to the host, else the one with its
+    address, else the one with its name). Changes no host's monitoring mode."""
+    session = _get_session(request)
+    result = await monitored_hosts.backfill_source_links()
+    await _audit(
+        "meraki_topology",
+        "link_inventory_hosts",
+        user=(session or {}).get("user", ""),
+        detail=f"checked={result['checked']} linked={result['linked']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, **result}

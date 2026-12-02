@@ -113,6 +113,12 @@ export function MonitoringTab() {
           0,
           'Time between reads of the whole route table (0 to 86400). 0 reads it at every SSH read.',
         )}
+        {num(
+          'Source status interval (s)',
+          'source_status_interval_seconds',
+          0,
+          'Time between status-only reads of each topology source (Meraki, Cato, AWS, Azure): device, uplink and tunnel states between full collections. 0 turns them off; saved no lower than the minimum interval. A source can set its own.',
+        )}
       </FormRow>
       <FormRow>
         {num(

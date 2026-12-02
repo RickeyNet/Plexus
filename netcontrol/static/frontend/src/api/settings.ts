@@ -294,6 +294,11 @@ export interface MonitoringConfig {
   collect_vpn: boolean;
   /** Seconds between SSH reads (VPN and routes); never below interval_seconds. */
   cli_poll_interval_seconds: number;
+  /**
+   * Seconds between status-only reads of each topology source (0: off;
+   * never below min_interval_seconds). A source may set its own.
+   */
+  source_status_interval_seconds: number;
   escalation_enabled: boolean;
   escalation_after_minutes: number;
   escalation_check_interval: number;

@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from routes.db.inventory import _tree_ordered
 
 import netcontrol.routes.state as state
-from netcontrol import poll_schedule
+from netcontrol import monitored_hosts, monitoring_mode, poll_schedule
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bulk_import import host_csv_header, host_csv_row, host_export_records
 from netcontrol.data_validation import enforce as enforce_validation_rules, pick as rule_values
@@ -184,6 +184,9 @@ class GroupCreate(BaseModel):
     # The monitoring poll interval of the group's hosts (seconds); None uses
     # the global one (netcontrol.poll_schedule).
     poll_interval_seconds: int | None = None
+    # How the group's hosts are monitored (netcontrol.monitoring_mode):
+    # full, ping, source or off; None (or omitted) is full.
+    monitoring_mode: str | None = None
 
 
 class GroupUpdate(BaseModel):
@@ -193,6 +196,8 @@ class GroupUpdate(BaseModel):
     parent_id: int | None = None
     # Omitted leaves it as it is; null returns the group to the global interval.
     poll_interval_seconds: int | None = None
+    # Omitted leaves it as it is; a group always has a mode (no null).
+    monitoring_mode: str | None = None
 
 
 class HostCreate(HostDeviceValues):
@@ -212,6 +217,9 @@ class HostCreate(HostDeviceValues):
     # The host's own monitoring poll interval (seconds); None inherits its
     # group's, else the global one (netcontrol.poll_schedule).
     poll_interval_seconds: int | None = None
+    # The host's own monitoring mode (netcontrol.monitoring_mode); None
+    # inherits its group's.
+    monitoring_mode: str | None = None
 
 
 # The most hosts one bulk add request takes. The Topology page's "Add to
@@ -275,6 +283,31 @@ class HostUpdate(HostDeviceValues, HostPlacementValues):
     group_id: int | None = None
     # Omitted leaves it as it is; null returns the host to its group's interval.
     poll_interval_seconds: int | None = None
+    # Omitted leaves it as it is; null returns the host to its group's mode.
+    monitoring_mode: str | None = None
+
+
+def _checked_monitoring_mode(value: object, *, allow_inherit: bool) -> str | None:
+    """A group or host monitoring mode from a request
+    (``monitoring_mode.validate_mode``); a 400 naming the field otherwise."""
+    try:
+        return monitoring_mode.validate_mode(value, allow_inherit=allow_inherit)
+    except ValueError as exc:
+        message = str(exc)
+        raise HTTPException(400, detail={"message": message, "fields": {"monitoring_mode": message}}) from None
+
+
+async def _audit_monitoring_mode(request: Request, kind: str, detail: str, mode: str | None) -> None:
+    """Audit a changed group or host monitoring mode (it decides whether a
+    device is polled and can alert at all)."""
+    session = _get_session(request)
+    await _audit(
+        "inventory",
+        f"{kind}.monitoring_mode_updated",
+        user=session["user"] if session else "",
+        detail=f"{detail} monitoring_mode={mode or 'inherit'}",
+        correlation_id=_corr_id(request),
+    )
 
 
 def _checked_poll_interval(value: int | None) -> int | None:
@@ -303,6 +336,12 @@ async def _audit_poll_interval(request: Request, kind: str, object_id: int, seco
 
 class FetchSerialRequest(BaseModel):
     credential_id: int
+
+
+class HostMonitoringModeAssign(BaseModel):
+    host_ids: list[int] = Field(default_factory=list)
+    # null returns the hosts to their group's mode.
+    monitoring_mode: str | None = None
 
 
 class HostSnmpProfileAssign(BaseModel):
@@ -1745,6 +1784,8 @@ async def list_groups(request: Request, include_hosts: bool = Query(default=Fals
         hosts = [h for g in groups for h in g["hosts"]]
         await attach_custom_data("host", hosts, _id_key)
         await attach_device_data(hosts)
+        for group in groups:
+            monitored_hosts.annotate_group_hosts(group["hosts"], group.get("monitoring_mode"))
     return groups
 
 
@@ -1836,6 +1877,7 @@ async def _check_group_parent(request: Request, scope: ObjectScope, parent_id: i
 async def create_group(body: GroupCreate, request: Request):
     await _check_group_parent(request, await request_scope(request), body.parent_id)
     poll_interval = _checked_poll_interval(body.poll_interval_seconds)
+    mode = _checked_monitoring_mode(body.monitoring_mode, allow_inherit=True) or monitoring_mode.DEFAULT_MODE
     await enforce_validation_rules("group", {"name": body.name, "description": body.description})
     try:
         gid = await db.create_group(body.name, body.description, parent_id=body.parent_id)
@@ -1847,7 +1889,15 @@ async def create_group(body: GroupCreate, request: Request):
         raise
     if poll_interval is not None:
         await db.set_group_poll_interval(gid, poll_interval)
-    return {"id": gid, "name": body.name, "parent_id": body.parent_id, "poll_interval_seconds": poll_interval}
+    if mode != monitoring_mode.DEFAULT_MODE:
+        await db.set_group_monitoring_mode(gid, mode)
+    return {
+        "id": gid,
+        "name": body.name,
+        "parent_id": body.parent_id,
+        "poll_interval_seconds": poll_interval,
+        "monitoring_mode": mode,
+    }
 
 
 @router.put("/api/inventory/{group_id}")
@@ -1861,6 +1911,12 @@ async def update_group(group_id: int, body: GroupUpdate, request: Request):
         "poll_interval_seconds"
     )
     poll_interval = _checked_poll_interval(body.poll_interval_seconds) if set_interval else None
+    mode = (
+        _checked_monitoring_mode(body.monitoring_mode, allow_inherit=False)
+        if "monitoring_mode" in body.model_fields_set
+        else None
+    )
+    set_mode = mode is not None and mode != monitoring_mode.stored_mode(group.get("monitoring_mode"))
     scope = await request_scope(request)
     if move and scope.restricted and body.parent_id != group.get("parent_id"):
         # Moving needs write on where the group is and where it goes.
@@ -1880,6 +1936,9 @@ async def update_group(group_id: int, body: GroupUpdate, request: Request):
     if set_interval:
         await db.set_group_poll_interval(group_id, poll_interval)
         await _audit_poll_interval(request, "group", group_id, poll_interval)
+    if set_mode and mode is not None:
+        await db.set_group_monitoring_mode(group_id, mode)
+        await _audit_monitoring_mode(request, "group", f"group={group_id}", mode)
     return {"ok": True}
 
 
@@ -1932,6 +1991,9 @@ async def _group_hosts(group_id: int, request: Request) -> list[dict]:
     hosts = _filter_hosts(await db.get_hosts_for_group(group_id), keys, host_ids)
     await attach_custom_data("host", hosts, _id_key)
     await attach_device_data(hosts)
+    # Each host's effective monitoring mode and where it comes from.
+    group = await db.get_group(group_id)
+    monitored_hosts.annotate_group_hosts(hosts, (group or {}).get("monitoring_mode"))
     return hosts
 
 
@@ -1952,6 +2014,7 @@ async def _insert_host(
     aws_instance_id = _validate_aws_instance_id(body.aws_instance_id) or ""
     snmp_profile_id = _check_snmp_profile_id(body.snmp_profile_id) or ""
     poll_interval = _checked_poll_interval(body.poll_interval_seconds)
+    mode = _checked_monitoring_mode(body.monitoring_mode, allow_inherit=True)
     device_values = sent_device_values(body)
     await check_device_values(device_values)
     await enforce_validation_rules(
@@ -1981,6 +2044,8 @@ async def _insert_host(
         await db.set_host_device_fields(hid, device_values, lock=True)
     if poll_interval is not None:
         await db.set_host_poll_interval(hid, poll_interval)
+    if mode is not None:
+        await db.set_hosts_monitoring_mode([hid], mode)
     await after_host_write(hid, body.hostname, body.ip_address, created=True)
     return hid
 
@@ -2223,6 +2288,10 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
         prior.get("poll_interval_seconds") if prior else None
     )
     poll_interval = _checked_poll_interval(body.poll_interval_seconds) if set_interval else None
+    mode = _checked_monitoring_mode(body.monitoring_mode, allow_inherit=True)
+    set_mode = "monitoring_mode" in body.model_fields_set and mode != monitoring_mode.stored_mode(
+        prior.get("monitoring_mode") if prior else None
+    )
     await enforce_validation_rules(
         "host",
         {
@@ -2260,6 +2329,9 @@ async def update_host(host_id: int, body: HostUpdate, request: Request):
     if set_interval and prior:
         await db.set_host_poll_interval(host_id, poll_interval)
         await _audit_poll_interval(request, "host", host_id, poll_interval)
+    if set_mode and prior:
+        await db.set_hosts_monitoring_mode([host_id], mode)
+        await _audit_monitoring_mode(request, "host", f"host={host_id}", mode)
     if prior and placement_values and await apply_host_placement(host_id, placement_values):
         await audit_device_write(request, "host_place", f"host={host_id} {describe_values(placement_values)}")
     _invalidate_topology_cache()
@@ -2488,6 +2560,22 @@ async def move_hosts(body: dict, request: Request):
     await require_hosts(request, host_ids, write=True)
     moved = await db.move_hosts(host_ids, target_group_id)
     return {"moved": moved}
+
+
+@router.post("/api/hosts/monitoring-mode")
+@scoped("hosts")
+async def set_hosts_monitoring_mode(body: HostMonitoringModeAssign, request: Request):
+    """Give many hosts their own monitoring mode (null: inherit the
+    group's). ``updated`` is the number of hosts written; unknown ids are
+    skipped (for a scoped caller every host must be writable)."""
+    if not body.host_ids:
+        raise HTTPException(400, "host_ids must be a non-empty list")
+    mode = _checked_monitoring_mode(body.monitoring_mode, allow_inherit=True)
+    host_ids = list(dict.fromkeys(body.host_ids))
+    await require_hosts(request, host_ids, write=True)
+    updated = await db.set_hosts_monitoring_mode(host_ids, mode)
+    await _audit_monitoring_mode(request, "host", f"hosts={updated}", mode)
+    return {"ok": True, "updated": updated}
 
 
 @router.post("/api/hosts/snmp-profile")

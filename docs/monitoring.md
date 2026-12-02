@@ -153,6 +153,62 @@ host is polled at every cycle, exactly as before.
   a 32-bit interface counter can wrap more than once between two polls on a
   busy link, which reads as a lower rate than the real one.
 
+### Monitoring mode per group and host
+
+The inventory holds every device; the monitoring mode says which of them the
+poller works on. Each inventory group has a mode and each host may have its
+own (`netcontrol/monitoring_mode.py`, migration 0167):
+
+| Mode | What happens |
+|------|--------------|
+| **Full** (`full`) | Pinged, read over SNMP when an SNMP profile applies and over SSH when a credential does. The default of every group, and what every host did before modes existed. |
+| **Ping only** (`ping`) | Pinged only, whatever SNMP profile or credential applies: polled as an `icmp_only` device, so a ping with no reply fails the poll. |
+| **From topology source** (`source`) | Not polled. Up / down is the state of the topology source device the host was imported from (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure, GCP), as the availability tracker stores it after every collection. |
+| **Off** (`off`) | An inventory record only: never polled, never reported down, no alert, not counted on the dashboard or in availability and SLA. |
+
+- **Monitoring** on the group form and the host form, next to **Poll
+  interval (s)**, or `monitoring_mode` in the group and host APIs. A host's
+  **Inherit from group** (`null`) uses its group's mode. A sub-group does not
+  inherit its parent group's mode (the interval rule). **Set monitoring…**
+  in a group's host selection sets the mode of the selected hosts at once
+  (`POST /api/hosts/monitoring-mode`).
+- **Source state.** A `source` host's state is its entity's: `up` and
+  `degraded` show up (degraded counts as available, as in the availability
+  tracker), `down` shows the host down since the entity went down, `unknown`
+  (not collected, or missing from the last collection) shows neither. Its
+  availability history, SLA targets and down alert are the entity's
+  (Monitoring > Availability > Integrations and cloud): the host itself
+  raises no `host_down` alert, so one outage alerts once. A `source` host
+  with no source link is treated as `off`, and the Devices tab and the host
+  form say "no source link".
+- **Source links.** A host knows the source device it is from
+  `hosts.source_provider`, `source_org_ref` and `source_device_id`. **Import
+  devices** of a topology source links every host it adds, and every
+  selected device already in the inventory that has no link yet. The hosts
+  it adds are monitored from the source: the new group gets mode `source`
+  when the import creates it (one switch then changes every imported host),
+  and each added host gets its own `source` mode when it goes into an
+  existing group (the group's other hosts keep theirs). Hosts imported
+  before links existed are linked best effort to a device of the stored
+  collections: the device the collection matched to the host, else the only
+  one with its address, else the only one with its name; this runs at every
+  import for that source and from `POST /api/sources/link-inventory-hosts`
+  for every source. It never changes a mode or replaces a link.
+- **Polling.** `source` and `off` hosts are never poll targets, centrally or
+  on a remote poller (the poller's work list is built from the same
+  targets); a remote poller polls a `ping` host ICMP only. **Poll Now** says
+  how many hosts it left out for their mode.
+- **Not counted.** The monitoring summary, host down evaluation,
+  availability report and SLA targets of inventory hosts cover only polled
+  hosts (`full` and `ping`): the old polls of a host since set to `source`
+  or `off` are not its state.
+- The **Devices** tab lists every inventory host once (`GET
+  /api/monitoring/polls?all_hosts=true`), with **Monitored by**: Poll
+  (central), Remote poller *name*, Ping only, Source: *provider source
+  name*, or Off, and a filter on it (`monitored_by`). A `source` host shows
+  its entity's state and the last collection that saw it instead of poll
+  metrics.
+
 ### Remote pollers
 
 A group or host can be polled by a **remote poller** instead of the central
@@ -1196,6 +1252,46 @@ Limits:
   user limited to some groups never reads the name of a host outside
   them. The **Devices** tab names every host the caller may see.
 
+### Source status reads
+
+The integrations' entities change state with each full collection of
+their source, hourly by default (see
+[Scheduled collection](meraki-topology.md#scheduled-collection)). Between
+two collections the server reads only their state, so a device, site,
+uplink, tunnel or cloud connection that goes down shows as down within
+minutes:
+
+| Source | What a status read asks |
+|---|---|
+| Meraki | `devices/statuses`, `uplinks/statuses`, `appliance/vpn/statuses` (three organization calls) |
+| Cato | The `accountSnapshot` sites query (one call) |
+| AWS | Per region: instance status, VPN connections, transit gateway attachments, VPC peerings, Direct Connect connections and virtual interfaces |
+| Azure | ExpressRoute circuits, and the gateway connections and VNet peerings the discovery found |
+
+GCP, FMC, Panorama, Appgate and OPNsense have none yet (their states
+change with their collection; see
+[the coverage matrix](vendor-monitoring-coverage.md#source-status-reads)).
+
+**Source status interval (s)** in Settings > Monitoring sets how often
+(300 by default, never below **Minimum interval**, 0 turns status reads
+off). A Meraki or Cato source can set its own in its edit form (**Status
+read interval (s)**: blank uses the global one, 0 none for this source);
+AWS and Azure use the global one. The fresh states are built with the
+vendor's own normaliser onto the source's last collection and go through
+the same tracking as a collection: transitions, uptime, down root cause,
+mutes, and alerts into the Alerts tab and the notification channels. A
+status read stores no snapshot (the map, links and everything else stay as
+the last collection left them), never adds or removes an entity and
+leaves an entity it does not report as it is.
+
+Sources are read a few at a time. A source whose collection (or whose
+cloud accounts' discovery) is running is skipped. A read that fails (rate
+limit, refused key, API unreachable) is logged once and backs off,
+doubling up to 15 minutes (an hour for a refused key). A single call
+refused for lack of permission is one warning and the rest of the read
+applies. **Integrations and cloud** under [Availability](#availability)
+shows, per source, its last full collection and last status read.
+
 ### Cost of the health reads
 
 Each table is one walk of its state column per poll; names and details are
@@ -1627,7 +1723,10 @@ changes state; an outage with no end is **Ongoing**.
 
 Below it, **Integrations and cloud** shows the same for the entities that
 Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP report; see
-[Availability tracking](meraki-topology.md#availability-tracking). An
+[Availability tracking](meraki-topology.md#availability-tracking). A
+table lists each source's last full collection and last
+[status read](#source-status-reads) (**Failed** with the reason when the
+last one did not work). An
 OPNsense firewall's certificates in use are listed there too (type
 **Certificate**), degraded from 30 days before they expire and alerted per
 expiry tier (warning from 30 days, critical from 7 days and once expired;
@@ -1844,7 +1943,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |
 | `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts |
 | `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
-| `GET/PUT /api/admin/monitoring` | Polling settings (admin) |
+| `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |
 | `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
 | `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
 | `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |

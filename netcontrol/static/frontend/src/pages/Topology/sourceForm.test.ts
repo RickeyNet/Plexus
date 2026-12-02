@@ -22,6 +22,7 @@ import {
   OPNSENSE_KEY_FIELD,
   OPNSENSE_SECRET_FIELD,
   opnsenseForm,
+  statusInterval,
 } from './sourceForm';
 
 function org(over: Partial<MerakiOrg>): MerakiOrg {
@@ -216,5 +217,17 @@ describe('scheduled collection fields', () => {
     const body = merakiForm.toPayload(merakiForm.fromRecord(null, FALLBACK_OPTIONS));
     expect(body.auto_collect).toBe(true);
     expect(body.collect_interval_seconds).toBe(0);
+    expect(body.status_interval_seconds).toBeNull();
+  });
+
+  it('send the status read interval as a field: blank is the global one, 0 is off', () => {
+    const v = catoForm.fromRecord(org({ provider: 'cato', status_interval_seconds: 120 }), FALLBACK_CATO_OPTIONS);
+    expect(v.status_interval_seconds).toBe('120');
+    expect(catoForm.toPayload(v).status_interval_seconds).toBe(120);
+    expect(catoForm.toPayload({ ...v, status_interval_seconds: '' }).status_interval_seconds).toBeNull();
+    expect(catoForm.toPayload({ ...v, status_interval_seconds: '0' }).status_interval_seconds).toBe(0);
+    expect(catoForm.toPayload(v).options).not.toHaveProperty('status_interval_seconds');
+    expect(statusInterval('abc')).toBeNull();
+    expect(statusInterval(' 90.4 ')).toBe(90);
   });
 });

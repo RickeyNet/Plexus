@@ -44,6 +44,13 @@ One account entry reads one subscription. Add one entry per subscription;
 they are joined on the map automatically, because every resource is named
 by its subscription, resource group and name.
 
+Between discoveries a status read (every 5 minutes by default; Settings >
+Monitoring, **Source status interval**) lists the ExpressRoute circuits,
+the gateway connections of the resource groups that have one and the
+peerings of the VNets that have one, and refreshes their state in
+availability tracking without changing the map. See
+[Source status reads](monitoring.md#source-status-reads).
+
 ### Permissions
 
 Discovery is read-only. The built-in **Reader** role on the subscription is

@@ -55,6 +55,15 @@ To refresh the map, run **Discover** again. Scheduled discovery
 (`PUT /api/cloud/discovery-sync/config` with `enabled` and
 `interval_seconds`) refreshes every enabled account on a timer.
 
+Between discoveries a status read (every 5 minutes by default; Settings >
+Monitoring, **Source status interval**) asks each region only for instance
+status, VPN connections, transit gateway attachments, VPC peerings and
+Direct Connect connections and virtual interfaces, and refreshes their
+state in availability tracking without changing the map. It needs
+`ec2:DescribeInstanceStatus` besides the discovery's permissions; an
+access-denied call is one warning. See
+[Source status reads](monitoring.md#source-status-reads).
+
 ### Signing in
 
 The form has a field for each common sign-in and saves them as one settings

@@ -593,6 +593,15 @@ that has an API key or password is collected hourly.
 AWS, Azure and GCP accounts follow the cloud discovery schedule under Cloud
 Visibility instead.
 
+Between collections, Meraki and Cato sources (and AWS and Azure accounts)
+also get a status read every 5 minutes by default: only the calls that
+carry the state of their devices, uplinks and tunnels, fed to
+[availability tracking](#availability-tracking) without touching the map.
+The **Status read interval (s)** field of a Meraki or Cato source's Edit
+form sets its own (blank: the global **Source status interval** of
+Settings > Monitoring; 0: none). See
+[Source status reads](monitoring.md#source-status-reads).
+
 ## Availability tracking
 
 Every stored collection of a Meraki organization, Cato account, Cisco FMC,

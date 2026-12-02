@@ -3062,6 +3062,25 @@ def applications_of(raw: dict) -> list[dict]:
     return found
 
 
+def status_snapshot(base: dict, sites: dict, errors: list[dict] | None = None) -> dict[str, Any]:
+    """The snapshot of a status-only read (``collector.read_sites``):
+    ``build_snapshot`` of the sites of ``sites`` (an ``accountSnapshot``)
+    that ``base`` (the source's last stored snapshot) has, so the same
+    sites are selected. Its sites, Sockets, WAN links and tunnels carry the
+    ids and states a full collection would give them; nothing else of a
+    collection is in it (no users, ranges, policies or measurements)."""
+    known = {_s(s.get("id")) for s in base.get("sites") or [] if isinstance(s, dict)}
+    org = base.get("org") or {}
+    raw = {
+        "account": {"id": _s(org.get("id")), "name": org.get("name") or ""},
+        "timestamp": sites.get("timestamp") or "",
+        "sites": [s for s in sites.get("sites") or [] if isinstance(s, dict) and _s(s.get("id")) in known],
+        "errors": list(errors or []),
+        "options": {"include_users": False},
+    }
+    return build_snapshot(raw)
+
+
 def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[str, Any]:
     """Build the positioned topology snapshot from raw collector output."""
     builder = _Builder(raw, inventory or InventoryIndex())

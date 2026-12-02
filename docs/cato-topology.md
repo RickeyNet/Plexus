@@ -32,7 +32,11 @@ different.
 5. **Collect.** Click **Collect Now**. When it finishes the map updates.
 
 Collection runs when you click **Collect Now**, and on a schedule (hourly by
-default) as described in [Scheduled collection](meraki-topology.md#scheduled-collection).
+default) as described in [Scheduled collection](meraki-topology.md#scheduled-collection). Between
+collections a status read (the sites query alone, every 5 minutes by
+default) refreshes the state of the sites, Sockets, WAN links and tunnels
+in availability tracking; see
+[Source status reads](monitoring.md#source-status-reads).
 The map shows the most recent collection until you run another.
 
 ### Account ID and API key

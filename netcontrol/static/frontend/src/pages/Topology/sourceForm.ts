@@ -35,7 +35,7 @@ export interface RequiredRule {
 }
 
 /** Form keys of the scheduled collection, which are fields of the entry rather than build options. */
-export const SCHEDULE_KEYS = ['auto_collect', 'collect_interval_minutes'] as const;
+export const SCHEDULE_KEYS = ['auto_collect', 'collect_interval_minutes', 'status_interval_seconds'] as const;
 
 const COMMON_KEYS = ['name', 'base_url', 'org_id', 'secret', ...SCHEDULE_KEYS] as const;
 
@@ -64,7 +64,17 @@ function recordValues(
   values.auto_collect = existing?.auto_collect ?? true;
   // The form edits minutes; 0 uses the global interval.
   values.collect_interval_minutes = Math.round((existing?.collect_interval_seconds ?? 0) / 60);
+  // Blank uses the global source status interval.
+  values.status_interval_seconds = existing?.status_interval_seconds == null ? '' : String(existing.status_interval_seconds);
   return values;
+}
+
+/** A source's own status read interval from its form text: blank (or not a number) uses the global one. */
+export function statusInterval(raw: string): number | null {
+  const textValue = raw.trim();
+  if (!textValue) return null;
+  const seconds = Number(textValue);
+  return Number.isFinite(seconds) ? Math.max(0, Math.round(seconds)) : null;
 }
 
 function recordPayload(
@@ -87,6 +97,7 @@ function recordPayload(
   if (provider) body.provider = provider;
   body.auto_collect = values.auto_collect !== false;
   body.collect_interval_seconds = Math.max(0, Math.round(Number(values.collect_interval_minutes) || 0)) * 60;
+  body.status_interval_seconds = statusInterval(text(values, 'status_interval_seconds'));
   const secret = text(values, 'secret').trim();
   if (secret) body.api_key = secret;
   return body;

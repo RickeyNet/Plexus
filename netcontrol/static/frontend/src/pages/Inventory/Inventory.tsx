@@ -45,6 +45,7 @@ import {
 import { AwaitingConfirmationBadge, ConfirmAddressButton } from './AddressConfirmation';
 import { BulkEditModal } from './BulkEditModal';
 import { BulkMoveModal } from './BulkMoveModal';
+import { BulkMonitoringModeModal } from './BulkMonitoringModeModal';
 import { BulkSnmpProfileModal } from './BulkSnmpProfileModal';
 import { BulkTagModal } from './BulkTagModal';
 import { DiscoveryModal, type DiscoveryMode } from './DiscoveryModal';
@@ -83,6 +84,7 @@ type ModalState =
   | { kind: 'bulk-tag'; hostIds: number[] }
   | { kind: 'bulk-edit'; hostIds: number[] }
   | { kind: 'bulk-snmp'; hostIds: number[] }
+  | { kind: 'bulk-monitoring'; hostIds: number[] }
   | { kind: 'serial'; target: SerialTarget }
   | { kind: 'snmp-profiles' }
   | { kind: 'import' }
@@ -365,6 +367,9 @@ export function Inventory() {
     onBulkSnmpProfile: (_group: InventoryGroupFull, ids: number[]) => {
       if (ids.length) setModal({ kind: 'bulk-snmp', hostIds: ids });
     },
+    onBulkMonitoringMode: (_group: InventoryGroupFull, ids: number[]) => {
+      if (ids.length) setModal({ kind: 'bulk-monitoring', hostIds: ids });
+    },
   }), []);
 
   const exportCsv = () => {
@@ -625,6 +630,9 @@ export function Inventory() {
       {modal.kind === 'bulk-snmp' && (
         <BulkSnmpProfileModal hostIds={modal.hostIds} onClose={closeModal} />
       )}
+      {modal.kind === 'bulk-monitoring' && (
+        <BulkMonitoringModeModal hostIds={modal.hostIds} onClose={closeModal} />
+      )}
       {modal.kind === 'serial' && (
         <SerialModal target={modal.target} onClose={closeModal} />
       )}
@@ -683,6 +691,7 @@ interface GroupCardProps {
   onBulkTag: (group: InventoryGroupFull, hostIds: number[]) => void;
   onBulkEdit: (group: InventoryGroupFull, hostIds: number[]) => void;
   onBulkSnmpProfile: (group: InventoryGroupFull, hostIds: number[]) => void;
+  onBulkMonitoringMode: (group: InventoryGroupFull, hostIds: number[]) => void;
   /** The host whose details panel is open, marked on its row. */
   openHostId?: number | null;
   /** A row click opens the host's details; without it rows are not clickable. */
@@ -723,6 +732,7 @@ export const GroupCard = memo(function GroupCard({
   onBulkTag,
   onBulkEdit,
   onBulkSnmpProfile,
+  onBulkMonitoringMode,
   openHostId = null,
   onOpenHost,
 }: GroupCardProps) {
@@ -974,6 +984,15 @@ export const GroupCard = memo(function GroupCard({
                     title={readOnlyTitle}
                   >
                     Set SNMP…
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    onClick={() => onBulkMonitoringMode(group, selectedIds())}
+                    disabled={readOnly}
+                    title={readOnlyTitle}
+                  >
+                    Set monitoring…
                   </button>
                   <DeleteButton onClick={() => onBulkDelete(group, selectedIds())} disabled={readOnly} title={readOnlyTitle} />
                   {selectedAwaitingIds.length > 0 && (

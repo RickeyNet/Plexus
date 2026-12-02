@@ -42,7 +42,8 @@ __all__ = [
 # Columns safe to hand to callers: everything except the encrypted API key.
 _ORG_COLUMNS = (
     "id, name, provider, org_id, base_url, options_json, last_build_at, last_build_status, "
-    "last_build_message, auto_collect, collect_interval_seconds, created_by, created_at, updated_at, "
+    "last_build_message, auto_collect, collect_interval_seconds, status_interval_seconds, created_by, created_at, "
+    "updated_at, "
     "(api_key_enc <> '') AS has_api_key"
 )
 _SNAPSHOT_META_COLUMNS = "id, org_ref, summary_json, warning_count, duration_seconds, built_by, created_at"
@@ -86,6 +87,9 @@ def _org_row(row) -> dict | None:
     org["has_api_key"] = bool(org.get("has_api_key"))
     org["auto_collect"] = bool(org.get("auto_collect", 1))
     org["collect_interval_seconds"] = int(org.get("collect_interval_seconds") or 0)
+    # NULL: the global source status interval (migration 0168).
+    own = org.get("status_interval_seconds")
+    org["status_interval_seconds"] = None if own is None else int(own)
     try:
         org["options"] = json.loads(org.pop("options_json", None) or "{}")
     except TypeError, ValueError:
@@ -182,7 +186,8 @@ async def list_meraki_orgs() -> list[dict]:
 
 async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
     """Update the given fields. ``api_key`` is encrypted; ``options`` is
-    JSON-encoded. A ``None`` value means "leave unchanged"."""
+    JSON-encoded. A ``None`` value means "leave unchanged"; a negative
+    ``status_interval_seconds`` stores NULL (the global interval)."""
     column_for = {
         "name": "name",
         "org_id": "org_id",
@@ -194,6 +199,7 @@ async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
         "last_build_message": "last_build_message",
         "auto_collect": "auto_collect",
         "collect_interval_seconds": "collect_interval_seconds",
+        "status_interval_seconds": "status_interval_seconds",
     }
     sets: list[str] = []
     vals: list = []
@@ -210,6 +216,9 @@ async def update_meraki_org(org_ref: int, **kwargs) -> dict | None:
             value = 1 if value else 0
         elif key == "collect_interval_seconds":
             value = int(value)
+        elif key == "status_interval_seconds":
+            # Negative: back to the global interval (NULL).
+            value = int(value) if int(value) >= 0 else None
         sets.append(f"{column_for[key]} = ?")
         vals.append(value)
     if not sets:

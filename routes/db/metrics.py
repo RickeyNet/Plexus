@@ -29,6 +29,7 @@ from routes.database import (
 )
 from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix
+from routes.db.monitoring_modes import POLLED_HOST_SQL
 
 __all__ = [
     "create_metric_sample",
@@ -2341,11 +2342,13 @@ async def get_down_host_states(last_polls: int) -> list[dict]:
     ``host_id``, ``hostname``, ``ip_address``, ``group_id``,
     ``address_confirmed``, ``down_since`` (the down transition),
     ``poll_id`` (its newest poll) and ``failed_polls`` (how many of its
-    last ``last_polls`` polls failed), by host id."""
+    last ``last_polls`` polls failed), by host id. Only the hosts polled
+    now (monitoring mode ``full`` or ``ping``): a host set to ``source`` or
+    ``off`` is never reported down by its old polls."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
-            """SELECT h.id AS host_id, h.hostname, h.ip_address, h.group_id,
+            f"""SELECT h.id AS host_id, h.hostname, h.ip_address, h.group_id,
                       h.address_confirmed, t.transition_at AS down_since,
                       (SELECT p.id FROM monitoring_polls p
                        WHERE p.host_id = h.id
@@ -2361,8 +2364,8 @@ async def get_down_host_states(last_polls: int) -> list[dict]:
                    WHERE a.host_id = h.id AND a.entity_type = 'host' AND a.entity_id = ''
                    ORDER BY a.id DESC LIMIT 1
                ) t ON TRUE
-               WHERE t.new_state = 'down'
-               ORDER BY h.id""",
+               WHERE t.new_state = 'down' AND {POLLED_HOST_SQL}
+               ORDER BY h.id""",  # noqa: S608 - fixed fragment
             (max(1, int(last_polls)),),
         )
         return rows_to_list(await cursor.fetchall())
@@ -2454,13 +2457,15 @@ async def get_availability_summary(
 ) -> dict:
     """Compute availability summary with outage counts and uptime % from
     transitions; ``group_ids`` keeps the hosts of those inventory groups
-    (object scope)."""
+    (object scope). Only the hosts polled now (monitoring mode ``full`` or
+    ``ping``): an ``off`` host contributes nothing, and a ``source`` host's
+    availability is its entity's (the topology availability tracker)."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        group_filter = ""
+        group_filter = f"AND {POLLED_HOST_SQL}"
         filter_params: list = []
         if group_id is not None:
-            group_filter = "AND h.group_id = ?"
+            group_filter += " AND h.group_id = ?"
             filter_params.append(group_id)
         scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
         if scope_sql:

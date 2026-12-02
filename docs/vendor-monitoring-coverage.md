@@ -13,6 +13,19 @@ or imported data. **No** = not implemented.
 
 ## Availability and SLA
 
+**Monitoring modes.** An inventory group or host is monitored in one of four
+modes (`docs/monitoring.md#monitoring-mode-per-group-and-host`): `full` (the
+poll pipeline below), `ping` (the poll pipeline, ICMP only), `source` (not
+polled: up / down is the state of the topology source device the host was
+imported from, so its availability, SLA and alerts are the topology
+pipeline's, for every provider that reports device entities: Meraki, Cato,
+FMC, Panorama, Appgate, OPNsense, AWS, Azure and GCP alike) and `off`
+(inventory only: no poll, no availability, no alert). The source import links
+the hosts it adds to their source device; older hosts are linked best effort
+by address or name. Devices of AWS, Azure and GCP accounts are not offered by
+**Import devices** today, so their hosts get the link from that best-effort
+match only.
+
 Inventory hosts (anything added to Inventory, polled by SNMP/SSH/ICMP) go
 through the poll pipeline in `netcontrol/routes/monitoring.py`: per-poll
 availability transitions, uptime %, latency, jitter, packet loss, MTTR/MTTD,

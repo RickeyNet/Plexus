@@ -12,10 +12,17 @@ import {
   useMonitoringPollHistory,
   useMonitoringPolls,
   useMonitoringSummary,
+  type MonitoredBy,
   type MonitoringPoll,
 } from '@/api/monitoring';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { formatBackendDateTime } from '@/lib/datetime';
+import {
+  MONITORED_BY_FILTERS,
+  monitoredByLabel,
+  showsPollMetrics,
+  sourceStateBadge,
+} from '@/lib/monitoringMode';
 import { describePollInterval } from '@/lib/pollInterval';
 import { polledByText } from '@/lib/remotePollers';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -34,8 +41,10 @@ export function DevicesTab() {
   // The server searches hostname and IP address over the whole fleet and
   // sends one page; a new search starts again on the first page.
   const search = useDebouncedValue(query.trim());
-  const [offset, setOffset] = useFilterOffset({ search });
-  const polls = useMonitoringPolls({ q: search, offset });
+  // Every inventory host once, also those not polled (monitoring mode source or off).
+  const [monitoredBy, setMonitoredBy] = useState<MonitoredBy | ''>('');
+  const [offset, setOffset] = useFilterOffset({ search, monitoredBy });
+  const polls = useMonitoringPolls({ q: search, offset, all_hosts: true, monitored_by: monitoredBy || null });
   const [historyHost, setHistoryHost] = useState<{ id: number; hostname: string } | null>(null);
   const progress = useSyncExternalStore(subscribePollProgress, getPollProgress, getPollProgress);
 
@@ -62,6 +71,19 @@ export function DevicesTab() {
           maxLength={200}
           style={{ flex: 1, minWidth: 200 }}
         />
+        <select
+          className="form-select"
+          aria-label="Monitored by"
+          value={monitoredBy}
+          onChange={(e) => setMonitoredBy(e.target.value as MonitoredBy | '')}
+          style={{ width: 'auto' }}
+        >
+          {MONITORED_BY_FILTERS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {f.label}
+            </option>
+          ))}
+        </select>
         <button className="btn btn-primary" onClick={pollNow} disabled={progress.active}>
           {progress.active ? 'Polling…' : 'Poll Now'}
         </button>
@@ -121,7 +143,11 @@ export function DevicesTab() {
       )}
       {polls.data && rows.length === 0 && (
         <EmptyState
-          message={search ? 'No device matches the search.' : 'No monitoring data - click Poll Now to begin.'}
+          message={
+            search || monitoredBy
+              ? 'No device matches the search and filter.'
+              : 'No inventory devices yet - add hosts in Inventory.'
+          }
         />
       )}
 
@@ -186,7 +212,11 @@ function SummaryCards() {
 function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail: () => void; onHistory: () => void }) {
   const cpuColor = poll.cpu_percent == null ? 'text-muted' : poll.cpu_percent >= 90 ? 'danger' : poll.cpu_percent >= 70 ? 'warning' : 'success';
   const memColor = poll.memory_percent == null ? 'text-muted' : poll.memory_percent >= 90 ? 'danger' : poll.memory_percent >= 70 ? 'warning' : 'success';
-  const statusDot = poll.poll_status === 'error' ? 'danger' : 'success';
+  const polled = showsPollMetrics(poll);
+  const statusDot =
+    poll.poll_status === 'error' ? 'danger' : poll.poll_status === 'ok' ? 'success' : 'text-muted';
+  const sourceBadge = sourceStateBadge(poll);
+  const monitoredBy = monitoredByLabel(poll);
   const cpuVal = poll.cpu_percent != null ? `${poll.cpu_percent}%` : 'N/A';
   const memVal = poll.memory_percent != null ? `${poll.memory_percent}%` : 'N/A';
   const reach = reachabilityBadge(poll);
@@ -209,12 +239,18 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
               {reach.label}
             </Badge>
           )}
+          {sourceBadge && (
+            <Badge tone={sourceBadge.tone} size="sm" title={poll.source?.raw_status || undefined}>
+              {sourceBadge.label}
+            </Badge>
+          )}
         </div>
         <div style={{ display: 'flex', gap: '0.4rem' }}>
           <button className="btn btn-sm btn-secondary" onClick={onDetail}>Detail</button>
           <button className="btn btn-sm btn-secondary" onClick={onHistory}>History</button>
         </div>
       </div>
+      {polled && (
       <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.75rem', flexWrap: 'wrap', fontSize: '0.9em' }}>
         <div><span className="text-muted">CPU:</span> <span style={{ color: `var(--${cpuColor})`, fontWeight: 600 }}>{cpuVal}</span></div>
         <div>
@@ -238,10 +274,19 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
         <div><span className="text-muted">Routes:</span> {poll.route_count}</div>
         <div><span className="text-muted">Uptime:</span> {formatUptime(poll.uptime_seconds)}</div>
       </div>
+      )}
       <div className="text-muted" style={{ marginTop: '0.4rem', fontSize: '0.8em' }}>
-        Last poll: {formatBackendDateTime(poll.polled_at)}
-        {interval && <> · Polled {interval}</>}
-        {remote && (
+        Monitored by: {monitoredBy}
+        {poll.monitored_by === 'source' ? (
+          poll.source && <> · Last collection: {formatBackendDateTime(poll.source.last_collected_at)}</>
+        ) : poll.monitored_by === 'off' ? null : (
+          <>
+            {' · '}Last poll: {poll.polled_at ? formatBackendDateTime(poll.polled_at) : 'not polled yet'}
+            {interval && <> · Polled {interval}</>}
+          </>
+        )}
+        {/* "Monitored by" names the poller already; repeat it only to say it is offline or new. */}
+        {remote && !(poll.monitored_by === 'remote' && poll.poller?.state !== 'offline' && poll.poller?.state !== 'never') && (
           <>
             {' · '}
             <span style={poll.poller?.state === 'offline' ? { color: 'var(--warning)' } : undefined}>{remote}</span>

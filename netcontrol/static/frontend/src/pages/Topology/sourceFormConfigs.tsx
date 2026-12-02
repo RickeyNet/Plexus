@@ -460,13 +460,30 @@ const SCHEDULE_BLOCKS: SourceFormBlock[] = [
   },
 ];
 
-function withSchedule(config: SourceFormConfig): SourceFormConfig {
-  return { ...config, blocks: [...config.blocks, ...SCHEDULE_BLOCKS] };
+/** Status-only reads between collections: the sources that have one (Meraki, Cato). */
+const STATUS_BLOCKS: SourceFormBlock[] = [
+  {
+    kind: 'fields',
+    maxWidth: 320,
+    fields: [
+      {
+        name: 'status_interval_seconds',
+        label: 'Status read interval (s)',
+        type: 'text',
+        placeholder: 'Default',
+        help: 'How often the state of its devices, uplinks and tunnels is read between collections. Blank uses the Source status interval of Settings > Monitoring; 0 turns status reads off for this source.',
+      },
+    ],
+  },
+];
+
+function withSchedule(config: SourceFormConfig, statusRead = false): SourceFormConfig {
+  return { ...config, blocks: [...config.blocks, ...SCHEDULE_BLOCKS, ...(statusRead ? STATUS_BLOCKS : [])] };
 }
 
 export const SOURCE_FORM_CONFIGS: Record<CloudProvider, SourceFormConfig> = {
-  meraki: withSchedule(MERAKI),
-  cato: withSchedule(CATO),
+  meraki: withSchedule(MERAKI, true),
+  cato: withSchedule(CATO, true),
   fmc: withSchedule(FMC),
   panorama: withSchedule(PANORAMA),
   appgate: withSchedule(APPGATE),

@@ -607,6 +607,9 @@ class MerakiOrgCreate(BaseModel):
     # Collected by the scheduler; its own interval (0: the global one).
     auto_collect: bool = True
     collect_interval_seconds: int = Field(default=0, ge=0)
+    # Seconds between its status-only reads (netcontrol.routes.source_status);
+    # None: the global source_status_interval_seconds, 0: none.
+    status_interval_seconds: int | None = Field(default=None, ge=0)
 
 
 class SourceScheduleUpdate(BaseModel):
@@ -643,6 +646,8 @@ class MerakiOrgUpdate(BaseModel):
     options: dict | None = None
     auto_collect: bool | None = None
     collect_interval_seconds: int | None = Field(default=None, ge=0)
+    # Sent as null: back to the global status interval; left out: unchanged.
+    status_interval_seconds: int | None = Field(default=None, ge=0)
 
 
 def _provider_key(raw: str | None) -> str:
@@ -806,6 +811,12 @@ def _clean_collect_interval(seconds: int) -> int:
         state.SOURCE_COLLECTION_SYNC_MAX_INTERVAL,
         state.SOURCE_COLLECTION_SYNC_DEFAULTS["interval_seconds"],
     )
+
+
+def _clean_status_interval(seconds: int) -> int:
+    """A source's own status read interval: 0 (no status reads) or clamped
+    to the monitoring bounds (``state.clean_source_status_interval``)."""
+    return state.clean_source_status_interval(seconds)
 
 
 def collection_interval(org: dict) -> int:
@@ -1048,6 +1059,10 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     )
     if not org:
         raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
+    if body.status_interval_seconds is not None:
+        org = await db.update_meraki_org(
+            org["id"], status_interval_seconds=_clean_status_interval(body.status_interval_seconds)
+        ) or org
     await _audit(
         "meraki_topology",
         "create_org",
@@ -1117,6 +1132,10 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         updates["auto_collect"] = body.auto_collect
     if body.collect_interval_seconds is not None:
         updates["collect_interval_seconds"] = _clean_collect_interval(body.collect_interval_seconds)
+    if "status_interval_seconds" in body.model_fields_set:
+        # Negative: NULL, the global interval.
+        own = body.status_interval_seconds
+        updates["status_interval_seconds"] = -1 if own is None else _clean_status_interval(own)
     org = await db.update_meraki_org(org_ref, **updates)
     if not org:
         raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
@@ -1137,6 +1156,7 @@ async def delete_meraki_org_api(org_ref: int, request: Request):
     if org_ref in _running_builds:
         raise HTTPException(status_code=409, detail="A topology build is running for this organization")
     await db.delete_meraki_org(org_ref)
+    await db.delete_source_status_read(_provider_of(org), org_ref)
     payload_cache.forget(org_ref)
     _topology_changed()
     await _audit(

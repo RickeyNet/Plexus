@@ -628,23 +628,9 @@ def _collect_aws_map_detail(
 
     def direct_connect() -> None:
         dx = client("directconnect")
-        for vif in _aws_list_all(dx, "describe_virtual_interfaces", "virtualInterfaces"):
-            conn_id = str(vif.get("connectionId") or "").strip()
-            vgw_id = str(vif.get("virtualGatewayId") or "").strip()
-            dxgw_id = str(vif.get("directConnectGatewayId") or "").strip()
-            target = f"aws:direct-connect-gateway:{dxgw_id}" if dxgw_id else f"aws:vpn_gateway:{vgw_id}"
-            if not conn_id or not (dxgw_id or vgw_id):
-                continue
-            connections.append(
-                _normalize_connection(
-                    "aws",
-                    f"aws:direct_connect:{conn_id}",
-                    target,
-                    "direct_connect_virtual_interface",
-                    state=str(vif.get("virtualInterfaceState") or ""),
-                    metadata=aws_detail.virtual_interface_metadata(vif),
-                )
-            )
+        connections.extend(
+            aws_virtual_interface_records(_aws_list_all(dx, "describe_virtual_interfaces", "virtualInterfaces"))
+        )
         for gateway in _aws_list_all(dx, "describe_direct_connect_gateways", "directConnectGateways"):
             dxgw_id = str(gateway.get("directConnectGatewayId") or "").strip()
             if not dxgw_id:
@@ -1055,6 +1041,161 @@ def skipped_note(message: str) -> str:
     return text[start:] if start >= 0 else ""
 
 
+# The records of the AWS calls that carry the state of a cloud connection,
+# shared by the discovery (``_collect_aws``) and the status-only read
+# (``read_aws_status``) so both store and overlay the same rows.
+
+
+def aws_tgw_attachment_records(attachments: list[dict]) -> list[dict]:
+    """The connection rows of ``DescribeTransitGatewayAttachments``."""
+    connections: list[dict] = []
+    for attachment in attachments:
+        tgw_id = str(attachment.get("TransitGatewayId") or "").strip()
+        res_type = str(attachment.get("ResourceType") or "").strip().lower()
+        res_id = str(attachment.get("ResourceId") or "").strip()
+        if not tgw_id or not res_type or not res_id:
+            continue
+        source_uid = f"aws:{res_type}:{res_id}"
+        target_uid = f"aws:tgw:{tgw_id}"
+        connections.append(
+            _normalize_connection(
+                "aws",
+                source_uid,
+                target_uid,
+                "transit_gateway_attachment",
+                state=str(attachment.get("State") or ""),
+                metadata={
+                    "attachment_id": str(attachment.get("TransitGatewayAttachmentId") or "").strip(),
+                    "resource_type": res_type,
+                    "resource_id": res_id,
+                    "resource_owner_id": str(attachment.get("ResourceOwnerId") or "").strip(),
+                    # The transit gateway route table that routes what arrives here.
+                    "route_table_id": str(
+                        (attachment.get("Association") or {}).get("TransitGatewayRouteTableId") or ""
+                    ).strip(),
+                },
+            )
+        )
+    return connections
+
+
+def aws_peering_records(peerings: list[dict]) -> list[dict]:
+    """The connection rows of ``DescribeVpcPeeringConnections``."""
+    connections: list[dict] = []
+    for peering in peerings:
+        req = peering.get("RequesterVpcInfo") or {}
+        acc = peering.get("AccepterVpcInfo") or {}
+        req_vpc = str(req.get("VpcId") or "").strip()
+        acc_vpc = str(acc.get("VpcId") or "").strip()
+        if not req_vpc or not acc_vpc:
+            continue
+        connections.append(
+            _normalize_connection(
+                "aws",
+                f"aws:vpc:{req_vpc}",
+                f"aws:vpc:{acc_vpc}",
+                "vpc_peering",
+                state=str((peering.get("Status") or {}).get("Code") or ""),
+                metadata={
+                    "peering_id": str(peering.get("VpcPeeringConnectionId") or ""),
+                    "requester_cidr": str(req.get("CidrBlock") or ""),
+                    "requester_cidrs": _peering_cidrs(req),
+                    "requester_owner_id": str(req.get("OwnerId") or ""),
+                    "requester_region": str(req.get("Region") or ""),
+                    "accepter_cidr": str(acc.get("CidrBlock") or ""),
+                    "accepter_cidrs": _peering_cidrs(acc),
+                    "accepter_owner_id": str(acc.get("OwnerId") or ""),
+                    "accepter_region": str(acc.get("Region") or ""),
+                },
+            )
+        )
+    return connections
+
+
+def aws_vpn_records(vpns: list[dict], region: str) -> tuple[list[dict], list[dict]]:
+    """The resource and connection rows of ``DescribeVpnConnections``."""
+    resources: list[dict] = []
+    connections: list[dict] = []
+    for vpn in vpns:
+        vpn_id = str(vpn.get("VpnConnectionId") or "").strip()
+        if not vpn_id:
+            continue
+        vpn_uid = f"aws:vpn_connection:{vpn_id}"
+        resources.append(
+            _normalize_resource(
+                "aws",
+                vpn_uid,
+                "vpn_connection",
+                name=aws_detail.tag_name(vpn.get("Tags")),
+                region=region,
+                status=str(vpn.get("State") or ""),
+                metadata=aws_detail.vpn_connection_metadata(vpn),
+            )
+        )
+        tgw_id = str(vpn.get("TransitGatewayId") or "").strip()
+        vgw_id = str(vpn.get("VpnGatewayId") or "").strip()
+        cgw_id = str(vpn.get("CustomerGatewayId") or "").strip()
+        state = str(vpn.get("State") or "")
+        if cgw_id:
+            connections.append(
+                _normalize_connection(
+                    "aws", vpn_uid, f"aws:customer_gateway:{cgw_id}", "customer_gateway_attachment", state=state
+                )
+            )
+        if tgw_id:
+            connections.append(_normalize_connection("aws", vpn_uid, f"aws:tgw:{tgw_id}", "vpn_tunnel", state=state))
+        if vgw_id:
+            connections.append(
+                _normalize_connection("aws", vpn_uid, f"aws:vpn_gateway:{vgw_id}", "vpn_attachment", state=state)
+            )
+    return resources, connections
+
+
+def aws_direct_connect_records(dx_connections: list[dict], region: str) -> list[dict]:
+    """The resource rows of Direct Connect ``DescribeConnections``."""
+    resources: list[dict] = []
+    for dx_conn in dx_connections:
+        conn_id = str(dx_conn.get("connectionId") or "").strip()
+        if not conn_id:
+            continue
+        resources.append(
+            _normalize_resource(
+                "aws",
+                f"aws:direct_connect:{conn_id}",
+                "direct_connect",
+                name=str(dx_conn.get("connectionName") or ""),
+                region=str(dx_conn.get("region") or region),
+                status=str(dx_conn.get("connectionState") or ""),
+                metadata={"bandwidth": str(dx_conn.get("bandwidth") or "")},
+            )
+        )
+    return resources
+
+
+def aws_virtual_interface_records(interfaces: list[dict]) -> list[dict]:
+    """The connection rows of Direct Connect ``DescribeVirtualInterfaces``:
+    a connection to the Direct Connect or virtual private gateway it ends at."""
+    connections: list[dict] = []
+    for vif in interfaces:
+        conn_id = str(vif.get("connectionId") or "").strip()
+        vgw_id = str(vif.get("virtualGatewayId") or "").strip()
+        dxgw_id = str(vif.get("directConnectGatewayId") or "").strip()
+        target = f"aws:direct-connect-gateway:{dxgw_id}" if dxgw_id else f"aws:vpn_gateway:{vgw_id}"
+        if not conn_id or not (dxgw_id or vgw_id):
+            continue
+        connections.append(
+            _normalize_connection(
+                "aws",
+                f"aws:direct_connect:{conn_id}",
+                target,
+                "direct_connect_virtual_interface",
+                state=str(vif.get("virtualInterfaceState") or ""),
+                metadata=aws_detail.virtual_interface_metadata(vif),
+            )
+        )
+    return connections
+
+
 def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tuple[list[dict], list[dict]]:
     try:
         import boto3
@@ -1308,33 +1449,7 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
         _step(region, "transit gateway attachments")
         try:
             attachments = _aws_list_all(ec2, "describe_transit_gateway_attachments", "TransitGatewayAttachments")
-            for attachment in attachments:
-                tgw_id = str(attachment.get("TransitGatewayId") or "").strip()
-                res_type = str(attachment.get("ResourceType") or "").strip().lower()
-                res_id = str(attachment.get("ResourceId") or "").strip()
-                if not tgw_id or not res_type or not res_id:
-                    continue
-                source_uid = f"aws:{res_type}:{res_id}"
-                target_uid = f"aws:tgw:{tgw_id}"
-                connections.append(
-                    _normalize_connection(
-                        "aws",
-                        source_uid,
-                        target_uid,
-                        "transit_gateway_attachment",
-                        state=str(attachment.get("State") or ""),
-                        metadata={
-                            "attachment_id": str(attachment.get("TransitGatewayAttachmentId") or "").strip(),
-                            "resource_type": res_type,
-                            "resource_id": res_id,
-                            "resource_owner_id": str(attachment.get("ResourceOwnerId") or "").strip(),
-                            # The transit gateway route table that routes what arrives here.
-                            "route_table_id": str(
-                                (attachment.get("Association") or {}).get("TransitGatewayRouteTableId") or ""
-                            ).strip(),
-                        },
-                    )
-                )
+            connections.extend(aws_tgw_attachment_records(attachments))
         except (BotoCoreError, ClientError) as exc:
             LOGGER.warning("aws collector: failed tgw attachment list region=%s", region, exc_info=True)
             section_errors.append((f"transit_gateway_attachments:{region}", provider_error_detail(exc)))
@@ -1342,33 +1457,7 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
         _step(region, "VPC peerings")
         try:
             peerings = _aws_list_all(ec2, "describe_vpc_peering_connections", "VpcPeeringConnections")
-            for peering in peerings:
-                req = peering.get("RequesterVpcInfo") or {}
-                acc = peering.get("AccepterVpcInfo") or {}
-                req_vpc = str(req.get("VpcId") or "").strip()
-                acc_vpc = str(acc.get("VpcId") or "").strip()
-                if not req_vpc or not acc_vpc:
-                    continue
-                connections.append(
-                    _normalize_connection(
-                        "aws",
-                        f"aws:vpc:{req_vpc}",
-                        f"aws:vpc:{acc_vpc}",
-                        "vpc_peering",
-                        state=str((peering.get("Status") or {}).get("Code") or ""),
-                        metadata={
-                            "peering_id": str(peering.get("VpcPeeringConnectionId") or ""),
-                            "requester_cidr": str(req.get("CidrBlock") or ""),
-                            "requester_cidrs": _peering_cidrs(req),
-                            "requester_owner_id": str(req.get("OwnerId") or ""),
-                            "requester_region": str(req.get("Region") or ""),
-                            "accepter_cidr": str(acc.get("CidrBlock") or ""),
-                            "accepter_cidrs": _peering_cidrs(acc),
-                            "accepter_owner_id": str(acc.get("OwnerId") or ""),
-                            "accepter_region": str(acc.get("Region") or ""),
-                        },
-                    )
-                )
+            connections.extend(aws_peering_records(peerings))
         except (BotoCoreError, ClientError) as exc:
             LOGGER.warning("aws collector: failed vpc peering list region=%s", region, exc_info=True)
             section_errors.append((f"vpc_peering_connections:{region}", provider_error_detail(exc)))
@@ -1483,55 +1572,9 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
         _step(region, "VPN connections")
         try:
             vpns = _aws_list_all(ec2, "describe_vpn_connections", "VpnConnections")
-            for vpn in vpns:
-                vpn_id = str(vpn.get("VpnConnectionId") or "").strip()
-                if not vpn_id:
-                    continue
-                vpn_uid = f"aws:vpn_connection:{vpn_id}"
-                resources.append(
-                    _normalize_resource(
-                        "aws",
-                        vpn_uid,
-                        "vpn_connection",
-                        name=aws_detail.tag_name(vpn.get("Tags")),
-                        region=region,
-                        status=str(vpn.get("State") or ""),
-                        metadata=aws_detail.vpn_connection_metadata(vpn),
-                    )
-                )
-                tgw_id = str(vpn.get("TransitGatewayId") or "").strip()
-                vgw_id = str(vpn.get("VpnGatewayId") or "").strip()
-                cgw_id = str(vpn.get("CustomerGatewayId") or "").strip()
-                if cgw_id:
-                    connections.append(
-                        _normalize_connection(
-                            "aws",
-                            vpn_uid,
-                            f"aws:customer_gateway:{cgw_id}",
-                            "customer_gateway_attachment",
-                            state=str(vpn.get("State") or ""),
-                        )
-                    )
-                if tgw_id:
-                    connections.append(
-                        _normalize_connection(
-                            "aws",
-                            vpn_uid,
-                            f"aws:tgw:{tgw_id}",
-                            "vpn_tunnel",
-                            state=str(vpn.get("State") or ""),
-                        )
-                    )
-                if vgw_id:
-                    connections.append(
-                        _normalize_connection(
-                            "aws",
-                            vpn_uid,
-                            f"aws:vpn_gateway:{vgw_id}",
-                            "vpn_attachment",
-                            state=str(vpn.get("State") or ""),
-                        )
-                    )
+            vpn_resources, vpn_connections = aws_vpn_records(vpns, region)
+            resources.extend(vpn_resources)
+            connections.extend(vpn_connections)
         except (BotoCoreError, ClientError) as exc:
             LOGGER.warning("aws collector: failed vpn list region=%s", region, exc_info=True)
             section_errors.append((f"vpn_connections:{region}", provider_error_detail(exc)))
@@ -1541,21 +1584,7 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
         try:
             dx = session.client("directconnect", region_name=region, config=_cfg)
             dx_connections = _aws_list_all(dx, "describe_connections", "connections")
-            for dx_conn in dx_connections:
-                conn_id = str(dx_conn.get("connectionId") or "").strip()
-                if not conn_id:
-                    continue
-                resources.append(
-                    _normalize_resource(
-                        "aws",
-                        f"aws:direct_connect:{conn_id}",
-                        "direct_connect",
-                        name=str(dx_conn.get("connectionName") or ""),
-                        region=str(dx_conn.get("region") or region),
-                        status=str(dx_conn.get("connectionState") or ""),
-                        metadata={"bandwidth": str(dx_conn.get("bandwidth") or "")},
-                    )
-                )
+            resources.extend(aws_direct_connect_records(dx_connections, region))
         except Exception as exc:
             LOGGER.warning("aws collector: failed direct connect list region=%s", region, exc_info=True)
             section_errors.append((f"direct_connect:{region}", provider_error_detail(exc)))

@@ -382,9 +382,17 @@ async def apply_topology_entity_states(
     snapshot_ref: str = "",
     now: str | None = None,
     clean_types: Collection[str] = (),
+    status_read: bool = False,
 ) -> dict[str, Any]:
     """Bring the stored state of one organization / account up to date with
     the entities of its latest collection.
+
+    ``status_read``: the entities come from a status-only read
+    (``netcontrol.routes.source_status``), not a collection. Only the state
+    of entities already stored changes (state, raw status, since, alert
+    state; transitions and alerts as for a collection); a new entity is not
+    added, a stored one it does not report is left as it is, and nothing
+    else of a row (name, site, metadata, last seen) is touched.
 
     ``entities`` are ``EntityState.as_dict()`` rows. A new entity is recorded
     with a transition from ``unknown`` (its baseline: it raises no alert). A
@@ -413,6 +421,8 @@ async def apply_topology_entity_states(
         alerts: list[dict] = []
         recoveries: list[dict] = []
         seen: set[tuple[str, int, str, str]] = set()
+        state_updates: list[tuple] = []
+        unknown_to_tracker = 0
 
         def transition(entity: dict, old: str, new: str, alert_state: str, *, baseline: bool) -> str:
             item = {
@@ -451,6 +461,9 @@ async def apply_topology_entity_states(
             state = str(entity.get("state") or "unknown")
             meta = json.dumps(entity.get("meta") or {}, sort_keys=True, default=str)
             row = stored.get(key)
+            if row is None and status_read:
+                unknown_to_tracker += 1
+                continue  # adding entities is the collection's job
             if row is None:
                 alert_state = transition(entity, "unknown", state, "", baseline=True) if state != "unknown" else ""
                 inserts.append(
@@ -475,6 +488,11 @@ async def apply_topology_entity_states(
             if state != row["state"]:
                 alert_state = transition(entity, str(row["state"]), state, alert_state, baseline=False)
                 since = now
+            if status_read:
+                raw = str(entity.get("raw_status") or "")
+                if state != row["state"] or raw != str(row.get("raw_status") or "") or row.get("missing"):
+                    state_updates.append((raw, state, since, alert_state, row["id"]))
+                continue
             updates.append(
                 (
                     org_name,
@@ -491,7 +509,7 @@ async def apply_topology_entity_states(
         missing: list[tuple] = []
         removed: list[dict] = []
         for key, row in stored.items():
-            if key in seen:
+            if key in seen or status_read:
                 continue
             if row["entity_type"] in clean:
                 removed.append(row)
@@ -520,6 +538,13 @@ async def apply_topology_entity_states(
                        state = ?, state_since = ?, last_seen = ?, missing = 0, alert_state = ?, meta_json = ?
                    WHERE id = ?""",
                 updates,
+            )
+        if state_updates:
+            await db.executemany(
+                """UPDATE topology_entity_state
+                   SET raw_status = ?, state = ?, state_since = ?, missing = 0, alert_state = ?
+                   WHERE id = ?""",
+                state_updates,
             )
         if missing:
             await db.executemany(
@@ -556,7 +581,7 @@ async def apply_topology_entity_states(
     finally:
         await db.close()
     return {
-        "tracked": len(seen),
+        "tracked": len(seen) - unknown_to_tracker,
         "new": len(inserts),
         "missing": len(missing),
         "removed": [_state_row(r) for r in removed],
@@ -732,6 +757,44 @@ def _window(days: int, now: str | None) -> tuple[str, str]:
 # ── Reading ──────────────────────────────────────────────────────────────────
 
 
+def _iso(value: Any) -> str | None:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        return datetime.fromisoformat(text).isoformat()
+    except ValueError:
+        return text
+
+
+async def _add_read_times(db, orgs: list[dict]) -> None:
+    """Add to each organization / account row of the summary when its
+    state was last read: ``last_collection_at`` (the last full collection
+    of the source; for a cloud, the newest discovery of its enabled
+    accounts), ``last_status_read_at`` / ``last_status_ok_at`` and
+    ``status_read_error`` (its status-only reads, ``source_status_reads``;
+    ``None`` / ``""`` when it has none)."""
+    if not orgs:
+        return
+    cursor = await db.execute("SELECT provider, org_ref, last_read_at, last_ok_at, last_error FROM source_status_reads")
+    reads = {(str(r["provider"]), int(r["org_ref"])): r for r in rows_to_list(await cursor.fetchall())}
+    cursor = await db.execute("SELECT id, last_build_at FROM meraki_orgs")
+    builds = {int(r["id"]): r.get("last_build_at") for r in rows_to_list(await cursor.fetchall())}
+    cursor = await db.execute(
+        "SELECT provider, MAX(last_sync_at) AS last_sync_at FROM cloud_accounts WHERE enabled = 1 GROUP BY provider"
+    )
+    syncs = {str(r["provider"]): r.get("last_sync_at") for r in rows_to_list(await cursor.fetchall())}
+    for org in orgs:
+        org_ref = int(org["org_ref"])
+        read = reads.get((str(org["provider"]), org_ref)) or {}
+        org["last_collection_at"] = _iso(syncs.get(str(org["provider"])) if org_ref < 0 else builds.get(org_ref))
+        org["last_status_read_at"] = _iso(read.get("last_read_at"))
+        org["last_status_ok_at"] = _iso(read.get("last_ok_at"))
+        org["status_read_error"] = str(read.get("last_error") or "")
+
+
 async def get_topology_availability_summary(
     provider: str | None = None,
     org_ref: int | None = None,
@@ -774,6 +837,7 @@ async def get_topology_availability_summary(
             scope_params,
         )
         orgs = rows_to_list(await cursor.fetchall())
+        await _add_read_times(db, orgs)
     finally:
         await db.close()
 

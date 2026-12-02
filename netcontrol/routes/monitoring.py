@@ -39,6 +39,8 @@ from netcontrol import (
     interface_rules,
     ipsec_health,
     layer2_health,
+    monitored_hosts,
+    monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
     poll_schedule,
@@ -1600,7 +1602,13 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
     ``awaiting_confirmation``.
 
     Each host carries its effective poll interval and its source
-    (``_EFFECTIVE_INTERVAL_KEY``, ``_INTERVAL_SOURCE_KEY``)."""
+    (``_EFFECTIVE_INTERVAL_KEY``, ``_INTERVAL_SOURCE_KEY``).
+
+    The monitoring mode (``netcontrol.monitoring_mode``) decides the rest:
+    a ``source`` or ``off`` host is no target (no poll row, never down;
+    the remote pollers' work is built here too, so they skip it as well),
+    and a ``ping`` host is polled as an ``icmp_only`` device with SNMP off
+    whatever profile or credential applies."""
     default_cred = await unattended_credential()
     config = state.MONITORING_CONFIG
     global_interval = config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
@@ -1611,6 +1619,11 @@ async def _build_poll_targets() -> list[tuple[dict, dict | None, dict]]:
         # Every confirmed host is a target whatever its SNMP state, carrying
         # its own effective SNMP config.
         for h, snmp_cfg in state._hosts_with_snmp_config(hosts, group["id"], enabled_only=False):
+            mode, _origin = monitoring_mode.effective_mode(h.get("monitoring_mode"), group.get("monitoring_mode"))
+            if not monitoring_mode.is_polled(mode):
+                continue
+            if mode == monitoring_mode.MODE_PING:
+                h, snmp_cfg = monitoring_mode.ping_only_target(h, snmp_cfg)
             h[_EFFECTIVE_INTERVAL_KEY], h[_INTERVAL_SOURCE_KEY] = poll_schedule.effective_interval(
                 h.get("poll_interval_seconds"), group.get("poll_interval_seconds"), global_interval, floor
             )
@@ -2223,6 +2236,9 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
     # Hosts a remote poller polls (netcontrol.remote_pollers) are never polled
     # here; a manual poll asks their poller to poll them at its next check-in.
     candidates, remote = await remote_pollers.split_remote_targets(candidates, queue_poll_now=force)
+    # Hosts whose monitoring mode is source or off: never targets. A manual
+    # poll says how many and why (netcontrol.monitored_hosts).
+    not_polled = await monitored_hosts.not_polled_summary(host_ids) if force else {"source": 0, "off": 0, "message": ""}
     not_due = 0
     if not force:
         candidates, not_due = await _due_poll_targets(candidates, sweep_at, prune=host_ids is None)
@@ -2316,6 +2332,10 @@ async def _run_monitoring_poll_once(*, force: bool = False, host_ids: frozenset[
         # Hosts left to remote pollers, and what a manual poll tells about them.
         "remote": remote.count,
         "remote_message": remote.message(),
+        # Hosts not polled for their monitoring mode (counted by a manual poll).
+        "not_polled_source": not_polled["source"],
+        "not_polled_off": not_polled["off"],
+        "not_polled_message": not_polled["message"],
     }
 
 
@@ -2728,6 +2748,8 @@ async def monitoring_polls(
     q: str = Query(default="", max_length=200),
     offset: int = Query(default=0, ge=0),
     with_total: bool = Query(default=False),
+    all_hosts: bool = Query(default=False),
+    monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
 ):
     # include_details appends the large per-poll blobs (if_details, vpn_details,
     # route_snapshot). Bound that path so a wide ?limit can't serialize thousands
@@ -2737,16 +2759,22 @@ async def monitoring_polls(
     # ``q`` matches hostname or IP address. The bare array stays the default
     # answer (API clients read it); ``with_total`` wraps it with the number
     # of matching hosts, counted under the same scope and search.
+    # ``all_hosts``: every inventory host once, also those never polled (a
+    # ``source`` or ``off`` host); ``monitored_by`` keeps one kind
+    # (netcontrol.monitoring_mode.MONITORED_BY).
     scope = await group_filter(request)
-    polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, search=q, offset=offset, **scope)
+    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, **scope}
+    polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
     # Down / unreachable behind (the host_down and host_unreachable alerts).
     await annotate_host_reachability(polls, scope)
     _annotate_poll_intervals(polls)
     # The remote poller of each host it polls, and whether it checks in.
     await remote_pollers.annotate_polls(polls)
+    # The monitoring mode of each host, and a source host's entity state.
+    await monitored_hosts.annotate_polls(polls)
     if not with_total:
         return polls
-    total = await db.count_latest_monitoring_polls(group_id, search=q, **scope)
+    total = await db.count_latest_monitoring_polls(group_id, **filters)
     return {"polls": polls, "total": total}
 
 
@@ -2926,6 +2954,10 @@ async def monitoring_poll_now_stream(request: Request):
         yield f"data: {json.dumps({'type': 'start', 'total_hosts': total})}\n\n"
         if remote.count:
             yield f"data: {json.dumps({'type': 'remote', 'hosts': remote.count, 'message': remote.message()})}\n\n"
+        # Hosts left out for their monitoring mode (source or off).
+        not_polled = await monitored_hosts.not_polled_summary(allowed_hosts)
+        if not_polled["message"]:
+            yield f"data: {json.dumps({'type': 'not_polled', **not_polled})}\n\n"
 
         if total == 0:
             yield f"data: {json.dumps({'type': 'done', 'hosts_polled': 0, 'alerts_created': 0, 'errors': 0})}\n\n"

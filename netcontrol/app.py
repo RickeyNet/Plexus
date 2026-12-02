@@ -50,6 +50,7 @@ from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_poo
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.mcp.server import build_mcp_app
+from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
 from netcontrol.object_scope import request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
@@ -1728,6 +1729,31 @@ async def _source_collection_sync_loop() -> None:
             LOGGER.warning("Source collection sync loop failed: %s", type(exc).__name__)
 
 
+async def _source_status_loop() -> None:
+    """Read the state of the topology sources between their full
+    collections (``netcontrol.routes.source_status``): each source is read
+    every ``source_status_interval_seconds`` of the monitoring settings (or
+    its own interval); which sources are due is decided per pass."""
+    from netcontrol.routes.source_status import loop_wake_seconds, run_status_reads
+
+    while True:
+        await asyncio.sleep(loop_wake_seconds())
+        try:
+            result = await run_status_reads()
+            if result.get("changes") or result.get("failed"):
+                LOGGER.info(
+                    "Source status reads: %s of %s due source(s) read, %s failed, %s state change(s)",
+                    result.get("read"),
+                    result.get("due"),
+                    result.get("failed"),
+                    result.get("changes"),
+                )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOGGER.warning("Source status loop failed: %s", type(exc).__name__)
+
+
 async def _meraki_alert_poll_loop() -> None:
     """Poll the Meraki organizations' assurance alerts on a short interval
     (``state.MERAKI_ALERTS_CONFIG``), separate from the heavy scheduled
@@ -1981,6 +2007,7 @@ async def lifespan(app: FastAPI):
             _cloud_traffic_metric_sync_loop,
             _cloud_discovery_sync_loop,
             _source_collection_sync_loop,
+            _source_status_loop,
             _meraki_alert_poll_loop,
             _vendor_alert_poll_loop,
             _ldap_recheck_loop,
@@ -2712,6 +2739,9 @@ async def _build_dashboard() -> JsonPayload:
     )
     # Down since when, and behind which down host (the Availability panel).
     await annotate_host_reachability(latest_polls, {})
+    # Monitoring modes: an ``off`` host is not counted, a ``source`` host's
+    # state is its topology entity's (netcontrol.monitored_hosts).
+    latest_polls = await apply_monitoring_modes(latest_polls)
     return JsonPayload(
         {
             "stats": stats,
@@ -2736,6 +2766,7 @@ async def dashboard(request: Request) -> dict:
         data = await scoped_dashboard_data(scope, username)
         # Names only the down hosts of the caller's own groups.
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
+        data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)
         if await caller_features(request) is None:
