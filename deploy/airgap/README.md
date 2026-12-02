@@ -30,8 +30,12 @@ From the repo root:
 bash deploy/airgap/bundle.sh
 ```
 
-This produces `plexus-airgap.tar.gz` (~800 MB – 1.2 GB) in the repo root. It
-contains:
+This produces `plexus-airgap.tar.gz` (~800 MB – 1.2 GB) in the repo root,
+and `plexus-airgap.tar.gz.sha256` next to it. Each release also has a
+bundle ready to download: `plexus-airgap-vX.Y.Z-amd64.tar.gz` and its
+`.sha256` among the release's files. That one is built without the desktop
+packages (`desktop-debs/` is empty, see `INCLUDE_DESKTOP_DEBS` below). The
+archive contains:
 
 ```
 plexus-airgap-bundle/
@@ -54,8 +58,12 @@ plexus-airgap-bundle/
 ├── repo/
 │   ├── docker-compose.yml
 │   ├── .env.example
-│   └── deploy/             # nginx.conf, setup.sh, backup.sh, plexus.cron
-├── install.sh              # one-shot Plexus installer (Docker + compose stack)
+│   ├── docker-compose.airgap.yml   # the loaded postgres/nginx tags
+│   └── deploy/             # nginx.conf, setup.sh, backup.sh, plexus.cron,
+│                           # upgrade.sh
+├── BUNDLE_INFO             # version, commit, platform, Ubuntu release
+├── SHA256SUMS              # checksum of every file; install.sh checks them
+├── install.sh              # installs Plexus, or updates it (Docker + stack)
 ├── VM_SETUP.md             # network, RDP, AD-join walkthrough - do this first
 └── README.md               # this file (Plexus install)
 ```
@@ -80,9 +88,14 @@ You can override any of these via env vars before running `bundle.sh`:
 
 ## Step 2 - Transfer to the VM
 
-Copy `plexus-airgap.tar.gz` to the VM by whatever offline channel you have
-(USB stick, SCP from a jump host, VMware/Hyper-V shared folder, etc.). Drop it
-in the user's home directory or `/tmp`.
+Copy `plexus-airgap.tar.gz` and `plexus-airgap.tar.gz.sha256` to the VM by
+whatever offline channel you have (USB stick, SCP from a jump host,
+VMware/Hyper-V shared folder, etc.). Drop them in the user's home directory
+or `/tmp`, and check the copy:
+
+```bash
+sha256sum -c plexus-airgap.tar.gz.sha256
+```
 
 ## Step 3 - Install on the VM
 
@@ -94,31 +107,36 @@ sudo bash install.sh
 
 The installer:
 
-1. Installs Docker Engine + compose plugin from the bundled `.deb`s (skips if
+1. Checks the bundle before it changes anything: every file against
+   `SHA256SUMS` (a copy damaged on the way stops here, not halfway through),
+   and that the bundle's platform is this VM's CPU architecture.
+2. Installs Docker Engine + compose plugin from the bundled `.deb`s (skips if
    Docker is already present). apt reads `debs/` as a local repository and
    nothing else, so it installs only what the VM lacks, in dependency order.
    `sudo bash install.sh --docker-only` stops after this step, to prepare a
    VM that gets Plexus later.
-2. Loads the `plexus`, `postgres` and `nginx` images via `docker load`.
-3. Stages the compose project into `/opt/plexus`.
-4. Runs `deploy/setup.sh` to generate `.env` (random DB password;
-   `APP_API_TOKEN` stays empty unless you run the installer as
-   `sudo PLEXUS_ENABLE_API_TOKEN=true bash install.sh`, see
-   [deploy/DEPLOYMENT.md](../DEPLOYMENT.md#server-api-token))
-   and a self-signed TLS cert from the VM's hostname, then pins
-   `PLEXUS_IMAGE=plexus:airgap` in `.env` so compose uses the loaded image
-   instead of trying to build (no internet, can't reach Docker Hub).
-   It also sets `COMPOSE_FILE=docker-compose.yml:docker-compose.airgap.yml`
-   in `.env` (see below), and `PLEXUS_UPDATE_CHANNEL=disabled` unless `.env`
-   names a channel: the VM cannot reach GitHub, so Settings > System starts
-   with update checks off.
-5. `docker compose up -d --wait` to start `plexus`, `postgres`, and `nginx`
-   and wait until they are healthy (`PLEXUS_HEALTHCHECK_TIMEOUT`, default 300
-   seconds), then checks that nginx reaches the app. When either fails it
-   prints the end of the log and exits with an error.
-6. Schedules the nightly backup (`/etc/cron.d/plexus`, see Backups) unless
+3. Runs the bundle's `deploy/upgrade.sh --bundle` (the same script as every
+   later update, see Updates). On a first install it:
+   - loads the `plexus`, `postgres` and `nginx` images (`docker load`);
+   - copies the compose project into `/opt/plexus`;
+   - runs `deploy/setup.sh` to generate `.env` (random DB password;
+     `APP_API_TOKEN` stays empty unless you run the installer as
+     `sudo PLEXUS_ENABLE_API_TOKEN=true bash install.sh`, see
+     [deploy/DEPLOYMENT.md](../DEPLOYMENT.md#server-api-token)) and a
+     self-signed TLS cert from the VM's hostname;
+   - sets `PLEXUS_IMAGE=plexus:airgap` in `.env`, so compose uses the
+     loaded image instead of trying to build (no internet, can't reach
+     Docker Hub), `COMPOSE_FILE=docker-compose.yml:docker-compose.airgap.yml`
+     (see below), and `PLEXUS_UPDATE_CHANNEL=disabled` unless `.env` names a
+     channel: the VM cannot reach GitHub, so Settings > System starts with
+     update checks off;
+   - starts `plexus`, `postgres` and `nginx` (`docker compose up -d`) and
+     waits until the app answers, directly and through nginx
+     (`PLEXUS_HEALTHCHECK_TIMEOUT`, default 300 seconds). When it does not,
+     it prints the end of the app's log and exits with an error.
+4. Schedules the nightly backup (`/etc/cron.d/plexus`, see Backups) unless
    that file exists already or `PLEXUS_INSTALL_BACKUP_CRON=false` is set.
-7. Opens firewall ports if `ufw` is active, and prints the version it
+5. Opens firewall ports if `ufw` is active, and prints the version it
    installed.
 
 **Pinned images offline.** `docker-compose.yml` names `postgres` and `nginx`
@@ -169,23 +187,46 @@ The most common edit: set `APP_CORS_ORIGINS=https://your.vm.hostname` so
 browser requests with credentials work correctly.
 
 ### Updates
-You're offline, so updates mean: rebuild the bundle on the online machine,
-transfer the new `plexus-airgap.tar.gz`, extract, and re-run
-`sudo bash install.sh`. The installer is idempotent - it will re-load the
-images and `docker compose up -d` (compose recreates containers whose image
-changed and leaves state volumes intact).
-
-The app container is replaced by every new bundle. Postgres and nginx keep
-running unless the bundle brings another image or other settings for them.
-`install.sh` waits for the new version to be healthy and reachable through
-nginx and fails loudly when it is not, but it takes no database snapshot and
-puts nothing back, so run `/opt/plexus/deploy/backup.sh` before it. When the bundle changed `deploy/nginx.conf`, or the UI answers
-`502` although the app is healthy:
+Rebuild the bundle on the online machine (or download the one of the
+release), transfer it with its `.sha256`, extract it next to the old one,
+and run its installer:
 
 ```bash
-cd /opt/plexus
-docker compose up -d --force-recreate nginx
+sha256sum -c plexus-airgap.tar.gz.sha256
+tar -xzf plexus-airgap.tar.gz
+cd plexus-airgap-bundle
+sudo bash install.sh
 ```
+
+When Plexus runs in `/opt/plexus` already, the installer updates it with
+`deploy/upgrade.sh --bundle`:
+
+1. Snapshots the database (`/opt/plexus/state/backups/upgrades/db-*.sql.gz`,
+   the last 10 kept).
+2. Records what runs now: the ids of the app, postgres and nginx images
+   (loading the bundle moves their tags) and a copy of each host file the
+   bundle replaces (`state/.upgrade-previous`,
+   `state/.upgrade-previous-files.tar`).
+3. Loads the bundle's images, copies its host files (`docker-compose.yml`,
+   the override, `deploy/`) and starts the stack. Compose replaces the app
+   container; postgres and nginx keep running unless the bundle brings
+   another image or other settings for them, and nginx is recreated when
+   `deploy/nginx.conf` changed. `.env` keeps your settings.
+4. Waits until the app answers, directly and through nginx. When the new
+   version does not come up, it puts the previous one back (images, host
+   files) and exits with code 3.
+
+`sudo bash install.sh --skip-backup` updates without the snapshot, and
+`--no-auto-rollback` leaves a failed update as it is. To go back to the
+previous version later:
+
+```bash
+cd /opt/plexus && sudo bash deploy/upgrade.sh --rollback
+```
+
+That restores the images and the host files, not the database. If the new
+version already changed the schema, restore the snapshot first (steps in
+[DEPLOYMENT.md](../DEPLOYMENT.md), "Update to Latest Code").
 
 The other update methods and what each of them checks:
 [DEPLOYMENT.md](../DEPLOYMENT.md), "Update methods compared".
@@ -206,9 +247,15 @@ The bundle was built for another Ubuntu release than the VM runs. Re-run
 to `debs/`, index them again (`apt-ftparchive packages . > Packages` in
 `debs/`, on a machine with `apt-utils`) and re-run `install.sh`.
 
+### The installer says the files of the bundle are damaged
+A file differs from `SHA256SUMS`: the copy broke on the way, or a file was
+edited after the build. Copy the archive again and check it with its
+`.sha256` file before extracting. A file you meant to change (a `.deb` you
+added) needs the bundle built again.
+
 ### `docker compose up -d` tries to pull images
 That means `PLEXUS_IMAGE=plexus:airgap` is missing from `/opt/plexus/.env`
-(the pin step in `install.sh` didn't fire). Add the line, confirm
+(the installer sets it). Add the line, confirm
 `docker images` lists `plexus:airgap`, then re-run `docker compose up -d`.
 
 ### Bundle build fails on `buildx --load`

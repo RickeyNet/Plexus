@@ -210,25 +210,51 @@ cp deploy/nginx.conf       "$OUT_DIR/repo/deploy/"
 cp deploy/setup.sh         "$OUT_DIR/repo/deploy/"
 cp deploy/backup.sh        "$OUT_DIR/repo/deploy/"
 cp deploy/plexus.cron      "$OUT_DIR/repo/deploy/"
+# install.sh runs it: the install and every later update (--bundle).
+cp deploy/upgrade.sh       "$OUT_DIR/repo/deploy/"
 cp deploy/airgap/install.sh   "$OUT_DIR/install.sh"
 cp deploy/airgap/README.md    "$OUT_DIR/README.md"
 cp deploy/airgap/VM_SETUP.md  "$OUT_DIR/VM_SETUP.md"
-chmod +x "$OUT_DIR/install.sh" "$OUT_DIR/repo/deploy/setup.sh" "$OUT_DIR/repo/deploy/backup.sh"
+chmod +x "$OUT_DIR/install.sh" "$OUT_DIR/repo/deploy/setup.sh" "$OUT_DIR/repo/deploy/backup.sh" \
+    "$OUT_DIR/repo/deploy/upgrade.sh"
+
+# What this bundle is: install.sh checks the platform and prints the
+# version, upgrade.sh reads the app image's tag. KEY=value lines, read with
+# sed (never sourced).
+cat > "$OUT_DIR/BUNDLE_INFO" <<EOF
+PLEXUS_VERSION=$PLEXUS_VERSION
+PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA
+PLEXUS_IMAGE=$PLEXUS_IMAGE_TAG
+PLATFORM=$PLATFORM
+UBUNTU_CODENAME=$UBUNTU_CODENAME
+POSTGRES_IMAGE=$POSTGRES_IMAGE
+NGINX_IMAGE=$NGINX_IMAGE
+BUILT_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+# Every file of the bundle, checked by install.sh before it changes
+# anything: a copy damaged on the way stops there, not halfway.
+(cd "$OUT_DIR" && find . -type f ! -name 'SHA256SUMS*' -print0 | sort -z | xargs -0 sha256sum \
+    | sed 's|  \./|  |') > "$OUT_DIR/SHA256SUMS.tmp"
+mv "$OUT_DIR/SHA256SUMS.tmp" "$OUT_DIR/SHA256SUMS"
 
 # ── Tar everything up ────────────────────────────────────────────────
 echo ""
 echo "Creating archive: $ARCHIVE"
 tar -czf "$ARCHIVE" -C "$(dirname "$OUT_DIR")" "$(basename "$OUT_DIR")"
+# The archive's own checksum, to compare after the transfer.
+(cd "$(dirname "$ARCHIVE")" && sha256sum "$(basename "$ARCHIVE")") > "$ARCHIVE.sha256"
 ls -lh "$ARCHIVE"
+cat "$ARCHIVE.sha256"
 
 echo ""
 echo "═══════════════════════════════════════════════════"
 echo "  Bundle ready: $ARCHIVE"
 echo "  Version:      $PLEXUS_VERSION"
 echo ""
-echo "  Transfer it to the VM (USB / SCP / shared folder),"
-echo "  then on the VM:"
-echo "    tar -xzf plexus-airgap.tar.gz"
+echo "  Transfer it and $(basename "$ARCHIVE").sha256 to the VM"
+echo "  (USB / SCP / shared folder), then on the VM:"
+echo "    sha256sum -c $(basename "$ARCHIVE").sha256"
+echo "    tar -xzf $(basename "$ARCHIVE")"
 echo "    cd plexus-airgap-bundle"
 echo "    sudo bash install.sh"
 echo "═══════════════════════════════════════════════════"

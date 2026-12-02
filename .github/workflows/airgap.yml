@@ -52,7 +52,7 @@ concurrency:
 jobs:
   bundle-and-install:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     env:
       BUNDLE: ${{ github.workspace }}/../airgap-out/plexus-airgap-bundle
       ARCHIVE: ${{ github.workspace }}/../airgap-out/plexus-airgap.tar.gz
@@ -165,6 +165,54 @@ jobs:
           [ "$before" = "$after" ] || { echo "::error::a second install recreated containers"; diff <(echo "$before") <(echo "$after"); exit 1; }
           [ "$env_before" = "$(sudo sha256sum "$INSTALL_DIR/.env")" ] || { echo "::error::a second install changed .env"; exit 1; }
           curl -fsSk https://localhost/api/health
+
+      # A newer version, then one that never becomes healthy, each in a copy
+      # of the bundle. The images are made here from the installed one
+      # (docker commit: no build, no network) and saved under the same tag,
+      # as the next bundle.sh run would. The update must snapshot the
+      # database and replace only the app; the broken one must end with the
+      # previous version running again (exit code 3).
+      - name: Update to a newer bundle, then roll back a broken one
+        run: |
+          src="$VM_DIR/plexus-airgap-bundle"
+          base="$(sed -n 's/^PLEXUS_VERSION=//p' "$src/BUNDLE_INFO")"
+          # <dir> <version> <docker commit --change ...>: a copy of the
+          # bundle (hard links) with another app image under plexus:airgap.
+          make_bundle() {
+            local dir="$1" version="$2" running cid
+            shift 2
+            rm -rf "$dir"
+            cp -al "$src" "$dir"
+            rm -f "$dir/images/plexus.tar" "$dir/BUNDLE_INFO" "$dir/SHA256SUMS"
+            running="$(docker image inspect --format '{{.Id}}' plexus:airgap)"
+            cid="$(docker create plexus:airgap)"
+            docker commit "$@" --change "ENV PLEXUS_VERSION=$version" "$cid" plexus:airgap >/dev/null
+            docker rm "$cid" >/dev/null
+            docker save -o "$dir/images/plexus.tar" plexus:airgap
+            docker tag "$running" plexus:airgap
+            sed "s/^PLEXUS_VERSION=.*/PLEXUS_VERSION=$version/" "$src/BUNDLE_INFO" > "$dir/BUNDLE_INFO"
+            # As bundle.sh writes it.
+            (cd "$dir" && find . -type f ! -name 'SHA256SUMS*' -print0 | sort -z | xargs -0 sha256sum \
+              | sed 's|  \./|  |') > "$dir/SHA256SUMS"
+          }
+          started() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' "$@"; }
+          version() { curl -fsSk https://localhost/api/version; }
+
+          make_bundle "$VM_DIR/next" "$base-next"
+          db_before="$(started plexus-postgres)"
+          sudo INSTALL_DIR="$INSTALL_DIR" bash "$VM_DIR/next/install.sh"
+          version | grep -qF "\"$base-next\"" || { echo "::error::the update did not bring $base-next: $(version)"; exit 1; }
+          [ "$db_before" = "$(started plexus-postgres)" ] || { echo "::error::the update restarted postgres"; exit 1; }
+          sudo sh -c "ls $INSTALL_DIR/state/backups/upgrades/db-*.sql.gz" || { echo "::error::no database snapshot"; exit 1; }
+          sudo grep -qx 'PREV_MODE=bundle' "$INSTALL_DIR/state/.upgrade-previous" || { echo "::error::no rollback record"; exit 1; }
+
+          make_bundle "$VM_DIR/broken" "$base-broken" --change 'ENTRYPOINT ["sleep", "infinity"]' --change 'CMD []'
+          rc=0
+          sudo INSTALL_DIR="$INSTALL_DIR" PLEXUS_HEALTHCHECK_TIMEOUT=240 bash "$VM_DIR/broken/install.sh" || rc=$?
+          [ "$rc" -eq 3 ] || { echo "::error::a broken update ended with exit code $rc, not 3 (rolled back)"; exit 1; }
+          curl -fsSk https://localhost/api/health
+          version | grep -qF "\"$base-next\"" || { echo "::error::$base-next is not back after the failed update: $(version)"; exit 1; }
+          sudo test ! -e "$INSTALL_DIR/state/.upgrade-previous" || { echo "::error::the rollback record is left behind"; exit 1; }
 
       - name: Logs of a failed run
         if: failure()

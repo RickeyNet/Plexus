@@ -76,16 +76,16 @@ def test_image_installs_python_packages_only_from_hashed_pins():
 
 def test_airgap_bundle_saves_the_compose_images_under_their_tag():
     """A loaded tar has no registry digest, so the offline host must name
-    the images by tag: bundle.sh writes an override and install.sh enables
-    it through COMPOSE_FILE."""
+    the images by tag: bundle.sh writes an override and upgrade.sh (which
+    install.sh runs) enables it through COMPOSE_FILE."""
     bundle = _read(ROOT / "deploy" / "airgap" / "bundle.sh")
-    install = _read(ROOT / "deploy" / "airgap" / "install.sh")
+    upgrade = _read(ROOT / "deploy" / "upgrade.sh")
     assert "compose_image postgres" in bundle and "compose_image nginx" in bundle
     assert 'POSTGRES_TAG="${POSTGRES_IMAGE%@*}"' in bundle
     assert 'docker save -o "$OUT_DIR/images/postgres.tar" "$POSTGRES_TAG"' in bundle
     assert 'docker save -o "$OUT_DIR/images/nginx.tar"    "$NGINX_TAG"' in bundle
     assert "docker-compose.airgap.yml" in bundle
-    assert "set_env COMPOSE_FILE docker-compose.yml:docker-compose.airgap.yml" in install
+    assert "env_set COMPOSE_FILE docker-compose.yml:docker-compose.airgap.yml" in upgrade
     # No hard-coded floating defaults left behind.
     assert "nginx:alpine" not in bundle
 
@@ -108,18 +108,26 @@ def test_airgap_bundle_ships_every_repo_file_compose_mounts():
 
 
 def test_airgap_install_is_stamped_offline_and_checked():
-    """The bundle's image says which version and commit it is; the install
-    starts with update checks off and fails when the stack is not healthy
-    or nginx does not reach the app. CI runs both for real
-    (.github/workflows/airgap.yml)."""
+    """The bundle's image says which version and commit it is, and the
+    bundle carries checksums of its files. The install checks them, then
+    hands over to deploy/upgrade.sh --bundle (the one health check, the
+    snapshot and the way back of every update). Their behaviour is in
+    test_airgap_install.py; CI runs them for real (.github/workflows/airgap.yml)."""
     bundle = _read(ROOT / "deploy" / "airgap" / "bundle.sh")
     install = _read(ROOT / "deploy" / "airgap" / "install.sh")
+    upgrade = _read(ROOT / "deploy" / "upgrade.sh")
     assert '--build-arg "PLEXUS_VERSION=$PLEXUS_VERSION"' in bundle
     assert '--build-arg "PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA"' in bundle
     assert "apt-ftparchive packages . > Packages" in bundle
-    assert "set_env PLEXUS_UPDATE_CHANNEL disabled" in install
-    assert 'docker compose up -d --wait --wait-timeout "$HEALTH_TIMEOUT"' in install
-    assert "https://nginx/api/health" in install
+    assert re.search(r"^cp deploy/upgrade\.sh\s", bundle, flags=re.M)
+    assert 'cat > "$OUT_DIR/BUNDLE_INFO"' in bundle
+    assert '"$OUT_DIR/SHA256SUMS"' in bundle
+    assert "sha256sum --quiet -c SHA256SUMS" in install
+    assert 'deploy/upgrade.sh" --bundle "$BUNDLE_DIR" --project-dir "$INSTALL_DIR"' in install
+    assert "env_set PLEXUS_UPDATE_CHANNEL disabled" in upgrade
+    # One copy of the stack's checks: install.sh has none of its own.
+    assert "https://nginx/api/health" not in install
+    assert "docker load -i" not in install
     # dpkg -i on the whole set fails on pre-dependencies; apt orders them.
     assert "dpkg -i" not in install
     # `restart` does not read .env again; -f would drop the airgap override.

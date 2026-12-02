@@ -665,7 +665,7 @@ only what changed. They differ in what is around it:
 | `bash deploy/upgrade.sh` on the host | the script the web UI runs, with any of its options | yes | yes |
 | `git pull && docker compose up -d --build` | pull and build on the host | no | no |
 | `sudo bash deploy/bootstrap.sh` again | pull and build on the host; also installs the updater's systemd units | no (it waits for the app to be healthy, nothing more) | no |
-| Air-gapped: `sudo bash install.sh` from a new bundle | loads the images of the bundle and copies its files | health checks only (it waits for the app and checks that nginx reaches it) | no |
+| Air-gapped: `sudo bash install.sh` from a new bundle | loads the images of the bundle and copies its files (`upgrade.sh --bundle`, no network) | yes | yes |
 
 - **A build on the host** (`git` channel, `upgrade.sh` without `--image`,
   the two by-hand methods) takes minutes and peaks near 2 GB of memory. The
@@ -686,7 +686,10 @@ only what changed. They differ in what is around it:
   when they differ from `deploy/systemd/`.
 - **Air-gapped installs** have no channel to check: the installer sets
   `PLEXUS_UPDATE_CHANNEL=disabled`, so Settings > System starts at
-  **Disabled**. See [airgap/README.md](airgap/README.md).
+  **Disabled**. A newer bundle's `install.sh` updates them the way
+  `upgrade.sh` updates any install (`--bundle`: snapshot, rollback, and
+  `--rollback` later), without git or a registry. See
+  [airgap/README.md](airgap/README.md), "Updates".
 
 `--rollback` (and the automatic rollback) restores the code or image and
 the host files, not the database. If the failed version already
@@ -1089,9 +1092,10 @@ curl http://localhost:8080/api/health
 nginx answers `502` while the app container is being replaced; that ends
 when the new app is healthy, a minute or two. An update through
 `deploy/upgrade.sh` or the web UI checks this itself and puts the previous
-version back when the app does not come up. After an update done by hand
-(`git pull && docker compose up -d --build`, `bootstrap.sh`, the air-gapped
-`install.sh`) nothing checks it:
+version back when the app does not come up; so does the air-gapped
+`install.sh`, which runs it. After an update done by hand
+(`git pull && docker compose up -d --build`, `bootstrap.sh`) nothing
+checks it:
 
 ```bash
 # Is the app healthy? (STATUS column)

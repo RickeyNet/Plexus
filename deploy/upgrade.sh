@@ -13,7 +13,13 @@
 #     to the commit the image was built from, then up -d.  No local build.
 #     Use this when consuming pre-built images from a registry.
 #
-# Both modes start the whole stack from docker-compose.yml: compose
+#   bundle mode (--bundle <dir>):
+#     an unpacked air-gapped bundle (deploy/airgap/bundle.sh): docker load
+#     its images, copy its host files (docker-compose.yml, the airgap
+#     override, deploy/) over this install, then up -d. No network. The
+#     bundle's install.sh runs this on a host where Plexus already runs.
+#
+# All modes start the whole stack from docker-compose.yml: compose
 # recreates the services whose image or settings changed (nginx and
 # postgres too, when their pinned image or their settings moved) and leaves
 # the others running. nginx is recreated when deploy/nginx.conf changed.
@@ -41,21 +47,25 @@
 #   bash deploy/upgrade.sh --skip-backup             # skip the db snapshot
 #   bash deploy/upgrade.sh --image <ref> --no-host-files   # app image only
 #   bash deploy/upgrade.sh --no-auto-rollback        # leave a failed upgrade as it is
+#   bash deploy/upgrade.sh --bundle /path/to/plexus-airgap-bundle   # offline
+#   --project-dir <dir> runs against the install in <dir> instead of the
+#   checkout this script is in. --install (bundle mode only) is a first
+#   install: nothing runs yet, so no snapshot and nothing to roll back to,
+#   and deploy/setup.sh makes .env and the certificate. The bundle's
+#   install.sh runs this script with both.
 # ═══════════════════════════════════════════════════════════════════════
 
 # -E so the ERR trap below also fires for failures inside functions; without
 # it a failed `compose build` in apply_git would exit silently.
 set -Eeuo pipefail
 
-# ── Project root ──────────────────────────────────────────────────────
-SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-cd "${PROJECT_ROOT}"
-
 # ── Defaults ──────────────────────────────────────────────────────────
 MODE="git"
 REF=""
 IMAGE=""
+BUNDLE=""
+PROJECT_DIR=""
+FIRST_INSTALL=false
 DRY_RUN=false
 ROLLBACK=false
 SKIP_BACKUP=false
@@ -70,26 +80,54 @@ HEALTHCHECK_TIMEOUT="${PLEXUS_HEALTHCHECK_TIMEOUT:-120}"
 PROXY_TIMEOUT="${PLEXUS_PROXY_TIMEOUT:-60}"
 # Exit code of an upgrade that failed and was rolled back.
 EXIT_ROLLED_BACK=3
-ROLLBACK_FILE="${PROJECT_ROOT}/state/.upgrade-previous"
-BACKUP_DIR="${PROJECT_ROOT}/state/backups/upgrades"
 
 # ── Args ──────────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --ref) REF="$2"; shift 2 ;;
         --image) MODE="image"; IMAGE="$2"; shift 2 ;;
+        --bundle) MODE="bundle"; BUNDLE="${2:-}"; shift 2 ;;
+        --project-dir) PROJECT_DIR="${2:-}"; shift 2 ;;
+        --install) FIRST_INSTALL=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --rollback) ROLLBACK=true; shift ;;
         --skip-backup) SKIP_BACKUP=true; shift ;;
         --no-host-files) SYNC_HOST_FILES=false; shift ;;
         --no-auto-rollback) AUTO_ROLLBACK=false; shift ;;
         -h|--help)
-            sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+            sed -n '3,/^# ═/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
             exit 0
             ;;
         *) echo "ERROR: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+# ── Project root ──────────────────────────────────────────────────────
+# Paths given on the command line are taken from where the script was
+# started, before the cd below.
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+if [[ -n "${PROJECT_DIR}" ]]; then
+    PROJECT_ROOT="$(cd "${PROJECT_DIR}" && pwd)" || { echo "ERROR: --project-dir ${PROJECT_DIR} is not a directory" >&2; exit 2; }
+else
+    PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+fi
+if [[ "${MODE}" == "bundle" ]]; then
+    [[ -n "${BUNDLE}" && -d "${BUNDLE}" ]] || { echo "ERROR: --bundle needs the unpacked bundle directory" >&2; exit 2; }
+    BUNDLE="$(cd "${BUNDLE}" && pwd)"
+elif $FIRST_INSTALL; then
+    echo "ERROR: --install goes with --bundle" >&2
+    exit 2
+fi
+if $FIRST_INSTALL; then
+    # Nothing to snapshot, nothing to go back to.
+    SKIP_BACKUP=true
+    AUTO_ROLLBACK=false
+fi
+cd "${PROJECT_ROOT}"
+ROLLBACK_FILE="${PROJECT_ROOT}/state/.upgrade-previous"
+# The host files a bundle upgrade replaced, for the way back.
+ROLLBACK_FILES="${PROJECT_ROOT}/state/.upgrade-previous-files.tar"
+BACKUP_DIR="${PROJECT_ROOT}/state/backups/upgrades"
 
 # The ref is passed to git as an argument, through `run` (eval): it must
 # not read as an option or carry shell syntax. Branch, tag and commit names
@@ -140,8 +178,12 @@ env_set() {
     local key="$1" value="$2"
     touch .env
     if grep -qE "^${key}=" .env; then
-        # sed -i with a temp file keeps this portable across GNU/BSD sed.
-        sed "s|^${key}=.*|${key}=${value}|" .env > .env.tmp && mv .env.tmp .env
+        # A temp file keeps this portable across GNU/BSD sed. Written back
+        # into the same file, not moved over it: .env holds secrets, and its
+        # mode (600 from setup.sh) and owner stay.
+        (umask 077; sed "s|^${key}=.*|${key}=${value}|" .env > .env.tmp)
+        cat .env.tmp > .env
+        rm -f .env.tmp
     else
         printf '%s=%s\n' "${key}" "${value}" >> .env
     fi
@@ -152,13 +194,19 @@ compose() { docker compose "$@"; }
 # ── Pre-flight ────────────────────────────────────────────────────────
 preflight() {
     log "Pre-flight checks"
-    [[ -f docker-compose.yml ]] || die "docker-compose.yml not found in ${PROJECT_ROOT}"
+    # A bundle brings its own (a first install has none yet).
+    [[ "${MODE}" == "bundle" || -f docker-compose.yml ]] || die "docker-compose.yml not found in ${PROJECT_ROOT}"
     command -v docker >/dev/null || die "docker not on PATH"
     docker compose version >/dev/null 2>&1 || die "'docker compose' plugin not installed"
     docker info >/dev/null 2>&1 || die "docker daemon not reachable (need sudo?)"
 
-    if [[ "${MODE}" == "git" ]]; then
+    # --rollback goes back the way the record says (an air-gapped install
+    # has no git checkout).
+    if [[ "${MODE}" == "git" ]] && ! $ROLLBACK; then
         [[ -d .git ]] || die "not a git repo - use --image mode for registry deploys"
+    fi
+    if [[ "${MODE}" == "bundle" ]]; then
+        preflight_bundle
     fi
 
     mkdir -p "${BACKUP_DIR}"
@@ -182,24 +230,53 @@ do_rollback() {
         # The value goes through `run` (eval): an image reference only.
         [[ "${PREV_IMAGE:-}" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "the recorded image is not an image reference - check ${ROLLBACK_FILE}"
         log "Restoring image ${PREV_IMAGE}"
-        if [[ "${PREV_IMAGE_ID:-}" =~ ^sha256:[0-9a-f]{64}$ ]] && docker image inspect "${PREV_IMAGE_ID}" >/dev/null 2>&1; then
-            # A tag like `edge` moves: after the upgrade it names the new
-            # image, and pulling it again would not go back. The image that
-            # ran before is still on this host (a pull does not remove it),
-            # so point the tag at it again.
-            run "docker tag '${PREV_IMAGE_ID}' '${PREV_IMAGE}'"
-        else
-            # No image id on record (written by an older upgrade.sh) or the
-            # image was pruned: all that is left is the tag.
-            run "docker pull '${PREV_IMAGE}' || true"
+        if ! restore_image "${PREV_IMAGE}" "${PREV_IMAGE_ID:-}"; then
+            if [[ "${PREV_MODE:-}" == "bundle" ]]; then
+                warn "the image that ran before (${PREV_IMAGE_ID:-no id on record}) is no longer on this host; ${PREV_IMAGE} stays as it is"
+            else
+                # No image id on record (written by an older upgrade.sh) or
+                # the image was pruned: all that is left is the tag.
+                run "docker pull '${PREV_IMAGE}' || true"
+            fi
         fi
         if ! $DRY_RUN; then env_set PLEXUS_IMAGE "${PREV_IMAGE}"; fi
-        restore_host_files
+        if [[ "${PREV_MODE:-}" == "bundle" ]]; then
+            restore_image "${PREV_POSTGRES_IMAGE:-}" "${PREV_POSTGRES_IMAGE_ID:-}" || true
+            restore_image "${PREV_NGINX_IMAGE:-}" "${PREV_NGINX_IMAGE_ID:-}" || true
+            restore_bundle_files
+        else
+            restore_host_files
+        fi
     fi
     cutover
     wait_healthy
     verify_proxy
     log "Rollback complete"
+}
+
+# Point a tag at the image it named before the upgrade. A tag like `edge`
+# or `plexus:airgap` moves: after the upgrade it names the new image, and a
+# pull would not go back (an offline host has nothing to pull from). The
+# image that ran before is still on this host (a pull or a load does not
+# remove it). Fails when there is no id on record or the image is gone.
+restore_image() {
+    local image="$1" id="$2"
+    [[ "${image}" =~ ^[A-Za-z0-9._/:@-]+$ && "${id}" =~ ^sha256:[0-9a-f]{64}$ ]] || return 1
+    docker image inspect "${id}" >/dev/null 2>&1 || return 1
+    run "docker tag '${id}' '${image}'"
+}
+
+# Put back the host files a bundle upgrade replaced (record_bundle_rollback).
+# tar replaces each file with a new one, so this script, which may be one
+# of them, goes on reading the copy it started from.
+restore_bundle_files() {
+    [[ -f "${ROLLBACK_FILES}" ]] || return 0
+    log "Putting back the host files the bundle replaced"
+    if $DRY_RUN; then
+        echo "  DRY-RUN: tar -xf ${ROLLBACK_FILES}"
+    else
+        tar -xf "${ROLLBACK_FILES}" --no-same-owner
+    fi
 }
 
 # Put docker-compose.yml and deploy/ back where they were before an image
@@ -302,13 +379,38 @@ EOF
         [[ "${prev_host_ref}" =~ ^[0-9a-f]{40,64}$ ]] || prev_host_ref=""
         [[ "${prev_host_branch}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || prev_host_branch=""
         cat > "${ROLLBACK_FILE}" <<EOF
-PREV_MODE=image
+PREV_MODE=${MODE}
 PREV_IMAGE=${prev_image}
 PREV_IMAGE_ID=${prev_image_id}
 PREV_HOST_REF=${prev_host_ref}
 PREV_HOST_BRANCH=${prev_host_branch}
 PREV_AT=$(date -Iseconds)
 EOF
+        if [[ "${MODE}" == "bundle" ]]; then
+            record_bundle_rollback
+        fi
+    fi
+}
+
+# A bundle can bring other postgres and nginx images and replaces the host
+# files, and an offline host has no registry and no git to get the old ones
+# back from: keep the ids of the images that run now (a loaded tag may name
+# another image by now) and a copy of each file the bundle replaces.
+record_bundle_rollback() {
+    local service image id
+    for service in postgres nginx; do
+        image="$(docker inspect --format='{{.Config.Image}}' "plexus-${service}" 2>/dev/null || true)"
+        id="$(docker inspect --format='{{.Image}}' "plexus-${service}" 2>/dev/null || true)"
+        [[ "${image}" =~ ^[A-Za-z0-9._/:@-]+$ && "${id}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+        printf 'PREV_%s_IMAGE=%s\nPREV_%s_IMAGE_ID=%s\n' "${service^^}" "${image}" "${service^^}" "${id}" >> "${ROLLBACK_FILE}"
+    done
+    local files=() path
+    while IFS= read -r path; do
+        if [[ -f "${path}" ]]; then files+=("${path}"); fi
+    done < <(bundle_files)
+    rm -f "${ROLLBACK_FILES}"
+    if (( ${#files[@]} )); then
+        tar -cf "${ROLLBACK_FILES}" "${files[@]}"
     fi
 }
 
@@ -458,6 +560,101 @@ sync_host_files() {
     fi
 }
 
+# ── Air-gapped bundle ─────────────────────────────────────────────────
+# deploy/airgap/bundle.sh makes the bundle: images/*.tar, repo/ (the host
+# files), BUNDLE_INFO (what it holds) and SHA256SUMS.
+
+# A value of the bundle's BUNDLE_INFO, or nothing.
+bundle_info() {
+    { sed -n "s/^$1=//p" "${BUNDLE}/BUNDLE_INFO" 2>/dev/null || true; } | head -n1
+}
+
+# The host files of the bundle, relative to repo/ (and to this install).
+bundle_files() {
+    (cd "${BUNDLE}/repo" && find . -type f | sed 's|^\./||' | sort)
+}
+
+preflight_bundle() {
+    [[ -f "${BUNDLE}/images/plexus.tar" && -f "${BUNDLE}/repo/docker-compose.yml" ]] \
+        || die "${BUNDLE} is not an unpacked air-gapped bundle (no images/plexus.tar or repo/docker-compose.yml)"
+    # The bundle's install.sh checked them already; run by hand, check here.
+    if [[ "${PLEXUS_BUNDLE_VERIFIED:-}" != "1" ]]; then
+        [[ -f "${BUNDLE}/SHA256SUMS" ]] || die "${BUNDLE} has no SHA256SUMS - build it again with deploy/airgap/bundle.sh"
+        log "Checking the bundle's files against SHA256SUMS"
+        (cd "${BUNDLE}" && sha256sum --quiet -c SHA256SUMS) \
+            || die "files of ${BUNDLE} are damaged or were changed (SHA256SUMS) - copy the archive again"
+    fi
+    # The tag bundle.sh saved the app image under.
+    IMAGE="$(bundle_info PLEXUS_IMAGE)"
+    IMAGE="${IMAGE:-plexus:airgap}"
+    [[ "${IMAGE}" =~ ^[A-Za-z0-9._/:-]+$ ]] || die "BUNDLE_INFO names no usable image: ${IMAGE}"
+    # docker load unpacks the layers next to the ones in use: about the size
+    # of the tars again.
+    local root need free
+    root="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+    if [[ -n "${root}" && -d "${root}" ]]; then
+        need="$(du -sk "${BUNDLE}/images" | cut -f1)"
+        free="$(df -Pk "${root}" | awk 'NR == 2 {print $4}')"
+        if [[ "${need}" =~ ^[0-9]+$ && "${free}" =~ ^[0-9]+$ ]] && (( free < need )); then
+            die "${root} has $((free / 1024)) MiB free, the bundle's images need about $((need / 1024)) MiB - free space (docker image prune) and run again"
+        fi
+    fi
+}
+
+apply_bundle() {
+    local tar
+    stage download
+    for tar in "${BUNDLE}"/images/*.tar; do
+        log "Loading ${tar##*/}"
+        if $DRY_RUN; then
+            echo "  DRY-RUN: docker load -i ${tar}"
+        else
+            docker load -i "${tar}"
+        fi
+    done
+
+    stage host_files
+    log "Copying the bundle's host files (docker-compose.yml, the airgap override, deploy/)"
+    if $DRY_RUN; then
+        bundle_files | sed 's/^/  DRY-RUN: copy /'
+    else
+        # Files only (not the directory entries, whose owner and mode
+        # would land on this install's folders), each as a new file (see
+        # restore_bundle_files).
+        local files=()
+        mapfile -t files < <(bundle_files)
+        tar -cf - -C "${BUNDLE}/repo" "${files[@]}" | tar -xf - --no-same-owner
+    fi
+
+    if $FIRST_INSTALL; then
+        # .env (random database password) and the self-signed certificate,
+        # each only when it does not exist yet.
+        log "Running deploy/setup.sh"
+        run "bash deploy/setup.sh"
+    fi
+    if $DRY_RUN; then
+        echo "  DRY-RUN: set PLEXUS_IMAGE=${IMAGE}, COMPOSE_FILE and PLEXUS_UPDATE_CHANNEL in .env"
+        return 0
+    fi
+    # The loaded app image: compose builds only when the named image is
+    # absent, and it is there.
+    env_set PLEXUS_IMAGE "${IMAGE}"
+    # docker-compose.yml names postgres and nginx by digest, which a loaded
+    # tar does not carry; the bundle's override names the loaded tags.
+    # Compose reads COMPOSE_FILE from .env, so a plain `docker compose` in
+    # this folder uses both.
+    if [[ -f docker-compose.airgap.yml ]]; then
+        env_set COMPOSE_FILE docker-compose.yml:docker-compose.airgap.yml
+    fi
+    # Nothing to check for updates offline (netcontrol/routes/admin_updates.py).
+    # A value the operator set stays; an empty one (from .env.example)
+    # counts as none.
+    if [[ -z "$(env_get PLEXUS_UPDATE_CHANNEL)" ]]; then
+        env_set PLEXUS_UPDATE_CHANNEL disabled
+        log "Update checks disabled (PLEXUS_UPDATE_CHANNEL in .env)"
+    fi
+}
+
 # ── Cutover + health wait ─────────────────────────────────────────────
 cutover() {
     CUTOVER_STARTED=true
@@ -576,7 +773,7 @@ fail() {
         set -e
         if [[ ${rollback_rc} -eq 0 ]]; then
             # What runs now is what the record names: nothing to go back to.
-            rm -f "${ROLLBACK_FILE}"
+            rm -f "${ROLLBACK_FILE}" "${ROLLBACK_FILES}"
             echo "" >&2
             echo "════════════════════════════════════════════════════════════════" >&2
             echo "  Upgrade failed and the previous version was put back." >&2
@@ -588,6 +785,15 @@ fail() {
             exit "${EXIT_ROLLED_BACK}"
         fi
         echo "ERROR: the previous version could not be put back either (exit ${rollback_rc})" >&2
+    fi
+    if $FIRST_INSTALL; then
+        # Nothing ran before: what is there to see is why this did not start.
+        if $CUTOVER_STARTED; then
+            docker compose ps -a 2>&1 | sed 's/^/    /' || true
+            log "The end of the app's log:"
+            docker logs --tail 60 plexus-app 2>&1 | sed 's/^/    /' || true
+        fi
+        exit "${rc}"
     fi
     rollback_hint "${rc}"
     exit "${rc}"
@@ -606,12 +812,16 @@ if $ROLLBACK; then
     exit 0
 fi
 
+if [[ "${MODE}" == "bundle" ]]; then
+    BUNDLE_VERSION="$(bundle_info PLEXUS_VERSION)"
+fi
 echo ""
 echo "═══════════════════════════════════════════════════"
-echo "  Plexus Upgrade"
+if $FIRST_INSTALL; then echo "  Plexus Install"; else echo "  Plexus Upgrade"; fi
 echo "  mode:    ${MODE}"
 [[ "${MODE}" == "git" ]] && echo "  ref:     ${REF:-<latest of current branch>}"
 [[ "${MODE}" == "image" ]] && echo "  image:   ${IMAGE}"
+[[ "${MODE}" == "bundle" ]] && echo "  bundle:  ${BUNDLE} (${BUNDLE_VERSION:-version unknown})"
 echo "  dry-run: ${DRY_RUN}"
 echo "═══════════════════════════════════════════════════"
 echo ""
@@ -621,19 +831,19 @@ if ! $SKIP_BACKUP; then plan+=(snapshot); fi
 plan+=(download)
 if [[ "${MODE}" == "git" ]]; then
     plan+=(build)
-elif $SYNC_HOST_FILES; then
+elif [[ "${MODE}" == "bundle" ]] || $SYNC_HOST_FILES; then
     plan+=(host_files)
 fi
 stages "${plan[@]}" restart health
 
 snapshot_db
-record_rollback
+if ! $FIRST_INSTALL; then record_rollback; fi
 
-if [[ "${MODE}" == "git" ]]; then
-    apply_git
-else
-    apply_image
-fi
+case "${MODE}" in
+    git) apply_git ;;
+    image) apply_image ;;
+    bundle) apply_bundle ;;
+esac
 
 cutover
 wait_healthy
@@ -641,8 +851,9 @@ verify_proxy
 
 echo ""
 echo "═══════════════════════════════════════════════════"
-echo "  Upgrade complete"
+if $FIRST_INSTALL; then echo "  Install complete"; else echo "  Upgrade complete"; fi
 [[ "${MODE}" == "git" ]] && echo "  now at: $(git rev-parse --short HEAD) ($(git log -1 --format=%s | head -c 80))"
 [[ "${MODE}" == "image" ]] && echo "  now at: ${IMAGE}"
-echo "  rollback: bash deploy/upgrade.sh --rollback"
+[[ "${MODE}" == "bundle" ]] && echo "  now at: ${BUNDLE_VERSION:-${IMAGE}}"
+if ! $FIRST_INSTALL; then echo "  rollback: bash deploy/upgrade.sh --rollback"; fi
 echo "═══════════════════════════════════════════════════"

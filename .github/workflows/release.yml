@@ -56,6 +56,9 @@ jobs:
   validate-and-publish:
     needs: ci-gate
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
 
     steps:
       - name: Checkout repository
@@ -166,3 +169,49 @@ jobs:
             PLEXUS_VERSION=${{ steps.release.outputs.version }}
             PLEXUS_GIT_SHA=${{ steps.release.outputs.sha }}
             INSTALL_CLOUD_SDKS=true
+
+  # The air-gapped bundle of this release (deploy/airgap/bundle.sh) and its
+  # checksum, attached to the GitHub release of the tag (a draft is made
+  # when there is none yet). Without the desktop packages of VM_SETUP.md:
+  # they would take the archive past the 2 GiB a release asset may have;
+  # build the bundle yourself for them. airgap.yml installs the bundle of
+  # the tag offline.
+  airgap-bundle:
+    needs: [ci-gate, validate-and-publish]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.validate-and-publish.outputs.tag }}
+      VERSION: ${{ needs.validate-and-publish.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build the bundle
+        run: |
+          export ARCHIVE="$RUNNER_TEMP/plexus-airgap-${TAG}-amd64.tar.gz"
+          OUT_DIR="$RUNNER_TEMP/plexus-airgap-bundle" INCLUDE_DESKTOP_DEBS=false \
+            PLEXUS_VERSION="$VERSION" PLEXUS_GIT_SHA="$GITHUB_SHA" bash deploy/airgap/bundle.sh
+          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
+
+      - name: Attach it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          size=$(stat -c %s "$ARCHIVE")
+          if [ "$size" -ge $((2 * 1024 * 1024 * 1024)) ]; then
+            echo "::error::the bundle is $((size / 1024 / 1024)) MiB; a release asset may have 2 GiB"
+            exit 1
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --title "$TAG" \
+              --notes "Draft made by the release workflow for the air-gapped bundle. Add the notes from CHANGELOG.md."
+          fi
+          gh release upload "$TAG" "$ARCHIVE" "$ARCHIVE.sha256" --clobber

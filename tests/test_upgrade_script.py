@@ -11,11 +11,12 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import netcontrol.routes.admin_updates as admin_updates
 import pytest
+
+from shell_harness import bash_path, write_script
 
 REPO = Path(__file__).resolve().parents[1]
 SCRIPT = REPO / "deploy" / "upgrade.sh"
@@ -24,23 +25,7 @@ OLD_IMAGE = f"{IMAGE_REPO}:edge"
 NEW_IMAGE = f"{IMAGE_REPO}:sha-0123456789ab"
 OLD_IMAGE_ID = "sha256:" + "a" * 64
 
-
-def _bash() -> str | None:
-    if sys.platform != "win32":
-        return shutil.which("bash")
-    # Not C:\Windows\System32\bash.exe (WSL): the bash that comes with git,
-    # <git folder>\bin\bash.exe. git.exe is in cmd\ or mingw64\bin\ below it.
-    git = shutil.which("git")
-    if not git:
-        return None
-    for folder in Path(git).resolve().parents:
-        candidate = folder / "bin" / "bash.exe"
-        if candidate.is_file():
-            return str(candidate)
-    return None
-
-
-BASH = _bash()
+BASH = bash_path()
 pytestmark = pytest.mark.skipif(BASH is None or shutil.which("git") is None, reason="needs bash and git")
 
 # What the script asks docker, and the answers. Health follows the image in
@@ -123,9 +108,7 @@ class Host:
 
     @staticmethod
     def _write(path: Path, text: str) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(text.encode("utf-8"))
-        path.chmod(0o755)
+        write_script(path, text)
 
     @staticmethod
     def _sha256(path: Path) -> str:

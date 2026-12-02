@@ -3,6 +3,16 @@
 # Plexus Air-Gapped VM Installer
 # Run on the offline Ubuntu VM after extracting plexus-airgap.tar.gz.
 # Must be run with sudo (apt + systemctl + docker daemon).
+#
+# The first run installs Plexus. A run with a newer bundle on a host where
+# Plexus runs updates it: database snapshot first, and the previous version
+# back when the new one does not come up (exit code 3). Both are
+# deploy/upgrade.sh --bundle, from this bundle.
+#
+#   sudo bash install.sh                     # install, or update
+#   sudo bash install.sh --docker-only       # Docker Engine only
+#   sudo bash install.sh --skip-backup       # update without the snapshot
+#   sudo bash install.sh --no-auto-rollback  # leave a failed update as it is
 # ═══════════════════════════════════════════════════════════════════════
 
 set -euo pipefail
@@ -10,13 +20,16 @@ set -euo pipefail
 # --docker-only: install Docker Engine from the bundle and stop (a VM that
 # is prepared now and gets Plexus later; CI checks the packages this way).
 DOCKER_ONLY=false
-case "${1:-}" in
-    "") ;;
-    --docker-only) DOCKER_ONLY=true ;;
-    *) echo "Usage: sudo bash install.sh [--docker-only]" >&2; exit 2 ;;
-esac
+UPGRADE_ARGS=()
+for arg in "$@"; do
+    case "$arg" in
+        --docker-only) DOCKER_ONLY=true ;;
+        --skip-backup|--no-auto-rollback) UPGRADE_ARGS+=("$arg") ;;
+        *) echo "Usage: sudo bash install.sh [--docker-only | --skip-backup | --no-auto-rollback]" >&2; exit 2 ;;
+    esac
+done
 
-if [ "$EUID" -ne 0 ]; then
+if [ "$(id -u)" -ne 0 ]; then
     echo "Run as root: sudo bash install.sh"
     exit 1
 fi
@@ -25,11 +38,53 @@ BUNDLE_DIR="$(cd "$(dirname "$0")" && pwd)"
 INSTALL_DIR="${INSTALL_DIR:-/opt/plexus}"
 DOCKER_PACKAGES=(docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin)
 
+# What bundle.sh wrote about this bundle.
+bundle_info() {
+    { sed -n "s/^$1=//p" "$BUNDLE_DIR/BUNDLE_INFO" 2>/dev/null || true; } | head -n1
+}
+BUNDLE_VERSION="$(bundle_info PLEXUS_VERSION)"
+BUNDLE_PLATFORM="$(bundle_info PLATFORM)"
+BUNDLE_CODENAME="$(bundle_info UBUNTU_CODENAME)"
+
 echo "═══════════════════════════════════════════════════"
 echo "  Plexus Air-Gap Installer"
+echo "  Version:   ${BUNDLE_VERSION:-unknown}"
 echo "  Bundle:    $BUNDLE_DIR"
 echo "  Install:   $INSTALL_DIR"
 echo "═══════════════════════════════════════════════════"
+
+# ── Pre-flight ───────────────────────────────────────────────────────
+# Everything that would stop the install halfway is checked before
+# anything changes on this host.
+if [ ! -f "$BUNDLE_DIR/BUNDLE_INFO" ] || [ ! -f "$BUNDLE_DIR/SHA256SUMS" ]; then
+    echo "ERROR: $BUNDLE_DIR has no BUNDLE_INFO or SHA256SUMS: not a complete bundle of this bundle.sh" >&2
+    exit 1
+fi
+# The images and the packages are for one CPU architecture.
+host_arch="$(dpkg --print-architecture 2>/dev/null || uname -m)"
+case "$host_arch" in
+    x86_64) host_arch=amd64 ;;
+    aarch64) host_arch=arm64 ;;
+esac
+if [ -n "$BUNDLE_PLATFORM" ] && [ "${BUNDLE_PLATFORM#linux/}" != "$host_arch" ]; then
+    echo "ERROR: the bundle is for $BUNDLE_PLATFORM, this host is $host_arch. Build it with PLATFORM=linux/$host_arch" >&2
+    exit 1
+fi
+# A copy that broke on the way (USB stick, partial transfer) fails here,
+# not in the middle of docker load.
+echo ""
+echo "Checking the bundle's files (SHA256SUMS)..."
+if ! (cd "$BUNDLE_DIR" && sha256sum --quiet -c SHA256SUMS); then
+    echo "ERROR: files of the bundle are damaged or were changed (above). Copy the archive again" >&2
+    echo "  and compare it with its .sha256 file (sha256sum -c plexus-airgap*.tar.gz.sha256)." >&2
+    exit 1
+fi
+host_codename="$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}" || true)"
+if ! command -v docker >/dev/null 2>&1 && [ -n "$BUNDLE_CODENAME" ] && [ -n "$host_codename" ] \
+    && [ "$BUNDLE_CODENAME" != "$host_codename" ]; then
+    echo "WARN: the Docker packages are for Ubuntu $BUNDLE_CODENAME, this host is $host_codename;" \
+        "apt may find them incomplete (build with UBUNTU_CODENAME=$host_codename)."
+fi
 
 # Install Docker Engine from debs/, which bundle.sh indexed as a local apt
 # repository. apt sees only that repository (no Ubuntu mirror, no network)
@@ -83,10 +138,10 @@ install_docker() {
 # ── 1. Install Docker from local .debs ───────────────────────────────
 if ! command -v docker >/dev/null 2>&1; then
     echo ""
-    echo "[1/5] Installing Docker from the bundle's packages..."
+    echo "[1/3] Installing Docker from the bundle's packages..."
     install_docker
 else
-    echo "[1/5] Docker already installed: $(docker --version)"
+    echo "[1/3] Docker already installed: $(docker --version)"
 fi
 if $DOCKER_ONLY; then
     docker --version
@@ -94,97 +149,48 @@ if $DOCKER_ONLY; then
     exit 0
 fi
 
-# ── 2. Load images ───────────────────────────────────────────────────
-echo ""
-echo "[2/5] Loading container images..."
-for tar in "$BUNDLE_DIR"/images/*.tar; do
-    echo "  - $tar"
-    docker load -i "$tar"
-done
-docker images | head -20
-
-# ── 3. Stage repo into INSTALL_DIR ───────────────────────────────────
-echo ""
-echo "[3/5] Staging compose project at $INSTALL_DIR..."
-mkdir -p "$INSTALL_DIR"
-cp -r "$BUNDLE_DIR"/repo/. "$INSTALL_DIR"/
-
-# ── 4. Run setup.sh (generates .env + self-signed cert) ──────────────
-# APP_API_TOKEN stays empty unless PLEXUS_ENABLE_API_TOKEN=true is set
+# ── 2. Install or update Plexus ──────────────────────────────────────
+# deploy/upgrade.sh of this bundle: it loads the images, copies the host
+# files (docker-compose.yml, the airgap override, deploy/), sets
+# PLEXUS_IMAGE, COMPOSE_FILE and PLEXUS_UPDATE_CHANNEL=disabled in .env,
+# starts the stack and waits until the app answers, directly and through
+# nginx. An update snapshots the database first and puts the previous
+# version back when the new one does not come up.
+# A first install runs deploy/setup.sh, which makes .env: APP_API_TOKEN
+# stays empty unless PLEXUS_ENABLE_API_TOKEN=true is set
 # (sudo PLEXUS_ENABLE_API_TOKEN=true bash install.sh); setup.sh reads it.
-echo ""
-echo "[4/5] Running deploy/setup.sh..."
-cd "$INSTALL_DIR"
-bash deploy/setup.sh
-
-# Pin compose to the locally-loaded image instead of trying to build.
-# docker-compose.yml reads `image: ${PLEXUS_IMAGE:-plexus-app:local}`, so
-# setting PLEXUS_IMAGE in .env is enough - compose only builds when the
-# named image is absent. Must run after setup.sh, which only writes .env
-# when the file does not exist yet.
-set_env() {
-    if grep -q "^$1=" .env; then
-        sed -i "s|^$1=.*|$1=$2|" .env
+mkdir -p "$INSTALL_DIR"
+FIRST_INSTALL=false
+if [ -f "$INSTALL_DIR/.env" ] && docker inspect plexus-app >/dev/null 2>&1; then
+    echo ""
+    echo "[2/3] Plexus runs in $INSTALL_DIR: updating it to ${BUNDLE_VERSION:-this bundle}..."
+else
+    echo ""
+    echo "[2/3] Installing Plexus in $INSTALL_DIR..."
+    UPGRADE_ARGS+=(--install)
+    FIRST_INSTALL=true
+fi
+# The checksums were checked above; the first start (migrations) on a small
+# VM can take a few minutes.
+rc=0
+PLEXUS_BUNDLE_VERIFIED=1 PLEXUS_HEALTHCHECK_TIMEOUT="${PLEXUS_HEALTHCHECK_TIMEOUT:-300}" \
+    bash "$BUNDLE_DIR/repo/deploy/upgrade.sh" --bundle "$BUNDLE_DIR" --project-dir "$INSTALL_DIR" \
+    "${UPGRADE_ARGS[@]}" || rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "" >&2
+    if [ "$rc" -eq 3 ]; then
+        echo "ERROR: ${BUNDLE_VERSION:-the new version} did not come up; the previous version runs again (above)." >&2
     else
-        printf '%s=%s\n' "$1" "$2" >> .env
+        echo "ERROR: the install did not finish (above)." >&2
     fi
-}
-set_env PLEXUS_IMAGE plexus:airgap
-echo "  Pinned plexus service to image: plexus:airgap (PLEXUS_IMAGE in .env)"
-# docker-compose.yml names postgres and nginx by digest, which a loaded tar
-# does not carry; the bundle's override names the loaded tags instead.
-# Compose reads COMPOSE_FILE from .env, so plain `docker compose` uses both.
-if [ -f docker-compose.airgap.yml ]; then
-    set_env COMPOSE_FILE docker-compose.yml:docker-compose.airgap.yml
-    echo "  Using the loaded postgres/nginx images (COMPOSE_FILE in .env)"
+    echo "  Look at: cd $INSTALL_DIR && sudo docker compose logs plexus postgres nginx" >&2
+    exit "$rc"
 fi
-# Nothing to check for updates offline: start with the channel disabled
-# (netcontrol/routes/admin_updates.py). A value the operator set stays; an
-# empty one (copied from .env.example) counts as none.
-if ! grep -q '^PLEXUS_UPDATE_CHANNEL=.' .env; then
-    set_env PLEXUS_UPDATE_CHANNEL disabled
-    echo "  Update checks disabled (PLEXUS_UPDATE_CHANNEL in .env)"
-fi
+cd "$INSTALL_DIR"
 
-# ── 5. Bring the stack up ────────────────────────────────────────────
+# ── 3. Backups and firewall ──────────────────────────────────────────
 echo ""
-echo "[5/5] Starting compose stack..."
-# --wait: return once every service runs and the app and the database
-# answer their health checks (docker-compose.yml), or fail.
-HEALTH_TIMEOUT="${PLEXUS_HEALTHCHECK_TIMEOUT:-300}"
-if ! docker compose up -d --wait --wait-timeout "$HEALTH_TIMEOUT"; then
-    docker compose ps -a || true
-    echo ""
-    echo "The end of the app's log:"
-    docker compose logs --tail 60 plexus || true
-    echo ""
-    echo "ERROR: the stack did not become healthy within ${HEALTH_TIMEOUT}s." >&2
-    echo "  Look at: cd $INSTALL_DIR && docker compose logs plexus postgres nginx" >&2
-    exit 1
-fi
-docker compose ps
-
-# One request to the app through nginx, from the app container (it has
-# Python; this host may have no curl). Over the compose network, so the
-# published ports do not matter; the certificate is for the host name, not
-# for "nginx", so it is not checked. deploy/upgrade.sh runs the same probe.
-PROXY_PROBE="import ssl, urllib.request; urllib.request.urlopen('https://nginx/api/health', timeout=4, context=ssl._create_unverified_context())"
-proxied=false
-for _ in $(seq 1 20); do
-    if docker exec plexus-app python -c "$PROXY_PROBE" >/dev/null 2>&1; then
-        proxied=true
-        break
-    fi
-    sleep 3
-done
-if ! $proxied; then
-    docker compose logs --tail 40 nginx || true
-    echo "ERROR: the app is healthy but nginx does not reach it." >&2
-    echo "  Look at: cd $INSTALL_DIR && docker compose logs nginx" >&2
-    exit 1
-fi
-echo "  The app answers through nginx."
-
+echo "[3/3] Backups and firewall..."
 # Nightly database and state backup (deploy/backup.sh). An existing cron
 # file stays as the operator left it. PLEXUS_INSTALL_BACKUP_CRON=false skips.
 if [ "${PLEXUS_INSTALL_BACKUP_CRON:-true}" = "true" ] && [ -d /etc/cron.d ] && [ ! -e /etc/cron.d/plexus ]; then
@@ -211,20 +217,20 @@ VM_HOST="$(hostname -f 2>/dev/null || hostname -I | awk '{print $1}')"
 # First-login password: PLEXUS_INITIAL_ADMIN_PASSWORD in .env, else netcontrol.
 ADMIN_PW="$(grep -m1 '^PLEXUS_INITIAL_ADMIN_PASSWORD=' .env 2>/dev/null | cut -d= -f2- || true)"
 ADMIN_PW="${ADMIN_PW:-netcontrol}"
-VERSION="$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' plexus:airgap 2>/dev/null \
-    | sed -n 's/^PLEXUS_VERSION=//p' | head -n1 || true)"
-
 # Run compose from $INSTALL_DIR and without -f, so COMPOSE_FILE in .env
 # (the override with the loaded images) applies.
 echo ""
 echo "═══════════════════════════════════════════════════"
-echo "  Done. Plexus ${VERSION:-(version not stamped)} is running."
+echo "  Done. Plexus ${BUNDLE_VERSION:-(version unknown)} is running."
 echo "  Browse to: https://$VM_HOST"
 echo ""
-echo "  - First login: admin / $ADMIN_PW"
-echo "    You will be forced to change it at first login."
+if $FIRST_INSTALL; then
+    echo "  - First login: admin / $ADMIN_PW"
+    echo "    You will be forced to change it at first login."
+fi
 echo "  - Settings: edit $INSTALL_DIR/.env, then apply them with"
 echo "      cd $INSTALL_DIR && sudo docker compose up -d"
 echo "  - Logs:    cd $INSTALL_DIR && sudo docker compose logs -f plexus"
 echo "  - Stop:    cd $INSTALL_DIR && sudo docker compose down"
+echo "  - Update:  unpack a newer bundle and run its install.sh again"
 echo "═══════════════════════════════════════════════════"
