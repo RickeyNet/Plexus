@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './client';
-import { scanJobPollInterval, scanJobPollIsFinal } from './compliance';
+import { merakiExportUrl, scanJobPollInterval, scanJobPollIsFinal } from './compliance';
 
 describe('scanJobPollIsFinal', () => {
   it('is final when the job record is gone or the request is refused', () => {
@@ -56,5 +56,20 @@ describe('scanJobPollInterval', () => {
         error: new ApiError(404, null, '404 Scan job not found'),
       }),
     ).toBe(false);
+  });
+});
+
+describe('merakiExportUrl', () => {
+  it('asks for a workbook of everything by default', () => {
+    expect(merakiExportUrl()).toBe('/api/compliance/meraki/export?format=xlsx');
+  });
+
+  it('carries the chosen organization, profile, topic and format', () => {
+    expect(
+      merakiExportUrl({ format: 'csv', orgRef: 3, profileId: 7, category: 'wireless', includePassed: true }),
+    ).toBe('/api/compliance/meraki/export?format=csv&org_ref=3&profile_id=7&category=wireless&include_passed=true');
+    expect(merakiExportUrl({ orgRef: null, profileId: null, category: '', includePassed: false })).toBe(
+      '/api/compliance/meraki/export?format=xlsx',
+    );
   });
 });

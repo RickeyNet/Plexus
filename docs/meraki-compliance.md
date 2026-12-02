@@ -35,6 +35,10 @@ network, per switch and per SSID.
    the background (progress is shown) and the **Target Status** and **Scan
    Results** views fill in. **View findings** on a target lists every check
    with the offending ports, SSIDs, rules or administrators.
+5. Click **Export Report** to download what each network needs changed:
+   an Excel workbook or a CSV of the latest scan of every target, for all
+   organizations or one, all profiles or one, all topics or one (see
+   [Export](#export)).
 
 Scheduled scans run from the same compliance scheduler as host scans
 (**Admin → Compliance**), each assignment at its own interval. The
@@ -197,6 +201,33 @@ access `none` or `users`, never a community string) and
 | `GET /api/compliance/meraki/results`, `GET/DELETE .../{id}` | stored results (filters `org_ref`, `profile_id`, `scan_id`, `status`, `target_kind`); the detail carries the findings |
 | `GET /api/compliance/meraki/status` | the latest result per target and profile |
 | `GET /api/compliance/meraki/summary` | counts for the summary strip |
+| `GET /api/compliance/meraki/export` | the latest result per target and profile with its findings as a file (`format` `xlsx` (default) or `csv`; filters `org_ref`, `profile_id`, `category`; `include_passed=true` lists passing checks too) |
+
+## Export
+
+**Export Report** on the **Meraki** tab (or `GET
+/api/compliance/meraki/export`) downloads the latest result of each
+organization, network, switch and SSID per profile, the same rows as
+**Target Status**, with their findings. Scan first for current results; the
+Summary tab gives the oldest and newest scan the file covers.
+
+The Excel workbook has these tabs:
+
+| Tab | Content |
+|---|---|
+| Summary | the organizations and profiles covered; targets compliant, non-compliant and not fully read; checks evaluated, passed, failed and unreadable; the compliance % (passed of readable checks); the distinct checks failing, the targets needing changes and the changes needed (check x target) |
+| By topic | the same counts per topic: Switching (MS), Security appliance (MX), Wireless (MR), Network services, Dashboard and organization |
+| By target | one row per target and profile with its status, counts and compliance % |
+| Remediation plan | one row per failing check, the most widespread first: its requirement, how many targets fail it, the organizations, the affected targets, an example finding, the IOS equivalent and the profile severity |
+| One tab per topic | each finding to fix: the target, the check, the result (Fail or Could not read), the finding with the setting to change, the evidence (ports, SSIDs, rules, administrators), the requirement and the IOS equivalent |
+
+The CSV holds the finding rows of every topic in one file, with the topic in
+the first column; text cells that a spreadsheet would read as a formula are
+prefixed with an apostrophe. With **Also list the checks that pass**
+(`include_passed=true`) the topic tabs and the CSV list passing checks as
+well; the counts always include them. A topic (`category`) keeps the
+findings of that topic only. An account limited to selected inventory groups
+gets a file with no rows.
 
 One scan runs per organization at a time (`409` otherwise).
 

@@ -18,6 +18,9 @@ inventory host. This module provides:
     collected once for all of its profiles)
   - stored results per target (organization / network / switch) and the
     latest status per target
+  - an export of the latest status with its findings as a workbook (a
+    summary, counts per topic and per target, a remediation plan and a tab
+    of findings per topic) or a CSV
 
 Mounted under the ``compliance`` feature next to the host compliance routes.
 The scheduled loop in ``compliance.py`` calls :func:`run_due_assignments`.
@@ -32,16 +35,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 import uuid
+from datetime import UTC, datetime
 from functools import partial
 from typing import Any
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
+from netcontrol import xlsx
 from netcontrol.integrations.meraki import payload_cache
 from netcontrol.integrations.meraki.client import DEFAULT_BASE_URL, MerakiApiError, MerakiClient, pacer_for_org
 from netcontrol.integrations.meraki.collector import sanitize_options
@@ -57,6 +64,7 @@ from netcontrol.integrations.meraki.compliance import (
     rule_template,
     summarise_results,
 )
+from netcontrol.integrations.meraki.compliance_report import build_report, report_csv, report_workbook
 from netcontrol.object_scope import refuse_scoped, request_scope, scope_exempt, scoped
 from netcontrol.routes import background_jobs
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, supervise_task
@@ -1057,3 +1065,52 @@ async def get_meraki_summary_api(request: Request):
     summary = await db.get_meraki_compliance_summary()
     summary["scans_running"] = len(_running_scans)
     return summary
+
+
+@router.get("/api/compliance/meraki/export")
+@scoped("hidden")
+async def export_meraki_compliance_api(
+    request: Request,
+    format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
+    org_ref: int | None = Query(default=None),
+    profile_id: int | None = Query(default=None),
+    category: str | None = Query(default=None, max_length=40),
+    include_passed: bool = Query(default=False),
+):
+    """The latest result per target and profile with its findings, as a
+    workbook (Summary, By topic, By target, Remediation plan, one tab of
+    findings per topic) or, for ``format=csv``, the findings as one CSV.
+    ``org_ref``, ``profile_id`` and ``category`` (a topic of the check
+    catalog) narrow it; ``include_passed`` lists passing checks as well as
+    the ones to fix. A scoped caller gets an export with no rows."""
+    if category and category not in CATEGORIES:
+        raise HTTPException(status_code=400, detail=f"Unknown topic '{category}'")
+    results = (
+        []
+        if await _hidden(request)
+        else await db.get_meraki_compliance_status(profile_id=profile_id, org_ref=org_ref, with_findings=True)
+    )
+    now = datetime.now(UTC)
+    report = build_report(
+        results,
+        generated_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        include_passed=include_passed,
+        category=category,
+    )
+    parts = ["meraki-compliance"]
+    if org_ref is not None:
+        org_name = next((r.get("org_name") for r in results if r.get("org_name")), None)
+        parts.append(str(org_name or f"org-{org_ref}"))
+    if category:
+        parts.append(category)
+    parts.append(now.strftime("%Y%m%d-%H%M"))
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", "-".join(parts)).strip("_")
+    if format == "csv":
+        payload, media_type = report_csv(report), "text/csv; charset=utf-8"
+    else:
+        payload, media_type = report_workbook(report), xlsx.XLSX_MEDIA_TYPE
+    return Response(
+        content=payload,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{stem}.{format}"'},
+    )

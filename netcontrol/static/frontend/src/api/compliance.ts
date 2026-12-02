@@ -606,6 +606,33 @@ export interface MerakiSummary {
   scans_running: number;
 }
 
+export type MerakiExportFormat = 'xlsx' | 'csv';
+
+/** What a Meraki compliance export holds; an omitted filter keeps everything. */
+export interface MerakiExportQuery {
+  format?: MerakiExportFormat;
+  orgRef?: number | null;
+  profileId?: number | null;
+  /** A topic (check category such as "switching"). */
+  category?: string | null;
+  /** List passing checks on the topic tabs too, not only the ones to fix. */
+  includePassed?: boolean;
+}
+
+/**
+ * URL of the Meraki compliance export of the latest scan of each target: a
+ * workbook (summary, counts per topic and target, remediation plan, one tab
+ * of findings per topic) or the findings as CSV.
+ */
+export function merakiExportUrl(query: MerakiExportQuery = {}): string {
+  const params = new URLSearchParams({ format: query.format ?? 'xlsx' });
+  if (query.orgRef != null) params.set('org_ref', String(query.orgRef));
+  if (query.profileId != null) params.set('profile_id', String(query.profileId));
+  if (query.category) params.set('category', query.category);
+  if (query.includePassed) params.set('include_passed', 'true');
+  return `/api/compliance/meraki/export?${params.toString()}`;
+}
+
 export function useMerakiChecks() {
   return useQuery<{ checks: MerakiCheck[]; categories: Record<string, string> }>({
     queryKey: ['compliance-meraki', 'checks'],

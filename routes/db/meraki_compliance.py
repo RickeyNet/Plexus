@@ -313,8 +313,11 @@ async def delete_old_meraki_compliance_results(days: int = 90) -> int:
 async def get_meraki_compliance_status(
     profile_id: int | None = None,
     org_ref: int | None = None,
+    *,
+    with_findings: bool = False,
 ) -> list[dict]:
-    """Latest result per (target, profile)."""
+    """Latest result per (target, profile); ``with_findings`` adds each
+    result's ``findings`` (JSON text) and its profile's ``profile_severity``."""
     db = await _dbcore.get_db(read_only=True)
     try:
         where: list[str] = []
@@ -326,8 +329,9 @@ async def get_meraki_compliance_status(
             where.append("r.org_ref = ?")
             params.append(org_ref)
         where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        extra = ", r.findings, p.severity AS profile_severity" if with_findings else ""
         cursor = await db.execute(
-            f"""SELECT {_RESULT_COLUMNS} {_RESULT_JOINS}
+            f"""SELECT {_RESULT_COLUMNS}{extra} {_RESULT_JOINS}
                 INNER JOIN (
                     SELECT org_ref, target_kind, target_id, profile_id, MAX(id) AS max_id
                     FROM meraki_compliance_results

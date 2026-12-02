@@ -38,6 +38,7 @@ import {
 } from '@/lib/useTableSort';
 
 import { MerakiAssignModal } from './MerakiAssignModal';
+import { MerakiExportModal } from './MerakiExportModal';
 import { MerakiFindingsModal } from './MerakiFindingsModal';
 import { MerakiScanProgress } from './MerakiScanProgress';
 import { MERAKI_KIND_SHORT_LABEL } from './merakiHelpers';
@@ -77,6 +78,7 @@ const VIEWS: { key: View; label: string }[] = [
 export function MerakiTab({ query }: { query: string }) {
   const [view, setView] = useState<View>('assignments');
   const [showAssign, setShowAssign] = useState(false);
+  const [showExport, setShowExport] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [findingsId, setFindingsId] = useState<number | null>(null);
   const [scanFilter, setScanFilter] = useState<string | null>(null);
@@ -90,6 +92,14 @@ export function MerakiTab({ query }: { query: string }) {
       <div className="toolbar">
         <SegmentedControl options={VIEWS} value={view} onChange={setView} aria-label="Meraki view" />
         <span className="toolbar-spacer" />
+        <button
+          type="button"
+          className="btn btn-sm btn-secondary"
+          title="Download the latest results as an Excel workbook or CSV: overall numbers, a remediation plan and the findings to fix per topic"
+          onClick={() => setShowExport(true)}
+        >
+          Export Report
+        </button>
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowAssign(true)}>
           Assign to Organizations
         </button>
@@ -142,6 +152,7 @@ export function MerakiTab({ query }: { query: string }) {
           />
         ))}
 
+      {showExport && <MerakiExportModal onClose={() => setShowExport(false)} />}
       {showAssign && <MerakiAssignModal onClose={() => setShowAssign(false)} onScanStarted={setJobId} />}
       {findingsId != null && (
         <MerakiFindingsModal resultId={findingsId} onClose={() => setFindingsId(null)} />

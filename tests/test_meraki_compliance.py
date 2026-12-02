@@ -1264,3 +1264,114 @@ def test_topology_build_keeps_payloads_only_for_an_organization_with_compliance(
     # Deleting the organization entry drops what was kept for it.
     assert api.delete(f"/api/sources/{org['id']}").status_code == 200
     assert payload_cache.recall(org["id"], "networks/N1/switch/stp", 60)[0] is False
+
+
+# ── Export ───────────────────────────────────────────────────────────────────
+
+
+def _sheets(payload: bytes) -> dict[str, list[list[str]]]:
+    """Each tab of an exported workbook by title, as rows of cell texts."""
+    import io
+    import re
+    import zipfile
+    from xml.etree import ElementTree
+
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
+        titles = [s.get("name") or "" for s in workbook.iter(f"{{{ns['m']}}}sheet")]
+        out: dict[str, list[list[str]]] = {}
+        for number, title in enumerate(titles, start=1):
+            sheet = ElementTree.fromstring(archive.read(f"xl/worksheets/sheet{number}.xml"))
+            rows = []
+            for row in sheet.iter(f"{{{ns['m']}}}row"):
+                cells: dict[int, str] = {}
+                for cell in row:
+                    column = re.match(r"[A-Z]+", cell.get("r") or "A")
+                    index = 0
+                    for letter in column.group(0) if column else "A":
+                        index = index * 26 + ord(letter) - 64
+                    cells[index - 1] = "".join(t.text or "" for t in cell.iter() if t.tag.endswith(("}t", "}v")))
+                rows.append([cells.get(i, "") for i in range(max(cells, default=-1) + 1)])
+            out[title] = rows
+    return out
+
+
+def test_report_counts_topics_targets_and_the_remediation_plan(sample_results):
+    from netcontrol.integrations.meraki.compliance_report import (
+        FINDING_COLUMNS,
+        RESULT_PASS,
+        build_report,
+        topic_label,
+    )
+
+    results = [{**r, "org_ref": 1, "org_name": "Org A", "profile_name": "All checks"} for r in sample_results]
+    report = build_report(results, generated_at="2026-01-01 00:00:00")
+    summary = dict((row[0], row[1]) for row in report.summary)
+    findings = [f for r in sample_results for f in r["findings"]]
+    failed = [f for f in findings if f["passed"] is False and not f["unreadable"]]
+    assert summary["Checks evaluated"] == len(findings)
+    assert summary["Checks failed"] == len(failed)
+    assert summary["Targets scanned (target x profile)"] == len(sample_results)
+    assert summary["Targets non-compliant"] == sum(1 for r in sample_results if r["status"] == "non-compliant")
+    assert summary["Configuration changes needed (check x target)"] == len(failed)
+
+    # The topics in catalog order, each with its own tab of the findings to fix only.
+    assert [row[0] for row in report.topics] == list(report.findings)
+    assert list(report.findings)[0] == topic_label("switching")
+    assert sum(row[3] for row in report.topics) == len(failed)
+    result_column = FINDING_COLUMNS.index("Result")
+    assert all(row[result_column] != RESULT_PASS for rows in report.findings.values() for row in rows)
+    assert sum(len(rows) for rows in report.findings.values()) == len(failed)
+
+    # The plan lists each failing check once, the most widespread first.
+    plan_checks = [row[-1] for row in report.plan]
+    assert sorted(plan_checks) == sorted({f["check"] for f in failed})
+    counts = [row[3] for row in report.plan]
+    assert counts == sorted(counts, reverse=True)
+    assert all(row[2] for row in report.plan)  # the requirement of each check
+
+    with_passed = build_report(results, generated_at="x", include_passed=True)
+    assert sum(len(rows) for rows in with_passed.findings.values()) == len(findings)
+
+    wireless = build_report(results, generated_at="x", category="wireless")
+    assert list(wireless.findings) == [topic_label("wireless")]
+    wireless_rows = wireless.findings[topic_label("wireless")]
+    assert wireless_rows and all(CHECKS[row[-2]].category == "wireless" for row in wireless_rows)
+    assert all(row[result_column] != RESULT_PASS for row in wireless_rows)
+    assert {row[3] for row in wireless.targets} == {"SSID"}
+
+
+def test_api_export_of_the_demo_organization(api):
+    org_ref = api.post("/api/sources/sample").json()["org_ref"]
+    profile_id = _meraki_profile_id(api, "Meraki Switch Security Baseline")
+    started = api.post("/api/compliance/meraki/scan", json={"profile_id": profile_id, "org_ref": org_ref})
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "completed", job
+
+    resp = api.get(f"/api/compliance/meraki/export?org_ref={org_ref}")
+    assert resp.status_code == 200, resp.text
+    assert resp.headers["content-type"].startswith("application/vnd.openxmlformats")
+    assert 'filename="meraki-compliance-' in resp.headers["content-disposition"]
+    assert resp.headers["content-disposition"].endswith('.xlsx"')
+    sheets = _sheets(resp.content)
+    assert list(sheets)[:4] == ["Summary", "By topic", "By target", "Remediation plan"]
+    assert "Switching (MS)" in sheets
+    summary = {row[0]: row[1] for row in sheets["Summary"][1:]}
+    assert summary["Targets scanned (target x profile)"] == str(job["result"]["targets"])
+    assert int(summary["Checks failed"]) > 0
+    switching = sheets["Switching (MS)"]
+    assert switching[0][:3] == ["Organization", "Network", "Target"]
+    weak = [row for row in switching[1:] if row[2] == "Branch-Boston-SW1"]
+    assert weak and all(row[9] == "Fail" for row in weak) and any(row[11] for row in weak)
+
+    csv_resp = api.get(f"/api/compliance/meraki/export?format=csv&org_ref={org_ref}")
+    assert csv_resp.status_code == 200 and csv_resp.headers["content-type"].startswith("text/csv")
+    lines = csv_resp.text.splitlines()
+    assert lines[0].startswith("Topic,Organization,Network,Target")
+    assert any(line.startswith("Switching (MS),") for line in lines[1:])
+
+    assert api.get("/api/compliance/meraki/export?category=nope").status_code == 400
+    assert api.get("/api/compliance/meraki/export?format=pdf").status_code == 422
+    empty = _sheets(api.get("/api/compliance/meraki/export?org_ref=999").content)
+    assert list(empty) == ["Summary", "By topic", "By target", "Remediation plan"]
