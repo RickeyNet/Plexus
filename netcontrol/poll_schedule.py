@@ -100,12 +100,18 @@ def global_interval(config: Mapping[str, object], default: object) -> int:
 # many poll intervals old: an older counter would give one delta over the
 # whole downtime, not one poll's.
 FRESH_POLLS = 3
+# The age of saved state is a wall-clock difference across a restart
+# (``health_memory``), so it can come out slightly negative: jitter between
+# the clock reads, or the wall clock stepped back a little at boot. State
+# up to this far "in the future" counts as just saved.
+CLOCK_SKEW_SECONDS = 5.0
 
 
 def saved_state_fresh(age_seconds: float, *intervals: float) -> bool:
     """Whether state saved ``age_seconds`` ago is still worth comparing with:
-    at most ``FRESH_POLLS`` of the longest of ``intervals``."""
-    return 0 <= age_seconds <= FRESH_POLLS * max(intervals, default=0.0)
+    at most ``FRESH_POLLS`` of the longest of ``intervals``, and not more
+    than ``CLOCK_SKEW_SECONDS`` in the future."""
+    return -CLOCK_SKEW_SECONDS <= age_seconds <= FRESH_POLLS * max(intervals, default=0.0)
 
 
 def validate_override(value: object, floor: int | float) -> int | None:

@@ -91,6 +91,16 @@ def test_the_settings_keep_the_floor_and_the_global_interval_above_it():
 # ── Due decision ─────────────────────────────────────────────────────────────
 
 
+def test_saved_state_freshness_allows_a_little_clock_skew():
+    fresh = poll_schedule.saved_state_fresh
+    window = poll_schedule.FRESH_POLLS * 300
+    assert fresh(0.0, 300, 60) and fresh(window, 300, 60)
+    assert not fresh(window + 1, 300, 60)
+    # Saved "just now" by a wall clock a hair ahead of this one: still fresh.
+    assert fresh(-1e-6, 300) and fresh(-poll_schedule.CLOCK_SKEW_SECONDS, 300)
+    assert not fresh(-poll_schedule.CLOCK_SKEW_SECONDS - 1, 300)
+
+
 def test_due_decision():
     assert is_due(None, 300, 1000.0)
     assert not is_due(900.0, 300, 1000.0)
