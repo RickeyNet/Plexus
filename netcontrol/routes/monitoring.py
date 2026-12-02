@@ -39,8 +39,6 @@ from netcontrol import (
     interface_rules,
     ipsec_health,
     layer2_health,
-    monitored_hosts,
-    monitoring_mode,
     monitoring_repoll,
     neighbor_alerts,
     poll_schedule,
@@ -2352,12 +2350,13 @@ async def poll_host_now(host_id: int) -> dict:
 
 
 async def _monitoring_poll_loop() -> None:
-    """Infinite loop that polls device health at configurable intervals."""
+    """Infinite loop that polls device health at configurable intervals:
+    it sleeps the global interval when no group or host has an override,
+    else until the first host is due (``_poll_sleep_seconds``), and each
+    sweep polls the hosts due."""
     while True:
         try:
-            interval = int(
-                state.MONITORING_CONFIG.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])
-            )
+            interval = await _poll_sleep_seconds()
             # Small positive jitter so poll ticks don't stay phase-locked with
             # the other background loops (escalation, drift, federation, FDM)
             # that all start at the same instant on app startup.
@@ -2742,6 +2741,9 @@ async def monitoring_polls(
     polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, search=q, offset=offset, **scope)
     # Down / unreachable behind (the host_down and host_unreachable alerts).
     await annotate_host_reachability(polls, scope)
+    _annotate_poll_intervals(polls)
+    # The remote poller of each host it polls, and whether it checks in.
+    await remote_pollers.annotate_polls(polls)
     if not with_total:
         return polls
     total = await db.count_latest_monitoring_polls(group_id, search=q, **scope)
@@ -2922,6 +2924,8 @@ async def monitoring_poll_now_stream(request: Request):
 
         total = len(all_hosts)
         yield f"data: {json.dumps({'type': 'start', 'total_hosts': total})}\n\n"
+        if remote.count:
+            yield f"data: {json.dumps({'type': 'remote', 'hosts': remote.count, 'message': remote.message()})}\n\n"
 
         if total == 0:
             yield f"data: {json.dumps({'type': 'done', 'hosts_polled': 0, 'alerts_created': 0, 'errors': 0})}\n\n"

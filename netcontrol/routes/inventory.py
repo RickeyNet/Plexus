@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from routes.db.inventory import _tree_ordered
 
 import netcontrol.routes.state as state
+from netcontrol import poll_schedule
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bulk_import import host_csv_header, host_csv_row, host_export_records
 from netcontrol.data_validation import enforce as enforce_validation_rules, pick as rule_values
@@ -190,6 +191,8 @@ class GroupUpdate(BaseModel):
     description: str = ""
     # Omitted leaves the parent as it is; null moves the group to the top level.
     parent_id: int | None = None
+    # Omitted leaves it as it is; null returns the group to the global interval.
+    poll_interval_seconds: int | None = None
 
 
 class HostCreate(HostDeviceValues):
@@ -1832,6 +1835,7 @@ async def _check_group_parent(request: Request, scope: ObjectScope, parent_id: i
 @scoped("create")
 async def create_group(body: GroupCreate, request: Request):
     await _check_group_parent(request, await request_scope(request), body.parent_id)
+    poll_interval = _checked_poll_interval(body.poll_interval_seconds)
     await enforce_validation_rules("group", {"name": body.name, "description": body.description})
     try:
         gid = await db.create_group(body.name, body.description, parent_id=body.parent_id)
@@ -1873,6 +1877,9 @@ async def update_group(group_id: int, body: GroupUpdate, request: Request):
         if db._is_unique_violation(exc):
             raise HTTPException(409, _SIBLING_NAME_TAKEN)
         raise
+    if set_interval:
+        await db.set_group_poll_interval(group_id, poll_interval)
+        await _audit_poll_interval(request, "group", group_id, poll_interval)
     return {"ok": True}
 
 
@@ -1944,6 +1951,7 @@ async def _insert_host(
     _validate_host_ip(body.ip_address)
     aws_instance_id = _validate_aws_instance_id(body.aws_instance_id) or ""
     snmp_profile_id = _check_snmp_profile_id(body.snmp_profile_id) or ""
+    poll_interval = _checked_poll_interval(body.poll_interval_seconds)
     device_values = sent_device_values(body)
     await check_device_values(device_values)
     await enforce_validation_rules(
@@ -1971,6 +1979,8 @@ async def _insert_host(
     )
     if device_values:
         await db.set_host_device_fields(hid, device_values, lock=True)
+    if poll_interval is not None:
+        await db.set_host_poll_interval(hid, poll_interval)
     await after_host_write(hid, body.hostname, body.ip_address, created=True)
     return hid
 
