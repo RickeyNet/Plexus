@@ -49,3 +49,6 @@ e204ea8e3b85c20ebe691922c272a77e3717c561:tests/test_mcp_redact.py:private-key:53
 0fae994cd490210620f66f318373e02a0ccca9ef:netcontrol/routes/inventory.py:generic-api-key:2701
 0fae994cd490210620f66f318373e02a0ccca9ef:netcontrol/routes/inventory.py:generic-api-key:2769
 d229474e915e08f8806ccc7db20fafc8b36763b4:tests/test_job_output_redaction.py:generic-api-key:33
+# - RemotePollersSection.test.tsx: the invented token prefix of the remote
+#   poller fixture (the display prefix only, never a whole token).
+275fd4685b6d940ace1af0813c3bc73fb70693b1:netcontrol/static/frontend/src/pages/Settings/RemotePollersSection.test.tsx:generic-api-key:39
