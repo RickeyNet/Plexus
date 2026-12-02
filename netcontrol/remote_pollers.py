@@ -20,9 +20,23 @@ says so.
 ``MIN_OFFLINE_SECONDS``) raises one ``poller_offline`` alert (critical,
 dedup key ``poller:<id>:poller_offline``) on the first of its hosts; it is
 resolved when the poller checks in again (``resolve_offline``) or no longer
-polls anything. Its hosts get no poll rows meanwhile, so the host down
-logic, which reads failed polls, never reports them down: no data is not
-down.
+polls anything. A host that gets no poll rows meanwhile (failover ``none``)
+is never reported down by the host down logic, which reads failed polls:
+no data is not down.
+
+**Failover** (migration 0170). Each poller has a policy for its hosts while
+it is *failed*: offline, or back but not yet *stable* (it checked in again
+less than one global poll interval after ``returned_at``, its first
+check-in after the gap: the hysteresis that keeps hosts from flapping).
+``central`` (the default): the central scheduler polls them; ``poller``:
+its backup poller does, if the backup is enabled, online and not failed
+itself, else central (a failover never follows the backup's own policy, so
+it cannot loop); ``none``: nobody (as before failover existed). Failover is
+an overlay computed at each pass (``plan_pollers``): the stored
+assignments are never rewritten, so the hosts go back by themselves once
+the poller is stable. Each host has one effective poller at any time, so
+central and a poller never both poll it in one cycle; a late post of the
+assigned poller for its own hosts is still accepted.
 """
 
 from __future__ import annotations
@@ -56,6 +70,11 @@ MODE_INHERIT = "inherit"
 MODE_CENTRAL = "central"
 MODE_POLLER = "poller"
 
+FAILOVER_CENTRAL = "central"
+FAILOVER_POLLER = "poller"
+FAILOVER_NONE = "none"
+FAILOVER_POLICIES = (FAILOVER_CENTRAL, FAILOVER_POLLER, FAILOVER_NONE)
+
 
 def effective_pollers(
     hosts: Iterable[Mapping[str, Any]],
@@ -80,12 +99,62 @@ def effective_pollers(
     return out
 
 
-async def assigned_pollers(hosts: Iterable[Mapping[str, Any]]) -> tuple[dict[int, int], dict[int, dict]]:
-    """``effective_pollers`` of these hosts from the stored assignments, and
-    every poller by id."""
+@dataclass
+class PollerPlan:
+    """Who polls each host now. ``assigned``: the stored assignment (enabled
+    pollers only); ``effective``: after failover, the hosts a remote poller
+    polls now (a host left out is polled centrally, or by nobody when it is
+    in ``assigned`` and not in ``failover``); ``failover``: ``{host id:
+    (its failed poller, the backup poller or None: central)}``."""
+
+    assigned: dict[int, int] = field(default_factory=dict)
+    effective: dict[int, int] = field(default_factory=dict)
+    failover: dict[int, tuple[int, int | None]] = field(default_factory=dict)
+    pollers: dict[int, dict] = field(default_factory=dict)
+
+
+def plan_pollers(
+    hosts: Iterable[Mapping[str, Any]],
+    group_rows: Mapping[int, int],
+    host_rows: Mapping[int, int | None],
+    pollers: Mapping[int, dict],
+    now: float,
+    threshold: float,
+    interval: float,
+) -> PollerPlan:
+    """``effective_pollers`` with the failover overlay (``failover_routes``)."""
+    assigned = effective_pollers(hosts, group_rows, host_rows, [pid for pid, p in pollers.items() if p["enabled"]])
+    routes = failover_routes(pollers, now, threshold, interval)
+    plan = PollerPlan(assigned=assigned, pollers=dict(pollers))
+    for host_id, poller_id in assigned.items():
+        if poller_id not in routes:
+            plan.effective[host_id] = poller_id
+            continue
+        to = routes[poller_id]
+        plan.failover[host_id] = (poller_id, to)
+        if to is not None:
+            plan.effective[host_id] = to
+    return plan
+
+
+async def poller_plan(hosts: Iterable[Mapping[str, Any]], now: float | None = None) -> PollerPlan:
+    """``plan_pollers`` of these hosts from the stored assignments, now."""
     groups, own, pollers = await db.get_poller_assignment_rows()
-    enabled = [pid for pid, p in pollers.items() if p["enabled"]]
-    return effective_pollers(hosts, groups, own, enabled), pollers
+    now = time.time() if now is None else now
+    return plan_pollers(list(hosts), groups, own, pollers, now, offline_after_seconds(), interval_seconds())
+
+
+async def assigned_pollers(hosts: Iterable[Mapping[str, Any]]) -> tuple[dict[int, int], dict[int, dict]]:
+    """The hosts a remote poller polls now (``PollerPlan.effective``: after
+    failover), and every poller by id."""
+    plan = await poller_plan(hosts)
+    return plan.effective, plan.pollers
+
+
+def interval_seconds(config: Mapping[str, Any] | None = None) -> float:
+    """The global poll interval (the failover hand-back waits one)."""
+    config = state.MONITORING_CONFIG if config is None else config
+    return float(str(config.get("interval_seconds", state.MONITORING_DEFAULTS["interval_seconds"])))
 
 
 def offline_after_seconds(config: Mapping[str, Any] | None = None) -> float:
@@ -94,9 +163,8 @@ def offline_after_seconds(config: Mapping[str, Any] | None = None) -> float:
     least ``MIN_OFFLINE_SECONDS``."""
     config = state.MONITORING_CONFIG if config is None else config
     defaults = state.MONITORING_DEFAULTS
-    interval = float(str(config.get("interval_seconds", defaults["interval_seconds"])))
     cycles = float(str(config.get("poller_offline_after_intervals", defaults["poller_offline_after_intervals"])))
-    return max(MIN_OFFLINE_SECONDS, interval * cycles)
+    return max(MIN_OFFLINE_SECONDS, interval_seconds(config) * cycles)
 
 
 def poller_state(poller: Mapping[str, Any], now: float, threshold: float) -> str:
@@ -109,6 +177,63 @@ def poller_state(poller: Mapping[str, Any], now: float, threshold: float) -> str
         created = poller.get("created_epoch")
         return STATE_NEVER if created is not None and now - float(created) <= threshold else STATE_OFFLINE
     return STATE_ONLINE if now - float(seen) <= threshold else STATE_OFFLINE
+
+
+def recovering(poller: Mapping[str, Any], now: float, threshold: float, interval: float) -> bool:
+    """Online again after being offline, but not yet checked in over one
+    full ``interval`` since its return: its hosts stay failed over."""
+    if poller_state(poller, now, threshold) != STATE_ONLINE:
+        return False
+    returned, seen = poller.get("returned_epoch"), poller.get("last_seen_epoch")
+    return returned is not None and seen is not None and float(seen) - float(returned) < interval
+
+
+def is_failed(poller: Mapping[str, Any], now: float, threshold: float, interval: float) -> bool:
+    """An enabled poller whose hosts fail over: offline or ``recovering``."""
+    if not poller.get("enabled"):
+        return False
+    return poller_state(poller, now, threshold) == STATE_OFFLINE or recovering(poller, now, threshold, interval)
+
+
+def failover_routes(
+    pollers: Mapping[int, Mapping[str, Any]], now: float, threshold: float, interval: float
+) -> dict[int, int | None]:
+    """``{failed poller id: its backup poller id, or None: central}`` of the
+    failed pollers whose policy is not ``none``. A backup takes over only
+    when it is enabled, online and not failed itself; else central. The
+    backup's own policy is never followed (no chain, no loop)."""
+    failed = {pid for pid, p in pollers.items() if is_failed(p, now, threshold, interval)}
+    routes: dict[int, int | None] = {}
+    for poller_id in sorted(failed):
+        poller = pollers[poller_id]
+        policy = str(poller.get("failover_policy") or FAILOVER_CENTRAL)
+        if policy == FAILOVER_NONE:
+            continue
+        backup_id = poller.get("backup_poller_id")
+        backup = pollers.get(int(backup_id)) if policy == FAILOVER_POLLER and backup_id is not None else None
+        usable = (
+            backup is not None
+            and int(backup["id"]) != poller_id
+            and int(backup["id"]) not in failed
+            and poller_state(backup, now, threshold) == STATE_ONLINE
+        )
+        routes[poller_id] = int(backup["id"]) if usable and backup is not None else None
+    return routes
+
+
+def failover_info(to: int | None, pollers: Mapping[int, Mapping[str, Any]]) -> dict:
+    """Where a failed poller's hosts went, as the API answers it:
+    ``{to: central | poller, poller_id, poller_name}``."""
+    if to is None:
+        return {"to": FAILOVER_CENTRAL, "poller_id": None, "poller_name": None}
+    return {"to": FAILOVER_POLLER, "poller_id": to, "poller_name": str(pollers[to]["name"]) if to in pollers else None}
+
+
+def failover_text(to: int | None, pollers: Mapping[int, Mapping[str, Any]]) -> str:
+    """``polled centrally`` / ``polled by backup poller 'name'``."""
+    if to is None:
+        return "polled centrally"
+    return f"polled by backup poller '{failover_info(to, pollers)['poller_name'] or to}'"
 
 
 def offline_alert_key(poller_id: int) -> str:
@@ -193,11 +318,13 @@ async def evaluate_offline(
 ) -> int:
     """Raise the ``poller_offline`` alert of each enabled poller with hosts
     that has not checked in within ``offline_after_seconds``, and resolve
-    the others. Returns how many alerts were raised. Run after each
-    scheduled sweep (``netcontrol.routes.monitoring``)."""
+    the others. The message says where its hosts failed over to. Returns
+    how many alerts were raised. Run after each scheduled sweep
+    (``netcontrol.routes.monitoring``)."""
     now = time.time() if now is None else now
     hosts = split_by_confirmation(await db.get_all_hosts())[0]
-    assigned, pollers = await assigned_pollers(hosts)
+    plan = await poller_plan(hosts, now)
+    assigned, pollers = plan.assigned, plan.pollers
     open_rows = await db.list_open_monitoring_alerts_by_metric([OFFLINE_METRIC], include_held=True)
     open_keys = {str(r.get("dedup_key") or "") for r in open_rows}
     threshold = offline_after_seconds()
@@ -225,7 +352,13 @@ async def evaluate_offline(
         if key in open_keys or is_suppressed(suppressions, int(first["id"]), OFFLINE_METRIC, group_id):
             continue
         count = len(host_ids)
-        hosts_text = "1 host it polls has" if count == 1 else f"{count} hosts it polls have"
+        route = plan.failover.get(min(host_ids))
+        if route is None:
+            hosts_text = "1 host it polls has" if count == 1 else f"{count} hosts it polls have"
+            outcome = f"{hosts_text} no new poll data (not reported down)"
+        else:
+            hosts_text = "1 host it polls is" if count == 1 else f"{count} hosts it polls are"
+            outcome = f"failover: {hosts_text} {failover_text(route[1], pollers)} until it is back"
         await db.create_monitoring_alert(
             host_id=int(first["id"]),
             poll_id=None,
@@ -233,7 +366,7 @@ async def evaluate_offline(
             metric=OFFLINE_METRIC,
             message=(
                 f"Remote poller '{poller['name']}' has not checked in since {_since_text(poller['last_seen_epoch'])}; "
-                f"{hosts_text} no new poll data (not reported down)"
+                f"{outcome}"
             ),
             severity="critical",
             value=float(count),
@@ -243,7 +376,7 @@ async def evaluate_offline(
             hold_acknowledged=True,
         )
         raised += 1
-        LOGGER.warning("remote pollers: poller %s is offline (%d hosts)", poller["name"], count)
+        LOGGER.warning("remote pollers: poller %s is offline (%d hosts): %s", poller["name"], count, outcome)
     for key in open_keys - keep:
         if key.startswith("poller:"):
             await db.resolve_monitoring_alerts(key, "auto-resolved (poller checked in or polls nothing)")
@@ -260,30 +393,33 @@ async def resolve_offline(poller_id: int) -> None:
 
 async def annotate_polls(polls: list[dict], now: float | None = None) -> None:
     """Give each latest-poll row ``poller`` (``{id, name, state,
-    last_seen_at}`` of the enabled remote poller that polls the host, or
-    None: polled centrally). A row whose poller is offline shows why its
-    data is old."""
+    last_seen_at, failover}`` of the enabled remote poller assigned the
+    host, or None: polled centrally). A row whose poller is offline shows
+    why its data is old; ``failover`` (``failover_info``, else None) says
+    who polls it while its poller is failed."""
     if not polls:
         return
+    now = time.time() if now is None else now
+    rows = [{"id": p["host_id"], "group_id": p.get("group_id")} for p in polls if p.get("host_id") is not None]
     try:
-        groups, own, pollers = await db.get_poller_assignment_rows()
+        plan = await poller_plan(rows, now)
     except Exception as exc:  # noqa: BLE001 - the list is shown without it
         LOGGER.warning("remote pollers: reading the assignments failed: %s", redact_value(str(exc)))
         return
-    rows = [{"id": p["host_id"], "group_id": p.get("group_id")} for p in polls if p.get("host_id") is not None]
-    assigned = effective_pollers(rows, groups, own, [pid for pid, p in pollers.items() if p["enabled"]])
-    now = time.time() if now is None else now
     threshold = offline_after_seconds()
     for poll in polls:
-        poller_id = assigned.get(int(poll["host_id"])) if poll.get("host_id") is not None else None
+        host_id = int(poll["host_id"]) if poll.get("host_id") is not None else None
+        poller_id = plan.assigned.get(host_id) if host_id is not None else None
         if poller_id is None:
             poll["poller"] = None
             continue
-        poller = pollers[poller_id]
+        poller = plan.pollers[poller_id]
         seen = poller.get("last_seen_epoch")
+        route = plan.failover.get(host_id) if host_id is not None else None
         poll["poller"] = {
             "id": poller_id,
             "name": poller["name"],
             "state": poller_state(poller, now, threshold),
             "last_seen_at": datetime.fromtimestamp(seen, UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if seen else None,
+            "failover": failover_info(route[1], plan.pollers) if route is not None else None,
         }

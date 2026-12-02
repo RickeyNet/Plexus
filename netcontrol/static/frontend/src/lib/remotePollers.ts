@@ -2,10 +2,23 @@
  * Pure helpers of the remote poller screens: the "Polled by" select value,
  * state labels and the commands that start an agent.
  */
-import type { HostPollerMode, PollRowPoller, PollerChoice, PollerState } from '@/api/remotePollers';
+import type {
+  FailoverChoice,
+  FailoverInfo,
+  HostPollerMode,
+  PollRowPoller,
+  PollerChoice,
+  PollerState,
+} from '@/api/remotePollers';
 
 /** The select value: `inherit`, `central` or `poller:<id>`. */
 export type PolledByValue = string;
+
+/** The poller id of a `poller:<id>` select value, else null. */
+function pollerIdOf(value: string): number | null {
+  const match = /^poller:(\d+)$/.exec(value);
+  return match ? Number(match[1]) : null;
+}
 
 export function polledByValue(mode: HostPollerMode, pollerId: number | null): PolledByValue {
   if (mode === 'poller' && pollerId != null) return `poller:${pollerId}`;
@@ -18,9 +31,40 @@ export function groupPolledByValue(pollerId: number | null | undefined): PolledB
 }
 
 export function parsePolledBy(value: PolledByValue): { mode: HostPollerMode; poller_id: number | null } {
-  const match = /^poller:(\d+)$/.exec(value);
-  if (match) return { mode: 'poller', poller_id: Number(match[1]) };
+  const pollerId = pollerIdOf(value);
+  if (pollerId != null) return { mode: 'poller', poller_id: pollerId };
   return { mode: value === 'inherit' ? 'inherit' : 'central', poller_id: null };
+}
+
+/** The failover select value: `central`, `none` or `poller:<id>` (a backup). */
+export function failoverValue(choice: FailoverChoice): string {
+  if (choice.failover_policy === 'poller' && choice.backup_poller_id != null) return `poller:${choice.backup_poller_id}`;
+  return choice.failover_policy === 'none' ? 'none' : 'central';
+}
+
+export function parseFailover(value: string): FailoverChoice {
+  const pollerId = pollerIdOf(value);
+  if (pollerId != null) return { failover_policy: 'poller', backup_poller_id: pollerId };
+  return { failover_policy: value === 'none' ? 'none' : 'central', backup_poller_id: null };
+}
+
+/** The options of a poller's failover select: central, a backup (any other poller), none. */
+export function failoverOptions(
+  pollers: { id: number; name: string; enabled: boolean }[],
+  selfId: number | null = null,
+): { value: string; label: string }[] {
+  return [
+    { value: 'central', label: 'Central polls its hosts' },
+    ...pollers
+      .filter((p) => p.id !== selfId)
+      .map((p) => ({ value: `poller:${p.id}`, label: `Backup: ${p.name}${p.enabled ? '' : ' (disabled: central)'}` })),
+    { value: 'none', label: 'None: its hosts wait' },
+  ];
+}
+
+/** Where a failed poller's hosts are polled meanwhile, e.g. "polled centrally". */
+export function failoverTarget(info: FailoverInfo): string {
+  return info.to === 'poller' ? `polled by ${info.poller_name ?? 'its backup poller'}` : 'polled centrally';
 }
 
 function choiceLabel(choice: PollerChoice): string {
@@ -60,6 +104,10 @@ export const STATE_TONE: Record<PollerState, 'success' | 'danger' | 'neutral' | 
 /** What the Devices tab says about a host a remote poller polls; '' when central. */
 export function polledByText(poller: PollRowPoller | null | undefined): string {
   if (!poller) return '';
+  if (poller.failover) {
+    const target = failoverTarget(poller.failover);
+    return `${target.charAt(0).toUpperCase()}${target.slice(1)} (failover from ${poller.name}).`;
+  }
   if (poller.state === 'offline') {
     return `Polled by ${poller.name}, which is offline: no new data since it last checked in (not reported down).`;
   }

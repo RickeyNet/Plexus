@@ -221,8 +221,16 @@ scheduler never polls such a host; **Poll Now** asks its poller to poll it
 at its next check-in and says so. The SSH part of the poll (VPN sessions,
 route tables, IOS DHCP pools) is not read for it. A poller that stops
 checking in for **Poller offline after (intervals)** poll intervals raises
-a `poller_offline` alert; its hosts are not reported down meanwhile, and
-the Devices tab says which poller polls a host and why its data is old.
+a `poller_offline` alert, and its hosts **fail over** at the next scheduler
+pass as its **Failover** setting says: **Central** (the default: this server
+polls them), **Backup** (another poller, if that one is online; else
+central, never a chain), or **None** (they wait, and are not reported down
+meanwhile). The assignments are not rewritten: the poller gets its hosts
+back by itself once it has checked in again over a full poll interval, and
+a host is never polled by central and a poller in the same pass. The alert
+says where the hosts went, and the Devices tab says which poller polls a
+host ("Polled centrally (failover from *name*)" while failed over) and why
+its data is old. See [Remote pollers](remote-pollers.md#failover).
 
 ### Metrics collected
 

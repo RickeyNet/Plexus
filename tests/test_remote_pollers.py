@@ -195,7 +195,10 @@ async def test_an_offline_poller_raises_one_alert_resolved_at_its_check_in(monke
     group = await db.create_group("site-north")
     first = await db.add_host(group, "edge-01", "192.0.2.11", address_confirmed=True)
     second = await db.add_host(group, "edge-02", "192.0.2.12", address_confirmed=True)
-    poller_id = await db.create_remote_poller("north-poller", "", "hash-north", "plx_poller_abcdef")
+    # Failover none: its hosts wait for it (tests/test_remote_poller_failover.py covers the others).
+    poller_id = await db.create_remote_poller(
+        "north-poller", "", "hash-north", "plx_poller_abcdef", failover_policy="none"
+    )
     await db.set_group_poller(group, poller_id)
     for host_id in (first, second):
         await _poll_row(host_id, "ok")

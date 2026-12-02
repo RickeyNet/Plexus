@@ -11,7 +11,9 @@ Tables (migration 0166):
   ``last_counts`` JSON, ``last_error``) are written by every authenticated
   request of the poller. ``poll_now_host_ids`` (JSON list) holds the hosts a
   manual poll asked it to poll; the next ``work`` answer hands them out and
-  empties it.
+  empties it. Migration 0170 adds ``failover_policy`` (``central``,
+  ``poller`` or ``none``), ``backup_poller_id`` and ``returned_at`` (the
+  first check-in after the poller was offline).
 - ``group_poller_assignments``: an inventory group polled by a poller.
 - ``host_poller_assignments``: a host's own choice; ``poller_id`` NULL is
   "central" over its group's poller.
@@ -50,10 +52,28 @@ __all__ = [
 _COLUMNS = """
     p.id, p.name, p.description, p.token_hash, p.token_prefix, p.enabled, p.created_by,
     p.created_at, p.token_rotated_at, p.last_seen_at, p.agent_version, p.last_address,
-    p.last_counts, p.last_error, p.poll_now_host_ids,
+    p.last_counts, p.last_error, p.poll_now_host_ids, p.failover_policy, p.backup_poller_id,
     EXTRACT(EPOCH FROM p.created_at) AS created_epoch,
-    EXTRACT(EPOCH FROM p.last_seen_at) AS last_seen_epoch
+    EXTRACT(EPOCH FROM p.last_seen_at) AS last_seen_epoch,
+    EXTRACT(EPOCH FROM p.returned_at) AS returned_epoch
 """
+# A check-in that ends a gap longer than the offline threshold (or the first
+# one of a poller created longer ago than that): the poller returns.
+_GAP_SQL = "NOW() - make_interval(secs => CAST(? AS DOUBLE PRECISION))"
+_RETURNED_SQL = (
+    f"returned_at = CASE WHEN (last_seen_at IS NULL AND created_at < {_GAP_SQL}) "
+    f"OR last_seen_at < {_GAP_SQL} THEN NOW() ELSE returned_at END"
+)
+
+
+def _failover_columns(row: dict) -> None:
+    """``failover_policy`` (``central`` when unset), ``backup_poller_id``
+    (int or None) and ``returned_epoch`` (float or None), in place."""
+    row["failover_policy"] = str(row.get("failover_policy") or "central")
+    backup = row.get("backup_poller_id")
+    row["backup_poller_id"] = int(backup) if backup is not None else None
+    returned = row.get("returned_epoch")
+    row["returned_epoch"] = float(returned) if returned is not None else None
 
 
 def _loads(raw: Any, default: Any) -> Any:
@@ -77,6 +97,7 @@ def _poller_row(row: dict) -> dict:
     row["last_counts"] = counts if isinstance(counts, dict) else {}
     pending = _loads(row.get("poll_now_host_ids"), [])
     row["poll_now_host_ids"] = [int(h) for h in pending if isinstance(h, int)] if isinstance(pending, list) else []
+    _failover_columns(row)
     return row
 
 
@@ -126,14 +147,22 @@ async def remote_poller_name_taken(name: str, exclude_id: int | None = None) -> 
 
 
 async def create_remote_poller(
-    name: str, description: str, token_hash: str, token_prefix: str, created_by: str = ""
+    name: str,
+    description: str,
+    token_hash: str,
+    token_prefix: str,
+    created_by: str = "",
+    *,
+    failover_policy: str = "central",
+    backup_poller_id: int | None = None,
 ) -> int:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """INSERT INTO remote_pollers (name, description, token_hash, token_prefix, created_by)
-               VALUES (?, ?, ?, ?, ?) RETURNING id""",
-            (name, description, token_hash, token_prefix, created_by),
+            """INSERT INTO remote_pollers
+                   (name, description, token_hash, token_prefix, created_by, failover_policy, backup_poller_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+            (name, description, token_hash, token_prefix, created_by, failover_policy, backup_poller_id),
         )
         await db.commit()
         return int(cursor.lastrowid)
@@ -142,8 +171,15 @@ async def create_remote_poller(
 
 
 async def update_remote_poller(
-    poller_id: int, *, name: str | None = None, description: str | None = None, enabled: bool | None = None
+    poller_id: int,
+    *,
+    name: str | None = None,
+    description: str | None = None,
+    enabled: bool | None = None,
+    failover: tuple[str, int | None] | None = None,
 ) -> None:
+    """Change the given fields; ``failover`` is ``(policy, backup poller id
+    or None)``, both written."""
     sets: list[str] = []
     params: list[Any] = []
     if name is not None:
@@ -155,6 +191,9 @@ async def update_remote_poller(
     if enabled is not None:
         sets.append("enabled = ?")
         params.append(1 if enabled else 0)
+    if failover is not None:
+        sets.extend(["failover_policy = ?", "backup_poller_id = ?"])
+        params.extend([failover[0], failover[1]])
     if not sets:
         return
     db = await _dbcore.get_db()
@@ -182,9 +221,14 @@ async def set_remote_poller_token(poller_id: int, token_hash: str, token_prefix:
 
 
 async def delete_remote_poller(poller_id: int) -> bool:
-    """Delete the poller and its assignments; False when it did not exist."""
+    """Delete the poller and its assignments; False when it did not exist.
+    The pollers it was the backup of fail over to central again."""
     db = await _dbcore.get_db()
     try:
+        await db.execute(
+            "UPDATE remote_pollers SET failover_policy = 'central', backup_poller_id = NULL WHERE backup_poller_id = ?",
+            (int(poller_id),),
+        )
         cursor = await db.execute("DELETE FROM remote_pollers WHERE id = ?", (int(poller_id),))
         await db.commit()
         return bool(cursor.rowcount)
@@ -199,11 +243,17 @@ async def record_remote_poller_check_in(
     agent_version: str | None = None,
     counts: dict | None = None,
     error: str | None = None,
+    offline_after: float | None = None,
 ) -> None:
     """A request of the poller came in: its last-seen time and address, and
-    what the agent reported (left as they are when not given)."""
+    what the agent reported (left as they are when not given). With
+    ``offline_after`` (seconds), a check-in after a longer gap sets
+    ``returned_at`` (the failover hand-back waits from there)."""
     sets = ["last_seen_at = NOW()", "last_address = ?"]
     params: list[Any] = [address]
+    if offline_after is not None:
+        sets.append(_RETURNED_SQL)
+        params.extend([float(offline_after), float(offline_after)])
     if agent_version is not None:
         sets.append("agent_version = ?")
         params.append(agent_version)
@@ -261,7 +311,8 @@ async def take_remote_poller_poll_now(poller_id: int) -> list[int]:
 
 async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | None], dict[int, dict]]:
     """``(group -> poller, host -> poller or None (central), poller id ->
-    {id, name, enabled, last_seen_epoch, created_epoch})`` in three reads."""
+    {id, name, enabled, last_seen_epoch, created_epoch, returned_epoch,
+    failover_policy, backup_poller_id})`` in three reads."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT group_id, poller_id FROM group_poller_assignments")
@@ -272,19 +323,26 @@ async def get_poller_assignment_rows() -> tuple[dict[int, int], dict[int, int | 
             for r in rows_to_list(await cursor.fetchall())
         }
         cursor = await db.execute(
-            """SELECT id, name, enabled, EXTRACT(EPOCH FROM last_seen_at) AS last_seen_epoch,
-                      EXTRACT(EPOCH FROM created_at) AS created_epoch
+            """SELECT id, name, enabled, failover_policy, backup_poller_id,
+                      EXTRACT(EPOCH FROM last_seen_at) AS last_seen_epoch,
+                      EXTRACT(EPOCH FROM created_at) AS created_epoch,
+                      EXTRACT(EPOCH FROM returned_at) AS returned_epoch
                FROM remote_pollers"""
         )
         pollers: dict[int, dict] = {}
         for r in rows_to_list(await cursor.fetchall()):
-            pollers[int(r["id"])] = {
+            poller = {
                 "id": int(r["id"]),
                 "name": str(r["name"]),
                 "enabled": bool(r["enabled"]),
                 "last_seen_epoch": float(r["last_seen_epoch"]) if r["last_seen_epoch"] is not None else None,
                 "created_epoch": float(r["created_epoch"]) if r["created_epoch"] is not None else None,
+                "failover_policy": r["failover_policy"],
+                "backup_poller_id": r["backup_poller_id"],
+                "returned_epoch": r["returned_epoch"],
             }
+            _failover_columns(poller)
+            pollers[poller["id"]] = poller
         return groups, hosts, pollers
     finally:
         await db.close()

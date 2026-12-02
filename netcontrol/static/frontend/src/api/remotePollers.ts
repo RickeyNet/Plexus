@@ -8,6 +8,16 @@ import { apiRequest } from './client';
 
 export type PollerState = 'online' | 'offline' | 'disabled' | 'never';
 
+/** Who polls a poller's hosts while it is offline: this server, its backup poller, or nobody. */
+export type FailoverPolicy = 'central' | 'poller' | 'none';
+
+/** Where a failed poller's hosts are polled meanwhile. */
+export interface FailoverInfo {
+  to: 'central' | 'poller';
+  poller_id: number | null;
+  poller_name: string | null;
+}
+
 export interface RemotePoller {
   id: number;
   name: string;
@@ -24,6 +34,16 @@ export interface RemotePoller {
   last_counts: Record<string, number>;
   last_error: string;
   host_count: number;
+  failover_policy: FailoverPolicy;
+  backup_poller_id: number | null;
+  /** Set while the poller is failed over (offline, or back for less than one poll interval). */
+  failover: FailoverInfo | null;
+}
+
+/** The failover fields of the create and update calls. */
+export interface FailoverChoice {
+  failover_policy: FailoverPolicy;
+  backup_poller_id: number | null;
 }
 
 export interface RemotePollerList {
@@ -51,6 +71,8 @@ export interface HostPoller {
   poller_id: number | null;
   group_poller_id: number | null;
   effective_poller_id: number | null;
+  /** The host's failed poller while it is polled by a failover (else null). */
+  failover_from_poller_id?: number | null;
 }
 
 export interface GroupPoller {
@@ -64,6 +86,8 @@ export interface PollRowPoller {
   name: string;
   state: PollerState;
   last_seen_at: string | null;
+  /** Set while the host's poller is failed over: who polls it meanwhile. */
+  failover?: FailoverInfo | null;
 }
 
 export const remotePollerKeys = {
@@ -91,7 +115,7 @@ function useInvalidatePollers() {
 export function useCreateRemotePoller() {
   const invalidate = useInvalidatePollers();
   return useMutation({
-    mutationFn: (data: { name: string; description: string }) =>
+    mutationFn: (data: { name: string; description: string } & Partial<FailoverChoice>) =>
       apiRequest<RemotePollerWithToken>('/admin/remote-pollers', { method: 'POST', body: data }),
     onSuccess: invalidate,
   });
@@ -100,7 +124,10 @@ export function useCreateRemotePoller() {
 export function useUpdateRemotePoller() {
   const invalidate = useInvalidatePollers();
   return useMutation({
-    mutationFn: ({ id, ...data }: { id: number; name?: string; description?: string; enabled?: boolean }) =>
+    mutationFn: ({
+      id,
+      ...data
+    }: { id: number; name?: string; description?: string; enabled?: boolean } & Partial<FailoverChoice>) =>
       apiRequest<{ poller: RemotePoller }>(`/admin/remote-pollers/${id}`, { method: 'PUT', body: data }),
     onSuccess: invalidate,
   });

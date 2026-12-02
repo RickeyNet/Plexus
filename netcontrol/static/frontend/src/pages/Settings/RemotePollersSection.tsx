@@ -26,6 +26,10 @@ import {
   STATE_LABEL,
   STATE_TONE,
   agentCommands,
+  failoverOptions,
+  failoverTarget,
+  failoverValue,
+  parseFailover,
   validatePollerName,
 } from '@/lib/remotePollers';
 import { usePendingKeys } from '@/lib/usePendingKeys';
@@ -89,11 +93,57 @@ export function PollerTokenModal({ created, onClose }: { created: RemotePollerWi
   );
 }
 
-function CreatePollerModal({ onClose, onCreated }: { onClose: () => void; onCreated: (c: RemotePollerWithToken) => void }) {
+/** The failover select of a poller: central (default), a backup poller, or none. */
+function FailoverSelect({
+  id,
+  value,
+  pollers,
+  selfId,
+  disabled,
+  onChange,
+  ...aria
+}: {
+  id?: string;
+  value: string;
+  pollers: RemotePoller[];
+  selfId: number | null;
+  disabled?: boolean;
+  onChange: (value: string) => void;
+  'aria-label'?: string;
+  'aria-describedby'?: string;
+}) {
+  return (
+    <select
+      id={id}
+      className="form-select"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+      {...aria}
+    >
+      {failoverOptions(pollers, selfId).map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+function CreatePollerModal({
+  pollers,
+  onClose,
+  onCreated,
+}: {
+  pollers: RemotePoller[];
+  onClose: () => void;
+  onCreated: (c: RemotePollerWithToken) => void;
+}) {
   const create = useCreateRemotePoller();
   const id = useId();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [failover, setFailover] = useState('central');
   const [touched, setTouched] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const nameError = touched ? validatePollerName(name) : undefined;
@@ -103,7 +153,7 @@ function CreatePollerModal({ onClose, onCreated }: { onClose: () => void; onCrea
     if (validatePollerName(name)) return;
     setFailure(null);
     create.mutate(
-      { name: name.trim(), description: description.trim() },
+      { name: name.trim(), description: description.trim(), ...parseFailover(failover) },
       { onSuccess: onCreated, onError: (e) => setFailure((e as Error).message) },
     );
   };
@@ -161,6 +211,22 @@ function CreatePollerModal({ onClose, onCreated }: { onClose: () => void; onCrea
           onChange={(e) => setDescription(e.target.value)}
         />
       </div>
+      <div className="form-group">
+        <label className="form-label" htmlFor={`${id}-failover`}>
+          When it is offline
+        </label>
+        <FailoverSelect
+          id={`${id}-failover`}
+          value={failover}
+          pollers={pollers}
+          selfId={null}
+          onChange={setFailover}
+          aria-describedby={`${id}-failover-help`}
+        />
+        <div className="form-help" id={`${id}-failover-help`}>
+          Who polls its hosts until it has checked in again for a full poll interval.
+        </div>
+      </div>
     </Modal>
   );
 }
@@ -198,7 +264,8 @@ export function RemotePollersSection() {
           results here. Assign a group or a host in its Inventory form (&quot;Polled by&quot;). A poller that has not
           checked in for{' '}
           {query.data ? `${Math.round(query.data.offline_after_seconds / 60)} minutes` : 'a while'} raises a
-          poller_offline alert; its hosts are not reported down meanwhile.
+          poller_offline alert, and its hosts fail over as its Failover setting says (central by default) until it
+          has checked in again for a full poll interval. Hosts that wait for it are not reported down.
         </p>
         {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
         {query.isLoading && <LoadingState text="Loading pollers…" />}
@@ -217,6 +284,7 @@ export function RemotePollersSection() {
               <tr>
                 <th>Name</th>
                 <th>State</th>
+                <th>Failover</th>
                 <th>Last seen</th>
                 <th>Version</th>
                 <th style={{ textAlign: 'right' }}>Hosts</th>
@@ -242,6 +310,29 @@ export function RemotePollersSection() {
                     <Badge tone={STATE_TONE[poller.state]} size="sm">
                       {STATE_LABEL[poller.state]}
                     </Badge>
+                    {poller.failover && (
+                      <div className="form-help" style={{ margin: 0, color: 'var(--warning)' }}>
+                        Failed over: hosts {failoverTarget(poller.failover)}
+                      </div>
+                    )}
+                  </td>
+                  <td>
+                    <FailoverSelect
+                      aria-label={`Failover of ${poller.name}`}
+                      value={failoverValue(poller)}
+                      pollers={rows}
+                      selfId={poller.id}
+                      disabled={pending.isPending(`failover-${poller.id}`)}
+                      onChange={(value) =>
+                        void pending.run(`failover-${poller.id}`, async () => {
+                          try {
+                            await update.mutateAsync({ id: poller.id, ...parseFailover(value) });
+                          } catch (e) {
+                            fail('Setting the failover of', poller, e);
+                          }
+                        })
+                      }
+                    />
                   </td>
                   <td>
                     {lastSeen(poller)}
@@ -332,6 +423,7 @@ export function RemotePollersSection() {
       </div>
       {creating && (
         <CreatePollerModal
+          pollers={rows}
           onClose={() => setCreating(false)}
           onCreated={(created) => {
             setCreating(false);

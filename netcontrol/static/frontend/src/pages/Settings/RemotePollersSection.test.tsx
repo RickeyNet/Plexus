@@ -6,7 +6,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { RemotePoller, RemotePollerList } from '@/api/remotePollers';
 import {
   agentCommands,
+  failoverOptions,
+  failoverValue,
   groupPolledByValue,
+  parseFailover,
   parsePolledBy,
   polledByOptions,
   polledByText,
@@ -46,6 +49,9 @@ const POLLER: RemotePoller = {
   last_counts: { polled: 4 },
   last_error: '',
   host_count: 4,
+  failover_policy: 'central',
+  backup_poller_id: null,
+  failover: null,
 };
 
 function render(list: RemotePollerList | undefined): string {
@@ -88,6 +94,37 @@ describe('remote poller helpers', () => {
     expect(polledByText({ id: 1, name: 'North', state: 'offline', last_seen_at: null })).toContain('not reported down');
   });
 
+  it('says who polls a host while its poller is failed over', () => {
+    const base = { id: 1, name: 'North', state: 'offline' as const, last_seen_at: null };
+    expect(polledByText({ ...base, failover: { to: 'central', poller_id: null, poller_name: null } })).toBe(
+      'Polled centrally (failover from North).',
+    );
+    expect(
+      polledByText({ ...base, state: 'online', failover: { to: 'poller', poller_id: 2, poller_name: 'South' } }),
+    ).toBe('Polled by South (failover from North).');
+  });
+
+  it('maps the failover select to the API and back', () => {
+    expect(failoverValue({ failover_policy: 'central', backup_poller_id: null })).toBe('central');
+    expect(failoverValue({ failover_policy: 'none', backup_poller_id: null })).toBe('none');
+    expect(failoverValue({ failover_policy: 'poller', backup_poller_id: 7 })).toBe('poller:7');
+    // A backup that is gone: central, as the server does.
+    expect(failoverValue({ failover_policy: 'poller', backup_poller_id: null })).toBe('central');
+    expect(parseFailover('poller:7')).toEqual({ failover_policy: 'poller', backup_poller_id: 7 });
+    expect(parseFailover('none')).toEqual({ failover_policy: 'none', backup_poller_id: null });
+    expect(parseFailover('central')).toEqual({ failover_policy: 'central', backup_poller_id: null });
+  });
+
+  it('never offers a poller as its own backup', () => {
+    const pollers = [
+      { id: 3, name: 'North', enabled: true },
+      { id: 4, name: 'South', enabled: false },
+    ];
+    expect(failoverOptions(pollers, 3).map((o) => o.value)).toEqual(['central', 'poller:4', 'none']);
+    expect(failoverOptions(pollers, null).map((o) => o.value)).toEqual(['central', 'poller:3', 'poller:4', 'none']);
+    expect(failoverOptions(pollers, 3)[1].label).toBe('Backup: South (disabled: central)');
+  });
+
   it('builds commands that read the token from a file', () => {
     const [docker, python] = agentCommands('https://plexus.example.com/', 'plx_poller_TOKEN');
     expect(docker.text).toContain('PLEXUS_CENTRAL_URL=https://plexus.example.com \\');
@@ -114,6 +151,23 @@ describe('RemotePollersSection', () => {
     expect(html).toContain('15 minutes');
     for (const action of ['Disable', 'Rotate token', 'Delete', 'Add poller']) expect(html).toContain(action);
     expect(html).not.toContain('Plain HTTP is allowed');
+    expect(html).toContain('aria-label="Failover of North campus"');
+    expect(html).not.toContain('Failed over');
+  });
+
+  it('shows the failover policy and where the hosts went while failed over', () => {
+    const backup: RemotePoller = { ...POLLER, id: 5, name: 'South campus', state: 'online' };
+    const failed: RemotePoller = {
+      ...POLLER,
+      failover_policy: 'poller',
+      backup_poller_id: 5,
+      failover: { to: 'poller', poller_id: 5, poller_name: 'South campus' },
+    };
+    const html = render({ pollers: [failed, backup], offline_after_seconds: 900, allow_http: false });
+    expect(html).toContain('Failed over: hosts polled by South campus');
+    // The row's select has its backup chosen and does not offer the poller itself.
+    expect(html).toMatch(/<option value="poller:5" selected="">Backup: South campus<\/option>/);
+    expect(html).toContain('Backup: North campus');
   });
 
   it('offers to add the first poller and warns when plain HTTP is allowed', () => {

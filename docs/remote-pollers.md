@@ -184,21 +184,57 @@ offline after (intervals)** global poll intervals (**Settings >
 Monitoring**, `poller_offline_after_intervals`, default 3, 2 to 20; at
 least 5 minutes) raises one `poller_offline` alert (critical, notified,
 dedup key `poller:<id>:poller_offline`). It is shown on the first host the
-poller polls (an alert belongs to a host), names the poller and counts its
-hosts, and honours suppressions of that host or its group. The check runs
-after every scheduled monitoring cycle on central. The alert resolves at the
-poller's next check-in, when the poller is disabled or deleted, or when it
-polls no host any more.
+poller polls (an alert belongs to a host), names the poller, counts its
+hosts and says where they failed over to, and honours suppressions of that
+host or its group. The check runs after every scheduled monitoring cycle on
+central. The alert resolves at the poller's next check-in, when the poller
+is disabled or deleted, or when it polls no host any more.
 
-**No data is not down.** While a poller is offline its hosts get no poll
-rows, so they are never reported down, and their availability stays in the
-last state seen. The Devices tab says why their data is old ("Polled by
-North campus, which is offline: no new data since it last checked in").
-A host that went down during the outage is reported when the poller is back.
+### Failover
+
+Each poller has a **Failover** setting (**Settings > Monitoring > Remote
+pollers**, the poller's row or its add form; `failover_policy` and
+`backup_poller_id` in the admin API, migration 0170):
+
+| Setting | While the poller is failed |
+|---|---|
+| **Central polls its hosts** (`central`, the default) | the central scheduler polls its hosts, from the next scheduler pass |
+| **Backup: *name*** (`poller` + `backup_poller_id`) | the backup poller polls them (they are in its work list), if it is enabled, online and not failed itself; else central |
+| **None: its hosts wait** (`none`) | nobody: the behaviour before failover existed (see below) |
+
+A poller is **failed** while it is offline, and after it checks in again
+until it has checked in over one full global poll interval since its return
+(`returned_at`, the first check-in after the gap): a poller that comes back
+for a moment does not take its hosts back and lose them again. Failover is
+an overlay worked out at every scheduler pass: the group and host
+assignments are never rewritten, so the hosts go back to the poller by
+themselves, and deleting the backup returns the poller to **Central**.
+
+- **No double polling.** Every host has one effective poller at any time:
+  central polls a failed-over host, and the failed poller's work list leaves
+  it out until the hand-back, so the two never poll it in the same cycle.
+- **Late results are accepted.** A poller that comes back with results it
+  buffered while central was unreachable may still send them for its own
+  hosts during failover (the usual newest-only and staleness rules apply).
+- **No chains.** A backup's own failover setting is never followed: if the
+  backup is offline, disabled or failed too, the hosts are polled centrally.
+  Two pollers may back each other up.
+- The Devices tab says "Polled centrally (failover from North campus)" or
+  "Polled by South campus (failover from North campus)"; `GET
+  /api/monitoring/polls` rows carry `poller.failover` (`{to: central |
+  poller, poller_id, poller_name}`, else `null`), the admin list carries
+  `failover` for each poller, and `GET /api/hosts/{host_id}/poller` gives
+  `failover_from_poller_id`.
+
+**No data is not down.** With failover **None**, an offline poller's hosts
+get no poll rows, so they are never reported down, and their availability
+stays in the last state seen. The Devices tab says why their data is old
+("Polled by North campus, which is offline: no new data since it last
+checked in"). A host that went down during the outage is reported when the
+poller is back.
 
 A disabled poller polls nothing: its hosts are polled centrally again, as
-before they were assigned. An offline poller's hosts are not taken over by
-central automatically.
+before they were assigned (that is not a failover).
 
 ## When central is unreachable
 
@@ -224,7 +260,8 @@ clock when a result is stored, so an old reading cannot be put back in time.
 - Deleting a poller deletes its assignments: its groups and hosts are
   polled centrally.
 - `GET /api/monitoring/polls` rows carry `poller` (`{id, name, state,
-  last_seen_at}`, or `null` when polled centrally).
+  last_seen_at, failover}` of the assigned poller, or `null` when polled
+  centrally).
 
 ## Permissions
 
@@ -240,10 +277,12 @@ clock when a result is stored, so an old reading cannot be put back in time.
 - No SSH / CLI reads from a poller: the VPN session counts and route tables
   of a remotely polled host come from SNMP only (Cisco IPsec tunnels are
   read over SNMP), and route churn is not tracked for it.
-- No flow, syslog or trap collection at the poller, no synthetic probes or
-  path tests from it, and no automatic failover of a dead poller's hosts
-  to central (see `TODO.md`).
-- One poller per group or host; no poller pairs.
+- No flow, syslog or trap collection at the poller, and no synthetic probes
+  or path tests from it.
+- One poller per group or host; a failover goes to one backup poller or to
+  central, never down a chain of backups.
+- The **Monitored by** filter of the Devices tab follows the assignment
+  (`remote`), not a failover in progress.
 - The agent is not checked against a live remote site in this repository's
   tests: they use a faked HTTP client and a faked collection.
 
@@ -256,4 +295,5 @@ clock when a result is stored, so an old reading cannot be put back in time.
 | `ConnectError` / `certificate verify failed` | central is not reachable, or its certificate is not trusted: give `--ca-bundle` with the CA that signed it |
 | The poller is **Online** but its hosts show no new polls | no host is assigned (the list's **Hosts** column), monitoring is off, or the hosts' address awaits an admin's confirmation |
 | Results are refused (`central_rejected` in the counts) | the host was moved to another poller or to central since the agent's last work; it corrects itself at the next cycle |
-| `poller_offline` alert | the agent stopped, or cannot reach central: check its logs at the site |
+| `poller_offline` alert | the agent stopped, or cannot reach central: check its logs at the site. Its hosts are polled as its **Failover** says meanwhile |
+| The poller is **Online** again but its hosts are still polled centrally | the failover hand-back waits until it has checked in over one full poll interval since it returned |

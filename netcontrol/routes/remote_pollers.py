@@ -20,8 +20,9 @@ Three routers, registered in ``app.py``:
 A poller's results are processed as a central poll's
 (``monitoring._process_poll_result``, then the host down evaluation) after
 ``remote_poller_protocol.clean_result`` rebuilt each one. A poller can
-write polls only for its own hosts; results for any other host are refused,
-counted and logged. Of several results of one host in a POST only the
+write polls only for its own hosts (those it polls now, after failover, and
+its assigned hosts that failed over: a late post after a gap); results for
+any other host are refused, counted and logged. Of several results of one host in a POST only the
 newest is stored, and one older than ``STALE_AFTER_INTERVALS`` of the
 host's poll intervals is dropped: the stored series (rates, availability
 transitions) are timed by central's clock when they are stored.
@@ -90,15 +91,23 @@ _AUTH_HEADERS = {"WWW-Authenticate": "Bearer"}
 # ── Models ───────────────────────────────────────────────────────────────────
 
 
+FailoverPolicy = Literal["central", "poller", "none"]
+
+
 class PollerCreate(BaseModel):
     name: str = Field(min_length=1, max_length=NAME_MAX)
     description: str = Field(default="", max_length=DESCRIPTION_MAX)
+    failover_policy: FailoverPolicy = "central"
+    backup_poller_id: int | None = None
 
 
 class PollerUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=NAME_MAX)
     description: str | None = Field(default=None, max_length=DESCRIPTION_MAX)
     enabled: bool | None = None
+    # Both or neither: the policy (``poller`` needs ``backup_poller_id``).
+    failover_policy: FailoverPolicy | None = None
+    backup_poller_id: int | None = None
 
 
 class GroupPollerUpdate(BaseModel):
@@ -120,8 +129,10 @@ def _new_token() -> tuple[str, str, str]:
     return plaintext, digest, plaintext[: len(TOKEN_PREFIX) + 6]
 
 
-def _public(row: dict, state_name: str, host_count: int) -> dict:
-    """A poller row as the admin API answers it (never the token hash)."""
+def _public(row: dict, state_name: str, host_count: int, failover: dict | None = None) -> dict:
+    """A poller row as the admin API answers it (never the token hash).
+    ``failover``: where its hosts are polled while it is failed
+    (``remote_pollers.failover_info``), else None."""
     return {
         "id": row["id"],
         "name": row["name"],
@@ -138,7 +149,19 @@ def _public(row: dict, state_name: str, host_count: int) -> dict:
         "last_counts": row["last_counts"],
         "last_error": row["last_error"],
         "host_count": host_count,
+        "failover_policy": row["failover_policy"],
+        "backup_poller_id": row["backup_poller_id"],
+        "failover": failover,
     }
+
+
+async def _failovers(now: float) -> dict[int, dict]:
+    """``{failed poller id: failover_info}`` of the pollers failed over now."""
+    _groups, _own, pollers = await db.get_poller_assignment_rows()
+    routes = remote_pollers.failover_routes(
+        pollers, now, remote_pollers.offline_after_seconds(), remote_pollers.interval_seconds()
+    )
+    return {pid: remote_pollers.failover_info(to, pollers) for pid, to in routes.items()}
 
 
 async def _host_counts() -> dict[int, int]:
@@ -153,8 +176,9 @@ async def _host_counts() -> dict[int, int]:
 
 async def _poller_payload(row: dict) -> dict:
     counts = await _host_counts()
-    state_name = remote_pollers.poller_state(row, time.time(), remote_pollers.offline_after_seconds())
-    return _public(row, state_name, counts.get(row["id"], 0))
+    now = time.time()
+    state_name = remote_pollers.poller_state(row, now, remote_pollers.offline_after_seconds())
+    return _public(row, state_name, counts.get(row["id"], 0), (await _failovers(now)).get(row["id"]))
 
 
 async def _require_poller(poller_id: int) -> dict:
@@ -178,20 +202,43 @@ async def _check_poller_id(poller_id: int | None) -> None:
         raise HTTPException(status_code=400, detail=_POLLER_NOT_FOUND)
 
 
+async def _check_failover(policy: str, backup_id: int | None, self_id: int | None = None) -> tuple[str, int | None]:
+    """``(policy, backup poller id or None)`` to store: the ``poller``
+    policy needs a backup that exists and is not the poller itself; the
+    others keep no backup."""
+    if policy != remote_pollers.FAILOVER_POLLER:
+        return policy, None
+    if backup_id is None:
+        raise HTTPException(status_code=400, detail="Choose a backup poller")
+    if self_id is not None and backup_id == self_id:
+        raise HTTPException(status_code=400, detail="A poller cannot be its own backup")
+    await _check_poller_id(backup_id)
+    return policy, backup_id
+
+
+def _failover_detail(policy: str, backup_id: int | None) -> str:
+    return f"failover=poller:{backup_id}" if policy == remote_pollers.FAILOVER_POLLER else f"failover={policy}"
+
+
 # ── Admin API ────────────────────────────────────────────────────────────────
 
 
 @admin_router.get("/api/admin/remote-pollers")
 @scoped("admin")
 async def list_pollers() -> dict:
-    """Every poller with its state (online, offline, disabled, never) and
-    how many hosts it is assigned."""
+    """Every poller with its state (online, offline, disabled, never), how
+    many hosts it is assigned, its failover policy and, while it is failed
+    over, where its hosts are polled."""
     rows = await db.list_remote_pollers()
     counts = await _host_counts()
     now = time.time()
     threshold = remote_pollers.offline_after_seconds()
+    failovers = await _failovers(now)
     return {
-        "pollers": [_public(r, remote_pollers.poller_state(r, now, threshold), counts.get(r["id"], 0)) for r in rows],
+        "pollers": [
+            _public(r, remote_pollers.poller_state(r, now, threshold), counts.get(r["id"], 0), failovers.get(r["id"]))
+            for r in rows
+        ],
         "offline_after_seconds": threshold,
         "allow_http": truthy(os.getenv(ALLOW_HTTP_ENV)),
     }
@@ -202,13 +249,22 @@ async def list_pollers() -> dict:
 async def create_poller(body: PollerCreate, request: Request) -> dict:
     """Register a poller; its token is in this answer and never again."""
     name = await _check_name(body.name)
+    policy, backup_id = await _check_failover(body.failover_policy, body.backup_poller_id)
     token, digest, prefix = _new_token()
-    poller_id = await db.create_remote_poller(name, body.description.strip(), digest, prefix, _session_user(request))
+    poller_id = await db.create_remote_poller(
+        name,
+        body.description.strip(),
+        digest,
+        prefix,
+        _session_user(request),
+        failover_policy=policy,
+        backup_poller_id=backup_id,
+    )
     await _audit(
         "monitoring",
         "remote_poller.created",
         user=_session_user(request),
-        detail=f"poller_id={poller_id} name={name}",
+        detail=f"poller_id={poller_id} name={name} {_failover_detail(policy, backup_id)}",
         correlation_id=_corr_id(request),
     )
     return {"poller": await _poller_payload(await _require_poller(poller_id)), "token": token}
@@ -217,12 +273,19 @@ async def create_poller(body: PollerCreate, request: Request) -> dict:
 @admin_router.put("/api/admin/remote-pollers/{poller_id}")
 @scoped("admin")
 async def update_poller(poller_id: int, body: PollerUpdate, request: Request) -> dict:
-    """Rename, describe, enable or disable a poller. A disabled poller is
-    refused at once and its hosts are polled centrally."""
+    """Rename, describe, enable or disable a poller, or set its failover
+    policy (``central``, ``poller`` with ``backup_poller_id``, ``none``). A
+    disabled poller is refused at once and its hosts are polled centrally."""
     row = await _require_poller(poller_id)
     name = await _check_name(body.name, poller_id) if body.name is not None else None
     description = body.description.strip() if body.description is not None else None
-    await db.update_remote_poller(poller_id, name=name, description=description, enabled=body.enabled)
+    failover: tuple[str, int | None] | None = None
+    if body.failover_policy is not None or body.backup_poller_id is not None:
+        policy = body.failover_policy or remote_pollers.FAILOVER_POLLER
+        failover = await _check_failover(policy, body.backup_poller_id, poller_id)
+    await db.update_remote_poller(
+        poller_id, name=name, description=description, enabled=body.enabled, failover=failover
+    )
     if body.enabled is not None and body.enabled != row["enabled"]:
         await _audit(
             "monitoring",
@@ -233,12 +296,20 @@ async def update_poller(poller_id: int, body: PollerUpdate, request: Request) ->
         )
         if not body.enabled:
             await remote_pollers.resolve_offline(poller_id)
-    if (name is not None and name != row["name"]) or (description is not None and description != row["description"]):
+    failover_changed = failover is not None and failover != (row["failover_policy"], row["backup_poller_id"])
+    if (
+        (name is not None and name != row["name"])
+        or (description is not None and description != row["description"])
+        or failover_changed
+    ):
+        detail = f"poller_id={poller_id} name={name or row['name']}"
+        if failover is not None and failover_changed:
+            detail += f" {_failover_detail(*failover)}"
         await _audit(
             "monitoring",
             "remote_poller.updated",
             user=_session_user(request),
-            detail=f"poller_id={poller_id} name={name or row['name']}",
+            detail=detail,
             correlation_id=_corr_id(request),
         )
     return {"poller": await _poller_payload(await _require_poller(poller_id))}
@@ -329,14 +400,24 @@ async def _host_poller_payload(host: dict) -> dict:
         mode, poller_id = remote_pollers.MODE_CENTRAL, None
     else:
         mode, poller_id = remote_pollers.MODE_POLLER, own[host_id]
-    enabled = [pid for pid, p in pollers.items() if p["enabled"]]
-    effective = remote_pollers.effective_pollers([host], groups, own, enabled).get(host_id)
+    plan = remote_pollers.plan_pollers(
+        [host],
+        groups,
+        own,
+        pollers,
+        time.time(),
+        remote_pollers.offline_after_seconds(),
+        remote_pollers.interval_seconds(),
+    )
+    route = plan.failover.get(host_id)
     return {
         "host_id": host_id,
         "mode": mode,
         "poller_id": poller_id,
         "group_poller_id": groups.get(int(group_id)) if group_id is not None else None,
-        "effective_poller_id": effective,
+        "effective_poller_id": plan.effective.get(host_id),
+        # Its poller is failed: who polls it meanwhile (else None).
+        "failover_from_poller_id": route[0] if route is not None else None,
     }
 
 
@@ -401,16 +482,30 @@ async def _check_in(request: Request, poller: dict, *, counts: dict | None = Non
     address = (request.client.host if request.client else "")[:64]
     version = clean_version(request.headers.get(VERSION_HEADER))
     await db.record_remote_poller_check_in(
-        poller["id"], address=address, agent_version=version or None, counts=counts, error=error
+        poller["id"],
+        address=address,
+        agent_version=version or None,
+        counts=counts,
+        error=error,
+        offline_after=remote_pollers.offline_after_seconds(),
     )
     await remote_pollers.resolve_offline(poller["id"])
 
 
-async def _poller_targets(poller_id: int) -> list[tuple[dict, Any, dict]]:
-    """The poll targets (``monitoring._build_poll_targets``) this poller polls."""
+async def _poller_targets(poller_id: int, *, own_failed_over: bool = False) -> list[tuple[dict, Any, dict]]:
+    """The poll targets (``monitoring._build_poll_targets``) this poller polls
+    now (after failover: a backup's include the hosts it took over, a failed
+    poller's leave out its own). ``own_failed_over``: also the hosts assigned
+    to it that failed over, whose late results are still accepted."""
     targets = await monitoring._build_poll_targets()
-    assigned, _pollers = await remote_pollers.assigned_pollers(t[0] for t in targets)
-    return [t for t in targets if assigned.get(int(t[0]["id"])) == poller_id]
+    plan = await remote_pollers.poller_plan(t[0] for t in targets)
+
+    def mine(host_id: int) -> bool:
+        if plan.effective.get(host_id) == poller_id:
+            return True
+        return own_failed_over and plan.assigned.get(host_id) == poller_id
+
+    return [t for t in targets if mine(int(t[0]["id"]))]
 
 
 @poller_router.get(WORK_PATH, include_in_schema=False)
@@ -506,7 +601,7 @@ async def _store_results(poller: dict, entries: list) -> dict[str, int]:
     }
     if not entries:
         return counts
-    mine = {int(h["id"]): h for h, _cred, _cfg in await _poller_targets(poller["id"])}
+    mine = {int(h["id"]): h for h, _cred, _cfg in await _poller_targets(poller["id"], own_failed_over=True)}
     now = time.time()
     newest: dict[int, tuple[float, Any]] = {}
     rejected: list[int] = []

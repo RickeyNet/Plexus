@@ -285,11 +285,11 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
             {interval && <> · Polled {interval}</>}
           </>
         )}
-        {/* "Monitored by" names the poller already; repeat it only to say it is offline or new. */}
-        {remote && !(poll.monitored_by === 'remote' && poll.poller?.state !== 'offline' && poll.poller?.state !== 'never') && (
+        {/* "Monitored by" names the poller already; repeat it only to say it is offline, new or failed over. */}
+        {remote && (poll.poller?.failover || !(poll.monitored_by === 'remote' && poll.poller?.state !== 'offline' && poll.poller?.state !== 'never')) && (
           <>
             {' · '}
-            <span style={poll.poller?.state === 'offline' ? { color: 'var(--warning)' } : undefined}>{remote}</span>
+            <span style={poll.poller?.state === 'offline' || poll.poller?.failover ? { color: 'var(--warning)' } : undefined}>{remote}</span>
           </>
         )}
       </div>
