@@ -393,6 +393,11 @@ from netcontrol.routes.synthetic_probes import (
 )
 from netcontrol.routes.syslog_rules import router as syslog_rules_router
 from netcontrol.routes.templates import TemplateCreate, TemplateUpdate, router as templates_router
+from netcontrol.routes.tls_certificates import (
+    admin_router as tls_certificates_admin_router,
+    certificate_scan_loop,
+    router as tls_certificates_router,
+)
 from netcontrol.routes.tool_history import router as tool_history_router
 from netcontrol.routes.topology import (
     _calc_interface_utilization,
@@ -1952,6 +1957,7 @@ async def lifespan(app: FastAPI):
             _monitoring_poll_loop,
             path_test_loop,
             probe_scheduler_loop,
+            certificate_scan_loop,
             service_evaluation_loop,
             fdm_poll_loop,
             _alert_escalation_loop,
@@ -3053,6 +3059,14 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(synthetic_probes_admin_router, dependencies=[Depends(require_admin)])
+# Certificate inventory (docs/certificate-monitoring.md): reads follow
+# monitoring access; "check now" and manual entries need monitoring.write;
+# the settings and the per group / host overrides are admin only.
+app.include_router(
+    tls_certificates_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(tls_certificates_admin_router, dependencies=[Depends(require_admin)])
 app.include_router(
     services_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],

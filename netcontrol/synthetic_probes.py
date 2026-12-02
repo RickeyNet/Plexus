@@ -52,6 +52,7 @@ from netcontrol.routes import outbound_http
 from netcontrol.routes.icmp import ping_host
 from netcontrol.routes.net_guard import OutboundRequestError
 from netcontrol.telemetry import redact_text
+from netcontrol.tls_pem import load_der_certificate
 
 # ── Field rules ──────────────────────────────────────────────────────────────
 
@@ -428,14 +429,8 @@ def error_detail(exc: BaseException) -> str:
 
 def cert_expiry_from_der(der: bytes | None) -> datetime | None:
     """The expiry (aware UTC) of a DER certificate, or None."""
-    if not der:
-        return None
-    from cryptography import x509
-
-    try:
-        return x509.load_der_x509_certificate(der).not_valid_after_utc
-    except ValueError:
-        return None
+    cert = load_der_certificate(der)
+    return cert.not_valid_after_utc if cert is not None else None
 
 
 def _cert_expiry_of_ssl_object(ssl_object: Any) -> datetime | None:
@@ -447,9 +442,19 @@ def _cert_expiry_of_ssl_object(ssl_object: Any) -> datetime | None:
         return None
 
 
-def _probe_tls_context(verify: bool) -> ssl.SSLContext:
+def _probe_tls_context(verify: bool, *, check_hostname: bool = True) -> ssl.SSLContext:
     """The TLS context of a TCP probe with ``tls``: the system trust store,
-    or no verification (the certificate is still read)."""
+    or no verification (the certificate is still read). ``check_hostname``
+    false (with ``verify``): the chain is verified against the trust store
+    but not the name (the certificate inventory checks names itself)."""
+    if verify and not check_hostname:
+
+        def build_trust_only() -> ssl.SSLContext:
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False  # the chain is verified; the name is matched by the caller
+            return ctx
+
+        return outbound_http.cached_ssl_context(("probe-tls", True, False), build_trust_only)
     if verify:
         return outbound_http.cached_ssl_context(("probe-tls", True), ssl.create_default_context)
 
@@ -549,15 +554,56 @@ async def check_tcp(probe: dict) -> dict[str, Any]:
             continue
         latency = _elapsed_ms(started)
         expires = _cert_expiry_of_ssl_object(writer.get_extra_info("ssl_object")) if use_tls else None
-        writer.close()
-        try:
-            async with asyncio.timeout(1.0):
-                await writer.wait_closed()
-        except Exception:  # noqa: BLE001 - closing a finished check
-            pass
+        await _close_quietly(writer)
         detail = "TLS handshake ok" if use_tls else "connected"
         return check_result("up", detail, latency_ms=latency, cert_expires_at=expires)
     return check_result("down", error_detail(last) if last else "connection failed")
+
+
+async def _close_quietly(writer: asyncio.StreamWriter) -> None:
+    writer.close()
+    try:
+        async with asyncio.timeout(1.0):
+            await writer.wait_closed()
+    except Exception:  # noqa: BLE001 - closing a finished check
+        pass
+
+
+def _peer_chain(ssl_object: Any) -> list[bytes]:
+    """The certificates the peer sent (DER, its own first), or only its own
+    when the chain cannot be read."""
+    if ssl_object is None:
+        return []
+    try:
+        chain = [bytes(c) for c in ssl_object.get_unverified_chain() or []]
+    except AttributeError, ValueError, ssl.SSLError:
+        chain = []
+    if not chain:
+        try:
+            leaf = ssl_object.getpeercert(binary_form=True)
+        except AttributeError, ValueError, ssl.SSLError:
+            leaf = None
+        chain = [leaf] if leaf else []
+    return chain
+
+
+async def tls_peer_chain(
+    address: str, port: int, *, server_name: str | None, verify: bool, timeout_s: float
+) -> list[bytes]:
+    """A TLS handshake with ``address`` (an address the caller's guard
+    approved) on ``port`` and the certificate chain the peer sent (DER, its
+    own first). Nothing is sent after the handshake: no request, no
+    credential. ``server_name``: the SNI name (None: none). ``verify``: the
+    chain must verify against the system trust store
+    (``ssl.SSLCertVerificationError`` otherwise); the name is not checked.
+    Raises what the connection raises."""
+    context = _probe_tls_context(verify, check_hostname=False) if verify else _probe_tls_context(False)
+    async with asyncio.timeout(timeout_s):
+        _reader, writer = await asyncio.open_connection(address, port, ssl=context, server_hostname=server_name or "")
+    try:
+        return _peer_chain(writer.get_extra_info("ssl_object"))
+    finally:
+        await _close_quietly(writer)
 
 
 # ── DNS ──────────────────────────────────────────────────────────────────────

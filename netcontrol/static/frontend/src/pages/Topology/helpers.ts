@@ -364,6 +364,11 @@ export function isRemoteUserNode(node: TopologyNode): boolean {
   return node.source === 'meraki' && node.meraki?.kind === 'user';
 }
 
+/** The node's drawn size (vis `size`, about its radius on the canvas). */
+export function nodeSize(node: TopologyNode): number {
+  return isMerakiEndpointNode(node) ? 11 : isRemoteUserNode(node) ? 14 : isManagedNode(node) ? 25 : 18;
+}
+
 /**
  * Integration node kinds whose snapshot key does not read as words. Any other
  * kind (`appliance`, `wan`, `cloud`...) is shown as it is.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import type { DataSet, Network } from 'vis-network/standalone';
 import type { Edge as VisEdge, Node as VisNode, Options as VisOptions } from 'vis-network';
 
@@ -23,7 +23,9 @@ import {
   type StpState,
   type TopologyData,
   type TopologyEdge,
+  type TopologyEntityMonitoring,
   type TopologyHostStatus,
+  type TopologyLinkMonitoring,
   type TopologyNode,
   type UtilizationStreamEdge,
 } from '@/api/topology';
@@ -35,7 +37,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
-import { mixColors, withAlpha } from '@/lib/themeColors';
+import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLinkedParam } from '@/lib/useLinkedParam';
 import { AddToInventoryModal } from './AddToInventoryModal';
@@ -59,8 +61,6 @@ import {
   mapProviders,
   providerLabel,
   isManagedNode,
-  isMerakiEndpointNode,
-  isRemoteUserNode,
   MAP_MIN_HEIGHT,
   mapFillHeight,
   mapPanelsCollide,
@@ -73,6 +73,7 @@ import {
   nodeProvider,
   nodeSearchText,
   nodeShapeOf,
+  nodeSize,
   nodeTitle,
   stpPortKey,
   stpStyle,
@@ -85,6 +86,17 @@ import {
   type TopoThemeColors,
 } from './helpers';
 import { crowdedGroups, fitTitles, labelWidth, siteBoxName, straighten, tidyLabel, tidyTree, type XY } from './layout';
+import {
+  drawNodeMarks,
+  hitMark,
+  indexEntities,
+  indexLinks,
+  linkMark,
+  nodeMarkFromStatus,
+  nodeMonitoringMark,
+  type MarkHit,
+} from './monitoringOverlay';
+import { MonitoringLegend } from './MonitoringLegend';
 import { TopologyNetwork, seedPosition } from './networkSync';
 import { distanceToRoute, routeSourceLinks, traceRoute } from './routes';
 import { EdgeDetails } from './EdgeDetails';
@@ -136,6 +148,8 @@ interface MapHandlers {
   dragEnd(params: MapPointerParams): void;
   context(params: MapPointerParams): void;
   draw(ctx: CanvasRenderingContext2D): void;
+  /** Over the nodes: the status overlay's monitoring marks. */
+  drawOver(ctx: CanvasRenderingContext2D): void;
 }
 
 interface SearchResult {
@@ -357,6 +371,14 @@ export function Topology() {
   // A pasted URL or UNC path searches for its host, here and in the local match.
   const deepSearch = useTopologyDeepSearch(hasDeepSearch ? searchTerms(debouncedSearch).join(' ') : '');
   const statusByHostRef = useRef<Map<number, TopologyHostStatus>>(new Map());
+  // Status overlay monitoring state of the links (by edge id) and the
+  // integration devices, and the marks drawn last frame that lead to alerts.
+  const linkStatusRef = useRef<Map<number | string, TopologyLinkMonitoring>>(new Map());
+  const entityStatusRef = useRef<Map<string, TopologyEntityMonitoring>>(new Map());
+  const markHitsRef = useRef<MarkHit[]>([]);
+  // The map background, read once per theme: it rings each mark and is the glyph colour.
+  const markInkRef = useRef<{ theme: TopoThemeColors | null; ink: string }>({ theme: null, ink: '' });
+  const navigate = useNavigate();
 
   // Hook up theme colors once on mount.
   useEffect(() => {
@@ -500,6 +522,9 @@ export function Topology() {
   useEffect(() => {
     if (!statusOverlay) {
       statusByHostRef.current = new Map();
+      linkStatusRef.current = new Map();
+      entityStatusRef.current = new Map();
+      markHitsRef.current = [];
       refreshNodeStyles();
       refreshEdgeStyles();
       return;
@@ -507,6 +532,8 @@ export function Topology() {
     const next = new Map<number, TopologyHostStatus>();
     for (const h of overlayStatusQuery.data?.hosts ?? []) next.set(h.host_id, h);
     statusByHostRef.current = next;
+    linkStatusRef.current = indexLinks(overlayStatusQuery.data);
+    entityStatusRef.current = indexEntities(overlayStatusQuery.data?.entities);
     refreshNodeStyles();
     refreshEdgeStyles();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -637,7 +664,8 @@ export function Topology() {
       shape: iconUrl ? 'circularImage' : nodeShapeOf(n),
       image: iconUrl,
       color: overlay.color,
-      size: isMerakiEndpointNode(n) ? 11 : isRemoteUserNode(n) ? 14 : isManagedNode(n) ? 25 : 18,
+      opacity: overlay.opacity ?? 1,
+      size: nodeSize(n),
       borderWidth: overlay.borderWidth,
       borderWidthSelected: 4,
       shapeProperties: { borderDashes: isManagedNode(n) ? false : [5, 5] },
@@ -674,7 +702,17 @@ export function Topology() {
     return node;
   }
 
-  function nodeOverlayProps(n: TopologyNode, tc: TopoThemeColors) {
+  // The node's monitoring state while the status overlay is on.
+  function monitoringMark(n: TopologyNode) {
+    if (!statusOverlay) return null;
+    const host = typeof n.id === 'number' ? statusByHostRef.current.get(n.id)?.monitoring : undefined;
+    return nodeMonitoringMark(n, host, entityStatusRef.current);
+  }
+
+  function nodeOverlayProps(
+    n: TopologyNode,
+    tc: TopoThemeColors,
+  ): { color: ReturnType<typeof nodeColor>; borderWidth: number; shadowColor: string; shadowSize: number; opacity?: number } {
     const baseColor = nodeColor(n, tc);
     const baseBorder = integrationProblem(n) ? 4 : isManagedNode(n) ? 2.5 : 1.5;
     const pctRaw = n.ipam_utilization_pct;
@@ -690,6 +728,29 @@ export function Topology() {
         borderWidth: n.in_inventory ? 5 : 3,
         shadowColor: utilShadow(pct, tc.status),
         shadowSize: n.in_inventory ? 22 : 12,
+      };
+    }
+
+    // Monitoring state next: a down (root cause) or degraded device gets a
+    // thick ring, one unreachable behind a down host is dimmed. The marks
+    // drawn beside the node (drawMonitoringMarks) carry the shapes.
+    const mark = monitoringMark(n);
+    if (mark && (mark.reach === 'down' || mark.reach === 'degraded')) {
+      const ring = mark.reach === 'down' ? tc.status.danger : tc.status.warning;
+      return {
+        color: withBorder(baseColor, ring),
+        borderWidth: n.in_inventory ? 5 : 3,
+        shadowColor: withAlpha(ring, 0.5),
+        shadowSize: n.in_inventory ? 22 : 12,
+      };
+    }
+    if (mark?.reach === 'unreachable') {
+      return {
+        color: withBorder(baseColor, tc.status.muted),
+        borderWidth: baseBorder,
+        shadowColor: withAlpha(tc.status.muted, 0.2),
+        shadowSize: 4,
+        opacity: 0.4,
       };
     }
 
@@ -794,8 +855,9 @@ export function Topology() {
     const statusHex = !stpStl && !hasUtil ? edgeStatusColor(edge, tc.status) : null;
     const statusShadow = statusHex ? withAlpha(statusHex, 0.4) : null;
 
-    return {
+    const props = {
       label,
+      title: label,
       color: stpStl
         ? stpStl.color
         : (utilColorOverride || (statusHex ? { color: statusHex, highlight: statusHex, hover: statusHex, opacity: 0.9 } : (linkStatusColor ?? protocolColor))),
@@ -804,6 +866,22 @@ export function Topology() {
       shadowColor: stpStl
         ? stpStl.shadow
         : (hasUtil ? utilShadow(utilPct, tc.status) : (statusShadow ?? baseProtocolShadow)),
+    };
+    // Monitoring state of the link (status overlay): a down end draws it
+    // dotted in the danger colour, a critical interface draws it wider; the
+    // label and tooltip say which. STP keeps its own styling.
+    const link = statusOverlay && !stpStl ? linkMark(linkStatusRef.current.get(edge.id)) : null;
+    if (!link) return props;
+    const tags = [link.down ? 'DOWN' : '', link.critical ? 'CRITICAL' : ''].filter(Boolean).join(' ');
+    const down = tc.status.danger;
+    return {
+      ...props,
+      label: tags ? `${props.label ? props.label + ' ' : ''}[${tags}]` : props.label,
+      title: [props.label, ...link.lines].filter(Boolean).join('\n'),
+      color: link.down ? { color: down, highlight: down, hover: down, opacity: 1 } : props.color,
+      width: Math.max(props.width, link.down ? 4 : 0) + (link.critical ? 2 : 0),
+      dashes: link.down ? [2, 6] : props.dashes,
+      shadowColor: link.down ? withAlpha(down, 0.5) : props.shadowColor,
     };
   }
 
@@ -826,7 +904,7 @@ export function Topology() {
       shadow: glow(overlay.shadowColor, 6),
       font: { size: 9, color: tc.edgeFont, strokeWidth: 2, strokeColor: tc.edgeFontStroke, align: 'middle' },
       smooth: edgeSmooth(e, roundness),
-      title: fullLabel || undefined,
+      title: overlay.title || undefined,
     } as VisEdge;
   }
 
@@ -1021,6 +1099,7 @@ export function Topology() {
     network.on('dragEnd', (params: MapPointerParams) => mapHandlersRef.current.dragEnd(params));
     network.on('oncontext', (params: MapPointerParams) => mapHandlersRef.current.context(params));
     network.on('beforeDrawing', (ctx: CanvasRenderingContext2D) => mapHandlersRef.current.draw(ctx));
+    network.on('afterDrawing', (ctx: CanvasRenderingContext2D) => mapHandlersRef.current.drawOver(ctx));
     refreshCrowdedSites();
 
     if (isHier) {
@@ -1090,9 +1169,38 @@ export function Topology() {
 
   // ── Map event handlers (bound once per instance, see renderGraph) ──────
 
+  // The status overlay's marks beside the nodes, drawn over them each
+  // frame; the ones that lead to alerts are kept for the click handler.
+  function drawMonitoringMarks(ctx: CanvasRenderingContext2D) {
+    const network = networkRef.current;
+    markHitsRef.current = [];
+    if (!network || !statusOverlay || (!statusByHostRef.current.size && !entityStatusRef.current.size)) return;
+    const tc = themeRef.current ?? getTopoThemeColors();
+    if (markInkRef.current.theme !== tc) markInkRef.current = { theme: tc, ink: themeColor('--bg', '#101010') };
+    const marked: [TopologyNode, NonNullable<ReturnType<typeof monitoringMark>>][] = [];
+    for (const meta of nodeMetaRef.current.values()) {
+      const mark = monitoringMark(meta.raw);
+      if (mark) marked.push([meta.raw, mark]);
+    }
+    if (!marked.length) return;
+    const positions = network.getPositions(marked.map(([n]) => n.id as never));
+    const hits: MarkHit[] = [];
+    for (const [n, mark] of marked) {
+      const at = positions[n.id as never];
+      if (at) hits.push(...drawNodeMarks(ctx, at, nodeSize(n), mark, tc.status, markInkRef.current.ink));
+    }
+    markHitsRef.current = hits;
+  }
+
   function handleMapClick(params: MapPointerParams) {
     if (pathModeRef.current) {
       if (params.nodes.length > 0) togglePathPick(nodePick(params.nodes[0]));
+      return;
+    }
+    // An alert badge (or a down / unreachable mark) opens that device's alerts.
+    const hit = hitMark(markHitsRef.current, params.pointer.canvas);
+    if (hit) {
+      void navigate(hit.href);
       return;
     }
     if (params.nodes.length > 0) {
@@ -1164,6 +1272,7 @@ export function Topology() {
     dragEnd: handleMapDragEnd,
     context: handleMapContext,
     draw: drawMerakiSites,
+    drawOver: drawMonitoringMarks,
   };
   const mapHandlersRef = useRef(mapHandlers);
   mapHandlersRef.current = mapHandlers;
@@ -1537,7 +1646,7 @@ export function Topology() {
       return {
         id: e.id,
         label: displayLabel,
-        title: fullLabel || undefined,
+        title: overlay.title || undefined,
         color: overlay.color,
         width: overlay.width,
         dashes: overlay.dashes,
@@ -1565,6 +1674,7 @@ export function Topology() {
       return {
         id: n.id,
         color: overlay.color,
+        opacity: overlay.opacity ?? 1,
         borderWidth: overlay.borderWidth,
         shadow: glow(overlay.shadowColor, overlay.shadowSize),
         title: nodeTooltip(n),
@@ -1577,8 +1687,12 @@ export function Topology() {
   // A node's tooltip, with its findings while the status overlay is on.
   function nodeTooltip(n: TopologyNode): string {
     const baseTitle = nodeTitle(n);
-    const statusTitle =
-      statusOverlay && typeof n.id === 'number' ? formatStatusTooltip(statusByHostRef.current.get(n.id)) : '';
+    const statusTitle = [
+      ...(monitoringMark(n)?.lines ?? []),
+      statusOverlay && typeof n.id === 'number' ? formatStatusTooltip(statusByHostRef.current.get(n.id)) : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
     return statusTitle ? `${baseTitle}\n\n${statusTitle}` : baseTitle;
   }
 
@@ -2714,6 +2828,7 @@ export function Topology() {
               stpStateByPort={stpStateRef.current}
               onClose={() => setDetailsNode(null)}
               searchText={appliedSearch}
+              monitoring={statusOverlay ? nodeMarkFromStatus(detailsNode, overlayStatusQuery.data) : null}
               onAddToInventory={(n) => setAddInvTarget(n)}
               onCategoryUpdated={(hostId, newCategory) => {
                 // Write to the unfiltered graph: `data` may be a source-filtered view.
@@ -2803,16 +2918,20 @@ export function Topology() {
                 <span className="topology-legend-item"><span className="topology-legend-ring" style={{ borderColor: 'var(--warning)' }} /> Medium / drift</span>
                 <span className="topology-legend-item"><span className="topology-legend-ring" style={{ borderColor: 'var(--info)' }} /> Low / info</span>
               </span>
+              <MonitoringLegend />
               {overlayStatusQuery.isPending && (
                 <span className="text-muted" style={{ marginLeft: 'auto', fontSize: '0.8rem' }}>
                   Loading status…
                 </span>
               )}
-              {overlayStatusQuery.data && overlayStatusQuery.data.hosts.length === 0 && (
-                <span className="text-muted" style={{ marginLeft: 'auto', fontSize: '0.8rem' }}>
-                  All devices clean - no open findings, drift, or errors.
-                </span>
-              )}
+              {overlayStatusQuery.data &&
+                overlayStatusQuery.data.hosts.length === 0 &&
+                !overlayStatusQuery.data.links?.length &&
+                !overlayStatusQuery.data.entities?.length && (
+                  <span className="text-muted" style={{ marginLeft: 'auto', fontSize: '0.8rem' }}>
+                    All devices clean - no open findings, drift, errors, alerts or devices down.
+                  </span>
+                )}
             </>
           )}
           {utilOverlay && data.edges.length > 0 && data.edges.every((e) => e.utilization == null) && (

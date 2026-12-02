@@ -51,6 +51,7 @@ const ErrorTrendingTab = lazyNamed(() => import('./ErrorTrendingTab'), 'ErrorTre
 const FlowTab = lazyNamed(() => import('./FlowTab'), 'FlowTab');
 const HardwareTab = lazyNamed(() => import('./HardwareTab'), 'HardwareTab');
 const QosTab = lazyNamed(() => import('./QosTab'), 'QosTab');
+const DeviceCertificates = lazyNamed(() => import('@/pages/Monitoring/DeviceCertificates'), 'DeviceCertificates');
 
 const ALL_TABS = [
   { id: 'overview', label: 'Overview' },
@@ -62,6 +63,7 @@ const ALL_TABS = [
   { id: 'syslog', label: 'Syslog' },
   { id: 'qos', label: 'QoS' },
   { id: 'hardware', label: 'Hardware' },
+  { id: 'certificates', label: 'Certificates' },
   { id: 'changelog', label: 'Changelog' },
 ] as const;
 type TabId = (typeof ALL_TABS)[number]['id'];
@@ -102,6 +104,10 @@ const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   hardware: {
     title: 'Hardware Components',
     text: 'The chassis, modules, power supplies, fans and transceivers read from this device, each with its serial, and every change to them: a module installed, removed, moved or replaced, or a new firmware revision. Newest change first.',
+  },
+  certificates: {
+    title: 'TLS Certificates of This Device',
+    text: 'The certificate the device presents on each checked management port (443 by default), with its expiry, issuer, key and whether it is trusted, plus manual entries and OPNsense certificates of this host. Check now reads them at once.',
   },
   changelog: {
     title: 'Changes to This Host',
@@ -266,6 +272,7 @@ export function DeviceDetail() {
           )}
           {tab === 'qos' && <QosTab hostId={hostId} range={range} />}
           {tab === 'hardware' && <HardwareTab hostId={hostId} />}
+          {tab === 'certificates' && <DeviceCertificates hostId={hostId} />}
           {tab === 'changelog' && <ChangelogPanel objectType="host" objectId={hostId} title={null} />}
         </Suspense>
       </div>

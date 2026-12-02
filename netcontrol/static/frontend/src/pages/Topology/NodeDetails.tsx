@@ -35,6 +35,8 @@ import {
 } from './HostDataTabs';
 import { canAddToInventory } from './inventoryAdd';
 import { MerakiDetails } from './MerakiDetails';
+import { MonitoringSummary } from './MonitoringSummary';
+import type { NodeMonitoringMark } from './monitoringOverlay';
 import { isOpnsenseDevice } from './opnsenseRules';
 import { OpnsenseRulesTab } from './OpnsenseRulesTab';
 import {
@@ -55,6 +57,8 @@ interface Props {
   onCategoryUpdated: (hostId: number, newCategory: string) => void;
   /** Active map search text, so matching Meraki rows can be highlighted. */
   searchText?: string;
+  /** The device's monitoring state while the status overlay is on. */
+  monitoring?: NodeMonitoringMark | null;
 }
 
 // 'aws' is the secondary AWS tab of a node whose primary reference is another
@@ -133,6 +137,7 @@ export function NodeDetails({
   onAddToInventory,
   onCategoryUpdated,
   searchText,
+  monitoring,
 }: Props) {
   // A Meraki-only device has nothing behind the inventory tabs, so it opens
   // straight on its Meraki details.
@@ -310,6 +315,8 @@ export function NodeDetails({
             ×
           </button>
         </div>
+
+        {monitoring && <MonitoringSummary mark={monitoring} />}
 
         <TabBar
           size="sm"

@@ -119,18 +119,26 @@ CERTIFICATE_TIER_SEVERITY: dict[str, str] = {"expiring": "warning", "critical": 
 _CERTIFICATE_STATES = {"valid": "up", "expiring": "degraded", "critical": "degraded", "expired": "degraded"}
 
 
-def certificate_tier(valid_to: float | None, now: float | None) -> str:
+def certificate_tier(
+    valid_to: float | None,
+    now: float | None,
+    *,
+    warning_days: int = CERTIFICATE_WARNING_DAYS,
+    critical_days: int = CERTIFICATE_CRITICAL_DAYS,
+) -> str:
     """The expiry tier of a certificate valid until ``valid_to`` at ``now``
     (both Unix seconds): ``valid``, ``expiring``, ``critical``, ``expired``,
-    or ``unknown`` when either is not known."""
+    or ``unknown`` when either is not known. ``warning_days`` /
+    ``critical_days``: the thresholds (the certificate inventory's
+    settings; the fixed ones by default)."""
     if valid_to is None or now is None:
         return "unknown"
     left = valid_to - now
     if left <= 0:
         return "expired"
-    if left <= CERTIFICATE_CRITICAL_DAYS * 86400:
+    if left <= critical_days * 86400:
         return "critical"
-    if left <= CERTIFICATE_WARNING_DAYS * 86400:
+    if left <= warning_days * 86400:
         return "expiring"
     return "valid"
 

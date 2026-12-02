@@ -1003,6 +1003,10 @@ def _suppression_active_local(
     return False
 
 
+# The same match for readers outside the poll (the topology status overlay).
+suppression_active = _suppression_active_local
+
+
 # The built-in poll checks that resolve when a poll reads their value and
 # finds the condition gone: (metric, alert_type) of their dedup key.
 _POLL_STATE_CHECKS: tuple[tuple[str, str], ...] = (
@@ -1077,6 +1081,12 @@ async def _load_critical_sets(auto: bool, host_id: int | None = None) -> dict[in
 async def _critical_sets() -> dict[int, interface_rules.CriticalSet]:
     auto = _critical_links_auto()
     return await _CRITICAL_CACHE.get_or_build(auto, lambda: _load_critical_sets(auto))
+
+
+async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
+    """The critical interfaces of every host (cached), for readers outside
+    the poll (the topology status overlay)."""
+    return await _critical_sets()
 
 
 def _interface_table_read(res: dict) -> bool:
@@ -1606,6 +1616,7 @@ async def _run_retention_cleanup_throttled() -> None:
         # Wireless AP samples with the raw polls, AP state changes with the SLA rollups.
         await db.purge_wireless_data(retention_days, sla_retention_days)
         await db.purge_dhcp_pool_samples(retention_days)
+        await db.purge_tls_certificates(sla_retention_days)
     except Exception as exc:
         LOGGER.warning("monitoring: retention cleanup failed: %s", redact_value(_exc_text(exc)))
 

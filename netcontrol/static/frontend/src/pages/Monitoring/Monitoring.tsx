@@ -20,10 +20,22 @@ const SlaTab = lazyNamed(() => import('./SlaTab'), 'SlaTab');
 const ServicesTab = lazyNamed(() => import('./ServicesTab'), 'ServicesTab');
 const AvailabilityTab = lazyNamed(() => import('./AvailabilityTab'), 'AvailabilityTab');
 const CapacityTab = lazyNamed(() => import('./CapacityTab'), 'CapacityTab');
+const CertificatesTab = lazyNamed(() => import('./CertificatesTab'), 'CertificatesTab');
 const WirelessTab = lazyNamed(() => import('./WirelessTab'), 'WirelessTab');
 const ConfigureTab = lazyNamed(() => import('./ConfigureTab'), 'ConfigureTab');
 
-type Tab = 'devices' | 'alerts' | 'events' | 'security' | 'sla' | 'services' | 'availability' | 'capacity' | 'configure';
+type Tab =
+  | 'devices'
+  | 'alerts'
+  | 'events'
+  | 'security'
+  | 'sla'
+  | 'services'
+  | 'availability'
+  | 'capacity'
+  | 'certificates'
+  | 'wireless'
+  | 'configure';
 
 const BASE = '/monitoring';
 
@@ -41,6 +53,7 @@ const TABS: { key: Tab; label: string; feature: string | string[] }[] = [
   { key: 'services', label: 'Services', feature: 'monitoring' },
   { key: 'availability', label: 'Availability', feature: 'monitoring' },
   { key: 'capacity', label: 'Capacity', feature: 'monitoring' },
+  { key: 'certificates', label: 'Certificates', feature: 'monitoring' },
   { key: 'wireless', label: 'Wireless', feature: 'monitoring' },
   { key: 'configure', label: 'Configure', feature: CONFIGURE_FEATURES },
 ];
@@ -81,6 +94,7 @@ export function Monitoring() {
         {tab === 'services' && <ServicesTab />}
         {tab === 'availability' && <AvailabilityTab />}
         {tab === 'capacity' && <CapacityTab />}
+        {tab === 'certificates' && <CertificatesTab />}
         {tab === 'wireless' && <WirelessTab />}
         {tab === 'configure' && <ConfigureTab />}
       </Suspense>

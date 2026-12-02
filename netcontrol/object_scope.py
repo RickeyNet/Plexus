@@ -167,6 +167,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.dhcp_pools:router",
     "netcontrol.routes.wireless:router",
     "netcontrol.routes.synthetic_probes:router",
+    "netcontrol.routes.tls_certificates:router",
     "netcontrol.routes.services:router",
     "netcontrol.routes.syslog_rules:router",
     "netcontrol.routes.cato_egress_check:router",

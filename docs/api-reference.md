@@ -520,6 +520,22 @@ A named set of inventory hosts, interfaces and probes with a status, an availabi
 | DELETE | `/api/monitoring/services/{id}` | `monitoring.write`. Deletes the service and its history |
 | POST   | `/api/monitoring/services/evaluate` | Admin. Evaluates the status and SLA of every service now: `{"services": n, "evaluated_at"}` |
 
+### Certificate inventory
+The TLS certificates of inventory hosts (read by a scheduled TLS handshake on the configured ports), manual entries, and the OPNsense certificates the topology availability tracker follows (read only). Reads need the `monitoring` feature; check now and manual entries need `monitoring.write` and are audited (`monitoring` / `certificate.*`); settings and overrides are admin only. A certificate follows its inventory host's object scope; one with no host is for unrestricted callers only (`404` otherwise). See [certificate-monitoring.md](certificate-monitoring.md).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/certificates` | `host_id` (optional: one host's). `{"certificates": [...], "warning_days", "critical_days", "enabled"}`, fewest days left first (no end date last). Each has `key` (`scan:<id>`, `manual:<id>`, `opnsense:<source>:<entity>`), `id` (null for OPNsense), `source` (`scan`, `manual`, `opnsense`), `host_id`, `hostname`, `ip_address`, `port`, `name`, `location`, `notes`, `status` (`ok`, `missing`: no longer served, `manual`, `tracked`), `detail`, `subject`, `common_name`, `issuer`, `issuer_common_name`, `sans` (`DNS:` / `IP:` entries), `serial` (hex), `signature_algorithm`, `signature_hash`, `key_type`, `key_bits`, `not_before`, `not_after`, `days_left`, `tier` (`valid`, `expiring`, `critical`, `expired`, `unknown`), `fingerprint_sha256`, `trusted` (null when not checked), `self_signed`, `name_matches`, `weak` (findings), `covered_by` (`probe '<name>'` or `OPNsense` when that already alerts on the expiry), `first_seen_at`, `last_seen_at`, `last_checked_at`, `changed_at`, `created_by`, `read_only` |
+| GET    | `/api/monitoring/certificates/{id}` | One certificate plus `chain` (the certificates the device sent, leaf first: `subject`, `issuer`, `not_after`, `fingerprint_sha256`, `key_type`, `key_bits`, `signature_algorithm`, `self_signed`, `is_ca`), `changes` (replacements newest first, at most 10: `changed_at`, `old_fingerprint`, `new_fingerprint`, `old_not_after`, `new_not_after`, `old_issuer`, `new_issuer`) and `schedule` (`next_scan_at`, `last_scan_at`, `last_result`; null without a host) |
+| POST   | `/api/monitoring/certificates/hosts/{host_id}/check` | `monitoring.write`, the host readable. Checks the host now: `{"host_id", "skipped", "ports": [{"port", "status" (`ok`, `missing`, `none`), "detail"}]}`; `skipped` says why a host was not contacted (opted out, address awaiting confirmation, refused by the outbound address check) |
+| POST   | `/api/monitoring/certificates` | `monitoring.write`. A manual entry from `name` (1 to 120), `not_after` (ISO date or time), `host_id` (optional, must be writable), `location`, `common_name`, `issuer` (up to 500), `notes` (up to 2000). `201` with the entry; `400` for an invalid or unknown field or host |
+| PUT    | `/api/monitoring/certificates/{id}` | `monitoring.write`. Replaces a manual entry's fields; `409` for a checked certificate |
+| DELETE | `/api/monitoring/certificates/{id}` | `monitoring.write`. Deletes an entry and resolves its alerts (a checked certificate comes back at its host's next check) |
+| GET    | `/api/admin/monitoring/certificates/settings` | Admin. `enabled`, `interval_hours`, `concurrency`, `timeout_seconds`, `ports`, `warning_days`, `critical_days`, `weak_alerts`, `change_alerts` |
+| PUT    | `/api/admin/monitoring/certificates/settings` | Admin. Any of those (unknown keys `400`; `ports` 1 to 65535, at most 16; `interval_hours` 1 to 168; `concurrency` 1 to 32; `timeout_seconds` 1 to 30; `warning_days` 1 to 365; `critical_days` 0 to 364 and below `warning_days`). Returns the settings |
+| GET    | `/api/admin/monitoring/certificates/overrides` | Admin. `{"overrides": [{"scope" (`host`, `group`), "host_id", "group_id", "name", "enabled" (true, false: opted out, null: inherited), "ports", "updated_by", "updated_at"}]}` |
+| PUT    | `/api/admin/monitoring/certificates/overrides/{scope}/{id}` | Admin. `scope` `host` or `group`; body `enabled`, `ports` (extra ports, at most 16). `enabled` null with no ports removes the override. Returns the overrides; `404` for an unknown scope, host or group |
+
 ### Meraki alerts
 Near-real-time Meraki alerts from the assurance-alert poll and the webhook receiver. See [meraki-alerts.md](meraki-alerts.md).
 
@@ -578,6 +594,15 @@ Interfaces an operator flags as critical, and alert rules on per-interface metri
 |--------|----------|-------------|
 | GET    | `/api/monitoring/hosts/{host_id}/critical-interfaces` | `monitoring` feature and read access to the host. `{"host_id": 7, "auto_links": false, "interfaces": [{"if_name": "Te1/1/1", "source": "manual"}, {"if_name": "Gi1/0/48", "source": "link"}]}`: `source` `manual` for a flagged interface, `link` for one critical only through a neighbor link (`critical_links_auto` on); sorted by name. `auto_links` is that setting. `404` for an unknown host or one outside the caller's scope |
 | PUT    | `/api/monitoring/hosts/{host_id}/critical-interfaces` | `monitoring.write` and write access to the host. Body `{"if_names": ["Te1/1/1", "Po1"]}` replaces the flagged set: names of 1 to 128 characters after trimming, at most 500, duplicates dropped; anything else is `400`. Answers as the `GET`. Audited (`monitoring` / `critical_interfaces.updated`, the host id and the count) |
+
+### Topology status overlay
+The per-host and per-link state behind the topology map's **Status Overlay**, in one request. See [meraki-topology.md](meraki-topology.md#status-overlay).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/topology/overlay/status` | `topology` feature, object scope (a scoped caller gets its hosts and the links between them, no `entities`). `latest_audit_run_id` and `hosts`: every host with a finding or monitoring state to show, each `{host_id, drift_open, audit_worst, audit_counts, errors_open, errors_worst, monitoring}`. `monitoring`: `reachability` (`up`: not reported down; `down`: a root cause; `unreachable`: behind a down host), `down_since`, `unreachable_behind` (names of the root causes in the caller's groups), `alerts_open` / `alerts_open_worst` (unacknowledged alerts and their worst severity), `alerts_acked` / `alerts_acked_worst` (acknowledged, condition not cleared yet), `suppressed` (a suppression covers every metric), `suppressed_metrics` (the metrics one covers otherwise), `maintenance` (names of the maintenance windows in effect for the host's group; they gate changes and do not mute alerts). `links`: each discovered link (`link_id`, the edge id on the map) with an end down, critical or alerting: `{link_id, down, down_interfaces, critical, critical_interfaces, alerts_open, alerts_open_worst, alerts_acked, alerts_acked_worst}`, read from the newest poll's interface table, the critical interfaces and the open `interface_critical_down` / per-interface rule alerts of its inventory ends. `entities`: the integration devices down or degraded, `{provider, org_ref, entity_id, name, state, alerts_open, muted}` (`alerts_open` 1 while the state alert is open) |
+
+`GET /api/monitoring/alerts` takes `host_id` (the alerts of one host); the Alerts tab reads it from `?host=<id>`.
 
 ### IPsec peers
 The peers the Cisco IPsec tunnel read tracks on a host. See [monitoring.md](monitoring.md#cisco-ipsec-tunnels).

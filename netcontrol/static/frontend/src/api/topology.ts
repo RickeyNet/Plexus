@@ -485,6 +485,32 @@ export function openUtilizationStream(
 export type AuditSeverity = 'critical' | 'high' | 'medium' | 'low' | 'info';
 export type ErrorSeverity = 'critical' | 'high' | 'warning' | 'info';
 
+/** A monitoring alert severity (`monitoring_alerts.severity`). */
+export type MonitoringSeverity = 'critical' | 'warning' | 'info' | string;
+
+/** Open monitoring alerts: unacknowledged, and acknowledged but not cleared. */
+export interface TopologyAlertCounts {
+  alerts_open: number;
+  alerts_open_worst: MonitoringSeverity | null;
+  alerts_acked: number;
+  alerts_acked_worst: MonitoringSeverity | null;
+}
+
+/** A host's monitoring state on the status overlay. */
+export interface TopologyHostMonitoring extends TopologyAlertCounts {
+  /** `down`: a root cause; `unreachable`: down behind `unreachable_behind`; `up`: not reported down. */
+  reachability: 'up' | 'down' | 'unreachable';
+  down_since: string | null;
+  /** The root causes it is behind (only those the caller may see). */
+  unreachable_behind: string[];
+  /** An alert suppression covers every metric of the host. */
+  suppressed: boolean;
+  /** The metrics a suppression covers when not every one. */
+  suppressed_metrics: string[];
+  /** The maintenance windows in effect for the host's group. */
+  maintenance: string[];
+}
+
 export interface TopologyHostStatus {
   host_id: number;
   drift_open: number;
@@ -492,11 +518,34 @@ export interface TopologyHostStatus {
   audit_counts: Partial<Record<AuditSeverity, number>>;
   errors_open: number;
   errors_worst: ErrorSeverity | null;
+  monitoring?: TopologyHostMonitoring;
+}
+
+/** A discovered link (by its edge id) with an end down, critical or alerting. */
+export interface TopologyLinkMonitoring extends TopologyAlertCounts {
+  link_id: number;
+  down: boolean;
+  down_interfaces: string[];
+  critical: boolean;
+  critical_interfaces: string[];
+}
+
+/** An API-collected device (Meraki, Cato, cloud…) down or degraded. */
+export interface TopologyEntityMonitoring {
+  provider: string;
+  org_ref: number;
+  entity_id: string;
+  name: string;
+  state: 'down' | 'degraded' | string;
+  alerts_open: number;
+  muted: boolean;
 }
 
 export interface TopologyOverlayStatus {
   latest_audit_run_id: number | null;
   hosts: TopologyHostStatus[];
+  links?: TopologyLinkMonitoring[];
+  entities?: TopologyEntityMonitoring[];
 }
 
 export function useTopologyOverlayStatus(enabled = true) {

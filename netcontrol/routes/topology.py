@@ -38,6 +38,7 @@ from netcontrol.object_scope import (
 )
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.prefix_index import PrefixIndex
+from netcontrol.routes import topology_monitoring
 from netcontrol.routes.shared import DISCOVERY_RUNS, LIVE_STREAMS, fan_out
 from netcontrol.routes.snmp import (  # noqa: F401
     _discover_neighbors,
@@ -3011,12 +3012,18 @@ async def search_hosts_by_vlan(request: Request, vlan_id: int = Query(..., ge=1,
 async def topology_overlay_status(request: Request):
     """Return per-host status badges for the topology status overlay.
 
-    For every host with at least one open finding/event/drift, returns:
+    For every host with at least one open finding/event/drift or monitoring
+    state to show, returns:
       * `drift_open`:  count of open config_drift_events
       * `audit_worst`: worst severity in audit_findings (from the latest run only)
       * `audit_counts`: dict of severity -> count for that latest run
       * `errors_open`: count of unresolved interface_error_events
       * `errors_worst`: worst severity among unresolved interface_error_events
+      * `monitoring`: reachability, open alerts, suppression and maintenance
+        (``netcontrol.routes.topology_monitoring``)
+
+    Plus `links` (discovered links with an end down, critical or alerting)
+    and `entities` (API-collected devices down or degraded).
     """
     conn = await db.get_db()
     try:
@@ -3083,7 +3090,19 @@ async def topology_overlay_status(request: Request):
     finally:
         await conn.close()
     scope_hosts = await readable_host_ids(request)
+    links = await link_scope(await request_scope(request))
+    monitoring = await topology_monitoring.monitoring_overlay(
+        readable=scope_hosts,
+        group_scope=await group_filter(request),
+        link_visible=links.visible if links is not None else None,
+    )
+    for hid, fields in monitoring["hosts"].items():
+        slot(hid)["monitoring"] = fields
+    for entry in out.values():
+        entry.setdefault("monitoring", topology_monitoring.empty_host_monitoring())
     return {
         "latest_audit_run_id": latest_run_id,
         "hosts": [h for h in out.values() if scope_hosts is None or h["host_id"] in scope_hosts],
+        "links": monitoring["links"],
+        "entities": monitoring["entities"],
     }

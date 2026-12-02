@@ -16,15 +16,19 @@ import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
+import { useParamFilter } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { severityTone, toneColor } from '@/lib/severity';
-import { ROUTE_CHURN, alertsFilter } from './helpers';
+import { ALERTS_HOST_PARAM, ROUTE_CHURN, alertsFilter, parseAlertsHost } from './helpers';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 
 export function AlertsTab() {
   const { alert, confirm } = useDialogs();
+  // A link from another page (the topology map) may open the list on one host.
+  const [hostId, setHostParam] = useParamFilter(ALERTS_HOST_PARAM, parseAlertsHost);
   const [severity, setSeverity] = useState('');
-  const [ackFilter, setAckFilter] = useState<'all' | 'open' | 'ack'>('open');
+  // A host's alerts open with the acknowledged ones still active in view too.
+  const [ackFilter, setAckFilter] = useState<'all' | 'open' | 'ack'>(() => (hostId != null ? 'all' : 'open'));
   const [query, setQuery] = useState('');
   const [routeChurnOnly, setRouteChurnOnly] = useState(false);
   const [selected, setSelected] = useState<Set<number>>(new Set());
@@ -33,7 +37,10 @@ export function AlertsTab() {
   // Every filter runs on the server over all alerts; it sends one page,
   // newest first. A new filter starts again on the newest page.
   const search = useDebouncedValue(query.trim());
-  const filter = alertsFilter({ ackFilter, severity, search, routeChurnOnly });
+  const filter = {
+    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly }),
+    ...(hostId != null ? { host_id: hostId } : {}),
+  };
   const [offset, setOffset] = useFilterOffset(filter);
   const alerts = useMonitoringAlerts({ ...filter, offset });
   const ackMut = useAcknowledgeAlert();
@@ -130,6 +137,11 @@ export function AlertsTab() {
         >
           Route churn
         </button>
+        {hostId != null && (
+          <Badge tone="info" onClick={() => setHostParam(null)} title="Show the alerts of every host">
+            Host: {rows.find((a) => a.host_id === hostId)?.hostname || `#${hostId}`} ×
+          </Badge>
+        )}
       </div>
 
       {alerts.error && !alerts.data ? (

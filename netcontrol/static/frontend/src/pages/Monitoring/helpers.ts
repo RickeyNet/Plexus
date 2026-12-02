@@ -74,6 +74,21 @@ export function slaStatusBadge(status: SlaStatus | null | undefined): { cls: str
 // metric, plus a per-host route history action.
 export const ROUTE_CHURN = 'route_churn';
 
+/** Query parameter of the Alerts tab naming the one host whose alerts it lists. */
+export const ALERTS_HOST_PARAM = 'host';
+
+/** The Alerts tab filtered to one host's alerts (all of them, acknowledged too). */
+export function hostAlertsLink(hostId: number): string {
+  return `/monitoring/alerts?${ALERTS_HOST_PARAM}=${hostId}`;
+}
+
+/** The host id of `?host=`; null when absent or not a positive whole number. */
+export function parseAlertsHost(value: string | null): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const id = Number(value);
+  return id > 0 ? id : null;
+}
+
 /**
  * The server-side filter of the Alerts tab: every control of its toolbar
  * maps to a query parameter of GET /api/monitoring/alerts.

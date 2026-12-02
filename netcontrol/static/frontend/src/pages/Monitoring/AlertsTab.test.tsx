@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type MonitoringAlert, monitoringAlertsPath } from '@/api/monitoring';
 
 import { AlertsTab } from './AlertsTab';
-import { ROUTE_CHURN, alertsFilter } from './helpers';
+import { ROUTE_CHURN, alertsFilter, hostAlertsLink, parseAlertsHost } from './helpers';
 
 // Rendered without a DOM: the offset hook stands in for the pager's last
 // click and the Pager mock records the props the tab gives it.
@@ -14,9 +14,12 @@ const state = vi.hoisted(() => ({
   alertArgs: [] as unknown[],
   pager: null as null | Record<string, unknown>,
   alerts: null as null | MonitoringAlert[],
+  // The `?host=` parameter the tab was opened with.
+  host: null as null | number,
 }));
 
 vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
+vi.mock('@/lib/useLinkedParam', () => ({ useParamFilter: () => [state.host, vi.fn()] }));
 vi.mock('@/components/Pager', () => ({
   Pager: (props: Record<string, unknown>) => {
     state.pager = props;
@@ -57,6 +60,7 @@ beforeEach(() => {
   state.alertArgs = [];
   state.pager = null;
   state.alerts = null;
+  state.host = null;
 });
 
 describe('AlertsTab', () => {
@@ -89,5 +93,28 @@ describe('AlertsTab', () => {
     const html = renderToStaticMarkup(<AlertsTab />);
     expect(html.match(/Still active/g)).toHaveLength(1);
     expect(html).toContain('Cleared:');
+  });
+
+  it('opened on one host (?host=7): asks for its alerts, acknowledged ones too, and names it', () => {
+    state.host = 7;
+    const html = renderToStaticMarkup(<AlertsTab />);
+    expect(state.alertArgs.at(-1)).toEqual({
+      acknowledged: null,
+      severity: '',
+      q: '',
+      metric: '',
+      host_id: 7,
+      offset: 0,
+    });
+    expect(html).toContain('Host: edge-rtr-02.example.com');
+    expect(monitoringAlertsPath({ host_id: 7, acknowledged: null })).toBe('/monitoring/alerts?host_id=7&with_total=true');
+  });
+
+  it('reads only a positive host id from the link', () => {
+    expect(parseAlertsHost('12')).toBe(12);
+    expect(parseAlertsHost(null)).toBeNull();
+    expect(parseAlertsHost('0')).toBeNull();
+    expect(parseAlertsHost('12x')).toBeNull();
+    expect(hostAlertsLink(12)).toBe('/monitoring/alerts?host=12');
   });
 });

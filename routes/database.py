@@ -47,6 +47,9 @@ Tables:
     dhcp_pools             - DHCP pool size, use and alert level per pool, with dhcp_pool_samples (migration 0163)
     synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
                              synthetic_probe_daily (migration 0155)
+    tls_certificates       - certificate inventory: the certificate on each checked port of an inventory host
+                             and manual entries, with tls_certificate_changes, tls_cert_scan_overrides and
+                             tls_cert_scan_state (migration 0164)
     services               - named sets of hosts, interfaces and probes, with service_members and
                              service_status_history (migration 0155)
     host_dependencies      - manual "depends on" parents of a host, and group_dependencies of every host
@@ -1302,6 +1305,84 @@ CREATE TABLE IF NOT EXISTS dhcp_pool_samples (
 );
 CREATE INDEX IF NOT EXISTS idx_dhcp_pool_samples_pool ON dhcp_pool_samples (pool_id, sampled_at);
 CREATE INDEX IF NOT EXISTS idx_dhcp_pool_samples_at ON dhcp_pool_samples (sampled_at);
+
+-- 0164: the certificate inventory (netcontrol/cert_inventory.py,
+-- routes/db/tls_certificates.py, docs/certificate-monitoring.md).
+CREATE TABLE IF NOT EXISTS tls_certificates (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    source              TEXT    NOT NULL DEFAULT 'scan',
+    scan_key            TEXT,
+    host_id             INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    port                INTEGER,
+    name                TEXT    NOT NULL DEFAULT '',
+    location            TEXT    NOT NULL DEFAULT '',
+    notes               TEXT    NOT NULL DEFAULT '',
+    status              TEXT    NOT NULL DEFAULT 'ok',
+    detail              TEXT    NOT NULL DEFAULT '',
+    subject             TEXT    NOT NULL DEFAULT '',
+    common_name         TEXT    NOT NULL DEFAULT '',
+    issuer              TEXT    NOT NULL DEFAULT '',
+    issuer_common_name  TEXT    NOT NULL DEFAULT '',
+    sans                TEXT    NOT NULL DEFAULT '[]',
+    serial              TEXT    NOT NULL DEFAULT '',
+    signature_algorithm TEXT    NOT NULL DEFAULT '',
+    signature_hash      TEXT    NOT NULL DEFAULT '',
+    key_type            TEXT    NOT NULL DEFAULT '',
+    key_bits            INTEGER,
+    not_before          TIMESTAMPTZ,
+    not_after           TIMESTAMPTZ,
+    fingerprint_sha256  TEXT    NOT NULL DEFAULT '',
+    chain               TEXT    NOT NULL DEFAULT '[]',
+    trusted             INTEGER,
+    self_signed         INTEGER NOT NULL DEFAULT 0,
+    name_matches        INTEGER,
+    first_seen_at       TIMESTAMPTZ,
+    last_seen_at        TIMESTAMPTZ,
+    last_checked_at     TIMESTAMPTZ,
+    changed_at          TIMESTAMPTZ,
+    alert_state         TEXT    NOT NULL DEFAULT '{}',
+    created_by          TEXT    NOT NULL DEFAULT '',
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tls_certificates_scan_key ON tls_certificates (scan_key);
+CREATE INDEX IF NOT EXISTS idx_tls_certificates_host ON tls_certificates (host_id);
+CREATE INDEX IF NOT EXISTS idx_tls_certificates_not_after ON tls_certificates (not_after);
+
+CREATE TABLE IF NOT EXISTS tls_certificate_changes (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    certificate_id  INTEGER NOT NULL REFERENCES tls_certificates(id) ON DELETE CASCADE,
+    changed_at      TIMESTAMPTZ NOT NULL,
+    old_fingerprint TEXT    NOT NULL DEFAULT '',
+    new_fingerprint TEXT    NOT NULL DEFAULT '',
+    old_not_after   TIMESTAMPTZ,
+    new_not_after   TIMESTAMPTZ,
+    old_issuer      TEXT    NOT NULL DEFAULT '',
+    new_issuer      TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_tls_certificate_changes_cert ON tls_certificate_changes (certificate_id, changed_at DESC);
+CREATE INDEX IF NOT EXISTS idx_tls_certificate_changes_time ON tls_certificate_changes (changed_at);
+
+CREATE TABLE IF NOT EXISTS tls_cert_scan_overrides (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    host_id     INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    group_id    INTEGER REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    enabled     INTEGER,
+    ports       TEXT    NOT NULL DEFAULT '[]',
+    updated_by  TEXT    NOT NULL DEFAULT '',
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tls_cert_scan_overrides_host ON tls_cert_scan_overrides (host_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tls_cert_scan_overrides_group ON tls_cert_scan_overrides (group_id);
+
+CREATE TABLE IF NOT EXISTS tls_cert_scan_state (
+    host_id         INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    next_scan_at    TIMESTAMPTZ NOT NULL,
+    last_scan_at    TIMESTAMPTZ,
+    last_result     TEXT    NOT NULL DEFAULT '',
+    claimed_at      TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_tls_cert_scan_state_due ON tls_cert_scan_state (next_scan_at);
 
 CREATE TABLE IF NOT EXISTS services (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3735,9 +3816,11 @@ from routes.db.software import *  # noqa: E402,F403
 from routes.db.software_eol import *  # noqa: E402,F403
 from routes.db.synthetic_probes import *  # noqa: E402,F403
 from routes.db.syslog_rules import *  # noqa: E402,F403
+from routes.db.tls_certificates import *  # noqa: E402,F403
 from routes.db.tool_history import *  # noqa: E402,F403
 from routes.db.topology import *  # noqa: E402,F403
 from routes.db.topology_availability import *  # noqa: E402,F403
+from routes.db.topology_overlay import *  # noqa: E402,F403
 from routes.db.topology_traffic import *  # noqa: E402,F403
 from routes.db.users import *  # noqa: E402,F403
 from routes.db.validation_rules import *  # noqa: E402,F403

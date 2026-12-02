@@ -124,6 +124,8 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
             ("SLA-Monitoring", "docs/sla-monitoring.md"),
             ("Service-Monitoring", "docs/service-monitoring.md"),
             ("Path-Tests", "docs/path-tests.md"),
+            ("Remote-Pollers", "docs/remote-pollers.md"),
+            ("Certificate-Monitoring", "docs/certificate-monitoring.md"),
             ("Software-Versions-and-Vulnerabilities", "docs/software-versions.md"),
             ("Hardware-Lifecycle", "docs/hardware-lifecycle.md"),
             ("Hardware-Inventory", "docs/hardware-inventory.md"),

@@ -180,7 +180,8 @@ certificate is replaced and removed; mutes apply.
 | Vendor / source | Certificates tracked | Source | Notes |
 |---|---|---|---|
 | OPNsense | Yes: certificates in use, and the CAs a tracked certificate or a service depends on; unused and user certificates are listed only | `trust/cert/search`, `trust/ca/search` (24.7+; the private keys in the answer are dropped at once), else the `<cert>` / `<ca>` of `config.xml` | Days left worked out at each collection; fixed thresholds. `docs/opnsense-topology.md#certificates`. |
-| Every other vendor (Cisco, Cato, AWS, Azure, Meraki, FMC, Panorama, Appgate, GCP, inventory hosts) | No | None | Gap. Candidates: AWS Certificate Manager (`ListCertificates`, `NotAfter`, `InUseBy`), Azure Key Vault / App Service certificates, the certificates an inventory host's HTTPS or SSL VPN presents (a TLS handshake check), FMC / FDM internal certificates. |
+| Inventory hosts, every vendor (Cisco IOS / IOS XE / NX-OS / ASA / FTD, Juniper, Arista, Fortinet, PAN-OS, Meraki and Cato devices in the inventory, OPNsense, APC ...) | Yes: the certificate each host presents on its management address on the configured TLS ports (443 by default; more per group and per host; a host or group can opt out) | A TLS handshake from the Plexus server, daily by default (`netcontrol/cert_inventory.py`, the certificate inventory); nothing sent after the handshake; hosts whose address awaits an admin's confirmation are not contacted | Server-side alerts into `monitoring_alerts` on the host: `cert_expiry` warning / critical / expired with configurable thresholds (30 / 7 days by default), each tier once, resolved when the renewed certificate is read; `cert_weak` (RSA under 2048 bits, SHA-1 / MD5 signature; info, can be turned off); `cert_changed` (off by default). No second expiry alert for a port a synthetic probe with certificate alerts watches, or an OPNsense certificate the tracker above alerts on. Manual entries for certificates no handshake reaches. Vendor-neutral: checked against invented local TLS servers in the tests, not a live device of each vendor. `docs/certificate-monitoring.md`. |
+| Cloud and controller certificates (Cato, AWS, Azure, Meraki, FMC, Panorama, Appgate, GCP) | No (a certificate an inventory host of these serves on its address is checked as above; a manual entry covers the rest) | None | Gap. Candidates: AWS Certificate Manager (`ListCertificates`, `NotAfter`, `InUseBy`), Azure Key Vault / App Service certificates, FMC / FDM internal certificates, VPN (IKE) and RADIUS (EAP) certificates, which no TLS handshake to the management address reads. |
 
 ### Hardware module health
 
@@ -547,8 +548,20 @@ reads), so down detection needs no per-vendor setup.
 
 | Source | Down alert | Root cause (unreachable behind) |
 |---|---|---|
-| Inventory hosts of every vendor (Cisco, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, ICMP-only and the rest) | Yes (`host_down`) | Yes, over CDP / LLDP / MAC-inferred links between inventory hosts |
-| API-collected entities (Meraki, Cato, FMC, Panorama, Appgate, OPNsense sources, AWS, Azure, GCP) | Yes, through the topology availability tracker (`netcontrol/integrations/availability.py`) | No (gap): a site down raises one alert per entity of it |
+| Inventory hosts of every vendor (Cisco, Juniper, Arista, Fortinet, PAN-OS, HPE Aruba, Netgear, APC, OPNsense, ICMP-only and the rest) | Yes (`host_down`) | Yes, over CDP / LLDP / MAC-inferred links between inventory hosts and the manual "depends on" parents of a host or its group |
+| Meraki | Yes, through the topology availability tracker (`netcontrol/integrations/availability.py`) | Yes: devices behind their link layer neighbors, else the network's primary appliance; uplinks and AutoVPN / third-party tunnels behind their appliance. Not derived: a switch whose uplink is missing from the link layer (behind the appliance instead) |
+| Cato | Yes, as above | Yes: Sockets behind their site, the secondary Socket of an HA pair behind the primary, WAN links and tunnels behind their Socket, a site behind the inventory hosts of its Sockets. Not derived: the hosts a site serves (not collected) |
+| AWS, Azure, GCP | Yes, as above | Partial: VPN connections, Direct Connect / ExpressRoute / Interconnect circuits and peerings behind a tracked gateway at their ends. Not derived: resources reachable only through a connection (the snapshot holds no such relation) |
+| OPNsense sources | Yes, as above | Yes: gateways, tunnels, OpenVPN servers, services, certificates and CARP groups behind the firewall; tunnels behind the gateways when every gateway is down. Not derived: which gateway a tunnel leaves through |
+| FMC, Panorama, Appgate | Yes, as above | Partial: uplinks, tunnels and HA / peer links behind their device; Appgate appliances behind their site. Not derived: managed devices behind their manager (not tracked) |
+| Inventory host <-> collected entity | | Yes: an entity matched to an inventory host (the same device) is behind it while it is reported down; the `host_down` message counts them |
+
+`netcontrol/integrations/entity_dependencies.py`,
+`netcontrol/routes/entity_root_cause.py`;
+`docs/monitoring.md#down-root-cause-of-collected-entities`. The neighbor
+alerts about a dead device (routing neighbor alerts naming one of its
+addresses, interface alerts on a link to it) are tied to its host down
+alert in the alert correlation (`netcontrol/neighbor_alerts.py`).
 
 Gaps for every vendor: a host whose poll raises an error or times out
 stores no poll row and keeps its last state, so the hosts behind it may be

@@ -243,6 +243,22 @@ belong to no inventory group).
   side. An inventory host matched to an integration's device counts as that
   integration.
 
+### Status overlay
+
+**View > Status Overlay** marks problems on the map. It reads one request,
+`GET /api/topology/overlay/status`, again every 60 seconds while it is on
+(and on **Refresh**); there is no faster loop.
+
+Findings (the coloured ring and glow of a node, and of the links to it):
+open configuration drift, the worst finding of the latest audit run and
+open interface error events: red for critical, orange for high, amber for
+medium or drift, cyan for low or info. The tooltip lists the counts.
+
+Monitoring state, drawn as marks beside the node, each with its own shape so
+it reads without colour:
+
+| Mark | Meaning |
+|---|---|
 | Red disc with a cross (bottom right), red ring | The host is down and is the root cause (see [Host down and unreachable hosts](monitoring.md#host-down-and-unreachable-hosts)); an integration device its source reports down |
 | Grey disc with `?` (bottom right), the node dimmed | Unreachable behind a down host; the tooltip and the details pane name the host it is behind |
 | Amber disc with `!` (bottom right), amber ring | An integration device its source reports degraded |
@@ -250,6 +266,26 @@ belong to no inventory group).
 | Grey disc with pause bars (bottom left) | Alerts suppressed for every metric (**Configure > Suppressions**), or the device muted (integrations). A [maintenance window](maintenance-windows.md) open for the host's group is named in the tooltip and the details pane; it gates changes and does not mute alerts, so it has no mark |
 | Red dotted link, `[DOWN]` in its label | An end of the link read down (oper down, not admin down) at its last poll |
 | Wider link, `[CRITICAL]` in its label | An end of the link is a critical interface |
+
+Clicking the alert pill or the down / unreachable mark opens **Monitoring >
+Alerts** filtered to that host (`/monitoring/alerts?host=<id>`, acknowledged
+alerts included). The details pane of a node starts with the same state,
+one line per fact, and an **Open the alerts of this device** link; for an
+integration device the link opens its source's problems on **Monitoring >
+Availability**. A link's tooltip lists its down and critical interfaces and
+its open per-interface alerts (critical interface down, per-interface rules).
+The legend shows each mark while the overlay is on.
+
+Limits:
+
+- Only inventory hosts have alerts on the map; an integration device has its
+  state alert (1 while it is open) and its mute.
+- A link's state is read for its ends that are inventory hosts with an SNMP
+  interface table; a neighbor that is not an inventory host has none.
+- A user limited to some inventory groups sees the state of their hosts and
+  of the links between them only, and no integration devices (as on the map).
+- A partial suppression (some metrics) does not mute the node; the details
+  pane lists the metrics.
 
 ### Device details
 

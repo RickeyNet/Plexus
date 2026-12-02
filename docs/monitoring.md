@@ -801,6 +801,20 @@ every 6 hours; Aruba one plus five, plus three. A non-controller costs one
 walk of each name column a day. Per AP and radio each walk returns one
 row, so a controller with 1,000 APs is about 10,000 rows per read.
 
+Not covered: rogue AP detection, interference (non-Wi-Fi utilization is
+read from Meraki but not alerted), an AP map overlay on the topology,
+Aruba Instant (virtual controller) and Aruba Central, 6 GHz radios of
+Aruba controllers (the band is told from the channel number; a 6 GHz
+channel reads as 2.4 or 5 GHz), AP software versions. The OIDs were
+checked against the MIB texts (AIRESPACE-WIRELESS-MIB,
+CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB; `wlanAPStatus` up(1) / down(2) from
+the ARUBA-TC values seen in vendor community answers, not the TC text),
+and the Meraki fields against the Dashboard API reference; nothing was
+checked against a live controller or organization. Which AIRESPACE tables
+a given 9800 release answers is not confirmed (Cisco documents
+`bsnAPModel` and `bsnAPSoftwareVersion`; the load table is assumed); a
+table it does not answer leaves its values empty.
+
 ### QoS policy monitoring
 
 On Cisco IOS and IOS XE hosts the SNMP part of the poll reads the
@@ -996,8 +1010,42 @@ apply as to every poll alert: a host suppressed for `host_down`, for its
 own metric or for all metrics raises nothing and keeps its open alerts,
 and it still counts as down in the graph (the hosts behind it stay behind
 it). The **Devices** tab shows **Down** or **Unreachable behind**
-`<host>` on the host's row. This works the same for every vendor: it uses
-only the poll result and the stored neighbor links.
+`<host>` on the host's row, and the topology map's
+[Status overlay](meraki-topology.md#status-overlay) marks both, with the
+host's open alerts. This works the same for every vendor: it uses
+only the poll result, the stored neighbor links and the manual
+dependencies. A host unreachable behind another is still recorded down in
+the availability history: uptime and SLA figures count it down.
+
+**Depends on (manual dependencies).** A host with no discovered neighbor
+(a firewall, a server, a device across a provider link) has no path in the
+graph. In **Inventory > Edit Host > Depends on**, name the hosts it is
+reached through (up to 20; several are redundant paths: all must be down).
+In **Edit Inventory Group > Depends on**, name the hosts every host of the
+group is reached through (a remote site behind one WAN router); a host
+that names its own parents uses those instead, and a parent in the group
+does not depend on itself. Sub-groups do not inherit a group's parents.
+The API refuses a host depending on itself, an unknown host and any edit
+that would make a cycle (a depends on b depends on a). The device page
+shows what a host depends on (its own or its group's) and what depends on
+it. API: `GET` / `PUT /api/hosts/{id}/dependencies`, `GET` / `PUT
+/api/inventory/{group_id}/dependencies` (`{"parent_ids": [...]}`).
+
+**Neighbors' alerts.** The alert correlation (**View Correlation** on an
+alert) ties a dead device's host down alert to the alerts its neighbors
+raise about it, both ways: a routing neighbor alert (BGP, OSPF, EIGRP,
+IS-IS, HA peer; polled, syslog or trap) whose message or dedup key names
+an address the dead host owns (management address, recorded interface IP
+or stored interface address), and an interface alert (`interface_down`,
+`interface_critical_down`, a per-interface `if_down` rule) on an interface
+whose stored neighbor link leads to it. Only open alerts of hosts the
+caller may read are listed.
+
+**API-collected entities.** See [Down root cause of collected
+entities](#down-root-cause-of-collected-entities) below: an entity matched
+to an inventory host that is reported down is behind that host, and the
+host's `host_down` message counts them (`; 3 collected entities are down
+behind it`).
 
 Limits:
 
@@ -1005,14 +1053,69 @@ Limits:
   is polled less often while it keeps failing), so it keeps its last
   availability state: the hosts behind it may then be reported as root
   causes themselves.
-- The alerts the neighbors of a dead device raise about it
-  (`interface_down`, `bgp_peer_down`, `ospf_neighbor_down`) are not tied
-  to its root cause.
-- There is no manual "depends on" link: a site whose uplink has no CDP or
-  LLDP neighbor in the inventory is not linked to it, and its hosts are
-  root causes of their own set.
-- When a set of down hosts has several root causes, every host behind
-  names all of them.
+- A neighbor alert is tied only when its address or interface resolves to
+  the dead host: a peer address no inventory host owns, or an interface
+  with no stored neighbor link, is not tied. The link is shown in the
+  correlation; the neighbor alerts are still raised and notified.
+- An inventory host cannot depend on an API-collected entity (a cloud VPN
+  connection, a Cato site): only on other inventory hosts.
+- A host behind several root causes names those its walk back reaches.
+
+### Down root cause of collected entities
+
+The entities the integrations collect (Meraki, Cato, AWS, Azure, GCP, FMC,
+Panorama, Appgate, OPNsense: see [Availability](#availability)) alert one
+by one when they go down. After each stored collection the server
+classifies the down entities with the same classifier as inventory hosts,
+over each vendor's own hierarchy as the stored snapshot holds it, plus the
+inventory hosts reported down:
+
+| Relation | Vendors |
+|---|---|
+| An uplink (WAN link, gateway) behind its device | Every vendor with uplinks (Meraki, Cato, OPNsense, FMC, Panorama, clouds) |
+| A tunnel, VPN connection, circuit, peering or HA / peer link behind either tracked device at its ends (a cloud VPN connection or Direct Connect / ExpressRoute / Interconnect circuit behind its gateway when the gateway is a tracked node) | Every vendor |
+| A service, certificate or CARP group behind the device it runs on | OPNsense, cloud services that name a device |
+| A device behind its site; a site behind the inventory hosts of its devices (all down) | Cato, Appgate |
+| The second Socket of an HA pair behind the primary | Cato |
+| A device with links in the stored link layer (LLDP / CDP, stack) behind those neighbors (all down); one without, behind its network's primary appliance; an appliance behind nothing of its network | Meraki |
+| A tunnel behind the firewall's gateways when every gateway is down; an OpenVPN server behind the firewall | OPNsense |
+| An entity matched to an inventory host (the same device) behind that host when it is reported down | Every vendor |
+
+- An entity down behind another down entity (or behind a down inventory
+  host) raises no alert of its own. What it is behind is stored with its
+  state.
+- A root cause's alert names what is behind it: `Device branch-mx at
+  Branch-01 (Meraki Example) is down (was up); 3 behind it are unreachable:
+  branch-ap-01, branch-sw-01, branch-sw-02` (up to 10 names, then "and N
+  more").
+- An entity that was behind something, is still down and is no longer
+  behind anything (its root cause recovered, it did not) raises its own
+  alert at that collection: `... is down; it was unreachable behind
+  branch-mx, which is no longer down`. One that recovers while its root
+  cause stays down raises nothing.
+- Availability is recorded truthfully: an entity behind another is down
+  in its transitions, uptime and SLA figures, like an inventory host
+  unreachable behind another.
+- Mutes apply as before; a muted root cause still counts as down for the
+  entities behind it.
+
+Limits:
+
+- Collected entities are classified only at their collection (an hourly
+  cloud discovery, a Meraki or Cato collection), and the inventory hosts
+  as the last host down sweep left them: an entity collected before its
+  inventory host is reported down alerts on its own.
+- A root cause's alert names the entities that are behind it at the
+  collection where it goes down; entities going down later behind an
+  open root cause raise nothing and are not added to its message.
+- Not derived, because the snapshots do not hold the relation: a cloud
+  resource reachable only through a VPN or Direct Connect connection
+  (instances are reached by the collector over the cloud API, not through
+  the connection); which OPNsense gateway a tunnel leaves through; a
+  Meraki switch whose uplink is not in the stored link layer behind its
+  upstream device (it is behind the network appliance); the hosts a Cato
+  site serves (not collected as entities); FMC and Panorama managed
+  devices behind their manager (the manager node is not tracked).
 - A message names only the hosts in the inventory group of the alert's
   own host; hosts in other groups are counted (`acc-01, 2 hosts in other
   groups`, `Unreachable behind 1 host in another group (down)`), so a
@@ -1136,6 +1239,10 @@ shows the progress per host. The tab refreshes every 60 seconds.
    alerts; their **Route history** button lists the stored route snapshots.
    Every filter runs on the server over all alerts. The list shows 200
    alerts a page, newest first; **Newer** and **Older** move between pages.
+   A link with `?host=<id>` (`/monitoring/alerts?host=12`, from the
+   topology map's [Status overlay](meraki-topology.md#status-overlay))
+   lists that host's alerts only, acknowledged ones included; click the
+   **Host:** chip to list every host again.
 2. Click **Acknowledge** on an alert, or tick alerts and use **Acknowledge
    Selected** or **Acknowledge All** (the unacknowledged alerts on the page
    shown; with more pages, the confirmation says the alerts on the other
@@ -1504,6 +1611,27 @@ its own. Reading needs `monitoring`; probes are created, changed and run by
 admins, services with `monitoring.write`. See
 [Service Monitoring](service-monitoring.md).
 
+### Certificates
+
+The Certificates tab lists the TLS certificates of the inventory: the one
+each host presents on its management ports (443 by default, more per group
+and per host), read by a scheduled TLS handshake (daily by default, nothing
+sent after the handshake, self-signed certificates read without
+verification), manual entries for certificates no check reaches, and the
+OPNsense firewalls' own certificates (read only). It is sorted by days
+left, with filters for expiring, expired, self-signed and weak
+certificates, and each certificate opens with its chain and the
+certificates it replaced. The server alerts `cert_expiry` (warning within 30
+days, critical within 7 and once expired; the thresholds are settings),
+`cert_weak` (an RSA key under 2048 bits, an SHA-1 or MD5 signature; info)
+and, when turned on, `cert_changed`; an expiry alert resolves when the
+renewed certificate is read. A certificate a synthetic probe or the
+OPNsense tracker already alerts on gets no second expiry alert. Hosts whose
+address awaits an admin's confirmation, and opted-out groups and hosts, are
+not contacted. The settings are under Settings > Monitoring > Certificates.
+A device's Certificates tab lists its own and has **Check now**. See
+[Certificate Monitoring](certificate-monitoring.md).
+
 ## The device detail page
 
 Open it with **Detail** on the Devices tab or a tile on the Dashboard.
@@ -1643,6 +1771,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/oid-profiles?vendor=`, `GET /api/oid-profiles/{id}`; `POST /api/oid-profiles`, `PUT/DELETE /api/oid-profiles/{id}` (admin) | [Custom OID profiles](#custom-oid-profiles) |
 | `GET /api/monitoring/probes`, `GET /api/monitoring/probes/{id}/results?hours=`; `POST /api/monitoring/probes`, `POST /api/monitoring/probes/test`, `PUT/DELETE /api/monitoring/probes/{id}`, `POST /api/monitoring/probes/{id}/run` (admin) | [Synthetic probes](service-monitoring.md#synthetic-probes) |
 | `GET/POST /api/monitoring/services`, `GET/PUT/DELETE /api/monitoring/services/{id}`, `POST /api/monitoring/services/evaluate` (admin) | [Services](service-monitoring.md#services) |
+| `GET/POST /api/monitoring/certificates`, `GET/PUT/DELETE /api/monitoring/certificates/{id}`, `POST /api/monitoring/certificates/hosts/{host_id}/check`; `GET/PUT /api/admin/monitoring/certificates/settings`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{id}` (admin) | [Certificate Monitoring](certificate-monitoring.md#api) |
 
 Create a rule for one group:
 

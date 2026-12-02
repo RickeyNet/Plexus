@@ -37,6 +37,9 @@ const ChangeLogRetentionSection = lazy(() =>
 );
 const LoggingTab = lazy(() => import('./LoggingTab').then((m) => ({ default: m.LoggingTab })));
 const MonitoringTab = lazy(() => import('./MonitoringTab').then((m) => ({ default: m.MonitoringTab })));
+const CertificateSettingsSection = lazy(() =>
+  import('./CertificateSettingsSection').then((m) => ({ default: m.CertificateSettingsSection })),
+);
 const NetFlowTab = lazy(() => import('./NetFlowTab').then((m) => ({ default: m.NetFlowTab })));
 const NotificationsTab = lazy(() => import('./NotificationsTab').then((m) => ({ default: m.NotificationsTab })));
 const PluginsTab = lazy(() => import('./PluginsTab').then((m) => ({ default: m.PluginsTab })));
