@@ -6,9 +6,17 @@ established, OSPF / EIGRP / IS-IS neighbors and IP SLA probes seen healthy
 and the rows not healthy at the last poll (``routing_health``), HA units
 seen OK, rows in a ``confirm`` state, HA roles and FortiGate cluster sizes
 (``ha_health``), IPsec peers seen up and peers no longer tracked
-(``ipsec_health``), LACP members seen bundled, spanning tree roots and
-topology change counts (``layer2_health``). Without it, a restart would hide a peer down across it,
-resolve a gone neighbor's alert and miss a role change.
+(``ipsec_health``), LACP members seen bundled, spanning tree roots,
+topology change counts and storm streaks (``layer2_health``), and the
+counters and drop streaks of the last QoS read (``qos_health``, registered
+with ``register``). Without it, a restart would hide a peer down across it,
+resolve a gone neighbor's alert, miss a role change, and clear an open QoS
+drop or storm alert only to raise it again.
+
+A counter or streak is only worth comparing with while it is a few poll
+intervals old (``poll_schedule.saved_state_fresh``): its part's
+``restore`` drops an older one, so the first poll after a long downtime
+gives no delta rather than one over the whole downtime.
 
 The modules keep their memory in process (their rules stay synchronous)
 and each exposes it as a part (``routing_health.MEMORIES``,
@@ -74,6 +82,14 @@ _PART_LIST: list[MemoryPart] = [
     layer2_health.MEMORY,
 ]
 PARTS: dict[str, MemoryPart] = {part.name: part for part in _PART_LIST}
+
+
+def register(part: MemoryPart) -> None:
+    """Add the part of a module this one cannot import (it imports
+    ``health_checks``, which imports this module): called by that module
+    when it is imported (``qos_health``)."""
+    PARTS[part.name] = part
+
 
 # What the table holds, as this process last read or wrote it:
 # ``{host_id: {(scope, key): (value JSON, wall-clock time)}}``.

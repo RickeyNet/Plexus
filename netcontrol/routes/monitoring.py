@@ -711,6 +711,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 qos = await qos_health.read_in_poll(host["id"], device_type, _get, _walk_table, if_details)
                 if qos is not None:
                     result[qos_health.RESULT_KEY] = qos
+                    # Its counters and drop streaks survive a restart.
+                    await health_memory.flush(host["id"])
                 # Custom OID profiles (netcontrol/custom_oids.py): GETs of the
                 # instances of the profiles that apply to the host, by device
                 # type or the vendor of its OID set; never fails the poll.

@@ -88,6 +88,26 @@ def effective_interval(
     return clamp_interval(global_seconds, floor), SOURCE_GLOBAL
 
 
+def global_interval(config: Mapping[str, object], default: object) -> int:
+    """The global poll interval of a monitoring settings dict
+    (``interval_seconds``, else ``default``), clamped to its floor."""
+    floor = floor_of(config)
+    return clamp_interval(_override(config.get("interval_seconds")) or _override(default) or floor, floor)
+
+
+# Per-host state saved before a restart (``netcontrol.health_memory``: a
+# counter, a streak of polls) is compared with only while it is at most this
+# many poll intervals old: an older counter would give one delta over the
+# whole downtime, not one poll's.
+FRESH_POLLS = 3
+
+
+def saved_state_fresh(age_seconds: float, *intervals: float) -> bool:
+    """Whether state saved ``age_seconds`` ago is still worth comparing with:
+    at most ``FRESH_POLLS`` of the longest of ``intervals``."""
+    return 0 <= age_seconds <= FRESH_POLLS * max(intervals, default=0.0)
+
+
 def validate_override(value: object, floor: int | float) -> int | None:
     """An override from the API: None (inherit) for null or an empty string,
     else whole seconds within ``[floor, MAX_INTERVAL_SECONDS]``. Raises

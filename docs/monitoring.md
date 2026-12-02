@@ -730,7 +730,11 @@ The root change message names the old and the new root, as MAC and
 priority, with the inventory name of a switch whose own bridge address
 Plexus has read, and says when this switch became, or stopped being, the
 root. The first reading of an instance only remembers its root. A counter
-that went back (a reload) starts the storm count over. Root changes and
+that went back (a reload) starts the storm count over. The counter and the
+storm count are kept in the database with the roots, so a storm open
+across a restart stays open without a second storm event; a saved counter
+older than three global poll intervals is not compared with (the first
+poll after a long downtime only remembers it). Root changes and
 storms are also written to the topology STP event list (Topology > STP
 events), next to those of the topology STP scan.
 
@@ -994,11 +998,16 @@ The alert message names the class, its policy (and parent), the interface
 and direction, the drop rate and its share of the offered rate. It
 resolves at the first read where the class drops below its threshold, or
 is no longer in the policies; a read with no rate for the class (its first
-read, a counter that went back after a reload or `clear counters`) keeps
-it as it is. Suppressions and maintenance windows apply to the
-`qos_class_drops` metric as to any other. The consecutive-read counts are
-kept in the server process: after a restart an alert takes the same number
-of reads to raise again.
+read, a counter that went back after a reload or `clear counters`), or one
+where it still drops past its threshold while its consecutive-read count
+builds again, keeps it as it is. Suppressions and maintenance windows apply
+to the `qos_class_drops` metric as to any other. The consecutive-read counts
+and the counters of the last read are kept in the database with the other
+health memory (table `health_memory`): after a restart the first read has
+its rates and an open alert carries on, neither resolved nor raised again.
+A saved read older than three poll intervals (the longer of the QoS and the
+global poll interval) is not used: the first read after a long downtime has
+no rate rather than one averaged over the downtime.
 
 **Alert rules.** Two whole-host metrics are available to alert rules
 (**Configure > Alert Rules**): `qos_drop_pct_max`, the highest drop % of

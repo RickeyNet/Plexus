@@ -43,8 +43,12 @@ on any drop, critical; another class when its drops reach
 are normal and never alert unless ``qos_alert_class_default`` is on. An
 alert resolves at the first read where the class does not drop, or is no
 longer in the policies; a read with no rate for the class (the first read,
-a counter reset) keeps it. The streaks are kept in the process: a restart
-delays an alert by the reads it takes to rebuild them.
+a counter reset), or one where it still drops past its threshold while its
+streak builds again, keeps it. The streaks and the counters of the last
+read are saved with the other health memory (``netcontrol.health_memory``,
+``MEMORY``), so a restart neither loses a read's rates nor clears an open
+alert and raises it again; a saved read older than a few poll intervals is
+not put back (no rate, rather than one over the whole downtime).
 
 **Rule metrics** (whole host, for user alert rules): ``qos_drop_pct_max``,
 the highest drop % of any class but ``class-default``, and
@@ -99,14 +103,14 @@ import json
 import logging
 import time
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
 
 import netcontrol.routes.state as state
-from netcontrol import health_checks, snmp_health as sh
+from netcontrol import health_checks, health_memory, poll_schedule, snmp_health as sh
 from netcontrol.interface_rules import format_value, parse_rule_alert_key
 from netcontrol.ipsec_health import _rate as counter_rate
 from netcontrol.routes.snmp import oid_sort_key, snmp_int
@@ -477,7 +481,7 @@ class _Previous:
     at: float
 
 
-# ``{host_id: {class instance: its last counters}}`` (in process only).
+# ``{host_id: {class instance: its last counters}}`` (saved: ``MEMORY``).
 _COUNTERS: dict[int, dict[str, _Previous]] = {}
 
 
@@ -682,10 +686,65 @@ def settle(host_id: int, classes: list[QosClass], values: dict[str, dict[str, An
 
 # ── Alert streaks ───────────────────────────────────────────────────────────
 
-# ``{host_id: {item key: reads in a row with drops}}`` (in process only).
+# ``{host_id: {item key: reads in a row with drops}}`` (saved: ``MEMORY``).
 _STREAKS: dict[int, dict[str, int]] = {}
-# ``{host_id: monotonic time of the last read}``
+# ``{host_id: monotonic time of the last read}`` (in process only: after a
+# start the first poll reads QoS, against the saved counters when fresh).
 _LAST_READ: dict[int, float] = {}
+
+_COUNTER_NAMES = tuple(f.name for f in fields(Counters))
+
+
+class _QosMemory:
+    """The last read of a host as one row for ``netcontrol.health_memory``
+    (kind ``read``, key ``last``, the read's time): value ``{"counters":
+    {class instance: [class path, *its counters in Counters order]},
+    "streaks": {item key: reads in a row with drops}}``. Put back only
+    while fresh (``poll_schedule.saved_state_fresh`` of the QoS and the
+    global poll interval)."""
+
+    name = "qos"
+
+    def dump(self, host_id: int) -> dict[tuple[str, str], tuple[Any, float | None]]:
+        counters = _COUNTERS.get(host_id) or {}
+        streaks = _STREAKS.get(host_id) or {}
+        at = max((p.at for p in counters.values()), default=_LAST_READ.get(host_id))
+        if (not counters and not streaks) or at is None:
+            return {}
+        value = {
+            "counters": {
+                instance: [p.path, *(getattr(p.counters, name) for name in _COUNTER_NAMES)]
+                for instance, p in counters.items()
+            },
+            "streaks": dict(streaks),
+        }
+        return {("read", "last"): (value, at)}
+
+    def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool:
+        if (kind, key) != ("read", "last") or at is None or not isinstance(value, dict):
+            return False
+        polls = poll_schedule.global_interval(state.MONITORING_CONFIG, state.MONITORING_DEFAULTS["interval_seconds"])
+        if not poll_schedule.saved_state_fresh(time.monotonic() - at, settings().interval_seconds, polls):
+            return False
+        counters: dict[str, _Previous] = {}
+        for instance, row in (value.get("counters") or {}).items():
+            if (
+                isinstance(row, list)
+                and len(row) == len(_COUNTER_NAMES) + 1
+                and isinstance(row[0], str)
+                and all(v is None or isinstance(v, int) for v in row[1:])
+            ):
+                counters[str(instance)] = _Previous(row[0], Counters(**dict(zip(_COUNTER_NAMES, row[1:]))), at)
+        streaks = {str(k): v for k, v in (value.get("streaks") or {}).items() if isinstance(v, int) and v > 0}
+        if counters:
+            _COUNTERS.setdefault(host_id, counters)
+        if streaks:
+            _STREAKS.setdefault(host_id, streaks)
+        return True
+
+
+MEMORY = _QosMemory()
+health_memory.register(MEMORY)
 
 
 def interface_label(item: dict[str, Any]) -> str:
@@ -882,16 +941,18 @@ def alert_checks(host_id: int, res: dict) -> list[dict[str, Any]]:
 
 def cleared_keys(host_id: int, res: dict, open_keys: Iterable[str]) -> list[str]:
     """Of the host's open ``qos_class_drops`` alerts, the ones a QoS read
-    clears: every one but those of classes still alerting or with no rate
-    this read. A poll with no QoS read clears none; an empty read (no
-    service policy, or the read switched off) clears all."""
+    clears: every one but those of classes still alerting, still dropping
+    past their threshold (a streak building again, after a restart that
+    could not put it back), or with no rate this read. A poll with no QoS
+    read clears none; an empty read (no service policy, or the read
+    switched off) clears all."""
     state_ = res.get(RESULT_KEY)
     if not state_:
         return []
     keep = {
         alert_key(host_id, item)
         for item in state_.get("items") or []
-        if item.get("alerting") or item.get("condition") is None
+        if item.get("alerting") or item.get("condition") is not False
     }
     prefix = f"{host_id}:{ALERT_METRIC}:"
     return sorted(k for k in open_keys if k.startswith(prefix) and k not in keep and parse_rule_alert_key(k) is None)

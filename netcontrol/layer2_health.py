@@ -58,10 +58,13 @@ the device's Interfaces tab shows and the per-interface rule metric
 ``lacp_active_members`` tests.
 
 The memory (members seen bundled and their port-channel, each instance's
-root and root port, the topology change counter, this switch's bridge
-address) is saved with the other health memory
-(``netcontrol.health_memory``), so a member lost or a root changed across a
-restart still alerts.
+root and root port, the topology change counter and the polls in a row at
+storm rate, this switch's bridge address) is saved with the other health
+memory (``netcontrol.health_memory``), so a member lost or a root changed
+across a restart still alerts, and a storm open across it neither raises
+its event again nor waits two more polls. A saved counter or streak older
+than a few poll intervals is not put back: the first poll after a long
+downtime only remembers the counter.
 
 Each read can be turned off in Settings > Monitoring
 (``stp_health_enabled``, ``lacp_health_enabled``); a read turned off walks
@@ -100,7 +103,7 @@ from typing import Any
 import routes.database as db
 
 import netcontrol.routes.state as state
-from netcontrol import snmp_health as sh
+from netcontrol import poll_schedule, snmp_health as sh
 from netcontrol.routes.snmp import oid_sort_key, snmp_int
 from netcontrol.snmp_health import ADMIN_DOWN, DOWN, OK, TRANSITIONAL, HealthCheck
 
@@ -227,8 +230,7 @@ def vlan_snmp_config(snmp_cfg: dict, vlan_id: int) -> dict:
 # monotonic time last seen bundled)}``; each STP instance's root
 # ``{instance: {"root": MAC, "label": text, "port": root port}}``; the
 # topology change counter ``{instance: (count, monotonic time)}``; the polls
-# in a row at storm rate (not saved: a storm across a restart starts its
-# count again); this switch's bridge address.
+# in a row at storm rate; this switch's bridge address.
 _MEMBERS: dict[int, dict[str, tuple[str, float]]] = {}
 _ROOTS: dict[int, dict[str, dict[str, Any]]] = {}
 _COUNTS: dict[int, dict[str, tuple[int, float]]] = {}
@@ -246,7 +248,12 @@ class _Layer2Memory:
     """The memory above as rows for ``netcontrol.health_memory``: kinds
     ``lacp_member`` (value the aggregator, the time last seen bundled),
     ``stp_root`` (the root, no time), ``stp_changes`` (the counter, its
-    time) and ``bridge`` (key ``address``, this switch's bridge MAC)."""
+    time), ``stp_streak`` (the polls in a row at storm rate, the time of
+    the counter) and ``bridge`` (key ``address``, this switch's bridge
+    MAC). A counter or streak is put back only while it is fresh
+    (``poll_schedule.saved_state_fresh`` of the global poll interval): an
+    older counter would count the whole downtime's changes as one poll's.
+    """
 
     name = "layer2"
 
@@ -256,20 +263,30 @@ class _Layer2Memory:
             rows[("lacp_member", port)] = (agg, at)
         for instance, root in _ROOTS.get(host_id, {}).items():
             rows[("stp_root", instance)] = (root, None)
-        for instance, (count, at) in _COUNTS.get(host_id, {}).items():
+        counts = _COUNTS.get(host_id, {})
+        for instance, (count, at) in counts.items():
             rows[("stp_changes", instance)] = (count, at)
+        for instance, streak in _STREAKS.get(host_id, {}).items():
+            if instance in counts:
+                rows[("stp_streak", instance)] = (streak, counts[instance][1])
         if host_id in _BRIDGES:
             rows[("bridge", "address")] = (_BRIDGES[host_id], None)
         return rows
 
     def restore(self, host_id: int, kind: str, key: str, value: Any, at: float | None) -> bool:
-        expired = at is None or time.monotonic() - at > LAYER2_MEMORY_SECONDS
+        age = None if at is None else time.monotonic() - at
+        expired = age is None or age > LAYER2_MEMORY_SECONDS
+        fresh = age is not None and poll_schedule.saved_state_fresh(
+            age, poll_schedule.global_interval(state.MONITORING_CONFIG, state.MONITORING_DEFAULTS["interval_seconds"])
+        )
         if kind == "lacp_member" and isinstance(value, str) and not expired and at is not None:
             _MEMBERS.setdefault(host_id, {}).setdefault(key, (value, at))
         elif kind == "stp_root" and isinstance(value, dict) and isinstance(value.get("root"), str):
             _ROOTS.setdefault(host_id, {}).setdefault(key, value)
-        elif kind == "stp_changes" and isinstance(value, int) and not expired and at is not None:
+        elif kind == "stp_changes" and isinstance(value, int) and fresh and at is not None:
             _COUNTS.setdefault(host_id, {}).setdefault(key, (value, at))
+        elif kind == "stp_streak" and isinstance(value, int) and value > 0 and fresh:
+            _STREAKS.setdefault(host_id, {}).setdefault(key, value)
         elif kind == "bridge" and isinstance(value, str):
             _BRIDGES.setdefault(host_id, value)
         else:
