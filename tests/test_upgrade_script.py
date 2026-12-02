@@ -59,7 +59,8 @@ case "${args}" in
         exit 0 ;;
     "image rm "*) if grep -qxF "${args#image rm }" "${STUB_DIR}/in_use" 2>/dev/null; then exit 1; fi; exit 0 ;;
     "image inspect --format"*) echo "PLEXUS_GIT_SHA=$(cat "${STUB_DIR}/image_sha")"; exit 0 ;;
-    "image inspect sha256:"*) exit 0 ;;
+    # Every image is on the host unless listed in STUB_DIR/gone.
+    "image inspect "*) if grep -qxF "${args#image inspect }" "${STUB_DIR}/gone" 2>/dev/null; then exit 1; fi; exit 0 ;;
     "pull "*|"tag "*) exit 0 ;;
     "compose up -d --force-recreate --no-deps nginx")
         sha256sum deploy/nginx.conf | cut -d' ' -f1 > "${STUB_DIR}/nginx_conf"; exit 0 ;;
@@ -412,6 +413,49 @@ def test_rollback_on_request_restores_the_image_and_the_host_files(host: Host) -
     assert _stage(host, done) == {"steps": ["restore", "restart", "health"], "current": "health", "rolling_back": False}
     # nginx gets its old file back as well.
     assert "compose up -d --force-recreate --no-deps nginx" in calls
+
+
+def test_a_git_update_of_an_image_install_rolls_back_to_that_image(host: Host) -> None:
+    # The app ran a pulled image (its version baked in); the update builds
+    # the commit locally. The way back is the image, not a build.
+    done = host.upgrade()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.head() == host.second
+    assert host.env_image() == ""
+    record = host.rollback_record()
+    assert (record["PREV_MODE"], record["PREV_REF"]) == ("git", host.first)
+    assert (record["PREV_IMAGE_ID"], record["PREV_PLEXUS_IMAGE"]) == (OLD_IMAGE_ID, OLD_IMAGE)
+    (host.stub / "docker.log").write_text("", encoding="utf-8")
+
+    done = host.upgrade("--rollback")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.head() == host.first
+    assert host.env_image() == OLD_IMAGE
+    calls = host.docker_calls()
+    assert f"tag {OLD_IMAGE_ID} {OLD_IMAGE}" in calls
+    assert "compose build plexus" not in calls
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_a_git_rollback_of_a_local_build_reuses_the_image_that_ran(host: Host, gone: bool) -> None:
+    host._write(host.install / ".env", "POSTGRES_USER=plexus\n")
+    assert host.upgrade().returncode == 0
+    assert host.rollback_record()["PREV_PLEXUS_IMAGE"] == ""
+    if gone:
+        (host.stub / "gone").write_bytes((OLD_IMAGE_ID + "\n").encode())
+    (host.stub / "docker.log").write_text("", encoding="utf-8")
+
+    done = host.upgrade("--rollback")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.head() == host.first
+    calls = host.docker_calls()
+    if gone:
+        # Removed since: build the commit, as before.
+        assert "compose build plexus" in calls
+        assert not [call for call in calls if call.startswith("tag ")]
+    else:
+        assert f"tag {OLD_IMAGE_ID} plexus-app:local" in calls
+        assert "compose build plexus" not in calls
 
 
 def _restore_calls(host: Host) -> list[str]:

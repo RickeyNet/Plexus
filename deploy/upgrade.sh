@@ -275,7 +275,21 @@ do_rollback() {
         [[ "${PREV_REF:-}" =~ ^[0-9a-f]{7,64}$ ]] || die "the recorded git ref is not a commit id - check ${ROLLBACK_FILE}"
         log "Restoring git ref ${PREV_REF}"
         run "git checkout '${PREV_REF}'"
-        run "compose build plexus"
+        # Put back the image that ran, not a new build of the commit: the
+        # app before may have run a pulled or loaded image (its version is
+        # baked in), and a build is slower and not the same image.
+        if [[ -n "${PREV_PLEXUS_IMAGE:-}" ]]; then
+            [[ "${PREV_PLEXUS_IMAGE}" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "the recorded image is not an image reference - check ${ROLLBACK_FILE}"
+            log "Restoring image ${PREV_PLEXUS_IMAGE}"
+            restore_image "${PREV_PLEXUS_IMAGE}" "${PREV_IMAGE_ID:-}" \
+                || docker image inspect "${PREV_PLEXUS_IMAGE}" >/dev/null 2>&1 \
+                || run "docker pull '${PREV_PLEXUS_IMAGE}'"
+            if ! $DRY_RUN; then env_set PLEXUS_IMAGE "${PREV_PLEXUS_IMAGE}"; fi
+        elif restore_image plexus-app:local "${PREV_IMAGE_ID:-}"; then
+            log "The image that ran before is still here - no build needed"
+        else
+            run "compose build plexus"
+        fi
     else
         # The value goes through `run` (eval): an image reference only.
         [[ "${PREV_IMAGE:-}" =~ ^[A-Za-z0-9._/:@-]+$ ]] || die "the recorded image is not an image reference - check ${ROLLBACK_FILE}"
@@ -460,11 +474,21 @@ record_rollback() {
     local snapshot=""
     if [[ -n "${DB_SNAPSHOT}" ]]; then snapshot="state/backups/upgrades/${DB_SNAPSHOT##*/}"; fi
     if [[ "${MODE}" == "git" ]]; then
-        local prev_ref
+        # The commit, and what ran: the image id, and the image .env named
+        # when the app did not run a local build (an --image or a bundle
+        # install that is now updated from git). A rollback puts that image
+        # back instead of building the commit again.
+        local prev_ref prev_image_id prev_plexus_image
         prev_ref="$(git rev-parse HEAD)"
+        prev_image_id="$(docker inspect --format='{{.Image}}' plexus-app 2>/dev/null || true)"
+        prev_plexus_image="$(env_get PLEXUS_IMAGE)"
+        [[ "${prev_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]] || prev_image_id=""
+        [[ "${prev_plexus_image}" =~ ^[A-Za-z0-9._/:@-]+$ ]] || prev_plexus_image=""
         cat > "${ROLLBACK_FILE}" <<EOF
 PREV_MODE=git
 PREV_REF=${prev_ref}
+PREV_IMAGE_ID=${prev_image_id}
+PREV_PLEXUS_IMAGE=${prev_plexus_image}
 PREV_DB_SNAPSHOT=${snapshot}
 PREV_AT=$(date -Iseconds)
 EOF

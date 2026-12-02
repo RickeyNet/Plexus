@@ -697,7 +697,10 @@ only what changed. They differ in what is around it:
   [airgap/README.md](airgap/README.md), "Updates".
 
 `--rollback` (and the automatic rollback) restores the code or image and
-the host files, not the database. If the new version already applied
+the host files, not the database. It puts back the image that ran before
+the update, even when a git-mode update replaced a pulled or loaded image
+with a local build; the commit is built again only when that image is no
+longer on the host. If the new version already applied
 schema migrations the previous one does not expect, roll back the database
 too:
 
