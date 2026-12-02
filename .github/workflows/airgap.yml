@@ -6,7 +6,8 @@ name: Air-gapped install
 # removed, the registries unreachable and no internet for the containers.
 # The install must come up healthy, answer through nginx, report the bundle's
 # version and survive a second run (the update path) without a restart of
-# postgres or nginx.
+# postgres or nginx. Then an update from a newer bundle, a broken one that
+# is rolled back, and a restore of a database snapshot.
 #
 # Runs when a file the bundle is made of changes, weekly (the Docker and
 # Ubuntu package repositories change without a commit here) and for release
@@ -213,6 +214,23 @@ jobs:
           curl -fsSk https://localhost/api/health
           version | grep -qF "\"$base-next\"" || { echo "::error::$base-next is not back after the failed update: $(version)"; exit 1; }
           sudo test ! -e "$INSTALL_DIR/state/.upgrade-previous" || { echo "::error::the rollback record is left behind"; exit 1; }
+
+      # A snapshot of the update back into the running install: a row
+      # written after the snapshot must be gone, the one before it back,
+      # the replaced database kept, and the app up again.
+      - name: Restore a database snapshot
+        run: |
+          pg() { docker exec plexus-postgres psql -X -At -v ON_ERROR_STOP=1 -U plexus -d "$1" -c "$2"; }
+          pg plexus "CREATE TABLE airgap_restore_check (v text); INSERT INTO airgap_restore_check VALUES ('snapshot')"
+          # The same bundle again: nothing changes, and it takes a snapshot.
+          sudo INSTALL_DIR="$INSTALL_DIR" bash "$VM_DIR/next/install.sh"
+          snapshot="$(sudo sh -c "ls -1t $INSTALL_DIR/state/backups/upgrades/db-*.sql.gz" | head -n1)"
+          pg plexus "UPDATE airgap_restore_check SET v = 'after'"
+          cd "$INSTALL_DIR"
+          sudo bash deploy/upgrade.sh --restore-db "$snapshot"
+          [ "$(pg plexus 'SELECT v FROM airgap_restore_check')" = snapshot ] || { echo "::error::the snapshot is not what the database holds"; exit 1; }
+          [ "$(pg plexus_before_restore 'SELECT v FROM airgap_restore_check')" = after ] || { echo "::error::the replaced database is not kept"; exit 1; }
+          curl -fsSk https://localhost/api/health
 
       - name: Logs of a failed run
         if: failure()

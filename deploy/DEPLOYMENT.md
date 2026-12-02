@@ -559,6 +559,8 @@ bash deploy/upgrade.sh --image <image> --no-host-files  # the app image only, ho
 bash deploy/upgrade.sh --no-auto-rollback           # leave a failed upgrade as it is
 bash deploy/upgrade.sh --dry-run                    # print the plan only
 bash deploy/upgrade.sh --rollback                   # return to the previous commit / image
+bash deploy/upgrade.sh --rollback --restore-db      # ...and to the database from before the upgrade
+bash deploy/upgrade.sh --restore-db state/backups/upgrades/db-YYYYMMDD-HHMMSS.sql.gz  # the database only
 ```
 
 `--image` writes `PLEXUS_IMAGE=<tag>` into `.env`, which compose reads for
@@ -695,19 +697,33 @@ only what changed. They differ in what is around it:
   [airgap/README.md](airgap/README.md), "Updates".
 
 `--rollback` (and the automatic rollback) restores the code or image and
-the host files, not the database. If the failed version already
-applied schema migrations, restore its pre-upgrade `pg_dump` into a fresh
-database before rolling back (use your `POSTGRES_USER` / `POSTGRES_DB` in
-place of `plexus`):
+the host files, not the database. If the new version already applied
+schema migrations the previous one does not expect, roll back the database
+too:
 
 ```bash
-docker compose stop plexus
-docker compose exec -T postgres dropdb -U plexus plexus
-docker compose exec -T postgres createdb -U plexus -O plexus plexus
-gunzip -c state/backups/upgrades/db-YYYYMMDD-HHMMSS.sql.gz \
-    | docker compose exec -T postgres psql -U plexus -d plexus
-bash deploy/upgrade.sh --rollback
+bash deploy/upgrade.sh --rollback --restore-db
 ```
+
+That takes the snapshot of the upgrade being rolled back (named in
+`state/.upgrade-previous`) and restores it before the previous version
+starts. `--restore-db <file>` alone restores a snapshot into the version
+that runs now; after an automatic rollback the script prints the command
+with the file. A restore:
+
+- checks the file first (a damaged or cut-off `.gz` changes nothing),
+- loads it into a new database (`<POSTGRES_DB>_restore`) while the app
+  keeps running; a snapshot that does not load is dropped and the database
+  stays as it is,
+- stops the app, renames the current database to
+  `<POSTGRES_DB>_before_restore` and the new one into its place, starts the
+  app and runs the same health checks as an upgrade.
+
+Everything written after the snapshot is lost, which for an upgrade's
+snapshot is what the new version wrote. The replaced database stays until
+the next restore; drop it once the app works:
+`docker compose exec postgres dropdb -U plexus plexus_before_restore` (your
+`POSTGRES_USER` and `POSTGRES_DB` in place of `plexus`).
 
 `upgrade.sh` refuses to run while `.env` sets `APP_DB_ENGINE` to anything but
 `postgres`: migrate a legacy SQLite install first (see

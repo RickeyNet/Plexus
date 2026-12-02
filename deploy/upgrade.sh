@@ -44,6 +44,8 @@
 #   bash deploy/upgrade.sh --image ghcr.io/x/p:v1.2  # registry mode
 #   bash deploy/upgrade.sh --dry-run                 # show plan, do nothing
 #   bash deploy/upgrade.sh --rollback                # roll back to previous
+#   bash deploy/upgrade.sh --rollback --restore-db   # ...and its database snapshot
+#   bash deploy/upgrade.sh --restore-db state/backups/upgrades/db-<stamp>.sql.gz
 #   bash deploy/upgrade.sh --skip-backup             # skip the db snapshot
 #   bash deploy/upgrade.sh --image <ref> --no-host-files   # app image only
 #   bash deploy/upgrade.sh --no-auto-rollback        # leave a failed upgrade as it is
@@ -53,6 +55,15 @@
 #   install: nothing runs yet, so no snapshot and nothing to roll back to,
 #   and deploy/setup.sh makes .env and the certificate. The bundle's
 #   install.sh runs this script with both.
+#
+# Database restore (--restore-db):
+#   loads a snapshot of this script (pg_dump, gzip) into a new database
+#   while the app keeps running, then stops the app, puts the new database
+#   in place of the old one, starts the app and checks it. The old database
+#   is kept as <POSTGRES_DB>_before_restore until the next restore. With
+#   --rollback and no file it takes the snapshot of the upgrade being
+#   rolled back, and the database is swapped before the previous version
+#   starts: that version finds the schema it knows.
 # ═══════════════════════════════════════════════════════════════════════
 
 # -E so the ERR trap below also fires for failures inside functions; without
@@ -68,6 +79,11 @@ PROJECT_DIR=""
 FIRST_INSTALL=false
 DRY_RUN=false
 ROLLBACK=false
+RESTORE_DB=false
+RESTORE_FILE=""
+# The snapshot this run took, and the database a restore set aside.
+DB_SNAPSHOT=""
+KEPT_DB=""
 SKIP_BACKUP=false
 SYNC_HOST_FILES=true
 AUTO_ROLLBACK=true
@@ -91,6 +107,12 @@ while [[ $# -gt 0 ]]; do
         --install) FIRST_INSTALL=true; shift ;;
         --dry-run) DRY_RUN=true; shift ;;
         --rollback) ROLLBACK=true; shift ;;
+        --restore-db)
+            # The file is optional (with --rollback the record names one).
+            RESTORE_DB=true
+            if [[ $# -gt 1 && "$2" != -* ]]; then RESTORE_FILE="$2"; shift; fi
+            shift
+            ;;
         --skip-backup) SKIP_BACKUP=true; shift ;;
         --no-host-files) SYNC_HOST_FILES=false; shift ;;
         --no-auto-rollback) AUTO_ROLLBACK=false; shift ;;
@@ -117,6 +139,22 @@ if [[ "${MODE}" == "bundle" ]]; then
 elif $FIRST_INSTALL; then
     echo "ERROR: --install goes with --bundle" >&2
     exit 2
+fi
+if $RESTORE_DB; then
+    if [[ "${MODE}" != "git" || -n "${REF}" ]]; then
+        echo "ERROR: --restore-db goes with --rollback or alone, not with an upgrade" >&2
+        exit 2
+    fi
+    if [[ -n "${RESTORE_FILE}" ]]; then
+        [[ -f "${RESTORE_FILE}" ]] || { echo "ERROR: --restore-db ${RESTORE_FILE}: no such file" >&2; exit 2; }
+        RESTORE_FILE="$(cd "$(dirname "${RESTORE_FILE}")" && pwd)/$(basename "${RESTORE_FILE}")"
+    elif ! $ROLLBACK; then
+        echo "ERROR: --restore-db needs a snapshot (state/backups/upgrades/db-*.sql.gz) when it does not go with --rollback" >&2
+        exit 2
+    fi
+    # A restore that does not come up has nothing to roll back to; a
+    # rollback would put back the code, not the database.
+    AUTO_ROLLBACK=false
 fi
 if $FIRST_INSTALL; then
     # Nothing to snapshot, nothing to go back to.
@@ -200,9 +238,9 @@ preflight() {
     docker compose version >/dev/null 2>&1 || die "'docker compose' plugin not installed"
     docker info >/dev/null 2>&1 || die "docker daemon not reachable (need sudo?)"
 
-    # --rollback goes back the way the record says (an air-gapped install
-    # has no git checkout).
-    if [[ "${MODE}" == "git" ]] && ! $ROLLBACK; then
+    # --rollback goes back the way the record says and --restore-db touches
+    # only the database (an air-gapped install has no git checkout).
+    if [[ "${MODE}" == "git" ]] && ! $ROLLBACK && ! $RESTORE_DB; then
         [[ -d .git ]] || die "not a git repo - use --image mode for registry deploys"
     fi
     if [[ "${MODE}" == "bundle" ]]; then
@@ -220,6 +258,16 @@ do_rollback() {
     log "Rolling back using ${ROLLBACK_FILE}"
     # shellcheck disable=SC1090
     source "${ROLLBACK_FILE}"
+    if $RESTORE_DB; then
+        if [[ -z "${RESTORE_FILE}" ]]; then
+            # record_rollback writes this form only.
+            [[ "${PREV_DB_SNAPSHOT:-}" =~ ^state/backups/upgrades/db-[0-9-]+\.sql\.gz$ ]] \
+                || die "no database snapshot on record for this upgrade (it ran with --skip-backup?) - name one: --restore-db <file>"
+            RESTORE_FILE="${PROJECT_ROOT}/${PREV_DB_SNAPSHOT}"
+        fi
+        # Before anything moves.
+        check_snapshot
+    fi
     if [[ "${PREV_MODE:-}" == "git" ]]; then
         # record_rollback writes the commit id of `git rev-parse HEAD`.
         [[ "${PREV_REF:-}" =~ ^[0-9a-f]{7,64}$ ]] || die "the recorded git ref is not a commit id - check ${ROLLBACK_FILE}"
@@ -248,6 +296,7 @@ do_rollback() {
             restore_host_files
         fi
     fi
+    if $RESTORE_DB; then restore_db; fi
     cutover
     wait_healthy
     verify_proxy
@@ -327,8 +376,8 @@ snapshot_db() {
 
     local stamp user db dest
     stamp="$(date +%Y%m%d-%H%M%S)"
-    user="$(env_get POSTGRES_USER)"; user="${user:-plexus}"
-    db="$(env_get POSTGRES_DB)"; db="${db:-plexus}"
+    user="$(db_user)"
+    db="$(db_name)"
     dest="${BACKUP_DIR}/db-${stamp}.sql.gz"
     log "Snapshotting Postgres → ${dest}"
     if $DRY_RUN; then
@@ -336,6 +385,7 @@ snapshot_db() {
     else
         compose exec -T postgres pg_dump -U "${user}" "${db}" | gzip > "${dest}"
         log "  $(du -h "${dest}" | cut -f1)"
+        DB_SNAPSHOT="${dest}"
     fi
 
     # Retain the last 10 upgrade snapshots; older ones go.
@@ -346,15 +396,74 @@ snapshot_db() {
     fi
 }
 
+# The database and its owner, as docker-compose.yml gives them to postgres.
+db_user() { local v; v="$(env_get POSTGRES_USER)"; printf '%s\n' "${v:-plexus}"; }
+db_name() { local v; v="$(env_get POSTGRES_DB)"; printf '%s\n' "${v:-plexus}"; }
+
+# One statement against the maintenance database.
+pg_admin() {
+    compose exec -T postgres psql -q -X -v ON_ERROR_STOP=1 -U "$(db_user)" -d postgres -c "$1" >/dev/null
+}
+
+# ── Database restore ──────────────────────────────────────────────────
+check_snapshot() {
+    [[ -f "${RESTORE_FILE}" ]] || die "database snapshot ${RESTORE_FILE} not found"
+    gzip -t "${RESTORE_FILE}" 2>/dev/null \
+        || die "${RESTORE_FILE} is not a complete gzip file - nothing was changed"
+}
+
+# Load RESTORE_FILE into <db>_restore while the app runs on <db>, then stop
+# the app and swap the names. The old database stays as <db>_before_restore,
+# so a snapshot that is wrong costs no data. The caller starts the app.
+restore_db() {
+    local user db staging
+    user="$(db_user)"
+    db="$(db_name)"
+    # Both go into SQL as quoted identifiers; the suffixes must fit in 63.
+    [[ "${user}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ && "${db}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,47}$ ]] \
+        || die "POSTGRES_USER / POSTGRES_DB in .env are not plain names - restore by hand (deploy/DEPLOYMENT.md, \"Restore\")"
+    staging="${db}_restore"
+    log "Loading ${RESTORE_FILE} into a new database (${staging}); the app stays on ${db} until it is complete"
+    if $DRY_RUN; then
+        echo "  DRY-RUN: createdb ${staging}, load the snapshot, stop plexus, rename ${db} to ${db}_before_restore and ${staging} to ${db}"
+        return 0
+    fi
+    pg_admin "DROP DATABASE IF EXISTS \"${staging}\""
+    compose exec -T postgres createdb -U "${user}" -O "${user}" -T template0 "${staging}"
+    if ! gunzip -c "${RESTORE_FILE}" \
+        | compose exec -T postgres psql -q -X -v ON_ERROR_STOP=1 -U "${user}" -d "${staging}" >/dev/null; then
+        pg_admin "DROP DATABASE IF EXISTS \"${staging}\"" || true
+        die "the snapshot did not load (above) - ${db} is unchanged"
+    fi
+
+    log "Stopping the app and putting the restored database in place"
+    compose stop plexus
+    pg_admin "DROP DATABASE IF EXISTS \"${db}_before_restore\""
+    pg_admin "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname IN ('${db}', '${staging}') AND pid <> pg_backend_pid()"
+    pg_admin "ALTER DATABASE \"${db}\" RENAME TO \"${db}_before_restore\""
+    KEPT_DB="${db}_before_restore"
+    if ! pg_admin "ALTER DATABASE \"${staging}\" RENAME TO \"${db}\""; then
+        pg_admin "ALTER DATABASE \"${KEPT_DB}\" RENAME TO \"${db}\"" && KEPT_DB=""
+        die "could not rename ${staging} to ${db}"
+    fi
+    log "Database restored from ${RESTORE_FILE##*/}. The one it replaced is kept as ${KEPT_DB}; once the app works, drop it:"
+    log "  docker compose exec postgres dropdb -U ${user} ${KEPT_DB}"
+}
+
 # ── Record rollback target ────────────────────────────────────────────
 record_rollback() {
     if $DRY_RUN; then return; fi
+    # The snapshot of this upgrade, for --rollback --restore-db: relative to
+    # the install, in the one form do_rollback accepts.
+    local snapshot=""
+    if [[ -n "${DB_SNAPSHOT}" ]]; then snapshot="state/backups/upgrades/${DB_SNAPSHOT##*/}"; fi
     if [[ "${MODE}" == "git" ]]; then
         local prev_ref
         prev_ref="$(git rev-parse HEAD)"
         cat > "${ROLLBACK_FILE}" <<EOF
 PREV_MODE=git
 PREV_REF=${prev_ref}
+PREV_DB_SNAPSHOT=${snapshot}
 PREV_AT=$(date -Iseconds)
 EOF
     else
@@ -384,6 +493,7 @@ PREV_IMAGE=${prev_image}
 PREV_IMAGE_ID=${prev_image_id}
 PREV_HOST_REF=${prev_host_ref}
 PREV_HOST_BRANCH=${prev_host_branch}
+PREV_DB_SNAPSHOT=${snapshot}
 PREV_AT=$(date -Iseconds)
 EOF
         if [[ "${MODE}" == "bundle" ]]; then
@@ -734,18 +844,20 @@ wait_healthy() {
 rollback_hint() {
     local rc="$1"
     # Only meaningful once record_rollback has run and we are not rolling
-    # back already (a failed rollback has nothing further to offer).
-    if [[ -f "${ROLLBACK_FILE}" ]] && ! $DRY_RUN && ! $ROLLBACK; then
+    # back already (a failed rollback has nothing further to offer), and
+    # not after a restore, which changed no code.
+    if [[ -f "${ROLLBACK_FILE}" ]] && ! $DRY_RUN && ! $ROLLBACK && ! $RESTORE_DB; then
         echo "" >&2
         echo "════════════════════════════════════════════════════════════════" >&2
         echo "  Upgrade failed (exit ${rc}). Rollback target captured at:" >&2
         echo "    ${ROLLBACK_FILE}" >&2
         echo "  To roll back:" >&2
         echo "    bash deploy/upgrade.sh --rollback" >&2
-        echo "  Database snapshot for this upgrade: ${BACKUP_DIR}/" >&2
-        echo "  --rollback restores the code/image only. If the new version already" >&2
-        echo "  migrated the schema, restore the snapshot into a fresh database" >&2
-        echo "  first (steps in deploy/DEPLOYMENT.md, \"Update to Latest Code\")." >&2
+        if [[ -n "${DB_SNAPSHOT}" ]]; then
+            echo "  --rollback restores the code/image only. If the new version already" >&2
+            echo "  changed the database, put this upgrade's snapshot back as well:" >&2
+            echo "    bash deploy/upgrade.sh --rollback --restore-db" >&2
+        fi
         echo "════════════════════════════════════════════════════════════════" >&2
     fi
 }
@@ -777,10 +889,12 @@ fail() {
             echo "" >&2
             echo "════════════════════════════════════════════════════════════════" >&2
             echo "  Upgrade failed and the previous version was put back." >&2
-            echo "  Database snapshot from before the upgrade: ${BACKUP_DIR}/" >&2
-            echo "  If the new version changed the database before it stopped and" >&2
-            echo "  the previous one misbehaves, restore that snapshot (steps in" >&2
-            echo "  deploy/DEPLOYMENT.md, \"Update to Latest Code\")." >&2
+            if [[ -n "${DB_SNAPSHOT}" ]]; then
+                echo "  If the new version changed the database before it stopped and" >&2
+                echo "  the previous one misbehaves, put the snapshot from before the" >&2
+                echo "  upgrade back:" >&2
+                echo "    bash deploy/upgrade.sh --restore-db state/backups/upgrades/${DB_SNAPSHOT##*/}" >&2
+            fi
             echo "════════════════════════════════════════════════════════════════" >&2
             exit "${EXIT_ROLLED_BACK}"
         fi
@@ -794,6 +908,9 @@ fail() {
             docker logs --tail 60 plexus-app 2>&1 | sed 's/^/    /' || true
         fi
         exit "${rc}"
+    fi
+    if [[ -n "${KEPT_DB}" ]]; then
+        echo "The database from before the restore is kept as ${KEPT_DB}." >&2
     fi
     rollback_hint "${rc}"
     exit "${rc}"
@@ -809,6 +926,17 @@ preflight
 if $ROLLBACK; then
     stages restore restart health
     do_rollback
+    exit 0
+fi
+if $RESTORE_DB; then
+    stages restore restart health
+    check_snapshot
+    stage restore
+    restore_db
+    cutover
+    wait_healthy
+    verify_proxy
+    log "Database restore complete"
     exit 0
 fi
 

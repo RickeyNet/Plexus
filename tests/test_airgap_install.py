@@ -268,7 +268,7 @@ def test_a_newer_bundle_updates_with_a_snapshot_and_a_way_back(installed: Site) 
 
     calls = site.calls()
     assert any(call.startswith("compose exec -T postgres pg_dump") for call in calls)
-    assert list((site.install_dir / "state" / "backups" / "upgrades").glob("db-*.sql.gz"))
+    [snapshot] = (site.install_dir / "state" / "backups" / "upgrades").glob("db-*.sql.gz")
     # Snapshot and record first, then the new images.
     first_load = next(i for i, call in enumerate(calls) if call.startswith("load -i "))
     assert first_load > next(i for i, call in enumerate(calls) if "pg_dump" in call)
@@ -278,6 +278,7 @@ def test_a_newer_bundle_updates_with_a_snapshot_and_a_way_back(installed: Site) 
         "PREV_IMAGE_ID": OLD_APP_ID,
         "PREV_HOST_REF": "",
         "PREV_HOST_BRANCH": "",
+        "PREV_DB_SNAPSHOT": f"state/backups/upgrades/{snapshot.name}",
         "PREV_AT": "",
         "PREV_POSTGRES_IMAGE": PG_IMAGE,
         "PREV_POSTGRES_IMAGE_ID": PG_ID,

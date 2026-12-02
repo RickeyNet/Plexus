@@ -36,6 +36,15 @@ echo "${args}" >> "${STUB_DIR}/docker.log"
 case "${args}" in
     "compose version"*|"info"*) exit 0 ;;
     "compose exec -T postgres pg_dump"*) echo "-- dump"; exit 0 ;;
+    # A restore: the snapshot loads into plexus_restore (kept in
+    # STUB_DIR/loaded; STUB_DIR/load_fails makes it fail), the rest are
+    # statements against the maintenance database.
+    "compose exec -T postgres createdb"*|"compose stop plexus") exit 0 ;;
+    "compose exec -T postgres psql"*" -d plexus_restore")
+        cat > "${STUB_DIR}/loaded"
+        if [[ -f "${STUB_DIR}/load_fails" ]]; then echo 'ERROR:  syntax error' >&2; exit 3; fi
+        exit 0 ;;
+    "compose exec -T postgres psql"*" -d postgres -c "*) exit 0 ;;
     "inspect --format={{.Config.Image}} plexus-app") cat "${STUB_DIR}/running_image"; exit 0 ;;
     "inspect --format={{.Image}} plexus-app") echo "__OLD_IMAGE_ID__"; exit 0 ;;
     "inspect plexus-nginx") exit 0 ;;
@@ -200,12 +209,14 @@ def test_an_image_upgrade_moves_the_host_files_and_restarts_what_changed(host: H
     assert any("localhost:8080/api/health" in call for call in probes)
     assert any("https://nginx/api/health" in call for call in probes)
 
+    snapshot = next((host.install / "state" / "backups" / "upgrades").glob("db-*.sql.gz"))
     assert host.rollback_record() | {"PREV_AT": ""} == {
         "PREV_MODE": "image",
         "PREV_IMAGE": OLD_IMAGE,
         "PREV_IMAGE_ID": OLD_IMAGE_ID,
         "PREV_HOST_REF": host.first,
         "PREV_HOST_BRANCH": "main",
+        "PREV_DB_SNAPSHOT": f"state/backups/upgrades/{snapshot.name}",
         "PREV_AT": "",
     }
     assert "WARN" not in done.stdout
@@ -298,6 +309,9 @@ def test_a_version_that_does_not_start_is_rolled_back(host: Host) -> None:
     # Why it failed, from the new version's own log.
     assert 'column "auto_clear" does not exist' in output
     assert "Upgrade failed and the previous version was put back." in output
+    # And how to put the database back too, should the old version need it.
+    snapshot = next((host.install / "state" / "backups" / "upgrades").glob("db-*.sql.gz"))
+    assert f"bash deploy/upgrade.sh --restore-db state/backups/upgrades/{snapshot.name}" in output
 
     # The image that ran before, by its id (the tag may name the new one by
     # now), the host files and the branch are back.
@@ -336,6 +350,7 @@ def test_a_failed_upgrade_is_left_as_it_is_when_asked(host: Host) -> None:
     output = done.stdout + done.stderr
     assert done.returncode == 1, output
     assert "bash deploy/upgrade.sh --rollback" in output
+    assert "bash deploy/upgrade.sh --rollback --restore-db" in output
     assert host.env_image() == NEW_IMAGE
     assert host.head() == host.second
 
@@ -354,6 +369,99 @@ def test_rollback_on_request_restores_the_image_and_the_host_files(host: Host) -
     assert _stage(host, done) == {"steps": ["restore", "restart", "health"], "current": "health", "rolling_back": False}
     # nginx gets its old file back as well.
     assert "compose up -d --force-recreate --no-deps nginx" in calls
+
+
+def _restore_calls(host: Host) -> list[str]:
+    """The database steps of a restore and the start after it, in order."""
+    marks = ("compose exec -T postgres createdb", "compose exec -T postgres psql", "compose stop", "compose up -d")
+    return [call for call in host.docker_calls() if call.startswith(marks)]
+
+
+def test_rollback_puts_the_upgrade_snapshot_back_before_the_previous_version_starts(host: Host) -> None:
+    assert host.upgrade("--image", NEW_IMAGE).returncode == 0
+    snapshot = host.rollback_record()["PREV_DB_SNAPSHOT"]
+    assert snapshot.startswith("state/backups/upgrades/db-")
+    (host.stub / "docker.log").write_text("", encoding="utf-8")
+
+    done = host.upgrade("--rollback", "--restore-db")
+    output = done.stdout + done.stderr
+    assert done.returncode == 0, output
+    assert host.env_image() == OLD_IMAGE
+    # The snapshot of the upgrade went into a new database while the app
+    # ran; the app stopped only for the swap, and the previous version
+    # started on the restored database.
+    assert (host.stub / "loaded").read_text(encoding="utf-8") == "-- dump\n"
+    admin = "compose exec -T postgres psql -q -X -v ON_ERROR_STOP=1 -U plexus -d postgres -c"
+    assert _restore_calls(host) == [
+        f'{admin} DROP DATABASE IF EXISTS "plexus_restore"',
+        "compose exec -T postgres createdb -U plexus -O plexus -T template0 plexus_restore",
+        "compose exec -T postgres psql -q -X -v ON_ERROR_STOP=1 -U plexus -d plexus_restore",
+        "compose stop plexus",
+        f'{admin} DROP DATABASE IF EXISTS "plexus_before_restore"',
+        f"{admin} SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+        " WHERE datname IN ('plexus', 'plexus_restore') AND pid <> pg_backend_pid()",
+        f'{admin} ALTER DATABASE "plexus" RENAME TO "plexus_before_restore"',
+        f'{admin} ALTER DATABASE "plexus_restore" RENAME TO "plexus"',
+        "compose up -d",
+        # The previous nginx.conf is back as well.
+        "compose up -d --force-recreate --no-deps nginx",
+    ]
+    assert "kept as plexus_before_restore" in output
+    assert _stage(host, done) == {"steps": ["restore", "restart", "health"], "current": "health", "rolling_back": False}
+
+
+def test_a_snapshot_that_does_not_load_leaves_the_database_alone(host: Host) -> None:
+    assert host.upgrade("--image", NEW_IMAGE).returncode == 0
+    snapshot = host.install / host.rollback_record()["PREV_DB_SNAPSHOT"]
+    (host.stub / "load_fails").write_text("", encoding="utf-8")
+    (host.stub / "docker.log").write_text("", encoding="utf-8")
+
+    # A relative path, as the hint after a failed upgrade prints it.
+    done = host.upgrade("--restore-db", os.path.relpath(snapshot, host.install))
+    output = done.stdout + done.stderr
+    assert done.returncode == 1, output
+    assert "the snapshot did not load (above) - plexus is unchanged" in output
+    calls = _restore_calls(host)
+    assert "compose stop plexus" not in calls
+    assert not [call for call in calls if "RENAME" in call]
+    # The half-loaded copy goes.
+    assert calls[-1].endswith('DROP DATABASE IF EXISTS "plexus_restore"')
+    # A restore has no upgrade to undo.
+    assert "--rollback" not in output
+
+
+def test_a_damaged_snapshot_is_refused_before_anything_moves(host: Host) -> None:
+    assert host.upgrade("--image", NEW_IMAGE).returncode == 0
+    snapshot = host.install / host.rollback_record()["PREV_DB_SNAPSHOT"]
+    snapshot.write_bytes(snapshot.read_bytes()[:-6])
+    (host.stub / "docker.log").write_text("", encoding="utf-8")
+
+    done = host.upgrade("--rollback", "--restore-db")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "is not a complete gzip file - nothing was changed" in done.stderr
+    assert host.docker_calls() == ["compose version", "info"]
+    assert host.env_image() == NEW_IMAGE
+    assert host.head() == host.second
+
+
+def test_rollback_of_an_upgrade_without_a_snapshot_names_the_way_out(host: Host) -> None:
+    assert host.upgrade("--image", NEW_IMAGE, "--skip-backup").returncode == 0
+    assert host.rollback_record()["PREV_DB_SNAPSHOT"] == ""
+
+    done = host.upgrade("--rollback", "--restore-db")
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "no database snapshot on record" in done.stderr
+    assert host.env_image() == NEW_IMAGE
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("--restore-db",), ("--image", NEW_IMAGE, "--restore-db", "x.sql.gz"), ("--restore-db", "missing.sql.gz")],
+)
+def test_restore_db_is_refused_where_it_does_not_belong(host: Host, args: tuple[str, ...]) -> None:
+    done = host.upgrade(*args)
+    assert done.returncode == 2, done.stdout + done.stderr
+    assert not (host.stub / "docker.log").exists()
 
 
 def test_a_dry_run_changes_nothing(host: Host) -> None:

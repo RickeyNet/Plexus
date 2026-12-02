@@ -225,8 +225,10 @@ cd /opt/plexus && sudo bash deploy/upgrade.sh --rollback
 ```
 
 That restores the images and the host files, not the database. If the new
-version already changed the schema, restore the snapshot first (steps in
-[DEPLOYMENT.md](../DEPLOYMENT.md), "Update to Latest Code").
+version already changed the schema, add `--restore-db`: the snapshot of
+that update goes back before the previous version starts (the database it
+replaces is kept as `plexus_before_restore`). Details in
+[DEPLOYMENT.md](../DEPLOYMENT.md), "Update to Latest Code".
 
 The other update methods and what each of them checks:
 [DEPLOYMENT.md](../DEPLOYMENT.md), "Update methods compared".
