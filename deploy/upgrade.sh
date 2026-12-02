@@ -117,7 +117,8 @@ run() {
     if $DRY_RUN; then
         echo "  DRY-RUN: $*"
     else
-        eval "$@"
+        # Every caller passes one string (with its own quoting).
+        eval "$*"
     fi
 }
 # `exit` does not trigger the ERR trap, so handle the failure here too.

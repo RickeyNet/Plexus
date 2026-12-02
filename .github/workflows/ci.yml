@@ -172,6 +172,14 @@ jobs:
           docker compose config --no-env-resolution --quiet
           docker compose --profile geoip config --no-env-resolution --quiet
 
+      # The deploy scripts run as root on the host (install, update,
+      # backup). shellcheck comes with the ubuntu-latest runner image.
+      - name: Lint deploy scripts (shellcheck)
+        if: needs.changes.outputs.backend == 'true'
+        run: |
+          shellcheck --version
+          shellcheck --severity=warning deploy/*.sh deploy/airgap/*.sh
+
       - name: Lint (ruff)
         if: needs.changes.outputs.backend == 'true'
         run: ruff check .

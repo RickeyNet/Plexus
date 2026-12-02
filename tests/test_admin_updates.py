@@ -134,6 +134,23 @@ def test_stored_config_is_filled_from_the_defaults(env):
     assert cfg == {**au._DEFAULT_CONFIG, "channel": "edge", "git_branch": "release/1.2"}
 
 
+def test_the_environment_picks_the_channel_until_one_is_saved(env, monkeypatch):
+    """The air-gapped installer sets PLEXUS_UPDATE_CHANNEL=disabled: such a
+    host has nothing to check. A saved configuration still wins."""
+    monkeypatch.setenv("PLEXUS_UPDATE_CHANNEL", " Disabled ")
+
+    assert asyncio.run(au._load_config()) == {**au._DEFAULT_CONFIG, "channel": "disabled"}
+
+    env.store[au._SETTING_KEY] = {"channel": "edge"}
+    assert asyncio.run(au._load_config())["channel"] == "edge"
+
+
+def test_an_unknown_channel_in_the_environment_is_ignored(env, monkeypatch):
+    monkeypatch.setenv("PLEXUS_UPDATE_CHANNEL", "nightly")
+
+    assert asyncio.run(au._load_config()) == dict(au._DEFAULT_CONFIG)
+
+
 @pytest.mark.parametrize(
     "stored",
     [

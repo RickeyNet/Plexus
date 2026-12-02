@@ -1,0 +1,174 @@
+name: Air-gapped install
+
+# Builds the air-gapped bundle (deploy/airgap/bundle.sh) and installs it the
+# way an offline VM does: Docker Engine from the bundle's packages in a
+# container with no network, then install.sh on this runner with every image
+# removed, the registries unreachable and no internet for the containers.
+# The install must come up healthy, answer through nginx, report the bundle's
+# version and survive a second run (the update path) without a restart of
+# postgres or nginx.
+#
+# Runs when a file the bundle is made of changes, weekly (the Docker and
+# Ubuntu package repositories change without a commit here) and for release
+# tags. The weekly, tag and manual runs also download the desktop packages
+# of VM_SETUP.md.
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - .env.example
+      - requirements*.txt
+      - netcontrol/version.py
+      - scripts/fetch_pyodide.py
+      - deploy/**
+      - .github/workflows/airgap.yml
+  push:
+    branches: ["main"]
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - .env.example
+      - requirements*.txt
+      - netcontrol/version.py
+      - scripts/fetch_pyodide.py
+      - deploy/**
+      - .github/workflows/airgap.yml
+    tags: ["v*.*.*"]
+  schedule:
+    - cron: "23 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: airgap-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bundle-and-install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      BUNDLE: ${{ github.workspace }}/../airgap-out/plexus-airgap-bundle
+      ARCHIVE: ${{ github.workspace }}/../airgap-out/plexus-airgap.tar.gz
+      VM_DIR: ${{ github.workspace }}/../airgap-vm
+      INSTALL_DIR: /opt/plexus
+    steps:
+      - name: Checkout (with tags, for the bundle's version)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # The image with the cloud SDKs, its tar, the archive and the loaded
+      # copy do not fit next to the runner's preinstalled toolchains.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build the bundle
+        env:
+          OUT_DIR: ${{ env.BUNDLE }}
+          INCLUDE_DESKTOP_DEBS: ${{ github.event_name != 'pull_request' && github.event_name != 'push' || startsWith(github.ref, 'refs/tags/') }}
+        run: |
+          mkdir -p "$(dirname "$BUNDLE")"
+          bash deploy/airgap/bundle.sh
+          ls -lh "$ARCHIVE"
+
+      - name: Unpack the archive as the VM does
+        run: |
+          mkdir -p "$VM_DIR"
+          tar -xzf "$ARCHIVE" -C "$VM_DIR"
+          ls -la "$VM_DIR/plexus-airgap-bundle"
+
+      # A fresh Ubuntu of the bundle's release, no network: the packages in
+      # debs/ alone must install Docker Engine and the compose plugin.
+      - name: Docker Engine installs from the bundle with no network
+        run: |
+          docker run --rm --platform linux/amd64 --network none \
+            -v "$VM_DIR/plexus-airgap-bundle:/bundle:ro" ubuntu:resolute bash -c '
+              set -e
+              # No service can start in a container; invoke-rc.d asks this.
+              printf "#!/bin/sh\nexit 101\n" > /usr/sbin/policy-rc.d
+              chmod +x /usr/sbin/policy-rc.d
+              bash /bundle/install.sh --docker-only
+              docker buildx version
+              containerd --version
+            '
+
+      - name: Take the images and the internet away
+        run: |
+          # Nothing the bundle built or pulled stays on this host.
+          docker ps -aq | xargs -r docker rm -f
+          docker system prune -af --volumes
+          docker buildx prune -af || true
+          docker images
+          # The registries a pull or a build would use do not resolve.
+          for host in registry-1.docker.io auth.docker.io index.docker.io docker.io \
+              production.cloudflare.docker.com ghcr.io pkg-containers.githubusercontent.com \
+              pypi.org files.pythonhosted.org deb.debian.org registry.npmjs.org; do
+            echo "0.0.0.0 $host" | sudo tee -a /etc/hosts >/dev/null
+          done
+          # The containers of the stack (docker-compose.yml network) reach
+          # each other and nothing else.
+          sudo iptables -I DOCKER-USER -s 172.30.80.0/24 ! -d 172.30.80.0/24 -j REJECT
+          if timeout 60 docker pull --quiet busybox:latest; then
+            echo "::error::a registry is still reachable"
+            exit 1
+          fi
+
+      - name: Install
+        run: sudo INSTALL_DIR="$INSTALL_DIR" bash "$VM_DIR/plexus-airgap-bundle/install.sh"
+
+      - name: Check the install
+        run: |
+          cd "$INSTALL_DIR"
+          sudo docker compose ps
+          for service in plexus-app plexus-postgres plexus-nginx; do
+            echo "$service: $(docker inspect --format '{{.Config.Image}} {{.State.Health.Status}}' "$service" 2>/dev/null || echo missing)"
+          done
+          curl -fsSk https://localhost/api/health
+          echo
+          version="$(curl -fsSk https://localhost/api/version)"
+          echo "/api/version: $version"
+          # The version bundle.sh stamps: a release tag on this commit, or
+          # the base version with the commit as build metadata.
+          tag="$(git -C "$GITHUB_WORKSPACE" describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+          if [ -n "$tag" ]; then
+            expected="\"${tag#v}\""
+          else
+            expected="+airgap.${GITHUB_SHA::12}"
+          fi
+          grep -qF "$expected" <<<"$version" || { echo "::error::the app does not report the bundle's version ($expected)"; exit 1; }
+          sudo grep -qx 'PLEXUS_UPDATE_CHANNEL=disabled' .env || { echo "::error::update checks are not disabled"; exit 1; }
+          sudo grep -qx 'PLEXUS_IMAGE=plexus:airgap' .env || { echo "::error::PLEXUS_IMAGE is not the loaded image"; exit 1; }
+          grep -q "cd $INSTALL_DIR && bash deploy/backup.sh" /etc/cron.d/plexus || { echo "::error::the backup is not scheduled"; exit 1; }
+          if docker exec plexus-app python -c "import socket; socket.create_connection(('1.1.1.1', 443), 5)" 2>/dev/null; then
+            echo "::error::the app container reaches the internet; the test is not offline"
+            exit 1
+          fi
+
+      # The update path of an air-gapped install: the installer again. With
+      # the same bundle nothing changes, so nothing may be recreated.
+      - name: Install again (update with the same bundle)
+        run: |
+          started() { docker inspect --format '{{.Id}} {{.State.StartedAt}}' plexus-app plexus-postgres plexus-nginx; }
+          env_before="$(sudo sha256sum "$INSTALL_DIR/.env")"
+          before="$(started)"
+          sudo INSTALL_DIR="$INSTALL_DIR" bash "$VM_DIR/plexus-airgap-bundle/install.sh"
+          after="$(started)"
+          [ "$before" = "$after" ] || { echo "::error::a second install recreated containers"; diff <(echo "$before") <(echo "$after"); exit 1; }
+          [ "$env_before" = "$(sudo sha256sum "$INSTALL_DIR/.env")" ] || { echo "::error::a second install changed .env"; exit 1; }
+          curl -fsSk https://localhost/api/health
+
+      - name: Logs of a failed run
+        if: failure()
+        run: |
+          cd "$INSTALL_DIR" 2>/dev/null || exit 0
+          sudo docker compose ps -a || true
+          sudo docker compose logs --tail 200 || true

@@ -26,6 +26,26 @@ INSTALL_CLOUD_SDKS="${INSTALL_CLOUD_SDKS:-true}"
 # Vendor the Pyodide runtime the Topology HTML export embeds: the target
 # cannot download it. Set to false to leave it out.
 INCLUDE_PYODIDE="${INCLUDE_PYODIDE:-true}"
+# The XFCE/xrdp/AD-join packages VM_SETUP.md uses. false leaves desktop-debs/
+# empty: a VM that is already set up, or a CI run, does not need them.
+INCLUDE_DESKTOP_DEBS="${INCLUDE_DESKTOP_DEBS:-true}"
+ARCHIVE="${ARCHIVE:-$REPO_ROOT/plexus-airgap.tar.gz}"
+# The version the app reports (Settings > System, /api/version) and the
+# commit it was built from. From a release tag: that version. Otherwise the
+# version of netcontrol/version.py with the commit as build metadata, as the
+# edge image of CI does it.
+PLEXUS_GIT_SHA="${PLEXUS_GIT_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}"
+if [ -z "${PLEXUS_VERSION:-}" ]; then
+    release_tag="$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+    base_version="$(sed -n 's/^_FALLBACK_VERSION = "\(.*\)"$/\1/p' netcontrol/version.py)"
+    if [ -n "$release_tag" ]; then
+        PLEXUS_VERSION="${release_tag#v}"
+    elif [ -n "$PLEXUS_GIT_SHA" ]; then
+        PLEXUS_VERSION="${base_version}+airgap.${PLEXUS_GIT_SHA:0:12}"
+    else
+        PLEXUS_VERSION="$base_version"
+    fi
+fi
 # The postgres and nginx images default to the digest-pinned references in
 # docker-compose.yml (name:tag@sha256:...), so the bundle ships exactly what
 # an online install would pull.
@@ -47,6 +67,7 @@ NGINX_TAG="${NGINX_IMAGE%@*}"
 
 echo "═══════════════════════════════════════════════════"
 echo "  Plexus Air-Gap Bundle Builder"
+echo "  Version:   $PLEXUS_VERSION${PLEXUS_GIT_SHA:+ (${PLEXUS_GIT_SHA:0:12})}"
 echo "  Output:    $OUT_DIR"
 echo "  Platform:  $PLATFORM"
 echo "  Ubuntu:    $UBUNTU_CODENAME (apt suite name for Docker repo)"
@@ -61,7 +82,9 @@ echo "[1/6] Building Plexus image ($PLEXUS_IMAGE_TAG) for $PLATFORM..."
 # --load requires a single-platform build with the docker driver.
 docker buildx build --platform "$PLATFORM" --load -t "$PLEXUS_IMAGE_TAG" \
     --build-arg "INSTALL_CLOUD_SDKS=$INSTALL_CLOUD_SDKS" \
-    --build-arg "INCLUDE_PYODIDE=$INCLUDE_PYODIDE" .
+    --build-arg "INCLUDE_PYODIDE=$INCLUDE_PYODIDE" \
+    --build-arg "PLEXUS_VERSION=$PLEXUS_VERSION" \
+    --build-arg "PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA" .
 
 # ── 2. Pull supporting images for the target platform ────────────────
 echo ""
@@ -109,6 +132,13 @@ docker run --rm --platform "$PLATFORM" \
         apt-get install -y --download-only \
             docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
         cp /var/cache/apt/archives/*.deb /out/
+        # Index them as a local apt repository. install.sh lets apt take
+        # from it what the VM lacks, in dependency order; dpkg -i on the
+        # whole set fails on pre-dependencies and would replace packages
+        # the VM already has (systemd, for one, which this image lacks).
+        apt-get install -y --no-install-recommends apt-utils
+        apt-ftparchive packages . > Packages
+        apt-ftparchive release . > Release
         echo "Downloaded debs:"
         ls -lh /out
     '
@@ -117,42 +147,46 @@ docker run --rm --platform "$PLATFORM" \
 # Operator-driven: the air-gap installer does NOT auto-install these. They sit
 # in desktop-debs/ for the operator to run `apt install` against per VM_SETUP.md.
 echo ""
-echo "[5/6] Downloading desktop (XFCE) + xrdp + AD-join .deb packages..."
-docker run --rm --platform "$PLATFORM" \
-    -v "$OUT_DIR/desktop-debs":/out \
-    "$APT_BASE_IMAGE" bash -c '
-        set -euo pipefail
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get update
-        apt-get install -y --no-install-recommends ca-certificates curl
-        # Ubuntu archive "firefox" is a transitional stub that runs
-        # "snap install firefox" at install time - useless offline. Pull the
-        # real deb from Mozilla apt repo instead, pinned above the stub
-        # (the stub carries epoch 1, so it outranks Mozilla without a pin).
-        install -d -m 0755 /etc/apt/keyrings
-        curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg \
-            -o /etc/apt/keyrings/packages.mozilla.org.asc
-        echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] \
-            https://packages.mozilla.org/apt mozilla main" \
-            > /etc/apt/sources.list.d/mozilla.list
-        printf "Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n" \
-            > /etc/apt/preferences.d/mozilla
-        apt-get update
-        cd /out
-        apt-get install -y --download-only \
-            xfce4 xfce4-goodies \
-            xrdp xorgxrdp \
-            firefox \
-            dbus-x11 \
-            openssh-server \
-            chrony \
-            realmd sssd sssd-tools adcli \
-            oddjob oddjob-mkhomedir \
-            packagekit samba-common-bin krb5-user \
-            ufw
-        cp /var/cache/apt/archives/*.deb /out/
-        echo "Downloaded $(ls /out | wc -l) desktop/AD .debs"
-    '
+if [ "$INCLUDE_DESKTOP_DEBS" != "true" ]; then
+    echo "[5/6] Skipping the desktop .deb packages (INCLUDE_DESKTOP_DEBS=$INCLUDE_DESKTOP_DEBS)"
+else
+    echo "[5/6] Downloading desktop (XFCE) + xrdp + AD-join .deb packages..."
+    docker run --rm --platform "$PLATFORM" \
+        -v "$OUT_DIR/desktop-debs":/out \
+        "$APT_BASE_IMAGE" bash -c '
+            set -euo pipefail
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y --no-install-recommends ca-certificates curl
+            # Ubuntu archive "firefox" is a transitional stub that runs
+            # "snap install firefox" at install time - useless offline. Pull the
+            # real deb from Mozilla apt repo instead, pinned above the stub
+            # (the stub carries epoch 1, so it outranks Mozilla without a pin).
+            install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://packages.mozilla.org/apt/repo-signing-key.gpg \
+                -o /etc/apt/keyrings/packages.mozilla.org.asc
+            echo "deb [signed-by=/etc/apt/keyrings/packages.mozilla.org.asc] \
+                https://packages.mozilla.org/apt mozilla main" \
+                > /etc/apt/sources.list.d/mozilla.list
+            printf "Package: *\nPin: origin packages.mozilla.org\nPin-Priority: 1000\n" \
+                > /etc/apt/preferences.d/mozilla
+            apt-get update
+            cd /out
+            apt-get install -y --download-only \
+                xfce4 xfce4-goodies \
+                xrdp xorgxrdp \
+                firefox \
+                dbus-x11 \
+                openssh-server \
+                chrony \
+                realmd sssd sssd-tools adcli \
+                oddjob oddjob-mkhomedir \
+                packagekit samba-common-bin krb5-user \
+                ufw
+            cp /var/cache/apt/archives/*.deb /out/
+            echo "Downloaded $(ls /out | wc -l) desktop/AD .debs"
+        '
+fi
 
 # ── 6. Stage repo files needed at runtime ────────────────────────────
 echo ""
@@ -182,7 +216,6 @@ cp deploy/airgap/VM_SETUP.md  "$OUT_DIR/VM_SETUP.md"
 chmod +x "$OUT_DIR/install.sh" "$OUT_DIR/repo/deploy/setup.sh" "$OUT_DIR/repo/deploy/backup.sh"
 
 # ── Tar everything up ────────────────────────────────────────────────
-ARCHIVE="$REPO_ROOT/plexus-airgap.tar.gz"
 echo ""
 echo "Creating archive: $ARCHIVE"
 tar -czf "$ARCHIVE" -C "$(dirname "$OUT_DIR")" "$(basename "$OUT_DIR")"
@@ -191,6 +224,7 @@ ls -lh "$ARCHIVE"
 echo ""
 echo "═══════════════════════════════════════════════════"
 echo "  Bundle ready: $ARCHIVE"
+echo "  Version:      $PLEXUS_VERSION"
 echo ""
 echo "  Transfer it to the VM (USB / SCP / shared folder),"
 echo "  then on the VM:"

@@ -44,7 +44,7 @@ const CHANNEL_HELP: Record<UpdateChannel, string> = {
   git:
     'Runs `git fetch` on the configured remote/branch and reports how many commits HEAD is behind. Install checks out the branch and rebuilds the image on the host (slow on small servers).',
   disabled:
-    'No upstream checks and no in-app install. Use this for air-gapped installs; upgrade via `bash deploy/upgrade.sh --image …` on the host.',
+    'No upstream checks and no in-app install. Air-gapped installs start with this; update them with a new bundle (`sudo bash install.sh`, deploy/airgap/README.md).',
 };
 
 const mutedSmall = { fontSize: '0.78rem' } as const;

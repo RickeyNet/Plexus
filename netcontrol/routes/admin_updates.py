@@ -25,8 +25,9 @@ Channels:
               commits HEAD is behind. Apply runs upgrade.sh in git mode
               (fetch + local image build on the host).
   disabled  - check is a no-op; status returns the local version only.
-              Use this for air-gapped deploys that upgrade via manual
-              `bash deploy/upgrade.sh --image ...`.
+              Air-gapped installs start here (the installer sets
+              PLEXUS_UPDATE_CHANNEL=disabled in .env) and update from a
+              new bundle (deploy/airgap/README.md, "Updates").
 
 Apply never shells out from the app. The app (unprivileged, no Docker
 socket) only writes a JSON request into the handoff directory
@@ -130,7 +131,7 @@ async def _load_config() -> dict[str, Any]:
     with the channel disabled, until an admin saves one."""
     stored = await db.get_auth_setting(_SETTING_KEY)
     if not stored:
-        return dict(_DEFAULT_CONFIG)
+        return _default_config()
     reason = "it is not an object"
     if isinstance(stored, dict):
         try:
@@ -141,8 +142,28 @@ async def _load_config() -> dict[str, Any]:
     return {**_DEFAULT_CONFIG, "channel": "disabled"}
 
 
-def _sanitize_config(body: dict[str, Any]) -> dict[str, Any]:
+def _default_config() -> dict[str, Any]:
+    """The configuration until an admin saves one.
+
+    PLEXUS_UPDATE_CHANNEL (set in .env) picks its channel. The air-gapped
+    installer sets it to ``disabled``: such a host cannot reach GitHub or a
+    registry, so a check could only fail."""
     out = dict(_DEFAULT_CONFIG)
+    channel = os.environ.get("PLEXUS_UPDATE_CHANNEL", "").strip().lower()
+    if channel in _VALID_CHANNELS:
+        out["channel"] = channel
+    elif channel:
+        LOGGER.warning(
+            "updates: PLEXUS_UPDATE_CHANNEL=%r is not one of %s; using %s",
+            channel,
+            sorted(_VALID_CHANNELS),
+            out["channel"],
+        )
+    return out
+
+
+def _sanitize_config(body: dict[str, Any]) -> dict[str, Any]:
+    out = _default_config()
     channel = str(body.get("channel", out["channel"])).strip().lower()
     if channel not in _VALID_CHANNELS:
         raise HTTPException(

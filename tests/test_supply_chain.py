@@ -90,6 +90,48 @@ def test_airgap_bundle_saves_the_compose_images_under_their_tag():
     assert "nginx:alpine" not in bundle
 
 
+def test_airgap_bundle_ships_every_repo_file_compose_mounts():
+    """The bundle lists its host files by hand. A file of this repository
+    that docker-compose.yml mounts (deploy/nginx.conf) and the bundle leaves
+    out would stop the offline install; generated ones (certs, state) are
+    made on the VM."""
+    bundle = _read(ROOT / "deploy" / "airgap" / "bundle.sh")
+    mounted = set()
+    for service in _yaml(ROOT / "docker-compose.yml")["services"].values():
+        for volume in service.get("volumes", []):
+            source = volume.split(":")[0] if isinstance(volume, str) else volume.get("source", "")
+            if source.startswith("./") and (ROOT / source).is_file():
+                mounted.add(source[2:])
+    assert "deploy/nginx.conf" in mounted
+    for path in sorted(mounted):
+        assert re.search(rf"^cp {re.escape(path)}\s", bundle, flags=re.M), f"bundle.sh does not ship {path}"
+
+
+def test_airgap_install_is_stamped_offline_and_checked():
+    """The bundle's image says which version and commit it is; the install
+    starts with update checks off and fails when the stack is not healthy
+    or nginx does not reach the app. CI runs both for real
+    (.github/workflows/airgap.yml)."""
+    bundle = _read(ROOT / "deploy" / "airgap" / "bundle.sh")
+    install = _read(ROOT / "deploy" / "airgap" / "install.sh")
+    assert '--build-arg "PLEXUS_VERSION=$PLEXUS_VERSION"' in bundle
+    assert '--build-arg "PLEXUS_GIT_SHA=$PLEXUS_GIT_SHA"' in bundle
+    assert "apt-ftparchive packages . > Packages" in bundle
+    assert "set_env PLEXUS_UPDATE_CHANNEL disabled" in install
+    assert 'docker compose up -d --wait --wait-timeout "$HEALTH_TIMEOUT"' in install
+    assert "https://nginx/api/health" in install
+    # dpkg -i on the whole set fails on pre-dependencies; apt orders them.
+    assert "dpkg -i" not in install
+    # `restart` does not read .env again; -f would drop the airgap override.
+    assert "compose restart" not in install
+    assert "-f $INSTALL_DIR/docker-compose.yml" not in install
+    workflow = _yaml(WORKFLOWS / "airgap.yml")
+    steps = "\n".join(step.get("run", "") for step in workflow["jobs"]["bundle-and-install"]["steps"])
+    assert "bash deploy/airgap/bundle.sh" in steps
+    assert "install.sh --docker-only" in steps
+    assert "--network none" in steps
+
+
 def test_dependabot_updates_dockerfile_and_compose_images():
     ecosystems = {u["package-ecosystem"] for u in _yaml(ROOT / ".github" / "dependabot.yml")["updates"]}
     assert {"docker", "docker-compose", "github-actions"} <= ecosystems

@@ -7,6 +7,7 @@ import { DependsOnField } from '@/components/DependsOnField';
 import { PolledByField } from '@/components/PolledByField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
+import { PollIntervalField } from '@/components/PollIntervalField';
 import {
   groupLabel,
   type InventoryGroupFull,

@@ -113,6 +113,8 @@ export interface InventoryGroupFull {
   depth?: number | null;
   /** The group's direct hosts (sub-groups' hosts are not counted). */
   host_count?: number | null;
+  /** The monitoring poll interval of the group's hosts in seconds (null: the global one). */
+  poll_interval_seconds?: number | null;
   hosts?: InventoryHost[];
   /** The group's tags (inline from the listing). */
   tags?: TagRef[];
@@ -473,13 +475,14 @@ export function useUpdateInventoryGroup() {
       description,
       parent_id,
       poll_interval_seconds,
-      monitoring_mode,
     }: {
       id: number;
       name: string;
       description?: string;
       /** The new parent (null: top level); omitted leaves it unchanged. */
       parent_id?: number | null;
+      /** The hosts' poll interval (null: the global one); omitted leaves it unchanged. */
+      poll_interval_seconds?: number | null;
     }) =>
       apiRequest(`/inventory/${id}`, {
         method: 'PUT',
@@ -514,7 +517,6 @@ export function useAddHost() {
       aws_instance_id,
       snmp_profile_id,
       poll_interval_seconds,
-      monitoring_mode,
       device,
       network,
     }: {
@@ -526,6 +528,8 @@ export function useAddHost() {
       aws_instance_id?: string;
       /** The host's own SNMP profile ('' or omitted: it uses its group's). */
       snmp_profile_id?: string;
+      /** The host's own poll interval (omitted: its group's, else the global one). */
+      poll_interval_seconds?: number;
       /** Device model values to store with the host. */
       device?: HostDeviceFields;
       /** The host's VRF and VLAN id (omitted keys stay unset). */
@@ -539,6 +543,7 @@ export function useAddHost() {
           device_type,
           ...(aws_instance_id !== undefined ? { aws_instance_id } : {}),
           ...(snmp_profile_id !== undefined ? { snmp_profile_id } : {}),
+          ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
           ...device,
           ...network,
         },
@@ -709,7 +714,6 @@ export function useUpdateHost() {
       aws_instance_id,
       snmp_profile_id,
       poll_interval_seconds,
-      monitoring_mode,
       device,
       network,
     }: {
@@ -738,6 +742,7 @@ export function useUpdateHost() {
           group_id,
           ...(aws_instance_id !== undefined ? { aws_instance_id } : {}),
           ...(snmp_profile_id !== undefined ? { snmp_profile_id } : {}),
+          ...(poll_interval_seconds !== undefined ? { poll_interval_seconds } : {}),
           ...device,
           ...network,
         },

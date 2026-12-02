@@ -40,13 +40,17 @@ plexus-airgap-bundle/
 │   ├── postgres.tar        # the postgres image docker-compose.yml pins
 │   └── nginx.tar           # the nginx image docker-compose.yml pins
 ├── debs/
-│   └── docker-*.deb        # Docker Engine + compose plugin (resolute/amd64)
+│   ├── *.deb               # Docker Engine + compose plugin and what they
+│   │                       # need (resolute/amd64)
+│   └── Packages, Release   # index: install.sh uses debs/ as a local apt
+│                           # repository
 ├── desktop-debs/
 │   └── *.deb               # XFCE + xrdp + AD-join (realmd/sssd/adcli) +
 │                           # chrony + openssh-server + ufw + firefox
 │                           # (real deb from Mozilla apt repo, not the
 │                           # snap transitional stub in the Ubuntu archive).
 │                           # Used by VM_SETUP.md, NOT installed automatically.
+│                           # Empty when built with INCLUDE_DESKTOP_DEBS=false.
 ├── repo/
 │   ├── docker-compose.yml
 │   ├── .env.example
@@ -67,6 +71,10 @@ You can override any of these via env vars before running `bundle.sh`:
 | `UBUNTU_CODENAME`    | `resolute`           | Apt suite for Docker repo. Set to `noble` for 24.04, `jammy` for 22.04, `questing` for 25.10. |
 | `APT_BASE_IMAGE`     | `ubuntu:$UBUNTU_CODENAME` | Base image used to download `.deb`s. Override only if `ubuntu:resolute` isn't on Docker Hub yet - fall back to `ubuntu:noble` and accept the libc-version mismatch risk. |
 | `PLEXUS_IMAGE_TAG`   | `plexus:airgap`      | Image tag for the built app                        |
+| `PLEXUS_VERSION`     | from the commit      | Version the app reports (Settings > System, `/api/version`). Default: the release tag on `HEAD` without its `v`, otherwise the version in `netcontrol/version.py` with the commit as build metadata (`1.1.0+airgap.<12 characters>`) |
+| `PLEXUS_GIT_SHA`     | `git rev-parse HEAD` | Commit the app reports |
+| `INCLUDE_DESKTOP_DEBS` | `true`             | Download the XFCE/xrdp/AD-join packages of VM_SETUP.md. `false` for a VM that is already set up |
+| `ARCHIVE`            | `./plexus-airgap.tar.gz` | Where to write the archive                     |
 | `INSTALL_CLOUD_SDKS` | `true`               | Bake boto3/azure/google SDKs into the image (needed for cloud accounts and the AWS topology layer; the target can't pip install later). `false` for a smaller bundle. |
 | `INCLUDE_PYODIDE`    | `true`               | Vendor the Pyodide runtime (`scripts/fetch_pyodide.py`, MPL-2.0) so Topology HTML exports trace paths offline; the target can't download it later. `false` leaves it out. |
 
@@ -87,20 +95,31 @@ sudo bash install.sh
 The installer:
 
 1. Installs Docker Engine + compose plugin from the bundled `.deb`s (skips if
-   Docker is already present).
+   Docker is already present). apt reads `debs/` as a local repository and
+   nothing else, so it installs only what the VM lacks, in dependency order.
+   `sudo bash install.sh --docker-only` stops after this step, to prepare a
+   VM that gets Plexus later.
 2. Loads the `plexus`, `postgres` and `nginx` images via `docker load`.
 3. Stages the compose project into `/opt/plexus`.
-4. Runs `deploy/setup.sh` to generate `.env` (random DB and first-login
-   passwords; `APP_API_TOKEN` stays empty unless you run the installer as
+4. Runs `deploy/setup.sh` to generate `.env` (random DB password;
+   `APP_API_TOKEN` stays empty unless you run the installer as
    `sudo PLEXUS_ENABLE_API_TOKEN=true bash install.sh`, see
    [deploy/DEPLOYMENT.md](../DEPLOYMENT.md#server-api-token))
    and a self-signed TLS cert from the VM's hostname, then pins
    `PLEXUS_IMAGE=plexus:airgap` in `.env` so compose uses the loaded image
    instead of trying to build (no internet, can't reach Docker Hub).
    It also sets `COMPOSE_FILE=docker-compose.yml:docker-compose.airgap.yml`
-   in `.env` (see below).
-5. `docker compose up -d` to start `plexus`, `postgres`, and `nginx`.
-6. Opens firewall ports if `ufw` is active.
+   in `.env` (see below), and `PLEXUS_UPDATE_CHANNEL=disabled` unless `.env`
+   names a channel: the VM cannot reach GitHub, so Settings > System starts
+   with update checks off.
+5. `docker compose up -d --wait` to start `plexus`, `postgres`, and `nginx`
+   and wait until they are healthy (`PLEXUS_HEALTHCHECK_TIMEOUT`, default 300
+   seconds), then checks that nginx reaches the app. When either fails it
+   prints the end of the log and exits with an error.
+6. Schedules the nightly backup (`/etc/cron.d/plexus`, see Backups) unless
+   that file exists already or `PLEXUS_INSTALL_BACKUP_CRON=false` is set.
+7. Opens firewall ports if `ufw` is active, and prints the version it
+   installed.
 
 **Pinned images offline.** `docker-compose.yml` names `postgres` and `nginx`
 by tag and digest (`name:tag@sha256:...`). An image loaded from a tar has no
@@ -139,8 +158,12 @@ Own TLS Certificate" section in `deploy/DEPLOYMENT.md`.
 ### Edit configuration
 ```bash
 sudo nano /opt/plexus/.env
-sudo docker compose -f /opt/plexus/docker-compose.yml restart
+cd /opt/plexus && sudo docker compose up -d
 ```
+
+`up -d` recreates the containers whose settings changed; `restart` would
+not read `.env` again. Run it in `/opt/plexus` and without `-f`, so the
+override with the loaded images applies.
 
 The most common edit: set `APP_CORS_ORIGINS=https://your.vm.hostname` so
 browser requests with credentials work correctly.
@@ -154,10 +177,9 @@ changed and leaves state volumes intact).
 
 The app container is replaced by every new bundle. Postgres and nginx keep
 running unless the bundle brings another image or other settings for them.
-`install.sh` takes no database snapshot, runs no health check and puts
-nothing back when the new version does not start, so run
-`/opt/plexus/deploy/backup.sh` before it and look at `docker compose ps`
-after it. When the bundle changed `deploy/nginx.conf`, or the UI answers
+`install.sh` waits for the new version to be healthy and reachable through
+nginx and fails loudly when it is not, but it takes no database snapshot and
+puts nothing back, so run `/opt/plexus/deploy/backup.sh` before it. When the bundle changed `deploy/nginx.conf`, or the UI answers
 `502` although the app is healthy:
 
 ```bash
@@ -171,16 +193,18 @@ The other update methods and what each of them checks:
 ### Backups
 `/opt/plexus/deploy/backup.sh` dumps Postgres and tars the state volume
 (which holds `netcontrol.key` - losing it permanently breaks decryption of
-stored device credentials). Schedule it via the included
-`/opt/plexus/deploy/plexus.cron`.
+stored device credentials). `install.sh` schedules it nightly at 02:15
+(`/etc/cron.d/plexus`, from `deploy/plexus.cron`; log in
+`/var/log/plexus-backup.log`). Point `BACKUP_DEST` at a share off the VM.
 
 ## Troubleshooting
 
-### `dpkg` complains about missing dependencies
-The bundle was built against a base image whose package set didn't fully
-match your VM. Re-run `bundle.sh` with `UBUNTU_CODENAME` set to a closer
-match, or stage the missing `.deb`s manually under `debs/` before re-running
-`install.sh`.
+### apt reports unmet dependencies while installing Docker
+The bundle was built for another Ubuntu release than the VM runs. Re-run
+`bundle.sh` with `UBUNTU_CODENAME` set to the VM's release
+(`. /etc/os-release; echo $VERSION_CODENAME`), or add the missing `.deb`s
+to `debs/`, index them again (`apt-ftparchive packages . > Packages` in
+`debs/`, on a machine with `apt-utils`) and re-run `install.sh`.
 
 ### `docker compose up -d` tries to pull images
 That means `PLEXUS_IMAGE=plexus:airgap` is missing from `/opt/plexus/.env`

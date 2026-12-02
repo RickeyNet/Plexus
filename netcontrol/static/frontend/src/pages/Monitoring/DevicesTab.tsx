@@ -209,11 +209,6 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
               {reach.label}
             </Badge>
           )}
-          {sourceBadge && (
-            <Badge tone={sourceBadge.tone} size="sm" title={poll.source?.raw_status || undefined}>
-              {sourceBadge.label}
-            </Badge>
-          )}
         </div>
         <div style={{ display: 'flex', gap: '0.4rem' }}>
           <button className="btn btn-sm btn-secondary" onClick={onDetail}>Detail</button>
