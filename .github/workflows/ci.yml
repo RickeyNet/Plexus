@@ -164,13 +164,14 @@ jobs:
         if: needs.changes.outputs.backend == 'true'
         run: python tools/check_requirements_lock.py
 
-      - name: Validate Docker Compose with and without GeoIP updates
+      - name: Validate Docker Compose profiles and Ubuntu host monitoring override
         if: needs.changes.outputs.backend == 'true'
         env:
           POSTGRES_PASSWORD: compose-validation-only
         run: |
           docker compose config --no-env-resolution --quiet
           docker compose --profile geoip config --no-env-resolution --quiet
+          docker compose -f docker-compose.yml -f deploy/ubuntu-host-monitor.compose.yml config --no-env-resolution --quiet
 
       # The deploy scripts run as root on the host (install, update,
       # backup). shellcheck comes with the ubuntu-latest runner image.

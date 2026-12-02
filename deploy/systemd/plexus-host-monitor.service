@@ -1,0 +1,17 @@
+[Unit]
+Description=Collect read-only Ubuntu and Docker posture for Plexus
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/plexus/ubuntu_host_monitor.py
+StateDirectory=plexus-host-monitor
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=20min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true

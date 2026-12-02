@@ -21,6 +21,7 @@ vi.mock('./UsersTab', () => (state.loaded.add('users'), { UsersTab: () => 'users
 vi.mock('./AuthTab', () => (state.loaded.add('auth'), { AuthTab: () => 'auth-tab-body' }));
 vi.mock('./FeaturesTab', () => (state.loaded.add('features'), { FeaturesTab: () => 'features-tab-body' }));
 vi.mock('./SystemTab', () => (state.loaded.add('system'), { SystemTab: () => 'system-tab-body' }));
+vi.mock('./HostMonitorSection', () => (state.loaded.add('host-monitor'), { HostMonitorSection: () => 'host-monitor-body' }));
 vi.mock('./JobRetentionSection', () => (
   state.loaded.add('retention'),
   { JobRetentionSection: () => 'job-retention-body', ChangeLogRetentionSection: () => 'change-log-body' }
@@ -54,9 +55,9 @@ describe('Settings tabs', () => {
     expect(users).not.toContain('appearance-tab-body');
     expect([...state.loaded].sort()).toEqual(['appearance', 'users']);
 
-    // The System tab renders its retention sections from a second module.
     const system = await renderAt('/settings/system');
     expect(system).toContain('system-tab-body');
+    expect(system).toContain('host-monitor-body');
     expect(system).toContain('job-retention-body');
     expect(system).toContain('change-log-body');
     expect(state.loaded.has('auth')).toBe(false);

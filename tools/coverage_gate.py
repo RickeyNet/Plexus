@@ -14,6 +14,10 @@ from pathlib import Path
 
 DEFAULT_RULES = {
     "netcontrol/app.py": 49.0,
+    # Local Ubuntu collector and the admin-only, bounded report reader.
+    # Sample outputs and report states in tests/test_ubuntu_host_monitor.py.
+    "netcontrol/ubuntu_host_monitor.py": 85.0,
+    "netcontrol/routes/host_monitor.py": 90.0,
     # An OPNsense firewall's config.xml as a backup: the store both the
     # collection and a backup policy use, and the policy's API download
     # with its error messages. Measured by tests/test_config_backups_api.py

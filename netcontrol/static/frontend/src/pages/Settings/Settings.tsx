@@ -29,6 +29,7 @@ const EventReceiversTab = lazy(() => import('./EventReceiversTab').then((m) => (
 const ExportTemplatesTab = lazy(() => import('./ExportTemplatesTab').then((m) => ({ default: m.ExportTemplatesTab })));
 const FeaturesTab = lazy(() => import('./FeaturesTab').then((m) => ({ default: m.FeaturesTab })));
 const GitSourcesTab = lazy(() => import('./GitSourcesTab').then((m) => ({ default: m.GitSourcesTab })));
+const HostMonitorSection = lazy(() => import('./HostMonitorSection').then((m) => ({ default: m.HostMonitorSection })));
 const JobRetentionSection = lazy(() =>
   import('./JobRetentionSection').then((m) => ({ default: m.JobRetentionSection })),
 );
@@ -366,7 +367,8 @@ export function Settings() {
               {tab === 'system' && (
                 <div className="stack">
                   <SystemTab />
-                  {/* Outside SystemTab so an updater error does not hide it. */}
+                  {/* Outside SystemTab so an updater error does not hide these. */}
+                  <HostMonitorSection />
                   <section>
                     <h4 style={{ margin: '0 0 0.5rem 0' }}>Job history</h4>
                     <JobRetentionSection />

@@ -1,0 +1,12 @@
+# Opt-in: see docs/ubuntu-host-monitoring.md for host setup and permissions.
+services:
+  plexus:
+    environment:
+      APP_HOST_MONITOR_DIR: /run/plexus-host-monitor
+    volumes:
+      - type: bind
+        source: /var/lib/plexus-host-monitor/report
+        target: /run/plexus-host-monitor
+        read_only: true
+        bind:
+          create_host_path: false

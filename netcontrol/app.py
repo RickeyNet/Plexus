@@ -226,6 +226,7 @@ from netcontrol.routes.hardware_lifecycle import (
 )
 from netcontrol.routes.help_docs import router as help_docs_router
 from netcontrol.routes.host_dependencies import router as host_dependencies_router
+from netcontrol.routes.host_monitor import router as host_monitor_router
 from netcontrol.routes.intended_config import (
     admin_router as intended_config_admin_router,
     intended_config_loop,
@@ -3158,6 +3159,7 @@ app.include_router(
     admin_updates_router,
     dependencies=[Depends(require_admin)],
 )
+app.include_router(host_monitor_router, dependencies=[Depends(require_admin)])
 # Metrics Engine (Prometheus-style)
 app.include_router(
     metrics_engine_router,

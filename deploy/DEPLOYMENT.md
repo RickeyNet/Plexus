@@ -477,6 +477,9 @@ warning for your team.
 
 ### Status & Monitoring
 
+For local Ubuntu LTS package CVEs, pending APT updates, UFW and Docker
+health, see [Ubuntu host monitoring](../docs/ubuntu-host-monitoring.md).
+
 The compose stack runs detached (`docker compose up -d`) with
 `restart: unless-stopped` on every container, so the app auto-starts on
 VM boot and auto-recovers from crashes. **Do not** sit on a foreground
