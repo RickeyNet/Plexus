@@ -34,6 +34,8 @@
 #     and the image's commit is on the remote's default branch or a tag.
 #     Otherwise they stay, a WARN line says why, and only the app image is
 #     updated. --no-host-files never moves them.
+#   • After a healthy upgrade, older untagged app images are removed; the
+#     running one and the one --rollback goes back to stay.
 #   • --dry-run prints the plan without touching anything.
 #   • Migrations are idempotent (routes/migrations/runner.py) and run on
 #     app startup, so a partial restart will not re-apply anything.
@@ -840,6 +842,36 @@ wait_healthy() {
     die "plexus did not report healthy within ${HEALTHCHECK_TIMEOUT}s - check 'docker compose logs plexus'"
 }
 
+# ── Old app images ────────────────────────────────────────────────────
+# A load, a pull or a build moves the tag to the new image; the one before
+# stays on disk without a tag (about 1 GB each) and nothing else removes
+# it. After a healthy upgrade, remove the untagged app images (those with
+# PLEXUS_GIT_SHA in their environment, see the Dockerfile) except the one
+# that runs and the one the rollback record goes back to. postgres, nginx
+# and every other image stay. Never fatal.
+prune_app_images() {
+    if $DRY_RUN || $FIRST_INSTALL; then return 0; fi
+    local running keep="" id env removed=0
+    running="$(docker inspect --format='{{.Image}}' plexus-app 2>/dev/null || true)"
+    # Without the id of what runs there is no telling what is unused.
+    [[ "${running}" =~ ^sha256:[0-9a-f]{64}$ ]] || return 0
+    if [[ -f "${ROLLBACK_FILE}" ]]; then
+        keep="$({ sed -n 's/^PREV_IMAGE_ID=//p' "${ROLLBACK_FILE}" || true; } | head -n1)"
+    fi
+    while IFS= read -r id; do
+        [[ "${id}" =~ ^sha256:[0-9a-f]{64}$ && "${id}" != "${running}" && "${id}" != "${keep}" ]] || continue
+        env=$'\n'"$(docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2>/dev/null || true)"
+        [[ "${env}" == *$'\n'PLEXUS_GIT_SHA=* ]] || continue
+        # Not forced: an image a container still uses stays.
+        if docker image rm "${id}" >/dev/null 2>&1; then
+            removed=$((removed + 1))
+        fi
+    done < <(docker images --no-trunc --quiet --filter dangling=true 2>/dev/null || true)
+    if (( removed )); then
+        log "Removed ${removed} old app image(s); kept the running one and the one --rollback goes back to"
+    fi
+}
+
 # ── Failure handler ───────────────────────────────────────────────────
 rollback_hint() {
     local rc="$1"
@@ -976,6 +1008,7 @@ esac
 cutover
 wait_healthy
 verify_proxy
+prune_app_images
 
 echo ""
 echo "═══════════════════════════════════════════════════"

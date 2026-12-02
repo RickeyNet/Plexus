@@ -54,6 +54,7 @@ case "${args}" in
     "load -i "*plexus.tar) echo new > "${STUB_DIR}/app_tag"; exit 0 ;;
     "load -i "*) exit 0 ;;
     "image inspect sha256:"*) exit 0 ;;
+    "images --no-trunc --quiet --filter dangling=true") exit 0 ;;
     "tag __OLD_APP_ID__ __APP__") echo old > "${STUB_DIR}/app_tag"; exit 0 ;;
     "tag "*) exit 0 ;;
     "compose up -d")

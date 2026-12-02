@@ -215,6 +215,9 @@ When Plexus runs in `/opt/plexus` already, the installer updates it with
 4. Waits until the app answers, directly and through nginx. When the new
    version does not come up, it puts the previous one back (images, host
    files) and exits with code 3.
+5. Once the new version is up, removes older app images left without a
+   tag by earlier updates (about 1 GB each). The running image and the one
+   `--rollback` goes back to stay.
 
 `sudo bash install.sh --skip-backup` updates without the snapshot, and
 `--no-auto-rollback` leaves a failed update as it is. To go back to the

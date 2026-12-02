@@ -24,6 +24,7 @@ IMAGE_REPO = "registry.example.com/acme/plexus"
 OLD_IMAGE = f"{IMAGE_REPO}:edge"
 NEW_IMAGE = f"{IMAGE_REPO}:sha-0123456789ab"
 OLD_IMAGE_ID = "sha256:" + "a" * 64
+NEW_IMAGE_ID = "sha256:" + "b" * 64
 
 BASH = bash_path()
 pytestmark = pytest.mark.skipif(BASH is None or shutil.which("git") is None, reason="needs bash and git")
@@ -46,14 +47,24 @@ case "${args}" in
         exit 0 ;;
     "compose exec -T postgres psql"*" -d postgres -c "*) exit 0 ;;
     "inspect --format={{.Config.Image}} plexus-app") cat "${STUB_DIR}/running_image"; exit 0 ;;
-    "inspect --format={{.Image}} plexus-app") echo "__OLD_IMAGE_ID__"; exit 0 ;;
+    # The app runs the old image until the stack is started.
+    "inspect --format={{.Image}} plexus-app")
+        if [[ -f "${STUB_DIR}/up" ]]; then echo "__NEW_IMAGE_ID__"; else echo "__OLD_IMAGE_ID__"; fi; exit 0 ;;
     "inspect plexus-nginx") exit 0 ;;
+    # Untagged images (STUB_DIR/dangling): app images unless listed in
+    # STUB_DIR/foreign; one listed in STUB_DIR/in_use cannot be removed.
+    "images --no-trunc --quiet --filter dangling=true") cat "${STUB_DIR}/dangling" 2>/dev/null; exit 0 ;;
+    "image inspect --format"*" sha256:"*)
+        if grep -qxF "${args##* }" "${STUB_DIR}/foreign" 2>/dev/null; then echo "PATH=/usr/bin"; else echo "PLEXUS_GIT_SHA="; fi
+        exit 0 ;;
+    "image rm "*) if grep -qxF "${args#image rm }" "${STUB_DIR}/in_use" 2>/dev/null; then exit 1; fi; exit 0 ;;
     "image inspect --format"*) echo "PLEXUS_GIT_SHA=$(cat "${STUB_DIR}/image_sha")"; exit 0 ;;
     "image inspect sha256:"*) exit 0 ;;
     "pull "*|"tag "*) exit 0 ;;
     "compose up -d --force-recreate --no-deps nginx")
         sha256sum deploy/nginx.conf | cut -d' ' -f1 > "${STUB_DIR}/nginx_conf"; exit 0 ;;
-    "compose up -d"|"compose build plexus") exit 0 ;;
+    "compose up -d") touch "${STUB_DIR}/up"; exit 0 ;;
+    "compose build plexus") exit 0 ;;
     "exec plexus-nginx sha256sum"*) echo "$(cat "${STUB_DIR}/nginx_conf")  default.conf"; exit 0 ;;
     "exec plexus-nginx nginx -s reload") exit 0 ;;
     "exec plexus-app python -c"*)
@@ -64,7 +75,7 @@ case "${args}" in
 esac
 echo "docker stub: unexpected call: ${args}" >&2
 exit 97
-""".replace("__OLD_IMAGE_ID__", OLD_IMAGE_ID)
+""".replace("__OLD_IMAGE_ID__", OLD_IMAGE_ID).replace("__NEW_IMAGE_ID__", NEW_IMAGE_ID)
 
 
 class Host:
@@ -227,6 +238,38 @@ def test_an_image_upgrade_moves_the_host_files_and_restarts_what_changed(host: H
     }
     markers = [line.split("] ", 1)[1] for line in done.stdout.splitlines() if "] STAGE: " in line]
     assert markers == [f"STAGE: {step}" for step in ("snapshot", "download", "host_files", "restart", "health")]
+
+
+def test_a_healthy_upgrade_removes_old_app_images_but_not_the_rollback_one(host: Host) -> None:
+    older, foreign, in_use = ("sha256:" + c * 64 for c in "cde")
+    # Untagged after the pull: the image that ran (the rollback target), one
+    # from an upgrade before, another program's image and one a stopped
+    # container still uses. The running image is listed too, to be sure.
+    dangling = [OLD_IMAGE_ID, older, foreign, in_use, NEW_IMAGE_ID]
+    # LF only, as docker prints them.
+    (host.stub / "dangling").write_bytes(("\n".join(dangling) + "\n").encode())
+    (host.stub / "foreign").write_bytes((foreign + "\n").encode())
+    (host.stub / "in_use").write_bytes((in_use + "\n").encode())
+
+    done = host.upgrade("--image", NEW_IMAGE)
+    assert done.returncode == 0, done.stdout + done.stderr
+
+    calls = host.docker_calls()
+    removals = [call for call in calls if call.startswith("image rm ")]
+    assert removals == [f"image rm {older}", f"image rm {in_use}"]
+    # Only once the new version is up and reachable.
+    assert calls.index(removals[0]) > max(i for i, call in enumerate(calls) if "https://nginx/api/health" in call)
+    assert "Removed 1 old app image(s)" in done.stdout
+    assert host.rollback_record()["PREV_IMAGE_ID"] == OLD_IMAGE_ID
+
+
+def test_a_failed_upgrade_removes_no_image(host: Host) -> None:
+    (host.stub / "dangling").write_bytes(("sha256:" + "c" * 64 + "\n").encode())
+    (host.stub / "bad_image").write_text(NEW_IMAGE, encoding="utf-8")
+
+    done = host.upgrade("--image", NEW_IMAGE)
+    assert done.returncode == 3, done.stdout + done.stderr
+    assert not [call for call in host.docker_calls() if call.startswith(("images ", "image rm "))]
 
 
 def test_nginx_is_left_alone_when_its_file_did_not_change(host: Host) -> None:
