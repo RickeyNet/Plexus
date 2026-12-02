@@ -17,7 +17,10 @@ entity turns ``degraded`` or ``down``:
     (``notification_channels.on_alert_created``), like software alerts.
 
 No alert is raised again while the entity stays down (or degraded); one
-that recovers to ``up`` can alert again. A member of a redundancy group
+that recovers to ``up`` can alert again. An entity down behind another down
+entity or inventory host raises none; the root cause's alert names it, and
+it alerts on its own once its root cause recovers while it stays down
+(``netcontrol.routes.entity_root_cause``). A member of a redundancy group
 (``meta["role"]``: an OPNsense CARP group) whose role changes between
 MASTER and BACKUP from one collection to the next raises a failover
 warning the same way (``failovers``), although both roles are healthy; it
@@ -56,7 +59,7 @@ from netcontrol.integrations.availability import (
     extract_entity_states,
 )
 from netcontrol.integrations.link_metrics import SAMPLE_KEYS, lookback_since, new_samples
-from netcontrol.routes import notification_channels
+from netcontrol.routes import entity_root_cause, notification_channels
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.topology_availability")
@@ -178,10 +181,12 @@ def _failover_message(t: dict) -> str:
 
 
 def _message(t: dict) -> str:
-    return (
-        f"{TYPE_LABELS.get(t['entity_type'], t['entity_type'])} {_subject(t)} "
-        f"is {t['new_state']} (was {t['old_state']})"
-    )
+    label = f"{TYPE_LABELS.get(t['entity_type'], t['entity_type'])} {_subject(t)}"
+    if "was_behind" in t:
+        # Released by ``entity_root_cause``: its root cause came back, it did not.
+        names = ", ".join(t["was_behind"]) or "another entity"
+        return f"{label} is down; it was unreachable behind {names}, which is no longer down"
+    return f"{label} is {t['new_state']} (was {t['old_state']}){t.get('behind_note') or ''}"
 
 
 async def _meraki_alert_already_raised(t: dict) -> bool:
@@ -477,20 +482,29 @@ async def record_snapshot_states(
     removed = await finish_removal(result["removed"])
     if "device" in clean:
         await _drop_site_mutes_of_gone_sites(provider, org_ref, snapshot)
-    alerted = muted = 0
+    alerted = muted = held = 0
     changes = failovers(entities, roles_before)
     expiries, renewed = certificate_changes(entities, roles_before)
-    index = await _mute_index(provider, org_ref) if result["alerts"] or changes or expiries else None
+    # Down root cause: what is down behind another entity or inventory host.
+    cause = await entity_root_cause.evaluate(
+        provider, org_ref, snapshot, entities, [(t["entity_type"], t["entity_id"]) for t in result["alerts"]]
+    )
+    released = [{**r, "org_name": str((snapshot.get("org") or {}).get("name") or "")} for r in cause.released]
+    alerts = result["alerts"] + released
+    index = await _mute_index(provider, org_ref) if alerts or changes or expiries else None
     metas = {(e["entity_type"], e["entity_id"]): e.get("meta") or {} for e in entities} if index else {}
-    for t in result["alerts"]:
+    for t in alerts:
         if t["entity_type"] == "certificate":
             continue  # its expiry tier alerts instead (below)
+        if (t["entity_type"], t["entity_id"]) in cause.held:
+            held += 1  # down behind another: the root cause's alert names it
+            continue
         if index and index.match({**t, "meta": metas.get((t["entity_type"], t["entity_id"]), {})}):
             # Muted: the transition and alert_state are stored; nothing is raised.
             muted += 1
             continue
         try:
-            await _raise_alert(t)
+            await _raise_alert({**t, "behind_note": cause.notes.get((t["entity_type"], t["entity_id"]), "")})
             alerted += 1
         except Exception as exc:  # noqa: BLE001 - delivery must never break the collection
             LOGGER.warning("topology availability: alert for %s failed: %s", dedup_key(t), type(exc).__name__)
@@ -544,6 +558,7 @@ async def record_snapshot_states(
         **result,
         "alerted": alerted,
         "muted_alerts": muted,
+        "held_behind": held,
         "removed": removed,
         "failovers": changes,
         "expiries": expiries,

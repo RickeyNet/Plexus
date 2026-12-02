@@ -389,10 +389,8 @@ reads), so down detection needs no per-vendor setup.
 
 Gaps for every vendor: a host whose poll raises an error or times out
 stores no poll row and keeps its last state, so the hosts behind it may be
-reported as root causes; the neighbor alerts about a dead device
-(`interface_down`, `bgp_peer_down`, `ospf_neighbor_down`) are not tied to
-its root cause; there is no manual "depends on" link for a site whose
-uplink is no CDP / LLDP neighbor in the inventory.
+reported as root causes; an inventory host cannot depend on a collected
+entity; collected entities are classified only at their own collection.
 
 ### Critical interfaces and per-interface rules
 

@@ -5,6 +5,7 @@ import { useHostStatuses } from '@/api/deviceModel';
 import { useVlans, useVrfs } from '@/api/networkObjects';
 import { Callout } from '@/components/Callout';
 import { CustomDataSection } from '@/components/CustomDataSection';
+import { DependsOnField } from '@/components/DependsOnField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import {
@@ -29,6 +30,7 @@ import { hostNetworkBody } from '@/lib/networkObjects';
 import { useObjectScope } from '@/lib/objectScope';
 import { pickFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
+import { useDependsOnDraft } from '@/lib/useDependsOnDraft';
 
 import { type DeviceFieldErrors, DeviceModelFields } from './DeviceModelFields';
 import {
@@ -74,6 +76,8 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
   const update = useUpdateHost();
   const saveData = useSaveObjectData();
   const draft = useCustomDataDraft('host', isEdit ? { type: 'host', id: host.id } : null);
+  // Manual "depends on" parents (host down root cause), saved after the host.
+  const dependsOn = useDependsOnDraft('host', isEdit ? host.id : null);
   // Set once the host itself is saved; a retry after a failed custom-data
   // save then sends only the custom data.
   const [savedId, setSavedId] = useState<number | null>(null);
@@ -204,6 +208,13 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
       return;
     }
     setSavedId(hostId);
+    if (dependsOn.dirty) {
+      const failure = await dependsOn.save(hostId);
+      if (failure) {
+        setErrors({ save: `The host was saved, but not what it depends on: ${failure}` });
+        return;
+      }
+    }
     if (withData) {
       const failure = await saveCustomDataDraft(saveData, draft, { type: 'host', id: hostId });
       if (failure) {
@@ -427,6 +438,15 @@ export function HostModal({ host, groupId, groups, onClose }: Props) {
               </select>
             </div>
           )}
+          <DependsOnField
+            id={`${formId}-depends-on`}
+            selfId={host?.id ?? null}
+            value={dependsOn.value}
+            onChange={dependsOn.setValue}
+            savedRows={dependsOn.savedRows}
+            groupParents={dependsOn.groupParents}
+            help="Optional. Hosts this one is reached through (a WAN router, a firewall) when no CDP / LLDP link shows it. When they are all down, this host is reported unreachable behind them, without a page of its own. Empty uses the group's."
+          />
           <section className="custom-data-section">
             <h4 className="custom-data-section-title">Device</h4>
             <DeviceModelFields

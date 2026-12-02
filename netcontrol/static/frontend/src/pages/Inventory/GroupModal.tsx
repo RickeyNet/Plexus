@@ -3,6 +3,7 @@ import { FormEvent, useId, useMemo, useState } from 'react';
 import { useSaveObjectData } from '@/api/customData';
 import { Callout } from '@/components/Callout';
 import { CustomDataSection } from '@/components/CustomDataSection';
+import { DependsOnField } from '@/components/DependsOnField';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import {
@@ -14,6 +15,7 @@ import {
 import { TOP_LEVEL_GROUP_REASON, useObjectScope } from '@/lib/objectScope';
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
+import { useDependsOnDraft } from '@/lib/useDependsOnDraft';
 
 import { descendantIds } from './helpers';
 
@@ -33,6 +35,8 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
   const update = useUpdateInventoryGroup();
   const saveData = useSaveObjectData();
   const draft = useCustomDataDraft('group', !isCreate && group ? { type: 'group', id: group.id } : null);
+  // Manual "depends on" parents of every host of the group, saved after the group.
+  const dependsOn = useDependsOnDraft('group', !isCreate && group ? group.id : null);
   // Set once the group itself is saved; a retry after a failed custom-data
   // save then sends only the custom data.
   const [savedId, setSavedId] = useState<number | null>(null);
@@ -101,6 +105,13 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
       return;
     }
     setSavedId(groupId);
+    if (dependsOn.dirty) {
+      const failure = await dependsOn.save(groupId);
+      if (failure) {
+        setSaveError(`The group was saved, but not what its hosts depend on: ${failure}`);
+        return;
+      }
+    }
     if (withData) {
       const failure = await saveCustomDataDraft(saveData, draft, { type: 'group', id: groupId });
       if (failure) {
@@ -183,6 +194,14 @@ export function GroupModal({ group, isCreate, groups, defaultParentId = null, on
             />
             <FieldError>{descriptionError}</FieldError>
           </div>
+          <DependsOnField
+            id={`${formId}-depends-on`}
+            selfId={null}
+            value={dependsOn.value}
+            onChange={dependsOn.setValue}
+            savedRows={dependsOn.savedRows}
+            help="Optional. Hosts every host of this group is reached through (a remote site's WAN router), unless a host names its own. When they are all down, the group's hosts are reported unreachable behind them."
+          />
         </fieldset>
         <CustomDataSection objectType="group" draft={draft} canCreateTags />
       </form>

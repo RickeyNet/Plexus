@@ -37,6 +37,7 @@ import {
 
 import { AlertCorrelationModal } from './AlertCorrelationModal';
 import { DeviceInfoBar } from './DeviceInfoBar';
+import { HostDependencies } from './HostDependencies';
 import { UpsStatusCard } from './UpsStatusCard';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
@@ -188,6 +189,7 @@ export function DeviceDetail() {
         {isUps && <UpsStatusCard vendor={vendor.data} />}
         {ipamCtx.data && <IpamContext ctx={ipamCtx.data} vrf={vrf} />}
         <HostClusters hostId={hostId} />
+        <HostDependencies hostId={hostId} />
         <DeviceDcim hostId={hostId} />
         <DeviceLifecycle hostId={hostId} />
       </div>

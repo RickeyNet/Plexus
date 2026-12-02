@@ -37,6 +37,7 @@ from netcontrol import (
     host_reachability,
     interface_rules,
     monitoring_repoll,
+    neighbor_alerts,
     snmp_health,
 )
 from netcontrol.client_cache import fingerprint
@@ -1644,7 +1645,9 @@ def _down_since_text(value: Any) -> str:
     return parsed.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _host_reachability_message(down: dict[int, dict], cls: host_reachability.Reachability) -> str:
+def _host_reachability_message(
+    down: dict[int, dict], cls: host_reachability.Reachability, entities_behind: int = 0
+) -> str:
     group_id = down[cls.host_id].get("group_id")
     if not cls.root_cause:
         return f"Unreachable behind {_down_host_names(down, cls.behind, group_id)} (down)"
@@ -1653,6 +1656,10 @@ def _host_reachability_message(down: dict[int, dict], cls: host_reachability.Rea
     if count:
         verb = "host behind it is" if count == 1 else "hosts behind it are"
         message += f"; {count} {verb} unreachable: {_down_host_names(down, cls.unreachable, group_id)}"
+    if entities_behind:
+        # API-collected entities down behind it (netcontrol.routes.entity_root_cause): counted, not named.
+        noun = "collected entity is" if entities_behind == 1 else "collected entities are"
+        message += f"; {entities_behind} {noun} down behind it"
     return message
 
 
@@ -1668,7 +1675,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
     the other one resolved. A suppressed host (a suppression of its metric
     or of ``host_down``) or one not yet reported raises nothing, and its open
     alerts are left as they are. An alert whose message has not changed is
-    not written again: a sweep with nothing changed costs three reads. An
+    not written again: a sweep with nothing changed costs a few reads. An
     alert an operator acknowledged is held while the host stays down and
     cleared when it answers (``create_monitoring_alert``)."""
     async with _HOST_REACHABILITY_LOCK:
@@ -1686,6 +1693,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
             )
         )
         open_by_key = {str(r.get("dedup_key") or ""): r for r in open_rows}
+        entities_behind = await db.count_topology_entities_behind_hosts() if classes else {}
         keep: set[str] = set()
         raised = 0
         for host_id, row in down.items():
@@ -1703,7 +1711,7 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 continue
             key = _host_alert_key(host_id, metric)
             keep.add(key)
-            message = _host_reachability_message(down, cls)
+            message = _host_reachability_message(down, cls, entities_behind.get(host_id, 0))
             existing = open_by_key.get(key)
             if existing is not None and existing.get("message") == message:
                 continue
@@ -2586,10 +2594,14 @@ async def get_alert_correlation(alert_id: int, request: Request):
         keep_lines=True,
     )
 
+    # A dead device's host down alert and its neighbors' alerts about it.
+    related = await neighbor_alerts.correlate(alert, await readable_host_ids(request))
     return {
         "alert": alert,
         "related_deployments": related_deployments,
         "related_drift_events": related_drift,
+        "down_host_alerts": related["down_host_alerts"],
+        "neighbor_alerts": related["neighbor_alerts"],
     }
 
 

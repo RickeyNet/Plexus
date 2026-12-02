@@ -45,6 +45,8 @@ Tables:
                              synthetic_probe_daily (migration 0155)
     services               - named sets of hosts, interfaces and probes, with service_members and
                              service_status_history (migration 0155)
+    host_dependencies      - manual "depends on" parents of a host, and group_dependencies of every host
+                             of a group, for the host down root cause (migration 0159)
     report_artifacts       - persisted report outputs (CSV/SVG/etc) by run
     meraki_alerts          - Meraki alerts from the assurance poll and the webhook receiver
     vendor_alerts          - alerts of vendor alert feeds (the Cato events feed), with vendor_alert_feeds (migration 0132)
@@ -1227,6 +1229,26 @@ CREATE TABLE IF NOT EXISTS service_status_history (
     ended_at    TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_service_status_history_service ON service_status_history (service_id, started_at);
+
+-- 0159: manual "depends on" parents of a host and of every host of a group,
+-- used by the host down root cause (netcontrol/host_reachability.py,
+-- routes/db/host_dependencies.py).
+CREATE TABLE IF NOT EXISTS host_dependencies (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    parent_host_id  INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, parent_host_id),
+    CHECK (host_id <> parent_host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_host_dependencies_parent ON host_dependencies (parent_host_id);
+
+CREATE TABLE IF NOT EXISTS group_dependencies (
+    group_id        INTEGER NOT NULL REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    parent_host_id  INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (group_id, parent_host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_group_dependencies_parent ON group_dependencies (parent_host_id);
 
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3560,6 +3582,7 @@ from routes.db.graphs import *  # noqa: E402,F403
 from routes.db.hardware_components import *  # noqa: E402,F403
 from routes.db.hardware_lifecycle import *  # noqa: E402,F403
 from routes.db.health_memory import *  # noqa: E402,F403
+from routes.db.host_dependencies import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403

@@ -222,6 +222,7 @@ from netcontrol.routes.hardware_lifecycle import (
     router as hardware_lifecycle_router,
 )
 from netcontrol.routes.help_docs import router as help_docs_router
+from netcontrol.routes.host_dependencies import router as host_dependencies_router
 from netcontrol.routes.intended_config import (
     admin_router as intended_config_admin_router,
     intended_config_loop,
@@ -2758,6 +2759,11 @@ app.include_router(
 app.include_router(
     inventory_admin_router,
     dependencies=[Depends(require_admin)],
+)
+# Manual "depends on" parents of hosts and groups (host down root cause).
+app.include_router(
+    host_dependencies_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("inventory"))],
 )
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.

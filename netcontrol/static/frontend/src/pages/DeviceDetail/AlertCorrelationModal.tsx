@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 
 import {
   type AlertCorrelation,
@@ -9,6 +10,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { correlatedAlerts } from '@/lib/alertCorrelation';
 
 interface Props {
   isOpen: boolean;
@@ -71,6 +73,7 @@ function Body({
   onOpenDeployment: (id: number) => void;
 }) {
   const { alert, related_deployments, related_drift_events } = data;
+  const linked = correlatedAlerts(data);
   const sevColor =
     alert.severity === 'critical' ? 'var(--danger)' : 'var(--warning)';
 
@@ -111,6 +114,20 @@ function Body({
           </div>
         )}
       </div>
+
+      {linked && (
+        <div>
+          <h4 style={{ margin: '0 0 0.5rem' }}>{linked.title}</h4>
+          {linked.rows.map((a) => (
+            <div key={a.id} style={{ padding: '0.4rem 0', borderBottom: '1px solid var(--border)' }}>
+              <div style={{ fontWeight: 600 }}>
+                <Link to={`/devices/${a.host_id}`}>Host #{a.host_id}</Link> - {a.metric}
+              </div>
+              <div style={{ fontSize: '0.85em', color: 'var(--text-muted)' }}>{a.message}</div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div>
         <h4 style={{ margin: '0 0 0.5rem' }}>

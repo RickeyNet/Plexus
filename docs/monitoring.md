@@ -490,6 +490,17 @@ down across it still alerts, a member that is gone keeps its alert, and a
 role that changed across it is reported. Per platform, see
 [HA and redundancy state](vendor-monitoring-coverage.md#ha-and-redundancy-state).
 
+**States.** `up` (joined), `down` (not operational, or listed down on
+Aruba, or absent from a complete read after being joined), `disabled` (an
+operator disabled it: `bsnAPAdminStatus` disable), `joining` (downloading
+its image), `unknown`. The memory behind the rules (an AP seen joined, how
+many reads in a row a radio was busy, which alert an AP is down under) is
+the AP's row in the database, so a restart forgets nothing. An AP absent
+from every read for 7 days is forgotten, and an AP that was disabled or
+never joined is forgotten when it leaves the controller.
+
+| Alert | When | Severity | Resolves |
+|---|---|---|---|
 ### Device restarts
 
 Each poll compares the uptime it read (sysUpTime) with the host's last
@@ -538,14 +549,20 @@ which of them is the cause:
   neighbor discovery stored (CDP, LLDP and the links inferred from MAC
   address tables, in both directions). BGP and OSPF neighbors are not
   links here: a routing peer can be several hops away.
-- A down host with at least one neighbor that is up is a **root cause**.
-- A down host whose neighbors are all down is **unreachable behind** the
-  root causes of the connected set of down hosts it is in.
-- A set of down hosts with no neighbor that is up at all (a whole site
-  down, a host with no links) gets one root cause: the host with the most
-  neighbors (the lowest host id on a tie); the rest are behind it. A host
-  with no links is always its own root cause, so without neighbor
-  discovery every down host gets its own alert.
+- A host's manual **Depends on** hosts (see below) are one more way in to
+  it, like a link, but one way only: the parent does not get the host as
+  a way in.
+- A down host with at least one neighbor or parent that is up is a **root
+  cause**.
+- A down host whose neighbors and parents are all down is **unreachable
+  behind** the root causes found by walking back through those down hosts
+  (a walk stops at a root cause).
+- A set of down hosts with no way in that is up at all (a whole site
+  down) gets one root cause: a host with no manual parent in the set
+  first, then the host with the most neighbors (the lowest host id on a
+  tie); the rest are behind it. A host with no links and no parent is
+  always its own root cause, so without neighbor discovery or manual
+  dependencies every down host gets its own alert.
 - A neighbor that is not down (up, never polled, awaiting confirmation)
   counts as up. A host down for fewer polls than the setting raises
   nothing yet but counts as down for its neighbors.

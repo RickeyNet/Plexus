@@ -243,6 +243,14 @@ belong to no inventory group).
   side. An inventory host matched to an integration's device counts as that
   integration.
 
+| Red disc with a cross (bottom right), red ring | The host is down and is the root cause (see [Host down and unreachable hosts](monitoring.md#host-down-and-unreachable-hosts)); an integration device its source reports down |
+| Grey disc with `?` (bottom right), the node dimmed | Unreachable behind a down host; the tooltip and the details pane name the host it is behind |
+| Amber disc with `!` (bottom right), amber ring | An integration device its source reports degraded |
+| Pill with a count (top right) | Open monitoring alerts. The colour is the worst severity, and `!!` (critical) or `!` (warning) after the count says it without colour; an outlined pill counts acknowledged alerts whose condition is still there, when there is no unacknowledged one |
+| Grey disc with pause bars (bottom left) | Alerts suppressed for every metric (**Configure > Suppressions**), or the device muted (integrations). A [maintenance window](maintenance-windows.md) open for the host's group is named in the tooltip and the details pane; it gates changes and does not mute alerts, so it has no mark |
+| Red dotted link, `[DOWN]` in its label | An end of the link read down (oper down, not admin down) at its last poll |
+| Wider link, `[CRITICAL]` in its label | An end of the link is a critical interface |
+
 ### Device details
 
 Click a Meraki device and pick a tab. A security appliance also shows its
@@ -592,6 +600,16 @@ VNets, the FMC, Panorama, Appgate collective and Cato PoP and backbone nodes
 (drawn online whenever the collection worked), structural links (LAN, stack,
 managed by) and Meraki networks (their status is only the worst of their
 devices').
+
+An entity that goes down behind another down entity of its source (a
+Meraki network's switches and access points behind its appliance or the
+upstream switch the stored link layer shows, a Cato site's Sockets and
+tunnels behind the site, a tunnel behind its device, a cloud VPN
+connection behind its gateway) or behind the inventory host it is matched
+to raises no alert of its own: the root cause's alert names it, and it
+alerts on its own if it stays down after the root cause recovers. See
+[Down root cause of collected entities](monitoring.md#down-root-cause-of-collected-entities)
+for every vendor's relations.
 
 ### Uplink loss and latency
 

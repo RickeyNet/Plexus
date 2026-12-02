@@ -169,6 +169,18 @@ export interface AlertCorrelation {
   alert: MonitoringAlertSummary;
   related_deployments: AlertCorrelationDeployment[];
   related_drift_events: AlertCorrelationDrift[];
+  /** For a neighbor's alert: the open host down alerts of the devices it names. */
+  down_host_alerts?: CorrelatedAlert[];
+  /** For a host down alert: the open neighbor alerts that name its host. */
+  neighbor_alerts?: CorrelatedAlert[];
+}
+
+export interface CorrelatedAlert {
+  id: number;
+  host_id: number;
+  metric: string;
+  message: string;
+  dedup_key: string;
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
