@@ -273,6 +273,12 @@ def _pg_fresh_database(_pg_session_template):
     from netcontrol import payload_cache as _payload_cache
 
     _payload_cache.clear_all()
+    # Parsed topology snapshots, keyed by snapshot id (and a cloud's org_ref):
+    # ids restart with the database, so a test would read the snapshot an
+    # earlier test cached under the same id.
+    from netcontrol.routes import meraki_topology as _meraki_topology
+
+    _meraki_topology._SNAPSHOT_CACHE.clear()
     # The auth path keeps user rows, features and object scopes across
     # requests, keyed by ids that restart with the database.
     from netcontrol import authz_cache as _authz_cache
