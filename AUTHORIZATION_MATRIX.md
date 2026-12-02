@@ -88,7 +88,7 @@ they hold.
 |---------|-------|--------|
 | `inventory` | `/api/inventory/*` | inventory |
 | `inventory` | `GET /api/admin/snmp-profiles` (the SNMP profile picker, the one route under `/api/admin/` that is not admin only: a non-admin gets each profile's id, name, version, port and `has_*` flags and no secret) | inventory |
-| `inventory` | `POST /api/hosts/bulk-delete`, `POST /api/hosts/move`, `POST /api/hosts/snmp-profile`, `PUT/DELETE /api/hosts/{host_id}`, `PATCH /api/hosts/{host_id}/category`, `POST /api/hosts/{host_id}/fetch-serial`, `POST /api/hosts/{host_id}/snmp-profile/test`, `POST /api/groups/{group_id}/fetch-serials` (all need `inventory.write`) | inventory |
+| `inventory` | `POST /api/hosts/bulk-delete`, `POST /api/hosts/move`, `POST /api/hosts/snmp-profile`, `POST /api/hosts/monitoring-mode`, `PUT/DELETE /api/hosts/{host_id}`, `PATCH /api/hosts/{host_id}/category`, `POST /api/hosts/{host_id}/fetch-serial`, `POST /api/hosts/{host_id}/snmp-profile/test`, `POST /api/groups/{group_id}/fetch-serials` (all need `inventory.write`) | inventory |
 | `inventory` | `GET /api/ansible/inventory`, `GET /api/ansible/inventory/host/{hostname}` (the Ansible dynamic inventory) | ansible_inventory |
 | `inventory` | `/api/dynamic-groups/*` (writes and `POST /api/dynamic-groups/preview` need `inventory.write`) | dynamic_groups |
 | `inventory` | `GET /api/import/inventory/{object_type}/template`, `POST /api/import/inventory/{object_type}/preview`, `POST /api/import/inventory/{object_type}/commit` (CSV bulk import; the two POSTs need `inventory.write`) | bulk_import |
