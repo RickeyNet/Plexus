@@ -33,7 +33,9 @@ worse tier replaces the open alert of the tier before it, and a renewal
 vendor reports for an entity (``EntityState.metrics``) are stored as a time
 series with daily rollups (``record_topology_entity_metrics``) for the SLA
 targets of topology entities (``netcontrol.routes.topology_sla``); the
-bucketed history a Meraki uplink or a Cato WAN link carries
+bucketed history a Meraki uplink or AutoVPN tunnel, a Cato WAN link or IPsec
+tunnel, an AWS VPN or Direct Connect connection or an Azure gateway
+connection or ExpressRoute circuit carries
 (``EntityState.metric_samples``) is stored bucket by bucket at each
 bucket's own time, only the buckets after the newest one stored
 (``netcontrol.integrations.link_metrics``). An entity seen for the first time

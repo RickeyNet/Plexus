@@ -1,11 +1,12 @@
-"""Cato Socket WAN link RTT, jitter and loss from ``accountMetrics``.
+"""Cato link RTT, jitter, loss and traffic from ``accountMetrics``.
 
 ``collect_link_metrics`` reads the five-minute history of every site's
 links over the time since the newest stored sample
 (``netcontrol.integrations.link_metrics``) with Cato's ``accountMetrics``
-query; ``link_metric_samples`` turns the answer into one sample per link
-and bucket, which ``normalize`` puts on the Socket's WAN link edge as
-``metric_samples``.
+query; ``LinkMetrics`` turns the answer into one sample per link and
+bucket, which ``normalize`` puts as ``metric_samples`` on the Socket's WAN
+link edge (``for_interface``) or on the IPsec site's tunnel edge
+(``for_ipsec``).
 
 What Cato documents (Cato API reference, "AccountMetrics",
 "AccountMetrics > Timeseries", "AccountMetrics > Sites > Interfaces",
@@ -28,18 +29,33 @@ CLI, ``catonetworks/cato-cli``, ``queryPayloads/query.accountMetrics.txt``):
     ms), ``jitterUpstream`` / ``jitterDownstream`` (the difference in delay
     between packets, ms; Cato's reference page spells the first
     ``jitterUptstream``, the schema ``jitterUpstream``), ``lostUpstreamPcnt``
-    / ``lostDownstreamPcnt`` (percent of packets lost, per direction).
+    / ``lostDownstreamPcnt`` (percent of packets lost, per direction),
+    ``bytesUpstream`` / ``bytesDownstream`` (traffic from the site to the
+    Cato Cloud / from the Cato Cloud to the site, the schema's wording;
+    unit ``bytes``).
+  - ``data(perSecond: true)`` (the schema's default, asked explicitly):
+    "normalize the data into per second (i.e. divide by granularity)", so
+    a bytes value is the bucket's average in bytes per second (Cato's
+    "Example Site Bandwidth with accountMetrics API": multiply by 8 for
+    bits per second).
+  - an interface of an IPsec site carries ``ipsecInfo { catoIP remoteIP
+    isPrimary }`` (the schema: "Data related to IPsec sites"), the
+    addresses ``accountSnapshot`` gives the site's tunnels.
   - limits: at most 100,000 returned items per query ((sites + users) x
     labels x buckets); 15 ``accountMetrics`` queries a minute per account;
     the data is "typically available within a 5 minutes time frame".
 
 What a sample holds (per link and five-minute bucket):
 
-  - ``latency_ms``: ``rtt``. A bucket with no RTT (0 or none: no traffic
-    measured) gives no sample at all, its loss being meaningless then.
+  - ``latency_ms``: ``rtt``. A bucket with no RTT (0 or none: nothing
+    measured) has no latency, jitter or loss, its loss being meaningless
+    then.
   - ``jitter_ms``: the larger of the upstream and downstream jitter Cato
     reports (the worse direction; Cato's own values, not derived).
   - ``loss_pct``: the larger of the upstream and downstream loss percent.
+  - ``in_bps`` / ``out_bps``: ``bytesDownstream`` / ``bytesUpstream`` times
+    8 (received / sent by the site), when both are reported. A bucket with
+    neither a measurement nor traffic gives no sample.
 
 The newest ``_SETTLE_SECONDS`` of the answer are dropped (not settled yet);
 buckets of consecutive reads need not line up, so a bucket that overlaps
@@ -49,10 +65,13 @@ Which link a measurement belongs to: the site's ``id``, then the
 interface's ``interfaceInfo.id`` (matched to the id ``accountSnapshot``
 gives the Socket's interface) or else its name. With
 ``groupDevices`` the two Sockets of an HA site are one, so the measurement
-is filed under the primary Socket's link. An IPsec site (no Socket) is not
-matched. Not checked against a live account: the interface ids
-``accountMetrics`` returns are taken to be the ids ``accountSnapshot``
-returns.
+is filed under the primary Socket's link. An IPsec site's tunnel is matched
+by its Cato and remote addresses (``ipsecInfo``), else by its primary /
+secondary role, else when the site has one tunnel and one interface. Not
+checked against a live account: the interface ids ``accountMetrics``
+returns are taken to be the ids ``accountSnapshot`` returns, and whether
+Cato fills ``rtt`` / jitter / loss for an IPsec tunnel (no Socket measures
+it) is not known; whatever it returns is stored, nothing is derived.
 """
 
 from __future__ import annotations
@@ -64,13 +83,22 @@ from netcontrol.integrations.cato.client import CatoApiError, CatoClient, error_
 from netcontrol.integrations.link_metrics import WINDOW_SECONDS, clamp_lookback, make_sample, number, worst
 from netcontrol.integrations.traffic import parse_time
 
-LABELS = ("rtt", "jitterUpstream", "jitterDownstream", "lostUpstreamPcnt", "lostDownstreamPcnt")
-# Sites per query: 50 sites x 5 labels x at most 75 buckets x a few links
-# stays well under Cato's 100,000 items per query.
+LABELS = (
+    "rtt",
+    "jitterUpstream",
+    "jitterDownstream",
+    "lostUpstreamPcnt",
+    "lostDownstreamPcnt",
+    "bytesUpstream",
+    "bytesDownstream",
+)
+# Sites per query: 50 sites x 7 labels x at most 75 buckets = 26,250 items,
+# well under Cato's 100,000 items per query.
 SITES_PER_QUERY = 50
 # Cato has the data within about five minutes: newer buckets are dropped.
 _SETTLE_SECONDS = 300
-PATH = "accountMetrics (link RTT, jitter, loss)"
+PATH = "accountMetrics (link RTT, jitter, loss, traffic)"
+_BYTE_UNITS = ("", "bytes", "bytespersec")
 
 _QUERY = """
 query plexusLinkMetrics($accountID: ID!, $timeFrame: TimeFrame!, $siteIDs: [ID!],
@@ -83,13 +111,15 @@ query plexusLinkMetrics($accountID: ID!, $timeFrame: TimeFrame!, $siteIDs: [ID!]
       interfaces {
         name
         @INFO@
-        timeseries(buckets: $buckets, labels: $labels) { label units data }
+        timeseries(buckets: $buckets, labels: $labels) { label units data(perSecond: true) }
       }
     }
   }
 }
 """
-LINK_METRICS_QUERY = _QUERY.replace("@INFO@", "interfaceInfo { id name }")
+LINK_METRICS_QUERY = _QUERY.replace(
+    "@INFO@", "interfaceInfo { id name }\n        ipsecInfo { catoIP remoteIP isPrimary }"
+)
 # Used when Cato refuses ``interfaceInfo``: links matched by name only.
 LINK_METRICS_QUERY_BASIC = _QUERY.replace("@INFO@", "")
 
@@ -158,14 +188,17 @@ async def collect_link_metrics(
 def _buckets(timeseries: Any) -> dict[int, dict[str, float]]:
     """``{bucket start (ms): {label: value}}`` of an interface's
     ``timeseries``; RTT and jitter only in ``ms``, loss only in
-    ``percent`` (or no unit given): a series in another unit is left out
-    rather than misread."""
+    ``percent``, traffic only in ``bytes`` (or no unit given): a series in
+    another unit is left out rather than misread."""
     found: dict[int, dict[str, float]] = {}
     for series in timeseries if isinstance(timeseries, list) else []:
         if not isinstance(series, dict) or series.get("label") not in LABELS:
             continue
-        units = str(series.get("units") or "").lower()
-        if units not in ("", "percent" if str(series["label"]).startswith("lost") else "ms"):
+        label, units = str(series["label"]), str(series.get("units") or "").lower()
+        if label.startswith("bytes"):
+            if units not in _BYTE_UNITS:
+                continue
+        elif units not in ("", "percent" if label.startswith("lost") else "ms"):
             continue
         for point in series.get("data") or []:
             if not isinstance(point, (list, tuple)) or len(point) != 2:
@@ -191,14 +224,16 @@ def interface_samples(interface: dict, granularity: int, settled_before: datetim
         if end > settled_before:
             continue
         rtt = values.get("rtt")
-        if rtt is None or rtt <= 0:
-            continue  # no traffic measured in the bucket
+        measured = rtt is not None and rtt > 0  # else nothing measured in the bucket
+        up, down = values.get("bytesUpstream"), values.get("bytesDownstream")
         sample = make_sample(
             start,
             end,
-            latency_ms=rtt,
-            jitter_ms=worst(values.get(k) for k in ("jitterUpstream", "jitterDownstream")),
-            loss_pct=worst(values.get(k) for k in ("lostUpstreamPcnt", "lostDownstreamPcnt")),
+            latency_ms=rtt if measured else None,
+            jitter_ms=worst(values.get(k) for k in ("jitterUpstream", "jitterDownstream")) if measured else None,
+            loss_pct=worst(values.get(k) for k in ("lostUpstreamPcnt", "lostDownstreamPcnt")) if measured else None,
+            in_bps=down * 8 if down is not None and up is not None else None,
+            out_bps=up * 8 if down is not None and up is not None else None,
         )
         if sample is not None:
             found.append(sample)
@@ -209,12 +244,28 @@ def _key(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
+def _obj(value: Any) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+class _Entry:
+    """One ``accountMetrics`` interface of a site, with its samples."""
+
+    def __init__(self, interface: dict, samples: list[dict]) -> None:
+        info, ipsec = _obj(interface.get("interfaceInfo")), _obj(interface.get("ipsecInfo"))
+        self.id = _key(info.get("id"))
+        self.names = {_key(interface.get("name")), _key(info.get("name"))} - {""}
+        self.cato_ip, self.remote_ip = _key(ipsec.get("catoIP")), _key(ipsec.get("remoteIP"))
+        self.primary = ipsec.get("isPrimary") if isinstance(ipsec.get("isPrimary"), bool) else None
+        self.samples = samples
+
+
 class LinkMetrics:
     """The link samples of a collection's ``link_metrics``, looked up by
-    site and Socket interface."""
+    site and Socket interface or IPsec tunnel."""
 
     def __init__(self, raw: Any) -> None:
-        self._by_site: dict[str, list[tuple[str, str, str, list[dict]]]] = {}
+        self._by_site: dict[str, list[_Entry]] = {}
         if not isinstance(raw, dict):
             return
         granularity = int(number(raw.get("granularity")) or WINDOW_SECONDS)
@@ -225,26 +276,41 @@ class LinkMetrics:
             for interface in site.get("interfaces") or []:
                 if not isinstance(interface, dict):
                     continue
-                found = interface.get("interfaceInfo")
-                info: dict = found if isinstance(found, dict) else {}
                 samples = interface_samples(interface, granularity, settled)
                 if samples:
-                    self._by_site.setdefault(str(site["id"]), []).append(
-                        (_key(info.get("id")), _key(interface.get("name")), _key(info.get("name")), samples)
-                    )
+                    self._by_site.setdefault(str(site["id"]), []).append(_Entry(interface, samples))
 
     def for_interface(self, site_id: Any, interface: dict) -> list[dict[str, Any]]:
         """The samples of a Socket interface of ``accountSnapshot`` (its
         ``id``, ``name`` and ``info { id name }``): by id, else by name."""
         entries = self._by_site.get(str(site_id), [])
-        found = interface.get("info")
-        info: dict = found if isinstance(found, dict) else {}
+        info = _obj(interface.get("info"))
         ids = {_key(interface.get("id")), _key(info.get("id"))} - {""}
         names = {_key(interface.get("name")), _key(info.get("name"))} - {""}
-        for entry_id, *_rest, samples in entries:
-            if entry_id and entry_id in ids:
-                return samples
-        for _id, name, info_name, samples in entries:
-            if names & ({name, info_name} - {""}):
-                return samples
+        for entry in entries:
+            if entry.id and entry.id in ids:
+                return entry.samples
+        for entry in entries:
+            if names & entry.names:
+                return entry.samples
+        return []
+
+    def for_ipsec(self, site_id: Any, tunnel: dict, *, primary: bool, tunnels: int) -> list[dict[str, Any]]:
+        """The samples of an IPsec site's tunnel of ``accountSnapshot``
+        (``info.ipsec``: its ``catoIP`` and ``remoteIP``; ``primary``: it is
+        the site's primary tunnel; ``tunnels``: how many the site has): by
+        both addresses, else by the Cato address, else by its role, else the
+        one interface of a site with one tunnel."""
+        entries = self._by_site.get(str(site_id), [])
+        cato_ip, remote_ip = _key(tunnel.get("catoIP")), _key(tunnel.get("remoteIP"))
+        for test in (
+            lambda e: bool(cato_ip) and e.cato_ip == cato_ip and e.remote_ip == remote_ip,
+            lambda e: bool(cato_ip) and e.cato_ip == cato_ip,
+            lambda e: e.primary is not None and e.primary == primary,
+        ):
+            matched = [e for e in entries if test(e)]
+            if len(matched) == 1:
+                return matched[0].samples
+        if tunnels == 1 and len(entries) == 1:
+            return entries[0].samples
         return []

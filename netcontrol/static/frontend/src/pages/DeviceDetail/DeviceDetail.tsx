@@ -39,6 +39,7 @@ import { AlertCorrelationModal } from './AlertCorrelationModal';
 import { DeviceInfoBar } from './DeviceInfoBar';
 import { HostDependencies } from './HostDependencies';
 import { UpsStatusCard } from './UpsStatusCard';
+import { IpsecPeersSection } from './IpsecPeersSection';
 
 // Overview, the tab a device opens on, ships with the page; the larger tabs
 // are their own chunks, fetched when first opened.
@@ -233,6 +234,7 @@ export function DeviceDetail() {
                   <BgpIntentSection hostId={hostId} />
                 </div>
               )}
+              <IpsecPeersSection hostId={hostId} />
               <div className="card-inset" style={{ minWidth: 0 }}>
                 <DeviceCircuits hostId={hostId} />
               </div>

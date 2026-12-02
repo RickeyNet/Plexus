@@ -33,7 +33,9 @@ import json
 import re
 from typing import Any
 
+from netcontrol.integrations.azure.link_metrics import SAMPLES_KEY as LINK_SAMPLES_KEY
 from netcontrol.integrations.cloud_services import Service, service_counts, service_sections, service_states
+from netcontrol.integrations.link_metrics import latest_text
 from netcontrol.integrations.meraki.normalize import (
     SCHEMA_VERSION,
     InventoryIndex,
@@ -864,6 +866,10 @@ class _Builder:
                 _status(circuit.get("status")),
                 model=f"ExpressRoute {bandwidth} Mbps" if bandwidth else "ExpressRoute circuit",
             )
+            samples = meta.get(LINK_SAMPLES_KEY)
+            if isinstance(samples, list) and samples:
+                # Azure Monitor traffic, stored bucket by bucket by availability tracking.
+                node["metric_samples"] = samples
             _add(
                 node["sections"],
                 kv_section(
@@ -878,6 +884,7 @@ class _Builder:
                         ("SKU", " ".join(t for t in (_text(meta.get("sku_tier")), _text(meta.get("sku_family"))) if t)),
                         ("Region", circuit.get("region")),
                         ("Account", self._account(circuit)),
+                        ("Traffic", latest_text(node.get("metric_samples") or [])),
                         ("Source", "The edge of the map: the on-premises router behind the circuit is not collected"),
                     ],
                 ),
@@ -969,6 +976,14 @@ class _Builder:
         )
         return node["id"]
 
+    def _link_samples(self, before: int, meta: dict) -> None:
+        """Put a connection's Azure Monitor traffic (``azure.link_metrics``)
+        on the edge just drawn for it, if one was (``before``: the edge count
+        before), for availability tracking to store bucket by bucket."""
+        samples = meta.get(LINK_SAMPLES_KEY)
+        if len(self.edges) > before and isinstance(samples, list) and samples:
+            self.edges[-1]["metric_samples"] = samples
+
     def build_links(self) -> None:
         attachments: dict[str, list[list[Any]]] = {}
         for conn in self.connections:
@@ -980,7 +995,9 @@ class _Builder:
                 continue
             label = _LINK_LABELS.get(conn["type"], conn["type"].replace("_", " ").capitalize())
             state = _value(conn["meta"].get("connection_status")) or _value(conn.get("state"))
+            before = len(self.edges)
             self._edge(a, b, "attach", status=_link_status(state), label=label, detail=_text(conn["meta"].get("name")))
+            self._link_samples(before, conn["meta"])
             for own, other in ((a, b), (b, a)):
                 attachments.setdefault(own, []).append(
                     [label, self.nodes[other]["label"], state, conn["meta"].get("name")]
@@ -1019,6 +1036,7 @@ class _Builder:
                 status = "unreachable"
             else:
                 status = "" if _status(conn.get("state")) != "offline" else "unreachable"
+            before = len(self.edges)
             self._edge(
                 gateway,
                 peer,
@@ -1027,6 +1045,7 @@ class _Builder:
                 label="VNet-to-VNet VPN" if conn["type"] == "vnet2vnet" else "Site-to-site VPN",
                 detail=name,
             )
+            self._link_samples(before, meta)
             far = self.resources.get(conn["dst"]) or {}
             row = [
                 name,
@@ -1085,14 +1104,15 @@ class _Builder:
                 else "The role of the account may not allow this call"
             )
             what = f"{_text(meta.get('title'))}: not collected" if _text(meta.get("title")) else "Not collected"
-            self.errors.append(
-                {
-                    "scope": f"Azure account {self._account(warning)}",
-                    "path": _text(meta.get("section")) or _text(warning.get("name")),
-                    "status": None,
-                    "message": f"{what}: Azure answered {_text(meta.get('error')) or 'with an error'}. {fix}.",
-                }
-            )
+            entry = {
+                "scope": f"Azure account {self._account(warning)}",
+                "path": _text(meta.get("section")) or _text(warning.get("name")),
+                "status": None,
+                "message": f"{what}: Azure answered {_text(meta.get('error')) or 'with an error'}. {fix}.",
+            }
+            # A measurement (Azure Monitor traffic) feeds no entity: marked so
+            # availability tracking still removes what is gone.
+            self.errors.append({**entry, "measurement": True} if meta.get("measurement") else entry)
 
     def build_edge_sections(self) -> None:
         for edge in self.edges:
@@ -1104,6 +1124,7 @@ class _Builder:
                     ("B end", b["label"]),
                     ("Connection", edge.pop("detail")),
                     ("Status", edge.get("status")),
+                    ("Traffic", latest_text(edge.get("metric_samples") or [])),
                     ("Discovered via", "Azure API"),
                 ],
             )

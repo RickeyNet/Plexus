@@ -26,8 +26,8 @@ STANDARD = {"bgp_health", "ospf_health", "isis_health", "fhrp_health"} | POE
 @pytest.mark.parametrize(
     ("device_type", "keys"),
     [
-        ("cisco_xe", ALL_KEYS),
-        ("CISCO_IOS", ALL_KEYS),
+        ("cisco_xe", ALL_KEYS | IPSEC),
+        ("CISCO_IOS", ALL_KEYS | IPSEC),
         ("cisco_nxos", ALL_KEYS - POE),
         ("cisco_asa", ALL_KEYS - {"module_health", "fhrp_health"} - POE),
         ("juniper_junos", ALL_KEYS - {"temperature_health"} - CISCO_ONLY),

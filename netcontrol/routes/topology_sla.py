@@ -17,7 +17,8 @@ targets, with the same metrics and the same met / warn / breach rule
     daily rollups (``get_topology_entity_metric_values``). Only entities
     whose vendor reports the measurement have data (an OPNsense gateway:
     dpinger RTT, RTT deviation as jitter, loss; a Meraki uplink: loss and
-    latency, no jitter; a Cato WAN link: RTT, jitter and loss, see
+    latency, no jitter; a Meraki AutoVPN tunnel: loss, latency and jitter;
+    a Cato WAN link: RTT, jitter and loss, see
     ``netcontrol.integrations.link_metrics``); every other entity is
     ``no_data``.
 

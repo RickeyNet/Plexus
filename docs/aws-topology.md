@@ -135,6 +135,7 @@ refuses skips only the piece that needs it.
 | MSK | `kafka:ListNodes` | Optional | No broker addresses |
 | Redshift | `redshift:DescribeClusters` | Optional | No provisioned Redshift clusters |
 | Redshift Serverless | `redshift-serverless:ListWorkgroups` | Optional | No Redshift Serverless workgroups |
+| CloudWatch | `cloudwatch:GetMetricData` | Optional | No traffic history of the site-to-site VPN and Direct Connect connections ([VPN and Direct Connect traffic](#vpn-and-direct-connect-traffic)) |
 
 The AWS managed read-only policies that cover them:
 **AmazonEC2ReadOnlyAccess** (EC2, VPC endpoints, network interfaces and
@@ -144,7 +145,8 @@ Elastic Load Balancing), **AWSDirectConnectReadOnlyAccess**,
 **AmazonElasticFileSystemReadOnlyAccess**,
 **AmazonElastiCacheReadOnlyAccess**,
 **AmazonOpenSearchServiceReadOnlyAccess**, **AmazonMSKReadOnlyAccess** and
-**AmazonRedshiftReadOnlyAccess** (Redshift and Redshift Serverless). Check
+**AmazonRedshiftReadOnlyAccess** (Redshift and Redshift Serverless) and
+**CloudWatchReadOnlyAccess** (`cloudwatch:GetMetricData`). Check
 the version of a managed policy in your account if a call is still refused:
 AWS adds actions to them over time. `ec2:SearchTransitGatewayRoutes` is not
 a `Describe*` action; check that the policy in use grants it.
@@ -202,7 +204,8 @@ optional ones you do not want collected):
         "kafka:GetBootstrapBrokers",
         "kafka:ListNodes",
         "redshift:DescribeClusters",
-        "redshift-serverless:ListWorkgroups"
+        "redshift-serverless:ListWorkgroups",
+        "cloudwatch:GetMetricData"
       ],
       "Resource": "*"
     }
@@ -565,6 +568,45 @@ terminated offline. vCPUs and memory are not collected. See
 ## Availability tracking
 
 Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the instances drawn on the map, the transit, VPN, NAT and Direct Connect gateways and the Direct Connect connections (devices), site-to-site VPN connections (up when a tunnel is UP), Direct Connect connections, virtual interfaces and gateway associations (circuits), VPC peerings, transit gateway and VPN gateway attachments (links), and the services listed in the VPC details (RDS / Aurora instances, clusters and proxies, load balancers, VPC endpoints, EFS, ElastiCache, OpenSearch, MSK, Redshift and Redshift Serverless) as services, by their state: for example a load balancer `active` is up, `active_impaired` degraded, `provisioning` unknown and `failed` down; a database `available` or `backing-up` is up and `stopped` down (see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VPCs, customer gateways and Classic Load Balancers (they report no state) are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+
+### VPN and Direct Connect traffic
+
+Each discovery reads the traffic of every site-to-site VPN connection and
+Direct Connect connection of each region it collects from CloudWatch, with
+one `GetMetricData` call per region that has any (and per 500 series; IAM
+action `cloudwatch:GetMetricData`, optional), over the last three hours in
+five-minute periods ending ten minutes before the discovery:
+
+| Connection | CloudWatch metric (statistic) | Sample |
+|---|---|---|
+| Site-to-site VPN (dimension `VpnId`: both tunnels together) | `AWS/VPN` `TunnelDataIn`, `TunnelDataOut` (Sum: the bytes received / sent by AWS through the tunnels in the period) | in / out = bytes x 8 / 300 seconds |
+| Direct Connect connection (dimension `ConnectionId`) | `AWS/DX` `ConnectionBpsIngress`, `ConnectionBpsEgress` (Average: bits per second into / out of AWS) | in / out as reported |
+
+Each period becomes one sample of the connection (the VPN connection's
+tunnel entity, the Direct Connect connection's device entity), received /
+sent by the AWS end; a period missing either direction gives no sample.
+Availability tracking stores each period once, at its end time (the three
+hours span three hourly discoveries, so a missed discovery leaves no gap),
+with daily rollups; the newest period shows in the connection's details
+(*Traffic*), the history and the average traffic in **Monitoring >
+Availability > Integrations and cloud**. A refused or failed read is one
+warning in the discovery report (section `link_metrics`, with the IAM
+action to add) and does not stop the removal of what is gone. AWS notes
+that `TunnelDataIn` / `TunnelDataOut` also count status checks and ARP /
+BGP traffic, so a down tunnel may show a small rate. Cost: one CloudWatch
+`GetMetricData` request per region per discovery, billed per metric read
+(four per VPN and Direct Connect connection).
+
+Not read, by design or as a gap: AWS publishes no latency, jitter or loss
+for a VPN tunnel or a Direct Connect connection (the `AWS/VPN` namespace has
+`TunnelState`, `TunnelDataIn`, `TunnelDataOut` and
+`ConcentratorBandwidthUsage` only), so none is stored and the latency,
+jitter and packet loss SLA targets are *no data* for them; a synthetic probe
+across the tunnel ([Service monitoring](service-monitoring.md)) is the way
+to measure one. Per-tunnel traffic (dimension `TunnelIpAddress`), Direct
+Connect virtual interface traffic and transit gateway attachment traffic
+(`AWS/TransitGateway` `BytesIn` / `BytesOut`) are not read (gap). Not
+checked against a live account.
 
 ### Alerts between discoveries
 

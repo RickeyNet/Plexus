@@ -647,6 +647,56 @@ before each read. The spacing of Meraki's points is not documented; the
 windows are averaged whatever their number. Not checked against a live
 organization.
 
+### AutoVPN loss, latency, jitter and traffic
+
+With the **AutoVPN loss, latency, jitter and traffic** option
+(`include_vpn_stats`, on by default) each collection reads
+`GET /organizations/{organizationId}/appliance/vpn/stats` (Dashboard API
+v1, `getOrganizationApplianceVpnStats`; `t0` / `t1`, `perPage` 300). Meraki
+returns, per network and AutoVPN peer network, the usage
+(`usageSummary.receivedInKilobytes` / `sentInKilobytes`) and, per uplink
+pair (`senderUplink`, `receiverUplink`), the average, minimum and maximum
+latency (`avgLatencyMs`...), loss (`avgLossPercentage`...), jitter
+(`avgJitter`...) and MOS. Its usage comes from 20-minute aggregates and
+"very recent windows may return 0", so:
+
+- the collection reads 20-minute windows (on whole 20 minutes, the newest
+  ending at least 30 minutes before the collection) over the same span as
+  the uplink loss and latency (the time since the newest uplink sample, up
+  to 6 hours): one organization call per window and per 300 networks, 3 to
+  4 for an hourly collection, at most 18;
+- each AutoVPN tunnel gets one sample per window, as its first network
+  reports it (the peer's report, in and out swapped, when that one has
+  none): latency, loss and jitter the worst `avg...` of its uplink pairs
+  (a tunnel is as good as its worst path), jitter taken as milliseconds
+  (the reference gives no unit), and the traffic in / out in bits per
+  second (`receivedInKilobytes` / `sentInKilobytes` x 8,000 over the
+  window's seconds; kilobytes taken as 1,000 bytes). MOS is not stored;
+- the samples are stored by availability tracking at the window's end
+  time, each window once, kept in the daily rollups and evaluated by the
+  SLA targets of the tunnels (`latency`, `jitter`, `packet_loss`) on the
+  server; the newest window shows in the tunnel's details (*Loss / latency
+  / jitter / traffic*).
+
+Only AutoVPN (Meraki to Meraki) tunnels have statistics; a non-Meraki IPsec
+peer has none in this API (gap: its tunnel is tracked up / down only). A
+refused or failed call is one collection warning (scope *vpn stats*); a
+refused first window costs one call. Not checked against a live
+organization.
+
+### Tunnel and circuit traffic of the clouds
+
+AWS site-to-site VPN connections and Direct Connect connections get their
+traffic from CloudWatch at each discovery
+([AWS](aws-topology.md#vpn-and-direct-connect-traffic)); Azure gateway
+connections (site-to-site, VNet-to-VNet, ExpressRoute) and ExpressRoute
+circuits from Azure Monitor
+([Azure](azure-topology.md#gateway-connection-and-expressroute-traffic)).
+Each is stored like the buckets above (five minutes, each once) and shows
+under **Monitoring > Availability > Integrations and cloud** with the
+average traffic and the chart. Neither cloud reports a latency, jitter or
+loss for these connections.
+
 ### Cloud managed services
 
 The managed services AWS, Azure and GCP discovery lists in a network's

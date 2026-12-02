@@ -27,6 +27,7 @@ export const FALLBACK_OPTIONS: MerakiBuildOptions = {
   include_wireless: true,
   include_clients: true,
   include_uplink_metrics: true,
+  include_vpn_stats: true,
   inventory_enrich: true,
   ssh_enrich: false,
   max_concurrency: 5,
@@ -90,8 +91,8 @@ export const CATO_OPTION_TOGGLES: {
   },
   {
     key: "include_link_metrics",
-    label: "WAN link RTT, jitter and loss",
-    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter and packet loss in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link in Monitoring > Availability, where SLA targets evaluate them.",
+    label: "Link RTT, jitter, loss and traffic",
+    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter, packet loss and traffic, and each IPsec site tunnel's traffic, in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link or tunnel in Monitoring > Availability, where SLA targets evaluate them.",
   },
   {
     key: "inventory_enrich",
@@ -451,6 +452,12 @@ export const OPTION_TOGGLES: { key: ToggleKey; label: string; hint: string }[] =
       hint: "Each MX uplink's packet loss and latency in five-minute windows since the last collection (up to 6 hours): one organization API call per window. Stored for the uplink in Monitoring > Availability, where SLA targets evaluate them. Meraki reports no jitter.",
     },
     {
+      key: "include_vpn_stats",
+      label: "AutoVPN loss, latency, jitter and traffic",
+      hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
+    },
+    {
+    {
       key: "inventory_enrich",
       label: "Correlate with Plexus inventory",
       hint: "Attach SNMP/SSH data Plexus already holds for matching devices and neighbors.",
@@ -496,6 +503,7 @@ const PHASE_LABELS: Record<string, string> = {
   inventory: "Reading organization inventory",
   organization: "Collecting organization-wide status",
   "uplink metrics": "Reading uplink loss and latency",
+  "vpn stats": "Reading AutoVPN loss, latency and traffic",
   networks: "Collecting network configuration",
   devices: "Collecting device details",
   stacks: "Collecting switch stack routing",
@@ -506,7 +514,7 @@ const PHASE_LABELS: Record<string, string> = {
   "cato routing": "Reading BGP peers",
   "cato site config": "Reading site configuration and account DHCP / DNS",
   "cato client reports": "Reading Client connectivity reports",
-  "cato link metrics": "Reading WAN link RTT, jitter and loss",
+  "cato link metrics": "Reading link RTT, jitter, loss and traffic",
   "cato firewall": "Reading the WAN and internet firewall rules",
   "cato split tunnel": "Reading the Split Tunnel policy",
   "cato policies": "Reading the other policies",

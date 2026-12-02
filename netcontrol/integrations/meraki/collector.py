@@ -53,6 +53,11 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     # the last stored sample (``devices/uplinksLossAndLatency``): one
     # organization call per window, at most 72. See ``_uplink_loss_latency``.
     "include_uplink_metrics": True,
+    # The loss, latency, jitter and usage of every AutoVPN peer pair in
+    # 20-minute windows since the last stored uplink sample
+    # (``appliance/vpn/stats``): one organization call per window (and per
+    # 300 networks), at most 18. See ``_vpn_stats``.
+    "include_vpn_stats": True,
     # Attach data Plexus already collected over SNMP/SSH for inventory hosts
     # that match a Meraki device or one of its LLDP/CDP neighbors.
     "inventory_enrich": True,
@@ -71,6 +76,7 @@ _BOOL_OPTIONS = (
     "include_wireless",
     "include_clients",
     "include_uplink_metrics",
+    "include_vpn_stats",
     "inventory_enrich",
     "ssh_enrich",
 )
@@ -218,19 +224,55 @@ async def _uplink_loss_latency(
     window. A failed later window is recorded and only its window is lost.
     """
     windows = aligned_windows(now, lookback_seconds, delay_seconds=_LOSS_LATENCY_DELAY_SECONDS)
-    path = f"{org_path}/devices/uplinksLossAndLatency"
+    return await _windowed_reads(col, f"{org_path}/devices/uplinksLossAndLatency", windows, "uplink metrics")
+
+
+async def _vpn_stats(col: _Collection, org_path: str, lookback_seconds: int, now: datetime) -> list[dict] | None:
+    """The AutoVPN statistics of the organization (``vpn_stats``), one
+    paginated call per ``vpn_stats.WINDOW_SECONDS`` window over
+    ``lookback_seconds``, the newest ending ``vpn_stats.DELAY_SECONDS``
+    before ``now``.
+
+    ``GET /organizations/{organizationId}/appliance/vpn/stats`` (Dashboard
+    API v1, ``getOrganizationApplianceVpnStats``; ``t0`` / ``t1``,
+    ``perPage`` up to 300). Returns ``[{"t0", "t1", "rows"}]``, newest
+    window first, or ``None`` when nothing was read (refused, failed, or
+    400/404: no appliance), like ``_uplink_loss_latency``."""
+    windows = aligned_windows(
+        now, lookback_seconds, delay_seconds=vpn_stats.DELAY_SECONDS, window_seconds=vpn_stats.WINDOW_SECONDS
+    )
+    return await _windowed_reads(col, f"{org_path}/appliance/vpn/stats", windows, "vpn stats", per_page=300)
+
+
+async def _windowed_reads(
+    col: _Collection,
+    path: str,
+    windows: list[tuple[datetime, datetime]],
+    scope: str,
+    *,
+    per_page: int | None = None,
+) -> list[dict[str, Any]] | None:
+    """One read of ``path`` per window (``t0`` / ``t1``; paginated when
+    ``per_page`` is given): ``[{"t0", "t1", "rows"}]``, newest window first,
+    or ``None`` when nothing was read. The newest window is asked first, so
+    a refused key costs one call; a failed later window is recorded under
+    ``scope`` and only its window is lost."""
     col.total += len(windows)
     col.report()
 
     async def read(start: datetime, end: datetime) -> dict[str, Any]:
+        params = {"t0": _api_time(start), "t1": _api_time(end)}
         try:
-            rows = await col.client.get(path, params={"t0": _api_time(start), "t1": _api_time(end)})
+            if per_page:
+                rows: Any = await col.client.get_all(path, params=params, per_page=per_page)
+            else:
+                rows = await col.client.get(path, params=params)
         finally:
             col.done += 1
             col.report()
         return {
-            "t0": _api_time(start),
-            "t1": _api_time(end),
+            "t0": params["t0"],
+            "t1": params["t1"],
             "rows": scrub_secrets([r for r in rows or [] if isinstance(r, dict)] if isinstance(rows, list) else []),
         }
 
@@ -238,7 +280,7 @@ async def _uplink_loss_latency(
         first = await read(*windows[0])
     except MerakiApiError as exc:
         if exc.status_code not in _NOT_APPLICABLE_STATUSES:
-            col._record_error("uplink metrics", path, exc)
+            col._record_error(scope, path, exc)
         col.done += len(windows) - 1
         col.report()
         return None
@@ -247,7 +289,7 @@ async def _uplink_loss_latency(
     for result in results:
         if isinstance(result, MerakiApiError):
             if result.status_code not in _NOT_APPLICABLE_STATUSES:
-                col._record_error("uplink metrics", path, result)
+                col._record_error(scope, path, result)
         elif isinstance(result, BaseException):
             raise result
         else:
@@ -341,6 +383,13 @@ async def collect_organization(
         history = await _uplink_loss_latency(col, org_path, metrics_lookback_seconds, now or datetime.now(UTC))
         if history is not None:
             org_data["uplink_loss_latency"] = history
+
+    # ── Phase 2c: AutoVPN peer statistics ───────────────────────────────────
+    if opts["include_vpn_stats"]:
+        col.phase = "vpn stats"
+        stats = await _vpn_stats(col, org_path, metrics_lookback_seconds, now or datetime.now(UTC))
+        if stats is not None:
+            org_data["vpn_stats"] = stats
 
     # ── Phase 3: per-network configuration ─────────────────────────────────
     col.phase = "networks"

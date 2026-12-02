@@ -50,7 +50,7 @@ poll has three independent parts:
 | Part | When it runs | What it reads |
 |---|---|---|
 | SNMP | The host's effective SNMP settings are enabled: its own SNMP profile, else its group's profile, else the group's legacy profile, else the global SNMP settings | CPU, memory, uptime, interface status, speed, traffic and error counters, and the state of the hardware modules, power supplies, fans, temperature sensors, BGP peers, OSPF neighbors, HA / redundancy units and links and VRRP / HSRP groups (see [Hardware module health](#hardware-module-health), [Power supplies, fans and temperature](#power-supplies-fans-and-temperature), [BGP peers and OSPF neighbors](#bgp-peers-and-ospf-neighbors) and [HA and redundancy state](#ha-and-redundancy-state)); a restart told from the uptime (see [Device restarts](#device-restarts)) |
-| SSH | A service credential is set; every 15 minutes by default (see below) | VPN tunnels (`show crypto isakmp sa`, or `show vpn-sessiondb summary` on an ASA) and the route table |
+| SSH | A service credential is set; every 15 minutes by default (see below) | VPN tunnels (`show crypto isakmp sa`, or `show vpn-sessiondb summary` on an ASA; on Cisco IOS, IOS XE, ASA and FTD the SNMP read of the [IPsec tunnels](#cisco-ipsec-tunnels) takes precedence) and the route table |
 | ICMP | When the server can ping and ICMP is not switched off | Response time and packet loss (3 pings, 2 second timeout) |
 
 The SSH part opens a session to the device, so it runs every
@@ -406,11 +406,90 @@ IP SLA probes the same way as the OSPF neighbors:
   A probe that is not running (`rttMonCtrlOperState` not active) is not
   an alert; a probe removed from the configuration resolves its alert.
 
-Limits: IPsec tunnels are not polled: CISCO-IPSEC-FLOW-MONITOR-MIB lists
-only the active tunnels, so a tunnel that failed cannot be told from an
-idle one whose security associations expired (see
-[Known gaps](vendor-monitoring-coverage.md#known-gaps-priority-order)). The memory of the
-neighbors seen is kept in the database and survives a restart, as for OSPF.
+Limits: the memory of the neighbors seen is kept in the database and
+survives a restart, as for OSPF. IPsec tunnels are read on their own, see
+[Cisco IPsec tunnels](#cisco-ipsec-tunnels).
+
+### Cisco IPsec tunnels
+
+The SNMP part of the poll reads the active IKE and IPsec tunnels of Cisco
+IOS, IOS XE, ASA and FTD hosts from CISCO-IPSEC-FLOW-MONITOR-MIB: the
+peer address of each phase-2 tunnel (`cipSecTunRemoteAddr`), the peer of
+each IKE SA (`cikeTunRemoteAddr`) and, when there are tunnels, their
+octet and dropped packet counters (`cipSecTunHcInOctets` /
+`cipSecTunHcOutOctets`, else the 32-bit `cipSecTunInOctets` /
+`cipSecTunOutOctets`; `cipSecTunInDropPkts` / `cipSecTunOutDropPkts`).
+The rows of one peer (one per phase-2 tunnel) make one peer.
+
+The MIB lists the active tunnels only: a tunnel that failed and an idle one
+whose security associations expired are both absent. So a peer missing
+from the table is judged by why Plexus expects it:
+
+| The peer | Missing from the table means |
+|---|---|
+| Destination of a tunnel interface with `tunnel protection ipsec` or `tunnel mode ipsec` (a VTI, always on) in the host's newest configuration backup | Down: `gone from the tunnel table` when it was seen up, `not established` when it never was |
+| Seen up at an earlier poll, and its octet counters were moving at the last poll that saw it | Down: `gone from the tunnel table` (it vanished in use) |
+| Seen up, its traffic had stopped before it went | Idle: `idle (its SAs expired with no traffic)`, no alert |
+| A crypto map `set peer`, an IKEv2 profile's `match identity remote address`, an ASA `tunnel-group <peer> type ipsec-l2l`, never seen up | Idle: `idle (on demand, not seen up)`, no alert |
+
+An on-demand crypto map tunnel with no interesting traffic is legitimately
+down: it never alerts until it has been seen up, and once seen it alerts
+only when it vanishes while carrying traffic. The configuration is read
+from the stored backups (no SSH session of its own; a tunnel interface
+that is `shutdown` is not expected); without a backup only the peers seen
+up are known. A peer down is down at the second poll in a row (one poll
+may catch a rekey), its status saying `IKE SA up without an IPsec SA` when
+phase 1 is up and phase 2 is not. A peer seen up is remembered for 7 days
+after it was last seen, in the database with the routing neighbors, so a
+restart of Plexus changes nothing.
+
+Alerts: one `vpn_down` alert per peer down (warning, dedup key
+`<host id>:vpn_down:<peer address octets>`), such as
+`IPsec peer 203.0.113.9 (interface Tunnel10) is gone from the tunnel table`,
+resolved when the peer is up again, idle, no longer expected or no longer
+tracked. Suppressions apply as to every poll alert.
+
+The same read fills the poll's `vpn_tunnels_up` (peers up),
+`vpn_tunnels_down` (peers down) and VPN details, so the `vpn_down` rules,
+charts and dashboards keep working. When a host has both reads, the SNMP
+read wins whenever it has a state for the host: it reads every poll, knows
+the peers that vanished, and the SSH read (`show crypto isakmp sa`, `show
+vpn-sessiondb summary`) lists IKE SAs only. The SSH read's per-host
+`vpn_down` alert (`<host id>:vpn_down:status`) is then resolved. A host
+whose agent has no such MIB, or none expected, keeps the SSH read.
+**Collect VPN** off (`collect_vpn`) drops the SNMP state as well.
+
+Traffic: each peer's rates since the previous poll are stored as metric
+samples labelled with the peer (`{"peer": "198.51.100.1"}`):
+`vpn_tunnel_in_bps`, `vpn_tunnel_out_bps`, `vpn_tunnel_in_drops_ps`,
+`vpn_tunnel_out_drops_ps`, kept and rolled up as the other metric samples
+and read with `GET /api/metrics/query?metric=vpn_tunnel_in_bps&host=<id>`.
+No rate on a peer's first poll or across a counter reset.
+
+On the device page, the **Interfaces** tab of an IOS, IOS XE, ASA or FTD
+host lists its **IPsec peers** (when it has any): the peer, where the
+backup configures it, its state at the last poll (up, down, checking for a
+peer down at one poll, idle, with the detail), its tunnel count and its
+traffic in and out.
+
+Stopping tracking: a peer removed on purpose (a decommissioned site whose
+VTI is still in the last backup, a peer seen up and gone for good) is
+dropped with **Stop tracking** on its row in that list (shown to users
+with `monitoring.write` and write access to the host, after a
+confirmation naming the peer), or with
+`DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}`: it is
+forgotten, its open alert resolves, and it is ignored (**Not tracked**),
+even while still configured, until it is seen up again. `GET` on
+`/api/monitoring/hosts/{host_id}/ipsec-peers` lists the peers tracked.
+
+Limits: Cisco's ASA support list names the MIB for every ASA release;
+users report it missing in multiple context mode. FTD runs the ASA engine
+but Cisco documents no support for the MIB there; NX-OS and IOS XR have
+no crypto MIB and are not read. A peer named by a host name in the
+configuration, DMVPN spokes (no fixed destination) and a backup peer that
+was never used are not expected. A failed on-demand tunnel whose traffic
+had stopped before it failed is idle, not down. The read was built from
+the MIB text and invented samples, not checked against a live device.
 
 ### HA and redundancy state
 
@@ -731,7 +810,7 @@ Alerts come from these sources:
 | A host that stopped answering polls, as the root cause or behind one (one alert per host) | `host_down`, `host_unreachable` | Critical; info, not notified; see [Host down and unreachable hosts](#host-down-and-unreachable-hosts) |
 | Interfaces down but not admin down (one alert per host; not raised when `interface_down_alert_scope` is `critical`) | `interface_down` | Warning |
 | A critical interface down, or flagged and missing from the interface table (one alert per interface) | `interface_critical_down` | Critical; see [Critical interfaces and per-interface rules](#critical-interfaces-and-per-interface-rules) |
-| VPN tunnels down | `vpn_down` | Warning |
+| VPN tunnels down (one alert per host from the SSH read; one per peer from the [Cisco IPsec tunnel](#cisco-ipsec-tunnels) read) | `vpn_down` | Warning |
 | A hardware module not working (one alert per module) | `module_down` | Critical; see [Hardware module health](#hardware-module-health) |
 | A power supply or fan down, a temperature sensor in alarm (one alert per item) | `power_supply_down`, `fan_down`, `temperature_alarm` | Critical; warning; the device's; see [Power supplies, fans and temperature](#power-supplies-fans-and-temperature) |
 | An optic's light level outside its thresholds (one alert per optic) | `optic_level_alarm` | The device's (warning or critical); see [Optics](#optics) |
@@ -1022,11 +1101,16 @@ OPNsense firewall's certificates in use are listed there too (type
 expiry tier (warning from 30 days, critical from 7 days and once expired;
 see [Certificates](opnsense-topology.md#certificates)). Its
 **Avg traffic** column gives the mean traffic in and out of the entities
-whose vendor reports byte counters (OPNsense tunnels and OpenVPN servers,
-see [Tunnel traffic](opnsense-topology.md#tunnel-traffic)), and
-**Measurements** opens the charts of what is measured for an entity: the
-latency, jitter and loss of an OPNsense gateway, the traffic in and out of
-a tunnel (an average between two readings: the monitoring polls of a
+whose vendor reports it (OPNsense tunnels and OpenVPN servers, see
+[Tunnel traffic](opnsense-topology.md#tunnel-traffic); Cato Socket WAN
+links and IPsec site tunnels, Meraki AutoVPN tunnels, AWS VPN and Direct
+Connect connections, Azure gateway connections and ExpressRoute circuits,
+from the vendor's own five- or 20-minute buckets, see
+[Tunnel and circuit traffic](meraki-topology.md#tunnel-and-circuit-traffic-of-the-clouds)),
+and **Measurements** opens the charts of what is measured for an entity:
+the latency, jitter and loss of an OPNsense gateway, a Meraki uplink or
+AutoVPN tunnel or a Cato WAN link, the traffic in and out of a tunnel (for
+OPNsense an average between two readings: the monitoring polls of a
 firewall in the inventory, else its collections). The
 **Meraki alerts**, **Cato egress vs cloud allow-lists** and
 [**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
@@ -1190,6 +1274,7 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
+| `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
 | `GET/POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{id}` | Suppressions |
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
 | `GET /api/availability/summary?days=`, `/outages`, `/transitions` | Host availability |

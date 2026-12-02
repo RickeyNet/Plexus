@@ -36,6 +36,7 @@ from netcontrol import (
     health_memory,
     host_reachability,
     interface_rules,
+    ipsec_health,
     monitoring_repoll,
     neighbor_alerts,
     snmp_health,
@@ -1230,7 +1231,9 @@ async def _evaluate_alerts_for_poll(
                 }
             )
 
-    if res["vpn_tunnels_down"] > 0:
+    # The CLI read's per-host count; a host whose VPN fields came from the
+    # SNMP tunnel read raises one alert per peer instead (below).
+    if res["vpn_tunnels_down"] > 0 and res.get("vpn_source") != ipsec_health.SOURCE:
         down_peers = [v["peer"] for v in res["vpn_details"] if v.get("status") == "down"]
         built_in_checks.append(
             {
@@ -1272,6 +1275,14 @@ async def _evaluate_alerts_for_poll(
         if check_status:
             for key in snmp_health.cleared_keys(check, host_id, check_status, sorted(await _active_keys())):
                 await db.resolve_monitoring_alerts(key)
+
+    # Cisco IPsec tunnels read over SNMP (netcontrol/ipsec_health.py): one
+    # vpn_down alert per peer down, each cleared when the peer is up, idle,
+    # no longer tracked or expected; the CLI's per-host alert is resolved
+    # when this read has the host's VPN fields.
+    built_in_checks.extend(ipsec_health.alert_checks(host_id, res))
+    for key in ipsec_health.cleared_keys(host_id, res, sorted(await _active_keys())):
+        await db.resolve_monitoring_alerts(key)
 
     # Critical interfaces (netcontrol/interface_rules.py): one alert per
     # critical interface that is down or, flagged, missing from the table;
@@ -3073,6 +3084,49 @@ async def put_critical_interfaces(host_id: int, request: Request, body: Any = Bo
         correlation_id=_corr_id(request),
     )
     return await _critical_interfaces_payload(host_id)
+
+
+# ── IPsec peers tracked by the SNMP tunnel read (netcontrol/ipsec_health.py) ─
+
+
+@router.get("/api/monitoring/hosts/{host_id}/ipsec-peers")
+@scoped("host")
+async def get_ipsec_peers(host_id: int, request: Request):
+    """The IPsec peers the tunnel read tracks on a host: seen up, configured
+    or no longer tracked."""
+    await _require_critical_host(request, host_id)
+    host = await db.get_host(host_id) or {}
+    # Whether the host's device type reads the tunnels (IOS, IOS XE, ASA, FTD).
+    applies = any(ipsec_health.KIND in chain.kinds for chain in health_checks.plan_for_device(host.get("device_type")))
+    if not applies:
+        return {"host_id": host_id, "applies": False, "peers": []}
+    await health_memory.ensure_loaded()
+    peers = ipsec_health.peers_listing(host_id, await ipsec_health.configured_peers(host_id))
+    return {"host_id": host_id, "applies": True, "peers": peers}
+
+
+@router.delete("/api/monitoring/hosts/{host_id}/ipsec-peers/{peer}")
+@scoped("host")
+async def forget_ipsec_peer(host_id: int, peer: str, request: Request):
+    """Stop tracking an IPsec peer removed on purpose: it is forgotten and
+    ignored until it is seen up again, and its open alert resolves."""
+    await _require_critical_host(request, host_id, write=True)
+    # Loaded first: a load after the forget would put the peer back.
+    await health_memory.ensure_loaded()
+    if not ipsec_health.forget_peer(host_id, peer):
+        raise HTTPException(status_code=400, detail="The peer must be an IPv4 or IPv6 address")
+    await health_memory.flush(host_id)
+    resolved = await db.resolve_monitoring_alerts(
+        ipsec_health.alert_key(host_id, peer), f"{db.AUTO_RESOLVED} (peer no longer tracked)"
+    )
+    await _audit(
+        "monitoring",
+        "ipsec_peer.forgotten",
+        user=_session_user(request),
+        detail=f"host_id={host_id} peer={ipsec_health.address_of_index(ipsec_health.peer_index(peer))}",
+        correlation_id=_corr_id(request),
+    )
+    return {"host_id": host_id, "peer": peer, "alerts_resolved": resolved}
 
 
 # ── Alert Suppressions CRUD ──────────────────────────────────────────────────

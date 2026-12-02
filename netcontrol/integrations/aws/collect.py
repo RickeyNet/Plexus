@@ -81,18 +81,29 @@ def error_code(exc: BaseException) -> str:
 
 
 def warning_resource(
-    section: str, region: str, exc: BaseException, *, title: str = "", actions: tuple[str, ...] | list[str] = ()
+    section: str,
+    region: str,
+    exc: BaseException,
+    *,
+    title: str = "",
+    actions: tuple[str, ...] | list[str] = (),
+    measurement: bool = False,
 ) -> dict:
     """Record of a detail section that could not be read. It is stored with
     the discovery so the map's report can say what is missing and why:
     ``category`` (``failures.failure_category``), and for the report the
-    section's ``title`` and the IAM ``actions`` it needs, when given."""
+    section's ``title`` and the IAM ``actions`` it needs, when given.
+    ``measurement``: the section only measures entities the discovery
+    already lists (CloudWatch traffic), so its failure does not stop the
+    removal of what is gone (``availability.clean_entity_types``)."""
     code = error_code(exc)
     metadata: dict[str, Any] = {"section": section, "error": code, "category": failure_category(code)}
     if title:
         metadata["title"] = title
     if actions:
         metadata["actions"] = list(actions)
+    if measurement:
+        metadata["measurement"] = True
     return _resource(
         f"aws:{WARNING_TYPE}:{section}:{region}",
         WARNING_TYPE,

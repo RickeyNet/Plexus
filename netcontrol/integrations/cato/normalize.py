@@ -2230,6 +2230,11 @@ class _Builder:
             )
             if edge is not None:
                 self._tunnel_of_edge[edge["id"]] = tunnel
+                # accountMetrics' traffic (and RTT, jitter, loss when Cato
+                # reports them) of the tunnel, stored bucket by bucket.
+                samples = self.link_metrics.for_ipsec(node["site"], tunnel, primary=index == 0, tunnels=len(tunnels))
+                if samples:
+                    edge["metric_samples"] = samples
             found.append((label, _text(tunnel.get("remoteIP")), status))
         self._ipsec[node["id"]] = found
         state = "disconnected" if site_status == "offline" else "connected"
@@ -2994,6 +2999,7 @@ class _Builder:
                     ("Cato IP", tunnel.get("catoIP")),
                     ("IKE version", tunnel.get("ikeVersion")),
                     ("Primary", tunnel.get("isPrimary")),
+                    ("Loss / RTT / jitter / traffic", latest_text(edge.get("metric_samples") or [])),
                 ]
             else:
                 rows.append(("B port", edge.get("b_port")))

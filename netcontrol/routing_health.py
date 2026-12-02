@@ -101,9 +101,7 @@ Sources, checked against the MIB texts:
     rttMonLatestRttOperSense .10.1.2 (CISCO-RTTMON-TC-MIB RttResponseSense)
 
 Not read: OSPFv3-MIB ospfv3NbrTable (a second neighbor table under the same
-metric; not yet); IPsec tunnels (CISCO-IPSEC-FLOW-MONITOR-MIB lists active
-tunnels only, so a tunnel that failed cannot be told from an idle one whose
-security associations expired: docs/vendor-monitoring-coverage.md).
+metric; not yet). IPsec tunnels are ``ipsec_health``.
 """
 
 from __future__ import annotations

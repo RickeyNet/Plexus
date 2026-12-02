@@ -53,6 +53,7 @@ enough; so is **Network Reader**-style access to `Microsoft.Network/*/read`.
 |---|---|
 | Always (discovery fails without them) | Virtual networks with their subnets and peerings, ExpressRoute circuits, virtual network gateways, local network gateways, route tables, network security groups, gateway connections |
 | For the map (skipped when denied) | Public IP addresses, NAT gateways, network interfaces, Azure Firewalls, firewall policy DNAT rules, resource groups, load balancers, application gateways, private endpoints |
+| For traffic history (skipped when denied) | Azure Monitor metrics of the gateway connections and ExpressRoute circuits |
 
 With a custom role instead of **Reader**, each section of the map needs one
 action; a section whose action is missing is skipped and the report names
@@ -68,6 +69,7 @@ the action to add:
 | Load balancers | `Microsoft.Network/loadBalancers/read` |
 | Application gateways | `Microsoft.Network/applicationGateways/read` |
 | Private endpoints | `Microsoft.Network/privateEndpoints/read` |
+| Gateway connection and ExpressRoute traffic (Azure Monitor) | `Microsoft.Insights/Metrics/Read` |
 
 A section that is denied is skipped, not fatal. It is listed with the Azure
 error code and the action it needs under **Report** in the HTML map and as
@@ -244,6 +246,47 @@ See [Virtualization](virtualization.md#cloud-instances-as-virtual-machines).
 ## Availability tracking
 
 Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways and ExpressRoute circuits (devices), gateway connections (VPN connections: Connected is up, NotConnected is down), ExpressRoute connections (circuits), VNet peerings and gateway attachments (links), and the load balancers, application gateways and private endpoints listed in the VNet details as services: an application gateway by its operational state (Running up, Stopped down), a private endpoint by the worst of its provisioning state and its connection (Approved up, Pending unknown, Rejected or Disconnected down), a load balancer by its provisioning state (Succeeded up, Failed down; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VNets and local network gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+
+### Gateway connection and ExpressRoute traffic
+
+Each discovery reads the traffic of every gateway connection (site-to-site
+IPsec, VNet-to-VNet and ExpressRoute) and every ExpressRoute circuit from
+Azure Monitor, with the metrics batch API (`azure-monitor-query`
+`MetricsClient`, `POST https://<region>.metrics.monitor.azure.com/subscriptions/<id>/metrics:getBatch`;
+RBAC action `Microsoft.Insights/Metrics/Read`, part of Reader and
+Monitoring Reader): one call per resource type, region and 50 resources
+(Microsoft's limit for one batch), over the last three hours at one-minute
+grain, ending ten minutes before the discovery:
+
+| Resource | Azure Monitor metrics (aggregation) | Sample |
+|---|---|---|
+| Gateway connection (`Microsoft.Network/connections`) | `BitsInPerSecond` "Bits ingressing Azure per second", `BitsOutPerSecond` (Average; no dimensions) | in / out: the mean of the five minutes' values |
+| ExpressRoute circuit (`Microsoft.Network/expressRouteCircuits`) | `BitsInPerSecond`, `BitsOutPerSecond` (Total: each minute is the sum over the circuit's peerings and its primary and secondary links) | in / out: the mean of the five minutes' sums |
+
+Each five-minute bucket becomes one sample of the connection's entity (a
+VPN connection, or the ExpressRoute connection's circuit entity) or the
+circuit's device entity, received / sent by Azure; a bucket missing either
+direction gives no sample. Availability tracking stores each bucket once,
+at its end time (the three hours span three hourly discoveries), with daily
+rollups; the newest shows in the connection's or circuit's details
+(*Traffic*), the history and the average traffic in **Monitoring >
+Availability > Integrations and cloud**. A refused or failed read is one
+warning in the discovery report (section `link_metrics`, with the action to
+add) and does not stop the removal of what is gone. Without
+`azure-monitor-query` (it is in `requirements-cloud.txt`) nothing is read.
+The connection's own `ingressBytesTransferred` / `egressBytesTransferred`
+are shown as before but not used for rates: a list call may not fill them.
+
+Not read: Azure Monitor has no latency, jitter or loss metric for a gateway
+connection, a VPN gateway or an ExpressRoute circuit (their metrics are
+traffic, packets, drops, BGP and ARP availability), so none is stored and
+the latency, jitter and packet loss SLA targets are *no data* for them.
+Network Watcher Connection Monitor measures round-trip time and failed
+checks, but between the agents and endpoints a user configures, not for a
+connection Plexus tracks; a synthetic probe across the tunnel
+([Service monitoring](service-monitoring.md)) is the way to measure one.
+Azure Government and Azure China (other metrics endpoints) are not read.
+Not checked against a live subscription.
 
 ### Alerts between discoveries
 

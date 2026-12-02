@@ -23,9 +23,10 @@ state already in the node vocabulary) or certificate (the snapshot's
 tracked, see ``certificate_entity_states``), with that status mapped
 to ``up`` / ``degraded`` / ``down`` / ``unknown``, and the latency / jitter /
 loss / traffic rate reported for it (``metrics``, see ``METRIC_KEYS``) or,
-for a Meraki uplink or a Cato WAN link, the bucketed loss / latency / jitter
-history its vendor returned (``metric_samples``, see
-``netcontrol.integrations.link_metrics``). Pure: no database, no network.
+for a Meraki uplink or AutoVPN tunnel, a Cato WAN link or IPsec tunnel, an
+AWS VPN connection or Direct Connect connection, the bucketed loss /
+latency / jitter / traffic history its vendor returned (``metric_samples``,
+see ``netcontrol.integrations.link_metrics``). Pure: no database, no network.
 
 What is left out, because it is no entity whose availability means anything:
 WAN address nodes (their uplink edge is tracked instead), external CDP/LLDP
@@ -189,8 +190,8 @@ class EntityState:
     meta: dict[str, Any] = field(default_factory=dict)
     metrics: dict[str, float] = field(default_factory=dict)
     # Bucketed history the vendor returned for the entity (a Meraki uplink's
-    # or a Cato WAN link's loss / latency / jitter), each stored at its own
-    # time (``netcontrol.integrations.link_metrics``).
+    # or a Cato WAN link's loss / latency / jitter, a tunnel's traffic),
+    # each stored at its own time (``netcontrol.integrations.link_metrics``).
     metric_samples: list[dict[str, Any]] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
@@ -486,6 +487,9 @@ def extract_entity_states(provider: str, org_ref: int, snapshot: dict | None) ->
                 host_id=_host_id(node),
                 meta={k: node[k] for k in ("kind", "ip", "serial") if _text(node.get(k))} | traffic_meta(node),
                 metrics=entity_metrics(node),
+                # A node's bucketed vendor history (an AWS Direct Connect
+                # connection's traffic).
+                metric_samples=edge_samples(node),
             )
         )
 

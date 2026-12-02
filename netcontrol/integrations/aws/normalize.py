@@ -40,6 +40,7 @@ import json
 from typing import Any
 
 from netcontrol.integrations.aws.failures import FAILED, PERMISSION, UNAVAILABLE, failure_category
+from netcontrol.integrations.aws.link_metrics import SAMPLES_KEY as LINK_SAMPLES_KEY
 from netcontrol.integrations.cloud_services import (
     SERVICE_COLUMNS as SERVICE_COLUMNS,
     SERVICE_ENDPOINT_COLUMNS as SERVICE_ENDPOINT_COLUMNS,
@@ -50,6 +51,7 @@ from netcontrol.integrations.cloud_services import (
     service_sections,
     service_states,
 )
+from netcontrol.integrations.link_metrics import latest_text
 from netcontrol.integrations.meraki.normalize import (
     SCHEMA_VERSION,
     InventoryIndex,
@@ -1071,6 +1073,10 @@ class _Builder:
                 _status(connection.get("status")),
                 model=f"Direct Connect {_text(connection['meta'].get('bandwidth'))}".strip(),
             )
+            samples = connection["meta"].get(LINK_SAMPLES_KEY)
+            if isinstance(samples, list) and samples:
+                # CloudWatch traffic, stored bucket by bucket by availability tracking.
+                node["metric_samples"] = samples
             _add(
                 node["sections"],
                 kv_section(
@@ -1082,6 +1088,7 @@ class _Builder:
                         ("Bandwidth", connection["meta"].get("bandwidth")),
                         ("Location region", connection.get("region")),
                         ("Account", self._account(connection)),
+                        ("Traffic", latest_text(node.get("metric_samples") or [])),
                     ],
                 ),
             )
@@ -1293,7 +1300,12 @@ class _Builder:
             # the same VPN (a Meraki or Cato IPsec peer) is recognised.
             known = self.nodes[gateway].setdefault("endpoint_ips", [])
             known.extend(ip for ip in outside if ip not in known)
+            before = len(self.edges)
             self._edge(gateway, peer, "vpn", status=status, label="Site-to-site VPN", detail=name)
+            samples = meta.get(LINK_SAMPLES_KEY)
+            if len(self.edges) > before and isinstance(samples, list) and samples:
+                # CloudWatch traffic, stored bucket by bucket by availability tracking.
+                self.edges[-1]["metric_samples"] = samples
             row = [
                 name,
                 vpn["rid"],
@@ -1358,30 +1370,34 @@ class _Builder:
             # Warnings stored before the category was recorded are classified by their code.
             category = _text(meta.get("category")) or failure_category(code)
             actions = tuple(_text(a) for a in meta.get("actions") or [] if _text(a))
-            key = (self._account(warning), section, category, code, actions)
+            # A measurement (CloudWatch traffic) feeds no entity: its entry
+            # is marked so availability tracking still removes what is gone.
+            measurement = bool(meta.get("measurement"))
+            key = (self._account(warning), section, category, code, actions, measurement)
             entry = per_section.setdefault(key, {"title": _text(meta.get("title")) or section, "regions": []})
             region = _text(warning.get("region"))
             if region and region not in entry["regions"]:
                 entry["regions"].append(region)
         merged: dict[tuple, dict] = {}
-        for (account, section, category, code, actions), entry in per_section.items():
+        for (account, section, category, code, actions, measurement), entry in per_section.items():
             regions = tuple(sorted(entry["regions"]))
-            group = merged.setdefault((account, category, code, actions, regions), {"sections": [], "titles": []})
+            group = merged.setdefault(
+                (account, category, code, actions, regions, measurement), {"sections": [], "titles": []}
+            )
             group["sections"].append(section)
             group["titles"].append(entry["title"])
         order = {PERMISSION: 0, FAILED: 1, UNAVAILABLE: 2}
         entries = []
-        for (account, category, code, actions, regions), group in sorted(
+        for (account, category, code, actions, regions, measurement), group in sorted(
             merged.items(), key=lambda item: (order.get(item[0][1], 1), item[0][0], item[1]["sections"])
         ):
-            entries.append(
-                {
-                    "scope": f"AWS account {account}",
-                    "path": f"{', '.join(group['sections'])} ({', '.join(regions)})",
-                    "status": None,
-                    "message": _warning_message(group["titles"], list(regions), category, code, list(actions)),
-                }
-            )
+            found = {
+                "scope": f"AWS account {account}",
+                "path": f"{', '.join(group['sections'])} ({', '.join(regions)})",
+                "status": None,
+                "message": _warning_message(group["titles"], list(regions), category, code, list(actions)),
+            }
+            entries.append({**found, "measurement": True} if measurement else found)
         return entries
 
     def build_edge_sections(self) -> None:
@@ -1396,6 +1412,7 @@ class _Builder:
                     ("B end", b["label"]),
                     ("Connection", edge.pop("detail")),
                     ("Status", edge.get("status")),
+                    ("Traffic", latest_text(edge.get("metric_samples") or [])),
                     ("Discovered via", "AWS API"),
                 ],
             )

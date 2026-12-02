@@ -918,31 +918,50 @@ def _metric_series(label: str, units: str, values: list[float]) -> dict:
     }
 
 
-def _metric_interface(ident: str, name: str, rtt: float, *, lossy: bool = False, idle: bool = False) -> dict:
+def _metric_interface(
+    ident: str,
+    name: str,
+    rtt: float,
+    *,
+    lossy: bool = False,
+    idle: bool = False,
+    traffic: tuple[float, float] | None = None,
+    ipsec: dict | None = None,
+) -> dict:
     """One link of the sample ``accountMetrics`` answer: 13 buckets (the
-    last one not settled yet); an idle link measures nothing (0)."""
+    last one not settled yet); an idle link measures nothing (0).
+    ``traffic``: the upstream and downstream bytes per second of every
+    bucket (``data(perSecond: true)``); ``ipsec``: the ``ipsecInfo`` of an
+    IPsec site's tunnel."""
     count = 13
     rtts = [0.0 if idle else round(rtt + (n % 4) * 0.8, 1) for n in range(count)]
     up = [0.0 if idle else round(0.6 + (n % 3) * 0.2, 1) for n in range(count)]
     down = [0.0 if idle else round(1.1 + (n % 2) * 0.3, 1) for n in range(count)]
     lost = [1.5 if lossy and n % 5 == 0 else 0.0 for n in range(count)]
-    return {
-        "name": name,
-        "interfaceInfo": {"id": ident, "name": name},
-        "timeseries": [
-            _metric_series("rtt", "ms", rtts),
-            _metric_series("jitterUpstream", "ms", up),
-            _metric_series("jitterDownstream", "ms", down),
-            _metric_series("lostUpstreamPcnt", "percent", [0.0] * count),
-            _metric_series("lostDownstreamPcnt", "percent", lost),
-        ],
-    }
+    series = [
+        _metric_series("rtt", "ms", rtts),
+        _metric_series("jitterUpstream", "ms", up),
+        _metric_series("jitterDownstream", "ms", down),
+        _metric_series("lostUpstreamPcnt", "percent", [0.0] * count),
+        _metric_series("lostDownstreamPcnt", "percent", lost),
+    ]
+    if traffic is not None:
+        series += [
+            _metric_series("bytesUpstream", "bytes", [traffic[0]] * count),
+            _metric_series("bytesDownstream", "bytes", [traffic[1]] * count),
+        ]
+    found: dict[str, Any] = {"name": name, "interfaceInfo": {"id": ident, "name": name}, "timeseries": series}
+    if ipsec is not None:
+        found["ipsecInfo"] = ipsec
+    return found
 
 
 def sample_link_metrics() -> dict[str, Any]:
     """What ``link_metrics.collect_link_metrics`` returns for the sample
-    sites: the HA data center (both Sockets grouped by Cato) and the
-    Madison branch, whose second link is not connected."""
+    sites: the HA data center (both Sockets grouped by Cato), the Madison
+    branch, whose second link is not connected (its first link reports
+    traffic), and the IPsec site's two tunnels (traffic only: no RTT, an
+    idle secondary)."""
     return {
         "granularity": 300,
         "read_at": SAMPLE_METRICS_READ_AT,
@@ -957,8 +976,29 @@ def sample_link_metrics() -> dict[str, Any]:
             {
                 "id": "1002",
                 "interfaces": [
-                    _metric_interface("1", "WAN 01", 24.0),
+                    _metric_interface("1", "WAN 01", 24.0, traffic=(250_000.0, 1_000_000.0)),
                     _metric_interface("2", "WAN 02", 0.0, idle=True),
+                ],
+            },
+            {
+                "id": "1004",
+                "interfaces": [
+                    _metric_interface(
+                        "1",
+                        "WAN 01",
+                        0.0,
+                        idle=True,
+                        traffic=(50_000.0, 125_000.0),
+                        ipsec={"catoIP": "192.0.2.80", "remoteIP": "192.0.2.90", "isPrimary": True},
+                    ),
+                    _metric_interface(
+                        "2",
+                        "WAN 02",
+                        0.0,
+                        idle=True,
+                        traffic=(0.0, 0.0),
+                        ipsec={"catoIP": "192.0.2.81", "remoteIP": "192.0.2.91", "isPrimary": False},
+                    ),
                 ],
             },
         ],

@@ -194,6 +194,79 @@ def uplink_loss_latency(uplinks: list[dict]) -> list[dict[str, Any]]:
     return windows
 
 
+_SAMPLE_VPN_WINDOWS = 3
+
+
+def vpn_stats(vpn_statuses: list[dict]) -> list[dict[str, Any]]:
+    """The ``appliance/vpn/stats`` answers of the sample AutoVPN peers,
+    newest 20-minute window first, the newest ending 30 minutes before
+    ``SAMPLE_METRICS_END``, in the API's shape: per network, per peer, the
+    usage and one summary per uplink pair (wan1 to wan1, and wan2 to wan1
+    for a hub). An unreachable peer loses every packet and moves nothing."""
+    windows = []
+    for index in range(_SAMPLE_VPN_WINDOWS):
+        end = 30 + 20 * index
+        rows = []
+        for entry in vpn_statuses:
+            own = int(str(entry["networkId"])[-2:])
+            peers = []
+            for peer in entry.get("merakiVpnPeers") or []:
+                down = peer.get("reachability") == "unreachable"
+                other = int(str(peer["networkId"])[-2:])
+                pairs = [("wan1", "wan1"), ("wan2", "wan1")] if entry.get("vpnMode") == "hub" else [("wan1", "wan1")]
+                latency = 20 + own + other
+                peers.append(
+                    {
+                        "networkId": peer["networkId"],
+                        "networkName": peer.get("networkName"),
+                        "usageSummary": {
+                            "receivedInKilobytes": 0 if down else 150_000 + 1_000 * other,
+                            "sentInKilobytes": 0 if down else 60_000 + 1_000 * own,
+                        },
+                        "latencySummaries": [
+                            {
+                                "senderUplink": s,
+                                "receiverUplink": r,
+                                "avgLatencyMs": latency + 6 * n,
+                                "minLatencyMs": latency - 2,
+                                "maxLatencyMs": latency + 9 * (n + 1),
+                            }
+                            for n, (s, r) in enumerate(pairs)
+                            if not down
+                        ],
+                        "lossPercentageSummaries": [
+                            {
+                                "senderUplink": s,
+                                "receiverUplink": r,
+                                "avgLossPercentage": 100.0 if down else 0.2 * n,
+                                "minLossPercentage": 100.0 if down else 0.0,
+                                "maxLossPercentage": 100.0 if down else 1.0,
+                            }
+                            for n, (s, r) in enumerate(pairs)
+                        ],
+                        "jitterSummaries": [
+                            {
+                                "senderUplink": s,
+                                "receiverUplink": r,
+                                "avgJitter": 1.5 + n,
+                                "minJitter": 0.4,
+                                "maxJitter": 4.0,
+                            }
+                            for n, (s, r) in enumerate(pairs)
+                            if not down
+                        ],
+                        "mosSummaries": [
+                            {"senderUplink": s, "receiverUplink": r, "avgMos": 4.3, "minMos": 4.1, "maxMos": 4.4}
+                            for s, r in pairs
+                            if not down
+                        ],
+                    }
+                )
+            rows.append({"networkId": entry["networkId"], "networkName": entry["networkName"], "merakiVpnPeers": peers})
+        windows.append({"t0": _stamp(end + 20), "t1": _stamp(end), "rows": rows})
+    return windows
+
+
 def build_sample_raw(branches: int = 10) -> dict[str, Any]:
     """Two VPN hubs plus ``branches`` spoke sites."""
     branches = max(1, min(int(branches), len(_BRANCH_CITIES)))
@@ -561,6 +634,7 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
             "uplink_statuses": uplinks,
             "uplink_loss_latency": uplink_loss_latency(uplinks),
             "vpn_statuses": vpn_statuses,
+            "vpn_stats": vpn_stats(vpn_statuses),
             "third_party_vpn_peers": {
                 "peers": [
                     {

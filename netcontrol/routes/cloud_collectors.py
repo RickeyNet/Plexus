@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
-from netcontrol.integrations.aws import collect as aws_detail
+from netcontrol.integrations.aws import collect as aws_detail, link_metrics as aws_link_metrics
 from netcontrol.integrations.aws.failures import FAILED, PERMISSION, UNAVAILABLE, OperationNotInSdk
-from netcontrol.integrations.azure import collect as azure_detail
+from netcontrol.integrations.azure import collect as azure_detail, link_metrics as azure_link_metrics
 from netcontrol.integrations.gcp import collect as gcp_detail
 from netcontrol.telemetry import configure_logging
 
@@ -503,6 +504,7 @@ AWS_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "msk_nodes": ("MSK broker addresses", ("kafka:ListNodes",)),
     "redshift_clusters": ("Redshift clusters", ("redshift:DescribeClusters",)),
     "redshift_serverless_workgroups": ("Redshift Serverless workgroups", ("redshift-serverless:ListWorkgroups",)),
+    aws_link_metrics.SECTION: (aws_link_metrics.TITLE, aws_link_metrics.ACTIONS),
 }
 # The base sections: discovery fails without them (``ec2:DescribeRegions``
 # only for an account set to All regions).
@@ -945,8 +947,54 @@ def _collect_aws_map_detail(
 
 
 # The sections _collect_aws reads per region (one _step each), for the progress
-# total: the eleven base sections, then the map detail steps.
-_AWS_SECTIONS_PER_REGION = 11 + len(_AWS_MAP_DETAIL_STEPS)
+# total: the eleven base sections, the CloudWatch traffic, then the map detail steps.
+_AWS_SECTIONS_PER_REGION = 12 + len(_AWS_MAP_DETAIL_STEPS)
+
+
+def _collect_aws_link_metrics(session, region: str, cfg, resources: list[dict]) -> None:
+    """The CloudWatch traffic of the region's site-to-site VPN connections
+    and Direct Connect connections (``aws.link_metrics``), put on their
+    resources' metadata: one ``GetMetricData`` call per 500 series, none
+    when the region has neither. Best-effort: a refused or failed read is a
+    ``collection_warning`` marked as a measurement (the discovery's removal
+    of gone entities is not held back by it)."""
+    kinds = {"vpn_connection": "vpn", "direct_connect": "dx"}
+    targets = {
+        (kinds[r["resource_type"]], _aws_rid(r)): r
+        for r in resources
+        if r.get("resource_type") in kinds
+        and r.get("region") == region
+        and str(r.get("status") or "").lower() not in ("deleted", "deleting")
+    }
+    if not targets:
+        return
+    ids: dict[str, list[str]] = {}
+    for kind, rid in targets:
+        ids.setdefault(kind, []).append(rid)
+    try:
+        cloudwatch = session.client("cloudwatch", region_name=region, config=cfg)
+        found = aws_link_metrics.read_link_metrics(cloudwatch, ids, datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 - best effort, recorded as a warning
+        LOGGER.warning("aws collector: skipped link metrics region=%s: %s", region, aws_detail.error_code(exc))
+        resources.append(
+            aws_detail.warning_resource(
+                aws_link_metrics.SECTION,
+                region,
+                exc,
+                title=aws_link_metrics.TITLE,
+                actions=aws_link_metrics.ACTIONS,
+                measurement=True,
+            )
+        )
+        return
+    for key, samples in found.items():
+        if key in targets and samples:
+            targets[key]["metadata"][aws_link_metrics.SAMPLES_KEY] = samples
+
+
+def _aws_rid(resource: dict) -> str:
+    """``aws:vpn_connection:vpn-0abc`` -> ``vpn-0abc``."""
+    return str(resource.get("resource_uid") or "").split(":", 2)[-1]
 
 
 def skipped_sections_note(resources: list[dict]) -> str:
@@ -1512,6 +1560,9 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
             LOGGER.warning("aws collector: failed direct connect list region=%s", region, exc_info=True)
             section_errors.append((f"direct_connect:{region}", provider_error_detail(exc)))
 
+        _step(region, "VPN and Direct Connect traffic")
+        _collect_aws_link_metrics(session, region, _cfg, resources)
+
         _collect_aws_map_detail(
             session, ec2, region, _cfg, resources, connections, step=lambda label: _step(region, label)
         )
@@ -1536,6 +1587,7 @@ _AZURE_SECTIONS = (
     "virtual network gateways",
     "local network gateways",
     "gateway connections",
+    "gateway connection and ExpressRoute traffic",
     "NAT gateways",
     "network interfaces",
     "Azure Firewalls",
@@ -1559,6 +1611,7 @@ AZURE_OPTIONAL_SECTIONS: dict[str, tuple[str, tuple[str, ...]]] = {
     "load_balancers": ("Load balancers", ("Microsoft.Network/loadBalancers/read",)),
     "application_gateways": ("Application gateways", ("Microsoft.Network/applicationGateways/read",)),
     "private_endpoints": ("Private endpoints", ("Microsoft.Network/privateEndpoints/read",)),
+    azure_link_metrics.SECTION: (azure_link_metrics.TITLE, azure_link_metrics.ACTIONS),
 }
 
 # How many parent (base) policies of a firewall policy are read, at most.
@@ -1633,7 +1686,19 @@ def _collect_azure(account: dict, progress: ProgressCallback | None = None) -> t
             resource_client = ResourceManagementClient(credential, subscription_id)
             return [str(group.name) for group in resource_client.resource_groups.list() if getattr(group, "name", "")]
 
-    return _collect_azure_network(network_client, subscription_id, list_resource_groups, progress)
+    # Azure Monitor (azure-monitor-query, optional): the traffic of the
+    # gateway connections and ExpressRoute circuits.
+    metrics_client_for = None
+    try:
+        from azure.monitor.query import MetricsClient
+    except Exception:  # noqa: BLE001 - optional SDK
+        LOGGER.info("azure collector: azure-monitor-query not installed; no gateway connection traffic")
+    else:
+
+        def metrics_client_for(location: str):
+            return MetricsClient(azure_link_metrics.regional_endpoint(location), credential)
+
+    return _collect_azure_network(network_client, subscription_id, list_resource_groups, progress, metrics_client_for)
 
 
 def _azure_resource_groups(list_resource_groups, resources: list[dict], public_ips: dict[str, str]) -> list[str]:
@@ -1669,8 +1734,53 @@ def _azure_resource_groups(list_resource_groups, resources: list[dict], public_i
     return list(groups.values())
 
 
+def _collect_azure_link_metrics(metrics_client_for, resources: list[dict], connections: list[dict]) -> None:
+    """The Azure Monitor traffic of the gateway connections and ExpressRoute
+    circuits (``azure.link_metrics``), put on their records' metadata: one
+    batch call per resource type, region and 50 resources. Best-effort: a
+    refused or failed read is a ``collection_warning`` marked as a
+    measurement (the removal of gone entities is not held back by it)."""
+    records: dict[str, dict] = {}
+    targets: list[tuple[str, str, str]] = []
+    for record, kind, location in [
+        *((c, azure_link_metrics.CONNECTION_TYPE, c["metadata"].get("location")) for c in connections),
+        *(
+            (r, azure_link_metrics.CIRCUIT_TYPE, r.get("region"))
+            for r in resources
+            if r["resource_type"] == "expressroute"
+        ),
+    ]:
+        resource_id = str(record["metadata"].get("resource_id") or "")
+        if resource_id and location:
+            records[resource_id.lower()] = record
+            targets.append((kind, str(location), resource_id))
+    if not targets:
+        return
+    try:
+        found = azure_link_metrics.read_link_metrics(metrics_client_for, targets, datetime.now(UTC))
+    except Exception as exc:  # noqa: BLE001 - best effort, recorded as a warning
+        LOGGER.warning("azure collector: skipped link metrics: %s", azure_detail.error_code(exc))
+        resources.append(
+            azure_detail.warning_resource(
+                azure_link_metrics.SECTION,
+                exc,
+                title=azure_link_metrics.TITLE,
+                actions=azure_link_metrics.ACTIONS,
+                measurement=True,
+            )
+        )
+        return
+    for resource_id, samples in found.items():
+        if resource_id in records:
+            records[resource_id]["metadata"][azure_link_metrics.SAMPLES_KEY] = samples
+
+
 def _collect_azure_network(
-    network_client, subscription_id: str, list_resource_groups=None, progress: ProgressCallback | None = None
+    network_client,
+    subscription_id: str,
+    list_resource_groups=None,
+    progress: ProgressCallback | None = None,
+    metrics_client_for=None,
 ) -> tuple[list[dict], list[dict]]:
     """The discovery itself, on an initialised ``NetworkManagementClient``.
 
@@ -1678,6 +1788,8 @@ def _collect_azure_network(
     (``None`` when azure-mgmt-resource is not installed); the virtual network
     gateways, local network gateways and gateway connections are listed per
     group, as the Network API offers no subscription-wide call for them.
+    ``metrics_client_for`` makes the Azure Monitor metrics client of a
+    region (``None`` when azure-monitor-query is not installed: no traffic).
     """
     resources: list[dict] = []
     connections: list[dict] = []
@@ -1802,6 +1914,10 @@ def _collect_azure_network(
     except Exception as exc:
         LOGGER.warning("azure collector: failed to list gateway connections", exc_info=True)
         section_errors.append(("gateway_connections", provider_error_detail(exc)))
+
+    step("gateway connection and ExpressRoute traffic")
+    if metrics_client_for is not None:
+        _collect_azure_link_metrics(metrics_client_for, resources, connections)
 
     def nat_gateways() -> None:
         for gateway in network_client.nat_gateways.list_all():

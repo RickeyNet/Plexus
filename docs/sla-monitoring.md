@@ -126,16 +126,27 @@ pass, with the same metrics and the same met / warn / breach rule:
   - **Cato WAN links**: RTT as latency, jitter and loss, one sample per
     Socket link and five-minute bucket of `accountMetrics`, read the same
     way; jitter and loss are the worse of Cato's upstream and downstream
-    values.
+    values. An IPsec site's tunnel gets them only if Cato reports an RTT
+    for it (not known; its traffic is stored either way);
+  - **Meraki AutoVPN tunnels**: loss, latency and jitter, one sample per
+    tunnel and 20-minute window of `appliance/vpn/stats` (the worst of its
+    uplink pairs), read the same way.
 
-  Every other entity is *no data* for these metrics. See
-  [Meraki](meraki-topology.md#uplink-loss-and-latency) and
+  Every other entity is *no data* for these metrics: AWS VPN and Direct
+  Connect connections and Azure gateway connections and ExpressRoute
+  circuits report traffic only (their vendors publish no latency, jitter or
+  loss for them; a synthetic probe across the tunnel, see
+  [Service monitoring](service-monitoring.md), measures one), and FMC,
+  Panorama, Appgate and GCP entities report none. See
+  [Meraki](meraki-topology.md#uplink-loss-and-latency),
+  [Meraki AutoVPN](meraki-topology.md#autovpn-loss-latency-jitter-and-traffic) and
   [Cato](cato-topology.md#wan-link-rtt-jitter-and-loss) for what is read.
 
 Each collection stores one raw sample per entity that reported a value
 (`topology_entity_metrics`, kept for `retention_days`; for a Meraki uplink
-or a Cato WAN link one per five-minute bucket, at the bucket's end time,
-each bucket once) and adds it to that
+or AutoVPN tunnel, a Cato link, an AWS VPN or Direct Connect connection or
+an Azure gateway connection or circuit one per bucket of the vendor's
+history, at the bucket's end time, each bucket once) and adds it to that
 entity's row of the day (`topology_entity_metric_daily`: count, sum, sum of
 squares, min, max; kept for `sla_retention_days`, default 400), so a window
 longer than the raw retention is read from the daily rows (whole UTC days;

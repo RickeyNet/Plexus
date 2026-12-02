@@ -17,9 +17,10 @@ Addresses are from the documentation ranges.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from netcontrol.integrations.azure import collect
+from netcontrol.integrations.azure import collect, link_metrics
 
 SUBSCRIPTION = "sample"
 _EAST = "eastus"
@@ -645,7 +646,90 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             express_route_gateway_bypass=False,
         ),
     ]
+    # The Azure IDs and regions the Azure Monitor traffic is read by, and the
+    # traffic a discovery puts on the records (``azure.link_metrics``), read
+    # from the stand-in below.
+    for record in connections:
+        name = record["metadata"].get("name")
+        if record["connection_type"] in ("ipsec", "expressroute") and name:
+            record["metadata"].update(resource_id=_arm("rg-hub", "connections", name), location=_EAST)
+    for record in resources:
+        if record["resource_type"] == "expressroute":
+            record["metadata"]["resource_id"] = _arm("rg-hub", "expressRouteCircuits", record["name"])
+    records = {
+        str(r["metadata"].get("resource_id")).lower(): r
+        for r in [*resources, *connections]
+        if r["metadata"].get("resource_id")
+    }
+    client = SampleMetricsClient()
+    for kind, _location, ids in link_metrics.batches(
+        [
+            (
+                link_metrics.CIRCUIT_TYPE if r.get("resource_type") == "expressroute" else link_metrics.CONNECTION_TYPE,
+                _EAST,
+                r["metadata"]["resource_id"],
+            )
+            for r in records.values()
+        ]
+    ):
+        answer = client.query_resources(resource_ids=ids, metric_namespace=kind, metric_names=[])
+        for resource_id, samples in link_metrics.result_samples(answer, client.aggregation(kind)).items():
+            records[resource_id]["metadata"][link_metrics.SAMPLES_KEY] = samples
     return resources, connections
+
+
+# ── Azure Monitor traffic (``azure.link_metrics``) ──────────────────────────
+# Metrics batch answers in the shape azure-monitor-query returns them
+# (``MetricsQueryResult`` -> ``Metric`` -> ``TimeSeriesElement`` ->
+# ``MetricValue``), as plain dicts: ten one-minute values per metric.
+
+SAMPLE_METRICS_START = datetime(2026, 9, 30, 11, 0, tzinfo=UTC)
+# Bits per second of each minute, by connection or circuit name; the DR
+# connection is down: no data points at all.
+_SAMPLE_BPS: dict[str, tuple[float, float]] = {
+    "hq-s2s": (4_000_000.0, 1_500_000.0),
+    "er-primary-connection": (120_000_000.0, 80_000_000.0),
+    "er-primary": (60_000_000.0, 40_000_000.0),
+}
+
+
+class SampleMetricsClient:
+    """A stand-in for ``azure.monitor.query.MetricsClient``: answers
+    ``query_resources`` from ``_SAMPLE_BPS`` (per minute, the value of each
+    direction), ten minutes from ``SAMPLE_METRICS_START``."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    @staticmethod
+    def aggregation(kind: str) -> str:
+        return "Total" if kind == link_metrics.CIRCUIT_TYPE else "Average"
+
+    def query_resources(self, **kwargs: Any) -> list[dict]:
+        self.calls.append(kwargs)
+        field = self.aggregation(kwargs["metric_namespace"]).lower()
+        results = []
+        for resource_id in kwargs["resource_ids"]:
+            values = _SAMPLE_BPS.get(resource_id.rsplit("/", 1)[-1])
+            metrics = [
+                {
+                    "id": f"{resource_id}/providers/Microsoft.Insights/metrics/{name}",
+                    "name": name,
+                    "unit": "BitsPerSecond",
+                    "timeseries": [
+                        {
+                            "metadata_values": {},
+                            "data": [
+                                {"timestamp": SAMPLE_METRICS_START + timedelta(minutes=n), field: value}
+                                for n in range(10)
+                            ],
+                        }
+                    ],
+                }
+                for name, value in zip(link_metrics.METRIC_NAMES, values or (), strict=False)
+            ]
+            results.append({"timespan": "", "metrics": metrics, "namespace": kwargs["metric_namespace"]})
+        return results
 
 
 # ── Alert feed answers (``azure.alerts``, ``routes.azure_alerts``) ──────────

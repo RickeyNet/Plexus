@@ -137,6 +137,17 @@ def subnet_label(name: Any, cidr: Any) -> str:
     return f"{name_text} ({cidr_text})" if name_text and cidr_text else name_text or cidr_text
 
 
+def _latest_vpn_text(edge: dict) -> str:
+    """The newest ``appliance/vpn/stats`` sample of an AutoVPN tunnel edge, as
+    text; ``""`` for any other edge."""
+    if edge.get("kind") != "vpn" or not edge.get("metric_samples"):
+        return ""
+    # Imported here: link_metrics reaches this module through traffic.
+    from netcontrol.integrations.link_metrics import latest_text
+
+    return latest_text(edge["metric_samples"])
+
+
 def kv_section(title: str, rows: list[tuple[str, Any]]) -> dict | None:
     cleaned = [[k, _s(v)] for k, v in rows if _s(v) != ""]
     return {"title": title, "kind": "kv", "rows": cleaned} if cleaned else None
@@ -661,6 +672,10 @@ class _Builder:
                     edge["metric_samples"] = samples
 
     def build_vpn(self) -> None:
+        # Imported here: link_metrics reaches this module through traffic.
+        from netcontrol.integrations.meraki.vpn_stats import tunnel_samples, vpn_stats_samples
+
+        stats = vpn_stats_samples(self.org_data.get("vpn_stats"))
         peers_cfg = {}
         cfg = self.org_data.get("third_party_vpn_peers")
         for peer in (cfg.get("peers") if isinstance(cfg, dict) else cfg) or []:
@@ -685,6 +700,11 @@ class _Builder:
                 edge = self._add_edge(a, b, "vpn", status=reach, label="AutoVPN")
                 if edge:
                     seen[key] = edge
+                    # The pair's loss, latency, jitter and usage
+                    # (``appliance/vpn/stats``), stored bucket by bucket.
+                    samples = tunnel_samples(stats, net_id, str(peer.get("networkId")))
+                    if samples:
+                        edge["metric_samples"] = samples
             for peer in vpn.get("thirdPartyVpnPeers") or []:
                 name = str(peer.get("name") or peer.get("publicIp") or "peer")
                 peer_id = f"p:{name}"
@@ -1480,6 +1500,7 @@ class _Builder:
                             ("Status", edge.get("status")),
                             ("Discovered via", edge.pop("source", "")),
                             ("Last reported", edge.pop("last_seen", "")),
+                            ("Loss / latency / jitter / traffic", _latest_vpn_text(edge)),
                         ],
                     )
                 ]

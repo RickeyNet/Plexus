@@ -877,6 +877,8 @@ def test_snapshot_joins_sockets_to_their_pop_and_pops_to_the_cloud(snapshot):
         "Cato IP": "192.0.2.80",
         "IKE version": "2",
         "Primary": "Yes",
+        # The newest accountMetrics bucket of the tunnel (traffic only).
+        "Loss / RTT / jitter / traffic": "in 1.00 Mbps, out 400.00 Kbps (5 min to 2026-10-01 12:55 UTC)",
         "Status": "reachable",
         "Discovered via": "Cato API",
     }

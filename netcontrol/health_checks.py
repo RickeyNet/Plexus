@@ -62,6 +62,7 @@ from netcontrol import (
     environment_health as env,
     ha_health as ha,
     health_memory,
+    ipsec_health as ipsec,
     module_health,
     poe_health as poe,
     routing_health as routing,
@@ -76,6 +77,10 @@ CHECKS: tuple[sh.HealthCheck, ...] = (
     *ha.CHECKS,
 )
 METRICS: dict[str, sh.HealthCheck] = {check.metric: check for check in CHECKS}
+# Checks whose state is read here, but whose alerts, metric and samples
+# their own module wires (the Cisco IPsec tunnels feed the existing
+# ``vpn_down`` / ``vpn_tunnels_*`` fields: ``ipsec_health``).
+STATE_ONLY_CHECKS: tuple[sh.HealthCheck, ...] = (ipsec.CHECK,)
 
 # Empty walks in a row that make a table "read, no items".
 EMPTY_CONFIRM_POLLS = 3
@@ -232,6 +237,8 @@ def forget_all() -> None:
     _COLUMNS.clear()
     routing.forget_all()
     ha.forget_all()
+    ipsec.forget_all()
+    l2.forget_all()
     health_memory.forget()
 
 

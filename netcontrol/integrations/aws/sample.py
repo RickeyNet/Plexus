@@ -5,7 +5,7 @@ sample discovery exercises the same path to the Topology map as a live one:
 three VPCs in two regions, a transit gateway with its route table, a VPC
 peering, a firewall pair that forwards traffic (and a Palo Alto VM-Series
 firewall the Panorama sample manages), a site-to-site VPN with one
-tunnel down, a Direct Connect, the network ACLs and security groups that
+tunnel down, a Direct Connect (both with their CloudWatch traffic), the network ACLs and security groups that
 decide what the database subnet accepts, a database server on a public
 address whose security group admits only two partner egress addresses, and
 three Amazon FSx file systems (NetApp ONTAP with a storage virtual machine,
@@ -19,9 +19,10 @@ Public addresses are from the documentation ranges.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from netcontrol.integrations.aws import collect
+from netcontrol.integrations.aws import collect, link_metrics
 
 _R1 = "us-east-1"
 _R2 = "us-west-2"
@@ -956,7 +957,56 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         _conn(f"vpc:{core}", f"sg:{sg_db[0]}", "security_boundary", "enforced"),
         _conn(f"vpc:{edge}", f"sg:{sg_sql[0]}", "security_boundary", "enforced"),
     ]
+    # The CloudWatch traffic a discovery puts on the VPN and Direct Connect
+    # (``aws.link_metrics``), read from the stand-in below.
+    queries, meta = link_metrics.metric_queries({"vpn": ["vpn-0d4c0001"], "dx": ["dxcon-0pr1mary"]})
+    answer = SampleCloudWatch().get_metric_data(MetricDataQueries=queries)
+    for (kind, rid), samples in link_metrics.link_samples(answer["MetricDataResults"], meta).items():
+        uid = f"aws:{'vpn_connection' if kind == 'vpn' else 'direct_connect'}:{rid}"
+        for resource in resources:
+            if resource["resource_uid"] == uid:
+                resource["metadata"][link_metrics.SAMPLES_KEY] = samples
     return resources, connections
+
+
+# ── CloudWatch traffic (``aws.link_metrics``) ───────────────────────────────
+# GetMetricData answers in the shape boto3 returns them: one result per
+# query, timestamps (the start of each five-minute period) with values.
+
+SAMPLE_METRICS_START = datetime(2026, 9, 30, 11, 0, tzinfo=UTC)
+# Per metric: the value of each of three periods. VPN: bytes in the period
+# (Sum); Direct Connect: bits per second (Average). The VPN's last period
+# has no TunnelDataOut point: no sample for it.
+_SAMPLE_METRIC_VALUES: dict[str, list[float]] = {
+    "TunnelDataIn": [37_500_000.0, 75_000_000.0, 3_000_000.0],
+    "TunnelDataOut": [7_500_000.0, 15_000_000.0],
+    "ConnectionBpsIngress": [250_000_000.0, 260_000_000.0, 240_000_000.0],
+    "ConnectionBpsEgress": [90_000_000.0, 95_000_000.0, 85_000_000.0],
+}
+
+
+class SampleCloudWatch:
+    """A stand-in for a boto3 CloudWatch client: ``get_metric_data`` answers
+    every query from ``_SAMPLE_METRIC_VALUES`` by its metric name."""
+
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
+    def get_metric_data(self, **kwargs: Any) -> dict:
+        self.calls.append(kwargs)
+        results = []
+        for query in kwargs.get("MetricDataQueries") or []:
+            values = _SAMPLE_METRIC_VALUES.get(query["MetricStat"]["Metric"]["MetricName"], [])
+            results.append(
+                {
+                    "Id": query["Id"],
+                    "Label": query["MetricStat"]["Metric"]["MetricName"],
+                    "Timestamps": [SAMPLE_METRICS_START + timedelta(minutes=5 * n) for n in range(len(values))],
+                    "Values": values,
+                    "StatusCode": "Complete",
+                }
+            )
+        return {"MetricDataResults": results, "Messages": []}
 
 
 # ── Alert feed answers (``aws.alerts``, ``routes.aws_alerts``) ──────────────

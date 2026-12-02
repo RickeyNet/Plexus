@@ -572,13 +572,17 @@ Between collections, the account's events feed raises site and link disconnects 
 
 ### WAN link RTT, jitter and loss
 
-With the **WAN link RTT, jitter and loss** option (`include_link_metrics`,
-on by default) each collection reads the history of every Socket WAN link
-from Cato's `accountMetrics` query (`groupDevices: true`, which Cato
-requires for a query over several sites, `groupInterfaces: false`, one
-entry per link) with the labels `rtt` (round trip time from the site to the
-Cato Cloud, ms), `jitterUpstream` / `jitterDownstream` (ms) and
-`lostUpstreamPcnt` / `lostDownstreamPcnt` (percent of packets lost):
+With the **Link RTT, jitter, loss and traffic** option (`include_link_metrics`,
+on by default) each collection reads the history of every site's links
+(Socket WAN links and IPsec site tunnels) from Cato's `accountMetrics`
+query (`groupDevices: true`, which Cato requires for a query over several
+sites, `groupInterfaces: false`, one entry per link) with the labels `rtt`
+(round trip time from the site to the Cato Cloud, ms), `jitterUpstream` /
+`jitterDownstream` (ms), `lostUpstreamPcnt` / `lostDownstreamPcnt`
+(percent of packets lost) and `bytesUpstream` / `bytesDownstream` (traffic
+from the site to the Cato Cloud / from the Cato Cloud to the site, read
+with `data(perSecond: true)`, the schema's default: bytes per second over
+the bucket):
 
 - the time frame is the time since the newest sample stored for the
   account's links (`last.PT<minutes>M`; the last hour at first, at most 6
@@ -590,24 +594,39 @@ Cato Cloud, ms), `jitterUpstream` / `jitterDownstream` (ms) and
   minute per account);
 - each link gets one sample per bucket: latency the RTT, jitter the worse
   of the upstream and downstream jitter, loss the worse of the upstream and
-  downstream loss (Cato's values, nothing derived). A bucket with no RTT
-  (no traffic measured) gives no sample;
+  downstream loss (Cato's values, nothing derived), and the traffic in /
+  out in bits per second (`bytesDownstream` / `bytesUpstream` x 8: received
+  / sent by the site). A bucket with no RTT (nothing measured) has no
+  latency, jitter or loss; one with neither a measurement nor traffic gives
+  no sample;
 - the samples are stored by availability tracking at the bucket's end
   time, each bucket once (a bucket that overlaps one already stored is left
   out), kept in the daily rollups, and evaluated by the SLA targets of the
-  uplinks (`latency`, `jitter`, `packet_loss`) on the server.
+  uplinks and tunnels (`latency`, `jitter`, `packet_loss`) on the server.
 
-A link is matched by site and by the interface id `accountMetrics` gives
-(`interfaceInfo.id`), else by the link's name. Cato groups the two Sockets
-of an HA site into one, so their measurements are filed under the primary
-Socket's links (the secondary's links have none). IPsec sites (no Socket)
-get no measurement. The newest bucket shows in the WAN link's details
-(*Loss / RTT / jitter*), the history in **Monitoring > Availability >
-Integrations and cloud**. A refused query is one collection warning: Plexus
-retries once without `interfaceInfo` (links matched by name) and stops at a
-second refusal. That warning does not stop the removal of sites and links
-the account no longer has (it says nothing about what exists). Not checked against a live account; the interface ids are
-taken to be those `accountSnapshot` returns.
+A Socket link is matched by site and by the interface id `accountMetrics`
+gives (`interfaceInfo.id`), else by the link's name. Cato groups the two
+Sockets of an HA site into one, so their measurements are filed under the
+primary Socket's links (the secondary's links have none). An IPsec site's
+tunnel is matched by its Cato and site addresses (`ipsecInfo { catoIP
+remoteIP isPrimary }` of the `accountMetrics` interface against the
+tunnel's `catoIP` / `remoteIP` in `accountSnapshot`), else by its primary /
+secondary role, else when the site has one tunnel and one link; its
+traffic (and its RTT, jitter and loss, if Cato reports any for an IPsec
+tunnel: no Socket measures it) is stored for the tunnel. The newest bucket
+shows in the WAN link's details (*Loss / RTT / jitter*) and the IPsec
+tunnel's (*Loss / RTT / jitter / traffic*), the history and the average
+traffic in **Monitoring > Availability > Integrations and cloud**. A
+refused query is one collection warning: Plexus retries once without
+`interfaceInfo` and `ipsecInfo` (Socket links matched by name, IPsec
+tunnels only when the site has one) and stops at a second refusal. That
+warning does not stop the removal of sites and links the account no
+longer has (it says nothing about what exists). Adding the two traffic
+labels costs no extra query (50 sites x 7 labels x 75 buckets is 26,250
+items, under the 100,000 limit). Not checked against a live account: the
+interface ids are taken to be those `accountSnapshot` returns, and whether
+Cato fills `rtt`, jitter and loss for an IPsec site's link is not known
+(whatever it returns is stored; a bucket without RTT stores traffic only).
 
 ## API reference
 

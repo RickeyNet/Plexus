@@ -158,16 +158,26 @@ def error_code(exc: BaseException) -> str:
 
 
 def warning_resource(
-    section: str, exc: BaseException, *, title: str = "", actions: tuple[str, ...] | list[str] = ()
+    section: str,
+    exc: BaseException,
+    *,
+    title: str = "",
+    actions: tuple[str, ...] | list[str] = (),
+    measurement: bool = False,
 ) -> dict:
     """Record of a detail section that could not be read, stored with the
     discovery so the map's report can say what is missing and why, and,
-    when given, the section's ``title`` and the Azure RBAC ``actions`` it needs."""
+    when given, the section's ``title`` and the Azure RBAC ``actions`` it needs.
+    ``measurement``: the section only measures entities the discovery
+    already lists (Azure Monitor traffic), so its failure does not stop the
+    removal of what is gone (``availability.clean_entity_types``)."""
     metadata: dict[str, Any] = {"section": section, "error": error_code(exc)}
     if title:
         metadata["title"] = title
     if actions:
         metadata["actions"] = list(actions)
+    if measurement:
+        metadata["measurement"] = True
     return _resource(
         f"azure:{WARNING_TYPE}:{section}",
         WARNING_TYPE,
@@ -390,6 +400,8 @@ def express_route_resource(circuit: Any, subscription_id: str) -> dict | None:
         status=_t(_get(circuit, "service_provider_provisioning_state")) or _state(circuit),
         metadata={
             "resource_group": group,
+            # The Azure resource ID: its Azure Monitor traffic is read by it.
+            "resource_id": _id(circuit),
             "service_provider": _t(_get(provider, "service_provider_name")),
             "peering_location": _t(_get(provider, "peering_location")),
             "bandwidth_mbps": _get(provider, "bandwidth_in_mbps"),
@@ -431,6 +443,9 @@ def gateway_connection(conn: Any, subscription_id: str) -> dict | None:
         "state": _state(conn),
         "metadata": {
             "name": _t(_get(conn, "name")) or resource_name(_id(conn)),
+            # The Azure resource ID and region: its Azure Monitor traffic is read by them.
+            "resource_id": _id(conn),
+            "location": _t(_get(conn, "location")),
             "connection_type": _t(_get(conn, "connection_type")),
             "connection_status": _t(_get(conn, "connection_status")),
             "connection_protocol": _t(_get(conn, "connection_protocol")),

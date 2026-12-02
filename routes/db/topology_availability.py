@@ -1000,13 +1000,14 @@ async def latest_topology_entity_metric_times(
     provider: str, org_ref: int, entity_type: str | None = None
 ) -> dict[tuple[str, str], str]:
     """``{(entity_type, entity_id): sampled_at}``: the newest raw sample with
-    a latency, jitter or loss of every entity of one source (of
-    ``entity_type`` only, when given). A collection that reads a vendor's
-    bucketed history stores only the buckets after it."""
+    a latency, jitter, loss or traffic rate of every entity of one source
+    (of ``entity_type`` only, when given). A collection that reads a
+    vendor's bucketed history stores only the buckets after it."""
     clauses = [
         "provider = ?",
         "org_ref = ?",
-        "(latency_ms IS NOT NULL OR jitter_ms IS NOT NULL OR loss_pct IS NOT NULL)",
+        "(latency_ms IS NOT NULL OR jitter_ms IS NOT NULL OR loss_pct IS NOT NULL"
+        " OR in_bps IS NOT NULL OR out_bps IS NOT NULL)",
     ]
     params: list[Any] = [str(provider), int(org_ref)]
     if entity_type:
