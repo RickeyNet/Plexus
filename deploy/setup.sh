@@ -117,14 +117,29 @@ if [ ! -f "${CERT_DIR}/cert.pem" ] || [ ! -f "${CERT_DIR}/key.pem" ]; then
     echo "[2/3] Generating self-signed TLS certificate..."
     mkdir -p "${CERT_DIR}"
 
-    HOSTNAME=$(hostname -f 2>/dev/null || echo "plexus.local")
+    HOSTNAME=$(hostname -f 2>/dev/null || true)
+    [ -n "${HOSTNAME}" ] || HOSTNAME="plexus.local"
 
-    openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+    # X.509 caps the CN at 64 characters; cloud VMs often have a longer FQDN
+    # (Azure: <host>.<id>.xx.internal.cloudapp.net). The full name always
+    # goes in the subjectAltName, which browsers match; the CN falls back to
+    # the short host name.
+    CERT_CN="${HOSTNAME}"
+    if [ "${#CERT_CN}" -gt 64 ]; then
+        CERT_CN="${HOSTNAME%%.*}"
+        [ -n "${CERT_CN}" ] && [ "${#CERT_CN}" -le 64 ] || CERT_CN="plexus.local"
+    fi
+
+    if ! OPENSSL_ERR=$(openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
         -keyout "${CERT_DIR}/key.pem" \
         -out "${CERT_DIR}/cert.pem" \
-        -subj "/CN=${HOSTNAME}/O=Plexus" \
+        -subj "/CN=${CERT_CN}/O=Plexus" \
         -addext "subjectAltName=DNS:${HOSTNAME},DNS:localhost,IP:127.0.0.1" \
-        2>/dev/null
+        2>&1); then
+        echo "  ERROR: openssl could not generate the certificate:" >&2
+        echo "${OPENSSL_ERR}" | grep -vE '^[.+*-]+$' >&2
+        exit 1
+    fi
 
     chmod 600 "${CERT_DIR}/key.pem"
     echo "  Certificate generated for: ${HOSTNAME}"
