@@ -181,6 +181,10 @@ jobs:
           shellcheck --version
           shellcheck --severity=warning deploy/*.sh deploy/airgap/*.sh
 
+      - name: Validate Linux server agent units
+        if: needs.changes.outputs.backend == 'true'
+        run: systemd-analyze verify deploy/systemd/plexus-server-agent@.service deploy/systemd/plexus-server-health.timer deploy/systemd/plexus-server-posture.timer
+
       - name: Lint (ruff)
         if: needs.changes.outputs.backend == 'true'
         run: ruff check .

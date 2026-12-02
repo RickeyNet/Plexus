@@ -1,0 +1,63 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
+import { apiRequest } from './client';
+import type { Check, Container, CveCheck, UpdateCheck } from './hostMonitor';
+
+export type DockerReading = Check & { total?: number; containers?: Container[] };
+type AdvisoryReading = CveCheck & { advisory_total?: number; advisories?: string[]; image?: string };
+export interface AgentSummary {
+  host_id: number;
+  hostname: string;
+  enrolled_at: string;
+  last_seen_at: string | null;
+  posture_at: string | null;
+}
+export interface AgentDetail extends AgentSummary {
+  health: null | {
+    distro: string; release: string; kernel: string; cpu_percent?: number; memory_percent?: number;
+    mounts: Record<string, number | null>; services: Record<string, string>; docker: DockerReading;
+  };
+  posture: null | {
+    source?: 'canonical' | 'dnf' | 'arch'; updates: UpdateCheck; cves: AdvisoryReading;
+    firewall: Check & {
+      backend?: string; active?: boolean; incoming?: string; default_zone?: string;
+      active_zones?: string[]; input_policies?: string[];
+    };
+    unattended?: Check & { configured?: boolean };
+    image_cves?: Check & { total?: number; images?: Record<string, AdvisoryReading> };
+  };
+}
+export type AgentCredential = { host_id: number; token: string };
+const KEY = ['admin', 'server-agents'] as const;
+const PATH = '/admin/server-agents';
+
+export function useServerAgents(after: number) {
+  return useQuery<{ agents: AgentSummary[]; next: number | null }>({
+    queryKey: [...KEY, 'page', after],
+    queryFn: ({ signal }) => apiRequest(`${PATH}?after=${after}`, { signal }),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useServerAgent(hostId: number) {
+  return useQuery<AgentDetail>({
+    queryKey: [...KEY, 'host', hostId],
+    queryFn: ({ signal }) => apiRequest(`${PATH}/${hostId}`, { signal }),
+    refetchInterval: 30_000,
+  });
+}
+
+export function useChangeServerAgent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ hostId, action }: { hostId: number; action: 'enroll' | 'rotate' | 'revoke' }) => {
+      if (action === 'revoke') {
+        await apiRequest(`${PATH}/${hostId}`, { method: 'DELETE' });
+        return null;
+      }
+      return apiRequest<AgentCredential>(`${PATH}/${hostId}${action === 'rotate' ? '/token' : ''}`, { method: 'POST' });
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+    gcTime: 0,
+  });
+}

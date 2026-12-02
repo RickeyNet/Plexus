@@ -17,9 +17,16 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
 
-from defusedxml import ElementTree
-from defusedxml.common import DefusedXmlException
+_CHECK_ERRORS: tuple[type[Exception], ...] = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ParseError)
+try:
+    from defusedxml import ElementTree
+    from defusedxml.common import DefusedXmlException
+except ImportError:  # optional on non-Ubuntu fleet agents, which do not read OVAL
+    ElementTree = None
+else:
+    _CHECK_ERRORS += (DefusedXmlException,)
 
 STATE_DIR = Path("/var/lib/plexus-host-monitor")
 RELEASES = {"22.04": "jammy", "24.04": "noble", "26.04": "resolute"}
@@ -36,23 +43,26 @@ LOG = logging.getLogger("plexus-host-monitor")
 UTC = timezone.utc  # noqa: UP017 - Ubuntu 22.04 ships Python 3.10
 
 
-def run(*args: str, timeout: int = 30) -> str:
+def run(*args: str, timeout: int = 30, ok_codes: tuple[int, ...] = (0,)) -> str:
     # No login shell, inherited Docker context, SSH agent, or user-supplied arguments.
     env = {
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "LC_ALL": "C",
         "HOME": str(STATE_DIR),
     }
-    return subprocess.run(  # nosec B603 - command vectors built below, no shell
+    result = subprocess.run(  # nosec B603 - command vectors built below, no shell
         args,
-        check=True,
+        check=False,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
-    ).stdout
+    )
+    if result.returncode not in ok_codes:
+        result.check_returncode()
+    return result.stdout
 
 
 def check(reader: Callable, *args) -> dict:
@@ -60,15 +70,7 @@ def check(reader: Callable, *args) -> dict:
         return {"status": "ok", **reader(*args)}
     except FileNotFoundError:
         return {"status": "unavailable"}
-    except (
-        OSError,
-        subprocess.SubprocessError,
-        ValueError,
-        KeyError,
-        TypeError,
-        ElementTree.ParseError,
-        DefusedXmlException,
-    ) as exc:
+    except _CHECK_ERRORS as exc:
         # Never put scanner output, Docker metadata, or raw errors into the report/log.
         LOG.warning("%s did not complete (%s)", reader.__name__, type(exc).__name__)
         return {"status": "error"}
@@ -123,6 +125,8 @@ def findings(rows: Iterable[dict]) -> dict:
 
 def oval_results(path: Path, codename: str) -> dict:
     """Join definitions to their evaluation results, not to package-name guesses."""
+    if ElementTree is None:
+        raise FileNotFoundError("defusedxml")
     defs = "{http://oval.mitre.org/XMLSchema/oval-definitions-5}"
     results = "{http://oval.mitre.org/XMLSchema/oval-results-5}"
     applicable = f"oval:com.ubuntu.{codename}:def:100"
@@ -174,8 +178,8 @@ def oval_results(path: Path, codename: str) -> dict:
 def ubuntu_cves(codename: str, cache: Path) -> dict:
     if codename not in RELEASES.values():
         raise ValueError("unsupported Canonical OVAL feed")
-    if shutil.which("oscap") is None:
-        raise FileNotFoundError("oscap")
+    if ElementTree is None or shutil.which("oscap") is None:
+        raise FileNotFoundError("OpenSCAP and defusedxml are required")
     name = f"com.ubuntu.{codename}.cve.oval.xml"
     cached = cache / (name + ".bz2")
     with tempfile.TemporaryDirectory(dir=cache) as temp:

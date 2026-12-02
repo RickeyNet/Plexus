@@ -4,6 +4,8 @@
 container readings for the server that runs Plexus. It is opt-in and admin-only.
 The collector runs on Ubuntu **22.04, 24.04 or 26.04 LTS**, not inside the Plexus
 container (which would see its own packages rather than the host's).
+To monitor other Linux servers or receive operational alerts, see
+[Linux server monitoring](linux-server-monitoring.md).
 
 | Check | Reading |
 |---|---|

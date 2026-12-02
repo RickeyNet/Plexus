@@ -1,0 +1,19 @@
+[Unit]
+Description=Send Plexus server %i readings
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -E -s /usr/local/lib/plexus/server_health_agent.py %i
+StateDirectory=plexus-server-agent
+StateDirectoryMode=0700
+UMask=0077
+TimeoutStartSec=20min
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+# DNF4 takes a metadata cache lock even with --cacheonly.
+ReadWritePaths=-/var/cache/dnf
+ProtectHome=read-only

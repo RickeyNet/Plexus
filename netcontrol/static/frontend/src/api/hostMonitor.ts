@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
-type Check = { status: 'ok' | 'unavailable' | 'error' | 'disabled' };
+export type Check = { status: 'ok' | 'unavailable' | 'error' | 'disabled' };
+
 
 export type Finding = { id: string; severity: string; package?: string; installed?: string; fixed?: string };
 export type CveCheck = Check & {
@@ -12,13 +13,13 @@ export type CveCheck = Check & {
   feed_fetched_at?: string;
   incomplete?: number;
 };
-type UpdateCheck = Check & {
+export type UpdateCheck = Check & {
   total?: number;
-  packages?: { name: string; installed: string; candidate: string }[];
+  packages?: { name: string; installed?: string; candidate: string }[];
   reboot_required?: boolean;
   indexes_refreshed_at?: string;
 };
-type Container = {
+export type Container = {
   id: string; name: string; image: string; image_id: string; state: string; health?: string; restarts: number;
 };
 

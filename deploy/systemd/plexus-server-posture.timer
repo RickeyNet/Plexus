@@ -1,0 +1,11 @@
+[Unit]
+Description=Send Plexus Linux security posture every 30 minutes
+
+[Timer]
+OnCalendar=*:0/30
+RandomizedDelaySec=90s
+Persistent=true
+Unit=plexus-server-agent@posture.service
+
+[Install]
+WantedBy=timers.target

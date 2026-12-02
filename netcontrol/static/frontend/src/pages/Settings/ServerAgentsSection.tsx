@@ -1,0 +1,251 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router';
+
+import { type MetricSample, useMetricsQuery } from '@/api/dashboard';
+import { useHostOptions } from '@/api/inventory';
+import { type AgentCredential, type AgentSummary, useChangeServerAgent, useServerAgent, useServerAgents } from '@/api/serverAgents';
+import { Badge } from '@/components/Badge';
+import { BusyButton } from '@/components/BusyButton';
+import { Callout } from '@/components/Callout';
+import { CopyButton } from '@/components/CopyButton';
+import { useDialogs } from '@/components/DialogProvider-context';
+import { LoadingState } from '@/components/LoadingState';
+import { Modal } from '@/components/Modal';
+import { QueryError } from '@/components/QueryError';
+import { formatBackendDateTime, parseBackendDate } from '@/lib/datetime';
+import { TimeSeriesChart } from '@/lib/echart';
+import { checkStatus } from '@/lib/hostCheckStatus';
+
+import { CveResults, DockerResults } from './HostMonitorReadings';
+
+function points(rows: MetricSample[]) {
+  return rows.flatMap((row) => {
+    const value = row.value ?? row.val_avg;
+    const time = parseBackendDate(row.sampled_at ?? row.period_start)?.toISOString();
+    return value != null && time ? [{ time, value }] : [];
+  }).reverse();
+}
+
+function MetricHistory({ hostId }: { hostId: number }) {
+  const [range, setRange] = useState('6h');
+  const opts = { host: String(hostId), range, refetchInterval: 60_000 } as const;
+  const cpu = useMetricsQuery({ ...opts, metric: 'server_cpu_percent' });
+  const memory = useMetricsQuery({ ...opts, metric: 'server_memory_percent' });
+  return (
+    <section>
+      <h5>CPU and memory history</h5>
+      <label>
+        Range{' '}
+        <select className="form-select" value={range} onChange={(event) => setRange(event.target.value)}>
+          <option value="6h">6 hours</option><option value="24h">24 hours</option><option value="7d">7 days</option>
+        </select>
+      </label>
+      {cpu.isError && <QueryError what="CPU history" query={cpu} />}
+      {memory.isError && <QueryError what="memory history" query={memory} />}
+      {!cpu.isError && !memory.isError && (cpu.isLoading || memory.isLoading) && <LoadingState />}
+      {(!!cpu.data?.count || !!memory.data?.count) ? (
+        <TimeSeriesChart unit="%" yMin={0} yMax={100} series={[
+          { name: 'CPU', data: points(cpu.data?.data ?? []) },
+          { name: 'Memory', data: points(memory.data?.data ?? []) },
+        ]} />
+      ) : cpu.isSuccess && memory.isSuccess && <p>No samples in this range.</p>}
+    </section>
+  );
+}
+
+function percentage(value?: number | null) {
+  return value == null ? 'Unknown' : `${value}%`;
+}
+
+function Details({ hostId, now, onClose }: { hostId: number; now: number; onClose: () => void }) {
+  const query = useServerAgent(hostId);
+  const data = query.data;
+  const health = data?.health;
+  const posture = data?.posture;
+  const lastPosture = parseBackendDate(data?.posture_at);
+  return (
+    <Modal isOpen onClose={onClose} title={data?.hostname || `Server ${hostId}`} size="large">
+      <div className="stack">
+        {query.isError && <QueryError what="server agent readings" query={query} />}
+        {!data && !query.isError && <LoadingState />}
+        {data && (
+          <>
+            <p><strong>Agent:</strong> {agentStatus(data, now)} · Last heartbeat {formatBackendDateTime(data.last_seen_at)}</p>
+            {health && (
+              <>
+                <p>{health.distro} {health.release} · Kernel {health.kernel}</p>
+                <p><strong>CPU:</strong> {percentage(health.cpu_percent)} · <strong>Memory:</strong> {percentage(health.memory_percent)}</p>
+                <div>
+                  <h5>Filesystems</h5>
+                  {Object.entries(health.mounts).length ? <ul>{Object.entries(health.mounts).map(([name, use]) => (
+                    <li key={name}>{name}: {percentage(use)}</li>
+                  ))}</ul> : <p>No monitored filesystems.</p>}
+                </div>
+                <div>
+                  <h5>Required systemd services</h5>
+                  {Object.entries(health.services).length ? <ul>{Object.entries(health.services).map(([name, status]) => (
+                    <li key={name}>{name}: {status}</li>
+                  ))}</ul> : <p>No required services configured.</p>}
+                </div>
+                <DockerResults docker={health.docker} />
+              </>
+            )}
+            <MetricHistory hostId={hostId} />
+            <section>
+              <h5>Security posture</h5>
+              <p>Last read {formatBackendDateTime(data.posture_at)}</p>
+              {lastPosture && now - lastPosture.getTime() > 7_200_000 && <Callout tone="warning">Security posture report is stale.</Callout>}
+              {!posture && <p>No security posture report yet.</p>}
+              {posture && (
+                <>
+                  <p><strong>Firewall:</strong> {posture.firewall.status !== 'ok' ? checkStatus(posture.firewall) : [
+                    posture.firewall.backend,
+                    posture.firewall.active == null ? null : posture.firewall.active ? 'Active' : 'Inactive',
+                    posture.firewall.incoming && `Default incoming: ${posture.firewall.incoming}`,
+                    posture.firewall.default_zone && `Default zone: ${posture.firewall.default_zone}`,
+                    posture.firewall.active_zones?.length && `Active zones: ${posture.firewall.active_zones.join(', ')}`,
+                    posture.firewall.input_policies && `Input chain policies: ${posture.firewall.input_policies.join(', ') || 'none'}`,
+                  ].filter(Boolean).join(' · ')}</p>
+                  {posture.unattended && <p><strong>APT automatic upgrades:</strong> {posture.unattended.status === 'ok'
+                    ? posture.unattended.configured ? 'Configured' : 'Not configured'
+                    : checkStatus(posture.unattended)}</p>}
+                  <p><strong>Pending package updates:</strong> {posture.updates.status === 'ok' ? (posture.updates.total ?? 'Unknown') : checkStatus(posture.updates)}
+                    {posture.updates.reboot_required && ' · Host reboot required'}</p>
+                  {!!posture.updates.packages?.length && (
+                    <details><summary>Show {posture.updates.packages.length} package updates</summary><ul>
+                      {posture.updates.packages.map((pkg) => <li key={pkg.name}>{pkg.name}: {pkg.installed && `${pkg.installed} → `}{pkg.candidate}</li>)}
+                    </ul></details>
+                  )}
+                  <h5>Package CVEs</h5>
+                  {posture.source === 'dnf' && <p>Security updates from enabled repositories; does not include CVEs with no available advisory.</p>}
+                  {posture.cves.advisory_total != null && <p>{posture.cves.advisory_total} applicable security advisories</p>}
+                  {!!posture.cves.advisories?.length && (
+                    <details><summary>Show {posture.cves.advisories.length} advisory IDs</summary><ul>
+                      {posture.cves.advisories.map((id) => <li key={id}>{id}</li>)}
+                    </ul></details>
+                  )}
+                  <CveResults check={posture.cves} />
+                  <h5>Docker image CVEs</h5>
+                  {!posture.image_cves && <p>Disabled</p>}
+                  {posture.image_cves && posture.image_cves.status !== 'ok' && <p>{checkStatus(posture.image_cves)}</p>}
+                  {posture.image_cves?.status === 'ok' && (
+                    <>
+                      <p>Scans attempted for {Object.keys(posture.image_cves.images ?? {}).length} of {posture.image_cves.total ?? 'unknown'} listed images</p>
+                      {Object.entries(posture.image_cves.images ?? {}).map(([id, check]) => (
+                        <div key={id}><strong>{check.image ?? 'Local image'} ({id.slice(7, 19)})</strong><CveResults check={check} /></div>
+                      ))}
+                    </>
+                  )}
+                </>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+function agentStatus(row: AgentSummary, now: number) {
+  const seen = parseBackendDate(row.last_seen_at ?? row.enrolled_at);
+  if (!seen) return 'Unknown';
+  if (now - seen.getTime() >= 300_000) return 'Offline';
+  return row.last_seen_at ? 'Reporting' : 'Awaiting first report';
+}
+
+export function ServerAgentsSection() {
+  const [after, setAfter] = useState(0);
+  const query = useServerAgents(after);
+  const [host, setHost] = useState('');
+  const [enrolling, setEnrolling] = useState(false);
+  const hosts = useHostOptions(enrolling);
+  const [detail, setDetail] = useState<number>();
+  const [credential, setCredential] = useState<AgentCredential>();
+  const [error, setError] = useState<Error>();
+  const change = useChangeServerAgent();
+  const { confirm } = useDialogs();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  async function mutate(hostId: number, action: 'enroll' | 'rotate' | 'revoke') {
+    if (action !== 'enroll' && !await confirm({
+      title: action === 'rotate' ? 'Rotate agent token?' : 'Revoke agent?',
+      message: 'The current credential stops working immediately.',
+      confirmLabel: action === 'rotate' ? 'Rotate' : 'Revoke', confirmVariant: 'danger',
+    })) return;
+    setError(undefined);
+    try {
+      const result = await change.mutateAsync({ hostId, action });
+      change.reset();
+      if (result) setCredential(result);
+      setEnrolling(false);
+      setHost('');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause : new Error('Agent change failed'));
+    }
+  }
+
+  return (
+    <section className="stack" aria-label="Linux server agents">
+      <h4>Linux server agents</h4>
+      <p>Enroll inventory servers for health, patch and Docker monitoring. <Link to="/help/Linux-Server-Monitoring">Agent setup guide</Link></p>
+      {query.isError && <QueryError what="server agents" query={query} />}
+      {!query.data && !query.isError && <LoadingState />}
+      {error && <Callout tone="danger">{error.message}</Callout>}
+      <div>
+        {!enrolling ? <button className="btn btn-primary" type="button" onClick={() => setEnrolling(true)}>Enroll a server</button> : (
+          <div className="stack">
+            {hosts.isError && <QueryError what="inventory hosts" query={hosts} />}
+            <label>Inventory host{' '}
+              <select className="form-select" value={host} onChange={(event) => setHost(event.target.value)} disabled={!hosts.data}>
+                <option value="">Choose a host</option>
+                {hosts.data?.map((option) => <option key={option.id} value={option.id}>{option.label} ({option.group_name})</option>)}
+              </select>
+            </label>
+            <div>
+              <BusyButton busy={change.isPending} disabled={!host || change.isPending} className="btn btn-primary" onClick={() => void mutate(Number(host), 'enroll')}>Enroll</BusyButton>{' '}
+              <button type="button" className="btn btn-secondary" onClick={() => setEnrolling(false)}>Cancel</button>
+            </div>
+          </div>
+        )}
+      </div>
+      {query.data && !query.data.agents.length && <p>No server agents on this page.</p>}
+      {!!query.data?.agents.length && (
+        <div className="table-wrapper"><table className="data-table" aria-label="Linux server agents">
+          <thead><tr><th>Host</th><th>Agent</th><th>Last heartbeat</th><th>Actions</th></tr></thead>
+          <tbody>{query.data.agents.map((row) => {
+            const status = agentStatus(row, now);
+            return (
+              <tr key={row.host_id}>
+                <td>{row.hostname || `Host ${row.host_id}`}</td>
+                <td><Badge tone={status === 'Offline' ? 'danger' : status === 'Reporting' ? 'success' : 'neutral'}>{status}</Badge></td>
+                <td>{formatBackendDateTime(row.last_seen_at)}</td>
+                <td>
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDetail(row.host_id)}>Readings</button>{' '}
+                  <button type="button" className="btn btn-sm btn-secondary" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'rotate')}>Rotate token</button>{' '}
+                  <button type="button" className="btn btn-sm btn-danger" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'revoke')}>Revoke</button>
+                </td>
+              </tr>
+            );
+          })}</tbody>
+        </table></div>
+      )}
+      {after > 0 && <button type="button" className="btn btn-secondary" onClick={() => setAfter(0)}>First page</button>}
+      {query.data?.next != null && <button type="button" className="btn btn-secondary" onClick={() => setAfter(query.data?.next ?? 0)}>Next page</button>}
+      {detail !== undefined && <Details hostId={detail} now={now} onClose={() => setDetail(undefined)} />}
+      {credential && (
+        <Modal isOpen onClose={() => setCredential(undefined)} title="Copy the server agent token" dismissible={false}
+          footer={<button type="button" className="btn btn-primary" onClick={() => setCredential(undefined)}>Close</button>}>
+          <div className="stack">
+            <Callout tone="warning">This token is shown once. Store it in the root-only config on host {credential.host_id}.</Callout>
+            <input aria-label="Server agent token" className="form-input" readOnly value={credential.token} />
+            <CopyButton text={credential.token} label="Copy token" />
+          </div>
+        </Modal>
+      )}
+    </section>
+  );
+}

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Response
-from pydantic import AwareDatetime, BaseModel, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, ValidationError
 
 router = APIRouter()
 _MAX_BYTES = 4 * 1024 * 1024
@@ -19,7 +19,7 @@ _FILENAME = "report.json"
 
 class PackageUpdate(BaseModel):
     name: str
-    installed: str
+    installed: str | None = None
     candidate: str
 
 
@@ -47,7 +47,7 @@ class Check(BaseModel):
 
 class UpdateCheck(Check):
     total: int | None = None
-    packages: list[PackageUpdate] | None = None
+    packages: list[PackageUpdate] | None = Field(default=None, max_length=200)
     reboot_required: bool | None = None
     indexes_refreshed_at: AwareDatetime | None = None
 
@@ -64,14 +64,14 @@ class UnattendedCheck(Check):
 class CveCheck(Check):
     total: int | None = None
     counts: dict[str, int] | None = None
-    findings: list[Finding] | None = None
+    findings: list[Finding] | None = Field(default=None, max_length=100)
     feed_fetched_at: AwareDatetime | None = None
     incomplete: int | None = None
 
 
 class DockerCheck(Check):
     total: int | None = None
-    containers: list[Container] | None = None
+    containers: list[Container] | None = Field(default=None, max_length=200)
 
 
 class ImageCheck(Check):

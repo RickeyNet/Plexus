@@ -1,0 +1,10 @@
+[Unit]
+Description=Send Plexus Linux health and heartbeat every minute
+
+[Timer]
+OnCalendar=minutely
+RandomizedDelaySec=10s
+Unit=plexus-server-agent@health.service
+
+[Install]
+WantedBy=timers.target

@@ -18,6 +18,11 @@ DEFAULT_RULES = {
     # Sample outputs and report states in tests/test_ubuntu_host_monitor.py.
     "netcontrol/ubuntu_host_monitor.py": 85.0,
     "netcontrol/routes/host_monitor.py": 90.0,
+    # Fleet collection on sample distro outputs and actual PostgreSQL token,
+    # report, metric and alert lifecycle tests (tests/test_server_agents.py).
+    "netcontrol/server_health_agent.py": 60.0,
+    "netcontrol/routes/server_agents.py": 75.0,
+    "routes/db/server_agents.py": 95.0,
     # An OPNsense firewall's config.xml as a backup: the store both the
     # collection and a backup policy use, and the policy's API download
     # with its error messages. Measured by tests/test_config_backups_api.py

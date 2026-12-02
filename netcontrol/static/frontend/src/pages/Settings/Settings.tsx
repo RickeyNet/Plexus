@@ -38,6 +38,7 @@ const ChangeLogRetentionSection = lazy(() =>
 );
 const LoggingTab = lazy(() => import('./LoggingTab').then((m) => ({ default: m.LoggingTab })));
 const MonitoringTab = lazy(() => import('./MonitoringTab').then((m) => ({ default: m.MonitoringTab })));
+const ServerAgentsSection = lazy(() => import('./ServerAgentsSection').then((m) => ({ default: m.ServerAgentsSection })));
 const RemotePollersSection = lazy(() =>
   import('./RemotePollersSection').then((m) => ({ default: m.RemotePollersSection })),
 );
@@ -348,6 +349,7 @@ export function Settings() {
                   <MonitoringTab />
                   <CertificateSettingsSection />
                   <RemotePollersSection />
+                  <ServerAgentsSection />
                 </div>
               )}
               {tab === 'netflow' && <NetFlowTab />}

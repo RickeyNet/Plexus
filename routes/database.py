@@ -1502,6 +1502,17 @@ CREATE TABLE IF NOT EXISTS group_dependencies (
 );
 CREATE INDEX IF NOT EXISTS idx_group_dependencies_parent ON group_dependencies (parent_host_id);
 
+-- 0171: Linux server agent credential and latest health and posture reports.
+CREATE TABLE IF NOT EXISTS server_agents (
+    host_id       INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    token_hash    TEXT NOT NULL UNIQUE,
+    enrolled_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at  TIMESTAMPTZ,
+    posture_at    TIMESTAMPTZ,
+    health_json   TEXT,
+    posture_json  TEXT
+);
+
 -- 0166: remote polling agents and the groups / hosts they poll
 -- (netcontrol/remote_pollers.py, routes/db/remote_pollers.py, docs/remote-pollers.md).
 -- host_poller_assignments.poller_id NULL: the host is polled centrally over

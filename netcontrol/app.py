@@ -376,6 +376,11 @@ from netcontrol.routes.scope_rules import router as scope_rules_router
 from netcontrol.routes.secret_variables import router as secret_variables_router
 from netcontrol.routes.secrets_providers import router as secrets_providers_router
 from netcontrol.routes.security_events import router as security_events_router
+from netcontrol.routes.server_agents import (
+    admin_router as server_agents_admin_router,
+    agent_router as server_agent_ingest_router,
+    server_agent_loop,
+)
 from netcontrol.routes.services import (
     admin_router as services_admin_router,
     router as services_router,
@@ -461,6 +466,7 @@ except ImportError:
 # Auto-register all playbooks
 from templates import playbooks  # noqa: F401
 
+from netcontrol.server_agent_protocol import REPORT_PATH as SERVER_AGENT_REPORT_PATH
 from netcontrol.telemetry import (
     configure_logging,
     configure_syslog_logging,
@@ -980,7 +986,7 @@ SAML_ACS_PATH = "/api/auth/saml/acs"
 WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
 # The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
 # same way: each route authenticates a poller token itself, never a session.
-WEBHOOK_PATHS |= REMOTE_POLLER_PATHS
+WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH}
 # Webhook deliveries per rate-limit window per source IP. Meraki bursts when
 # many devices alert at once, so this is above the anonymous write limit.
 WEBHOOK_RATE_LIMIT_MAX = 600
@@ -1995,6 +2001,7 @@ async def lifespan(app: FastAPI):
             path_test_loop,
             probe_scheduler_loop,
             certificate_scan_loop,
+            server_agent_loop,
             service_evaluation_loop,
             fdm_poll_loop,
             _alert_escalation_loop,
@@ -2828,6 +2835,8 @@ app.include_router(
 )
 app.include_router(remote_pollers_admin_router, dependencies=[Depends(require_admin)])
 app.include_router(remote_poller_api_router)
+app.include_router(server_agents_admin_router, dependencies=[Depends(require_admin)])
+app.include_router(server_agent_ingest_router)
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.
 app.include_router(
