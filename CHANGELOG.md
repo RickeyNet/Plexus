@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 1.0.0 - 2026-12-01
+
+First published release. The numbered sections below it (0.1.0 to 1.1.0) were development builds that were never published; they keep the numbers they had.
+
 - Monitoring: remote pollers. An agent run at a remote site from the Plexus image (`python -m netcontrol.remote_poller`, no database, no inbound port) polls the hosts assigned to it over SNMP and ping, with the central poll's own collection and the same per-group and per-host intervals, and sends the results to central over HTTPS; central stores and alerts on them exactly as its own polls (poll rows, availability, SLA, alert rules, host down). Admins add pollers under **Settings > Monitoring > Remote pollers** (the token is shown once, only its hash is kept; rotate, disable and delete refuse it at once) and choose **Polled by** in the group and host forms. The poller API (`/api/poller/v1/work`, `/results`) takes a poller token only and answers over HTTPS only; a poller receives the SNMP credentials of its own hosts and never an SSH credential, and every result it sends is checked and bounded and refused for a host it does not poll. The central scheduler skips the hosts of an enabled poller, and Poll Now asks their poller to poll them at its next check-in. A poller that stops checking in raises a `poller_offline` alert, resolved at its next check-in; its hosts are not reported down meanwhile and the Devices tab says why their data is old. SSH reads, flow, syslog and traps, probes and the API collectors stay central. See `docs/remote-pollers.md`.
 - Upgrade guidance: migration 0166 creates the empty `remote_pollers`, `group_poller_assignments` and `host_poller_assignments` tables. Nothing changes until an admin adds a poller and assigns a group or host to it. Monitoring settings gain `poller_offline_after_intervals` (default 3).
 
