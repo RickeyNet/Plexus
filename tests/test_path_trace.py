@@ -2848,10 +2848,10 @@ def test_api_reachability_sweep_as_json_and_csv(api):
     summary_tab, every, allowed_tab, blocked_tab = pages[0], pages[1], pages[2], pages[3]
     assert summary_tab.count("<row ") == 7  # the header, five verdicts and the total
     assert '<c r="A1" t="inlineStr" s="1"><is><t xml:space="preserve">Verdict</t></is></c>' in summary_tab
-    assert f'<c r="B3"><v>{len(blocked)}</v></c>' in summary_tab  # counts are numbers
+    assert f'<c r="B3" s="2"><v>{len(blocked)}</v></c>' in summary_tab  # counts are numbers
     assert (
-        f'<c r="A7" t="inlineStr"><is><t xml:space="preserve">Total</t></is></c><c r="B7"><v>{len(body["rows"])}</v></c>'
-        in summary_tab
+        '<c r="A7" t="inlineStr" s="2"><is><t xml:space="preserve">Total</t></is></c>'
+        f'<c r="B7" s="2"><v>{len(body["rows"])}</v></c>' in summary_tab
     )
     assert every.count("<row ") == len(body["rows"]) + 1
     assert allowed_tab.count("<row ") == len(allowed) + 1 and "10.2.10.0/24" in allowed_tab
