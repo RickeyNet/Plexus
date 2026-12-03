@@ -37,7 +37,7 @@ export function DockerResults({ docker }: { docker?: DockerReading }) {
   const rows = docker?.containers ?? [];
   return (
     <div>
-      <h5>Docker containers</h5>
+      <h4>Docker containers</h4>
       {docker?.status !== 'ok' ? <p>{checkStatus(docker)}</p> : (
         <>
           <p>{rows.length} of {docker.total ?? 'unknown'} containers shown</p>

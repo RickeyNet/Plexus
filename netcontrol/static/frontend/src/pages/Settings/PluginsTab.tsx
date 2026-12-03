@@ -53,7 +53,7 @@ export function PluginsTab() {
           <tr key={p.name}>
             <td>
               <div>{p.label || p.name}</div>
-              <div className="text-muted" style={{ fontSize: '0.85em' }}>
+              <div className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>
                 {p.name}
                 {p.description ? ` · ${p.description}` : ''}
               </div>
@@ -66,7 +66,7 @@ export function PluginsTab() {
             <td>{versionRange(p.min_plexus_version, p.max_plexus_version)}</td>
             <td>
               {p.errors && p.errors.length > 0 ? (
-                <ul className="error" style={{ margin: 0, paddingLeft: '1rem' }}>
+                <ul className="text-danger" style={{ margin: 0, paddingLeft: 'var(--space-4)' }}>
                   {p.errors.map((e) => (
                     <li key={e}>{e}</li>
                   ))}

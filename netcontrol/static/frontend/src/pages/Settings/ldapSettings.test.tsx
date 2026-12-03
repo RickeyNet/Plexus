@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 
 import type { AuthConfig } from '@/api/settings';
@@ -26,7 +27,7 @@ const LDAP = {
 
 function render(ldap: Record<string, unknown>): string {
   const draft = { ldap } as unknown as AuthConfig;
-  return renderToStaticMarkup(<LdapPanel draft={draft} setDraft={() => {}} groups={[]} />);
+  return renderToStaticMarkup(<MemoryRouter><LdapPanel draft={draft} setDraft={() => {}} groups={[]} /></MemoryRouter>);
 }
 
 function recheckInput(html: string): string {

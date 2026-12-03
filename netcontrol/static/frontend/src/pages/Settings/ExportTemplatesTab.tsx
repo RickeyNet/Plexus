@@ -63,13 +63,15 @@ export function ExportTemplatesTab() {
 
   return (
     <div className="stack stack-sm">
-      {templates.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
+        {addButton}
+      </div>
       {templates.length === 0 ? (
         <EmptyState
           compact
           message="No export templates yet."
           description="Add a template to export hosts, IPAM prefixes or addresses, VLANs, circuits or sites in your own format, such as a CSV for another tool or a configuration snippet. It appears in the Export menu of that list."
-          action={addButton}
         />
       ) : (
         <DataTable compact aria-label="Export templates">

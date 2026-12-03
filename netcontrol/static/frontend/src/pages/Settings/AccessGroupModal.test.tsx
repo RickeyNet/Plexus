@@ -139,8 +139,8 @@ describe('AccessGroupsTab', () => {
         </DialogContext.Provider>
       </QueryClientProvider>,
     );
-    expect(html).toContain('Devices: Selected inventory groups: site-a / floor-1 (read and write), site-b (read)');
-    expect(html).toContain('Devices: All devices');
+    expect(html).toContain('<td>Selected inventory groups: site-a / floor-1 (read and write), site-b (read)</td>');
+    expect(html).toContain('<td>All devices</td>');
   });
 });
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
+import { GuideLink } from '@/components/GuideLink';
 import { isHelpDismissed, setHelpDismissed } from '@/lib/helpDismissed';
 
 interface Props {
@@ -9,9 +9,16 @@ interface Props {
   text: string;
   /** The Help guide that covers this page, as `Page-Name` or `Page-Name#heading`. */
   guide?: string;
+  /**
+   * `banner` (default) is the dismissible box above a page's content.
+   * `heading` renders the title as the section's own heading with the text
+   * under it, for a view that has no other title (a Settings tab); hiding
+   * the help keeps the heading and the guide link.
+   */
+  variant?: 'banner' | 'heading';
 }
 
-export function PageHelp({ pageKey, title, text, guide }: Props) {
+export function PageHelp({ pageKey, title, text, guide, variant = 'banner' }: Props) {
   const [collapsed, setCollapsed] = useState<boolean>(() => isHelpDismissed(pageKey));
 
   const [prevPageKey, setPrevPageKey] = useState(pageKey);
@@ -29,6 +36,28 @@ export function PageHelp({ pageKey, title, text, guide }: Props) {
     });
   }
 
+  if (variant === 'heading') {
+    return (
+      <div className="page-intro">
+        <div className="page-intro-head">
+          <h2 className="page-intro-title">{title}</h2>
+          <button
+            type="button"
+            className="page-help-toggle"
+            title={collapsed ? 'Show description' : 'Hide description'}
+            aria-label={collapsed ? 'Show description' : 'Hide description'}
+            aria-expanded={!collapsed}
+            onClick={toggle}
+          >
+            ?
+          </button>
+          {guide && <GuideLink guide={guide} />}
+        </div>
+        {!collapsed && <p className="page-intro-text">{text}</p>}
+      </div>
+    );
+  }
+
   return (
     <div className={`page-help${collapsed ? ' page-help-collapsed' : ''}`}>
       <div className="page-help-content">
@@ -43,9 +72,7 @@ export function PageHelp({ pageKey, title, text, guide }: Props) {
           {guide && (
             <>
               {' '}
-              <Link className="page-help-guide" to={`/help/${guide}`}>
-                Read the guide
-              </Link>
+              <GuideLink guide={guide} />
             </>
           )}
         </div>

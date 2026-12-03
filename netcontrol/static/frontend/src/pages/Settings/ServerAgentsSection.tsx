@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router';
+import { useEffect, useId, useState } from 'react';
 
 import { type MetricSample, useMetricsQuery } from '@/api/dashboard';
 import { useHostOptions } from '@/api/inventory';
@@ -8,7 +7,10 @@ import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { CopyButton } from '@/components/CopyButton';
+import { DataTable } from '@/components/DataTable';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { EmptyState } from '@/components/EmptyState';
+import { GuideLink } from '@/components/GuideLink';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
@@ -16,7 +18,9 @@ import { formatBackendDateTime, parseBackendDate } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
 import { checkStatus } from '@/lib/hostCheckStatus';
 
+import { FormRow } from './FormFields';
 import { CveResults, DockerResults } from './HostMonitorReadings';
+import { SectionCard } from './SectionCard';
 
 function points(rows: MetricSample[]) {
   return rows.flatMap((row) => {
@@ -163,6 +167,7 @@ export function ServerAgentsSection() {
   const [credential, setCredential] = useState<AgentCredential>();
   const [error, setError] = useState<Error>();
   const change = useChangeServerAgent();
+  const fid = useId();
   const { confirm } = useDialogs();
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -189,52 +194,63 @@ export function ServerAgentsSection() {
   }
 
   return (
-    <section className="stack" aria-label="Linux server agents">
-      <h4>Linux server agents</h4>
-      <p>Enroll inventory servers for health, patch and Docker monitoring. <Link to="/help/Linux-Server-Monitoring">Agent setup guide</Link></p>
-      {query.isError && <QueryError what="server agents" query={query} />}
-      {!query.data && !query.isError && <LoadingState />}
-      {error && <Callout tone="danger">{error.message}</Callout>}
-      <div>
-        {!enrolling ? <button className="btn btn-primary" type="button" onClick={() => setEnrolling(true)}>Enroll a server</button> : (
-          <div className="stack">
+    <SectionCard
+      title="Linux server agents"
+      description={<>Enroll inventory servers for health, patch and Docker monitoring. <GuideLink guide="Linux-Server-Monitoring">Agent setup guide</GuideLink></>}
+      actions={!enrolling && <button className="btn btn-sm btn-secondary" type="button" onClick={() => setEnrolling(true)}>Enroll a server</button>}
+    >
+      <div className="stack stack-sm">
+        {query.isError && <QueryError what="server agents" query={query} />}
+        {!query.data && !query.isError && <LoadingState />}
+        {error && <Callout tone="danger">{error.message}</Callout>}
+        {enrolling && (
+          <div className="stack stack-sm">
             {hosts.isError && <QueryError what="inventory hosts" query={hosts} />}
-            <label>Inventory host{' '}
-              <select className="form-select" value={host} onChange={(event) => setHost(event.target.value)} disabled={!hosts.data}>
-                <option value="">Choose a host</option>
-                {hosts.data?.map((option) => <option key={option.id} value={option.id}>{option.label} ({option.group_name})</option>)}
-              </select>
-            </label>
-            <div>
-              <BusyButton busy={change.isPending} disabled={!host || change.isPending} className="btn btn-primary" onClick={() => void mutate(Number(host), 'enroll')}>Enroll</BusyButton>{' '}
+            <FormRow>
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${fid}-host`}>Inventory host</label>
+                <select id={`${fid}-host`} className="form-select" value={host} onChange={(event) => setHost(event.target.value)} disabled={!hosts.data}>
+                  <option value="">Choose a host</option>
+                  {hosts.data?.map((option) => <option key={option.id} value={option.id}>{option.label} ({option.group_name})</option>)}
+                </select>
+              </div>
+            </FormRow>
+            <div className="toolbar">
+              <BusyButton busy={change.isPending} disabled={!host || change.isPending} className="btn btn-primary" onClick={() => void mutate(Number(host), 'enroll')}>Enroll</BusyButton>
               <button type="button" className="btn btn-secondary" onClick={() => setEnrolling(false)}>Cancel</button>
             </div>
           </div>
         )}
+        {query.data && !query.data.agents.length && <EmptyState compact message="No server agents on this page." />}
+        {!!query.data?.agents.length && (
+          <DataTable compact aria-label="Linux server agents">
+            <thead><tr><th>Host</th><th>Agent</th><th>Last heartbeat</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+            <tbody>{query.data.agents.map((row) => {
+              const status = agentStatus(row, now);
+              return (
+                <tr key={row.host_id}>
+                  <td>{row.hostname || `Host ${row.host_id}`}</td>
+                  <td><Badge tone={status === 'Offline' ? 'danger' : status === 'Reporting' ? 'success' : 'neutral'}>{status}</Badge></td>
+                  <td>{formatBackendDateTime(row.last_seen_at)}</td>
+                  <td>
+                    <div className="table-actions">
+                      <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDetail(row.host_id)}>Readings</button>
+                      <button type="button" className="btn btn-sm btn-secondary" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'rotate')}>Rotate token</button>
+                      <button type="button" className="btn btn-sm btn-danger" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'revoke')}>Revoke</button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}</tbody>
+          </DataTable>
+        )}
+        {(after > 0 || query.data?.next != null) && (
+          <div className="toolbar">
+            {after > 0 && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAfter(0)}>First page</button>}
+            {query.data?.next != null && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAfter(query.data?.next ?? 0)}>Next page</button>}
+          </div>
+        )}
       </div>
-      {query.data && !query.data.agents.length && <p>No server agents on this page.</p>}
-      {!!query.data?.agents.length && (
-        <div className="table-wrapper"><table className="data-table" aria-label="Linux server agents">
-          <thead><tr><th>Host</th><th>Agent</th><th>Last heartbeat</th><th>Actions</th></tr></thead>
-          <tbody>{query.data.agents.map((row) => {
-            const status = agentStatus(row, now);
-            return (
-              <tr key={row.host_id}>
-                <td>{row.hostname || `Host ${row.host_id}`}</td>
-                <td><Badge tone={status === 'Offline' ? 'danger' : status === 'Reporting' ? 'success' : 'neutral'}>{status}</Badge></td>
-                <td>{formatBackendDateTime(row.last_seen_at)}</td>
-                <td>
-                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => setDetail(row.host_id)}>Readings</button>{' '}
-                  <button type="button" className="btn btn-sm btn-secondary" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'rotate')}>Rotate token</button>{' '}
-                  <button type="button" className="btn btn-sm btn-danger" disabled={change.isPending} onClick={() => void mutate(row.host_id, 'revoke')}>Revoke</button>
-                </td>
-              </tr>
-            );
-          })}</tbody>
-        </table></div>
-      )}
-      {after > 0 && <button type="button" className="btn btn-secondary" onClick={() => setAfter(0)}>First page</button>}
-      {query.data?.next != null && <button type="button" className="btn btn-secondary" onClick={() => setAfter(query.data?.next ?? 0)}>Next page</button>}
       {detail !== undefined && <Details hostId={detail} now={now} onClose={() => setDetail(undefined)} />}
       {credential && (
         <Modal isOpen onClose={() => setCredential(undefined)} title="Copy the server agent token" dismissible={false}
@@ -246,6 +262,6 @@ export function ServerAgentsSection() {
           </div>
         </Modal>
       )}
-    </section>
+    </SectionCard>
   );
 }

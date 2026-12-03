@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 
+import { Badge } from '@/components/Badge';
+import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import {
@@ -37,8 +39,9 @@ export function AccessGroupsTab({
 
   return (
     <div className="stack stack-sm">
-      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <button className="btn btn-sm btn-primary" onClick={() => setShowCreate(true)}>
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowCreate(true)}>
           + New Group
         </button>
       </div>
@@ -51,70 +54,70 @@ export function AccessGroupsTab({
         <EmptyState compact message="No access groups defined." />
       )}
 
-      {(groups.data || []).map((g) => (
-        <div
-          key={g.id}
-          className="card-inset"
-        >
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'flex-start',
-              flexWrap: 'wrap',
-              gap: '0.5rem',
-            }}
-          >
-            <div>
-              <strong>{g.name}</strong>
-              <div className="card-description">{g.description || ''}</div>
-              <div className="card-description">
-                {g.member_count || 0} member(s)
-              </div>
-              <div className="card-description">Devices: {scopeSummary(g, groupNames)}</div>
-            </div>
-            <div style={{ display: 'flex', gap: '0.4rem' }}>
-              <button
-                className="btn btn-sm btn-secondary"
-                onClick={() => setEditGroup(g)}
-              >
-                Edit
-              </button>
-              <DeleteButton
-                busy={deleting.isPending(g.id)}
-                onClick={async () => {
-                  if (!(await confirm({ title: 'Delete access group', message: `Delete group '${g.name}'?`, confirmLabel: 'Delete' }))) return;
-                  await deleting.run(g.id, async () => {
-                    try {
-                      await remove.mutateAsync(g.id);
-                    } catch (e) {
-                      void alert({ message: `Failed to delete group: ${(e as Error).message}`, variant: 'error' });
-                    }
-                  });
-                }}
-              />
-            </div>
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.4rem',
-              marginTop: '0.5rem',
-            }}
-          >
-            {g.feature_keys.length === 0 ? (
-              <span className="card-description">No features assigned</span>
-            ) : (
-              g.feature_keys.map((feature) => (
-                <span key={feature} className="badge badge-info">
-                  {feature}
-                </span>
-              ))
-            )}
-          </div>
-        </div>
-      ))}
+      {groups.data && groups.data.length > 0 && (
+        <DataTable compact aria-label="Access groups">
+          <thead>
+            <tr>
+              <th>Group</th>
+              <th>Members</th>
+              <th>Devices</th>
+              <th>Features</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.data.map((g) => (
+              <tr key={g.id}>
+                <td>
+                  <strong>{g.name}</strong>
+                  {g.description && <div className="form-help" style={{ margin: 0 }}>{g.description}</div>}
+                </td>
+                <td>{g.member_count || 0} member(s)</td>
+                <td>{scopeSummary(g, groupNames)}</td>
+                <td>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1)' }}>
+                    {g.feature_keys.length === 0 ? (
+                      <span className="text-muted">No features assigned</span>
+                    ) : (
+                      g.feature_keys.map((feature) => (
+                        <Badge key={feature} tone="info" size="sm">
+                          {feature}
+                        </Badge>
+                      ))
+                    )}
+                  </div>
+                </td>
+                <td>
+                  <div className="table-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      aria-label={`Edit group ${g.name}`}
+                      onClick={() => setEditGroup(g)}
+                    >
+                      Edit
+                    </button>
+                    <DeleteButton
+                      aria-label={`Delete group ${g.name}`}
+                      busy={deleting.isPending(g.id)}
+                      onClick={async () => {
+                        if (!(await confirm({ title: 'Delete access group', message: `Delete group '${g.name}'?`, confirmLabel: 'Delete' }))) return;
+                        await deleting.run(g.id, async () => {
+                          try {
+                            await remove.mutateAsync(g.id);
+                          } catch (e) {
+                            void alert({ message: `Failed to delete group: ${(e as Error).message}`, variant: 'error' });
+                          }
+                        });
+                      }}
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      )}
 
       {showCreate && (
         <AccessGroupModal

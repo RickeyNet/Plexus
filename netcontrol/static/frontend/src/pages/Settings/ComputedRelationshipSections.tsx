@@ -25,6 +25,8 @@ import { QueryError } from '@/components/QueryError';
 import { CARDINALITY_LABELS, definitionErrors, ID_OBJECT_TYPES, OBJECT_TYPE_LABELS } from '@/lib/customData';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { SectionCard } from './SectionCard';
+
 const TEMPLATE_MAX = 4000;
 
 function typeTitle(type: string): string {
@@ -244,8 +246,7 @@ export function ComputedFieldsSection() {
   };
 
   return (
-    <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{newButton}</div>}
+    <SectionCard title="Computed fields" actions={newButton}>
       {q.isError && !q.data ? (
         <QueryError what="computed fields" query={q} />
       ) : q.isPending ? (
@@ -255,7 +256,6 @@ export function ComputedFieldsSection() {
           compact
           message="No computed fields yet."
           description="A computed field shows a value built from an object's attributes, such as a display name."
-          action={newButton}
         />
       ) : (
         <DataTable compact aria-label="Computed fields">
@@ -302,7 +302,7 @@ export function ComputedFieldsSection() {
         </DataTable>
       )}
       {editing && <ComputedFieldModal field={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -442,8 +442,7 @@ export function RelationshipsSection() {
   };
 
   return (
-    <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{newButton}</div>}
+    <SectionCard title="Relationships" actions={newButton}>
       {q.isError && !q.data ? (
         <QueryError what="relationships" query={q} />
       ) : q.isPending ? (
@@ -453,7 +452,6 @@ export function RelationshipsSection() {
           compact
           message="No relationships yet."
           description="A relationship links objects of two types, such as circuits to the VRFs they carry."
-          action={newButton}
         />
       ) : (
         <DataTable compact aria-label="Relationships">
@@ -504,6 +502,6 @@ export function RelationshipsSection() {
       {editing && (
         <RelationshipModal relationship={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
       )}
-    </div>
+    </SectionCard>
   );
 }

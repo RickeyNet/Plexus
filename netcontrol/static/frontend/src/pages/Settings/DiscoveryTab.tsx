@@ -1,7 +1,9 @@
 import { useId, useState } from 'react';
 
 import { groupLabel } from '@/api/inventory';
+import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
+import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import {
@@ -16,11 +18,12 @@ import {
   useUpdateTopologyDiscoveryConfig,
   useUpsertStpRootPolicy,
 } from '@/api/settings';
+import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { CheckboxField, FormRow, NumberField, TextField } from './FormFields';
+import { CheckboxField, FormRow, NumberField, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
 import { FormStatus, StatusLine } from './StatusLine';
@@ -63,9 +66,8 @@ function TopologyDiscoverySection() {
         });
       }}
     >
-      <FormRow>
+      <SettingList>
         <CheckboxField
-          inRow
           label="Enable scheduled topology discovery"
           checked={draft.enabled}
           onChange={(v) => setDraft({ ...draft, enabled: v })}
@@ -74,10 +76,9 @@ function TopologyDiscoverySection() {
           label="Interval (seconds)"
           value={draft.interval_seconds}
           min={60}
-          flex="0 1 200px"
           onChange={(v) => setDraft({ ...draft, interval_seconds: v })}
         />
-      </FormRow>
+      </SettingList>
       <SaveBar
         name="Topology Discovery"
         dirty={dirty}
@@ -152,25 +153,22 @@ function StpDiscoverySection() {
         });
       }}
     >
-      <FormRow>
+      <SettingList>
         <CheckboxField
-          inRow
           label="Enable scheduled STP polling"
           checked={draft.enabled}
           onChange={(v) => setDraft({ ...draft, enabled: v })}
-        />
-        <CheckboxField
-          inRow
-          label="Poll all VLANs"
-          checked={draft.all_vlans}
-          onChange={(v) => setDraft({ ...draft, all_vlans: v })}
         />
         <NumberField
           label="Interval (seconds)"
           value={draft.interval_seconds}
           min={60}
-          flex="0 1 160px"
           onChange={(v) => setDraft({ ...draft, interval_seconds: v })}
+        />
+        <CheckboxField
+          label="Poll all VLANs"
+          checked={draft.all_vlans}
+          onChange={(v) => setDraft({ ...draft, all_vlans: v })}
         />
         <NumberField
           label="VLAN ID"
@@ -185,7 +183,7 @@ function StpDiscoverySection() {
           min={1}
           onChange={(v) => setDraft({ ...draft, max_vlans: v })}
         />
-      </FormRow>
+      </SettingList>
       <SaveBar
         name="STP Polling"
         dirty={dirty}
@@ -298,7 +296,7 @@ function StpRootPoliciesSection() {
         }}
       >
         <FormRow>
-          <div className="form-group" style={{ flex: '1 1 200px' }}>
+          <div className="form-group">
             <label className="form-label" htmlFor={`${fid}-group`}>Group</label>
             <select
               id={`${fid}-group`}
@@ -319,30 +317,28 @@ function StpRootPoliciesSection() {
             label="VLAN"
             value={vlanId}
             min={1}
-            flex="0 1 120px"
             onChange={setVlanId}
           />
+        </FormRow>
+        <FormRow>
           <TextField
             label="Expected Root Bridge ID"
             value={bridgeId}
             placeholder="32768.aabb.ccdd.eeff"
-            flex="1 1 220px"
             onChange={setBridgeId}
           />
           <TextField
             label="Expected Hostname"
             value={hostname}
-            flex="1 1 180px"
             onChange={setHostname}
           />
+        </FormRow>
+        <div className="toolbar">
           <CheckboxField
-            inRow
             label="Enabled"
             checked={enabled}
             onChange={setEnabled}
           />
-        </FormRow>
-        <div>
           <BusyButton
             type="submit"
             className="btn btn-primary btn-sm"
@@ -361,71 +357,58 @@ function StpRootPoliciesSection() {
           <QueryError what="STP root policies" query={policies} />
         )}
         {policies.data?.policies?.length === 0 && (
-          <p className="card-description">No STP root policies defined yet.</p>
+          <EmptyState compact message="No STP root policies defined yet." />
         )}
-        {(policies.data?.policies || []).map((p) => (
-          <div
-            key={p.id}
-            style={{ paddingTop: 'var(--space-3)', borderTop: '1px solid var(--border)' }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'flex-start',
-                gap: '0.75rem',
-              }}
-            >
-              <div>
-                <div style={{ fontWeight: 600, fontSize: '0.9rem' }}>
-                  {p.group_name || `Group ${p.group_id}`} · VLAN {p.vlan_id}
-                </div>
-                <div
-                  style={{
-                    fontFamily: 'monospace',
-                    fontSize: '0.78rem',
-                    marginTop: '0.15rem',
-                  }}
-                >
-                  {p.expected_root_bridge_id}
-                </div>
-                {p.expected_root_hostname && (
-                  <div className="card-description">
-                    {p.expected_root_hostname}
-                  </div>
-                )}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  gap: '0.4rem',
-                  alignItems: 'center',
-                }}
-              >
-                <span className={`badge ${p.enabled ? 'badge-success' : 'badge-info'}`}>
-                  {p.enabled ? 'Enabled' : 'Disabled'}
-                </span>
-                <DeleteButton
-                  busy={deleting.isPending(p.id)}
-                  onClick={async () => {
-                    if (!(await confirm({
-                      title: 'Delete STP root policy',
-                      message: `Delete the STP root policy for ${p.group_name || `Group ${p.group_id}`} · VLAN ${p.vlan_id}?`,
-                      confirmLabel: 'Delete',
-                    }))) return;
-                    await deleting.run(p.id, async () => {
-                      try {
-                        await remove.mutateAsync(p.id);
-                      } catch (e) {
-                        void alert({ message: `Failed to delete: ${(e as Error).message}`, variant: 'error' });
-                      }
-                    });
-                  }}
-                />
-              </div>
-            </div>
-          </div>
-        ))}
+        {!!policies.data?.policies?.length && (
+          <DataTable compact aria-label="STP root policies">
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th>VLAN</th>
+                <th>Expected root bridge ID</th>
+                <th>Expected hostname</th>
+                <th>State</th>
+                <th aria-label="Actions" />
+              </tr>
+            </thead>
+            <tbody>
+              {policies.data.policies.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.group_name || `Group ${p.group_id}`}</td>
+                  <td>{p.vlan_id}</td>
+                  <td><code>{p.expected_root_bridge_id}</code></td>
+                  <td>{p.expected_root_hostname || '-'}</td>
+                  <td>
+                    <Badge tone={p.enabled ? 'success' : 'info'} size="sm">
+                      {p.enabled ? 'Enabled' : 'Disabled'}
+                    </Badge>
+                  </td>
+                  <td>
+                    <div className="table-actions">
+                      <DeleteButton
+                        busy={deleting.isPending(p.id)}
+                        onClick={async () => {
+                          if (!(await confirm({
+                            title: 'Delete STP root policy',
+                            message: `Delete the STP root policy for ${p.group_name || `Group ${p.group_id}`} · VLAN ${p.vlan_id}?`,
+                            confirmLabel: 'Delete',
+                          }))) return;
+                          await deleting.run(p.id, async () => {
+                            try {
+                              await remove.mutateAsync(p.id);
+                            } catch (e) {
+                              void alert({ message: `Failed to delete: ${(e as Error).message}`, variant: 'error' });
+                            }
+                          });
+                        }}
+                      />
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </DataTable>
+        )}
       </div>
     </div>
   );
@@ -434,13 +417,13 @@ function StpRootPoliciesSection() {
 export function DiscoveryTab() {
   return (
     <div className="stack">
-      <SectionCard title="Topology Discovery">
+      <SectionCard title="Topology discovery">
         <TopologyDiscoverySection />
       </SectionCard>
-      <SectionCard title="STP Polling">
+      <SectionCard title="STP polling">
         <StpDiscoverySection />
       </SectionCard>
-      <SectionCard title="STP Root Policies">
+      <SectionCard title="STP root policies">
         <StpRootPoliciesSection />
       </SectionCard>
     </div>

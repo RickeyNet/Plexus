@@ -27,6 +27,7 @@ import {
   TestResultBadge,
 } from './DeliveryTargets';
 import { CheckboxField, CheckboxRow, FormRow, NumberField, PemField, TextField } from './FormFields';
+import { SectionCard } from './SectionCard';
 import type { FormStatus } from './StatusLine';
 import { isDirty } from './unsaved-context';
 
@@ -143,16 +144,18 @@ export function SiemTab() {
   };
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-3)' }}>
+    <SectionCard
+      title="Sinks"
+      actions={
         <button
+          type="button"
           className="btn btn-sm btn-primary"
           onClick={() => openEditor({ ...EMPTY_SINK })}
         >
           Add Sink
         </button>
-      </div>
-
+      }
+    >
       <NoticeCallout notice={notice} onDismiss={() => setNotice(null)} />
 
       {sinks.length === 0 ? (
@@ -231,7 +234,7 @@ export function SiemTab() {
           error={saveError}
         />
       )}
-    </div>
+    </SectionCard>
   );
 }
 

@@ -3166,7 +3166,8 @@ input[type="search"].form-input::-webkit-search-results-decoration {
 }
 
 .form-check-field {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .form-check-row {
@@ -3199,6 +3200,18 @@ input[type="search"].form-input::-webkit-search-results-decoration {
     margin: 0 0 var(--space-3) 0;
 }
 
+/* A save bar under fields takes their bottom margin; under anything else
+   (a stack of sections or disclosures) it brings its own. */
+.settings-panel .save-bar {
+    margin-top: var(--space-4);
+}
+
+.settings-panel .form-row + .save-bar,
+.settings-panel .form-group + .save-bar,
+.settings-panel .setting-list + .save-bar {
+    margin-top: 0;
+}
+
 /* Settings: row actions in a table cell (Test / Edit / Delete). */
 .table-actions {
     display: flex;
@@ -3206,6 +3219,329 @@ input[type="search"].form-input::-webkit-search-results-decoration {
     justify-content: flex-end;
     gap: var(--space-1);
     white-space: nowrap;
+}
+
+/* ── Settings page layout ─────────────────────────────────────────────────────
+   The open tab is one surface (.settings-panel). Sections inside it are set
+   apart by space and a hairline, never by a box in the box; the only inner
+   frame is a <Disclosure>. Type steps down one size per level: tab title,
+   section title, sub-heading, field label, help text. */
+.settings-panel {
+    padding: var(--space-5);
+    font-size: var(--text-base);
+}
+
+.settings-panel h3 {
+    font-size: var(--text-lg);
+    line-height: 1.3;
+}
+
+.settings-panel h4 {
+    font-size: var(--text-md);
+    line-height: 1.3;
+}
+
+.settings-panel .form-label {
+    margin-bottom: var(--space-1);
+    font-size: var(--text-base);
+    font-weight: 600;
+}
+
+.settings-panel .form-help,
+.settings-panel .autosave-note {
+    max-width: 70ch;
+}
+
+.settings-panel a:not(.btn) {
+    color: var(--primary-light);
+}
+
+/* Tab title and its one-paragraph description (<PageHelp variant="heading">).
+   The ? button hides the description; the title stays. */
+.page-intro {
+    margin-bottom: var(--space-5);
+}
+
+.page-intro-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.page-intro-head .page-help-guide {
+    margin-left: auto;
+    font-size: var(--text-sm);
+}
+
+.page-intro-title {
+    margin: 0;
+    font-size: var(--text-xl);
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--text);
+}
+
+.page-intro-text {
+    max-width: 75ch;
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-base);
+    line-height: 1.55;
+    color: var(--text-muted);
+}
+
+/* Titled section (<SectionCard>): title and description on the left, the
+   section's actions on the right of the same line. */
+.section-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-2) var(--space-4);
+    margin-bottom: var(--space-3);
+}
+
+.section-head-text {
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+
+.section-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--text);
+}
+
+.section-desc {
+    max-width: 70ch;
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-sm);
+    line-height: 1.5;
+    color: var(--text-muted);
+}
+
+.section-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.settings-panel .settings-section {
+    padding: var(--space-5) 0 0;
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+}
+
+.settings-panel .stack > .settings-section:not(:first-child) {
+    margin-top: var(--space-2);
+}
+
+.settings-panel .settings-section .section-head {
+    margin-bottom: var(--space-4);
+}
+
+/* Fields in a Settings row share one column grid, so inputs line up from
+   row to row. Two fields split the row; .form-wide takes the whole row. */
+.settings-panel .form-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+    column-gap: var(--space-4);
+}
+
+.settings-panel .form-row:has(> :nth-child(2):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-panel .form-row > * {
+    min-width: 0;
+}
+
+.form-wide {
+    grid-column: 1 / -1;
+}
+
+/* A list of single settings (<SettingList>): name and help on the left, the
+   control on the right, one hairline between rows. For numbers, selects and
+   checkboxes; a field that needs the full width takes .form-wide. */
+/* A block, not a flex column: a field's own flex-basis must not become a height. */
+.setting-list {
+    display: block;
+    margin-bottom: var(--space-4);
+}
+
+.setting-list:last-child {
+    margin-bottom: 0;
+}
+
+.setting-list > .form-group,
+.setting-list > .form-check {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 16rem);
+    column-gap: var(--space-5);
+    align-items: start;
+    margin: 0;
+    padding: var(--space-3) 0;
+    border-top: 1px solid rgba(from var(--border) r g b / 0.55);
+}
+
+.setting-list > :first-child {
+    padding-top: 0;
+    border-top: 0;
+}
+
+.setting-list > :last-child {
+    padding-bottom: 0;
+}
+
+.setting-list > .form-group > .form-label,
+.setting-list .form-check > span {
+    grid-column: 1;
+    margin: 0;
+    font-size: var(--text-base);
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--text);
+}
+
+.setting-list > .form-group > .form-help {
+    grid-column: 1;
+    margin-top: var(--space-1);
+}
+
+.setting-list > .form-group > .form-input,
+.setting-list > .form-group > .form-select {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+}
+
+/* The checkbox goes to the control column; its label text stays the name. */
+.setting-list > .form-group > .form-check {
+    display: contents;
+}
+
+.setting-list .form-check > input {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    justify-self: start;
+    margin-top: 0.15rem;
+}
+
+.setting-list .form-check > span {
+    grid-row: 1;
+}
+
+.setting-list > .form-group.form-wide {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.setting-list > .form-group.form-wide > .form-label {
+    margin-bottom: var(--space-1);
+}
+
+.setting-list > .form-group.form-wide > .form-input,
+.setting-list > .form-group.form-wide > .form-select,
+.setting-list > .form-group.form-wide > .form-textarea {
+    grid-column: 1;
+    grid-row: auto;
+}
+
+@media (max-width: 640px) {
+    .settings-panel {
+        padding: var(--space-4);
+    }
+
+    .settings-panel .form-row:has(> :nth-child(2):last-child) {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .setting-list > .form-group,
+    .setting-list > .form-check {
+        grid-template-columns: minmax(0, 1fr);
+        row-gap: var(--space-1);
+    }
+
+    .setting-list > .form-group > .form-input,
+    .setting-list > .form-group > .form-select {
+        grid-column: 1;
+        grid-row: auto;
+    }
+
+    .setting-list .form-check > input {
+        grid-column: 1;
+        grid-row: auto;
+    }
+}
+
+/* Collapsible block (<Disclosure>): a provider, an optional feature or a
+   long form that is closed until it is needed. */
+.disclosure {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: rgba(from var(--bg-secondary) r g b / 0.45);
+}
+
+.disclosure-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: var(--control-h);
+    padding: var(--space-2) var(--space-3);
+    border-radius: var(--radius-lg);
+    font-weight: 600;
+    color: var(--text);
+    cursor: pointer;
+    list-style: none;
+}
+
+.disclosure-summary::-webkit-details-marker {
+    display: none;
+}
+
+.disclosure-summary:hover {
+    background: var(--primary-soft);
+}
+
+.disclosure-chevron {
+    flex: 0 0 auto;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin: 0 var(--space-1);
+    border-right: 2px solid var(--text-muted);
+    border-bottom: 2px solid var(--text-muted);
+    transform: rotate(-45deg);
+}
+
+.disclosure[open] > .disclosure-summary .disclosure-chevron {
+    transform: rotate(45deg);
+}
+
+.disclosure-meta {
+    flex: 1 1 12rem;
+    min-width: 0;
+    font-size: var(--text-sm);
+    font-weight: 400;
+    color: var(--text-muted);
+}
+
+.disclosure-body {
+    padding: var(--space-4);
+    border-top: 1px solid var(--border);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .disclosure-chevron {
+        transition: transform 0.15s ease;
+    }
 }
 
 /* Settings Notifications/SIEM: long targets and errors in table cells stay

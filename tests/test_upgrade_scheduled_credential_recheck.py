@@ -252,19 +252,24 @@ def api(monkeypatch, request):
 def test_phase_scheduled_through_the_api_is_refused_when_the_owner_was_disabled(api, runs):
     env = asyncio.run(_seed())
     try:
-        at = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+        # Far enough ahead that the owner is disabled before the time comes,
+        # even on a loaded runner.
+        at = (datetime.now(UTC) + timedelta(seconds=2)).isoformat()
         r = api.post(f"/api/upgrades/campaigns/{env.cid}/execute", json={"phase": "activate", "scheduled_at": at})
         assert r.status_code == 200, r.text
         assert r.json()["scheduled"] is True
         asyncio.run(db.update_user_admin(env.owner["id"], disabled=True))
 
+        # The timer runs on the test client's event loop, which a busy CI
+        # worker can hold up for seconds: wait on a deadline, not a count.
         campaign: dict = {}
         operation: dict = {}
-        for _ in range(250):
+        deadline = time.monotonic() + 30.0
+        while True:
             campaign, operation = asyncio.run(_state(env.cid))
-            if operation["status"] != "scheduled":
+            if operation["status"] != "scheduled" or time.monotonic() > deadline:
                 break
-            time.sleep(0.02)
+            time.sleep(0.05)
         assert runs == []
         _assert_refused(campaign, operation, "disabled")
     finally:

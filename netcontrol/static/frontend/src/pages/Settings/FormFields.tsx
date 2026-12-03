@@ -8,6 +8,18 @@ export function FormRow({ children }: { children: ReactNode }) {
   return <div className="form-row">{children}</div>;
 }
 
+/**
+ * A list of single settings: each child's label and help sit on the left and
+ * its control on the right, with a hairline between rows. Children are
+ * NumberField, TextField, CheckboxField (not `inRow`) or a hand-written
+ * `.form-group` holding one select. Use it for numbers, selects and
+ * checkboxes with a sentence of help; text the user types at length stays in
+ * a <FormRow>, or takes `wide` here.
+ */
+export function SettingList({ children }: { children: ReactNode }) {
+  return <div className="setting-list">{children}</div>;
+}
+
 /** A wrapping row made only of checkboxes; spaced clear of the fields below. */
 export function CheckboxRow({ children }: { children: ReactNode }) {
   return <div className="form-check-row">{children}</div>;
@@ -67,6 +79,7 @@ export function TextField({
   placeholder,
   help,
   autoComplete,
+  wide = false,
 }: {
   label: string;
   value: string;
@@ -76,10 +89,12 @@ export function TextField({
   placeholder?: string;
   help?: ReactNode;
   autoComplete?: string;
+  /** Take the whole row of a <FormRow> or <SettingList>. */
+  wide?: boolean;
 }) {
   const id = useId();
   return (
-    <div className="form-group" style={flex ? { flex } : undefined}>
+    <div className={`form-group${wide ? ' form-wide' : ''}`} style={flex ? { flex } : undefined}>
       <label className="form-label" htmlFor={id}>{label}</label>
       <input
         id={id}
@@ -112,7 +127,7 @@ export function PemField({
 }) {
   const id = useId();
   return (
-    <div className="form-group" style={{ flex: '1 1 320px' }}>
+    <div className="form-group form-wide" style={{ flex: '1 1 320px' }}>
       <label className="form-label" htmlFor={id}>{label}</label>
       <textarea
         id={id}

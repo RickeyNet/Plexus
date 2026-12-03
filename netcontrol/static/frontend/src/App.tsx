@@ -247,7 +247,7 @@ export function App() {
           <Route path="/topology" element={<Topology />} />
           <Route path="/topology/reachability" element={<Navigate to="/network-tools/reachability" replace />} />
           <Route path="/topology/summarize" element={<Navigate to="/network-tools/summarize" replace />} />
-          <Route path="/settings/:tab?" element={<Settings />} />
+          <Route path="/settings/:tab?/:sub?" element={<Settings />} />
           {/* Help: the user guides; /help is the front page, /help/<page> a guide. */}
           <Route path="/help/:page?" element={<Help />} />
           {/* Declarative pages of plugins (docs/plugin-development.md). */}

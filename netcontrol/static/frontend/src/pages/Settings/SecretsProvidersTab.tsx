@@ -167,7 +167,12 @@ export function SecretsProvidersTab() {
 
   return (
     <div className="stack stack-sm">
-      {rows.length > 0 && addButton && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
+      {rows.length > 0 && addButton && (
+        <div className="toolbar">
+          <span className="toolbar-spacer" />
+          {addButton}
+        </div>
+      )}
       {rows.length === 0 ? (
         <EmptyState
           compact
@@ -228,8 +233,8 @@ export function SecretsProvidersTab() {
                 <td>{usageText(provider)}</td>
                 <td>{provider.cache_ttl ? `${provider.cache_ttl.toLocaleString()} s` : 'Off'}</td>
                 {isAdmin && (
-                  <td style={RIGHT}>
-                    <div style={{ display: 'inline-flex', gap: 'var(--space-1)', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  <td>
+                    <div className="table-actions">
                       <button type="button" className="btn btn-sm btn-secondary" onClick={() => setTesting(provider)}>
                         Test
                       </button>

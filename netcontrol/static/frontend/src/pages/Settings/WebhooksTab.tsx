@@ -112,8 +112,9 @@ export function WebhooksTab() {
   };
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-3)' }}>
+    <div className="stack">
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
         <button type="button" className="btn btn-sm btn-primary" onClick={() => openEditor(EMPTY_DRAFT)}>
           Add Webhook
         </button>

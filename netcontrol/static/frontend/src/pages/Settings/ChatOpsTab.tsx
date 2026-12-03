@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { type CSSProperties, useId, useMemo, useState } from 'react';
 
 import {
   ChatCommandInfo,
@@ -9,21 +9,28 @@ import {
 } from '@/api/chatops';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
-import { CopyButton } from '@/components/CopyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { Disclosure } from '@/components/Disclosure';
 import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { BotFormErrors, inboundUrl, toggleCommand, validateBotForm } from '@/lib/chatops';
 
+import { CopyField } from './CopyField';
 import { ChatOpsLog } from './ChatOpsLog';
 import { ChatOpsMappings } from './ChatOpsMappings';
 import { ChatOpsPresets } from './ChatOpsPresets';
-import { CheckboxField, CheckboxRow, FormRow, TextField } from './FormFields';
+import { CheckboxField, CheckboxRow, FormRow, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
 import { FormStatus } from './StatusLine';
 import { useSavedDraft } from './useSavedDraft';
+
+const COMMAND_GRID: CSSProperties = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(auto-fill, minmax(13rem, 1fr))',
+  gap: 'var(--space-1) var(--space-4)',
+};
 
 const PATH_LABEL: Record<string, string> = {
   commands: 'Slash command request URL',
@@ -118,23 +125,15 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
         );
       }}
     >
-      <FormRow>
-        <TextField
-          label="Display name"
-          flex="1 1 220px"
-          value={draft.name}
-          onChange={(v) => setDraft({ ...draft, name: v })}
-        />
-        <CheckboxField
-          inRow
-          label="Enabled"
-          checked={draft.enabled}
-          onChange={(v) => setDraft({ ...draft, enabled: v })}
-        />
-      </FormRow>
+      <div style={{ marginBottom: 'var(--space-4)' }}>
+        <SettingList>
+          <TextField label="Display name" value={draft.name} onChange={(v) => setDraft({ ...draft, name: v })} />
+          <CheckboxField label="Enabled" checked={draft.enabled} onChange={(v) => setDraft({ ...draft, enabled: v })} />
+        </SettingList>
+      </div>
 
       <FormRow>
-        <div className="form-group" style={{ flex: '1 1 260px' }}>
+        <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-secret`}>{info.secret_label}</label>
           <input
             id={`${fid}-secret`}
@@ -153,7 +152,7 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
           <FieldError id={`${fid}-secret-err`}>{errors.secret}</FieldError>
         </div>
         {info.has_bot_token && (
-          <div className="form-group" style={{ flex: '1 1 260px' }}>
+          <div className="form-group">
             <label className="form-label" htmlFor={`${fid}-token`}>{info.token_label}</label>
             <input
               id={`${fid}-token`}
@@ -186,9 +185,13 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
         </CheckboxRow>
       )}
 
-      <div className="form-group" role="group" aria-labelledby={`${fid}-commands`}>
-        <span className="form-label" id={`${fid}-commands`}>Allowed commands</span>
-        <CheckboxRow>
+      <div className="form-group" role="group" aria-labelledby={`${fid}-commands`} aria-describedby={`${fid}-commands-help`}>
+        <h4 id={`${fid}-commands`} style={{ margin: 0 }}>Allowed commands</h4>
+        <div className="form-help" id={`${fid}-commands-help`} style={{ marginBottom: 'var(--space-2)' }}>
+          help is always on. Each command still needs the caller&apos;s own Plexus feature.
+          {info.read_only ? ' This relay only supports read-only commands.' : ' ack and run also need the .write key.'}
+        </div>
+        <div style={COMMAND_GRID}>
           {commands.map((command) => (
             <CheckboxField
               key={command.name}
@@ -207,27 +210,21 @@ function BotSection({ info, commands, defaults }: BotSectionProps) {
               onChange={(on) => setDraft({ ...draft, allowed: toggleCommand(draft.allowed, command.name, on, order) })}
             />
           ))}
-        </CheckboxRow>
-        <div className="form-help">
-          help is always on. Each command still needs the caller&apos;s own Plexus feature.
-          {info.read_only ? ' This relay only supports read-only commands.' : ' ack and run also need the .write key.'}
         </div>
       </div>
 
-      <div className="form-group">
-        <span className="form-label">Addresses to give {info.label}</span>
+      <div className="form-group" role="group" aria-labelledby={`${fid}-urls`}>
+        <h4 id={`${fid}-urls`} style={{ margin: 0 }}>Addresses to give {info.label}</h4>
         {info.read_only && (
           <div className="form-help">
             Requires a trusted relay you operate. Forward only authenticated, encrypted direct messages.
           </div>
         )}
-        {Object.entries(info.paths).map(([purpose, path]) => (
-          <div key={purpose} style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className="text-muted">{PATH_LABEL[purpose] ?? purpose}:</span>
-            <code style={{ overflowWrap: 'anywhere' }}>{inboundUrl(origin, path)}</code>
-            <CopyButton text={inboundUrl(origin, path)} label="Copy URL" />
-          </div>
-        ))}
+        <div style={{ marginTop: 'var(--space-2)' }}>
+          {Object.entries(info.paths).map(([purpose, path]) => (
+            <CopyField key={purpose} label={PATH_LABEL[purpose] ?? purpose} value={inboundUrl(origin, path)} />
+          ))}
+        </div>
       </div>
 
       <SaveBar
@@ -278,30 +275,27 @@ export function ChatOpsTab() {
   const { platforms, commands, default_commands: defaults } = overview.data;
   return (
     <div className="stack">
-      {platforms.map((info) => (
-        <SectionCard
-          key={info.platform}
-          title={
-            <>
-              {info.label}{' '}
-              <Badge tone={info.bot?.enabled ? 'success' : 'neutral'} size="sm">
-                {info.bot ? (info.bot.enabled ? 'On' : 'Off') : 'Not set up'}
-              </Badge>
-            </>
-          }
-        >
-          <BotSection info={info} commands={info.read_only ? commands.filter((c) => !c.write) : commands} defaults={defaults} />
-        </SectionCard>
-      ))}
-      <SectionCard title="User mappings">
-        <ChatOpsMappings />
+      <SectionCard title="Bots" description="One bot or relay per chat platform. Open a platform to set it up.">
+        <div className="stack stack-sm">
+          {platforms.map((info) => (
+            <Disclosure
+              key={info.platform}
+              title={info.label}
+              defaultOpen={info.bot !== null}
+              badge={
+                <Badge tone={info.bot?.enabled ? 'success' : 'neutral'} size="sm">
+                  {info.bot ? (info.bot.enabled ? 'On' : 'Off') : 'Not set up'}
+                </Badge>
+              }
+            >
+              <BotSection info={info} commands={info.read_only ? commands.filter((c) => !c.write) : commands} defaults={defaults} />
+            </Disclosure>
+          ))}
+        </div>
       </SectionCard>
-      <SectionCard title="Job presets">
-        <ChatOpsPresets />
-      </SectionCard>
-      <SectionCard title="Command log">
-        <ChatOpsLog />
-      </SectionCard>
+      <ChatOpsMappings />
+      <ChatOpsPresets />
+      <ChatOpsLog />
     </div>
   );
 }

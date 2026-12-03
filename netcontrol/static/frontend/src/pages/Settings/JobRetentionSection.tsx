@@ -4,7 +4,7 @@ import { type AuthConfig, useAuthConfig, useUpdateAuthConfig } from '@/api/setti
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 
-import { FormRow, NumberField } from './FormFields';
+import { NumberField, SettingList } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { FormStatus } from './StatusLine';
 import { useSavedDraft } from './useSavedDraft';
@@ -70,17 +70,16 @@ function AuthRetentionSection({ field, name, min, max, help }: RetentionProps) {
         });
       }}
     >
-      <FormRow>
+      <SettingList>
         <NumberField
           label={`${name} (days)`}
           value={draft}
           min={min}
           max={max}
-          flex="0 1 320px"
           onChange={setDraft}
           help={help}
         />
-      </FormRow>
+      </SettingList>
       <SaveBar name={name} dirty={dirty} busy={update.isPending} status={status} onDiscard={discard} />
     </form>
   );

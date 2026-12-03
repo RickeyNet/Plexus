@@ -24,10 +24,12 @@ import {
   useUpdateLoginRules,
   useUpdateServiceCredential,
 } from '@/api/settings';
+import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
-import { CopyButton } from '@/components/CopyButton';
 import { DataTable } from '@/components/DataTable';
+import { Disclosure } from '@/components/Disclosure';
 import { EmptyState } from '@/components/EmptyState';
+import { GuideLink } from '@/components/GuideLink';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
@@ -46,7 +48,8 @@ import {
 } from '@/lib/secretsProviders';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
+import { CopyField } from './CopyField';
+import { CheckboxField, FormRow, NumberField, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
 import { FormStatus, StatusLine } from './StatusLine';
@@ -150,7 +153,7 @@ function LoginRulesForm() {
         });
       }}
     >
-      <FormRow>
+      <SettingList>
         {LOGIN_RULE_FIELDS.map((f) => (
           <NumberField
             key={f.key}
@@ -158,12 +161,11 @@ function LoginRulesForm() {
             value={draft[f.key]}
             min={f.min}
             max={f.max}
-            flex="1 1 180px"
             help={f.help}
             onChange={(v) => setDraft({ ...draft, [f.key]: v })}
           />
         ))}
-      </FormRow>
+      </SettingList>
       <SaveBar
         name="Login Rules"
         dirty={dirty}
@@ -176,7 +178,7 @@ function LoginRulesForm() {
   );
 }
 
-function AuthConfigForm({ groups }: { groups: AccessGroup[] }) {
+function AuthConfigForm({ groups, providers }: { groups: AccessGroup[]; providers: string[] }) {
   const query = useAuthConfig();
   const update = useUpdateAuthConfig();
   const credentials = useCredentialsList();
@@ -187,17 +189,19 @@ function AuthConfigForm({ groups }: { groups: AccessGroup[] }) {
   // save in one never discards unsaved edits in the other.
   const { draft, setDraft, dirty, discard, markSaved } = useSavedDraft(query.data);
   const [status, setStatus] = useState<FormStatus | null>(null);
+  const providerDescription = `Available on this server: ${providers.join(', ')}.`;
 
   if (!draft) {
-    if (query.isError)
-      return (
-        <QueryError what="auth config" query={query} />
-      );
-    return <LoadingState />;
+    return (
+      <SectionCard title="Sign-in provider" description={providerDescription}>
+        {query.isError ? <QueryError what="auth config" query={query} /> : <LoadingState />}
+      </SectionCard>
+    );
   }
 
   return (
     <form
+      className="stack"
       onSubmit={(e) => {
         e.preventDefault();
         setStatus(null);
@@ -227,89 +231,101 @@ function AuthConfigForm({ groups }: { groups: AccessGroup[] }) {
         });
       }}
     >
-      {credentials.isError && !credentials.data && (
-        <QueryError what="credentials" query={credentials} />
-      )}
-      <FormRow>
-        <div className="form-group" style={{ flex: '1 1 200px' }}>
-          <label className="form-label" htmlFor={`${fid}-provider`}>Auth Provider</label>
-          <select
-            id={`${fid}-provider`}
-            className="form-select"
-            value={draft.provider}
-            onChange={(e) => setDraft({ ...draft, provider: e.target.value })}
-          >
-            <option value="local">Local</option>
-            <option value="radius">RADIUS</option>
-            <option value="tacacs">TACACS+</option>
-            <option value="ldap">LDAP</option>
-          </select>
-        </div>
-        <div className="form-group" style={{ flex: '1 1 200px' }}>
-          <label className="form-label" htmlFor={`${fid}-default-credential`}>Default Credential</label>
-          <select
-            id={`${fid}-default-credential`}
-            className="form-select"
-            value={draft.default_credential_id ?? ''}
-            aria-describedby={`${fid}-default-credential-help`}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                default_credential_id: e.target.value ? Number(e.target.value) : null,
-              })
-            }
-          >
-            <option value="">- None -</option>
-            {(credentials.data || []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.username ? ` (${c.username})` : ''}
-              </option>
-            ))}
-          </select>
-          <div className="form-help" id={`${fid}-default-credential-help`}>
-            Per-user fallback for jobs launched without selecting a credential.
+      <SectionCard title="Sign-in provider" description={providerDescription}>
+        {credentials.isError && !credentials.data && (
+          <QueryError what="credentials" query={credentials} />
+        )}
+        <SettingList>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-provider`}>Auth Provider</label>
+            <select
+              id={`${fid}-provider`}
+              className="form-select"
+              value={draft.provider}
+              onChange={(e) => setDraft({ ...draft, provider: e.target.value })}
+            >
+              <option value="local">Local</option>
+              <option value="radius">RADIUS</option>
+              <option value="tacacs">TACACS+</option>
+              <option value="ldap">LDAP</option>
+            </select>
           </div>
-        </div>
-        <div className="form-group" style={{ flex: '1 1 200px' }}>
-          <label className="form-label" htmlFor={`${fid}-service-credential`}>Service Credential</label>
-          <select
-            id={`${fid}-service-credential`}
-            className="form-select"
-            value={draft.service_credential_id ?? ''}
-            aria-describedby={`${fid}-service-credential-help`}
-            onChange={(e) =>
-              setDraft({
-                ...draft,
-                service_credential_id: e.target.value ? Number(e.target.value) : null,
-              })
-            }
-          >
-            <option value="">- None -</option>
-            {(serviceCredentials.data || []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.username ? ` (${c.username})` : ''}
-              </option>
-            ))}
-          </select>
-          <div className="form-help" id={`${fid}-service-credential-help`}>
-            Used by Plexus internals (monitoring polls, scheduled discovery).
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-default-credential`}>Default Credential</label>
+            <select
+              id={`${fid}-default-credential`}
+              className="form-select"
+              value={draft.default_credential_id ?? ''}
+              aria-describedby={`${fid}-default-credential-help`}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  default_credential_id: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            >
+              <option value="">- None -</option>
+              {(credentials.data || []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.username ? ` (${c.username})` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="form-help" id={`${fid}-default-credential-help`}>
+              Per-user fallback for jobs launched without selecting a credential.
+            </div>
           </div>
-        </div>
-      </FormRow>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-service-credential`}>Service Credential</label>
+            <select
+              id={`${fid}-service-credential`}
+              className="form-select"
+              value={draft.service_credential_id ?? ''}
+              aria-describedby={`${fid}-service-credential-help`}
+              onChange={(e) =>
+                setDraft({
+                  ...draft,
+                  service_credential_id: e.target.value ? Number(e.target.value) : null,
+                })
+              }
+            >
+              <option value="">- None -</option>
+              {(serviceCredentials.data || []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.username ? ` (${c.username})` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="form-help" id={`${fid}-service-credential-help`}>
+              Used by Plexus internals (monitoring polls, scheduled discovery).
+            </div>
+          </div>
+        </SettingList>
 
-      {draft.provider === 'radius' && (
-        <RadiusPanel draft={draft} setDraft={setDraft} groups={groups} />
+        {draft.provider === 'radius' && (
+          <RadiusPanel draft={draft} setDraft={setDraft} groups={groups} />
+        )}
+        {draft.provider === 'tacacs' && (
+          <TacacsPanel draft={draft} setDraft={setDraft} groups={groups} />
+        )}
+        {draft.provider === 'ldap' && (
+          <LdapPanel draft={draft} setDraft={setDraft} groups={groups} />
+        )}
+      </SectionCard>
+
+      {(draft.oidc || draft.saml) && (
+        <SectionCard
+          title="Single sign-on"
+          description="Offered on the login page next to the password form, whichever sign-in provider is set."
+        >
+          <div className="stack stack-sm">
+            {draft.oidc && <OidcPanel draft={draft} setDraft={setDraft} groups={groups} />}
+            {draft.saml && <SamlPanel draft={draft} setDraft={setDraft} groups={groups} />}
+          </div>
+        </SectionCard>
       )}
-      {draft.provider === 'tacacs' && (
-        <TacacsPanel draft={draft} setDraft={setDraft} groups={groups} />
-      )}
-      {draft.provider === 'ldap' && (
-        <LdapPanel draft={draft} setDraft={setDraft} groups={groups} />
-      )}
-      {draft.oidc && <OidcPanel draft={draft} setDraft={setDraft} groups={groups} />}
-      {draft.saml && <SamlPanel draft={draft} setDraft={setDraft} groups={groups} />}
 
       <SaveBar
         name="Authentication"
@@ -335,19 +351,14 @@ interface PanelProps {
 const FALLBACK_LOCAL_HELP = 'Try local accounts when the server cannot be reached.';
 const FALLBACK_REJECT_HELP = 'Also try local accounts when the server rejects the login.';
 
-function ProviderFieldset({ legend, children }: { legend: string; children: ReactNode }) {
+/** A titled group of fields inside a section: an <h4> and its fields, no box. */
+function FieldGroup({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
   return (
-    <fieldset
-      style={{
-        marginTop: '1rem',
-        padding: '0.75rem',
-        border: '1px solid var(--border)',
-        borderRadius: '0.375rem',
-      }}
-    >
-      <legend style={{ padding: '0 0.4rem' }}>{legend}</legend>
+    <div role="group" aria-labelledby={id} style={{ marginTop: 'var(--space-5)' }}>
+      <h4 id={id} style={{ margin: '0 0 var(--space-3) 0' }}>{title}</h4>
       {children}
-    </fieldset>
+    </div>
   );
 }
 
@@ -357,63 +368,62 @@ function RadiusPanel({ draft, setDraft, groups }: PanelProps) {
     setDraft({ ...draft, radius: { ...r, ...patch } });
 
   return (
-    <ProviderFieldset legend="RADIUS">
-      <CheckboxRow>
-        <CheckboxField
-          label="Enabled"
-          checked={r.enabled}
-          onChange={(v) => setR({ enabled: v })}
+    <>
+      <FieldGroup title="RADIUS">
+        <p className="form-help" style={{ margin: '0 0 var(--space-3) 0' }}>
+          Passwords are checked against a RADIUS server. A first sign-in creates the account; RADIUS never grants
+          the admin role.{' '}
+          <GuideLink guide="RADIUS-Login">RADIUS setup guide</GuideLink>
+        </p>
+        <SettingList>
+          <CheckboxField
+            label="Enabled"
+            checked={r.enabled}
+            onChange={(v) => setR({ enabled: v })}
+          />
+          <CheckboxField
+            label="Fallback to local"
+            checked={r.fallback_to_local}
+            onChange={(v) => setR({ fallback_to_local: v })}
+            help={FALLBACK_LOCAL_HELP}
+          />
+          <CheckboxField
+            label="Fallback on reject"
+            checked={r.fallback_on_reject}
+            onChange={(v) => setR({ fallback_on_reject: v })}
+            help={FALLBACK_REJECT_HELP}
+          />
+          <CheckboxField
+            label="Require Message-Authenticator"
+            checked={r.enforce_message_authenticator}
+            onChange={(v) => setR({ enforce_message_authenticator: v })}
+            help="Blast-RADIUS (CVE-2024-3596) mitigation; the server must echo it in replies. Turn it off only for a server that cannot."
+          />
+        </SettingList>
+      </FieldGroup>
+      <FieldGroup title="RADIUS server">
+        <FormRow>
+          <TextField label="Server" value={r.server} onChange={(v) => setR({ server: v })} />
+          <NumberField label="Port" value={r.port} onChange={(v) => setR({ port: v })} />
+        </FormRow>
+        <FormRow>
+          <TextField
+            label="Shared Secret"
+            type="password"
+            value={r.secret}
+            onChange={(v) => setR({ secret: v })}
+          />
+          <NumberField label="Timeout (s)" value={r.timeout} onChange={(v) => setR({ timeout: v })} />
+        </FormRow>
+      </FieldGroup>
+      <FieldGroup title="New accounts">
+        <DefaultGroupsField
+          groups={groups}
+          selected={r.default_group_ids}
+          onChange={(ids) => setR({ default_group_ids: ids })}
         />
-        <CheckboxField
-          label="Fallback to local"
-          checked={r.fallback_to_local}
-          onChange={(v) => setR({ fallback_to_local: v })}
-          help={FALLBACK_LOCAL_HELP}
-        />
-        <CheckboxField
-          label="Fallback on reject"
-          checked={r.fallback_on_reject}
-          onChange={(v) => setR({ fallback_on_reject: v })}
-          help={FALLBACK_REJECT_HELP}
-        />
-        <CheckboxField
-          label="Require Message-Authenticator"
-          checked={r.enforce_message_authenticator}
-          onChange={(v) => setR({ enforce_message_authenticator: v })}
-          help="Blast-RADIUS (CVE-2024-3596) mitigation; the server must echo it in replies. Turn it off only for a server that cannot."
-        />
-      </CheckboxRow>
-      <FormRow>
-        <TextField
-          label="Server"
-          value={r.server}
-          onChange={(v) => setR({ server: v })}
-          flex="1 1 220px"
-        />
-        <NumberField
-          label="Port"
-          value={r.port}
-          onChange={(v) => setR({ port: v })}
-        />
-        <TextField
-          label="Shared Secret"
-          type="password"
-          value={r.secret}
-          onChange={(v) => setR({ secret: v })}
-          flex="1 1 200px"
-        />
-        <NumberField
-          label="Timeout (s)"
-          value={r.timeout}
-          onChange={(v) => setR({ timeout: v })}
-        />
-      </FormRow>
-      <DefaultGroupsField
-        groups={groups}
-        selected={r.default_group_ids}
-        onChange={(ids) => setR({ default_group_ids: ids })}
-      />
-    </ProviderFieldset>
+      </FieldGroup>
+    </>
   );
 }
 
@@ -424,121 +434,116 @@ function TacacsPanel({ draft, setDraft, groups }: PanelProps) {
     setDraft({ ...draft, tacacs: { ...t, ...patch } });
 
   return (
-    <ProviderFieldset legend="TACACS+">
-      <p className="form-help" style={{ marginTop: 0 }}>
-        Cisco ISE Device Admin style login: the whole exchange is obfuscated under the
-        shared secret and an ISE shell profile can assert the Plexus role. Register the
-        Plexus host as a Network Device in ISE with TACACS+ enabled.
-      </p>
-      <CheckboxRow>
-        <CheckboxField
-          label="Enabled"
-          checked={t.enabled}
-          onChange={(v) => setT({ enabled: v })}
-        />
-        <CheckboxField
-          label="Fallback to local"
-          checked={t.fallback_to_local}
-          onChange={(v) => setT({ fallback_to_local: v })}
-          help={FALLBACK_LOCAL_HELP}
-        />
-        <CheckboxField
-          label="Fallback on reject"
-          checked={t.fallback_on_reject}
-          onChange={(v) => setT({ fallback_on_reject: v })}
-          help={FALLBACK_REJECT_HELP}
-        />
-        <CheckboxField
-          label="Authorize (map ISE shell profile to role)"
-          checked={t.authorize}
-          onChange={(v) => setT({ authorize: v })}
-          help="Off: authenticate only, without setting the role."
-        />
-      </CheckboxRow>
-      <FormRow>
-        <TextField
-          label="Server"
-          value={t.server}
-          onChange={(v) => setT({ server: v })}
-          flex="1 1 220px"
-        />
-        <NumberField
-          label="Port"
-          value={t.port}
-          onChange={(v) => setT({ port: v })}
-        />
-        <TextField
-          label="Shared Secret"
-          type="password"
-          value={t.secret}
-          onChange={(v) => setT({ secret: v })}
-          flex="1 1 200px"
-        />
-        <NumberField
-          label="Timeout (s)"
-          value={t.timeout}
-          onChange={(v) => setT({ timeout: v })}
-        />
-        <div className="form-group" style={{ flex: '1 1 160px' }}>
-          <label className="form-label" htmlFor={`${fid}-authen-type`}>Authentication Type</label>
-          <select
-            id={`${fid}-authen-type`}
-            className="form-select"
-            value={t.authen_type}
-            onChange={(e) => setT({ authen_type: e.target.value })}
-          >
-            <option value="ascii">ASCII (interactive login, IOS default)</option>
-            <option value="pap">PAP</option>
-          </select>
-        </div>
-      </FormRow>
-      {t.authorize && (
+    <>
+      <FieldGroup title="TACACS+">
+        <p className="form-help" style={{ margin: '0 0 var(--space-3) 0' }}>
+          Cisco ISE Device Admin style login: the whole exchange is obfuscated under the
+          shared secret and an ISE shell profile can assert the Plexus role. Register the
+          Plexus host as a Network Device in ISE with TACACS+ enabled.{' '}
+          <GuideLink guide="TACACS-Login">TACACS+ setup guide</GuideLink>
+        </p>
+        <SettingList>
+          <CheckboxField
+            label="Enabled"
+            checked={t.enabled}
+            onChange={(v) => setT({ enabled: v })}
+          />
+          <CheckboxField
+            label="Fallback to local"
+            checked={t.fallback_to_local}
+            onChange={(v) => setT({ fallback_to_local: v })}
+            help={FALLBACK_LOCAL_HELP}
+          />
+          <CheckboxField
+            label="Fallback on reject"
+            checked={t.fallback_on_reject}
+            onChange={(v) => setT({ fallback_on_reject: v })}
+            help={FALLBACK_REJECT_HELP}
+          />
+          <CheckboxField
+            label="Authorize (map ISE shell profile to role)"
+            checked={t.authorize}
+            onChange={(v) => setT({ authorize: v })}
+            help="Off: authenticate only, without setting the role."
+          />
+        </SettingList>
+      </FieldGroup>
+      <FieldGroup title="TACACS+ server">
+        <FormRow>
+          <TextField label="Server" value={t.server} onChange={(v) => setT({ server: v })} />
+          <NumberField label="Port" value={t.port} onChange={(v) => setT({ port: v })} />
+          <NumberField label="Timeout (s)" value={t.timeout} onChange={(v) => setT({ timeout: v })} />
+        </FormRow>
         <FormRow>
           <TextField
-            label="Authorization Service"
-            value={t.service}
-            onChange={(v) => setT({ service: v })}
-            flex="1 1 160px"
+            label="Shared Secret"
+            type="password"
+            value={t.secret}
+            onChange={(v) => setT({ secret: v })}
           />
-          <TextField
-            label="Role Attribute"
-            value={t.role_attribute}
-            onChange={(v) => setT({ role_attribute: v })}
-            flex="1 1 200px"
-            help="Custom attribute on the ISE shell profile; its value (admin or user) sets the role."
-          />
-          <NumberField
-            label="Admin priv-lvl (0 = off)"
-            value={t.admin_priv_lvl}
-            onChange={(v) => setT({ admin_priv_lvl: v })}
-          />
-          <div className="form-group" style={{ flex: '1 1 140px' }}>
-            <label className="form-label" htmlFor={`${fid}-default-role`}>Default Role</label>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-authen-type`}>Authentication Type</label>
             <select
-              id={`${fid}-default-role`}
+              id={`${fid}-authen-type`}
               className="form-select"
-              value={t.default_role ?? 'user'}
-              onChange={(e) => setT({ default_role: e.target.value })}
+              value={t.authen_type}
+              onChange={(e) => setT({ authen_type: e.target.value })}
             >
-              <option value="user">user</option>
-              <option value="admin">admin</option>
+              <option value="ascii">ASCII (interactive login, IOS default)</option>
+              <option value="pap">PAP</option>
             </select>
           </div>
         </FormRow>
-      )}
+      </FieldGroup>
       {t.authorize && (
-        <p className="form-help" style={{ marginTop: 0 }}>
-          Role precedence: <code>{t.role_attribute || 'plexus-role'}=admin|user</code> from the
-          shell profile&apos;s custom attributes, then <code>priv-lvl</code> &ge;{' '}
-          {t.admin_priv_lvl || '(off)'}, then the default role. Re-synced on every login.
-        </p>
+        <FieldGroup title="Authorization">
+          <FormRow>
+            <TextField
+              label="Authorization Service"
+              value={t.service}
+              onChange={(v) => setT({ service: v })}
+            />
+            <TextField
+              label="Role Attribute"
+              value={t.role_attribute}
+              onChange={(v) => setT({ role_attribute: v })}
+              help="Custom attribute on the ISE shell profile; its value (admin or user) sets the role."
+            />
+          </FormRow>
+          <FormRow>
+            <NumberField
+              label="Admin priv-lvl (0 = off)"
+              value={t.admin_priv_lvl}
+              onChange={(v) => setT({ admin_priv_lvl: v })}
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-default-role`}>Default Role</label>
+              <select
+                id={`${fid}-default-role`}
+                className="form-select"
+                value={t.default_role ?? 'user'}
+                onChange={(e) => setT({ default_role: e.target.value })}
+              >
+                <option value="user">user</option>
+                <option value="admin">admin</option>
+              </select>
+            </div>
+          </FormRow>
+          <p className="form-help" style={{ marginTop: 0 }}>
+            Role precedence: <code>{t.role_attribute || 'plexus-role'}=admin|user</code> from the
+            shell profile&apos;s custom attributes, then <code>priv-lvl</code> &ge;{' '}
+            {t.admin_priv_lvl || '(off)'}, then the default role. Re-synced on every login.
+          </p>
+        </FieldGroup>
       )}
-      <DefaultGroupsField
-        groups={groups}
-        selected={t.default_group_ids}
-        onChange={(ids) => setT({ default_group_ids: ids })}
-      />
-    </ProviderFieldset>
+      <FieldGroup title="New accounts">
+        <DefaultGroupsField
+          groups={groups}
+          selected={t.default_group_ids}
+          onChange={(ids) => setT({ default_group_ids: ids })}
+        />
+      </FieldGroup>
+    </>
   );
 }
 
@@ -549,136 +554,151 @@ export function LdapPanel({ draft, setDraft, groups }: PanelProps) {
     setDraft({ ...draft, ldap: { ...l, ...patch } });
 
   return (
-    <ProviderFieldset legend="LDAP">
-      <CheckboxRow>
-        <CheckboxField
-          label="Enabled"
-          checked={l.enabled}
-          onChange={(v) => setL({ enabled: v })}
-        />
-        <CheckboxField
-          label="Use SSL"
-          checked={l.use_ssl}
-          onChange={(v) => setL({ use_ssl: v })}
-        />
-        <CheckboxField
-          label="Use STARTTLS"
-          checked={l.use_starttls}
-          onChange={(v) => setL({ use_starttls: v })}
-          help="Ignored when Use SSL is on."
-        />
-        {!l.use_ssl && !l.use_starttls && (
+    <>
+      <FieldGroup title="LDAP">
+        <p className="form-help" style={{ margin: '0 0 var(--space-3) 0' }}>
+          Passwords are checked by a bind to an LDAP directory or Active Directory; groups there map to roles.{' '}
+          <GuideLink guide="Deployment-Guide#configure-ldap--active-directory-optional">LDAP setup guide</GuideLink>
+        </p>
+        <SettingList>
           <CheckboxField
-            label="Allow clear text"
-            checked={l.allow_cleartext ?? false}
-            onChange={(v) => setL({ allow_cleartext: v })}
-            help="Without SSL or STARTTLS the bind password and every user's password cross the network unencrypted. LDAP cannot be enabled that way unless this is ticked."
+            label="Enabled"
+            checked={l.enabled}
+            onChange={(v) => setL({ enabled: v })}
           />
-        )}
-        <CheckboxField
-          label="Fallback to local"
-          checked={l.fallback_to_local}
-          onChange={(v) => setL({ fallback_to_local: v })}
-          help={FALLBACK_LOCAL_HELP}
-        />
-        <CheckboxField
-          label="Fallback on reject"
-          checked={l.fallback_on_reject}
-          onChange={(v) => setL({ fallback_on_reject: v })}
-          help={FALLBACK_REJECT_HELP}
-        />
-      </CheckboxRow>
-      <FormRow>
+          <CheckboxField
+            label="Use SSL"
+            checked={l.use_ssl}
+            onChange={(v) => setL({ use_ssl: v })}
+          />
+          <CheckboxField
+            label="Use STARTTLS"
+            checked={l.use_starttls}
+            onChange={(v) => setL({ use_starttls: v })}
+            help="Ignored when Use SSL is on."
+          />
+          {!l.use_ssl && !l.use_starttls && (
+            <CheckboxField
+              label="Allow clear text"
+              checked={l.allow_cleartext ?? false}
+              onChange={(v) => setL({ allow_cleartext: v })}
+              help="Without SSL or STARTTLS the bind password and every user's password cross the network unencrypted. LDAP cannot be enabled that way unless this is ticked."
+            />
+          )}
+          <CheckboxField
+            label="Fallback to local"
+            checked={l.fallback_to_local}
+            onChange={(v) => setL({ fallback_to_local: v })}
+            help={FALLBACK_LOCAL_HELP}
+          />
+          <CheckboxField
+            label="Fallback on reject"
+            checked={l.fallback_on_reject}
+            onChange={(v) => setL({ fallback_on_reject: v })}
+            help={FALLBACK_REJECT_HELP}
+          />
+        </SettingList>
+      </FieldGroup>
+      <FieldGroup title="LDAP server">
+        <FormRow>
+          <TextField label="Server" value={l.server} onChange={(v) => setL({ server: v })} />
+          <NumberField label="Port" value={l.port} onChange={(v) => setL({ port: v })} />
+          <NumberField label="Timeout (s)" value={l.timeout} onChange={(v) => setL({ timeout: v })} />
+        </FormRow>
+        <FormRow>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-tls-verify`}>TLS Certificate Verification</label>
+            <select
+              id={`${fid}-tls-verify`}
+              className="form-select"
+              value={l.tls_verify}
+              onChange={(e) => setL({ tls_verify: e.target.value })}
+            >
+              <option value="demand">demand (verify, recommended)</option>
+              <option value="hard">hard (verify, strict)</option>
+              <option value="try">try</option>
+              <option value="allow">allow (permissive)</option>
+              <option value="never">never (no verification)</option>
+            </select>
+          </div>
+          <TextField
+            label="CA Certificate File (optional)"
+            value={l.ca_cert_file}
+            onChange={(v) => setL({ ca_cert_file: v })}
+            help="Path on the Plexus host; blank uses the system trust store."
+          />
+        </FormRow>
+      </FieldGroup>
+      <FieldGroup title="Directory search">
+        <FormRow>
+          <TextField
+            label="Bind DN"
+            value={l.bind_dn}
+            onChange={(v) => setL({ bind_dn: v })}
+            help="Service account Plexus binds as to search for users."
+          />
+          <TextField
+            label="Bind Password"
+            type="password"
+            value={l.bind_password}
+            onChange={(v) => setL({ bind_password: v })}
+          />
+        </FormRow>
+        <FormRow>
+          <TextField
+            label="Base DN"
+            value={l.base_dn}
+            onChange={(v) => setL({ base_dn: v })}
+            help="Subtree searched for user entries."
+          />
+          <TextField
+            label="User Search Filter"
+            value={l.user_search_filter}
+            onChange={(v) => setL({ user_search_filter: v })}
+            help="{username} is replaced by the login name, e.g. (sAMAccountName={username}). Must match exactly one entry."
+          />
+        </FormRow>
         <TextField
-          label="Server"
-          value={l.server}
-          onChange={(v) => setL({ server: v })}
-          flex="1 1 220px"
+          label="Username Attribute"
+          value={l.username_attribute ?? ''}
+          onChange={(v) => setL({ username_attribute: v })}
+          help="Entry attribute that names the Plexus account, e.g. sAMAccountName or uid. Blank uses the name as typed; set it when the filter matches more than one attribute. Changing it gives people who typed another form of their name a new account."
         />
-        <NumberField
-          label="Port"
-          value={l.port}
-          onChange={(v) => setL({ port: v })}
+      </FieldGroup>
+      <FieldGroup title="Roles and access groups">
+        <TextField
+          label="Admin Group DN"
+          value={l.admin_group_dn}
+          onChange={(v) => setL({ admin_group_dn: v })}
+          help="Members of this group get the admin role; re-checked on every login and by the directory re-check."
         />
-        <NumberField
-          label="Timeout (s)"
-          value={l.timeout}
-          onChange={(v) => setL({ timeout: v })}
-        />
-        <div className="form-group" style={{ flex: '1 1 160px' }}>
-          <label className="form-label" htmlFor={`${fid}-tls-verify`}>TLS Certificate Verification</label>
-          <select
-            id={`${fid}-tls-verify`}
-            className="form-select"
-            value={l.tls_verify}
-            onChange={(e) => setL({ tls_verify: e.target.value })}
-          >
-            <option value="demand">demand (verify, recommended)</option>
-            <option value="hard">hard (verify, strict)</option>
-            <option value="try">try</option>
-            <option value="allow">allow (permissive)</option>
-            <option value="never">never (no verification)</option>
-          </select>
+        <SettingList>
+          <NumberField
+            label="Directory re-check (min)"
+            value={l.recheck_interval_minutes ?? 60}
+            min={0}
+            max={1440}
+            onChange={(v) => setL({ recheck_interval_minutes: v })}
+            help="How often signed-in LDAP accounts are checked against the directory with the service account (Bind DN). An account whose entry is gone or disabled there is disabled here. 0 turns it off; otherwise 5 to 1440."
+          />
+        </SettingList>
+        <div style={{ marginTop: 'var(--space-4)' }}>
+          <DefaultGroupsField
+            groups={groups}
+            selected={l.default_group_ids}
+            onChange={(ids) => setL({ default_group_ids: ids })}
+          />
         </div>
-        <TextField
-          label="CA Certificate File (optional)"
-          value={l.ca_cert_file}
-          onChange={(v) => setL({ ca_cert_file: v })}
-          flex="1 1 220px"
-          help="Path on the Plexus host; blank uses the system trust store."
-        />
-      </FormRow>
-      <TextField
-        label="Bind DN"
-        value={l.bind_dn}
-        onChange={(v) => setL({ bind_dn: v })}
-        help="Service account Plexus binds as to search for users."
-      />
-      <TextField
-        label="Bind Password"
-        type="password"
-        value={l.bind_password}
-        onChange={(v) => setL({ bind_password: v })}
-      />
-      <TextField
-        label="Base DN"
-        value={l.base_dn}
-        onChange={(v) => setL({ base_dn: v })}
-        help="Subtree searched for user entries."
-      />
-      <TextField
-        label="User Search Filter"
-        value={l.user_search_filter}
-        onChange={(v) => setL({ user_search_filter: v })}
-        help="{username} is replaced by the login name, e.g. (sAMAccountName={username}). Must match exactly one entry."
-      />
-      <TextField
-        label="Username Attribute"
-        value={l.username_attribute ?? ''}
-        onChange={(v) => setL({ username_attribute: v })}
-        help="Entry attribute that names the Plexus account, e.g. sAMAccountName or uid. Blank uses the name as typed; set it when the filter matches more than one attribute. Changing it gives people who typed another form of their name a new account."
-      />
-      <TextField
-        label="Admin Group DN"
-        value={l.admin_group_dn}
-        onChange={(v) => setL({ admin_group_dn: v })}
-        help="Members of this group get the admin role; re-checked on every login and by the directory re-check."
-      />
-      <NumberField
-        label="Directory re-check (min)"
-        value={l.recheck_interval_minutes ?? 60}
-        min={0}
-        max={1440}
-        onChange={(v) => setL({ recheck_interval_minutes: v })}
-        flex="0 1 220px"
-        help="How often signed-in LDAP accounts are checked against the directory with the service account (Bind DN). An account whose entry is gone or disabled there is disabled here. 0 turns it off; otherwise 5 to 1440."
-      />
-      <DefaultGroupsField
-        groups={groups}
-        selected={l.default_group_ids}
-        onChange={(ids) => setL({ default_group_ids: ids })}
-      />
-    </ProviderFieldset>
+      </FieldGroup>
+    </>
+  );
+}
+
+function OnOffBadge({ on }: { on: boolean }) {
+  return (
+    <Badge tone={on ? 'success' : 'neutral'} size="sm">
+      {on ? 'On' : 'Off'}
+    </Badge>
   );
 }
 
@@ -694,158 +714,144 @@ export function OidcPanel({ draft, setDraft, groups }: PanelProps) {
   const result = test.data;
 
   return (
-    <ProviderFieldset legend="Single sign-on (OpenID Connect)">
-      <p className="form-help" style={{ marginTop: 0 }}>
-        Adds a sign-in button that sends the browser to your identity provider (Entra ID, Okta,
-        Keycloak and others). The password form and the local break-glass admin keep working.
-        Register Plexus at the provider as a web application with the redirect URI below.
-      </p>
-      <CheckboxRow>
-        <CheckboxField label="Enabled" checked={o.enabled} onChange={(v) => setO({ enabled: v })} />
-        <CheckboxField
-          label="Lead with SSO on the login page"
-          checked={o.primary}
-          onChange={(v) => setO({ primary: v })}
-          help="The password form folds behind “Use a local account”."
-        />
-        <CheckboxField
-          label="Sync access groups on every login"
-          checked={o.sync_groups}
-          onChange={(v) => setO({ sync_groups: v })}
-          help="Sets the account's groups to the defaults plus every mapped group in the token."
-        />
-        <CheckboxField
-          label="Allow unverified email"
-          checked={o.allow_unverified_email ?? false}
-          onChange={(v) => setO({ allow_unverified_email: v })}
-          help="Only when the username claim is email: accept a token without email_verified. Leave off unless the provider never sends it and people cannot edit their address."
-        />
-      </CheckboxRow>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-redirect`}>Redirect URI to register</label>
-        <div style={{ display: 'flex', gap: '0.5rem' }}>
-          <input
-            id={`${fid}-redirect`}
-            className="form-input"
-            readOnly
-            value={result?.redirect_uri || redirectUri}
-            aria-describedby={`${fid}-redirect-help`}
+    <Disclosure
+      title="OpenID Connect"
+      badge={<OnOffBadge on={o.enabled} />}
+      summary="Entra ID, Okta, Keycloak and others"
+      defaultOpen={o.enabled}
+    >
+      <div role="group" aria-label="Single sign-on (OpenID Connect)">
+        <p className="form-help" style={{ margin: '0 0 var(--space-4) 0' }}>
+          Adds a sign-in button that sends the browser to your identity provider (Entra ID, Okta,
+          Keycloak and others). The password form and the local break-glass admin keep working.
+          Register Plexus at the provider as a web application with the redirect URI below.{' '}
+          <GuideLink guide="Single-Sign-On-OIDC">OpenID Connect setup guide</GuideLink>
+        </p>
+        <SsoBasicFields value={o} onChange={setO} source="token">
+          <CheckboxField
+            label="Allow unverified email"
+            checked={o.allow_unverified_email ?? false}
+            onChange={(v) => setO({ allow_unverified_email: v })}
+            help="Only when the username claim is email: accept a token without email_verified. Leave off unless the provider never sends it and people cannot edit their address."
           />
-          <CopyButton text={result?.redirect_uri || redirectUri} />
-        </div>
-        <div className="form-help" id={`${fid}-redirect-help`}>
-          Sign-in uses only the saved redirect URI. Behind a proxy that changes the host name, type the
-          public one in the Redirect URI field below.
-        </div>
+        </SsoBasicFields>
+        <FieldGroup title="Register at the provider">
+          <CopyField
+            label="Redirect URI to register"
+            value={result?.redirect_uri || redirectUri}
+            help="Sign-in uses only the saved redirect URI. Behind a proxy that changes the host name, type the public one in the Redirect URI field below."
+          />
+          {o.enabled && !o.redirect_uri.trim() && (
+            <SsoUnsavedNotice what="The redirect URI is" protocol="OIDC" shown="the value" />
+          )}
+        </FieldGroup>
+        <FieldGroup title="Provider">
+          <FormRow>
+            <TextField
+              label="Issuer"
+              value={o.issuer}
+              onChange={(v) => setO({ issuer: v })}
+              wide
+              placeholder="https://idp.example.com/realms/plexus"
+              help="Must equal the issuer in the provider's discovery document exactly."
+            />
+            <TextField
+              label="Client ID"
+              value={o.client_id}
+              onChange={(v) => setO({ client_id: v })}
+              autoComplete="off"
+            />
+            <TextField
+              label="Client Secret"
+              type="password"
+              value={o.client_secret}
+              onChange={(v) => setO({ client_secret: v })}
+              autoComplete="new-password"
+              help="Stored encrypted. Leave empty for a public client."
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-auth-method`}>Token Endpoint Auth</label>
+              <select
+                id={`${fid}-auth-method`}
+                className="form-select"
+                value={o.token_auth_method}
+                onChange={(e) => setO({ token_auth_method: e.target.value })}
+              >
+                <option value="client_secret_basic">client_secret_basic</option>
+                <option value="client_secret_post">client_secret_post</option>
+              </select>
+            </div>
+          </FormRow>
+          <div className="toolbar">
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={test.isPending || !o.issuer.trim()}
+              onClick={() => test.mutate({ issuer: o.issuer.trim(), ca_cert_file: o.ca_cert_file.trim() })}
+            >
+              {test.isPending ? 'Testing…' : 'Test connection'}
+            </button>
+            <span className="form-help" style={{ marginTop: 0 }}>
+              Fetches the discovery document and signing keys of the issuer above.
+            </span>
+          </div>
+          {test.isError && (
+            <Callout tone="danger">Connection test failed: {(test.error as Error).message}</Callout>
+          )}
+          {result && (
+            <Callout tone={result.ok ? 'success' : 'danger'}>
+              {result.ok
+                ? `Reached ${result.issuer}: ${result.key_count} signing key(s), algorithms ${result.algorithms.join(', ')}.`
+                : `Could not use ${result.issuer || 'the issuer'}: ${result.error}`}
+            </Callout>
+          )}
+        </FieldGroup>
+        <FieldGroup title="Claims">
+          <FormRow>
+            <TextField
+              label="Scopes"
+              value={o.scopes}
+              onChange={(v) => setO({ scopes: v })}
+              help="openid is always sent."
+            />
+            <TextField
+              label="Username Claim"
+              value={o.username_claim}
+              onChange={(v) => setO({ username_claim: v })}
+            />
+          </FormRow>
+          <FormRow>
+            <TextField
+              label="Display Name Claim"
+              value={o.display_name_claim}
+              onChange={(v) => setO({ display_name_claim: v })}
+            />
+            <TextField
+              label="Groups Claim"
+              value={o.groups_claim}
+              onChange={(v) => setO({ groups_claim: v })}
+            />
+          </FormRow>
+        </FieldGroup>
+        <SsoAccessFields value={o} onChange={setO} groups={groups} groupNoun="group claim value" />
+        <FieldGroup title="Advanced">
+          <FormRow>
+            <TextField
+              label="Redirect URI"
+              value={o.redirect_uri}
+              onChange={(v) => setO({ redirect_uri: v })}
+              help="Blank stores the callback path on the address you are using now."
+            />
+            <TextField
+              label="CA Certificate File (optional)"
+              value={o.ca_cert_file}
+              onChange={(v) => setO({ ca_cert_file: v })}
+              help="Path on the Plexus host for a private CA; blank uses the system trust store."
+            />
+          </FormRow>
+        </FieldGroup>
       </div>
-      {o.enabled && !o.redirect_uri.trim() && (
-        <SsoUnsavedNotice what="The redirect URI is" protocol="OIDC" shown="the value" />
-      )}
-      <FormRow>
-        <TextField
-          label="Issuer"
-          value={o.issuer}
-          onChange={(v) => setO({ issuer: v })}
-          flex="1 1 280px"
-          placeholder="https://idp.example.com/realms/plexus"
-          help="Must equal the issuer in the provider's discovery document exactly."
-        />
-        <TextField
-          label="Client ID"
-          value={o.client_id}
-          onChange={(v) => setO({ client_id: v })}
-          flex="1 1 200px"
-          autoComplete="off"
-        />
-        <TextField
-          label="Client Secret"
-          type="password"
-          value={o.client_secret}
-          onChange={(v) => setO({ client_secret: v })}
-          flex="1 1 200px"
-          autoComplete="new-password"
-          help="Stored encrypted. Leave empty for a public client."
-        />
-        <div className="form-group" style={{ flex: '1 1 200px' }}>
-          <label className="form-label" htmlFor={`${fid}-auth-method`}>Token Endpoint Auth</label>
-          <select
-            id={`${fid}-auth-method`}
-            className="form-select"
-            value={o.token_auth_method}
-            onChange={(e) => setO({ token_auth_method: e.target.value })}
-          >
-            <option value="client_secret_basic">client_secret_basic</option>
-            <option value="client_secret_post">client_secret_post</option>
-          </select>
-        </div>
-      </FormRow>
-      <FormRow>
-        <TextField
-          label="Scopes"
-          value={o.scopes}
-          onChange={(v) => setO({ scopes: v })}
-          flex="1 1 220px"
-          help="openid is always sent."
-        />
-        <TextField
-          label="Username Claim"
-          value={o.username_claim}
-          onChange={(v) => setO({ username_claim: v })}
-          flex="1 1 160px"
-        />
-        <TextField
-          label="Display Name Claim"
-          value={o.display_name_claim}
-          onChange={(v) => setO({ display_name_claim: v })}
-          flex="1 1 160px"
-        />
-        <TextField
-          label="Groups Claim"
-          value={o.groups_claim}
-          onChange={(v) => setO({ groups_claim: v })}
-          flex="1 1 160px"
-        />
-      </FormRow>
-      <SsoRoleFields value={o} onChange={setO} groupNoun="group claim value" />
-      <FormRow>
-        <TextField
-          label="Redirect URI"
-          value={o.redirect_uri}
-          onChange={(v) => setO({ redirect_uri: v })}
-          flex="1 1 280px"
-          help="Blank stores the callback path on the address you are using now."
-        />
-        <TextField
-          label="CA Certificate File (optional)"
-          value={o.ca_cert_file}
-          onChange={(v) => setO({ ca_cert_file: v })}
-          flex="1 1 220px"
-          help="Path on the Plexus host for a private CA; blank uses the system trust store."
-        />
-      </FormRow>
-      <SsoGroupFields value={o} onChange={setO} groups={groups} groupNoun="group claim value" />
-      <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          className="btn btn-sm btn-secondary"
-          disabled={test.isPending || !o.issuer.trim()}
-          onClick={() => test.mutate({ issuer: o.issuer.trim(), ca_cert_file: o.ca_cert_file.trim() })}
-        >
-          {test.isPending ? 'Testing…' : 'Test connection'}
-        </button>
-        <span className="form-help">Fetches the discovery document and signing keys of the issuer above.</span>
-      </div>
-      {test.isError && (
-        <Callout tone="danger">Connection test failed: {(test.error as Error).message}</Callout>
-      )}
-      {result && (
-        <Callout tone={result.ok ? 'success' : 'danger'}>
-          {result.ok
-            ? `Reached ${result.issuer}: ${result.key_count} signing key(s), algorithms ${result.algorithms.join(', ')}.`
-            : `Could not use ${result.issuer || 'the issuer'}: ${result.error}`}
-        </Callout>
-      )}
-    </ProviderFieldset>
+    </Disclosure>
   );
 }
 
@@ -859,66 +865,62 @@ function SsoUnsavedNotice({ what, protocol, shown }: { what: string; protocol: s
   );
 }
 
-/** The role, access group and login button settings every single sign-on
- * protocol shares (OIDC and SAML). */
+/** The switches and login button every single sign-on protocol shares (OIDC and SAML). */
+interface SsoBasicValue {
+  enabled: boolean;
+  primary: boolean;
+  sync_groups: boolean;
+  button_label: string;
+}
+
+function SsoBasicFields({
+  value,
+  onChange,
+  source,
+  children,
+}: {
+  value: SsoBasicValue;
+  onChange: (patch: Partial<SsoBasicValue>) => void;
+  /** What carries the groups: "token" (OIDC) or "assertion" (SAML). */
+  source: string;
+  /** Protocol-specific rows, after the shared switches. */
+  children?: ReactNode;
+}) {
+  return (
+    <SettingList>
+      <CheckboxField label="Enabled" checked={value.enabled} onChange={(v) => onChange({ enabled: v })} />
+      <CheckboxField
+        label="Lead with SSO on the login page"
+        checked={value.primary}
+        onChange={(v) => onChange({ primary: v })}
+        help="The password form folds behind “Use a local account”."
+      />
+      <CheckboxField
+        label="Sync access groups on every login"
+        checked={value.sync_groups}
+        onChange={(v) => onChange({ sync_groups: v })}
+        help={`Sets the account's groups to the defaults plus every mapped group in the ${source}.`}
+      />
+      {children}
+      <TextField
+        label="Button Label"
+        value={value.button_label}
+        onChange={(v) => onChange({ button_label: v })}
+        help={`At most ${OIDC_BUTTON_LABEL_MAX} characters.`}
+      />
+    </SettingList>
+  );
+}
+
+/** The role and access group settings every single sign-on protocol shares. */
 interface SsoAccessValue {
   admin_groups: string[];
   default_role: string;
   default_group_ids: number[];
   group_mappings: { group: string; access_group_id: number }[];
-  button_label: string;
 }
 
-function SsoRoleFields({
-  value,
-  onChange,
-  groupNoun,
-}: {
-  value: SsoAccessValue;
-  onChange: (patch: Partial<SsoAccessValue>) => void;
-  groupNoun: string;
-}) {
-  const fid = useId();
-  return (
-    <FormRow>
-      <div className="form-group" style={{ flex: '1 1 260px' }}>
-        <label className="form-label" htmlFor={`${fid}-admin-groups`}>Admin Groups</label>
-        <textarea
-          id={`${fid}-admin-groups`}
-          className="form-input"
-          rows={3}
-          value={value.admin_groups.join('\n')}
-          aria-describedby={`${fid}-admin-groups-help`}
-          onChange={(e) => onChange({ admin_groups: parseGroupLines(e.target.value) })}
-        />
-        <div className="form-help" id={`${fid}-admin-groups-help`}>
-          One {groupNoun} per line. Members get the admin role; re-checked on every login.
-        </div>
-      </div>
-      <div className="form-group" style={{ flex: '0 1 160px' }}>
-        <label className="form-label" htmlFor={`${fid}-default-role`}>Default Role</label>
-        <select
-          id={`${fid}-default-role`}
-          className="form-select"
-          value={value.default_role}
-          onChange={(e) => onChange({ default_role: e.target.value })}
-        >
-          <option value="user">user</option>
-          <option value="admin">admin</option>
-        </select>
-      </div>
-      <TextField
-        label="Button Label"
-        value={value.button_label}
-        onChange={(v) => onChange({ button_label: v })}
-        flex="1 1 200px"
-        help={`At most ${OIDC_BUTTON_LABEL_MAX} characters.`}
-      />
-    </FormRow>
-  );
-}
-
-function SsoGroupFields({
+function SsoAccessFields({
   value,
   onChange,
   groups,
@@ -929,8 +931,37 @@ function SsoGroupFields({
   groups: AccessGroup[];
   groupNoun: string;
 }) {
+  const fid = useId();
   return (
-    <>
+    <FieldGroup title="Roles and access groups">
+      <FormRow>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-admin-groups`}>Admin Groups</label>
+          <textarea
+            id={`${fid}-admin-groups`}
+            className="form-input"
+            rows={3}
+            value={value.admin_groups.join('\n')}
+            aria-describedby={`${fid}-admin-groups-help`}
+            onChange={(e) => onChange({ admin_groups: parseGroupLines(e.target.value) })}
+          />
+          <div className="form-help" id={`${fid}-admin-groups-help`}>
+            One {groupNoun} per line. Members get the admin role; re-checked on every login.
+          </div>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-default-role`}>Default Role</label>
+          <select
+            id={`${fid}-default-role`}
+            className="form-select"
+            value={value.default_role}
+            onChange={(e) => onChange({ default_role: e.target.value })}
+          >
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </select>
+        </div>
+      </FormRow>
       <SsoMappingsField
         mappings={value.group_mappings}
         groups={groups}
@@ -942,7 +973,7 @@ function SsoGroupFields({
         selected={value.default_group_ids}
         onChange={(ids) => onChange({ default_group_ids: ids })}
       />
-    </>
+    </FieldGroup>
   );
 }
 
@@ -972,208 +1003,191 @@ export function SamlPanel({ draft, setDraft, groups }: PanelProps) {
   }
 
   return (
-    <ProviderFieldset legend="Single sign-on (SAML 2.0)">
-      <p className="form-help" style={{ marginTop: 0 }}>
-        Adds a sign-in button that sends the browser to a SAML 2.0 identity provider (Entra ID, Okta,
-        ADFS, Keycloak and others). The IdP must sign the assertion. Register Plexus at the IdP with the
-        entity ID and ACS URL below, or give it the metadata URL.
-      </p>
-      <CheckboxRow>
-        <CheckboxField label="Enabled" checked={o.enabled} onChange={(v) => setO({ enabled: v })} />
-        <CheckboxField
-          label="Lead with SSO on the login page"
-          checked={o.primary}
-          onChange={(v) => setO({ primary: v })}
-          help="The password form folds behind “Use a local account”."
-        />
-        <CheckboxField
-          label="Sync access groups on every login"
-          checked={o.sync_groups}
-          onChange={(v) => setO({ sync_groups: v })}
-          help="Sets the account's groups to the defaults plus every mapped group in the assertion."
-        />
-      </CheckboxRow>
-      {sp.data && (
-        <FormRow>
-          {(
-            [
-              ['SP entity ID', sp.data.sp_entity_id],
-              ['ACS URL (HTTP-POST)', sp.data.acs_url],
-              ['SP metadata URL', sp.data.metadata_url],
-            ] as const
-          ).map(([label, value], i) => (
-            <div className="form-group" style={{ flex: '1 1 260px' }} key={label}>
-              <label className="form-label" htmlFor={`${fid}-sp-${i}`}>{label}</label>
-              <div style={{ display: 'flex', gap: '0.5rem' }}>
-                <input id={`${fid}-sp-${i}`} className="form-input" readOnly value={value} />
-                <CopyButton text={value} />
+    <Disclosure
+      title="SAML 2.0"
+      badge={<OnOffBadge on={o.enabled} />}
+      summary="Entra ID, Okta, ADFS, Keycloak and others"
+      defaultOpen={o.enabled}
+    >
+      <div role="group" aria-label="Single sign-on (SAML 2.0)">
+        <p className="form-help" style={{ margin: '0 0 var(--space-4) 0' }}>
+          Adds a sign-in button that sends the browser to a SAML 2.0 identity provider (Entra ID, Okta,
+          ADFS, Keycloak and others). The IdP must sign the assertion. Register Plexus at the IdP with the
+          entity ID and ACS URL below, or give it the metadata URL.{' '}
+          <GuideLink guide="Single-Sign-On-SAML">SAML setup guide</GuideLink>
+        </p>
+        <SsoBasicFields value={o} onChange={setO} source="assertion" />
+        {sp.data && (
+          <FieldGroup title="Register at the provider">
+            <CopyField label="SP entity ID" value={sp.data.sp_entity_id} />
+            <CopyField label="ACS URL (HTTP-POST)" value={sp.data.acs_url} />
+            <CopyField label="SP metadata URL" value={sp.data.metadata_url} />
+            {sp.data.configured === false && o.enabled && (
+              <SsoUnsavedNotice what="The SP entity ID and ACS URL are" protocol="SAML" shown="the values" />
+            )}
+          </FieldGroup>
+        )}
+        <FieldGroup title="Identity provider">
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-metadata-url`}>IdP Metadata URL</label>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+              <input
+                id={`${fid}-metadata-url`}
+                className="form-input"
+                value={o.idp_metadata_url}
+                placeholder="https://idp.example.com/saml/metadata"
+                onChange={(e) => setO({ idp_metadata_url: e.target.value })}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ flex: '0 0 auto' }}
+                disabled={importer.isPending || !o.idp_metadata_url.trim()}
+                onClick={() => runImport({ url: o.idp_metadata_url.trim() })}
+              >
+                Import from URL
+              </button>
+            </div>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-metadata-xml`}>Or paste IdP metadata XML</label>
+            <textarea
+              id={`${fid}-metadata-xml`}
+              className="form-input"
+              rows={3}
+              value={metadataXml}
+              onChange={(e) => setMetadataXml(e.target.value)}
+            />
+            <div style={{ marginTop: 'var(--space-2)' }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                disabled={importer.isPending || !metadataXml.trim()}
+                onClick={() => runImport({ xml: metadataXml })}
+              >
+                {importer.isPending ? 'Reading…' : 'Import pasted metadata'}
+              </button>
+            </div>
+          </div>
+          {importer.isError && <Callout tone="danger">Metadata import failed: {(importer.error as Error).message}</Callout>}
+          {imported && (
+            <Callout tone={imported.ok ? 'success' : 'danger'}>
+              {imported.ok
+                ? `Read ${imported.idp_entity_id}: ${imported.idp_certs.length} signing certificate(s). Save to keep them.`
+                : `Could not read the metadata: ${imported.error}`}
+            </Callout>
+          )}
+          <FormRow>
+            <TextField
+              label="IdP Entity ID"
+              value={o.idp_entity_id}
+              onChange={(v) => setO({ idp_entity_id: v })}
+              help="Must equal the Issuer of the IdP's assertions."
+            />
+            <TextField
+              label="IdP SSO URL"
+              value={o.idp_sso_url}
+              onChange={(v) => setO({ idp_sso_url: v })}
+              help="The HTTP-Redirect SingleSignOnService location."
+            />
+          </FormRow>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-certs`}>IdP Signing Certificates</label>
+            <textarea
+              id={`${fid}-certs`}
+              className="form-input"
+              rows={4}
+              style={{ fontFamily: 'var(--font-mono, monospace)' }}
+              value={o.idp_certs.join('\n')}
+              aria-describedby={`${fid}-certs-help`}
+              onChange={(e) => setO({ idp_certs: splitPemBlocks(e.target.value) })}
+            />
+            <div className="form-help" id={`${fid}-certs-help`}>
+              PEM, one block after another (up to {SAML_MAX_CERTS}, for a rollover).
+              {sp.data?.certs.length
+                ? ` Saved: ${sp.data.certs.map((c) => `${c.fingerprint.slice(0, 23)}… until ${c.not_after}`).join('; ')}.`
+                : ''}
+            </div>
+          </div>
+        </FieldGroup>
+        <FieldGroup title="Attributes">
+          <FormRow>
+            <TextField
+              label="Username Attribute"
+              value={o.username_attribute}
+              onChange={(v) => setO({ username_attribute: v })}
+              help="Blank uses the email attribute, else the NameID."
+            />
+            <TextField
+              label="Email Attribute"
+              value={o.email_attribute}
+              onChange={(v) => setO({ email_attribute: v })}
+            />
+          </FormRow>
+          <FormRow>
+            <TextField
+              label="Display Name Attribute"
+              value={o.display_name_attribute}
+              onChange={(v) => setO({ display_name_attribute: v })}
+            />
+            <TextField
+              label="Groups Attribute"
+              value={o.groups_attribute}
+              onChange={(v) => setO({ groups_attribute: v })}
+            />
+          </FormRow>
+          <FormRow>
+            <TextField
+              label="Subject Attribute"
+              value={o.subject_attribute ?? ''}
+              onChange={(v) => setO({ subject_attribute: v })}
+              help="Attribute that identifies the person for good; the account is bound to it. Blank uses the NameID. Set it when the IdP sends a transient NameID."
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-authn-context`}>Required Authentication Context</label>
+              <textarea
+                id={`${fid}-authn-context`}
+                className="form-input"
+                rows={2}
+                value={(o.required_authn_context ?? []).join('\n')}
+                aria-describedby={`${fid}-authn-context-help`}
+                onChange={(e) => setO({ required_authn_context: parseGroupLines(e.target.value) })}
+              />
+              <div className="form-help" id={`${fid}-authn-context-help`}>
+                One AuthnContextClassRef per line. The IdP is asked for one of them and a sign-in that used none
+                is refused. Blank accepts whatever the IdP used.
               </div>
             </div>
-          ))}
-        </FormRow>
-      )}
-      {sp.data?.configured === false && o.enabled && (
-        <SsoUnsavedNotice what="The SP entity ID and ACS URL are" protocol="SAML" shown="the values" />
-      )}
-      <FormRow>
-        <TextField
-          label="IdP Metadata URL"
-          value={o.idp_metadata_url}
-          onChange={(v) => setO({ idp_metadata_url: v })}
-          flex="1 1 320px"
-          placeholder="https://idp.example.com/saml/metadata"
-        />
-        <div className="form-group form-check-field" style={{ flex: '0 0 auto' }}>
-          <span className="form-label" aria-hidden="true">&nbsp;</span>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            disabled={importer.isPending || !o.idp_metadata_url.trim()}
-            onClick={() => runImport({ url: o.idp_metadata_url.trim() })}
-          >
-            Import from URL
-          </button>
-        </div>
-      </FormRow>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-metadata-xml`}>Or paste IdP metadata XML</label>
-        <textarea
-          id={`${fid}-metadata-xml`}
-          className="form-input"
-          rows={3}
-          value={metadataXml}
-          onChange={(e) => setMetadataXml(e.target.value)}
-        />
-        <div style={{ marginTop: '0.5rem' }}>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            disabled={importer.isPending || !metadataXml.trim()}
-            onClick={() => runImport({ xml: metadataXml })}
-          >
-            {importer.isPending ? 'Reading…' : 'Import pasted metadata'}
-          </button>
-        </div>
+          </FormRow>
+        </FieldGroup>
+        <SsoAccessFields value={o} onChange={setO} groups={groups} groupNoun="groups attribute value" />
+        <FieldGroup title="Advanced">
+          <FormRow>
+            <TextField
+              label="SP Entity ID"
+              value={o.sp_entity_id}
+              onChange={(v) => setO({ sp_entity_id: v })}
+              help="Blank stores the metadata URL on the address you are using now."
+            />
+            <TextField
+              label="ACS URL"
+              value={o.acs_url}
+              onChange={(v) => setO({ acs_url: v })}
+              help="Blank stores the ACS path on the address you are using now."
+            />
+          </FormRow>
+          <FormRow>
+            <TextField
+              label="CA Certificate File (optional)"
+              value={o.ca_cert_file}
+              onChange={(v) => setO({ ca_cert_file: v })}
+              help="For fetching metadata from a private-CA host."
+              wide
+            />
+          </FormRow>
+        </FieldGroup>
       </div>
-      {importer.isError && <Callout tone="danger">Metadata import failed: {(importer.error as Error).message}</Callout>}
-      {imported && (
-        <Callout tone={imported.ok ? 'success' : 'danger'}>
-          {imported.ok
-            ? `Read ${imported.idp_entity_id}: ${imported.idp_certs.length} signing certificate(s). Save to keep them.`
-            : `Could not read the metadata: ${imported.error}`}
-        </Callout>
-      )}
-      <FormRow>
-        <TextField
-          label="IdP Entity ID"
-          value={o.idp_entity_id}
-          onChange={(v) => setO({ idp_entity_id: v })}
-          flex="1 1 280px"
-          help="Must equal the Issuer of the IdP's assertions."
-        />
-        <TextField
-          label="IdP SSO URL"
-          value={o.idp_sso_url}
-          onChange={(v) => setO({ idp_sso_url: v })}
-          flex="1 1 280px"
-          help="The HTTP-Redirect SingleSignOnService location."
-        />
-      </FormRow>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-certs`}>IdP Signing Certificates</label>
-        <textarea
-          id={`${fid}-certs`}
-          className="form-input"
-          rows={4}
-          style={{ fontFamily: 'var(--font-mono, monospace)' }}
-          value={o.idp_certs.join('\n')}
-          aria-describedby={`${fid}-certs-help`}
-          onChange={(e) => setO({ idp_certs: splitPemBlocks(e.target.value) })}
-        />
-        <div className="form-help" id={`${fid}-certs-help`}>
-          PEM, one block after another (up to {SAML_MAX_CERTS}, for a rollover).
-          {sp.data?.certs.length
-            ? ` Saved: ${sp.data.certs.map((c) => `${c.fingerprint.slice(0, 23)}… until ${c.not_after}`).join('; ')}.`
-            : ''}
-        </div>
-      </div>
-      <FormRow>
-        <TextField
-          label="Username Attribute"
-          value={o.username_attribute}
-          onChange={(v) => setO({ username_attribute: v })}
-          flex="1 1 160px"
-          help="Blank uses the email attribute, else the NameID."
-        />
-        <TextField
-          label="Email Attribute"
-          value={o.email_attribute}
-          onChange={(v) => setO({ email_attribute: v })}
-          flex="1 1 160px"
-        />
-        <TextField
-          label="Display Name Attribute"
-          value={o.display_name_attribute}
-          onChange={(v) => setO({ display_name_attribute: v })}
-          flex="1 1 160px"
-        />
-        <TextField
-          label="Groups Attribute"
-          value={o.groups_attribute}
-          onChange={(v) => setO({ groups_attribute: v })}
-          flex="1 1 160px"
-        />
-      </FormRow>
-      <FormRow>
-        <TextField
-          label="Subject Attribute"
-          value={o.subject_attribute ?? ''}
-          onChange={(v) => setO({ subject_attribute: v })}
-          flex="1 1 200px"
-          help="Attribute that identifies the person for good; the account is bound to it. Blank uses the NameID. Set it when the IdP sends a transient NameID."
-        />
-        <div className="form-group" style={{ flex: '2 1 320px' }}>
-          <label className="form-label" htmlFor={`${fid}-authn-context`}>Required Authentication Context</label>
-          <textarea
-            id={`${fid}-authn-context`}
-            className="form-input"
-            rows={2}
-            value={(o.required_authn_context ?? []).join('\n')}
-            aria-describedby={`${fid}-authn-context-help`}
-            onChange={(e) => setO({ required_authn_context: parseGroupLines(e.target.value) })}
-          />
-          <div className="form-help" id={`${fid}-authn-context-help`}>
-            One AuthnContextClassRef per line. The IdP is asked for one of them and a sign-in that used none
-            is refused. Blank accepts whatever the IdP used.
-          </div>
-        </div>
-      </FormRow>
-      <SsoRoleFields value={o} onChange={setO} groupNoun="groups attribute value" />
-      <FormRow>
-        <TextField
-          label="SP Entity ID"
-          value={o.sp_entity_id}
-          onChange={(v) => setO({ sp_entity_id: v })}
-          flex="1 1 240px"
-          help="Blank stores the metadata URL on the address you are using now."
-        />
-        <TextField
-          label="ACS URL"
-          value={o.acs_url}
-          onChange={(v) => setO({ acs_url: v })}
-          flex="1 1 240px"
-          help="Blank stores the ACS path on the address you are using now."
-        />
-        <TextField
-          label="CA Certificate File (optional)"
-          value={o.ca_cert_file}
-          onChange={(v) => setO({ ca_cert_file: v })}
-          flex="1 1 220px"
-          help="For fetching metadata from a private-CA host."
-        />
-      </FormRow>
-      <SsoGroupFields value={o} onChange={setO} groups={groups} groupNoun="groups attribute value" />
-    </ProviderFieldset>
+    </Disclosure>
   );
 }
 
@@ -1194,11 +1208,13 @@ function SsoMappingsField({
     <div className="form-group">
       <span className="form-label" id={id}>Group Mappings</span>
       {mappings.length === 0 && (
-        <div className="form-help">No mappings. With access group sync on, a mapping adds an access group for a {groupNoun}.</div>
+        <div className="form-help" style={{ marginTop: 0 }}>
+          No mappings. With access group sync on, a mapping adds an access group for a {groupNoun}.
+        </div>
       )}
       {mappings.map((m, i) => (
         <div key={i} className="form-row" role="group" aria-labelledby={id}>
-          <div className="form-group" style={{ flex: '1 1 220px' }}>
+          <div className="form-group">
             <label className="form-label" htmlFor={`${id}-group-${i}`}>{nounLabel}</label>
             <input
               id={`${id}-group-${i}`}
@@ -1207,7 +1223,7 @@ function SsoMappingsField({
               onChange={(e) => onChange(updateMapping(mappings, i, { group: e.target.value }))}
             />
           </div>
-          <div className="form-group" style={{ flex: '1 1 200px' }}>
+          <div className="form-group">
             <label className="form-label" htmlFor={`${id}-ag-${i}`}>Access group</label>
             <select
               id={`${id}-ag-${i}`}
@@ -1221,20 +1237,22 @@ function SsoMappingsField({
               ))}
             </select>
           </div>
-          <div className="form-group form-check-field" style={{ flex: '0 0 auto' }}>
+          <div className="form-group form-check-field">
             <span className="form-label" aria-hidden="true">&nbsp;</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              aria-label={`Remove mapping ${m.group || i + 1}`}
-              onClick={() => onChange(removeMapping(mappings, i))}
-            >
-              Remove
-            </button>
+            <div>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                aria-label={`Remove mapping ${m.group || i + 1}`}
+                onClick={() => onChange(removeMapping(mappings, i))}
+              >
+                Remove
+              </button>
+            </div>
           </div>
         </div>
       ))}
-      <div>
+      <div style={{ marginTop: 'var(--space-2)' }}>
         <button
           type="button"
           className="btn btn-sm btn-secondary"
@@ -1482,39 +1500,21 @@ function ServiceCredentialsSection() {
     });
   };
 
-  if (list.isError && !list.data)
-    return (
-      <QueryError what="service credentials" query={list} />
-    );
-  if (!list.data) return <LoadingState />;
+  const addButton = (
+    <button type="button" className="btn btn-sm btn-primary" onClick={() => openEditor(null)}>
+      + Add Service Credential
+    </button>
+  );
 
   return (
-    <div>
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'flex-start',
-          gap: '0.75rem',
-          marginBottom: '0.75rem',
-        }}
-      >
-        <p className="card-description" style={{ margin: 0 }}>
-          Service credentials are used by Plexus itself for monitoring polls and
-          scheduled discovery. They are administered separately from per-user
-          credentials and can only be created or modified by admins.
-        </p>
-        <button
-          type="button"
-          className="btn btn-sm btn-primary"
-          style={{ flex: '0 0 auto' }}
-          onClick={() => openEditor(null)}
-        >
-          + Add Service Credential
-        </button>
-      </div>
-
-      {list.data.length === 0 ? (
+    <SectionCard
+      title="Service credentials"
+      description="Service credentials are used by Plexus itself for monitoring polls and scheduled discovery. They are administered separately from per-user credentials and can only be created or modified by admins."
+      actions={list.data ? addButton : undefined}
+    >
+      {list.isError && !list.data && <QueryError what="service credentials" query={list} />}
+      {!list.data && !list.isError && <LoadingState />}
+      {list.data && (list.data.length === 0 ? (
         <EmptyState compact message="No service credentials yet." />
       ) : (
         <DataTable compact aria-label="Service credentials">
@@ -1559,7 +1559,7 @@ function ServiceCredentialsSection() {
             ))}
           </tbody>
         </DataTable>
-      )}
+      ))}
       <StatusLine status={status} />
 
       {editing !== undefined && (
@@ -1573,7 +1573,7 @@ function ServiceCredentialsSection() {
           }}
         />
       )}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -1582,20 +1582,14 @@ export function AuthTab({ capabilities }: { capabilities: AdminCapabilities }) {
 
   return (
     <div className="stack">
-      <SectionCard title="Login Rules">
+      <SectionCard title="Login rules">
         <LoginRulesForm />
       </SectionCard>
-      <SectionCard
-        title={`Authentication (providers: ${capabilities.auth_providers.join(', ')})`}
-      >
-        {groups.isError && !groups.data && (
-          <QueryError what="access groups" query={groups} />
-        )}
-        <AuthConfigForm groups={groups.data || []} />
-      </SectionCard>
-      <SectionCard title="Service Credentials">
-        <ServiceCredentialsSection />
-      </SectionCard>
+      {groups.isError && !groups.data && (
+        <QueryError what="access groups" query={groups} />
+      )}
+      <AuthConfigForm groups={groups.data || []} providers={capabilities.auth_providers} />
+      <ServiceCredentialsSection />
     </div>
   );
 }

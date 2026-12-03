@@ -24,6 +24,7 @@ has its own guide, this page gives a short summary and the link.
 | **Users** | Local user accounts, their role, access groups and passwords |
 | **Access Groups** | Which features (and devices) a group of users may use |
 | **Authentication** | Login rules, sign-in provider, service credentials |
+| **Security Check** | Warnings about settings that weaken the install; read-only |
 | **Logging** | Forwarding of the application log to syslog |
 | **SIEM** | Forwarding of audit events to a SIEM |
 | **Discovery** | Topology discovery and STP polling schedules, STP root policies |
@@ -255,27 +256,9 @@ to present it.
   it. In `PUT /api/admin/auth-config`, `radius.enforce_message_authenticator`
   and `ldap.port`, `ldap.use_ssl`, `ldap.allow_cleartext` and
   `ldap.username_attribute` keep their saved value when left out.
-- **Security check.** **Settings > Security Check** (admin) shows the
-  security-related settings Plexus is running with, grouped as
-  transport, session cookie, CORS and API authentication, and lists
-  warnings for the running configuration above them; **Check again**
-  runs it again. The same check is `GET /api/admin/security-check`
-  (admin). For sign-in it warns while
-  RADIUS is enabled without **Require Message-Authenticator**
-  (CVE-2024-3596), while LDAP is enabled without **Use SSL** or **Use
-  STARTTLS** or with certificate verification below `demand`, while the
-  LDAP user search filter matches the sign-in name against more than one
-  attribute with no **Username Attribute** set, while OIDC names accounts
-  by `email` with **Allow unverified email** on, while a provider's
-  default role is `admin`, and while the session cookie is issued without
-  `Secure`. It also names the secret variables that have nothing ticked
-  under **Usable by**, which every user who can run a job may use
-  ([jobs.md](jobs.md#who-may-use-a-secret-variable)); the first ten names
-  are listed and the rest counted. In the same way it names the active AI
-  access tokens that have no expiry date
-  ([ai-access.md](ai-access.md#creating-and-revoking-tokens)). `cookies.session_cookie_secure` is the flag the
-  cookie really carries (`APP_COOKIE_SECURE` or `APP_HTTPS`), at sign-in
-  and on every refresh.
+- **Security check.** The sign-in settings that weaken the install are
+  listed under **Settings > Security Check**
+  ([Security Check](#security-check), below).
 - **Server address check.** An enabled RADIUS, TACACS+ or LDAP server
   passes the outbound address guard
   ([webhooks.md](webhooks.md#outbound-address-check)) when a save turns it
@@ -504,6 +487,31 @@ to present it.
 - **Service Credentials.** **+ Add Service Credential** stores a **Name**,
   **Username**, **Password** and optional **Enable Secret** that only
   admins can create or change.
+
+### Security Check
+
+**Settings > Security Check** (admin) shows the security-related settings
+Plexus is running with, grouped as transport, session cookie, CORS and API
+authentication, and lists warnings for the running configuration above
+them; **Check again** runs it again. The same check is
+`GET /api/admin/security-check` (admin). Nothing is changed on this tab:
+fix what a warning names, then check again.
+
+For sign-in it warns while RADIUS is enabled without **Require
+Message-Authenticator** (CVE-2024-3596), while LDAP is enabled without
+**Use SSL** or **Use STARTTLS** or with certificate verification below
+`demand`, while the LDAP user search filter matches the sign-in name
+against more than one attribute with no **Username Attribute** set, while
+OIDC names accounts by `email` with **Allow unverified email** on, while a
+provider's default role is `admin`, and while the session cookie is issued
+without `Secure`. It also names the secret variables that have nothing
+ticked under **Usable by**, which every user who can run a job may use
+([jobs.md](jobs.md#who-may-use-a-secret-variable)); the first ten names
+are listed and the rest counted. In the same way it names the active AI
+access tokens that have no expiry date
+([ai-access.md](ai-access.md#creating-and-revoking-tokens)).
+`cookies.session_cookie_secure` is the flag the cookie really carries
+(`APP_COOKIE_SECURE` or `APP_HTTPS`), at sign-in and on every refresh.
 
 ### Logging
 

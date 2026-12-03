@@ -44,7 +44,7 @@ const SOURCE_OPTIONS: { key: CertSource; label: string }[] = [
   { key: 'upload', label: 'Upload from your CA' },
 ];
 
-const SECTION_STYLE = { marginTop: '1.5rem' } as const;
+const HEADING_STYLE = { margin: 'var(--space-4) 0 var(--space-2) 0' } as const;
 
 /** Expired or expiring soon as a badge; null while comfortably valid. */
 function ExpiryBadge({ notAfter }: { notAfter: string }) {
@@ -75,8 +75,8 @@ export function SyslogTlsSection({ query, tlsEnabled, requireClientCert }: {
   const data = query.data;
   return (
     <>
-      <section style={SECTION_STYLE} aria-labelledby="syslog-tls-cert-heading">
-        <h4 id="syslog-tls-cert-heading" style={{ margin: '0 0 0.5rem 0' }}>TLS certificate</h4>
+      <section aria-labelledby="syslog-tls-cert-heading">
+        <h4 id="syslog-tls-cert-heading" style={HEADING_STYLE}>TLS certificate</h4>
         <p className="form-help" style={{ marginTop: 0 }}>
           The syslog TLS receiver presents this certificate to devices. Saving, generating or removing the certificate
           or the client CA restarts the TLS receiver, which drops its open connections.
@@ -88,8 +88,8 @@ export function SyslogTlsSection({ query, tlsEnabled, requireClientCert }: {
         )}
       </section>
       {data && (
-        <section style={SECTION_STYLE} aria-labelledby="syslog-tls-ca-heading">
-          <h4 id="syslog-tls-ca-heading" style={{ margin: '0 0 0.5rem 0' }}>Client certificates (mutual TLS)</h4>
+        <section aria-labelledby="syslog-tls-ca-heading">
+          <h4 id="syslog-tls-ca-heading" style={HEADING_STYLE}>Client certificates (mutual TLS)</h4>
           <ClientCa tls={data} requireClientCert={requireClientCert} />
         </section>
       )}
@@ -130,7 +130,7 @@ function ServerCertificate({ tls, tlsEnabled }: { tls: SyslogTlsState; tlsEnable
       {cert ? (
         <>
           <CertificateDetails cert={cert} />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', margin: '0.5rem 0 1rem 0' }}>
+          <div className="toolbar" style={{ marginTop: 'var(--space-2)' }}>
             <CopyButton text={tls.cert_pem} label="Copy certificate" />
             <a className="btn btn-sm btn-secondary" href={pemDownloadHref(tls.cert_pem)} download="plexus-syslog-server.pem">
               Download certificate
@@ -155,9 +155,9 @@ function ServerCertificate({ tls, tlsEnabled }: { tls: SyslogTlsState; tlsEnable
         </p>
       )}
 
-      <h5 style={{ margin: '1rem 0 0.5rem 0' }}>{cert ? 'Replace the certificate' : 'Store a certificate'}</h5>
+      <h5 style={HEADING_STYLE}>{cert ? 'Replace the certificate' : 'Store a certificate'}</h5>
       <SegmentedControl aria-label="Certificate source" options={SOURCE_OPTIONS} value={source} onChange={setSource} />
-      <div style={{ marginTop: '0.75rem' }}>
+      <div style={{ marginTop: 'var(--space-3)' }}>
         {source === 'generate' ? (
           <GenerateCertificate tls={tls} onStatus={setStatus} />
         ) : (

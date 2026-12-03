@@ -14,9 +14,11 @@ import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { CopyButton } from '@/components/CopyButton';
 import { DataTable } from '@/components/DataTable';
+import { Disclosure } from '@/components/Disclosure';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
+import { GuideLink } from '@/components/GuideLink';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
@@ -247,7 +249,7 @@ export function RemotePollersSection() {
   const [shown, setShown] = useState<RemotePollerWithToken | null>(null);
 
   const addButton = (
-    <button type="button" className="btn btn-sm btn-primary" onClick={() => setCreating(true)}>
+    <button type="button" className="btn btn-sm btn-secondary" onClick={() => setCreating(true)}>
       Add poller
     </button>
   );
@@ -257,17 +259,18 @@ export function RemotePollersSection() {
     void alert({ message: `${what} '${poller.name}' failed: ${(e as Error).message} Try again.`, variant: 'error' });
 
   return (
-    <SectionCard title="Remote pollers">
-      <div className="stack stack-sm">
-        <p className="form-help" style={{ margin: 0 }}>
+    <SectionCard
+      title="Remote pollers"
+      actions={addButton}
+      description={
+        <>
           A remote poller runs at a remote site, polls the hosts assigned to it over SNMP and ping, and sends the
-          results here. Assign a group or a host in its Inventory form (&quot;Polled by&quot;). A poller that has not
-          checked in for{' '}
-          {query.data ? `${Math.round(query.data.offline_after_seconds / 60)} minutes` : 'a while'} raises a
-          poller_offline alert, and its hosts fail over as its Failover setting says (central by default) until it
-          has checked in again for a full poll interval. Hosts that wait for it are not reported down.
-        </p>
-        {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
+          results here. Assign a group or a host in its Inventory form (&quot;Polled by&quot;).{' '}
+          <GuideLink guide="Remote-Pollers#set-up-a-poller">Poller setup guide</GuideLink>
+        </>
+      }
+    >
+      <div className="stack stack-sm">
         {query.isLoading && <LoadingState text="Loading pollers…" />}
         {query.isError && !query.data && <QueryError what="remote pollers" query={query} />}
         {query.data && rows.length === 0 && (
@@ -275,7 +278,6 @@ export function RemotePollersSection() {
             compact
             message="No remote pollers yet."
             description="Add one for each site whose devices should be polled locally."
-            action={addButton}
           />
         )}
         {rows.length > 0 && (
@@ -415,6 +417,14 @@ export function RemotePollersSection() {
             </tbody>
           </DataTable>
         )}
+        <Disclosure title="When a poller goes offline">
+          <p className="form-help" style={{ margin: 0 }}>
+            A poller that has not checked in for{' '}
+            {query.data ? `${Math.round(query.data.offline_after_seconds / 60)} minutes` : 'a while'} raises a
+            poller_offline alert, and its hosts fail over as its Failover setting says (central by default) until it
+            has checked in again for a full poll interval. Hosts that wait for it are not reported down.
+          </p>
+        </Disclosure>
         {query.data?.allow_http && (
           <Callout tone="warning" title="Plain HTTP is allowed">
             PLEXUS_POLLER_ALLOW_HTTP is set: pollers may fetch SNMP credentials without TLS. Use it in a lab only.

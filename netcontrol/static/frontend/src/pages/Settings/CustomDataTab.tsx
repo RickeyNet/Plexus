@@ -63,9 +63,7 @@ function FieldsSection() {
   };
 
   return (
-    <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{newButton}</div>}
-
+    <SectionCard title="Custom fields" actions={newButton}>
       {fieldsQ.isError && !fieldsQ.data ? (
         <QueryError what="custom fields" query={fieldsQ} />
       ) : fieldsQ.isPending ? (
@@ -75,7 +73,6 @@ function FieldsSection() {
           compact
           message="No custom fields yet."
           description="Add a field to record something Plexus has no column for, such as an asset owner or a circuit ID."
-          action={newButton}
         />
       ) : (
         <DataTable compact aria-label="Custom fields">
@@ -138,7 +135,7 @@ function FieldsSection() {
       {editing && (
         <CustomFieldModal field={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
       )}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -184,9 +181,7 @@ function TagsSection() {
   };
 
   return (
-    <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{newButton}</div>}
-
+    <SectionCard title="Tags" actions={newButton}>
       {tagsQ.isError && !tagsQ.data ? (
         <QueryError what="tags" query={tagsQ} />
       ) : tagsQ.isPending ? (
@@ -196,7 +191,6 @@ function TagsSection() {
           compact
           message="No tags yet."
           description="Users who can edit hosts can also create tags while tagging."
-          action={newButton}
         />
       ) : (
         <DataTable compact aria-label="Tags">
@@ -250,7 +244,7 @@ function TagsSection() {
       )}
 
       {editing && <TagModal tag={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -258,18 +252,10 @@ function TagsSection() {
 export function CustomDataTab() {
   return (
     <div className="stack">
-      <SectionCard title="Custom fields">
-        <FieldsSection />
-      </SectionCard>
-      <SectionCard title="Tags">
-        <TagsSection />
-      </SectionCard>
-      <SectionCard title="Computed fields">
-        <ComputedFieldsSection />
-      </SectionCard>
-      <SectionCard title="Relationships">
-        <RelationshipsSection />
-      </SectionCard>
+      <FieldsSection />
+      <TagsSection />
+      <ComputedFieldsSection />
+      <RelationshipsSection />
     </div>
   );
 }

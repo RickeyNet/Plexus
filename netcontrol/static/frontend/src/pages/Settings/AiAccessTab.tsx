@@ -11,7 +11,6 @@ import {
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
-import { CopyButton } from '@/components/CopyButton';
 import { DataTable } from '@/components/DataTable';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
@@ -21,7 +20,8 @@ import { formatBackendDate, formatBackendDateTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { DATA_NOTICE, TokenStatus, endpointUrl, tokenStatus } from './aiAccess';
-import { CheckboxField, CheckboxRow, FormRow, NumberField } from './FormFields';
+import { CopyField } from './CopyField';
+import { CheckboxField, NumberField, SettingList } from './FormFields';
 import { McpTokenExpiryModal } from './McpTokenExpiryModal';
 import { McpTokenModal } from './McpTokenModal';
 import { SaveBar } from './SaveBar';
@@ -69,35 +69,25 @@ function EndpointSection() {
         });
       }}
     >
-      <CheckboxRow>
+      <CopyField
+        label="Endpoint URL"
+        value={url}
+        help="AI clients must be able to reach this address. Cloud-hosted connectors that need OAuth are not supported."
+      />
+
+      <SettingList>
         <CheckboxField
           label="Enable the MCP endpoint"
           checked={draft.enabled}
           onChange={(v) => setDraft({ ...draft, enabled: v })}
           help="While off, the endpoint answers 404 and no token works."
         />
-      </CheckboxRow>
-
-      <div className="form-group">
-        <span className="form-label">Endpoint URL</span>
-        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <code style={{ overflowWrap: 'anywhere' }}>{url}</code>
-          <CopyButton text={url} label="Copy URL" />
-        </div>
-        <div className="form-help">
-          AI clients must be able to reach this address. Cloud-hosted connectors that need OAuth are not
-          supported.
-        </div>
-      </div>
-
-      <FormRow>
         <NumberField
           label="Result size limit (bytes)"
           value={draft.max_result_bytes}
           min={10000}
           max={1000000}
           step={1000}
-          flex="0 1 220px"
           help="10,000 to 1,000,000. Larger results are cut short and say so."
           onChange={(v) => setDraft({ ...draft, max_result_bytes: v })}
         />
@@ -106,7 +96,6 @@ function EndpointSection() {
           value={draft.max_rows}
           min={10}
           max={1000}
-          flex="0 1 180px"
           help="10 to 1,000. Lists continue with a cursor."
           onChange={(v) => setDraft({ ...draft, max_rows: v })}
         />
@@ -115,11 +104,10 @@ function EndpointSection() {
           value={draft.calls_per_minute}
           min={1}
           max={600}
-          flex="0 1 220px"
           help="1 to 600. Further calls are refused until the minute passes."
           onChange={(v) => setDraft({ ...draft, calls_per_minute: v })}
         />
-      </FormRow>
+      </SettingList>
 
       <SaveBar
         name="AI Access"
@@ -149,8 +137,7 @@ function TokensSection() {
   const rows = tokens.data?.tokens || [];
 
   return (
-    <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{createButton}</div>}
+    <SectionCard title="Tokens" actions={rows.length > 0 ? createButton : undefined}>
 
       {tokens.isLoading && <LoadingState text="Loading tokens…" />}
       {tokens.isError && !tokens.data && <QueryError what="tokens" query={tokens} />}
@@ -190,7 +177,7 @@ function TokensSection() {
                   </td>
                   <td>{token.owner_username || 'Deleted user'}</td>
                   <td>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1)' }}>
                       {token.categories.map((category) => (
                         <Badge key={category} tone="info" size="sm">
                           {category}
@@ -206,45 +193,46 @@ function TokensSection() {
                       {STATUS_LABEL[status]}
                     </Badge>
                   </td>
-                  <td style={{ textAlign: 'right' }}>
-                    {status === 'active' && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-secondary"
-                        style={{ marginRight: '0.5rem' }}
-                        onClick={() => setChangingExpiry(token)}
-                      >
-                        Change expiry
-                      </button>
-                    )}
-                    {status !== 'revoked' && (
-                      <BusyButton
-                        className="btn btn-sm btn-danger"
-                        busy={revoking.isPending(token.id)}
-                        busyLabel="Revoking…"
-                        onClick={async () => {
-                          const agreed = await confirm({
-                            title: 'Revoke token',
-                            message: `Revoke the token '${token.name}'? Clients using it stop working at once. This cannot be undone.`,
-                            confirmLabel: 'Revoke token',
-                            confirmVariant: 'danger',
-                          });
-                          if (!agreed) return;
-                          await revoking.run(token.id, async () => {
-                            try {
-                              await revoke.mutateAsync(token.id);
-                            } catch (e) {
-                              void alert({
-                                message: `The token '${token.name}' was not revoked: ${(e as Error).message} Try again.`,
-                                variant: 'error',
-                              });
-                            }
-                          });
-                        }}
-                      >
-                        Revoke token
-                      </BusyButton>
-                    )}
+                  <td>
+                    <div className="table-actions">
+                      {status === 'active' && (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-secondary"
+                          onClick={() => setChangingExpiry(token)}
+                        >
+                          Change expiry
+                        </button>
+                      )}
+                      {status !== 'revoked' && (
+                        <BusyButton
+                          className="btn btn-sm btn-danger"
+                          busy={revoking.isPending(token.id)}
+                          busyLabel="Revoking…"
+                          onClick={async () => {
+                            const agreed = await confirm({
+                              title: 'Revoke token',
+                              message: `Revoke the token '${token.name}'? Clients using it stop working at once. This cannot be undone.`,
+                              confirmLabel: 'Revoke token',
+                              confirmVariant: 'danger',
+                            });
+                            if (!agreed) return;
+                            await revoking.run(token.id, async () => {
+                              try {
+                                await revoke.mutateAsync(token.id);
+                              } catch (e) {
+                                void alert({
+                                  message: `The token '${token.name}' was not revoked: ${(e as Error).message} Try again.`,
+                                  variant: 'error',
+                                });
+                              }
+                            });
+                          }}
+                        >
+                          Revoke token
+                        </BusyButton>
+                      )}
+                    </div>
                   </td>
                 </tr>
               );
@@ -270,7 +258,7 @@ function TokensSection() {
           onClose={() => setChangingExpiry(null)}
         />
       )}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -284,9 +272,7 @@ export function AiAccessTab() {
       <SectionCard title="MCP endpoint">
         <EndpointSection />
       </SectionCard>
-      <SectionCard title="Tokens">
-        <TokensSection />
-      </SectionCard>
+      <TokensSection />
     </div>
   );
 }

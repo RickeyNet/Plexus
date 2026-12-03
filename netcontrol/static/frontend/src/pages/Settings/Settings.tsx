@@ -13,6 +13,7 @@ import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
 import { usePathTab } from '@/lib/usePathTab';
 
+import { SectionCard } from './SectionCard';
 import { UnsavedContext, useUnsavedRegistry } from './unsaved-context';
 
 // Each tab is its own chunk, fetched when the tab is first opened. A chunk
@@ -84,107 +85,142 @@ type Tab =
   | 'plugins'
   | 'system';
 
-// One intro per tab: describe only what the tab renders.
-const TAB_HELP: Record<Tab, { title: string; text: string }> = {
+// One intro per tab: describe only what the tab renders. `guide` is the Help
+// guide (or the heading of one) that covers the tab.
+const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
   appearance: {
     title: 'Theme & Background',
+    guide: 'Administration#appearance',
     text: 'Choose the color theme and how strongly the space-depth background shows. Both are saved to this browser only.',
   },
   users: {
     title: 'User Accounts',
+    guide: 'Administration#users-roles-and-access-groups',
     text: "Create, edit and delete local user accounts, set each account's role and access groups, and reset passwords.",
   },
   'access-groups': {
     title: 'Access Groups',
+    guide: 'Administration#access-groups',
     text: 'Each group grants view or modify access to a set of features. Users get that access through the groups they belong to.',
   },
   auth: {
     title: 'Authentication',
+    guide: 'Administration#authentication',
     text: 'Set login lockout, rate limit and idle timeout rules, and choose the sign-in provider (Local, RADIUS, TACACS+ or LDAP) with its settings and default access groups. Service credentials are the logins Plexus itself uses for polling and discovery.',
   },
   'security-check': {
     title: 'Security Check',
+    guide: 'Administration#security-check',
     text: 'The security-related settings Plexus is running with, and a warning for each one that weakens it: HTTPS and cookies, CORS, API tokens, sign-in providers, open secret variables and AI access tokens that never expire. Nothing here can be changed: fix what each warning names, then check again.',
   },
   logging: {
     title: 'Syslog Forwarding',
+    guide: 'Administration#logging',
     text: 'Forward Plexus application logs to a syslog server over UDP or TCP, and send a test message to check delivery.',
   },
   siem: {
     title: 'SIEM Audit-Event Forwarding',
+    guide: 'Audit-Log#forwarding-to-a-siem',
     text: 'Forward audit events to one or more SIEM sinks. Each sink has its own protocol (UDP, TCP, TLS or HTTPS), payload format (CEF or ECS JSON) and severity floor.',
   },
   discovery: {
     title: 'Discovery & STP',
+    guide: 'Administration#discovery',
     text: 'Schedule topology discovery and STP polling, and define STP root policies that name the expected root bridge per group and VLAN.',
   },
   monitoring: {
     title: 'Monitoring Settings',
+    guide: 'Administration#monitoring',
     text: 'Turn polling and route and VPN collection on or off, and set the poll interval, retention, CPU and memory alert thresholds, and alert cooldown and escalation. Poll Now runs one poll immediately.',
   },
   netflow: {
     title: 'NetFlow / sFlow Collector',
+    guide: 'Flow-Collector',
     text: 'Turn the UDP collector for NetFlow v5/v9, IPFIX and sFlow v5 on or off, set its listen ports, and choose how long raw flows and hourly summaries are kept.',
   },
   'event-receivers': {
     title: 'Syslog & SNMP Trap Receivers',
+    guide: 'Administration#syslog--traps',
     text: 'Turn the UDP receivers for device syslog messages and SNMP traps on or off and set their ports; enabled receivers start with Plexus. Choose what received syslog messages trigger: alerts, a config backup, an immediate re-poll. Received events appear in Monitoring > Events.',
   },
   notifications: {
     title: 'Alert Notification Channels',
+    guide: 'Alert-Notification-Channels',
     text: 'Send monitoring alerts to email, PagerDuty, a JSON webhook, Microsoft Teams, or the Slack and Webex ChatOps bots. Alert rules pick their own channels; alerts without a rule go to the channels marked Default.',
   },
   webhooks: {
     title: 'Event Webhooks',
+    guide: 'Event-Webhooks',
     text: 'Send a signed HTTP request to a URL whenever a host, group, IPAM prefix or address, VLAN, VRF, credential, config backup or job is created, updated or deleted. Each webhook picks its objects, actions and optional groups; Deliveries shows every attempt and can send one again.',
   },
   features: {
     title: 'Feature Visibility',
+    guide: 'Administration#features',
     text: 'Choose which features appear in the navigation for every user, admins included. Hiding a feature removes it from the menu; it does not disable it.',
   },
   'custom-data': {
     title: 'Custom Fields & Tags',
+    guide: 'Custom-Fields-and-Tags',
     text: 'Define extra fields and tags for hosts, groups and IPAM prefixes. Values are set on the object itself.',
   },
   'device-model': {
     title: 'Device Model',
+    guide: 'Device-Model',
     text: 'Curate the manufacturers, device types, roles and lifecycle statuses that hosts link to. Discovery adds manufacturers and device types it finds; a value set by hand on a host is never overwritten. Sites are managed on the Geolocation page.',
   },
   'validation-rules': {
     title: 'Data Validation Rules',
+    guide: 'Data-Validation-Rules',
     text: 'Require values to follow your conventions: a pattern, a length, a number range or a value at all. Rules are checked on the server whenever a host, group, IPAM prefix or address, VLAN, VRF or custom field value is saved in Plexus; discovery and syncs are not checked. Check existing data lists the stored objects that break a rule.',
   },
   'export-templates': {
     title: 'Export Templates',
+    guide: 'Export-Templates',
     text: 'Write Jinja2 templates that turn a list of hosts, IPAM prefixes or IP addresses, VLANs, circuits or sites into a file: a CSV for another tool, a configuration snippet, anything text. Each template appears in the Export menu of its list and renders only the objects the user may see, with the list\'s filters.',
   },
   'git-sources': {
     title: 'Git Sources',
+    guide: 'Git-Data-Sources',
     text: 'Keep templates, Ansible playbooks and config contexts in Git repositories. Each sync imports the branch head by folder (templates/, playbooks/, config_contexts/); imported records are read-only in Plexus, show their file and commit, and are removed when their file leaves the repository.',
   },
   'secrets-providers': {
     title: 'Secrets Providers',
+    guide: 'Secrets-Providers',
     text: 'Connect HashiCorp Vault, AWS Secrets Manager or Azure Key Vault. Credentials and secret variables can then hold a reference (provider, path, key) instead of a stored value; Plexus reads the value when it is used and never shows it. Test checks one reference.',
   },
   chatops: {
     title: 'ChatOps',
+    guide: 'ChatOps',
     text: 'Run Plexus commands from Slack, Webex and Microsoft Teams, or use a trusted Matrix or Session relay for read-only commands. Set up each bot, map chat users to Plexus accounts, and review every command received.',
   },
   'ai-access': {
     title: 'AI Access',
+    guide: 'AI-Access-MCP',
     text: 'Let AI clients such as Claude read Plexus data through a read-only MCP endpoint: turn the endpoint on, set its limits, and create or revoke the tokens clients sign in with. Each token is limited to the data categories you choose and to what its owner can see, and every call is written to the audit log.',
   },
   plugins: {
     title: 'Plugins',
+    guide: 'Plugin-Development#enabling-a-plugin',
     text: 'Plugins installed on the server, with their version, status and any load or startup error. Only plugins named in the PLEXUS_PLUGINS setting load; each is gated by its own feature key, granted in Access Groups.',
   },
   system: {
     title: 'System & Updates',
+    guide: 'Administration#system',
     text: 'See the running version, choose the update channel, check for updates, and install or roll back an update through the host updater. Job history sets how long finished jobs are kept.',
   },
 };
 
 type TabItem = { key: Tab; label: string };
+
+// Monitoring holds four unrelated blocks, one per view: /settings/monitoring/<view>.
+type MonitoringView = 'polling' | 'certificates' | 'remote-pollers' | 'server-agents';
+const MONITORING_VIEWS: { key: MonitoringView; label: string }[] = [
+  { key: 'polling', label: 'Polling and alerts' },
+  { key: 'certificates', label: 'Certificates' },
+  { key: 'remote-pollers', label: 'Remote pollers' },
+  { key: 'server-agents', label: 'Linux server agents' },
+];
+const MONITORING_VIEW_KEYS = MONITORING_VIEWS.map((v) => v.key);
 
 // The admin sections, grouped for the side navigation.
 const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
@@ -254,23 +290,26 @@ export function Settings() {
     TAB_KEYS,
     'appearance',
     !auth.data ? undefined : isAdmin ? TAB_KEYS : NON_ADMIN_KEYS,
+    ['monitoring'],
   );
   const unsaved = useUnsavedRegistry();
   const { confirm } = useDialogs();
 
   // Switching tabs unmounts the open form, so ask before dropping its edits.
+  async function confirmLeave(): Promise<boolean> {
+    const forms = unsaved.labels();
+    if (forms.length === 0) return true;
+    return confirm({
+      title: 'Discard unsaved changes',
+      message: `${forms.join(', ')} ${forms.length === 1 ? 'has' : 'have'} unsaved changes. Leave this tab and discard them?`,
+      confirmLabel: 'Discard changes',
+      cancelLabel: 'Keep editing',
+    });
+  }
+
   async function selectTab(next: Tab) {
     if (next === tab) return;
-    const forms = unsaved.labels();
-    if (forms.length > 0) {
-      const ok = await confirm({
-        title: 'Discard unsaved changes',
-        message: `${forms.join(', ')} ${forms.length === 1 ? 'has' : 'have'} unsaved changes. Leave this tab and discard them?`,
-        confirmLabel: 'Discard changes',
-        cancelLabel: 'Keep editing',
-      });
-      if (!ok) return;
-    }
+    if (!(await confirmLeave())) return;
     navigateToTab(next);
   }
 
@@ -290,7 +329,7 @@ export function Settings() {
 
         <TabBar tabs={NON_ADMIN_TABS} active={tab} onChange={(next) => void selectTab(next)} aria-label="Settings sections" />
 
-        <div className="card card-sm">
+        <div className="card settings-panel">
           <Suspense fallback={<PageLoader />}>
             <AppearanceTab />
           </Suspense>
@@ -333,8 +372,14 @@ export function Settings() {
         <SettingsNav active={tab} onSelect={(next) => void selectTab(next)} />
 
         <UnsavedContext.Provider value={unsaved}>
-          <div className="card card-sm side-nav-main">
-            <PageHelp pageKey={`settings.${tab}`} title={TAB_HELP[tab].title} text={TAB_HELP[tab].text} />
+          <div className="card settings-panel side-nav-main">
+            <PageHelp
+              variant="heading"
+              pageKey={`settings.${tab}`}
+              title={TAB_HELP[tab].title}
+              text={TAB_HELP[tab].text}
+              guide={TAB_HELP[tab].guide}
+            />
             <Suspense fallback={<PageLoader />}>
               {tab === 'appearance' && <AppearanceTab />}
               {tab === 'users' && <UsersTab />}
@@ -344,14 +389,7 @@ export function Settings() {
               {tab === 'logging' && <LoggingTab />}
               {tab === 'siem' && <SiemTab />}
               {tab === 'discovery' && <DiscoveryTab />}
-              {tab === 'monitoring' && (
-                <div className="stack">
-                  <MonitoringTab />
-                  <CertificateSettingsSection />
-                  <RemotePollersSection />
-                  <ServerAgentsSection />
-                </div>
-              )}
+              {tab === 'monitoring' && <MonitoringSettings confirmLeave={confirmLeave} />}
               {tab === 'netflow' && <NetFlowTab />}
               {tab === 'event-receivers' && <EventReceiversTab />}
               {tab === 'notifications' && <NotificationsTab />}
@@ -371,20 +409,44 @@ export function Settings() {
                   <SystemTab />
                   {/* Outside SystemTab so an updater error does not hide these. */}
                   <HostMonitorSection />
-                  <section>
-                    <h4 style={{ margin: '0 0 0.5rem 0' }}>Job history</h4>
-                    <JobRetentionSection />
-                  </section>
-                  <section>
-                    <h4 style={{ margin: '0 0 0.5rem 0' }}>Change log</h4>
-                    <ChangeLogRetentionSection />
-                  </section>
+                  <SectionCard title="Data retention">
+                    <div className="stack">
+                      <JobRetentionSection />
+                      <ChangeLogRetentionSection />
+                    </div>
+                  </SectionCard>
                 </div>
               )}
             </Suspense>
           </div>
         </UnsavedContext.Provider>
       </div>
+    </div>
+  );
+}
+
+function MonitoringSettings({ confirmLeave }: { confirmLeave: () => Promise<boolean> }) {
+  const [view, navigateToView] = usePathTab('/settings/monitoring', MONITORING_VIEW_KEYS, 'polling');
+
+  async function selectView(next: MonitoringView) {
+    if (next === view) return;
+    if (!(await confirmLeave())) return;
+    navigateToView(next);
+  }
+
+  return (
+    <div className="stack">
+      <TabBar
+        size="sm"
+        tabs={MONITORING_VIEWS}
+        active={view}
+        onChange={(next) => void selectView(next)}
+        aria-label="Monitoring settings"
+      />
+      {view === 'polling' && <MonitoringTab />}
+      {view === 'certificates' && <CertificateSettingsSection />}
+      {view === 'remote-pollers' && <RemotePollersSection />}
+      {view === 'server-agents' && <ServerAgentsSection />}
     </div>
   );
 }

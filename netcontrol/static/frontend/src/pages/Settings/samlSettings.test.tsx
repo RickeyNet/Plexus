@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthConfig, SamlConfig } from '@/api/settings';
@@ -99,7 +100,7 @@ describe('SamlPanel', () => {
   });
 
   it('renders the SP values, IdP fields, attributes and mappings', () => {
-    const html = renderToStaticMarkup(<SamlPanel draft={draft} setDraft={() => {}} groups={groups} />);
+    const html = renderToStaticMarkup(<MemoryRouter><SamlPanel draft={draft} setDraft={() => {}} groups={groups} /></MemoryRouter>);
     expect(html).toContain('Single sign-on (SAML 2.0)');
     expect(html).toContain('value="https://plexus.example.com/api/auth/saml/acs"');
     expect(html).toContain('value="https://idp.example.com/saml"');
@@ -116,7 +117,7 @@ describe('SamlPanel', () => {
       ...state.importer,
       data: { ok: false, error: 'the IdP metadata has no signing certificate', idp_certs: [] },
     };
-    const html = renderToStaticMarkup(<SamlPanel draft={draft} setDraft={() => {}} groups={groups} />);
+    const html = renderToStaticMarkup(<MemoryRouter><SamlPanel draft={draft} setDraft={() => {}} groups={groups} /></MemoryRouter>);
     expect(html).toContain('the IdP metadata has no signing certificate');
   });
 

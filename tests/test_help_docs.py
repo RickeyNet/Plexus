@@ -123,14 +123,17 @@ def test_the_docker_image_ships_every_guide() -> None:
 
 
 def test_every_page_help_banner_names_a_guide_that_exists() -> None:
-    """``<PageHelp guide="Page#heading">`` links resolve to a page and heading."""
+    """Guide links resolve to a page and heading: ``guide="Page#heading"`` on
+    ``<PageHelp>`` and ``<GuideLink>``, and ``guide: 'Page#heading'`` in a
+    table of pages (the Settings tabs)."""
     src = REPO_ROOT / "netcontrol" / "static" / "frontend" / "src"
     named = [
         (path.relative_to(src).as_posix(), guide)
         for path in src.rglob("*.tsx")
-        for guide in re.findall(r'\sguide="([^"]+)"', path.read_text(encoding="utf-8"))
+        for guide in re.findall(r"""\sguide(?:=|:\s*)["']([^"']+)["']""", path.read_text(encoding="utf-8"))
     ]
     assert named
+    assert any(where == "pages/Settings/Settings.tsx" for where, _ in named)
     broken = []
     for where, guide in named:
         name, _, anchor = guide.partition("#")

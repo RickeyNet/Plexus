@@ -1,5 +1,6 @@
 import type { UpdateProgress } from '@/api/adminUpdates';
 import { BusyButton } from '@/components/BusyButton';
+import { Callout, type CalloutTone } from '@/components/Callout';
 import { ProgressBar } from '@/components/ProgressBar';
 import { formatBackendDateTime, formatClock } from '@/lib/datetime';
 
@@ -8,7 +9,7 @@ import { type UpdateStepState, type UpdateStepsModel, updateStepsModel } from '.
 export const AGENT_MISSING =
   'Host updater not installed — run deploy/bootstrap.sh on the server to enable in-app installs.';
 
-const mutedSmall = { fontSize: '0.78rem' } as const;
+const mutedSmall = { fontSize: 'var(--text-xs)' } as const;
 
 const STEP_STATE_TEXT: Record<UpdateStepState, string> = {
   done: 'Done',
@@ -19,7 +20,7 @@ const STEP_STATE_TEXT: Record<UpdateStepState, string> = {
 
 function StepIcon({ state }: { state: UpdateStepState }) {
   const box = {
-    width: '1rem',
+    width: 'var(--space-4)',
     display: 'inline-flex',
     justifyContent: 'center',
     flex: '0 0 auto',
@@ -48,8 +49,8 @@ function StepIcon({ state }: { state: UpdateStepState }) {
 export function UpdateSteps({ model }: { model: UpdateStepsModel }) {
   const total = model.steps.length;
   return (
-    <div style={{ display: 'grid', gap: '0.4rem' }}>
-      <div style={{ fontSize: '0.85rem', fontWeight: 600 }}>{model.summary}</div>
+    <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+      <div style={{ fontSize: 'var(--text-sm)', fontWeight: 600 }}>{model.summary}</div>
       <ProgressBar
         value={(model.done / total) * 100}
         tone={model.tone}
@@ -58,7 +59,7 @@ export function UpdateSteps({ model }: { model: UpdateStepsModel }) {
       />
       <ol
         aria-label="Update steps"
-        style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: '0.25rem' }}
+        style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gap: 'var(--space-1)' }}
       >
         {model.steps.map((step) => (
           <li
@@ -67,8 +68,8 @@ export function UpdateSteps({ model }: { model: UpdateStepsModel }) {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: '0.5rem',
-              fontSize: '0.85rem',
+              gap: 'var(--space-2)',
+              fontSize: 'var(--text-sm)',
               fontWeight: step.state === 'active' || step.state === 'failed' ? 600 : undefined,
               color: step.state === 'pending' ? 'var(--text-muted)' : undefined,
             }}
@@ -133,44 +134,36 @@ export function UpdateProgressPanel({
   } else {
     statusLine = 'No update has been run from the UI yet.';
   }
-  const tone =
-    busy ? 'var(--primary)' : result?.status === 'failed' ? 'var(--danger)' : 'var(--border)';
+  const tone: CalloutTone =
+    busy ? 'info' : result?.status === 'failed' ? 'danger' : result?.status === 'success' ? 'success' : 'info';
   const started = formatBackendDateTime(result?.started_at, '');
   const finished = formatBackendDateTime(result?.finished_at, '');
   const steps = updateStepsModel(progress);
 
   return (
-    <section>
-      <h4 style={{ margin: '0 0 0.5rem 0' }}>Update progress</h4>
-      <div
-        style={{
-          padding: '0.75rem',
-          border: '1px solid var(--border)',
-          borderLeft: `3px solid ${tone}`,
-          borderRadius: 4,
-          display: 'grid',
-          gap: '0.5rem',
-        }}
-      >
-        <div style={{ fontWeight: 600 }}>{statusLine}</div>
-        {(started || finished) && !pending && (
-          <div className="text-muted" style={mutedSmall}>
-            {started && <>Started {started}</>}
-            {started && finished && ' · '}
-            {finished && <>Finished {finished}</>}
-          </div>
-        )}
+    <section aria-labelledby="update-progress-heading">
+      <h4 id="update-progress-heading" style={{ margin: '0 0 var(--space-2) 0' }}>Update progress</h4>
+      <div style={{ display: 'grid', gap: 'var(--space-2)' }}>
+        <Callout tone={tone} role="note" title={statusLine}>
+          {(started || finished) && !pending && (
+            <div className="text-muted" style={mutedSmall}>
+              {started && <>Started {started}</>}
+              {started && finished && ' · '}
+              {finished && <>Finished {finished}</>}
+            </div>
+          )}
+        </Callout>
         {actionMsg && (
           <div
-            className={/failed/i.test(actionMsg) ? 'error' : 'text-muted'}
-            style={{ fontSize: '0.85rem' }}
+            className={/failed/i.test(actionMsg) ? 'text-danger' : 'text-muted'}
+            style={{ fontSize: 'var(--text-sm)' }}
           >
             {actionMsg}
           </div>
         )}
         {reloadIn != null && (
           <div
-            style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', fontSize: '0.85rem' }}
+            style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--text-sm)' }}
           >
             <span>{`Reloading in ${reloadIn} s`}</span>
             <button type="button" className="btn btn-primary btn-sm" onClick={onReloadNow}>
@@ -181,7 +174,7 @@ export function UpdateProgressPanel({
         {outageSeconds != null ? (
           // Only the sentence is a live region: the ticking clock would be
           // announced every second.
-          <div style={{ fontSize: '0.85rem' }}>
+          <div style={{ fontSize: 'var(--text-sm)' }}>
             <span role="status">Plexus is restarting. This page reconnects by itself.</span>{' '}
             <span className="text-muted">({formatClock(outageSeconds)})</span>
           </div>
@@ -196,19 +189,7 @@ export function UpdateProgressPanel({
         )}
         {steps && <UpdateSteps model={steps} />}
         {progress.log_tail && (
-          <pre
-            style={{
-              fontFamily: 'var(--font-mono, monospace)',
-              whiteSpace: 'pre-wrap',
-              fontSize: '0.75rem',
-              margin: 0,
-              maxHeight: 320,
-              overflow: 'auto',
-              padding: '0.5rem',
-              background: 'var(--bg-secondary)',
-              borderRadius: 4,
-            }}
-          >
+          <pre className="job-output" style={{ margin: 0 }}>
             {progress.log_tail}
           </pre>
         )}
@@ -225,7 +206,7 @@ export function UpdateProgressPanel({
               Roll back to previous
             </BusyButton>
             {progress.rollback?.target && (
-              <span className="text-muted" style={{ ...mutedSmall, marginLeft: '0.5rem' }}>
+              <span className="text-muted" style={{ ...mutedSmall, marginLeft: 'var(--space-2)' }}>
                 {progress.rollback.target}
               </span>
             )}

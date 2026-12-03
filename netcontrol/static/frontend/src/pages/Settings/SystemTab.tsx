@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 
 import {
   type CheckResult,
@@ -18,13 +18,18 @@ import {
   useUpdatesStatus,
 } from '@/api/adminUpdates';
 import { BusyButton } from '@/components/BusyButton';
+import { Callout } from '@/components/Callout';
+import { DefinitionList } from '@/components/DefinitionList';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { Disclosure } from '@/components/Disclosure';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { useSecondsSince } from '@/lib/useSecondsSince';
 
+import { FormRow, SettingList } from './FormFields';
 import { SaveBar } from './SaveBar';
+import { SectionCard } from './SectionCard';
 import { FormStatus } from './StatusLine';
 import { AGENT_MISSING, UpdateProgressPanel } from './UpdateProgressPanel';
 import { useSavedDraft } from './useSavedDraft';
@@ -46,8 +51,6 @@ const CHANNEL_HELP: Record<UpdateChannel, string> = {
   disabled:
     'No upstream checks and no in-app install. Air-gapped installs start with this; update them with a new bundle (`sudo bash install.sh`, deploy/airgap/README.md).',
 };
-
-const mutedSmall = { fontSize: '0.78rem' } as const;
 
 /** Seconds between a successful watched update and the page reload. */
 const RELOAD_DELAY_S = 5;
@@ -192,92 +195,102 @@ export function SystemTab() {
 
   return (
     <div className="stack">
-      <CurrentVersionBox version={cur.version} sha={cur.git_sha} />
+      <SectionCard title="Current version">
+        <DefinitionList
+          label="Current version"
+          rows={[
+            ['Version', <strong key="v">{cur.version}</strong>],
+            ...(cur.git_sha ? [['Git SHA', <code key="sha">{cur.git_sha}</code>] as [string, ReactNode]] : []),
+          ]}
+        />
+      </SectionCard>
 
-      <section>
-        <h4 style={{ margin: '0 0 0.5rem 0' }}>Update channel</h4>
-        <div className="form-group" style={{ marginBottom: '0.5rem' }}>
-          <label className="form-label" htmlFor="update-channel">
-            Source
-          </label>
-          <select
-            id="update-channel"
-            className="form-select"
-            style={{ maxWidth: 360 }}
-            value={draft.channel}
-            onChange={(e) =>
-              setDraft({ ...draft, channel: e.target.value as UpdateChannel })
-            }
-          >
-            {(Object.keys(CHANNEL_LABELS) as UpdateChannel[]).map((c) => (
-              <option key={c} value={c}>
-                {CHANNEL_LABELS[c]}
-              </option>
-            ))}
-          </select>
-          <div className="form-help">{CHANNEL_HELP[draft.channel]}</div>
-        </div>
-
-        {showRepo && (
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ flex: '0 0 280px' }}>
-              <label className="form-label" htmlFor="update-repo">
-                GitHub repository (owner/name)
+      <SectionCard title="Update channel">
+        <div className="stack stack-sm">
+          <SettingList>
+            <div className="form-group">
+              <label className="form-label" htmlFor="update-channel">
+                Source
               </label>
-              <input
-                id="update-repo"
-                className="form-input"
-                value={draft.repo}
-                onChange={(e) => setDraft({ ...draft, repo: e.target.value })}
-                placeholder="RickeyNet/Plexus"
-              />
+              <select
+                id="update-channel"
+                className="form-select"
+                value={draft.channel}
+                onChange={(e) =>
+                  setDraft({ ...draft, channel: e.target.value as UpdateChannel })
+                }
+              >
+                {(Object.keys(CHANNEL_LABELS) as UpdateChannel[]).map((c) => (
+                  <option key={c} value={c}>
+                    {CHANNEL_LABELS[c]}
+                  </option>
+                ))}
+              </select>
+              <div className="form-help">{CHANNEL_HELP[draft.channel]}</div>
             </div>
-            <div className="form-group" style={{ flex: '0 0 320px' }}>
-              <label className="form-label" htmlFor="update-image-repo">
-                Image repository
-              </label>
-              <input
-                id="update-image-repo"
-                className="form-input"
-                value={draft.image_repo}
-                onChange={(e) => setDraft({ ...draft, image_repo: e.target.value })}
-                placeholder="ghcr.io/rickeynet/plexus"
-              />
-              <div className="form-help">
-                Must match PLEXUS_UPDATE_IMAGE_REPO in the server&apos;s .env.
-              </div>
-            </div>
-          </div>
-        )}
+          </SettingList>
 
-        {(draft.channel === 'git' || draft.channel === 'edge') && (
-          <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap' }}>
-            {draft.channel === 'git' && (
-              <div className="form-group" style={{ flex: '0 0 200px' }}>
-                <label className="form-label" htmlFor="update-remote">
-                  Remote
+          {showRepo && (
+            <FormRow>
+              <div className="form-group">
+                <label className="form-label" htmlFor="update-repo">
+                  GitHub repository (owner/name)
                 </label>
                 <input
-                  id="update-remote"
+                  id="update-repo"
                   className="form-input"
-                  value={draft.git_remote}
-                  onChange={(e) => setDraft({ ...draft, git_remote: e.target.value })}
+                  value={draft.repo}
+                  onChange={(e) => setDraft({ ...draft, repo: e.target.value })}
+                  placeholder="RickeyNet/Plexus"
                 />
               </div>
-            )}
-            <div className="form-group" style={{ flex: '0 0 240px' }}>
-              <label className="form-label" htmlFor="update-branch">
-                Branch
-              </label>
-              <input
-                id="update-branch"
-                className="form-input"
-                value={draft.git_branch}
-                onChange={(e) => setDraft({ ...draft, git_branch: e.target.value })}
-              />
-            </div>
-          </div>
-        )}
+              <div className="form-group">
+                <label className="form-label" htmlFor="update-image-repo">
+                  Image repository
+                </label>
+                <input
+                  id="update-image-repo"
+                  className="form-input"
+                  value={draft.image_repo}
+                  onChange={(e) => setDraft({ ...draft, image_repo: e.target.value })}
+                  placeholder="ghcr.io/rickeynet/plexus"
+                />
+                <div className="form-help">
+                  Must match PLEXUS_UPDATE_IMAGE_REPO in the server&apos;s .env.
+                </div>
+              </div>
+            </FormRow>
+          )}
+
+          {(draft.channel === 'git' || draft.channel === 'edge') && (
+            <FormRow>
+              {draft.channel === 'git' && (
+                <div className="form-group">
+                  <label className="form-label" htmlFor="update-remote">
+                    Remote
+                  </label>
+                  <input
+                    id="update-remote"
+                    className="form-input"
+                    value={draft.git_remote}
+                    onChange={(e) => setDraft({ ...draft, git_remote: e.target.value })}
+                  />
+                </div>
+              )}
+              <div className="form-group">
+                <label className="form-label" htmlFor="update-branch">
+                  Branch
+                </label>
+                <input
+                  id="update-branch"
+                  className="form-input"
+                  value={draft.git_branch}
+                  onChange={(e) => setDraft({ ...draft, git_branch: e.target.value })}
+                />
+              </div>
+            </FormRow>
+          )}
+        </div>
 
         <SaveBar
           name="Update channel"
@@ -288,111 +301,83 @@ export function SystemTab() {
           onDiscard={discard}
           onSave={onSave}
         />
-      </section>
+      </SectionCard>
 
-      <section>
-        <h4 style={{ margin: '0 0 0.5rem 0' }}>Check for updates</h4>
-        <p
-          className="text-muted"
-          style={{ fontSize: '0.85rem', marginTop: 0, marginBottom: '0.5rem' }}
-        >
-          Checks the saved channel. Installing hands the upgrade to the host updater, which
-          snapshots the database and runs <code>deploy/upgrade.sh</code>: the app image, the
-          host's compose file, nginx configuration and deploy scripts, and every service that
-          changed. It waits for the health check and puts the previous version back when the
-          new one does not start. Docker itself and the host's operating system are not
-          updated.
-        </p>
-        {progressQ.isError && !progress && (
-          <QueryError what="updater status" query={progressQ} />
-        )}
-        {progress && !progress.agent_installed && (
-          <p className="text-muted" style={{ ...mutedSmall, marginTop: 0 }}>
-            {AGENT_MISSING}
-          </p>
-        )}
-        <BusyButton
-          className="btn btn-secondary btn-sm"
-          busy={check.isPending}
-          busyLabel="Checking…"
-          disabled={saved.channel === 'disabled'}
-          onClick={() => check.mutate()}
-        >
-          Check now
-        </BusyButton>
+      <SectionCard
+        title="Updates"
+        description={
+          <>
+            Checks the saved channel. Installing hands the upgrade to the host updater, which
+            snapshots the database and runs <code>deploy/upgrade.sh</code>: the app image, the
+            host's compose file, nginx configuration and deploy scripts, and every service that
+            changed. It waits for the health check and puts the previous version back when the
+            new one does not start. Docker itself and the host's operating system are not
+            updated.
+          </>
+        }
+        actions={
+          <BusyButton
+            className="btn btn-secondary btn-sm"
+            busy={check.isPending}
+            busyLabel="Checking…"
+            disabled={saved.channel === 'disabled'}
+            onClick={() => check.mutate()}
+          >
+            Check now
+          </BusyButton>
+        }
+      >
+        <div className="stack stack-sm">
+          {progressQ.isError && !progress && (
+            <QueryError what="updater status" query={progressQ} />
+          )}
+          {progress && !progress.agent_installed && (
+            <Callout tone="info" role="note">{AGENT_MISSING}</Callout>
+          )}
 
-        {last && (
-          <CheckResultBox
-            last={last}
-            currentVersion={cur.version}
-            install={
-              last.ok && last.is_newer && last.latest_version && last.channel === saved.channel
-                ? {
-                    target: last.latest_version,
-                    disabledReason: !progress
-                      ? progressQ.isError
-                        ? 'Updater status is unavailable.'
-                        : 'Loading updater status…'
-                      : !progress.agent_installed
-                        ? AGENT_MISSING
-                        : saved.channel === 'disabled'
-                          ? 'Updates are disabled for this instance.'
-                          : busy
-                            ? 'An update is already queued or running.'
-                            : null,
-                    pending: apply.isPending,
-                    onInstall,
-                  }
-                : null
-            }
+          {last && (
+            <CheckResultBox
+              last={last}
+              currentVersion={cur.version}
+              install={
+                last.ok && last.is_newer && last.latest_version && last.channel === saved.channel
+                  ? {
+                      target: last.latest_version,
+                      disabledReason: !progress
+                        ? progressQ.isError
+                          ? 'Updater status is unavailable.'
+                          : 'Loading updater status…'
+                        : !progress.agent_installed
+                          ? AGENT_MISSING
+                          : saved.channel === 'disabled'
+                            ? 'Updates are disabled for this instance.'
+                            : busy
+                              ? 'An update is already queued or running.'
+                              : null,
+                      pending: apply.isPending,
+                      onInstall,
+                    }
+                  : null
+              }
+            />
+          )}
+
+          <UpdateProgressPanel
+            progress={progress}
+            busy={busy}
+            actionMsg={actionMsg}
+            waitingForRestart={watch != null}
+            restartedInto={restartedInto}
+            outageSeconds={down ? downFor : null}
+            reloadIn={reloadDue ? Math.max(0, RELOAD_DELAY_S - sinceDone) : null}
+            onReloadNow={reloadPage}
+            rollbackDisabled={busy || saved.channel === 'disabled'}
+            rollbackPending={rollback.isPending}
+            onRollback={onRollback}
           />
-        )}
-      </section>
-
-      <UpdateProgressPanel
-        progress={progress}
-        busy={busy}
-        actionMsg={actionMsg}
-        waitingForRestart={watch != null}
-        restartedInto={restartedInto}
-        outageSeconds={down ? downFor : null}
-        reloadIn={reloadDue ? Math.max(0, RELOAD_DELAY_S - sinceDone) : null}
-        onReloadNow={reloadPage}
-        rollbackDisabled={busy || saved.channel === 'disabled'}
-        rollbackPending={rollback.isPending}
-        onRollback={onRollback}
-      />
-    </div>
-  );
-}
-
-function CurrentVersionBox({
-  version,
-  sha,
-}: {
-  version: string;
-  sha: string | null;
-}) {
-  return (
-    <section>
-      <h4 style={{ margin: '0 0 0.5rem 0' }}>Current version</h4>
-      <div style={{ display: 'flex', gap: '1.25rem', alignItems: 'baseline' }}>
-        <div>
-          <div className="text-muted" style={mutedSmall}>
-            Version
-          </div>
-          <div style={{ fontSize: '1.15rem', fontWeight: 600 }}>{version}</div>
         </div>
-        {sha && (
-          <div>
-            <div className="text-muted" style={mutedSmall}>
-              Git SHA
-            </div>
-            <div style={{ fontFamily: 'var(--font-mono, monospace)' }}>{sha}</div>
-          </div>
-        )}
-      </div>
-    </section>
+      </SectionCard>
+    </div>
   );
 }
 
@@ -413,67 +398,36 @@ function CheckResultBox({
   install: InstallAction | null;
 }) {
   if (!last.ok) {
-    return (
-      <div className="error" style={{ marginTop: '0.75rem' }}>
-        {last.error ?? 'Check failed.'}
-      </div>
-    );
+    return <Callout tone="danger">{last.error ?? 'Check failed.'}</Callout>;
   }
 
   const newer = last.is_newer;
-  const tone = newer ? 'var(--primary)' : 'var(--text-muted)';
   const headline = newer
     ? `Update available: ${last.latest_version}`
     : `Up to date (latest: ${last.latest_version ?? currentVersion})`;
 
   return (
-    <div
-      style={{
-        marginTop: '0.75rem',
-        padding: '0.75rem',
-        border: '1px solid var(--border)',
-        borderLeft: `3px solid ${tone}`,
-        borderRadius: 4,
-      }}
-    >
-      <div style={{ fontWeight: 600, marginBottom: '0.25rem' }}>{headline}</div>
-      {last.commits_behind != null && newer && (
-        <div className="text-muted" style={{ fontSize: '0.85rem', marginBottom: '0.25rem' }}>
-          {last.commits_behind} commit(s) behind upstream.
-        </div>
-      )}
-      {last.published_at && (
-        <div className="text-muted" style={{ ...mutedSmall, marginBottom: '0.25rem' }}>
-          Published {formatBackendDateTime(last.published_at)}
-        </div>
-      )}
-      {last.html_url && /^https?:\/\//i.test(last.html_url) && (
-        <div style={{ fontSize: '0.85rem', marginBottom: '0.5rem' }}>
-          <a href={last.html_url} target="_blank" rel="noreferrer">
-            View on GitHub →
-          </a>
-        </div>
-      )}
+    <>
+      <Callout tone={newer ? 'info' : 'success'} title={headline}>
+        {last.commits_behind != null && newer && (
+          <div>{last.commits_behind} commit(s) behind upstream.</div>
+        )}
+        {last.published_at && <div>Published {formatBackendDateTime(last.published_at)}</div>}
+        {last.html_url && /^https?:\/\//i.test(last.html_url) && (
+          <div>
+            <a href={last.html_url} target="_blank" rel="noreferrer">
+              View on GitHub →
+            </a>
+          </div>
+        )}
+      </Callout>
       {last.release_notes && (
-        <details>
-          <summary style={{ cursor: 'pointer', fontSize: '0.85rem' }}>
-            Release notes / changes
-          </summary>
-          <pre
-            style={{
-              whiteSpace: 'pre-wrap',
-              fontSize: '0.8rem',
-              marginTop: '0.5rem',
-              maxHeight: 320,
-              overflow: 'auto',
-            }}
-          >
-            {last.release_notes}
-          </pre>
-        </details>
+        <Disclosure title="Release notes / changes">
+          <pre className="job-output" style={{ margin: 0 }}>{last.release_notes}</pre>
+        </Disclosure>
       )}
       {install && (
-        <div style={{ marginTop: '0.75rem' }}>
+        <div>
           <BusyButton
             className="btn btn-primary btn-sm"
             busy={install.pending}
@@ -484,13 +438,9 @@ function CheckResultBox({
           >
             {`Install ${install.target}`}
           </BusyButton>
-          {install.disabledReason && (
-            <div className="text-muted" style={{ ...mutedSmall, marginTop: '0.25rem' }}>
-              {install.disabledReason}
-            </div>
-          )}
+          {install.disabledReason && <div className="form-help">{install.disabledReason}</div>}
         </div>
       )}
-    </div>
+    </>
   );
 }

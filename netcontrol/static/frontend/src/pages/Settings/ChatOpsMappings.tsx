@@ -19,6 +19,9 @@ import { CHAT_ID_HINT, CHAT_PLATFORM_LABEL, MappingFormErrors, validateMapping }
 import { formatBackendDateTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { FormRow } from './FormFields';
+import { SectionCard } from './SectionCard';
+
 function AddMappingForm() {
   const fid = useId();
   const users = useAdminUsers();
@@ -51,8 +54,8 @@ function AddMappingForm() {
       }}
     >
       {failure && <Callout tone="danger">{failure}</Callout>}
-      <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <div className="form-group" style={{ flex: '0 1 140px' }}>
+      <FormRow>
+        <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-platform`}>Platform</label>
           <select
             id={`${fid}-platform`}
@@ -65,7 +68,7 @@ function AddMappingForm() {
             ))}
           </select>
         </div>
-        <div className="form-group" style={{ flex: '1 1 240px' }}>
+        <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-chat-id`}>Chat user id</label>
           <input
             id={`${fid}-chat-id`}
@@ -81,11 +84,13 @@ function AddMappingForm() {
           <FieldError id={`${fid}-chat-id-err`}>{errors.chatUserId}</FieldError>
           <div className="form-help" id={`${fid}-chat-id-help`}>{CHAT_ID_HINT[platform]}</div>
         </div>
-        <div className="form-group" style={{ flex: '1 1 160px' }}>
+      </FormRow>
+      <FormRow>
+        <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-label`}>Label (optional)</label>
           <input id={`${fid}-label`} className="form-input" value={label} onChange={(e) => setLabel(e.target.value)} />
         </div>
-        <div className="form-group" style={{ flex: '1 1 180px' }}>
+        <div className="form-group">
           <label className="form-label" htmlFor={`${fid}-user`}>Plexus user</label>
           <select
             id={`${fid}-user`}
@@ -109,12 +114,10 @@ function AddMappingForm() {
           <FieldError id={`${fid}-user-err`}>{errors.userId}</FieldError>
           {users.isError && <FieldError>The user list did not load.</FieldError>}
         </div>
-        <div className="form-group" style={{ alignSelf: 'flex-end' }}>
-          <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyLabel="Adding…">
-            Add mapping
-          </BusyButton>
-        </div>
-      </div>
+      </FormRow>
+      <BusyButton type="submit" className="btn btn-primary" busy={create.isPending} busyLabel="Adding…">
+        Add mapping
+      </BusyButton>
     </form>
   );
 }
@@ -128,68 +131,74 @@ export function ChatOpsMappings() {
   const rows = mappings.data ?? [];
 
   return (
-    <div className="stack stack-sm">
-      <p className="text-muted" style={{ margin: 0 }}>
-        A command runs with the mapped user&apos;s permissions. Chat users with no mapping get help and nothing else;
-        the help text shows them the id to give an admin.
-      </p>
-      <AddMappingForm />
-      {mappings.isError && !mappings.data && <QueryError what="user mappings" query={mappings} />}
-      {mappings.isPending && <LoadingState text="Loading mappings…" />}
-      {mappings.data && rows.length === 0 && <EmptyState compact message="No chat users are mapped yet." />}
-      {rows.length > 0 && (
-        <DataTable compact aria-label="Chat user mappings">
-          <thead>
-            <tr>
-              <th>Platform</th>
-              <th>Chat user</th>
-              <th>Plexus user</th>
-              <th>Added</th>
-              <th style={{ textAlign: 'right' }}>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((m) => (
-              <tr key={m.id}>
-                <td>{CHAT_PLATFORM_LABEL[m.platform] ?? m.platform}</td>
-                <td>
-                  <code>{m.chat_user_id}</code>
-                  {m.chat_label && <div className="text-muted">{m.chat_label}</div>}
-                </td>
-                <td>{m.username || 'Deleted user'}</td>
-                <td>
-                  {formatBackendDateTime(m.created_at)} by {m.created_by || '-'}
-                </td>
-                <td style={{ textAlign: 'right' }}>
-                  <BusyButton
-                    className="btn btn-sm btn-danger"
-                    busy={removing.isPending(m.id)}
-                    busyLabel="Removing…"
-                    onClick={async () => {
-                      const agreed = await confirm({
-                        title: 'Remove mapping',
-                        message: `Remove the mapping of ${m.chat_user_id} to ${m.username}? Their chat commands stop working at once.`,
-                        confirmLabel: 'Remove mapping',
-                        confirmVariant: 'danger',
-                      });
-                      if (!agreed) return;
-                      await removing.run(m.id, async () => {
-                        try {
-                          await remove.mutateAsync(m.id);
-                        } catch (e) {
-                          void alert({ message: `The mapping was not removed: ${(e as Error).message}`, variant: 'error' });
-                        }
-                      });
-                    }}
-                  >
-                    Remove
-                  </BusyButton>
-                </td>
+    <SectionCard
+      title="User mappings"
+      description={
+        <>
+          A command runs with the mapped user&apos;s permissions. Chat users with no mapping get help and nothing
+          else; the help text shows them the id to give an admin.
+        </>
+      }
+    >
+      <div className="stack stack-sm">
+        <AddMappingForm />
+        {mappings.isError && !mappings.data && <QueryError what="user mappings" query={mappings} />}
+        {mappings.isPending && <LoadingState text="Loading mappings…" />}
+        {mappings.data && rows.length === 0 && <EmptyState compact message="No chat users are mapped yet." />}
+        {rows.length > 0 && (
+          <DataTable compact aria-label="Chat user mappings">
+            <thead>
+              <tr>
+                <th>Platform</th>
+                <th>Chat user</th>
+                <th>Plexus user</th>
+                <th>Added</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
-            ))}
-          </tbody>
-        </DataTable>
-      )}
-    </div>
+            </thead>
+            <tbody>
+              {rows.map((m) => (
+                <tr key={m.id}>
+                  <td>{CHAT_PLATFORM_LABEL[m.platform] ?? m.platform}</td>
+                  <td>
+                    <code>{m.chat_user_id}</code>
+                    {m.chat_label && <div className="text-muted">{m.chat_label}</div>}
+                  </td>
+                  <td>{m.username || 'Deleted user'}</td>
+                  <td>
+                    {formatBackendDateTime(m.created_at)} by {m.created_by || '-'}
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <BusyButton
+                      className="btn btn-sm btn-danger"
+                      busy={removing.isPending(m.id)}
+                      busyLabel="Removing…"
+                      onClick={async () => {
+                        const agreed = await confirm({
+                          title: 'Remove mapping',
+                          message: `Remove the mapping of ${m.chat_user_id} to ${m.username}? Their chat commands stop working at once.`,
+                          confirmLabel: 'Remove mapping',
+                          confirmVariant: 'danger',
+                        });
+                        if (!agreed) return;
+                        await removing.run(m.id, async () => {
+                          try {
+                            await remove.mutateAsync(m.id);
+                          } catch (e) {
+                            void alert({ message: `The mapping was not removed: ${(e as Error).message}`, variant: 'error' });
+                          }
+                        });
+                      }}
+                    >
+                      Remove
+                    </BusyButton>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </DataTable>
+        )}
+      </div>
+    </SectionCard>
   );
 }

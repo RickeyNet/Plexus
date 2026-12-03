@@ -54,14 +54,9 @@ export function SecurityCheckView({ query }: { query: SecurityCheckQuery }) {
   const data = query.data;
   return (
     <div className="stack">
-      {query.isError && <CheckFailed query={query} />}
-      <Warnings warnings={Array.isArray(data.warnings) ? data.warnings : []} />
-      {snapshotGroups(data).map((group) => (
-        <SectionCard key={group.key} title={group.title}>
-          <DefinitionList label={group.title} rows={group.rows} />
-        </SectionCard>
-      ))}
       <div className="toolbar">
+        <span className="text-muted">Last checked {formatBackendTimestamp(query.dataUpdatedAt)}</span>
+        <span className="toolbar-spacer" />
         <BusyButton
           className="btn btn-secondary btn-sm"
           busy={query.isFetching}
@@ -70,8 +65,14 @@ export function SecurityCheckView({ query }: { query: SecurityCheckQuery }) {
         >
           Check again
         </BusyButton>
-        <span className="text-muted">Last checked {formatBackendTimestamp(query.dataUpdatedAt)}</span>
       </div>
+      {query.isError && <CheckFailed query={query} />}
+      <Warnings warnings={Array.isArray(data.warnings) ? data.warnings : []} />
+      {snapshotGroups(data).map((group) => (
+        <SectionCard key={group.key} title={group.title}>
+          <DefinitionList label={group.title} rows={group.rows} />
+        </SectionCard>
+      ))}
     </div>
   );
 }

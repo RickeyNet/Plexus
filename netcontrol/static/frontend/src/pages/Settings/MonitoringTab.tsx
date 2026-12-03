@@ -6,14 +6,17 @@ import {
   useRunMonitoringPoll,
   useUpdateMonitoringConfig,
 } from '@/api/settings';
+import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
+import { Disclosure } from '@/components/Disclosure';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 
 import { HARD_MIN_POLL_INTERVAL } from '@/lib/pollInterval';
 
-import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
+import { CheckboxField, NumberField, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
+import { SectionCard } from './SectionCard';
 import { FormStatus } from './StatusLine';
 import { useSavedDraft } from './useSavedDraft';
 
@@ -45,7 +48,6 @@ export function MonitoringTab() {
       label={label}
       value={draft[key]}
       min={min}
-      flex="0 1 180px"
       help={help}
       onChange={(v) => setDraft({ ...draft, [key]: v })}
     />
@@ -58,6 +60,9 @@ export function MonitoringTab() {
       onChange={(v) => setDraft({ ...draft, [key]: v })}
     />
   );
+
+  const onOff = (on: boolean) => <Badge tone={on ? 'success' : 'neutral'}>{on ? 'On' : 'Off'}</Badge>;
+  const onOffText = (on: boolean) => (on ? 'on' : 'off');
 
   return (
     <form
@@ -77,263 +82,286 @@ export function MonitoringTab() {
         });
       }}
     >
-      <CheckboxRow>
-        {check('Enabled', 'enabled')}
-        {check('Collect routes', 'collect_routes')}
-        {check('Collect VPN', 'collect_vpn')}
-        {check('Escalation enabled', 'escalation_enabled')}
-      </CheckboxRow>
-      <FormRow>
-        {num(
-          'Interval (s)',
-          'interval_seconds',
-          draft.min_interval_seconds,
-          'Time between polls of a host with no interval of its own or of its group.',
-        )}
-        {num(
-          'Minimum interval (s)',
-          'min_interval_seconds',
-          HARD_MIN_POLL_INTERVAL,
-          "No poll interval can be set below this: the global one, a group's or a host's (30 to 86400). A stored one under it is polled at this.",
-        )}
-        {num('Retention (days)', 'retention_days', 1, 'Raw poll results older than this are purged.')}
-        {num('CPU threshold (%)', 'cpu_threshold', 0, 'Alert when CPU use goes above this.')}
-        {num('Memory threshold (%)', 'memory_threshold', 0, 'Alert when memory use goes above this.')}
-      </FormRow>
-      <FormRow>
-        {num(
-          'SSH read interval (s)',
-          'cli_poll_interval_seconds',
-          60,
-          'Time between SSH reads of VPN tunnels and routes. Saved no lower than the poll interval.',
-        )}
-        {num(
-          'Full route table interval (s)',
-          'route_full_interval_seconds',
-          0,
-          'Time between reads of the whole route table (0 to 86400). 0 reads it at every SSH read.',
-        )}
-        {num(
-          'Source status interval (s)',
-          'source_status_interval_seconds',
-          0,
-          'Time between status-only reads of each topology source (Meraki, Cato, AWS, Azure): device, uplink and tunnel states between full collections. 0 turns them off; saved no lower than the minimum interval. A source can set its own.',
-        )}
-      </FormRow>
-      <FormRow>
-        {num(
-          'Cooldown (min)',
-          'default_cooldown_minutes',
-          0,
-          'A poll alert back within this long after it cleared reopens without a new notification (0 to 1440; 0: a new alert every time). A rule uses its own.',
-        )}
-        {num(
-          'Host down after (polls)',
-          'host_down_after_polls',
-          1,
-          'Failed polls in a row before a host is reported down (1 to 10).',
-        )}
-        {num(
-          'Poller offline after (intervals)',
-          'poller_offline_after_intervals',
-          2,
-          'Poll intervals without a check-in before a remote poller raises its offline alert (2 to 20; at least 5 minutes).',
-        )}
-        {num(
-          'Escalate after (min)',
-          'escalation_after_minutes',
-          0,
-          'An unacknowledged alert escalates after this long (5 to 1440), unless its rule has its own wait.',
-        )}
-        {num(
-          'Escalation check (s)',
-          'escalation_check_interval',
-          30,
-          'How often alerts are checked for escalation (30 to 3600).',
-        )}
-      </FormRow>
-      <FormRow>
-        <div className="form-group" style={{ flex: '0 1 260px' }}>
-          <label className="form-label" htmlFor={`${fid}-if-down-scope`}>Interface down alerts</label>
-          <select
-            id={`${fid}-if-down-scope`}
-            className="form-select"
-            value={draft.interface_down_alert_scope}
-            aria-describedby={`${fid}-if-down-scope-help`}
-            onChange={(e) =>
-              setDraft({ ...draft, interface_down_alert_scope: e.target.value === 'critical' ? 'critical' : 'all' })
-            }
-          >
-            <option value="all">All interfaces (count per device)</option>
-            <option value="critical">Critical interfaces only</option>
-          </select>
-          <div className="form-help" id={`${fid}-if-down-scope-help`}>
-            Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+      <div className="stack">
+        <SectionCard title="Polling" description="How often hosts are read and how long raw results are kept.">
+          <SettingList>
+            {check('Enabled', 'enabled')}
+            {num(
+              'Interval (s)',
+              'interval_seconds',
+              draft.min_interval_seconds,
+              'Time between polls of a host with no interval of its own or of its group.',
+            )}
+            {num(
+              'Minimum interval (s)',
+              'min_interval_seconds',
+              HARD_MIN_POLL_INTERVAL,
+              "No poll interval can be set below this: the global one, a group's or a host's (30 to 86400). A stored one under it is polled at this.",
+            )}
+            {num(
+              'Source status interval (s)',
+              'source_status_interval_seconds',
+              0,
+              'Time between status-only reads of each topology source (Meraki, Cato, AWS, Azure): device, uplink and tunnel states between full collections. 0 turns them off; saved no lower than the minimum interval. A source can set its own.',
+            )}
+            {num('Retention (days)', 'retention_days', 1, 'Raw poll results older than this are purged.')}
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard title="Thresholds">
+          <SettingList>
+            {num('CPU threshold (%)', 'cpu_threshold', 0, 'Alert when CPU use goes above this.')}
+            {num('Memory threshold (%)', 'memory_threshold', 0, 'Alert when memory use goes above this.')}
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard title="Alerting and escalation">
+          <SettingList>
+            {num(
+              'Cooldown (min)',
+              'default_cooldown_minutes',
+              0,
+              'A poll alert back within this long after it cleared reopens without a new notification (0 to 1440; 0: a new alert every time). A rule uses its own.',
+            )}
+            {num(
+              'Host down after (polls)',
+              'host_down_after_polls',
+              1,
+              'Failed polls in a row before a host is reported down (1 to 10).',
+            )}
+            <CheckboxField
+              label="Ping decides down"
+              checked={draft.icmp_down_detection}
+              onChange={(v) => setDraft({ ...draft, icmp_down_detection: v })}
+              help="A host that gave no SNMP, SSH or API answer is down when it does not answer the ping. Off: only a failed SSH session, or a ping-only host that does not answer, marks a host down."
+            />
+            {num(
+              'Poller offline after (intervals)',
+              'poller_offline_after_intervals',
+              2,
+              'Poll intervals without a check-in before a remote poller raises its offline alert (2 to 20; at least 5 minutes).',
+            )}
+            {check('Escalation enabled', 'escalation_enabled')}
+            {num(
+              'Escalate after (min)',
+              'escalation_after_minutes',
+              0,
+              'An unacknowledged alert escalates after this long (5 to 1440), unless its rule has its own wait.',
+            )}
+            {num(
+              'Escalation check (s)',
+              'escalation_check_interval',
+              30,
+              'How often alerts are checked for escalation (30 to 3600).',
+            )}
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard title="Interfaces">
+          <SettingList>
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${fid}-if-down-scope`}>Interface down alerts</label>
+              <select
+                id={`${fid}-if-down-scope`}
+                className="form-select"
+                value={draft.interface_down_alert_scope}
+                aria-describedby={`${fid}-if-down-scope-help`}
+                onChange={(e) =>
+                  setDraft({ ...draft, interface_down_alert_scope: e.target.value === 'critical' ? 'critical' : 'all' })
+                }
+              >
+                <option value="all">All interfaces (count per device)</option>
+                <option value="critical">Critical interfaces only</option>
+              </select>
+              <div className="form-help" id={`${fid}-if-down-scope-help`}>
+                Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+              </div>
+            </div>
+            <CheckboxField
+              label="Linked interfaces are critical"
+              checked={draft.critical_links_auto}
+              onChange={(v) => setDraft({ ...draft, critical_links_auto: v })}
+              help="Interfaces with a CDP/LLDP link to another inventory device count as critical."
+            />
+          </SettingList>
+        </SectionCard>
+
+        <SectionCard
+          title="Feature monitoring"
+          description="Checks that apply to some devices only. Open one to change its settings."
+        >
+          <div className="stack stack-sm">
+            <Disclosure
+                  title="Spanning tree and LACP"
+                  summary={`Spanning tree ${onOffText(draft.stp_health_enabled)}, LACP ${onOffText(draft.lacp_health_enabled)}`}
+                >
+              <SettingList>
+                <CheckboxField
+                  label="Spanning tree health"
+                  checked={draft.stp_health_enabled}
+                  onChange={(v) => setDraft({ ...draft, stp_health_enabled: v })}
+                  help="Alert when a switch's spanning tree root changes or its topology changes come in a storm. Off: not read, and its open alerts resolve."
+                />
+                {num(
+                  'PVST+ VLANs read',
+                  'stp_max_vlans',
+                  0,
+                  'On a Cisco IOS / IOS XE switch, the spanning tree of this many VLANs besides VLAN 1 is read, lowest first (0 to 256; one request each per poll).',
+                )}
+                <CheckboxField
+                  label="LACP member health"
+                  checked={draft.lacp_health_enabled}
+                  onChange={(v) => setDraft({ ...draft, lacp_health_enabled: v })}
+                  help="Alert when a port-channel member that was bundled leaves its bundle. Off: not read, and its open alerts resolve."
+                />
+              </SettingList>
+            </Disclosure>
+            <Disclosure
+                  title="Routes and VPN"
+                  badge={onOff(draft.route_monitoring_enabled)}
+                  summary="Route and VPN collection, route table alerts"
+                >
+              <SettingList>
+                {check('Collect routes', 'collect_routes')}
+                {check('Collect VPN', 'collect_vpn')}
+                {num(
+                  'SSH read interval (s)',
+                  'cli_poll_interval_seconds',
+                  60,
+                  'Time between SSH reads of VPN tunnels and routes. Saved no lower than the poll interval.',
+                )}
+                {num(
+                  'Full route table interval (s)',
+                  'route_full_interval_seconds',
+                  0,
+                  'Time between reads of the whole route table (0 to 86400). 0 reads it at every SSH read.',
+                )}
+                <CheckboxField
+                  label="Route table monitoring"
+                  checked={draft.route_monitoring_enabled}
+                  onChange={(v) => setDraft({ ...draft, route_monitoring_enabled: v })}
+                  help="Keep the per-prefix history of each route table read (device page > Routes) and alert on watched prefixes, mass withdrawals and churn."
+                />
+                <CheckboxField
+                  label="Alert on default route lost"
+                  checked={draft.route_alert_default_lost}
+                  onChange={(v) => setDraft({ ...draft, route_alert_default_lost: v })}
+                  help="A default route (0.0.0.0/0 or ::/0) that was in the table and is withdrawn alerts, watched or not."
+                />
+                {num(
+                  'Mass withdrawal (prefixes)',
+                  'route_mass_withdraw_count',
+                  0,
+                  'Prefixes withdrawn between two reads that raise one mass withdrawal alert (0: off).',
+                )}
+                {num(
+                  'Mass withdrawal (%)',
+                  'route_mass_withdraw_pct',
+                  0,
+                  'Or this share of the table withdrawn between two reads (0 to 100; 0: off).',
+                )}
+                {num(
+                  'Smallest table judged by %',
+                  'route_mass_withdraw_min_routes',
+                  1,
+                  'A smaller table is judged by the prefix count only.',
+                )}
+                {num(
+                  'Route churn alert (prefixes)',
+                  'route_churn_threshold',
+                  0,
+                  'Prefixes added, withdrawn or changed in one read that raise a route churn alert (0: off). Smaller changes are history only.',
+                )}
+              </SettingList>
+            </Disclosure>
+            <Disclosure title="DHCP pools" badge={onOff(draft.collect_dhcp_pools)}>
+              <SettingList>
+                <CheckboxField
+                  label="DHCP pool monitoring"
+                  checked={draft.collect_dhcp_pools}
+                  onChange={(v) => setDraft({ ...draft, collect_dhcp_pools: v })}
+                  help="Read the DHCP pools of Cisco IOS / IOS XE hosts with the SSH reads and keep those of Meraki appliances and IPAM DHCP servers (Monitoring > Capacity)."
+                />
+                {num('DHCP pool warning %', 'dhcp_pool_warning_pct', 1)}
+                {num('DHCP pool critical %', 'dhcp_pool_critical_pct', 2)}
+                {num(
+                  'Critical under free addresses',
+                  'dhcp_pool_min_free',
+                  0,
+                  'A pool with fewer free addresses is critical whatever its percentage (0: off).',
+                )}
+                {num(
+                  'Smallest pool judged by %',
+                  'dhcp_pool_min_size',
+                  1,
+                  'A smaller pool (a /29 or /30) alerts only when it has no free address.',
+                )}
+                {num(
+                  'DHCP pool hysteresis (points)',
+                  'dhcp_pool_hysteresis_pct',
+                  0,
+                  'A pool leaves a level only this many points below its threshold, so one at the edge does not flap.',
+                )}
+              </SettingList>
+            </Disclosure>
+            <Disclosure title="Wireless" badge={onOff(draft.wireless_health_enabled)}>
+              <SettingList>
+                <CheckboxField
+                  label="Wireless access points"
+                  checked={draft.wireless_health_enabled}
+                  onChange={(v) => setDraft({ ...draft, wireless_health_enabled: v })}
+                  help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Wireless). Off: not read, and the controllers' wireless alerts resolve."
+                />
+                {num('Wireless read interval (s)', 'wireless_interval_seconds', 60, 'Time between reads of a controller (60 to 86400).')}
+                {num('Channel utilization alert %', 'wireless_util_threshold', 1)}
+                {num('Busy reads in a row', 'wireless_util_consecutive', 1, 'Reads at or over the level before a radio alerts (1 to 20).')}
+                {num('Clients per AP alert', 'wireless_clients_threshold', 0, 'Alert on an AP with this many clients or more (0: off).')}
+                {num(
+                  'APs down for one summary alert',
+                  'wireless_down_summary_min',
+                  2,
+                  'When this many APs of one controller go down in one read, one alert names them instead of one alert each.',
+                )}
+              </SettingList>
+            </Disclosure>
+            <Disclosure title="QoS" badge={onOff(draft.qos_monitoring_enabled)}>
+              <SettingList>
+                <CheckboxField
+                  label="QoS monitoring"
+                  checked={draft.qos_monitoring_enabled}
+                  onChange={(v) => setDraft({ ...draft, qos_monitoring_enabled: v })}
+                  help="Read the class statistics of the service policies of Cisco IOS / IOS XE hosts and alert on drops. Off: not read, and its open alerts resolve."
+                />
+                {num('QoS read interval (s)', 'qos_poll_interval_seconds', 60, 'Time between QoS reads of a host (60 to 86400).')}
+                {num('QoS classes per device', 'qos_max_classes', 10, 'Classes read per device at most (10 to 2000); the rest are left out and the device page says how many.')}
+                <NumberField
+                  label="QoS drop threshold (%)"
+                  value={draft.qos_drop_pct_threshold}
+                  min={0.01}
+                  step="any"
+                              help="A class that is not priority alerts at this share of its offered bytes dropped."
+                  onChange={(v) => setDraft({ ...draft, qos_drop_pct_threshold: v })}
+                />
+                {num('QoS drop minimum (bps)', 'qos_drop_min_bps', 0, 'And at this drop rate, so a near idle class does not alert.')}
+                {num('QoS reads with drops', 'qos_drop_consecutive', 1, 'Reads in a row with drops before a class alerts (1 to 20).')}
+                <CheckboxField
+                  label="Alert on class-default drops"
+                  checked={draft.qos_alert_class_default}
+                  onChange={(v) => setDraft({ ...draft, qos_alert_class_default: v })}
+                  help="Off: drops in class-default (normal under congestion) do not alert."
+                />
+                <TextField
+                  wide
+                  label="Priority QoS classes"
+                  value={draft.qos_priority_classes}
+                  help="Comma-separated name patterns (* matches anything, case ignored). A class with a priority queue, or whose name matches, alerts at any sustained drop, critical."
+                  onChange={(v) => setDraft({ ...draft, qos_priority_classes: v })}
+                />
+              </SettingList>
+            </Disclosure>
           </div>
-        </div>
-        <CheckboxField
-          inRow
-          label="Linked interfaces are critical"
-          checked={draft.critical_links_auto}
-          onChange={(v) => setDraft({ ...draft, critical_links_auto: v })}
-          help="Interfaces with a CDP/LLDP link to another inventory device count as critical."
-        />
-        <CheckboxField
-          inRow
-          label="Ping decides down"
-          checked={draft.icmp_down_detection}
-          onChange={(v) => setDraft({ ...draft, icmp_down_detection: v })}
-          help="A host that gave no SNMP, SSH or API answer is down when it does not answer the ping. Off: only a failed SSH session, or a ping-only host that does not answer, marks a host down."
-        />
-      </FormRow>
-      <FormRow>
-        <CheckboxField
-          inRow
-          label="Spanning tree health"
-          checked={draft.stp_health_enabled}
-          onChange={(v) => setDraft({ ...draft, stp_health_enabled: v })}
-          help="Alert when a switch's spanning tree root changes or its topology changes come in a storm. Off: not read, and its open alerts resolve."
-        />
-        <CheckboxField
-          inRow
-          label="LACP member health"
-          checked={draft.lacp_health_enabled}
-          onChange={(v) => setDraft({ ...draft, lacp_health_enabled: v })}
-          help="Alert when a port-channel member that was bundled leaves its bundle. Off: not read, and its open alerts resolve."
-        />
-        {num(
-          'PVST+ VLANs read',
-          'stp_max_vlans',
-          0,
-          'On a Cisco IOS / IOS XE switch, the spanning tree of this many VLANs besides VLAN 1 is read, lowest first (0 to 256; one request each per poll).',
-        )}
-      </FormRow>
-      <FormRow>
-        <CheckboxField
-          inRow
-          label="Route table monitoring"
-          checked={draft.route_monitoring_enabled}
-          onChange={(v) => setDraft({ ...draft, route_monitoring_enabled: v })}
-          help="Keep the per-prefix history of each route table read (device page > Routes) and alert on watched prefixes, mass withdrawals and churn."
-        />
-        <CheckboxField
-          inRow
-          label="Alert on default route lost"
-          checked={draft.route_alert_default_lost}
-          onChange={(v) => setDraft({ ...draft, route_alert_default_lost: v })}
-          help="A default route (0.0.0.0/0 or ::/0) that was in the table and is withdrawn alerts, watched or not."
-        />
-        {num(
-          'Mass withdrawal (prefixes)',
-          'route_mass_withdraw_count',
-          0,
-          'Prefixes withdrawn between two reads that raise one mass withdrawal alert (0: off).',
-        )}
-        {num(
-          'Mass withdrawal (%)',
-          'route_mass_withdraw_pct',
-          0,
-          'Or this share of the table withdrawn between two reads (0 to 100; 0: off).',
-        )}
-        {num(
-          'Smallest table judged by %',
-          'route_mass_withdraw_min_routes',
-          1,
-          'A smaller table is judged by the prefix count only.',
-        )}
-        {num(
-          'Route churn alert (prefixes)',
-          'route_churn_threshold',
-          0,
-          'Prefixes added, withdrawn or changed in one read that raise a route churn alert (0: off). Smaller changes are history only.',
-        )}
-      </FormRow>
-      <FormRow>
-        <CheckboxField
-          inRow
-          label="DHCP pool monitoring"
-          checked={draft.collect_dhcp_pools}
-          onChange={(v) => setDraft({ ...draft, collect_dhcp_pools: v })}
-          help="Read the DHCP pools of Cisco IOS / IOS XE hosts with the SSH reads and keep those of Meraki appliances and IPAM DHCP servers (Monitoring > Capacity)."
-        />
-        {num('DHCP pool warning %', 'dhcp_pool_warning_pct', 1)}
-        {num('DHCP pool critical %', 'dhcp_pool_critical_pct', 2)}
-        {num(
-          'Critical under free addresses',
-          'dhcp_pool_min_free',
-          0,
-          'A pool with fewer free addresses is critical whatever its percentage (0: off).',
-        )}
-        {num(
-          'Smallest pool judged by %',
-          'dhcp_pool_min_size',
-          1,
-          'A smaller pool (a /29 or /30) alerts only when it has no free address.',
-        )}
-        {num(
-          'DHCP pool hysteresis (points)',
-          'dhcp_pool_hysteresis_pct',
-          0,
-          'A pool leaves a level only this many points below its threshold, so one at the edge does not flap.',
-        )}
-      </FormRow>
-      <FormRow>
-        <CheckboxField
-          inRow
-          label="Wireless access points"
-          checked={draft.wireless_health_enabled}
-          onChange={(v) => setDraft({ ...draft, wireless_health_enabled: v })}
-          help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Wireless). Off: not read, and the controllers' wireless alerts resolve."
-        />
-        {num('Wireless read interval (s)', 'wireless_interval_seconds', 60, 'Time between reads of a controller (60 to 86400).')}
-        {num('Channel utilization alert %', 'wireless_util_threshold', 1)}
-        {num('Busy reads in a row', 'wireless_util_consecutive', 1, 'Reads at or over the level before a radio alerts (1 to 20).')}
-        {num('Clients per AP alert', 'wireless_clients_threshold', 0, 'Alert on an AP with this many clients or more (0: off).')}
-        {num(
-          'APs down for one summary alert',
-          'wireless_down_summary_min',
-          2,
-          'When this many APs of one controller go down in one read, one alert names them instead of one alert each.',
-        )}
-      </FormRow>
-      <FormRow>
-        <CheckboxField
-          inRow
-          label="QoS monitoring"
-          checked={draft.qos_monitoring_enabled}
-          onChange={(v) => setDraft({ ...draft, qos_monitoring_enabled: v })}
-          help="Read the class statistics of the service policies of Cisco IOS / IOS XE hosts and alert on drops. Off: not read, and its open alerts resolve."
-        />
-        {num('QoS read interval (s)', 'qos_poll_interval_seconds', 60, 'Time between QoS reads of a host (60 to 86400).')}
-        {num('QoS classes per device', 'qos_max_classes', 10, 'Classes read per device at most (10 to 2000); the rest are left out and the device page says how many.')}
-        <NumberField
-          label="QoS drop threshold (%)"
-          value={draft.qos_drop_pct_threshold}
-          min={0.01}
-          step="any"
-          flex="0 1 180px"
-          help="A class that is not priority alerts at this share of its offered bytes dropped."
-          onChange={(v) => setDraft({ ...draft, qos_drop_pct_threshold: v })}
-        />
-        {num('QoS drop minimum (bps)', 'qos_drop_min_bps', 0, 'And at this drop rate, so a near idle class does not alert.')}
-        {num('QoS reads with drops', 'qos_drop_consecutive', 1, 'Reads in a row with drops before a class alerts (1 to 20).')}
-      </FormRow>
-      <FormRow>
-        <TextField
-          label="Priority QoS classes"
-          value={draft.qos_priority_classes}
-          flex="1 1 420px"
-          help="Comma-separated name patterns (* matches anything, case ignored). A class with a priority queue, or whose name matches, alerts at any sustained drop, critical."
-          onChange={(v) => setDraft({ ...draft, qos_priority_classes: v })}
-        />
-        <CheckboxField
-          inRow
-          label="Alert on class-default drops"
-          checked={draft.qos_alert_class_default}
-          onChange={(v) => setDraft({ ...draft, qos_alert_class_default: v })}
-          help="Off: drops in class-default (normal under congestion) do not alert."
-        />
-      </FormRow>
+        </SectionCard>
+      </div>
 
       <SaveBar
         name="Monitoring"

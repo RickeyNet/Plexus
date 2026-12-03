@@ -6,12 +6,14 @@ import {
   useTestSyslog,
   useUpdateSyslogConfig,
 } from '@/api/settings';
+import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 
-import { CheckboxField, CheckboxRow, FormRow } from './FormFields';
+import { CheckboxField, FormRow, SettingList } from './FormFields';
 import { SaveBar } from './SaveBar';
+import { SectionCard } from './SectionCard';
 import { FormStatus } from './StatusLine';
 import { useSavedDraft } from './useSavedDraft';
 
@@ -40,14 +42,9 @@ export function LoggingTab() {
   }
 
   const statusLabel = draft.active ? 'Active' : draft.enabled ? 'Configured' : 'Disabled';
-  const statusBadge = draft.active ? 'badge-success' : 'badge-info';
 
   return (
     <div>
-      <div style={{ marginBottom: '0.75rem' }}>
-        <span className={`badge ${statusBadge}`}>{statusLabel}</span>
-      </div>
-
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -77,94 +74,111 @@ export function LoggingTab() {
           );
         }}
       >
-        <CheckboxRow>
-          <CheckboxField
-            label="Enable Syslog Forwarding"
-            checked={draft.enabled}
-            onChange={(v) => setDraft({ ...draft, enabled: v })}
-          />
-        </CheckboxRow>
+        <div className="stack">
+          <SectionCard
+            title={
+              <>
+                Syslog server
+                <Badge tone={draft.active ? 'success' : 'info'}>{statusLabel}</Badge>
+              </>
+            }
+          >
+            <div className="stack stack-sm">
+              <SettingList>
+                <CheckboxField
+                  label="Enable Syslog Forwarding"
+                  checked={draft.enabled}
+                  onChange={(v) => setDraft({ ...draft, enabled: v })}
+                />
+              </SettingList>
+              <FormRow>
+                <div className="form-group">
+                  <label className="form-label" htmlFor={`${fid}-host`}>Host</label>
+                  <input
+                    id={`${fid}-host`}
+                    className="form-input"
+                    value={draft.host}
+                    onChange={(e) => setDraft({ ...draft, host: e.target.value })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor={`${fid}-port`}>Port</label>
+                  <input
+                    id={`${fid}-port`}
+                    type="number"
+                    min={1}
+                    max={65535}
+                    className="form-input"
+                    value={draft.port}
+                    onChange={(e) => setDraft({ ...draft, port: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="form-group">
+                  <label className="form-label" htmlFor={`${fid}-protocol`}>Protocol</label>
+                  <select
+                    id={`${fid}-protocol`}
+                    className="form-select"
+                    value={draft.protocol}
+                    onChange={(e) => setDraft({ ...draft, protocol: e.target.value })}
+                  >
+                    {PROTOCOLS.map((p) => (
+                      <option key={p} value={p}>
+                        {p.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </FormRow>
+            </div>
+          </SectionCard>
 
-        <FormRow>
-          <div className="form-group" style={{ flex: '1 1 220px' }}>
-            <label className="form-label" htmlFor={`${fid}-host`}>Host</label>
-            <input
-              id={`${fid}-host`}
-              className="form-input"
-              value={draft.host}
-              onChange={(e) => setDraft({ ...draft, host: e.target.value })}
-            />
-          </div>
-          <div className="form-group" style={{ flex: '0 1 120px' }}>
-            <label className="form-label" htmlFor={`${fid}-port`}>Port</label>
-            <input
-              id={`${fid}-port`}
-              type="number"
-              min={1}
-              max={65535}
-              className="form-input"
-              value={draft.port}
-              onChange={(e) => setDraft({ ...draft, port: Number(e.target.value) })}
-            />
-          </div>
-          <div className="form-group" style={{ flex: '0 1 140px' }}>
-            <label className="form-label" htmlFor={`${fid}-protocol`}>Protocol</label>
-            <select
-              id={`${fid}-protocol`}
-              className="form-select"
-              value={draft.protocol}
-              onChange={(e) => setDraft({ ...draft, protocol: e.target.value })}
-            >
-              {PROTOCOLS.map((p) => (
-                <option key={p} value={p}>
-                  {p.toUpperCase()}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="form-group" style={{ flex: '0 1 160px' }}>
-            <label className="form-label" htmlFor={`${fid}-facility`}>Facility</label>
-            <select
-              id={`${fid}-facility`}
-              className="form-select"
-              value={draft.facility}
-              onChange={(e) => setDraft({ ...draft, facility: e.target.value })}
-            >
-              {FACILITIES.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-            <div className="form-help">Syslog facility stamped on each message.</div>
-          </div>
-          <div className="form-group" style={{ flex: '0 1 140px' }}>
-            <label className="form-label" htmlFor={`${fid}-level`}>Level</label>
-            <select
-              id={`${fid}-level`}
-              className="form-select"
-              value={draft.level}
-              onChange={(e) => setDraft({ ...draft, level: e.target.value })}
-            >
-              {LEVELS.map((l) => (
-                <option key={l} value={l}>
-                  {l}
-                </option>
-              ))}
-            </select>
-            <div className="form-help">Lowest log level that is forwarded.</div>
-          </div>
-          <div className="form-group" style={{ flex: '1 1 200px' }}>
-            <label className="form-label" htmlFor={`${fid}-app-name`}>App Name</label>
-            <input
-              id={`${fid}-app-name`}
-              className="form-input"
-              value={draft.app_name}
-              onChange={(e) => setDraft({ ...draft, app_name: e.target.value })}
-            />
-            <div className="form-help">Tag that names Plexus in each message; blank means plexus.</div>
-          </div>
-        </FormRow>
+          <SectionCard title="Messages">
+            <SettingList>
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${fid}-facility`}>Facility</label>
+                <select
+                  id={`${fid}-facility`}
+                  className="form-select"
+                  value={draft.facility}
+                  onChange={(e) => setDraft({ ...draft, facility: e.target.value })}
+                >
+                  {FACILITIES.map((f) => (
+                    <option key={f} value={f}>
+                      {f}
+                    </option>
+                  ))}
+                </select>
+                <div className="form-help">Syslog facility stamped on each message.</div>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${fid}-level`}>Level</label>
+                <select
+                  id={`${fid}-level`}
+                  className="form-select"
+                  value={draft.level}
+                  onChange={(e) => setDraft({ ...draft, level: e.target.value })}
+                >
+                  {LEVELS.map((l) => (
+                    <option key={l} value={l}>
+                      {l}
+                    </option>
+                  ))}
+                </select>
+                <div className="form-help">Lowest log level that is forwarded.</div>
+              </div>
+              <div className="form-group">
+                <label className="form-label" htmlFor={`${fid}-app-name`}>App Name</label>
+                <input
+                  id={`${fid}-app-name`}
+                  className="form-input"
+                  value={draft.app_name}
+                  onChange={(e) => setDraft({ ...draft, app_name: e.target.value })}
+                />
+                <div className="form-help">Tag that names Plexus in each message; blank means plexus.</div>
+              </div>
+            </SettingList>
+          </SectionCard>
+        </div>
 
         <SaveBar
           name="Syslog Forwarding"

@@ -118,13 +118,15 @@ export function GitSourcesTab() {
 
   return (
     <div className="stack stack-sm">
-      {rows.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
+        {addButton}
+      </div>
       {rows.length === 0 ? (
         <EmptyState
           compact
           message="No Git sources yet."
           description="Add a repository to keep templates, Ansible playbooks and config contexts in Git. Synced records are read-only in Plexus."
-          action={addButton}
         />
       ) : (
         <DataTable compact aria-label="Git sources">

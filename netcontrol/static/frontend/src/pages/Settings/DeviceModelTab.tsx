@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from 'react';
+import { useState } from 'react';
 
 import { CustomDataError } from '@/api/customData';
 import {
@@ -111,11 +111,6 @@ function NewButton({ label, onClick, disabled }: { label: string; onClick: () =>
   );
 }
 
-function Toolbar({ show, children }: { show: boolean; children: ReactNode }) {
-  if (!show) return null;
-  return <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{children}</div>;
-}
-
 // ── Manufacturers ──────────────────────────────────────────────────────────
 
 function ManufacturersSection() {
@@ -140,8 +135,7 @@ function ManufacturersSection() {
     });
 
   return (
-    <div className="stack stack-sm">
-      <Toolbar show={rows.length > 0}>{newButton}</Toolbar>
+    <SectionCard title="Manufacturers" actions={newButton}>
       <CatalogueBody
         query={q}
         what="manufacturers"
@@ -151,7 +145,6 @@ function ManufacturersSection() {
             compact
             message="No manufacturers yet."
             description="Discovery adds the manufacturers it finds. Add one by hand to define device types before discovery runs."
-            action={newButton}
           />
         }
       >
@@ -187,7 +180,7 @@ function ManufacturersSection() {
         </DataTable>
       </CatalogueBody>
       {editing && <ManufacturerModal manufacturer={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -213,8 +206,7 @@ function DeviceTypesSection() {
     });
 
   return (
-    <div className="stack stack-sm">
-      <Toolbar show={rows.length > 0}>{newButton}</Toolbar>
+    <SectionCard title="Device types" actions={newButton}>
       <CatalogueBody
         query={q}
         what="device types"
@@ -228,7 +220,6 @@ function DeviceTypesSection() {
                 ? 'Add a manufacturer first, then its device types.'
                 : 'A device type is a hardware model of one manufacturer, such as C9300-48P.'
             }
-            action={newButton}
           />
         }
       >
@@ -279,7 +270,7 @@ function DeviceTypesSection() {
       </CatalogueBody>
       {componentsOf && <ComponentTemplatesModal deviceType={componentsOf} onClose={() => setComponentsOf(null)} />}
       {editing && <DeviceTypeModal deviceType={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -302,8 +293,7 @@ function RolesSection() {
     });
 
   return (
-    <div className="stack stack-sm">
-      <Toolbar show={rows.length > 0}>{newButton}</Toolbar>
+    <SectionCard title="Roles" actions={newButton}>
       <CatalogueBody
         query={q}
         what="roles"
@@ -313,7 +303,6 @@ function RolesSection() {
             compact
             message="No roles yet."
             description="A role says what a host does, such as Router or Firewall."
-            action={newButton}
           />
         }
       >
@@ -348,7 +337,7 @@ function RolesSection() {
         </DataTable>
       </CatalogueBody>
       {editing && <ColorRecordModal kind="role" record={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -371,8 +360,7 @@ function StatusesSection() {
     });
 
   return (
-    <div className="stack stack-sm">
-      <Toolbar show={rows.length > 0}>{newButton}</Toolbar>
+    <SectionCard title="Lifecycle statuses" actions={newButton}>
       <CatalogueBody
         query={q}
         what="lifecycle statuses"
@@ -382,7 +370,6 @@ function StatusesSection() {
             compact
             message="No lifecycle statuses yet."
             description="A status says where a host is in its life, such as Planned, Active or Retired."
-            action={newButton}
           />
         }
       >
@@ -427,7 +414,7 @@ function StatusesSection() {
       {editing && (
         <ColorRecordModal kind="status" record={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />
       )}
-    </div>
+    </SectionCard>
   );
 }
 
@@ -435,18 +422,10 @@ function StatusesSection() {
 export function DeviceModelTab() {
   return (
     <div className="stack">
-      <SectionCard title="Manufacturers">
-        <ManufacturersSection />
-      </SectionCard>
-      <SectionCard title="Device types">
-        <DeviceTypesSection />
-      </SectionCard>
-      <SectionCard title="Roles">
-        <RolesSection />
-      </SectionCard>
-      <SectionCard title="Lifecycle statuses">
-        <StatusesSection />
-      </SectionCard>
+      <ManufacturersSection />
+      <DeviceTypesSection />
+      <RolesSection />
+      <StatusesSection />
     </div>
   );
 }

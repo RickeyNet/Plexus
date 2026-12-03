@@ -12,6 +12,7 @@ import {
   VALID_THEMES,
 } from '@/lib/appearance';
 
+import { SettingList } from './FormFields';
 import { AutoSaveNote } from './SaveBar';
 
 const INTENSITY_LABELS: Record<SpaceIntensity, string> = {
@@ -37,10 +38,10 @@ export function AppearanceTab() {
 
   return (
     <div>
-      <AutoSaveNote>Changes apply immediately and are saved to this browser.</AutoSaveNote>
+      <AutoSaveNote />
 
-      <div style={{ display: 'grid', gap: '1rem', maxWidth: 320 }}>
-        <div>
+      <SettingList>
+        <div className="form-group">
           <label className="form-label" htmlFor="appearance-theme">Theme</label>
           <select
             id="appearance-theme"
@@ -54,7 +55,7 @@ export function AppearanceTab() {
           </select>
         </div>
 
-        <div>
+        <div className="form-group">
           <label className="form-label" htmlFor="appearance-intensity">Space Depth Intensity</label>
           <select
             id="appearance-intensity"
@@ -68,7 +69,7 @@ export function AppearanceTab() {
           </select>
           <div className="form-help">How strongly the space-depth background effect shows behind the page.</div>
         </div>
-      </div>
+      </SettingList>
     </div>
   );
 }

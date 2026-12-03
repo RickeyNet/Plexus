@@ -282,6 +282,30 @@ Layout rules that follow from the tokens:
 - **One page title.** Every page renders `<PageHeader>`; headings inside a
   tab are `<h3>`.
 
+### Settings tabs
+
+A Settings tab is one surface (`card settings-panel`, set in `Settings.tsx`)
+with a fixed type scale: tab title, section title, `<h4>` sub-heading, field
+label, help text. Build a tab from these and nothing else:
+
+| Use for | Component |
+|---|---|
+| Tab title, description and guide link | `<PageHelp variant="heading">`, rendered by `Settings.tsx` from `TAB_HELP`; a tab never repeats it. Every tab names its Help guide in `guide` |
+| A link to a guide inside a section | `<GuideLink guide="Page-Name#heading">` from `@/components/GuideLink`, at the end of the section's description; never a hand-written `/help/` link |
+| A titled block | `<SectionCard title description? actions?>`: flat, a hairline above; the section's buttons go in `actions`, on the title line |
+| Numbers, selects and checkboxes with help | `<SettingList>`: name and help left, control right, one row each |
+| Text the user types (URLs, names, secrets, PEM) | `<FormRow>`: a column grid shared by every row; `form-wide` or `<TextField wide>` takes the whole row |
+| A provider, integration or optional block | `<Disclosure title badge summary? defaultOpen>` from `@/components/Disclosure`, closed unless it is enabled or set up |
+| Footer of a form | `<SaveBar>`; `<AutoSaveNote>` where changes apply at once |
+
+- **One level of framing.** No `card-inset`, boxed `<fieldset>` or second
+  card inside a tab; a `Disclosure` is the only inner frame.
+- **No checkbox beside an input** on one line ("Enabled" next to a port):
+  both are `SettingList` rows.
+- **Group, then title.** More than about eight settings in one form are split
+  into titled sections; the form keeps one `SaveBar` at its end.
+- **Empty lists** inside a section use `<EmptyState compact>`.
+
 ### When the legacy class doesn't fit
 
 Inline `style={{ ... }}` is acceptable for layout primitives (flex/grid
@@ -659,3 +683,7 @@ Append a one-liner each time you change a rule here.
   `aria-label` on icon buttons and toolbar filters, `clickableProps` for
   clickable rows and cards, the shared `:focus-visible` ring and the 28px
   `--target-min`.
+- 2026-12-02 - Added the Settings tabs rules: `settings-panel`,
+  `<PageHelp variant="heading">`, `SectionCard` with `description` and
+  `actions`, `<SettingList>`, the `FormRow` column grid with `form-wide`,
+  and `<Disclosure>`; one level of framing inside a tab.

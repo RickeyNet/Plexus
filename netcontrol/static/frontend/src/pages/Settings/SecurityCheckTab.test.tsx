@@ -67,7 +67,7 @@ describe('SecurityCheckTab', () => {
 
   it('shows every setting as a labelled row in plain words', () => {
     const html = render();
-    expect(html).toContain('<h3 style="margin:0 0 var(--space-3) 0">Session cookie</h3>');
+    expect(html).toContain('<h3 class="section-title">Session cookie</h3>');
     expect(html).toContain('<dt class="text-muted" style="overflow-wrap:anywhere">HTTPS (APP_HTTPS)</dt><dd style="margin:0;overflow-wrap:anywhere">Yes</dd>');
     expect(html).toContain('Redirect HTTP to HTTPS (APP_HTTPS_REDIRECT)</dt><dd style="margin:0;overflow-wrap:anywhere">No</dd>');
     expect(html).toContain('31,536,000 seconds');

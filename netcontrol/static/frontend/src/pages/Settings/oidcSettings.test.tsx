@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthConfig, OidcConfig } from '@/api/settings';
@@ -113,7 +114,7 @@ describe('OidcPanel', () => {
   });
 
   it('renders the fields, the masked secret and the mappings', () => {
-    const html = renderToStaticMarkup(<OidcPanel draft={draft} setDraft={() => {}} groups={groups} />);
+    const html = renderToStaticMarkup(<MemoryRouter><OidcPanel draft={draft} setDraft={() => {}} groups={groups} /></MemoryRouter>);
     expect(html).toContain('Single sign-on (OpenID Connect)');
     expect(html).toContain('value="https://idp.example.com/realms/plexus"');
     expect(html).toContain('type="password"');
@@ -128,7 +129,7 @@ describe('OidcPanel', () => {
     const notice = 'The redirect URI is not saved yet, so OIDC sign-in is off.';
     const render = (oidc: OidcConfig) =>
       renderToStaticMarkup(
-        <OidcPanel draft={{ oidc } as unknown as AuthConfig} setDraft={() => {}} groups={groups} />,
+        <MemoryRouter><OidcPanel draft={{ oidc } as unknown as AuthConfig} setDraft={() => {}} groups={groups} /></MemoryRouter>,
       );
     expect(render(OIDC)).toContain(notice);
     expect(render({ ...OIDC, redirect_uri: 'https://plexus.example.com/api/auth/oidc/callback' })).not.toContain(
@@ -151,11 +152,11 @@ describe('OidcPanel', () => {
         error: '',
       },
     };
-    const html = renderToStaticMarkup(<OidcPanel draft={draft} setDraft={() => {}} groups={groups} />);
+    const html = renderToStaticMarkup(<MemoryRouter><OidcPanel draft={draft} setDraft={() => {}} groups={groups} /></MemoryRouter>);
     expect(html).toContain('2 signing key(s)');
     expect(html).toContain('value="https://plexus.example.com/api/auth/oidc/callback"');
     testState.value = { ...testState.value, data: { ok: false, issuer: 'https://idp.example.com', error: 'discovery answered HTTP 404' } };
-    expect(renderToStaticMarkup(<OidcPanel draft={draft} setDraft={() => {}} groups={groups} />)).toContain(
+    expect(renderToStaticMarkup(<MemoryRouter><OidcPanel draft={draft} setDraft={() => {}} groups={groups} /></MemoryRouter>)).toContain(
       'discovery answered HTTP 404',
     );
   });

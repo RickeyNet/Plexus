@@ -1,8 +1,9 @@
-import { useId, useState } from 'react';
+import { type CSSProperties, useId, useState } from 'react';
 
 import { Badge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { Disclosure } from '@/components/Disclosure';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
@@ -74,9 +75,11 @@ const EMPTY_CHANNEL: NotificationChannel = {
   chat_channel: '',
 };
 
+const GUIDE_LIST: CSSProperties = { margin: 0, paddingLeft: 'var(--space-5)', lineHeight: 1.6 };
+
 function relaySetup(platform: 'Matrix' | 'Session', target: string) {
   return (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>Deploy a trusted {platform} relay that can deliver end-to-end encrypted messages.</li>
       <li>Enter its HTTPS alert endpoint, bearer token, and {target}. Plexus sends alert details to the relay.</li>
       <li><strong>Save</strong>, then <strong>Test</strong> and confirm the message arrives in {platform}.</li>
@@ -88,7 +91,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
   matrix: relaySetup('Matrix', 'private encrypted room ID'),
   session: relaySetup('Session', 'recipient account ID'),
   email: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         Click <strong>Add Channel</strong> and set <strong>Type</strong> to{' '}
         <em>Email (SMTP)</em>.
@@ -113,7 +116,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
     </ol>
   ),
   pagerduty: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         In PagerDuty, open the target <strong>Service → Integrations → Add integration</strong> and
         choose <strong>Events API v2</strong>.
@@ -136,7 +139,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
     </ol>
   ),
   webhook: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         <strong>Add Channel</strong> and set <strong>Type</strong> to <em>Webhook (JSON)</em>.
       </li>
@@ -158,7 +161,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
     </ol>
   ),
   teams: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         In Microsoft Teams, on the target channel choose <strong>••• → Connectors</strong> (or{' '}
         <strong>Workflows</strong>), then add an <strong>Incoming Webhook</strong>.
@@ -177,7 +180,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
     </ol>
   ),
   slack: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         Set up the Slack bot with a bot token under <strong>Settings → ChatOps</strong> and invite it to the
         channel.
@@ -192,7 +195,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
     </ol>
   ),
   webex: (
-    <ol style={{ margin: 0, paddingLeft: '1.2rem', lineHeight: 1.6 }}>
+    <ol style={GUIDE_LIST}>
       <li>
         Set up the Webex bot with its access token under <strong>Settings → ChatOps</strong> and add it to the
         space.
@@ -211,18 +214,7 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
 function SetupInstructions() {
   const [tab, setTab] = useState<NotificationChannelType>('email');
   return (
-    <details
-      style={{
-        marginBottom: '0.75rem',
-        border: '1px solid var(--border)',
-        borderRadius: 'var(--radius, 6px)',
-        padding: '0.5rem 0.75rem',
-        background: 'rgba(from var(--text) r g b / 0.04)',
-      }}
-    >
-      <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
-        How to set up each channel type
-      </summary>
+    <Disclosure title="How to set up each channel type">
       <TabBar
         size="sm"
         tabs={TYPES.map((t) => ({ key: t, label: TYPE_LABELS[t] }))}
@@ -230,13 +222,13 @@ function SetupInstructions() {
         onChange={setTab}
         aria-label="Channel type"
       />
-      <div style={{ fontSize: '0.85rem' }}>{SETUP_GUIDE[tab]}</div>
-      <p className="text-muted" style={{ fontSize: '0.8rem', marginTop: '0.75rem', marginBottom: 0 }}>
+      {SETUP_GUIDE[tab]}
+      <p className="form-help" style={{ marginTop: 'var(--space-3)', marginBottom: 0 }}>
         For every type: <strong>Severity floor</strong> drops alerts below the chosen level; check{' '}
         <strong>Default</strong> on a saved channel so it receives alerts not tied to a rule; and
         assign channels to specific alerts under <strong>Monitoring → Rules</strong>.
       </p>
-    </details>
+    </Disclosure>
   );
 }
 
@@ -361,8 +353,9 @@ export function NotificationsTab() {
   };
 
   return (
-    <div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 'var(--space-3)' }}>
+    <div className="stack">
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
         <button className="btn btn-sm btn-primary" onClick={() => openEditor({ ...EMPTY_CHANNEL })}>
           Add Channel
         </button>

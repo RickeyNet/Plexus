@@ -21,6 +21,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { SectionCard } from './SectionCard';
 import { ValidationRuleModal } from './ValidationRuleModal';
 import { OBJECT_TYPE_LABEL, describeRule, fieldLabel } from './validationRules';
 
@@ -132,14 +133,12 @@ export function ValidationRulesTab() {
 
   return (
     <div className="stack">
-      <div className="stack stack-sm">
-        {rules.length > 0 && <div style={{ display: 'flex', justifyContent: 'flex-end' }}>{addButton}</div>}
+      <SectionCard title="Rules" actions={addButton}>
         {rules.length === 0 ? (
           <EmptyState
             compact
             message="No validation rules yet."
             description="Add a rule to require, for example, that hostnames match a naming pattern. Hosts, groups, IPAM prefixes and addresses, VLANs and VRFs are checked when they are saved."
-            action={addButton}
           />
         ) : (
           <DataTable compact aria-label="Validation rules">
@@ -210,19 +209,16 @@ export function ValidationRulesTab() {
             </tbody>
           </DataTable>
         )}
-      </div>
+      </SectionCard>
 
-      <section className="stack stack-sm">
-        <h4 style={{ margin: 0 }}>Check existing data</h4>
-        <div className="form-help" style={{ margin: 0 }}>
-          Rules are checked when an object is saved in Plexus, not on objects saved earlier or added by discovery,
-          collectors and IPAM syncs. List the stored objects that break an enabled rule.
-        </div>
-        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+      <SectionCard
+        title="Check existing data"
+        description="Rules are checked when an object is saved in Plexus, not on objects saved earlier or added by discovery, collectors and IPAM syncs. List the stored objects that break an enabled rule."
+      >
+        <div className="toolbar">
           <select
             aria-label="Object type to check"
             className="form-select"
-            style={{ maxWidth: '14rem' }}
             value={checkType}
             onChange={(e) => setCheckType(e.target.value as ValidationObjectType | '')}
           >
@@ -246,7 +242,7 @@ export function ValidationRulesTab() {
           <Callout tone="danger">The check did not run: {check.error.message} Try again.</Callout>
         )}
         {check.data && <ViolationsReport report={check.data} />}
-      </section>
+      </SectionCard>
 
       {editing && catalogue && (
         <ValidationRuleModal

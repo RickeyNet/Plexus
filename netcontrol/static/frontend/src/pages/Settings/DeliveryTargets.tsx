@@ -5,6 +5,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { Disclosure } from '@/components/Disclosure';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
 import { usePendingKeys } from '@/lib/usePendingKeys';
@@ -189,10 +190,7 @@ export function RetryFields({
   noun: string;
 }) {
   return (
-    <details>
-      <summary style={{ cursor: 'pointer', marginBottom: 'var(--space-3)' }}>
-        Advanced (queue, retry, backoff)
-      </summary>
+    <Disclosure title="Advanced (queue, retry, backoff)">
       <FormRow>
         <NumberField
           label="Queue size"
@@ -232,7 +230,7 @@ export function RetryFields({
           help="Longest wait between retries."
         />
       </FormRow>
-    </details>
+    </Disclosure>
   );
 }
 

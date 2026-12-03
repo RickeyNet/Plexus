@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RemotePoller, RemotePollerList } from '@/api/remotePollers';
@@ -59,7 +60,7 @@ function render(list: RemotePollerList | undefined): string {
   if (list) client.setQueryData(['admin', 'remote-pollers'], list);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <RemotePollersSection />
+      <MemoryRouter><RemotePollersSection /></MemoryRouter>
     </QueryClientProvider>,
   );
 }

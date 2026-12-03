@@ -33,7 +33,16 @@ export function FeaturesTab({
       {catalog.length === 0 ? (
         <EmptyState compact message="No toggleable features available." />
       ) : (
-        <div style={{ display: 'grid', gap: '0.4rem', justifyItems: 'start' }}>
+        <div
+          role="group"
+          aria-label="Visible features"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(14rem, 1fr))',
+            gap: 'var(--space-2) var(--space-4)',
+            alignItems: 'start',
+          }}
+        >
           {catalog.map((entry) => (
             <CheckboxField
               key={entry.key}
