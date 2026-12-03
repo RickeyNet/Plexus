@@ -199,7 +199,7 @@ const GCP: ProviderForm = {
       help: 'The JSON key file of a service account with viewer access to the project.',
       authType: 'api_keys',
       fields: [
-        { key: 'service_account_json', label: 'Key file contents', json: true, secret: true, placeholder: '{ "type": "service_account", ... }' },
+        { key: 'service_account_json', label: 'Key file contents', json: true, secret: true, placeholder: 'Paste the whole JSON key file' },
       ],
     },
     {

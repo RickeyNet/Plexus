@@ -4,7 +4,7 @@
 # Base images are pinned to the multi-arch index digest (the release build is
 # multi-platform), so a re-pushed tag cannot change what is built. Dependabot
 # (.github/dependabot.yml, docker ecosystem) proposes digest bumps.
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS frontend-build
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS frontend-build
 # Same layout as the repository: the bundle imports the stylesheet, fonts and
 # images from netcontrol/static/{css,fonts,img} by relative path.
 WORKDIR /src/netcontrol/static/frontend
@@ -44,13 +44,16 @@ COPY deploy/build-ca/ /usr/local/share/ca-certificates/plexus-build/
 RUN update-ca-certificates
 
 # System dependencies for python-ldap and pysnmp, and git + ssh for Git data
-# sources (docs/git-data-sources.md).
+# sources (docs/git-data-sources.md). The packages of the pinned base image
+# are upgraded first, so a Debian security fix released after that image was
+# built (the release scan refuses a fixed HIGH or CRITICAL) is in the image.
 # Use HTTPS mirrors: the build host blocks outbound plain HTTP (port 80),
 # so the default http:// deb.debian.org URIs time out.
 RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' \
         /etc/apt/sources.list.d/debian.sources 2>/dev/null || \
     sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list \
-    ; apt-get update && apt-get install -y --no-install-recommends \
+    ; apt-get update && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends \
     libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client \
     && rm -rf /var/lib/apt/lists/*
 
@@ -68,12 +71,19 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' \
 #
 # pip itself is upgraded from a hashed pin too (requirements-pip.txt), so
 # no install in this image takes whatever PyPI serves at build time.
+#
+# pip is removed once the lock is installed: nothing in the running image
+# calls it (an update builds or pulls a new image, which installs its
+# packages here), and it is attack surface the image does not need. Its
+# vendored copy of setuptools' pkg_resources also made the release scan
+# report setuptools CVEs for code that is not installed.
 ARG INSTALL_CLOUD_SDKS=false
 COPY requirements.txt requirements-lock.txt requirements-cloud.txt requirements-cloud-lock.txt requirements-pip.txt ./
 RUN LOCK=requirements-lock.txt; \
     if [ "$INSTALL_CLOUD_SDKS" = "true" ]; then LOCK=requirements-cloud-lock.txt; fi; \
     pip install --no-cache-dir --require-hashes -r requirements-pip.txt \
-    && pip install --no-cache-dir --require-hashes -r "$LOCK"
+    && pip install --no-cache-dir --require-hashes -r "$LOCK" \
+    && pip uninstall -y pip
 
 COPY . .
 
