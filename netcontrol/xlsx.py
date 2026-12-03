@@ -5,17 +5,21 @@ width, so long names and summaries are cut off and short ids waste room.
 ``workbook`` writes one sheet of cells, ``workbook_of`` several (one tab
 each), every sheet with a bold header row that stays put when scrolling, a
 filter on every column and each column as wide as its longest text (within
-bounds), so the file opens readable.
+bounds), so the file opens readable. The sheet is grey with black text,
+the header a darker grey, the table's cells outlined. Text wraps at the column's edge and at
+its line breaks, top-aligned, so a long cell grows the row's height (which
+the spreadsheet fits on opening) instead of running off the column.
 
 Text cells are written inline (no shared strings table), numbers as
 numbers. The parts are the smallest set a spreadsheet application needs:
 content types, the package and workbook relationships, the workbook, the
-worksheets and a style sheet with the bold font.
+worksheets and a style sheet with the colours, the bold header and wrapped text.
 """
 
 from __future__ import annotations
 
 import io
+import math
 import re
 import zipfile
 from collections.abc import Iterable, Sequence
@@ -25,10 +29,21 @@ from xml.sax.saxutils import escape, quoteattr
 
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 # Column widths, in characters of the default font: the bounds a fitted
-# column stays within, and the room left beside the longest text.
+# column stays within (longer text wraps), the room left beside the longest
+# text, and the extra a header needs for its bold font and filter button.
 MIN_WIDTH = 6.0
-MAX_WIDTH = 80.0
+MAX_WIDTH = 60.0
 PADDING = 2.0
+# The width of the columns past the table, and the last column of a sheet.
+DEFAULT_WIDTH = 9.140625
+_LAST_COLUMN = 16384
+HEADER_BOLD = 1.1
+HEADER_FILTER = 3.0
+# Character widths relative to a digit (the unit of a column width) in the
+# default Calibri: narrow letters and punctuation, then capitals and the
+# widest letters; every other character counts as one.
+_NARROW = frozenset("fijlrtI.,:;'!|()[]{} ")
+_WIDE = frozenset("mwMW@%")
 # Characters XML 1.0 cannot carry (tab, newline and carriage return it can).
 _NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
 _SHEET_NAME_FORBIDDEN = re.compile(r"[\[\]:*?/\\]")
@@ -77,17 +92,41 @@ def _workbook_rels(count: int) -> str:
     )
 
 
-# Cell style 0 is the default font, style 1 the same font in bold (the header).
+# The colours (ARGB): black text on a grey sheet, the header a darker grey,
+# the cells of the table outlined in a grey between the two.
+TEXT_COLOR = "FF000000"
+SHEET_FILL = "FFD0D0D0"
+HEADER_FILL = "FFA6A6A6"
+BORDER_COLOR = "FFB4B4B4"
+
+
+def _fill(color: str) -> str:
+    return (
+        f'<fill><patternFill patternType="solid"><fgColor rgb="{color}"/><bgColor indexed="64"/></patternFill></fill>'
+    )
+
+
+_EDGE = f'style="thin"><color rgb="{BORDER_COLOR}"/>'
+# Cell style 0 is the default, style 1 the bold header on the header fill,
+# style 2 a cell of the table (text wraps) and style 3 the sheet around the
+# table, both on the sheet fill. Header and cells are top-aligned and
+# outlined; fills 2 and 3 are the sheet and header greys.
 _STYLES = (
     _XML_HEAD + f'<styleSheet xmlns="{_NS}">'
-    '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font>'
-    '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
-    '<fills count="2"><fill><patternFill patternType="none"/></fill>'
-    '<fill><patternFill patternType="gray125"/></fill></fills>'
-    '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>'
+    f'<fonts count="2"><font><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font>'
+    f'<font><b/><sz val="11"/><color rgb="{TEXT_COLOR}"/><name val="Calibri"/></font></fonts>'
+    '<fills count="4"><fill><patternFill patternType="none"/></fill>'
+    f'<fill><patternFill patternType="gray125"/></fill>{_fill(SHEET_FILL)}{_fill(HEADER_FILL)}</fills>'
+    '<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>'
+    f"<border><left {_EDGE}</left><right {_EDGE}</right><top {_EDGE}</top><bottom {_EDGE}</bottom>"
+    "<diagonal/></border></borders>"
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-    '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>'
+    '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    '<xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"'
+    ' applyAlignment="1"><alignment vertical="top"/></xf>'
+    '<xf numFmtId="0" fontId="0" fillId="2" borderId="1" xfId="0" applyFill="1" applyBorder="1"'
+    ' applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'
+    '<xf numFmtId="0" fontId="0" fillId="2" borderId="0" xfId="0" applyFill="1"/></cellXfs>'
     '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
     "</styleSheet>"
 )
@@ -117,34 +156,49 @@ def _text(value: Any) -> str:
     return _NOT_XML.sub("", str(value))
 
 
-def _longest_line(value: Any) -> int:
+def text_width(line: str) -> float:
+    """The displayed width of ``line`` in digit widths of the default font:
+    narrow characters count 0.5, capitals 1.2, the widest letters 1.4."""
+    return sum(0.5 if c in _NARROW else 1.4 if c in _WIDE else 1.2 if c.isupper() else 1.0 for c in line)
+
+
+def _longest_line(value: Any) -> float:
     text = str(value) if _is_number(value) else _text(value)
-    return max((len(line) for line in text.splitlines()), default=0)
+    return max((text_width(line) for line in text.splitlines()), default=0.0)
 
 
 def fitted_widths(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> list[float]:
-    """The width of each column that fits its header and its longest cell
-    (the longest line of a cell with line breaks), with ``PADDING`` beside it,
-    never under ``MIN_WIDTH`` nor over ``MAX_WIDTH``."""
-    longest = [_longest_line(column) for column in columns]
+    """The width of each column that fits its header (bold, beside its filter
+    button) and its longest cell (the longest line of a cell with line
+    breaks), with ``PADDING`` beside it, rounded up to a quarter character,
+    never under ``MIN_WIDTH`` nor over ``MAX_WIDTH`` (wider text wraps)."""
+    longest = [_longest_line(column) * HEADER_BOLD + HEADER_FILTER for column in columns]
     for row in rows:
         for index, value in enumerate(row[: len(longest)]):
             longest[index] = max(longest[index], _longest_line(value))
-    return [min(MAX_WIDTH, max(MIN_WIDTH, length + PADDING)) for length in longest]
+    return [min(MAX_WIDTH, max(MIN_WIDTH, math.ceil((length + PADDING) * 4) / 4)) for length in longest]
 
 
-def _cell(reference: str, value: Any, style: int = 0) -> str:
-    attributes = f' s="{style}"' if style else ""
+_HEADER = 1
+_CELL = 2
+_SHEET = 3
+
+
+def _cell(reference: str, value: Any, style: int) -> str:
+    """A cell of ``value``; an empty one keeps only its style (fill and outline)."""
     if _is_number(value):
-        return f'<c r="{reference}"{attributes}><v>{value!r}</v></c>'
+        return f'<c r="{reference}" s="{style}"><v>{value!r}</v></c>'
     text = _text(value)
     if not text:
-        return ""
-    return f'<c r="{reference}" t="inlineStr"{attributes}><is><t xml:space="preserve">{escape(text)}</t></is></c>'
+        return f'<c r="{reference}" s="{style}"/>'
+    return f'<c r="{reference}" t="inlineStr" s="{style}"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
 
 
-def _row(number: int, values: Sequence[Any], style: int = 0) -> str:
-    cells = "".join(_cell(f"{column_name(index)}{number}", value, style) for index, value in enumerate(values))
+def _row(number: int, values: Sequence[Any], style: int, width: int) -> str:
+    """Row ``number`` of ``values``, padded with empty cells to ``width``
+    columns so every cell of the table is filled and outlined."""
+    padded = [*values, *[None] * (width - len(values))]
+    cells = "".join(_cell(f"{column_name(index)}{number}", value, style) for index, value in enumerate(padded))
     return f'<row r="{number}">{cells}</row>'
 
 
@@ -188,12 +242,16 @@ def _worksheet(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> tuple[s
     last_column = column_name(max(len(columns), 1) - 1)
     last_row = len(table) + 1
     extent = f"A1:{last_column}{last_row}"
-    cols = "".join(
-        f'<col min="{index + 1}" max="{index + 1}" width="{width:.2f}" customWidth="1"/>'
-        for index, width in enumerate(widths)
+    # Every column, and the ones past the table, takes the sheet fill.
+    cols = (
+        "".join(
+            f'<col min="{index + 1}" max="{index + 1}" width="{width:.2f}" style="{_SHEET}" customWidth="1"/>'
+            for index, width in enumerate(widths)
+        )
+        + f'<col min="{len(widths) + 1}" max="{_LAST_COLUMN}" width="{DEFAULT_WIDTH}" style="{_SHEET}"/>'
     )
-    body = [_row(1, list(columns), style=1)]
-    body.extend(_row(number, row) for number, row in enumerate(table, start=2))
+    body = [_row(1, list(columns), _HEADER, len(columns))]
+    body.extend(_row(number, row, _CELL, len(columns)) for number, row in enumerate(table, start=2))
     worksheet = (
         _XML_HEAD + f'<worksheet xmlns="{_NS}" xmlns:r="{_REL_NS}">'
         f'<dimension ref="{extent}"/>'

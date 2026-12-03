@@ -372,6 +372,22 @@ def test_jobs_follow_their_targets(admin, estate, writer):
     assert {visible, hidden, mixed} <= {j["id"] for j in _rows(admin.get("/api/jobs").json(), "jobs")}
 
 
+def test_bulk_compliance_assign_checks_every_group(admin, estate, writer, reader):
+    profile = admin.post("/api/compliance/profiles", json={"name": "scope-bulk", "rules": []})
+    assert profile.status_code == 201, profile.text
+    cred = writer.post("/api/credentials", json={"name": "east-cred", "username": "svc", "password": "x"})
+    assert cred.status_code == 201, cred.text
+    body = {"profile_ids": [profile.json()["id"]], "credential_id": cred.json()["id"]}
+    url = "/api/compliance/assignments/bulk"
+    # One hidden group refuses the whole request; nothing is created.
+    assert writer.post(url, json={**body, "group_ids": [estate["A"], estate["B"]]}).status_code == 404
+    assert reader.post(url, json={**body, "group_ids": [estate["A"]]}).status_code == 403
+    assert admin.get("/api/compliance/assignments").json() == []
+    made = writer.post(url, json={**body, "group_ids": [estate["A"]]})
+    assert made.status_code == 201, made.text
+    assert [a["group_id"] for a in admin.get("/api/compliance/assignments").json()] == [estate["A"]]
+
+
 def test_shared_catalogues_are_read_only(writer):
     assert writer.get("/api/templates").status_code == 200
     assert writer.post("/api/templates", json={"name": "t", "content": "x"}).status_code == 403

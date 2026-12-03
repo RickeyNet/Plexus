@@ -8,6 +8,8 @@ import {
   hostScanOutcome,
   merakiBulkScanOutcome,
   merakiBulkScanRunning,
+  reasonSentence,
+  scanErrorSummary,
   scanPercent,
   scanPollProblem,
 } from './scanHelpers';
@@ -55,6 +57,47 @@ describe('hostScanOutcome', () => {
     expect(out).toEqual({ tone: 'danger', message: '3 host(s) scanned, 3 error(s).' });
   });
 
+  it('says why the hosts errored', () => {
+    const row = (hostname: string, status: string, error: string | null = null) => ({
+      host_id: 1,
+      hostname,
+      status,
+      passed_rules: 0,
+      failed_rules: 0,
+      total_rules: 0,
+      result_id: null,
+      error,
+    });
+    const same = hostScanOutcome({
+      status: 'completed',
+      result: result({
+        hosts_scanned: 2,
+        errors: 2,
+        results: [row('a', 'error', 'Authentication failed'), row('b', 'error', 'Authentication failed')],
+      }),
+      error: null,
+    });
+    expect(same.message).toBe('2 host(s) scanned, 2 error(s). Reason: Authentication failed.');
+    const mixed = hostScanOutcome({
+      status: 'partial',
+      result: result({
+        hosts_scanned: 4,
+        violations: 1,
+        errors: 3,
+        results: [
+          row('a', 'error', 'Timed out'),
+          row('b', 'error', 'Authentication failed'),
+          row('c', 'non-compliant'),
+          row('d', 'error', 'Authentication failed'),
+        ],
+      }),
+      error: 'Stopped early.',
+    });
+    expect(mixed.message).toBe(
+      '4 host(s) scanned, 1 non-compliant, 3 error(s). Most common reason (2 of 3): Authentication failed. Stopped early.',
+    );
+  });
+
   it('reports an all-compliant scan', () => {
     const out = hostScanOutcome({ status: 'completed', result: result({ hosts_scanned: 4 }), error: null });
     expect(out).toEqual({ tone: 'success', message: '4 host(s) scanned - all compliant.' });
@@ -69,6 +112,37 @@ describe('hostScanOutcome', () => {
     });
     expect(partial.tone).toBe('warning');
     expect(partial.message).toBe('2 host(s) scanned - all compliant. Stopped after 2 of 3 hosts.');
+  });
+});
+
+describe('scanErrorSummary', () => {
+  it('is empty when no errored host gives a reason', () => {
+    expect(scanErrorSummary([])).toBe('');
+    expect(scanErrorSummary([{ status: 'error' }, { status: 'error', error: '  ' }])).toBe('');
+    expect(scanErrorSummary([{ status: 'compliant', error: 'ignored' }])).toBe('');
+  });
+
+  it('keeps the first reason seen on a tie', () => {
+    expect(
+      scanErrorSummary([
+        { status: 'error', error: 'Timed out' },
+        { status: 'error', error: 'Refused' },
+      ]),
+    ).toBe(' Most common reason (1 of 2): Timed out.');
+  });
+});
+
+describe('reasonSentence', () => {
+  it('keeps the first line and ends it once', () => {
+    expect(reasonSentence('Login failed\nCommon causes: wrong password')).toBe('Login failed.');
+    expect(reasonSentence('Login failed.')).toBe('Login failed.');
+    expect(reasonSentence(null)).toBe('');
+  });
+
+  it('clips a long reason', () => {
+    const out = reasonSentence('x'.repeat(500));
+    expect(out).toHaveLength(201);
+    expect(out.endsWith('…')).toBe(true);
   });
 });
 

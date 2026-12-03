@@ -112,7 +112,9 @@ Rules worth knowing when you write them:
 
 A background scan shows a progress bar ("Scanning 4 of 20 hosts…") with
 the number of non-compliant hosts and errors so far. Closing the dialog
-does not stop the scan.
+does not stop the scan. When hosts ended in an error, the finished scan
+names the reason: the one reason when every errored host gave the same, else
+the most common one. **Scan Results** has the reason of each host.
 
 A scan started by hand uses the host's stored configuration when the
 device was read in the last 15 minutes; otherwise it logs in to the device.
@@ -122,15 +124,27 @@ Every configuration a scan reads is also stored as a backup (see
 ## Scan on a schedule
 
 An **assignment** binds a profile to an inventory group, a credential and
-an interval.
+an interval. One dialog assigns several profiles to several groups at once.
 
-1. On **Profiles**, click **Assign** on the profile.
-2. In **Assign Profile to Groups**, tick the **Inventory Groups**. Groups
-   that already have this profile show "(already assigned)". **Select
-   All** and **Deselect All** help with many groups.
+1. On **Assignments**, click **Assign to Groups**, or on **Profiles**,
+   click **Assign** on a profile (that profile is then ticked).
+2. In **Assign Profiles to Inventory Groups**, tick the **Compliance
+   Profiles** and the **Inventory Groups**. Only profiles with config rules
+   are listed (Meraki rules are assigned on the **Meraki** tab; **Assign**
+   on a profile with only Meraki rules opens the organization dialog
+   instead). A group
+   shows "(already assigned)" when it has every ticked profile, or
+   "(1 of 3 already assigned)" when it has some. **Select all** ticks every
+   item of a list.
 3. Choose the **Credential** and the **Scan Interval (hours)** (1 to 168,
    default 24).
-4. Click **Assign**.
+4. Read the line above the buttons: it says how many assignments are
+   created and how many already exist. Click **Assign**.
+
+Every ticked profile is assigned to every ticked group. A pair that is
+already assigned is left as it is (its credential and interval do not
+change). Nothing is created when a profile, a group or the credential is
+refused.
 
 On **Assignments**, each card shows the profile, the group and its host
 count, **Enabled** or **Disabled**, the interval and the last scan time.
@@ -154,7 +168,7 @@ clean now. Both tables sort by any column; **Status** sorts worst first.
 | **Status** | `compliant` (green): every rule passed. `non-compliant` (red): at least one rule failed. `error` (amber): the scan could not read the configuration, for example a login failure or a timeout. |
 | **Host**, **IP** | The device. |
 | **Profile** | The profile that was tested. |
-| **Score** | Rules passed out of rules tested, for example `18/20 passed`. Meraki rules are not counted. |
+| **Score** | Rules passed out of rules tested, for example `18/20 passed`. Meraki rules are not counted. An `error` row shows the reason here instead, for example `Timed out after 300s connecting to 192.0.2.10`. |
 | **Scanned** | When the scan ran. |
 
 A result with failures has a **View N violation(s)** button. It opens
@@ -237,6 +251,7 @@ DELETE /api/compliance/profiles/{id}
 POST   /api/compliance/profiles/load-builtin
 GET    /api/compliance/assignments[?profile_id=&group_id=]
 POST   /api/compliance/assignments
+POST   /api/compliance/assignments/bulk
 PUT    /api/compliance/assignments/{id}
 DELETE /api/compliance/assignments/{id}
 POST   /api/compliance/assignments/{id}/scan-now
@@ -265,6 +280,20 @@ POST /api/compliance/scan-bulk
 ```
 
 Poll `GET /api/compliance/scans/{job_id}` until `status` is `completed`.
+
+Assign several profiles to several groups (every pair; existing pairs are
+skipped, the interval is clamped to 1 hour .. 7 days):
+
+```json
+POST /api/compliance/assignments/bulk
+{ "profile_ids": [3, 4], "group_ids": [7, 8], "credential_id": 2, "interval_seconds": 86400 }
+```
+
+```json
+{ "created": [{ "id": 15, "profile_id": 3, "group_id": 8 }, { "id": 16, "profile_id": 4, "group_id": 7 },
+              { "id": 17, "profile_id": 4, "group_id": 8 }],
+  "skipped": [{ "profile_id": 3, "group_id": 7 }], "created_count": 3, "skipped_count": 1 }
+```
 
 Preview a fix, then apply it with `"dry_run": false`:
 

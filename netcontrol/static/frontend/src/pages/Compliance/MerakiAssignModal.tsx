@@ -1,7 +1,8 @@
-import { useId, useMemo, useState, type ReactNode } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
+import { CheckList, type CheckItem } from '@/components/CheckList';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
@@ -16,12 +17,13 @@ import {
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import {
+  assignedNote,
+  assignedPairSet,
   countAssignedProfiles,
-  describeMerakiAssignPlan,
-  merakiPairSet,
-  planMerakiAssignments,
-  profileHasMerakiRules,
-} from './merakiHelpers';
+  describeAssignPlan,
+  planAssignments,
+} from './assignPlan';
+import { profileHasMerakiRules } from './merakiHelpers';
 
 /**
  * Bind profiles with Meraki rules to Meraki organizations on a schedule, every
@@ -61,9 +63,12 @@ export function MerakiAssignModal({
     () => (profiles.data || []).filter(profileHasMerakiRules),
     [profiles.data],
   );
-  const assigned = useMemo(() => merakiPairSet(existing.data || []), [existing.data]);
+  const assigned = useMemo(
+    () => assignedPairSet(existing.data || [], (a) => a.org_ref),
+    [existing.data],
+  );
   const plan = useMemo(
-    () => planMerakiAssignments(profileIds, orgRefs, assigned),
+    () => planAssignments(profileIds, orgRefs, assigned),
     [profileIds, orgRefs, assigned],
   );
 
@@ -73,8 +78,8 @@ export function MerakiAssignModal({
     const notes: string[] = [];
     if (o.is_sample) notes.push('(demo data)');
     if (!usable) notes.push('(no API key)');
-    if (profileIds.size > 0 && already === profileIds.size) notes.push('(already assigned)');
-    else if (already > 0) notes.push(`(${already} of ${profileIds.size} already assigned)`);
+    const note = assignedNote(already, profileIds.size);
+    if (note) notes.push(note);
     return { id: o.id, name: o.name, disabled: !usable, notes };
   });
   const profileItems: CheckItem[] = merakiProfiles.map((p) => ({ id: p.id, name: p.name }));
@@ -186,112 +191,9 @@ export function MerakiAssignModal({
         </div>
       )}
       <p style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }} aria-live="polite">
-        {describeMerakiAssignPlan(plan)}
+        {describeAssignPlan(plan, 'organization')}
       </p>
       {error && <Callout tone="danger">{error}</Callout>}
     </Modal>
-  );
-}
-
-interface CheckItem {
-  id: number;
-  name: string;
-  disabled?: boolean;
-  /** Muted remarks after the name, e.g. "(no API key)". */
-  notes?: string[];
-}
-
-/**
- * A labelled, scrollable checkbox list with a tri-state "Select all" over the
- * enabled items. `placeholder`, when set, replaces the items (loading, error,
- * nothing to choose).
- */
-function CheckList({
-  label,
-  items,
-  selected,
-  onChange,
-  placeholder,
-}: {
-  label: string;
-  items: CheckItem[];
-  selected: ReadonlySet<number>;
-  onChange: (next: Set<number>) => void;
-  placeholder?: ReactNode;
-}) {
-  const labelId = useId();
-  const usable = items.filter((i) => !i.disabled);
-  const chosen = usable.filter((i) => selected.has(i.id)).length;
-  return (
-    <div className="form-group">
-      <div
-        style={{
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '0.5rem',
-        }}
-      >
-        <span className="form-label" id={labelId}>{label}</span>
-        {!placeholder && usable.length > 0 && (
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85em', cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              aria-label={`Select all ${label}`}
-              checked={chosen === usable.length}
-              ref={(el) => {
-                if (el) el.indeterminate = chosen > 0 && chosen < usable.length;
-              }}
-              onChange={(e) => onChange(new Set(e.target.checked ? usable.map((i) => i.id) : []))}
-            />
-            Select all
-          </label>
-        )}
-      </div>
-      <div
-        role="group"
-        aria-labelledby={labelId}
-        style={{
-          maxHeight: 200,
-          overflowY: 'auto',
-          border: '1px solid var(--border)',
-          borderRadius: '0.5rem',
-          padding: '0.5rem 0.75rem',
-        }}
-      >
-        {placeholder ||
-          items.map((i) => (
-            <label
-              key={i.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '0.5rem',
-                padding: '0.35rem 0',
-                cursor: i.disabled ? 'default' : 'pointer',
-                opacity: i.disabled ? 0.6 : 1,
-              }}
-            >
-              <input
-                type="checkbox"
-                disabled={i.disabled}
-                checked={selected.has(i.id)}
-                onChange={(e) => {
-                  const next = new Set(selected);
-                  if (e.target.checked) next.add(i.id);
-                  else next.delete(i.id);
-                  onChange(next);
-                }}
-              />
-              <span>{i.name}</span>
-              {i.notes?.map((n) => (
-                <span key={n} style={{ fontSize: '0.8em', color: 'var(--text-muted)' }}>{n}</span>
-              ))}
-            </label>
-          ))}
-      </div>
-    </div>
   );
 }

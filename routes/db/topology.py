@@ -3172,7 +3172,8 @@ async def get_compliance_host_status(
     profile_id: int | None = None, *, group_ids: Iterable[int] | None = None
 ) -> list[dict]:
     """Get latest compliance status per host (optionally filtered by
-    profile). ``group_ids`` (object scope): only hosts in those groups."""
+    profile). ``group_ids`` (object scope): only hosts in those groups.
+    ``findings`` is set on ``error`` rows only: it holds why the scan failed."""
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses = ["cp.id = ?"] if profile_id is not None else []
@@ -3185,7 +3186,8 @@ async def get_compliance_host_status(
         cursor = await db.execute(
             f"""SELECT r.host_id, h.hostname, h.ip_address, r.profile_id,
                        cp.name as profile_name, r.status, r.total_rules,
-                       r.passed_rules, r.failed_rules, r.scanned_at
+                       r.passed_rules, r.failed_rules, r.scanned_at,
+                       CASE WHEN r.status = 'error' THEN r.findings END as findings
                 FROM hosts h
                 CROSS JOIN compliance_profiles cp
                 {_LATEST_SCAN_JOIN}

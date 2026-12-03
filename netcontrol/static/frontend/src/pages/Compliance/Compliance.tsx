@@ -51,9 +51,12 @@ import {
 import { AuditContent } from '@/pages/Audit/Audit';
 import { formatBackendDateTime, formatInterval, parseBackendDate } from '@/lib/datetime';
 
-import { AssignProfileModal, EditProfileModal, NewProfileModal } from './ProfileModals';
+import { EditProfileModal, NewProfileModal } from './ProfileModals';
 import { FindingsModal } from './FindingsModal';
+import { HostAssignModal } from './HostAssignModal';
 import { HostScanProgress } from './HostScanProgress';
+import { MerakiAssignModal } from './MerakiAssignModal';
+import { profileHasHostRules, profileHasMerakiRules } from './merakiHelpers';
 import { MerakiTab } from './MerakiTab';
 import { RunScanModal } from './RunScanModal';
 import { RESULTS_TABLE_MAX_HEIGHT } from './scanHelpers';
@@ -143,6 +146,11 @@ export function Compliance() {
   const status = useComplianceHostStatus();
   const merakiSummary = useMerakiSummary();
   const loadBuiltin = useLoadBuiltinProfiles();
+
+  // A profile with only Meraki rules is assigned to organizations, not groups.
+  const assignProfile = (profiles.data || []).find((p) => p.id === assignProfileId);
+  const assignsToMeraki =
+    !!assignProfile && profileHasMerakiRules(assignProfile) && !profileHasHostRules(assignProfile);
 
   return (
     <div>
@@ -275,12 +283,12 @@ export function Compliance() {
           onClose={() => setEditProfileId(null)}
         />
       )}
-      {assignProfileId != null && (
-        <AssignProfileModal
-          profileId={assignProfileId}
-          onClose={() => setAssignProfileId(null)}
-        />
-      )}
+      {assignProfileId != null &&
+        (assignsToMeraki ? (
+          <MerakiAssignModal profileId={assignProfileId} onClose={() => setAssignProfileId(null)} />
+        ) : (
+          <HostAssignModal profileId={assignProfileId} onClose={() => setAssignProfileId(null)} />
+        ))}
       {showRunScan && <RunScanModal onClose={() => setShowRunScan(false)} />}
       {findingsResultId != null && (
         <FindingsModal
@@ -471,6 +479,7 @@ function AssignmentsTab({
   const pending = usePendingKeys<string>();
   // The scan started last; it runs server-side and reports in a banner.
   const [jobId, setJobId] = useState<string | null>(null);
+  const [showAssign, setShowAssign] = useState(false);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return assignments;
@@ -486,19 +495,35 @@ function AssignmentsTab({
   const progress = jobId && (
     <HostScanProgress jobId={jobId} onDismiss={() => setJobId(null)} onShowResults={onShowResults} />
   );
+  const toolbar = (
+    <>
+      <div className="toolbar">
+        <span className="toolbar-spacer" />
+        <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowAssign(true)}>
+          Assign to Groups
+        </button>
+      </div>
+      {showAssign && <HostAssignModal onClose={() => setShowAssign(false)} />}
+    </>
+  );
 
   if (loading) return <LoadingState text="Loading assignments…" />;
   if (!filtered.length) {
     return (
       <>
+        {toolbar}
         {progress}
-        <EmptyState compact message="No compliance assignments. Assign a profile to an inventory group to start scanning." />
+        <EmptyState
+          compact
+          message="No compliance assignments. Select Assign to Groups to assign profiles to inventory groups and start scanning."
+        />
       </>
     );
   }
 
   return (
     <>
+      {toolbar}
       {progress}
       {filtered.map((a) => {
         const lastScan = formatBackendDateTime(a.last_scan_at, 'Never');
@@ -754,9 +779,16 @@ function HostResultsTable<T extends ComplianceHostStatus>({
               </td>
               <td className="text-muted">{r.ip_address || '-'}</td>
               <td>{r.profile_name || '?'}</td>
-              <td style={{ whiteSpace: 'nowrap' }}>
-                {r.passed_rules}/{r.total_rules} passed
-              </td>
+              {r.status === 'error' && r.error ? (
+                // No rule was tested: the cell says why instead of "0/0 passed".
+                <td style={{ maxWidth: '48ch', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: '0.9em' }}>
+                  {r.error}
+                </td>
+              ) : (
+                <td style={{ whiteSpace: 'nowrap' }}>
+                  {r.passed_rules}/{r.total_rules} passed
+                </td>
+              )}
               <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(r.scanned_at)}</td>
               {action && <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>{action(r)}</td>}
             </tr>

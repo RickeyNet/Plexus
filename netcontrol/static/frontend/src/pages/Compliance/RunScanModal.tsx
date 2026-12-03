@@ -5,6 +5,7 @@ import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { chosenOrFirst } from '@/lib/selection';
 import {
   useComplianceProfiles,
   useCredentials,
@@ -18,6 +19,7 @@ import {
 import { HostScanProgress } from './HostScanProgress';
 import { MerakiScanProgress } from './MerakiScanProgress';
 import { profileHasMerakiRules } from './merakiHelpers';
+import { reasonSentence } from './scanHelpers';
 
 type Scope = 'all' | 'group' | 'single' | 'meraki';
 
@@ -37,15 +39,15 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
   const fid = useId();
 
   const [scope, setScope] = useState<Scope>('all');
-  const [groupId, setGroupId] = useState<number | null>(null);
+  const [pickedGroupId, setGroupId] = useState<number | null>(null);
   const [hostId, setHostId] = useState<number | null>(null);
-  const [orgRef, setOrgRef] = useState<number | null>(null);
+  const [pickedOrgRef, setOrgRef] = useState<number | null>(null);
   const [merakiJobId, setMerakiJobId] = useState<string | null>(null);
   const [hostJobId, setHostJobId] = useState<string | null>(null);
   // Once a background scan started, the dialog's secondary button reads Close:
   // leaving does not cancel anything.
   const [jobStarted, setJobStarted] = useState(false);
-  const [profileId, setProfileId] = useState<number | null>(null);
+  const [pickedProfileId, setProfileId] = useState<number | null>(null);
   const [credentialId, setCredentialId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,31 +70,12 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
   const credList = credentials.data || [];
   const groupList = useMemo(() => groups.data || [], [groups.data]);
 
-  // Auto-select defaults once data loads (or when a selection is cleared while a
-  // list is present — mirrors the original profileId/profileList and
-  // groupId/groupList effects).
-  const [prevProfileList, setPrevProfileList] = useState(profileList);
-  const [prevProfileId, setPrevProfileId] = useState(profileId);
-  if (profileList !== prevProfileList || profileId !== prevProfileId) {
-    setPrevProfileList(profileList);
-    setPrevProfileId(profileId);
-    if (profileId == null && profileList.length > 0) setProfileId(profileList[0].id);
-  }
-  const [prevGroupList, setPrevGroupList] = useState(groupList);
-  const [prevGroupId, setPrevGroupId] = useState(groupId);
-  if (groupList !== prevGroupList || groupId !== prevGroupId) {
-    setPrevGroupList(groupList);
-    setPrevGroupId(groupId);
-    if (groupId == null && groupList.length > 0) setGroupId(groupList[0].id);
-  }
-
-  const [prevOrgList, setPrevOrgList] = useState(orgList);
-  const [prevOrgRef, setPrevOrgRef] = useState(orgRef);
-  if (orgList !== prevOrgList || orgRef !== prevOrgRef) {
-    setPrevOrgList(orgList);
-    setPrevOrgRef(orgRef);
-    if (orgRef == null && orgList.length > 0) setOrgRef(orgList[0].id);
-  }
+  // Each select starts on its first option. The ids are read here, not copied
+  // into state when a list loads: a list already cached never loads again, and
+  // the select would show a first option the form does not hold.
+  const profileId = chosenOrFirst(pickedProfileId, profileList);
+  const groupId = chosenOrFirst(pickedGroupId, groupList);
+  const orgRef = chosenOrFirst(pickedOrgRef, orgList);
 
   const selectedGroup = groupList.find((g) => g.id === groupId);
   const selectedGroupHostCount = (selectedGroup?.hosts || []).length;
@@ -160,8 +143,8 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
           });
         } else if (res.status === 'error') {
           await alert({
-            title: 'Scan complete',
-            message: 'Scan completed with errors - check findings for details',
+            title: 'Scan failed',
+            message: `The scan could not read the host. ${reasonSentence(res.error) || 'No reason was recorded.'}`,
             variant: 'error',
           });
         } else {

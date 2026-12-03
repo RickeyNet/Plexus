@@ -14,6 +14,7 @@ import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
 import { useObjectScope } from '@/lib/objectScope';
+import { chosenOrFirst } from '@/lib/selection';
 
 import {
   NO_CREDENTIAL,
@@ -45,9 +46,9 @@ export function BackupPolicyModal({ policy, onClose }: Props) {
 
   const [name, setName] = useState(policy?.name ?? '');
   const [enabled, setEnabled] = useState(policy?.enabled ?? true);
-  const [groupId, setGroupId] = useState<number | null>(policy?.group_id ?? null);
+  const [pickedGroupId, setGroupId] = useState<number | null>(policy?.group_id ?? null);
   // null: nothing chosen yet; NO_CREDENTIAL: API-read devices only.
-  const [credId, setCredId] = useState<PolicyCredentialChoice>(
+  const [pickedCredId, setCredId] = useState<PolicyCredentialChoice>(
     policyCredentialChoice(policy),
   );
   const [hours, setHours] = useState(
@@ -60,21 +61,11 @@ export function BackupPolicyModal({ policy, onClose }: Props) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const formId = useId();
 
-  // Seed default selections from server data when it arrives (create mode only).
-  const [prevGroups, setPrevGroups] = useState(groups.data);
-  if (groups.data !== prevGroups) {
-    setPrevGroups(groups.data);
-    if (!isEdit && groupChoices && groupId == null && groupChoices.length > 0) {
-      setGroupId(groupChoices[0].id);
-    }
-  }
-  const [prevCreds, setPrevCreds] = useState(creds.data);
-  if (creds.data !== prevCreds) {
-    setPrevCreds(creds.data);
-    if (!isEdit && creds.data && credId == null && creds.data.length > 0) {
-      setCredId(creds.data[0].id);
-    }
-  }
+  // A new policy starts on the first group and the first own credential. Read
+  // here, not copied into state when the lists load: cached lists never load again.
+  const groupId = isEdit ? pickedGroupId : chosenOrFirst(pickedGroupId, groupChoices);
+  const credId: PolicyCredentialChoice =
+    pickedCredId ?? (isEdit ? null : chosenOrFirst(null, creds.data));
 
   const ownCreds = creds.data ?? [];
   const svcCreds = isAdmin ? (serviceCreds.data ?? []) : [];

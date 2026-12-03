@@ -45,6 +45,8 @@ export interface ComplianceScanResult {
   total_rules: number;
   scanned_at?: string;
   findings?: string;
+  /** Why the status is `error`; null for any other status. */
+  error?: string | null;
 }
 
 export interface ComplianceHostStatus {
@@ -55,6 +57,8 @@ export interface ComplianceHostStatus {
   passed_rules: number;
   total_rules: number;
   scanned_at?: string;
+  /** Why the status is `error`; null for any other status. */
+  error?: string | null;
 }
 
 export interface ComplianceFinding {
@@ -77,6 +81,8 @@ export interface RunScanResult {
   passed_rules?: number;
   failed_rules?: number;
   total_rules?: number;
+  /** Why the status is `error`; null for any other status. */
+  error?: string | null;
 }
 
 /** What starting a background scan returns (202): poll the job by its id. */
@@ -96,6 +102,8 @@ export interface RunScanBulkHostResult {
   failed_rules: number;
   total_rules: number;
   result_id: number | null;
+  /** Why the status is `error`; null for any other status. */
+  error?: string | null;
 }
 
 export interface RunScanBulkResult {
@@ -251,11 +259,30 @@ export interface AssignmentPayload {
   interval_seconds: number;
 }
 
-export function useCreateAssignment() {
+export interface BulkAssignPayload {
+  profile_ids: number[];
+  group_ids: number[];
+  credential_id: number;
+  interval_seconds: number;
+}
+
+/** What a bulk assign returns: the pairs created and the ones that already existed. */
+export interface BulkAssignResult {
+  created: { id: number; profile_id: number; group_id: number }[];
+  skipped: { profile_id: number; group_id: number }[];
+  created_count: number;
+  skipped_count: number;
+}
+
+/** Assign every profile to every inventory group in one request; existing pairs are skipped. */
+export function useBulkCreateAssignments() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (data: AssignmentPayload) =>
-      apiRequest('/compliance/assignments', { method: 'POST', body: data }),
+    mutationFn: (data: BulkAssignPayload) =>
+      apiRequest<BulkAssignResult>('/compliance/assignments/bulk', {
+        method: 'POST',
+        body: data,
+      }),
     onSuccess: () => invalidateCompliance(qc),
   });
 }

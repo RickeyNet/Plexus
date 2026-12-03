@@ -21,6 +21,7 @@ import {
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
+import { chosenOrFirst } from '@/lib/selection';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { CheckboxField, FormRow, NumberField, SettingList, TextField } from './FormFields';
@@ -239,19 +240,15 @@ function StpRootPoliciesSection() {
   const deleting = usePendingKeys<number>();
   const fid = useId();
 
-  const [groupId, setGroupId] = useState<number | ''>('');
+  const [pickedGroupId, setGroupId] = useState<number | null>(null);
   const [vlanId, setVlanId] = useState<number>(1);
   const [bridgeId, setBridgeId] = useState('');
   const [hostname, setHostname] = useState('');
   const [enabled, setEnabled] = useState(true);
   const [status, setStatus] = useState<FormStatus | null>(null);
-  const [prevGroups, setPrevGroups] = useState(groups.data);
-  if (groups.data !== prevGroups) {
-    setPrevGroups(groups.data);
-    if (groupId === '' && groups.data && groups.data.length > 0) {
-      setGroupId(groups.data[0].id);
-    }
-  }
+  // The first group until another is picked. Read here, not copied into state
+  // when the list loads: a cached list never loads again.
+  const groupId = chosenOrFirst(pickedGroupId, groups.data);
 
   // A half-typed policy counts as unsaved; the group/VLAN pickers alone do not.
   useReportUnsaved('STP Root Policy', bridgeId.trim() !== '' || hostname.trim() !== '');
@@ -265,7 +262,7 @@ function StpRootPoliciesSection() {
         onSubmit={(e) => {
           e.preventDefault();
           setStatus(null);
-          if (!groupId || !bridgeId.trim()) {
+          if (groupId == null || !bridgeId.trim()) {
             setStatus({
               kind: 'error',
               message: 'Group and expected root bridge ID are required.',
@@ -274,7 +271,7 @@ function StpRootPoliciesSection() {
           }
           upsert.mutate(
             {
-              group_id: Number(groupId),
+              group_id: groupId,
               vlan_id: vlanId,
               expected_root_bridge_id: bridgeId.trim(),
               expected_root_hostname: hostname.trim(),
@@ -301,9 +298,9 @@ function StpRootPoliciesSection() {
             <select
               id={`${fid}-group`}
               className="form-select"
-              value={groupId}
+              value={groupId ?? ''}
               onChange={(e) =>
-                setGroupId(e.target.value ? Number(e.target.value) : '')
+                setGroupId(e.target.value ? Number(e.target.value) : null)
               }
             >
               {(groups.data || []).map((g) => (

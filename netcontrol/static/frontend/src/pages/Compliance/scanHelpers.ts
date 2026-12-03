@@ -17,6 +17,41 @@ export function scanPercent(done: number | null | undefined, total: number | nul
   return Math.round(((done ?? 0) / total) * 100);
 }
 
+/** Longest reason shown in a banner or an alert; the result tables show it whole. */
+const REASON_MAX = 200;
+
+/** The first line of an error reason as one sentence, clipped; '' without one. */
+export function reasonSentence(reason: string | null | undefined): string {
+  const line = (reason ?? '').trim().split(/\r?\n/, 1)[0].trim();
+  if (!line) return '';
+  if (line.length > REASON_MAX) return `${line.slice(0, REASON_MAX).trimEnd()}…`;
+  return /[.!?…]$/.test(line) ? line : `${line}.`;
+}
+
+/**
+ * Why the hosts of a scan errored, for its outcome line: the one reason, or
+ * the most common of several (the first seen on a tie). '' when no errored
+ * host gives one.
+ */
+export function scanErrorSummary(rows: readonly { status: string; error?: string | null }[]): string {
+  const counts = new Map<string, number>();
+  let errored = 0;
+  for (const row of rows) {
+    if (row.status !== 'error') continue;
+    errored += 1;
+    const reason = reasonSentence(row.error);
+    if (reason) counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  let top: [string, number] | null = null;
+  for (const entry of counts) {
+    if (!top || entry[1] > top[1]) top = entry;
+  }
+  if (!top) return '';
+  return top[1] === errored
+    ? ` Reason: ${top[0]}`
+    : ` Most common reason (${top[1]} of ${errored}): ${top[0]}`;
+}
+
 /** Outcome line of a settled host scan job, and the banner tone for it. */
 export function hostScanOutcome(job: Pick<ComplianceScanJob, 'status' | 'result' | 'error'>): {
   tone: CalloutTone;
@@ -29,14 +64,15 @@ export function hostScanOutcome(job: Pick<ComplianceScanJob, 'status' | 'result'
   const note = job.status === 'partial' && job.error ? ` ${job.error}` : '';
   if (!r) return { tone: job.status === 'partial' ? 'warning' : 'success', message: `Scan finished.${note}` };
   if (r.hosts_scanned === 0) return { tone: 'warning', message: `No hosts were scanned.${note}` };
+  const why = r.errors > 0 ? scanErrorSummary(r.results ?? []) : '';
   if (r.violations > 0) {
     return {
       tone: 'warning',
-      message: `${r.hosts_scanned} host(s) scanned, ${r.violations} non-compliant, ${r.errors} error(s).${note}`,
+      message: `${r.hosts_scanned} host(s) scanned, ${r.violations} non-compliant, ${r.errors} error(s).${why}${note}`,
     };
   }
   if (r.errors > 0) {
-    return { tone: 'danger', message: `${r.hosts_scanned} host(s) scanned, ${r.errors} error(s).${note}` };
+    return { tone: 'danger', message: `${r.hosts_scanned} host(s) scanned, ${r.errors} error(s).${why}${note}` };
   }
   return {
     tone: job.status === 'partial' ? 'warning' : 'success',

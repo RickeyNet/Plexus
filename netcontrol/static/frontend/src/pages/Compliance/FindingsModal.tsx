@@ -14,6 +14,7 @@ import {
   useCredentials,
   useRemediateFinding,
 } from '@/api/compliance';
+import { chosenOrFirst } from '@/lib/selection';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { FindingResultCell } from './FindingResultCell';
@@ -41,7 +42,7 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
   const remediate = useRemediateFinding();
   const fid = useId();
 
-  const [credentialId, setCredentialId] = useState<number | null>(null);
+  const [pickedCredentialId, setCredentialId] = useState<number | null>(null);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [fixAll, setFixAll] = useState<FixAllProgress | null>(null);
@@ -69,15 +70,8 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
   }, [result.data]);
 
   const credList = useMemo(() => credentials.data || [], [credentials.data]);
-  const [prevCredList, setPrevCredList] = useState(credList);
-  const [prevCredentialId, setPrevCredentialId] = useState(credentialId);
-  // Default to the first credential whenever the selection is cleared or the
-  // list loads/changes (mirrors the original credentialId/credList effect).
-  if (credList !== prevCredList || credentialId !== prevCredentialId) {
-    setPrevCredList(credList);
-    setPrevCredentialId(credentialId);
-    if (credentialId == null && credList.length > 0) setCredentialId(credList[0].id);
-  }
+  // The first credential until another is picked.
+  const credentialId = chosenOrFirst(pickedCredentialId, credList);
 
   const fixable = findings.filter(
     (f) => !f.passed && f.remediation && f.remediation.length > 0,

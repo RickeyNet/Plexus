@@ -165,8 +165,10 @@ def test_bulk_scan_returns_job_and_completes_with_results(scan_env, monkeypatch)
             "failed_rules",
             "total_rules",
             "result_id",
+            "error",
         }
         assert isinstance(row["result_id"], int)
+        assert row["error"] is None
 
     audit = [e for e in _audit_actions() if e["action"] == "scan.bulk"]
     assert audit and "hosts_scanned=3" in audit[0]["detail"] and "scope=selected" in audit[0]["detail"]
@@ -192,7 +194,69 @@ def test_bulk_scan_counts_host_exception_as_error(scan_env, monkeypatch):
     assert result["hosts_scanned"] == 2 and result["errors"] == 1 and result["violations"] == 0
     failed = next(r for r in result["results"] if r["hostname"] == "scan-sw2")
     assert failed["status"] == "error" and failed["result_id"] is None and failed["total_rules"] == 0
+    assert failed["error"] == "simulated connection failure"
     assert job["progress"]["errors"] == 1 and job["progress"]["hosts_done"] == 2
+
+
+def test_unreadable_host_reports_its_reason_everywhere(scan_env, monkeypatch):
+    """A host whose configuration cannot be read gets an ``error`` result;
+    the job, the result list, the result and the host status all say why."""
+
+    async def refuse(host, credentials, **_kw):
+        if host["hostname"] == "scan-sw1":
+            raise RuntimeError("Authentication to device failed")
+        raise TimeoutError
+
+    monkeypatch.setattr(compliance_module, "get_device_config", refuse)
+    api = scan_env["api"]
+    started = api.post(
+        "/api/compliance/scan-bulk",
+        json={
+            "profile_id": scan_env["profile_id"],
+            "credential_id": scan_env["cred"],
+            "host_ids": scan_env["host_ids"][:2],
+        },
+    )
+    assert started.status_code == 202, started.text
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "completed", job
+    rows = {r["hostname"]: r for r in job["result"]["results"]}
+    assert rows["scan-sw1"]["status"] == "error" and isinstance(rows["scan-sw1"]["result_id"], int)
+    assert rows["scan-sw1"]["error"] == "Authentication to device failed"
+    assert rows["scan-sw2"]["error"] == "Timed out after 300s connecting to 192.0.2.12"
+
+    listed = {r["hostname"]: r for r in api.get("/api/compliance/results").json()}
+    assert listed["scan-sw1"]["error"] == "Authentication to device failed"
+    one = api.get(f"/api/compliance/results/{rows['scan-sw1']['result_id']}").json()
+    assert one["error"] == "Authentication to device failed"
+
+    status = {r["hostname"]: r for r in api.get("/api/compliance/status").json()}
+    assert status["scan-sw1"]["status"] == "error"
+    assert status["scan-sw1"]["error"] == "Authentication to device failed"
+    assert "findings" not in status["scan-sw1"]
+
+    single = api.post(
+        "/api/compliance/scan",
+        json={
+            "host_id": scan_env["host_ids"][0],
+            "profile_id": scan_env["profile_id"],
+            "credential_id": scan_env["cred"],
+        },
+    )
+    assert single.status_code == 200, single.text
+    assert single.json()["status"] == "error"
+    assert single.json()["error"] == "Authentication to device failed"
+
+
+def test_scan_error_reason():
+    reason = compliance_module.scan_error_reason
+    assert reason({"status": "compliant", "findings": "[]"}) is None
+    assert reason({"status": "non-compliant", "findings": '[{"passed": false, "detail": "Missing: x"}]'}) is None
+    assert reason(compliance_module._capture_error_result("no route to host")) == "no route to host"
+    # A message-less exception still names itself; a result without a reason says so.
+    assert compliance_module._exception_text(ConnectionResetError()) == "ConnectionResetError"
+    for findings in ("[]", "not json", None, '[{"passed": false, "detail": ""}]'):
+        assert reason({"status": "error", "findings": findings}) == compliance_module._NO_ERROR_REASON
 
 
 def test_scan_now_reports_progress_refuses_overlap_and_completes(scan_env, monkeypatch):

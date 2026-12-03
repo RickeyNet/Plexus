@@ -17,7 +17,7 @@ import json
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
@@ -101,6 +101,13 @@ class ComplianceProfileUpdate(BaseModel):
 class ComplianceAssignmentCreate(BaseModel):
     profile_id: int
     group_id: int
+    credential_id: int
+    interval_seconds: int = 86400
+
+
+class ComplianceBulkAssignmentCreate(BaseModel):
+    profile_ids: list[int] = Field(min_length=1, max_length=50)
+    group_ids: list[int] = Field(min_length=1, max_length=200)
     credential_id: int
     interval_seconds: int = 86400
 
@@ -265,6 +272,51 @@ def _evaluate_rule(rule: dict, config_text: str) -> dict:
 # reads that), so a chassis can take a few minutes.
 _SCAN_TIMEOUT_SECONDS = 300
 
+# Name of the one finding an ``error`` result carries: why no config was read.
+_CAPTURE_FINDING = "config_capture"
+_NO_ERROR_REASON = "No reason was recorded; see the server log"
+
+
+def _exception_text(exc: BaseException) -> str:
+    """An exception as a reason to show: its message, or its class when it has none."""
+    return (str(exc).strip() or type(exc).__name__)[:500]
+
+
+def _capture_error_result(detail: str) -> dict:
+    """The result of a scan that could not read the host's configuration."""
+    return {
+        "status": "error",
+        "total_rules": 0,
+        "passed_rules": 0,
+        "failed_rules": 0,
+        "findings": json.dumps([{"name": _CAPTURE_FINDING, "passed": False, "detail": detail}]),
+        "config_snippet": "",
+    }
+
+
+def scan_error_reason(result: dict) -> str | None:
+    """Why a scan result has status ``error`` (the detail of its capture
+    finding); None for any other status."""
+    if result.get("status") != "error":
+        return None
+    findings = result.get("findings")
+    if isinstance(findings, str):
+        try:
+            findings = json.loads(findings)
+        except ValueError:
+            findings = None
+    if isinstance(findings, list):
+        for finding in findings:
+            if isinstance(finding, dict) and not finding.get("passed") and finding.get("detail"):
+                return str(finding["detail"])
+    return _NO_ERROR_REASON
+
+
+def _with_error(result: dict) -> dict:
+    """A scan result with ``error``: the reason of an ``error`` status, else None."""
+    result["error"] = scan_error_reason(result)
+    return result
+
 
 async def _evaluate_host_compliance(
     host: dict,
@@ -296,31 +348,11 @@ async def _evaluate_host_compliance(
         )
         config_text = stored.config_text
     except TimeoutError:
-        return {
-            "status": "error",
-            "total_rules": 0,
-            "passed_rules": 0,
-            "failed_rules": 0,
-            "findings": json.dumps(
-                [
-                    {
-                        "name": "config_capture",
-                        "passed": False,
-                        "detail": f"Timed out after {_SCAN_TIMEOUT_SECONDS}s connecting to {host.get('ip_address', '?')}",
-                    }
-                ]
-            ),
-            "config_snippet": "",
-        }
+        return _capture_error_result(
+            f"Timed out after {_SCAN_TIMEOUT_SECONDS}s connecting to {host.get('ip_address', '?')}"
+        )
     except Exception as exc:
-        return {
-            "status": "error",
-            "total_rules": 0,
-            "passed_rules": 0,
-            "failed_rules": 0,
-            "findings": json.dumps([{"name": "config_capture", "passed": False, "detail": str(exc)[:500]}]),
-            "config_snippet": "",
-        }
+        return _capture_error_result(_exception_text(exc))
 
     rules_json = profile.get("rules") or profile.get("profile_rules") or "[]"
     if isinstance(rules_json, str):
@@ -683,6 +715,56 @@ async def create_compliance_assignment(body: ComplianceAssignmentCreate, request
     return {"id": assignment_id}
 
 
+@router.post("/api/compliance/assignments/bulk", status_code=201)
+@scoped("create")
+async def bulk_create_compliance_assignments(body: ComplianceBulkAssignmentCreate, request: Request):
+    """Assign every listed profile to every listed inventory group.
+
+    Everything is validated before anything is created; a pair that is
+    already assigned is skipped, not refused.
+    """
+    profile_ids = list(dict.fromkeys(body.profile_ids))
+    group_ids = list(dict.fromkeys(body.group_ids))
+    for profile_id in profile_ids:
+        if not await db.get_compliance_profile(profile_id):
+            raise HTTPException(status_code=404, detail="Compliance profile not found")
+    for group_id in group_ids:
+        await require_group(request, group_id, write=True, not_found="Inventory group not found")
+    session = _get_session(request)
+    await require_credential_access(body.credential_id, session=session, allow_service=True)
+    interval = max(
+        state.COMPLIANCE_ASSIGNMENT_MIN_INTERVAL, min(state.COMPLIANCE_ASSIGNMENT_MAX_INTERVAL, body.interval_seconds)
+    )
+    user = session["user"] if session else ""
+    created: list[dict] = []
+    skipped: list[dict] = []
+    for profile_id in profile_ids:
+        assigned = {row["group_id"] for row in await db.get_compliance_assignments(profile_id=profile_id)}
+        for group_id in group_ids:
+            if group_id in assigned:
+                skipped.append({"profile_id": profile_id, "group_id": group_id})
+                continue
+            assignment_id = await db.create_compliance_assignment(
+                profile_id=profile_id,
+                group_id=group_id,
+                credential_id=body.credential_id,
+                interval_seconds=interval,
+                assigned_by=user,
+            )
+            created.append({"id": assignment_id, "profile_id": profile_id, "group_id": group_id})
+    await _audit(
+        "compliance",
+        "assignment.bulk_created",
+        user=user,
+        detail=(
+            f"created={len(created)} skipped={len(skipped)} "
+            f"profiles={','.join(map(str, profile_ids))} groups={','.join(map(str, group_ids))}"
+        ),
+        correlation_id=_corr_id(request),
+    )
+    return {"created": created, "skipped": skipped, "created_count": len(created), "skipped_count": len(skipped)}
+
+
 @router.put("/api/compliance/assignments/{assignment_id}")
 @scoped("assignment")
 async def update_compliance_assignment(assignment_id: int, body: ComplianceAssignmentUpdate, request: Request):
@@ -751,7 +833,7 @@ async def list_compliance_scan_results(
         limit=limit,
         **await group_filter(request),
     )
-    return [_masked_snippet(row) for row in rows]
+    return [_with_error(_masked_snippet(row)) for row in rows]
 
 
 def _masked_snippet(result: dict) -> dict:
@@ -778,7 +860,7 @@ async def _require_scan_result(request: Request, result_id: int, *, write: bool 
 @router.get("/api/compliance/results/{result_id}")
 @scoped("host_record")
 async def get_compliance_scan_result(result_id: int, request: Request):
-    return _masked_snippet(await _require_scan_result(request, result_id))
+    return _with_error(_masked_snippet(await _require_scan_result(request, result_id)))
 
 
 @router.delete("/api/compliance/results/{result_id}")
@@ -803,8 +885,13 @@ async def delete_compliance_scan_result(result_id: int, request: Request):
 @router.get("/api/compliance/status")
 @scoped("list")
 async def get_compliance_host_status(request: Request, profile_id: int | None = Query(default=None)) -> list[dict]:
-    """Get latest compliance status per host."""
-    return await db.get_compliance_host_status(profile_id=profile_id, **await group_filter(request))
+    """Get latest compliance status per host (``error``: why an ``error`` status)."""
+    rows = await db.get_compliance_host_status(profile_id=profile_id, **await group_filter(request))
+    for row in rows:
+        _with_error(row)
+        # Read only for the reason above (the query returns it for error rows).
+        row.pop("findings", None)
+    return rows
 
 
 @router.get("/api/compliance/summary")
@@ -817,8 +904,11 @@ async def get_compliance_summary(request: Request):
 # ── On-demand Compliance Scan ────────────────────────────────────────────────
 
 
-def _host_scan_row(host: dict, result: dict | None = None, result_id: int | None = None) -> dict:
-    """One host's entry in a multi-host scan result (``result`` None: it failed)."""
+def _host_scan_row(
+    host: dict, result: dict | None = None, result_id: int | None = None, *, error: str | None = None
+) -> dict:
+    """One host's entry in a multi-host scan result. ``result`` None: the scan
+    failed with no result stored, for the reason ``error``."""
     return {
         "host_id": host["id"],
         "hostname": host.get("hostname", "?"),
@@ -827,6 +917,7 @@ def _host_scan_row(host: dict, result: dict | None = None, result_id: int | None
         "failed_rules": result["failed_rules"] if result else 0,
         "total_rules": result["total_rules"] if result else 0,
         "result_id": result_id,
+        "error": scan_error_reason(result) if result else error or _NO_ERROR_REASON,
     }
 
 
@@ -865,7 +956,7 @@ async def _run_host_scan_job(
                 row = _host_scan_row(h, result, result_id)
             except Exception as exc:
                 LOGGER.warning("compliance: %s failed host_id=%s: %s", audit_action, h["id"], exc)
-                row = _host_scan_row(h)
+                row = _host_scan_row(h, error=_exception_text(exc))
         counts["hosts_done"] += 1
         if row["status"] == "non-compliant":
             counts["violations"] += 1
@@ -1033,7 +1124,7 @@ async def run_compliance_scan(body: ComplianceScanRequest, request: Request):
         detail=f"host_id={body.host_id} profile_id={body.profile_id} status={result['status']}",
         correlation_id=_corr_id(request),
     )
-    return {"id": result_id, **result}
+    return {"id": result_id, **_with_error(result)}
 
 
 # ── Bulk / All-Hosts Scan ─────────────────────────────────────────────────
