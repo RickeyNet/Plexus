@@ -16,9 +16,9 @@ import { JobsTab } from './JobsTab';
 const ApprovalsTab = lazyNamed(() => import('./ApprovalsTab'), 'ApprovalsTab');
 const PlaybooksTab = lazyNamed(() => import('./PlaybooksTab'), 'PlaybooksTab');
 const TemplatesTab = lazyNamed(() => import('./TemplatesTab'), 'TemplatesTab');
-const CredentialsTab = lazyNamed(() => import('./CredentialsTab'), 'CredentialsTab');
 
-type Tab = 'assignments' | 'approvals' | 'tasks' | 'instructions' | 'credentials';
+// Device credentials and secret variables live in Settings > Authentication.
+type Tab = 'assignments' | 'approvals' | 'tasks' | 'instructions';
 
 // Each tab gates on the backend feature its API requires, so a user granted
 // only some Delegator features never lands on a tab whose data they can't load.
@@ -28,7 +28,6 @@ const TABS: { key: Tab; label: string; path: string; feature: string }[] = [
   { key: 'approvals', label: 'Approvals', path: '/approvals', feature: 'jobs.approve' },
   { key: 'tasks', label: 'Tasks', path: '/tasks', feature: 'playbooks' },
   { key: 'instructions', label: 'Instructions', path: '/instructions', feature: 'templates' },
-  { key: 'credentials', label: 'Credentials', path: '/credentials', feature: 'credentials' },
 ];
 
 // Tab-level help. Each tab dismisses independently of the page banner
@@ -49,10 +48,6 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   instructions: {
     title: 'Configuration Command Sets',
     text: 'Blocks of CLI commands pushed into config mode by a task. Reusable across devices - keep one canonical "access port hardening" or "SNMPv3 user" snippet here and tasks pull it in at run time.',
-  },
-  credentials: {
-    title: 'Credential Management',
-    text: 'Device logins (username, password, enable secret) that tasks connect with, plus the secret variables instructions reference. Pick a credential when you launch a task.',
   },
 };
 
@@ -110,7 +105,7 @@ export function Jobs() {
         guide="Running-Jobs"
         pageKey="delegator"
         title="Delegate Work to the Fleet"
-        text="Assign automated tasks against your devices - audits, config pushes, remediations - and track them through to completion. Build the inventory of reusable tasks, instructions, and credentials that operators draw from at run time."
+        text="Assign automated tasks against your devices - audits, config pushes, remediations - and track them through to completion. Build the inventory of reusable tasks and instructions that operators draw from at run time; device credentials and secret variables are under Settings > Authentication."
       />
 
       <TabBar
@@ -127,7 +122,6 @@ export function Jobs() {
         {tab === 'approvals' && <ApprovalsTab />}
         {tab === 'tasks' && <PlaybooksTab />}
         {tab === 'instructions' && <TemplatesTab />}
-        {tab === 'credentials' && <CredentialsTab />}
       </Suspense>
     </div>
   );

@@ -11,6 +11,7 @@ import { PageHelp } from '@/components/PageHelp';
 import { PageLoader } from '@/components/PageLoader';
 import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
+import { canUseFeature } from '@/lib/tabGating';
 import { usePathTab } from '@/lib/usePathTab';
 
 import { SectionCard } from './SectionCard';
@@ -24,6 +25,9 @@ const AppearanceTab = lazy(() => import('./AppearanceTab').then((m) => ({ defaul
 const ChatOpsTab = lazy(() => import('./ChatOpsTab').then((m) => ({ default: m.ChatOpsTab })));
 const AuthTab = lazy(() => import('./AuthTab').then((m) => ({ default: m.AuthTab })));
 const CustomDataTab = lazy(() => import('./CustomDataTab').then((m) => ({ default: m.CustomDataTab })));
+const DeviceCredentialsSections = lazy(() =>
+  import('./DeviceCredentialsSections').then((m) => ({ default: m.DeviceCredentialsSections })),
+);
 const DeviceModelTab = lazy(() => import('./DeviceModelTab').then((m) => ({ default: m.DeviceModelTab })));
 const DiscoveryTab = lazy(() => import('./DiscoveryTab').then((m) => ({ default: m.DiscoveryTab })));
 const EventReceiversTab = lazy(() => import('./EventReceiversTab').then((m) => ({ default: m.EventReceiversTab })));
@@ -106,7 +110,7 @@ const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
   auth: {
     title: 'Authentication',
     guide: 'Administration#authentication',
-    text: 'Set login lockout, rate limit and idle timeout rules, and choose the sign-in provider (Local, RADIUS, TACACS+ or LDAP) with its settings and default access groups. Service credentials are the logins Plexus itself uses for polling and discovery.',
+    text: 'Set login lockout, rate limit and idle timeout rules, and choose the sign-in provider (Local, RADIUS, TACACS+ or LDAP) with its settings and default access groups. Service credentials are the logins Plexus itself uses for polling and discovery; device credentials are the logins tasks connect with, and secret variables the values instructions reference.',
   },
   'security-check': {
     title: 'Security Check',
@@ -276,20 +280,30 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
 ];
 const TAB_KEYS = ADMIN_GROUPS.flatMap((g) => g.tabs.map((t) => t.key));
 
-const NON_ADMIN_TABS: TabItem[] = [
+// Non-admins see Appearance, and Authentication when they hold the
+// `credentials` feature: there it shows only their device credentials and
+// secret variables.
+const NON_ADMIN_TABS: (TabItem & { feature?: string })[] = [
   { key: 'appearance', label: 'Appearance' },
+  { key: 'auth', label: 'Authentication', feature: 'credentials' },
 ];
-const NON_ADMIN_KEYS = NON_ADMIN_TABS.map((t) => t.key);
+
+const NON_ADMIN_HELP = {
+  title: 'Device Credentials & Secret Variables',
+  guide: 'Running-Jobs#managing-credentials-and-secrets',
+  text: 'Device logins (username, password, enable secret) that tasks connect with, plus the secret variables instructions reference. Pick a credential when you launch a task.',
+};
 
 export function Settings() {
   const auth = useAuthStatus();
   const isAdmin = auth.data?.role === 'admin';
   const capabilities = useAdminCapabilities();
+  const nonAdminTabs = NON_ADMIN_TABS.filter((t) => !t.feature || canUseFeature(t.feature, auth.data));
   const [tab, navigateToTab] = usePathTab(
     '/settings',
     TAB_KEYS,
     'appearance',
-    !auth.data ? undefined : isAdmin ? TAB_KEYS : NON_ADMIN_KEYS,
+    !auth.data ? undefined : isAdmin ? TAB_KEYS : nonAdminTabs.map((t) => t.key),
     ['monitoring'],
   );
   const unsaved = useUnsavedRegistry();
@@ -327,11 +341,24 @@ export function Settings() {
       <div>
         <PageHeader title="Settings" />
 
-        <TabBar tabs={NON_ADMIN_TABS} active={tab} onChange={(next) => void selectTab(next)} aria-label="Settings sections" />
+        <TabBar tabs={nonAdminTabs} active={tab} onChange={(next) => void selectTab(next)} aria-label="Settings sections" />
 
         <div className="card settings-panel">
           <Suspense fallback={<PageLoader />}>
-            <AppearanceTab />
+            {tab === 'auth' ? (
+              <div className="stack">
+                <PageHelp
+                  variant="heading"
+                  pageKey="settings.credentials"
+                  title={NON_ADMIN_HELP.title}
+                  text={NON_ADMIN_HELP.text}
+                  guide={NON_ADMIN_HELP.guide}
+                />
+                <DeviceCredentialsSections />
+              </div>
+            ) : (
+              <AppearanceTab />
+            )}
           </Suspense>
         </div>
       </div>

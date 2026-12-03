@@ -12,7 +12,7 @@ them and run them from the UI.
 
 ## Where it is
 
-Open **Change > Delegator**. The page has five tabs. The UI uses its own
+Open **Change > Delegator**. The page has four tabs. The UI uses its own
 names for the core objects:
 
 | Tab | What it holds | Core concept | Feature you need |
@@ -21,14 +21,18 @@ names for the core objects:
 | **Approvals** | Jobs waiting for your approval | Job | `jobs.approve` |
 | **Tasks** | Python and Ansible automation scripts | Playbook | `playbooks` |
 | **Instructions** | Blocks of CLI commands a task pushes | Template | `templates` |
-| **Credentials** | Device logins and secret variables | Credential | `credentials` |
+
+Device credentials and secret variables (core concept: Credential, feature
+`credentials`) are under **Settings > Authentication**. A user who is not an
+admin but holds `credentials` sees only those two sections there.
 
 You only see the tabs whose feature you have. Before you launch a job you
 need:
 
 - at least one task on the **Tasks** tab,
-- a credential of your own on the **Credentials** tab, or a **Default
-  Credential** set under **Settings > Authentication**,
+- a credential of your own under **Settings > Authentication > Device
+  Credentials**, or a **Default Credential** set under
+  **Settings > Authentication**,
 - the target devices in the inventory, or their IP addresses,
 - an instruction set, if the task pushes one.
 
@@ -184,9 +188,10 @@ and lines that start with `#` are not sent to devices.
 
 ## Managing credentials and secrets
 
-On the **Credentials** tab there are two sub-tabs.
+Open **Settings > Authentication**. Device credentials and secret variables
+are its **Device Credentials** and **Secret Variables** sections.
 
-**Credentials:** choose **+ New Credential** and enter **Name**,
+**Device Credentials:** choose **+ New Credential** and enter **Name**,
 **Username**, **Password** and **Secret (Enable Password)**. If **Secret**
 is empty, the password is also used as the enable secret. When you edit a
 credential, leave **Password** or **Secret** blank to keep the stored value.

@@ -49,6 +49,7 @@ import {
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { CopyField } from './CopyField';
+import { DeviceCredentialsSections } from './DeviceCredentialsSections';
 import { CheckboxField, FormRow, NumberField, SettingList, TextField } from './FormFields';
 import { SaveBar } from './SaveBar';
 import { SectionCard } from './SectionCard';
@@ -1590,6 +1591,7 @@ export function AuthTab({ capabilities }: { capabilities: AdminCapabilities }) {
       )}
       <AuthConfigForm groups={groups.data || []} providers={capabilities.auth_providers} />
       <ServiceCredentialsSection />
+      <DeviceCredentialsSections />
     </div>
   );
 }

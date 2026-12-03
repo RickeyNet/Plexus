@@ -6,9 +6,11 @@ import { Settings } from './Settings';
 
 // Each tab module records when it is first imported, so the test can tell a
 // tab that was rendered from one that was only bundled with the page.
-const state = vi.hoisted(() => ({ loaded: new Set<string>(), role: 'admin' }));
+const state = vi.hoisted(() => ({ loaded: new Set<string>(), role: 'admin', features: [] as string[] }));
 
-vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ isLoading: false, data: { role: state.role } }) }));
+vi.mock('@/api/auth', () => ({
+  useAuthStatus: () => ({ isLoading: false, data: { role: state.role, feature_access: state.features } }),
+}));
 vi.mock('@/api/settings', () => ({
   useAdminCapabilities: () => ({ isError: false, data: { lab_capability: true }, error: null }),
 }));
@@ -19,6 +21,10 @@ vi.mock('@/components/PageHelp', () => ({ PageHelp: () => null }));
 vi.mock('./AppearanceTab', () => (state.loaded.add('appearance'), { AppearanceTab: () => 'appearance-tab-body' }));
 vi.mock('./UsersTab', () => (state.loaded.add('users'), { UsersTab: () => 'users-tab-body' }));
 vi.mock('./AuthTab', () => (state.loaded.add('auth'), { AuthTab: () => 'auth-tab-body' }));
+vi.mock('./DeviceCredentialsSections', () => (
+  state.loaded.add('device-credentials'),
+  { DeviceCredentialsSections: () => 'device-credentials-body' }
+));
 vi.mock('./FeaturesTab', () => (state.loaded.add('features'), { FeaturesTab: () => 'features-tab-body' }));
 vi.mock('./SystemTab', () => (state.loaded.add('system'), { SystemTab: () => 'system-tab-body' }));
 vi.mock('./HostMonitorSection', () => (state.loaded.add('host-monitor'), { HostMonitorSection: () => 'host-monitor-body' }));
@@ -40,6 +46,7 @@ async function renderAt(path: string): Promise<string> {
 describe('Settings tabs', () => {
   beforeEach(() => {
     state.role = 'admin';
+    state.features = [];
   });
 
   it('loads only the open tab, and the next one when it is opened', async () => {
@@ -71,5 +78,16 @@ describe('Settings tabs', () => {
     expect(html).not.toContain('auth-tab-body');
     expect(html).not.toContain('>Users<');
     expect(state.loaded.has('auth')).toBe(false);
+    expect(state.loaded.has('device-credentials')).toBe(false);
+  });
+
+  it('shows a non-admin holding credentials only the credential sections of Authentication', async () => {
+    state.role = 'user';
+    state.features = ['credentials'];
+    const html = await renderAt('/settings/auth');
+    expect(html).toContain('>Authentication<');
+    expect(html).toContain('device-credentials-body');
+    expect(html).not.toContain('auth-tab-body');
+    expect(html).not.toContain('>Users<');
   });
 });

@@ -228,7 +228,8 @@ export function App() {
           <Route path="/approvals" element={<Jobs />} />
           <Route path="/tasks" element={<Jobs />} />
           <Route path="/instructions" element={<Jobs />} />
-          <Route path="/credentials" element={<Jobs />} />
+          {/* Credentials and secret variables moved to Settings > Authentication. */}
+          <Route path="/credentials" element={<Navigate to="/settings/auth" replace />} />
           <Route path="/jobs" element={<Jobs />} />
           <Route path="/playbooks" element={<Jobs />} />
           <Route path="/templates" element={<Jobs />} />

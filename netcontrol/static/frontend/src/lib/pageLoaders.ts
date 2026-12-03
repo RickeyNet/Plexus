@@ -52,7 +52,6 @@ const ROUTE_TO_PAGE: Record<string, PageKey> = {
   '/assignments': 'jobs',
   '/tasks': 'jobs',
   '/instructions': 'jobs',
-  '/credentials': 'jobs',
   '/topology': 'topology',
   '/ipam': 'ipam',
   '/routing': 'routing',

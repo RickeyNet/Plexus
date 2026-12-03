@@ -89,7 +89,7 @@ variants for Cisco IOS, IOS-XE, NX-OS, Aruba AOS-CX and Aruba AOS-Switch
 (`routes/builtin_templates.py`) and are then ordinary templates: edit, rename
 or delete them and the change sticks across restarts. The SNMPv3 keys are
 `{{secret.NAME}}` references (`snmp_v3_auth_key`, `snmp_v3_priv_key`); define
-them under Delegator > Credentials > Secret Variables before running.
+them under Settings > Authentication > Secret Variables before running.
 
 ### Credentials
 SSH username/password/enable-secret, encrypted at rest with AES-256-GCM.

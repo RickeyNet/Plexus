@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent } from 'react';
 
 import { AccessRuleChecks } from '@/components/AccessRuleChecks';
 import { Callout } from '@/components/Callout';
+import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
@@ -34,6 +35,8 @@ import {
 } from '@/lib/secretsProviders';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { accessRuleSummary } from '@/lib/accessGroups';
+
+import { SectionCard } from './SectionCard';
 
 const OPEN_RULE: JobPermissionRule = { roles: [], groups: [] };
 const EVERYONE = 'everyone who can run jobs';
@@ -69,54 +72,80 @@ export function SecretVariablesList() {
   }
 
   return (
-    <div>
-      <div className="toolbar">
-        <p className="text-muted" style={{ margin: 0 }}>
-          Use <code>{'{{secret.NAME}}'}</code> in instructions to reference encrypted values.
-        </p>
-        <span className="toolbar-spacer" />
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>+ New Secret</button>
-      </div>
-
+    <SectionCard
+      title="Secret variables"
+      description={<>Use <code>{'{{secret.NAME}}'}</code> in instructions to reference encrypted values.</>}
+      actions={
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setShowCreate(true)}>
+          + New Secret
+        </button>
+      }
+    >
       {query.error && !query.data ? (
         <QueryError what="secret variables" query={query} />
       ) : (
         query.isPending && <LoadingState />
       )}
       {query.data && (query.data.length === 0 ? (
-        <EmptyState message="No secret variables yet" />
+        <EmptyState compact message="No secret variables yet" />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {query.data.map((v) => (
-            <div key={v.id} className="card card-sm" style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-4)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div><code style={{ fontWeight: 600 }}>{`{{secret.${v.name}}}`}</code></div>
-                {v.description && <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.15rem' }}>{v.description}</div>}
-                {hasReference(v) && (
-                  <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.15rem' }}>
-                    External: {referenceLabel(v)}
+        <DataTable compact aria-label="Secret variables">
+          <thead>
+            <tr>
+              <th>Reference</th>
+              <th>Usable by</th>
+              <th>Created</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {query.data.map((v) => (
+              <tr key={v.id}>
+                <td>
+                  <code>{`{{secret.${v.name}}}`}</code>
+                  {v.description && <div className="form-help" style={{ margin: 0 }}>{v.description}</div>}
+                  {hasReference(v) && (
+                    <div className="form-help" style={{ margin: 0 }}>
+                      External: {referenceLabel(v)}
+                    </div>
+                  )}
+                </td>
+                <td>{accessRuleSummary(v.usable_by, accessGroups.data, EVERYONE)}</td>
+                <td>
+                  {v.created_by || 'system'}
+                  {v.created_at && (
+                    <div className="form-help" style={{ margin: 0 }}>
+                      {v.created_at.replace('T', ' ').substring(0, 16)}
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <div className="table-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      aria-label={`Edit secret ${v.name}`}
+                      onClick={() => setEditing(v)}
+                    >
+                      Edit
+                    </button>
+                    <DeleteButton
+                      size="sm"
+                      aria-label={`Delete secret ${v.name}`}
+                      busy={deleting.isPending(v.id)}
+                      onClick={() => void handleDelete(v)}
+                    />
                   </div>
-                )}
-                <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.15rem' }}>
-                  Usable by: {accessRuleSummary(v.usable_by, accessGroups.data, EVERYONE)}
-                </div>
-                <div className="text-muted" style={{ fontSize: '0.75rem', marginTop: '0.15rem' }}>
-                  Created by {v.created_by || 'system'}
-                  {v.created_at && ` • ${v.created_at.replace('T', ' ').substring(0, 16)}`}
-                </div>
-              </div>
-              <div style={{ display: 'flex', gap: '0.4rem' }}>
-                <button className="btn btn-sm btn-secondary" onClick={() => setEditing(v)}>Edit</button>
-                <DeleteButton busy={deleting.isPending(v.id)} onClick={() => void handleDelete(v)} />
-              </div>
-            </div>
-          ))}
-        </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
       ))}
 
       <CreateSecretModal isOpen={showCreate} onClose={() => setShowCreate(false)} />
       <EditSecretModal secret={editing} onClose={() => setEditing(null)} />
-    </div>
+    </SectionCard>
   );
 }
 

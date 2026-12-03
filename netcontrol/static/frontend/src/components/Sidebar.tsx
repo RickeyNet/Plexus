@@ -307,10 +307,11 @@ const NAV: TopItem[] = [
     label: 'Change',
     icon: ic.jobs,
     children: [
-      // Delegator - single entry covering Assignments / Tasks / Instructions /
-      // Credentials. Visible if the user has any of the four underlying
-      // sub-features. Lands on the Assignments tab by default.
-      { label: 'Delegator', icon: ic.playbooks, to: '/assignments', feature: ['playbooks', 'jobs', 'templates', 'credentials'] },
+      // Delegator - single entry covering Assignments / Tasks / Instructions.
+      // Visible if the user has any of the three underlying sub-features.
+      // Lands on the Assignments tab by default. Credentials live in
+      // Settings > Authentication.
+      { label: 'Delegator', icon: ic.playbooks, to: '/assignments', feature: ['playbooks', 'jobs', 'templates'] },
       // Configuration - Drift tab (`config-drift`) and Backups / Config Search
       // tabs (`config-backups`); the page gates each tab itself.
       { label: 'Configuration', icon: ic.config, to: '/configuration', feature: ['config-drift', 'config-backups'], visKey: 'configuration' },

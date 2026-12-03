@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 
 import { Callout } from '@/components/Callout';
+import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
@@ -31,6 +32,8 @@ import {
 } from '@/lib/secretsProviders';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { SectionCard } from './SectionCard';
+
 export function CredentialsList() {
   const { confirm, alert } = useDialogs();
   const query = useJobCredentials();
@@ -56,31 +59,64 @@ export function CredentialsList() {
   }
 
   return (
-    <div>
-      <div className="toolbar">
-        <span className="toolbar-spacer" />
-        <button className="btn btn-primary" onClick={() => setForm('new')}>+ New Credential</button>
-      </div>
-
+    <SectionCard
+      title="Device credentials"
+      actions={
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => setForm('new')}>
+          + New Credential
+        </button>
+      }
+    >
       {query.error && !query.data ? (
         <QueryError what="credentials" query={query} />
       ) : (
         query.isPending && <LoadingState />
       )}
       {query.data && (query.data.length === 0 ? (
-        <EmptyState message="No credentials" />
+        <EmptyState compact message="No credentials" />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-          {query.data.map((c) => (
-            <CredentialRow
-              key={c.id}
-              credential={c}
-              isDeleting={deleting.isPending(c.id)}
-              onEdit={() => setForm(c)}
-              onDelete={() => void handleDelete(c)}
-            />
-          ))}
-        </div>
+        <DataTable compact aria-label="Device credentials">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Username</th>
+              <th style={{ textAlign: 'right' }}>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {query.data.map((c) => (
+              <tr key={c.id}>
+                <td>
+                  {c.name}
+                  {hasReference(c) && (
+                    <div className="form-help" style={{ margin: 0 }}>
+                      External: {referenceLabel(c)}
+                    </div>
+                  )}
+                </td>
+                <td>{c.username}</td>
+                <td>
+                  <div className="table-actions">
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      aria-label={`Edit credential ${c.name}`}
+                      onClick={() => setForm(c)}
+                    >
+                      Edit
+                    </button>
+                    <DeleteButton
+                      size="sm"
+                      aria-label={`Delete credential ${c.name}`}
+                      busy={deleting.isPending(c.id)}
+                      onClick={() => void handleDelete(c)}
+                    />
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
       ))}
 
       {form && (
@@ -90,35 +126,7 @@ export function CredentialsList() {
           onClose={() => setForm(null)}
         />
       )}
-    </div>
-  );
-}
-
-function CredentialRow({
-  credential,
-  isDeleting,
-  onEdit,
-  onDelete,
-}: {
-  credential: Credential;
-  isDeleting: boolean;
-  onEdit: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <div className="card card-sm" style={{ display: 'flex', justifyContent: 'space-between', gap: 'var(--space-4)', alignItems: 'center' }}>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 600 }}>{credential.name}</div>
-        <div className="text-muted" style={{ fontSize: '0.85rem', marginTop: '0.25rem' }}>
-          Username: {credential.username}
-          {hasReference(credential) && <> · External: {referenceLabel(credential)}</>}
-        </div>
-      </div>
-      <div style={{ display: 'flex', gap: '0.4rem' }}>
-        <button className="btn btn-sm btn-secondary" onClick={onEdit}>Edit</button>
-        <DeleteButton busy={isDeleting} onClick={onDelete} />
-      </div>
-    </div>
+    </SectionCard>
   );
 }
 

@@ -19,7 +19,7 @@ receives another vendor's syntax.
 
 Secrets are never written into templates.  The SNMPv3 auth and
 privacy keys are ``{{secret.NAME}}`` references resolved at run time
-from Delegator > Credentials > Secret Variables; the pre-launch check
+from Settings > Authentication > Secret Variables; the pre-launch check
 reports any that are missing.  The ``device_type`` values are Netmiko
 platform names (``aruba_aoscx`` is AOS-CX; ``aruba_osswitch`` is
 ArubaOS-Switch, the former HP ProCurve line).
@@ -34,7 +34,7 @@ SECRET_SNMPV3_PRIV_KEY = "snmp_v3_priv_key"
 
 SNMPV3_TEMPLATE_NAME = "SNMPv3 Monitoring (Read-Only)"
 
-_SECRETS_HINT = "Set secret variables {secrets} under Delegator > Credentials > Secret Variables before running."
+_SECRETS_HINT = "Set secret variables {secrets} under Settings > Authentication > Secret Variables before running."
 
 # IOS and IOS-XE share the classic snmp-server syntax, so one body serves
 # both device types.  The user line is not echoed in the running config;
