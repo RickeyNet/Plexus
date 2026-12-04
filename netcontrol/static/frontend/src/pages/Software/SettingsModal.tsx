@@ -9,6 +9,7 @@ import {
   useCveEnrichmentJob,
   useSaveSoftwareSettings,
   useStartCveEnrichment,
+  useSyncGhsa,
   useTestPsirt,
 } from '@/api/software';
 import { formatBackendDateTime } from '@/lib/datetime';
@@ -41,6 +42,8 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
   const [nvdUrl, setNvdUrl] = useState(settings.nvd_base_url ?? '');
   const [kevUrl, setKevUrl] = useState(settings.kev_url ?? '');
   const [cveJobId, setCveJobId] = useState<string | null>(null);
+  const [ghsaEnabled, setGhsaEnabled] = useState(settings.ghsa_enabled ?? false);
+  const syncGhsa = useSyncGhsa();
   const startCve = useStartCveEnrichment();
   const cveJob = useCveEnrichmentJob(cveJobId);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -57,6 +60,7 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
       cve_enrichment_enabled: cveEnabled,
       nvd_base_url: nvdUrl.trim(),
       kev_url: kevUrl.trim(),
+      ghsa_enabled: ghsaEnabled,
     };
     if (clearSecret) body.psirt_client_secret = '';
     else if (clientSecret) body.psirt_client_secret = clientSecret;
@@ -72,6 +76,17 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
       setNvdKey('');
       const job = await startCve.mutateAsync();
       setCveJobId(job.job_id);
+    } catch (err) {
+      setSaveError((err as Error).message);
+    }
+  };
+
+  const runGhsa = async () => {
+    setSaveError(null);
+    try {
+      await save.mutateAsync(payload());
+      const res = await syncGhsa.mutateAsync();
+      void alert(res.message);
     } catch (err) {
       setSaveError((err as Error).message);
     }
@@ -244,6 +259,33 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
             {settings.psirt_last_sync_status ? ` (${settings.psirt_last_sync_status}` : ''}
             {settings.psirt_last_sync_message ? `: ${settings.psirt_last_sync_message})` : settings.psirt_last_sync_status ? ')' : ''}
           </div>
+        </div>
+
+        <h4 style={{ margin: '1rem 0 0.5rem' }}>GitHub security advisories (Home Assistant, Jellyfin)</h4>
+        <p className="text-muted" style={{ fontSize: '0.88em', marginTop: 0 }}>
+          Lists the published security advisories of {(settings.ghsa_repositories ?? []).join(' and ') || 'the monitored applications'} on
+          GitHub once a day, without a token (GitHub allows 60 requests an hour), for the versions application probes
+          read. Only advisories whose affected range is a plain version range are stored; the others are counted and
+          left for manual entry. Needs outbound HTTPS to api.github.com.
+        </p>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
+          <input type="checkbox" checked={ghsaEnabled} onChange={(e) => setGhsaEnabled(e.target.checked)} />
+          Sync the GitHub advisories on a schedule
+        </label>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', marginBottom: '0.75rem' }}>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={runGhsa}
+            disabled={!ghsaEnabled || save.isPending || syncGhsa.isPending || settings.ghsa_running}
+            title="Saves the settings, then lists the advisories now"
+          >
+            {syncGhsa.isPending ? 'Syncing…' : 'Save & Sync Now'}
+          </button>
+          <span className="text-muted" style={{ fontSize: '0.82em' }}>
+            Last sync: {formatBackendDateTime(settings.ghsa_last_sync_at ?? '', 'Never')}
+            {settings.ghsa_last_sync_status ? ` (${settings.ghsa_last_sync_status}: ${settings.ghsa_last_sync_message ?? ''})` : ''}
+          </span>
         </div>
 
         <h4 style={{ margin: '1rem 0 0.5rem' }}>CVE enrichment (NVD and CISA KEV)</h4>

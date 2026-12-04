@@ -11,9 +11,12 @@ import posixpath
 import re
 import shutil
 import ssl
+import subprocess  # nosec B404 - exception type only; commands run through ubuntu_host_monitor.run
 import sys
 import tempfile
 import time
+from collections.abc import Container, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -32,6 +35,21 @@ UNIT = re.compile(r"[A-Za-z0-9_.@:-]{1,120}\.service")
 PKG = re.compile(r"[A-Za-z0-9_+.@:-]+")
 DNF_ADVISORY = re.compile(r"(?:RHSA|RLSA|FEDORA|FEDORA-EPEL)-[\w:.-]+")
 ARCH_FEED = "https://security.archlinux.org/json"
+# Debian stable releases whose system Python is 3.10+; the tracker keys its JSON by source package.
+DEBIAN_RELEASES = {"12": "bookworm", "13": "trixie"}
+DEBIAN_FEED = "https://security-tracker.debian.org/tracker/data/json"
+DEBIAN_FEED_BYTES = 160 * 1024 * 1024
+# Debian Policy: an optional numeric epoch, then an upstream version starting with a digit.
+DEBIAN_VERSION = re.compile(r"(?:[0-9]+:)?[0-9][A-Za-z0-9.+~:-]{0,127}")
+DEBIAN_URGENCY = {"unimportant": "negligible", "low": "low", "medium": "medium", "high": "high"}
+JSON_SPACE = re.compile(r"[ \t\n\r]*")
+MD_HEADER = re.compile(r"(md[\w-]{1,32}) : (active|broken|inactive)((?: \((?:read-only|auto-read-only)\))?)(.*)")
+MD_MEMBER = re.compile(r"\S+\[\d+\]((?:\([WJFSR]\))*)")
+MD_SYNC = re.compile(r"\b(resync|recovery|reshape|check) =\s*(\d{1,3}\.\d)%")
+ZFS_HEALTH = ("ONLINE", "DEGRADED", "FAULTED", "OFFLINE", "REMOVED", "UNAVAIL")
+ZFS_POOL = re.compile(r"[A-Za-z][\w.: -]{0,199}")
+SMART_DEVICE = re.compile(r"/dev/[A-Za-z0-9_][\w/-]{0,60}")
+SMART_TYPE = re.compile(r"[a-z][a-z0-9_,+-]{0,39}")
 
 
 def config(path: Path) -> dict:
@@ -140,20 +158,153 @@ def read_value(reader, *args):
     return result.get("value")
 
 
+def os_release() -> dict:
+    # An unreadable os-release must not cost the heartbeat; the host is then simply unrecognised.
+    try:
+        return platform.freedesktop_os_release()
+    except OSError:
+        return {}
+
+
+def family(os_info: dict) -> str | None:
+    """The package and advisory family the agent knows how to assess, if any."""
+    distro, like = os_info.get("ID", ""), os_info.get("ID_LIKE", "").split()
+    if distro == "ubuntu":
+        return "ubuntu"
+    if distro in ("rhel", "rocky", "fedora"):
+        return "dnf"
+    if distro in ("arch", "omarchy"):
+        return "arch"
+    # Ubuntu derivatives also list debian in ID_LIKE, but their packages are Ubuntu's.
+    if distro == "debian" or ("debian" in like and "ubuntu" not in like):
+        return "debian"
+    return None
+
+
+def md_arrays(path: Path = Path("/proc/mdstat")) -> dict:
+    """Linux software RAID state as the kernel prints it; no md module means unavailable."""
+    arrays: list[dict] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        header = MD_HEADER.fullmatch(line.rstrip())
+        if header:
+            name, state, read_only, rest = header.groups()
+            tokens = rest.split()
+            level = tokens.pop(0) if tokens and "[" not in tokens[0] else None
+            members = [MD_MEMBER.fullmatch(token) for token in tokens]
+            if not all(members) or (level is not None and not re.fullmatch(r"[a-z][a-z0-9]{0,15}", level)):
+                raise ValueError("unrecognized md array line")
+            flags = [member[1] for member in members if member]
+            arrays.append(
+                {
+                    "name": name,
+                    "state": state,
+                    "read_only": bool(read_only),
+                    "level": level,
+                    "devices": None,
+                    "working": None,
+                    "failed": sum("(F)" in value for value in flags),
+                    "spares": sum("(S)" in value for value in flags),
+                    "sync": None,
+                    "progress": None,
+                }
+            )
+            continue
+        if not arrays:
+            continue
+        array = arrays[-1]
+        disks = re.search(r" \[(\d{1,4})/(\d{1,4})\] \[[U_]+\]", line)
+        if disks and array["devices"] is None:
+            array["devices"], array["working"] = int(disks[1]), int(disks[2])
+        sync = MD_SYNC.search(line)
+        if sync and array["sync"] is None:
+            array["sync"], array["progress"] = sync[1], min(100.0, float(sync[2]))
+        pending = re.search(r"\bresync=(DELAYED|PENDING)\b", line)
+        if pending and array["sync"] is None:
+            array["sync"] = pending[1].lower()
+    return {"total": len(arrays), "arrays": arrays[: protocol.MAX_ARRAYS]}
+
+
+def zfs_pools(control: Path = Path("/dev/zfs")) -> dict:
+    if not control.exists():
+        raise FileNotFoundError("ZFS kernel module")  # zpool may be installed without the module
+    pools = []
+    for line in local.run("zpool", "list", "-H", "-o", "name,health", timeout=15).splitlines():
+        name, _, health = line.partition("\t")
+        if not ZFS_POOL.fullmatch(name) or health not in ZFS_HEALTH:
+            raise ValueError("unrecognized zpool output")
+        pools.append({"name": name, "health": health})
+    return {"total": len(pools), "pools": pools[: protocol.MAX_ARRAYS]}
+
+
+def smart_result(output: str) -> tuple[object, object]:
+    """smart_status.passed and smartctl.exit_status from one smartctl --json run, if present."""
+    try:
+        report = json.loads(output)
+    except ValueError:
+        return None, None
+    if not isinstance(report, dict):
+        return None, None
+    smart, tool = report.get("smart_status"), report.get("smartctl")
+    return (
+        smart.get("passed") if isinstance(smart, dict) else None,
+        tool.get("exit_status") if isinstance(tool, dict) else None,
+    )
+
+
+def smart_disks() -> dict:
+    """SMART overall health per disk, skipping (never waking) disks in standby or sleep."""
+    scan = json.loads(local.run("smartctl", "--scan", "--json", timeout=30))
+    devices = scan.get("devices", []) if isinstance(scan, dict) else None  # absent when nothing was found
+    if not isinstance(devices, list) or not all(isinstance(device, dict) for device in devices):
+        raise ValueError("unrecognized smartctl scan")
+    disks = []
+    for device in devices[: protocol.MAX_DISKS]:
+        name, kind = device.get("name"), device.get("type")
+        if not (isinstance(name, str) and SMART_DEVICE.fullmatch(name) and ".." not in name):
+            raise ValueError("unrecognized smartctl device")
+        if not (isinstance(kind, str) and SMART_TYPE.fullmatch(kind)):
+            raise ValueError("unrecognized smartctl device type")
+        # The exit status is a bit mask (bit 3 = DISK FAILING); a skipped standby disk exits 0.
+        try:
+            output = local.run(
+                "smartctl",
+                "--json",
+                "--health",
+                "--nocheck=standby,0",
+                f"--device={kind}",
+                name,
+                timeout=30,
+                ok_codes=tuple(range(256)),
+            )
+        except subprocess.SubprocessError:  # one hung or killed read must not hide the other disks
+            output = ""
+        passed, status = smart_result(output)
+        if passed is False or (isinstance(status, int) and status & 8):
+            health = "failing"
+        elif passed is True:
+            health = "passed"
+        else:
+            health = "unknown"  # standby, no SMART support, or the device could not be read
+        disks.append({"name": name, "health": health})
+    return {"total": len(devices), "disks": disks}
+
+
 def collect_health(settings: dict) -> dict:
-    os_info = platform.freedesktop_os_release()
+    os_info = os_release()
     docker = local.check(local.containers)
     return {
         "schema_version": 1,
         "kind": "health",
-        "distro": os_info.get("ID", "unknown"),
-        "release": os_info.get("VERSION_ID", "rolling"),
-        "kernel": platform.release(),
+        "distro": (os_info.get("ID") or "unknown")[:200],
+        "release": (os_info.get("VERSION_ID") or "rolling")[:200],
+        "kernel": platform.release()[:200] or "unknown",
         "cpu_percent": read_value(cpu_percent),
         "memory_percent": read_value(memory_percent),
         "mounts": {mount: read_value(mount_percent, mount) for mount in settings["mounts"]},
         "services": {name: read_value(unit_state, name) or "unknown" for name in settings["services"]},
         "docker": docker,
+        # md and ZFS state come from kernel memory and are cheap every minute; SMART is in posture.
+        "storage": {"md": local.check(md_arrays), "zfs": local.check(zfs_pools)},
     }
 
 
@@ -221,20 +372,7 @@ def arch_cves(cache: Path) -> dict:
     rows: dict[tuple[str, str], dict] = {}
     with tempfile.TemporaryDirectory(dir=cache) as temp:
         path = Path(temp) / "arch-security.json"
-        local.run(
-            "curl",
-            "-q",
-            "--fail",
-            "--silent",
-            "--proto",
-            "=https",
-            "--max-filesize",
-            "8388608",
-            "--output",
-            str(path),
-            ARCH_FEED,
-            timeout=75,
-        )
+        local.download(ARCH_FEED, path, 8388608, timeout=75)
         groups = json.loads(path.read_bytes())
     if not isinstance(groups, list) or not groups:
         raise ValueError("invalid Arch Security Tracker feed")
@@ -261,8 +399,123 @@ def arch_cves(cache: Path) -> dict:
     return local.findings(rows.values())
 
 
-def firewall(distro: str) -> dict:
-    if distro == "ubuntu" or (distro in ("arch", "omarchy") and shutil.which("ufw")):
+def debian_sources() -> dict[str, set[str]]:
+    """Installed source packages and versions; Debian's tracker is keyed by source package."""
+    output = local.run(
+        "dpkg-query", "--show", "--showformat=${db:Status-Status}\t${source:Package}\t${source:Version}\n", timeout=60
+    )
+    sources: dict[str, set[str]] = {}
+    for line in output.splitlines():
+        fields = line.split("\t")
+        if len(fields) == 3 and fields[0] == "installed" and PKG.fullmatch(fields[1]):
+            if not DEBIAN_VERSION.fullmatch(fields[2]):
+                raise ValueError("invalid Debian package version")
+            sources.setdefault(fields[1], set()).add(fields[2])
+    return sources
+
+
+def debian_older(installed: str, fixed: str) -> bool:
+    if not (DEBIAN_VERSION.fullmatch(installed) and DEBIAN_VERSION.fullmatch(fixed)):
+        raise ValueError("invalid Debian package version")
+    try:
+        local.run("dpkg", "--compare-versions", installed, "lt", fixed, timeout=10)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode == 1:  # dpkg: 0 when the relation holds, 1 when it does not
+            return False
+        raise
+    return True
+
+
+def tracker_packages(path: Path, wanted: Container[str]) -> Iterator[tuple[str, dict]]:
+    """Decode the tracker one source package at a time, keeping only installed ones in memory."""
+    text = path.read_text(encoding="utf-8")
+    decoder = json.JSONDecoder()
+    position = JSON_SPACE.match(text, 0).end()  # type: ignore[union-attr]
+    if text[position : position + 1] != "{":
+        raise ValueError("invalid Debian Security Tracker feed")
+    position = JSON_SPACE.match(text, position + 1).end()  # type: ignore[union-attr]
+    if text[position : position + 1] == "}":
+        return
+    while True:
+        name, position = decoder.raw_decode(text, position)
+        position = JSON_SPACE.match(text, position).end()  # type: ignore[union-attr]
+        if not isinstance(name, str) or text[position : position + 1] != ":":
+            raise ValueError("invalid Debian Security Tracker feed")
+        value, position = decoder.raw_decode(text, JSON_SPACE.match(text, position + 1).end())  # type: ignore[union-attr]
+        if not isinstance(value, dict):
+            raise ValueError("invalid Debian Security Tracker feed")
+        if name in wanted:
+            yield name, value
+        position = JSON_SPACE.match(text, position).end()  # type: ignore[union-attr]
+        separator = text[position : position + 1]
+        position = JSON_SPACE.match(text, position + 1).end()  # type: ignore[union-attr]
+        if separator == "}":
+            return
+        if separator != ",":
+            raise ValueError("invalid Debian Security Tracker feed")
+
+
+def debian_cves(codename: str, cache: Path) -> dict:
+    if codename not in DEBIAN_RELEASES.values():
+        raise ValueError("unsupported Debian release")
+    installed = debian_sources()
+    if not installed:
+        return {"status": "unavailable"}
+    cached = cache / "debian-security-tracker.json"
+    if not cached.exists() or time.time() - cached.stat().st_mtime >= local.FEED_TTL:
+        with tempfile.TemporaryDirectory(dir=cache) as temp:
+            download = Path(temp) / "feed.json"
+            local.download(DEBIAN_FEED, download, DEBIAN_FEED_BYTES, timeout=600)
+            if download.stat().st_size > DEBIAN_FEED_BYTES:
+                raise ValueError("oversized Debian Security Tracker feed")
+            download.replace(cached)
+    rows: dict[tuple[str, str], dict] = {}
+    older: dict[tuple[str, str], bool] = {}
+    undetermined = packages = 0
+    for package, issues in tracker_packages(cached, installed):
+        packages += 1
+        for cve, issue in issues.items():
+            releases = issue.get("releases") if isinstance(issue, dict) else None
+            state = releases.get(codename) if isinstance(releases, dict) else None
+            if not local.CVE_ID.fullmatch(cve) or not isinstance(state, dict):
+                continue
+            status = state.get("status")
+            if status == "undetermined":
+                undetermined += 1
+                continue
+            fixed = state.get("fixed_version") if status == "resolved" else None
+            if status not in ("open", "resolved") or (status == "resolved" and not isinstance(fixed, str)):
+                continue
+            if isinstance(fixed, str) and not DEBIAN_VERSION.fullmatch(fixed):
+                undetermined += 1  # can't compare it, so neither a finding nor proof of a fix
+                continue
+            for version in sorted(installed[package]):
+                # Open issues have no fix in this release yet, so every installed version is affected.
+                if isinstance(fixed, str):
+                    if (version, fixed) not in older:
+                        older[(version, fixed)] = debian_older(version, fixed)
+                    if not older[(version, fixed)]:
+                        continue
+                rows[(cve, package)] = {
+                    "id": cve,
+                    "severity": local.severity(DEBIAN_URGENCY.get(str(state.get("urgency")), "unknown")),
+                    "package": package,
+                    "installed": version,
+                    "fixed": fixed,
+                }
+                break
+    if not packages:
+        raise ValueError("Debian Security Tracker has none of the installed source packages")
+    return {
+        **local.findings(rows.values()),
+        "incomplete": undetermined,
+        "feed_fetched_at": datetime.fromtimestamp(cached.stat().st_mtime, local.UTC).isoformat(),
+    }
+
+
+def firewall(kind: str | None) -> dict:
+    """Firewall state by distribution family (see ``family``)."""
+    if kind == "ubuntu" or (kind in ("arch", "debian") and shutil.which("ufw")):
         return {"backend": "ufw", **local.ufw()}
     if shutil.which("firewall-cmd"):
         status = local.run("firewall-cmd", "--state", ok_codes=(0, 252)).strip()
@@ -289,31 +542,44 @@ def firewall(distro: str) -> dict:
 
 
 def collect_posture(settings: dict, cache: Path) -> dict:
-    os_info = platform.freedesktop_os_release()
-    distro = os_info.get("ID", "unknown")
+    os_info = os_release()
+    distro, kind = (os_info.get("ID") or "unknown")[:200], family(os_info)
+    release, codename = os_info.get("VERSION_ID", ""), os_info.get("VERSION_CODENAME", "")
     unknown: dict = {"status": "unavailable"}
+    # Not assessed is a plain statement about the distribution, not a failed or clean read.
+    unsupported: dict = {"status": "unsupported"}
     result = {
         "schema_version": 1,
         "kind": "posture",
         "distro": distro,
-        "updates": unknown,
-        "cves": unknown,
-        "firewall": local.check(firewall, distro),
+        "updates": unsupported,
+        "cves": unsupported,
+        "firewall": local.check(firewall, kind),
+        "smart": local.check(smart_disks),
     }
-    if distro == "ubuntu" and local.RELEASES.get(os_info.get("VERSION_ID", "")) == os_info.get("VERSION_CODENAME", "!"):
+    if kind == "ubuntu" and codename and local.RELEASES.get(release) == codename:
         result.update(
             updates=local.check(local.updates),
-            cves=local.check(local.ubuntu_cves, os_info["VERSION_CODENAME"], cache),
+            cves=local.check(local.ubuntu_cves, codename, cache),
             unattended=local.check(local.unattended),
             source="canonical",
         )
-    elif distro in ("rhel", "rocky", "fedora"):
+    elif kind == "dnf":
         dnf = "dnf5" if shutil.which("dnf5") else "dnf"
         result.update(
             updates=local.check(dnf_updates, dnf, cache), cves=local.check(dnf_cves, dnf, cache), source="dnf"
         )
-    elif distro in ("arch", "omarchy"):
+    elif kind == "arch":
         result.update(updates=local.check(arch_updates), cves=local.check(arch_cves, cache), source="arch")
+    elif kind == "debian":
+        # APT state is the same on derivatives; Debian's CVE data only describes Debian's own archive.
+        debian = distro == "debian" and codename and DEBIAN_RELEASES.get(release) == codename
+        result.update(
+            updates=local.check(local.updates),
+            unattended=local.check(local.unattended),
+            cves=local.check(debian_cves, codename, cache) if debian else unsupported,
+            source="debian",
+        )
     if settings.get("scan_images") is True:
         docker = local.check(local.containers)
         if docker["status"] == "ok" and shutil.which("trivy"):

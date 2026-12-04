@@ -24,6 +24,8 @@ DEVICE_CATEGORIES: tuple[str, ...] = (
 # Device types whose category is known from the type alone.
 DEVICE_TYPE_CATEGORIES: dict[str, str] = {
     "apc_ups": "ups",
+    # A Synology NAS (DSM) is drawn and filtered as a server.
+    "synology_dsm": "server",
 }
 
 

@@ -36,6 +36,7 @@ from netcontrol.drivers import (  # noqa: F401
     juniper_junos,
     netgear,
     paloalto_panos,
+    synology,
 )
 from netcontrol.drivers.base import (
     IOS_ROUTE_TABLE_COMMANDS,

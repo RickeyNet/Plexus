@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
-export type Check = { status: 'ok' | 'unavailable' | 'error' | 'disabled' };
+export type Check = { status: 'ok' | 'unavailable' | 'error' | 'disabled' | 'unsupported' };
 
 
 export type Finding = { id: string; severity: string; package?: string; installed?: string; fixed?: string };

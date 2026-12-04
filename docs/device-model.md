@@ -33,7 +33,7 @@ An admin opens **Settings > Device Model**. There are four tables.
 - **Roles:** a name, a color and an optional description. Plexus starts with
   Router, Switch, Firewall, Wireless, WLC, Phone, Server, UPS and Unknown.
   A new host whose device type tells its role (an APC Smart-UPS, `apc_ups`,
-  is a UPS) gets that role.
+  is a UPS; a Synology NAS, `synology_dsm`, is a Server) gets that role.
 - **Statuses:** a name, a color and an optional description. Plexus starts
   with Active, Planned, Staged, Maintenance, Decommissioning and Retired.
   One status is the default; new hosts get it.

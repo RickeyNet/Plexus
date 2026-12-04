@@ -6,22 +6,26 @@ import {
   useUpdateProbe,
   type DnsRecordType,
   type Probe,
+  type ProbeApp,
   type ProbeSeverity,
   type ProbeType,
 } from '@/api/serviceMonitoring';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
+import { SecretInput } from '@/components/SecretInput';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { Field, HostSelect } from '@/pages/Routing/RoutingParts';
 
 import {
   DNS_RECORD_TYPES,
   emptyProbeForm,
+  PROBE_APPS,
   PROBE_TARGET_MAX,
   PROBE_TYPES,
   PROBE_URL_MAX,
   probeFormBody,
+  probeAppInfo,
   probeFormFrom,
   validateProbeForm,
   visibleOptionFields,
@@ -29,6 +33,7 @@ import {
   type ProbeFormErrors,
   type ProbeOptionField,
 } from './probes';
+import { AppFactsPanel } from './ProbeAppFacts';
 import { formatLossPct, formatMs } from './serviceMonitoring';
 
 const TARGET_HELP: Record<ProbeType, { label: string; help: string; placeholder: string }> = {
@@ -40,6 +45,11 @@ const TARGET_HELP: Record<ProbeType, { label: string; help: string; placeholder:
   tcp: { label: 'Host', help: 'A host name or IP address.', placeholder: 'app.example.com' },
   dns: { label: 'Name to look up', help: 'The DNS name the probe resolves.', placeholder: 'www.example.com' },
   icmp: { label: 'Host', help: 'A host name or IP address to ping.', placeholder: '192.0.2.10' },
+  app: {
+    label: 'Base URL',
+    help: 'Where the application answers, e.g. https://ha.example.com:8123. Redirects are not followed.',
+    placeholder: 'https://ha.example.com:8123',
+  },
 };
 
 const Row = ({ children }: { children: ReactNode }) => (
@@ -89,13 +99,18 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
 
   function handleTest() {
     const data = checkedBody();
-    if (data) testMut.mutate(data);
+    // An edited app probe is tested with its stored credential unless one is typed.
+    if (data) testMut.mutate(probe ? { ...data, probe_id: probe.id } : data);
   }
 
   const pending = createMut.isPending || updateMut.isPending;
   const target = TARGET_HELP[form.probe_type];
   const fields = visibleOptionFields(form);
   const id = (name: string) => `${fid}-${name}`;
+  const appInfo = probeAppInfo(form.app);
+  const credentialState = form.has_credential && !form.clear_credential
+    ? 'stored; leave blank to keep'
+    : appInfo.credentialRequired ? 'required' : 'optional';
 
   const optionField: Record<ProbeOptionField, ReactNode> = {
     method: (
@@ -133,7 +148,7 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
     ),
     cert_warn_days: (
       <Field id={id('cert_warn_days')} label="Certificate warning (days)" error={errors.cert_warn_days}
-        help={`Alert when the certificate expires within this many days; 0 for no certificate alert.${form.probe_type === 'http' ? ' HTTPS only.' : ''}`}>
+        help={`Alert when the certificate expires within this many days; 0 for no certificate alert.${form.probe_type === 'tcp' ? '' : ' HTTPS only.'}`}>
         <input id={id('cert_warn_days')} className="form-input" type="number" min={0} max={365} value={form.cert_warn_days}
           aria-invalid={!!errors.cert_warn_days} onChange={(e) => set({ cert_warn_days: e.target.value })} />
       </Field>
@@ -205,7 +220,7 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
           <Cell basis="16rem">
             <Field id={id('target')} label={target.label} error={errors.target} help={target.help}>
               <input id={id('target')} className="form-input" value={form.target} placeholder={target.placeholder}
-                maxLength={form.probe_type === 'http' ? PROBE_URL_MAX : PROBE_TARGET_MAX}
+                maxLength={form.probe_type === 'http' || form.probe_type === 'app' ? PROBE_URL_MAX : PROBE_TARGET_MAX}
                 aria-invalid={!!errors.target} onChange={(e) => set({ target: e.target.value })} />
             </Field>
           </Cell>
@@ -218,6 +233,35 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
             </Cell>
           )}
         </Row>
+
+        {form.probe_type === 'app' && (
+          <Row>
+            <Cell>
+              <Field id={id('app')} label="Application"
+                help="Read over the application's own API: up / down and response time, its version, whether it reports an update, and a few health facts.">
+                <select id={id('app')} className="form-select" value={form.app} onChange={(e) => set({ app: e.target.value as ProbeApp })}>
+                  {PROBE_APPS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
+                </select>
+              </Field>
+            </Cell>
+            <Cell basis="16rem">
+              <Field id={id('credential')} label={`${appInfo.credential} (${credentialState})`} error={errors.credential}
+                help={form.app === 'home_assistant'
+                  ? 'Create it in Home Assistant under your user profile, Security, Long-lived access tokens. Stored encrypted, never shown again.'
+                  : 'Optional: with a key from Dashboard, API Keys, the pending restart and the active sessions are read too. Stored encrypted, never shown again.'}>
+                <SecretInput id={id('credential')} label={appInfo.credential} value={form.credential}
+                  invalid={!!errors.credential} onChange={(v) => set({ credential: v, clear_credential: false })} />
+              </Field>
+              {form.has_credential && !appInfo.credentialRequired && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)', fontSize: 'var(--text-sm)', marginTop: '-0.5rem', marginBottom: 'var(--space-3)' }}>
+                  <input type="checkbox" checked={form.clear_credential}
+                    onChange={(e) => set({ clear_credential: e.target.checked, credential: '' })} />
+                  Remove the stored {appInfo.credential.toLowerCase()}
+                </label>
+              )}
+            </Cell>
+          </Row>
+        )}
 
         {fields.map((f) => <div key={f}>{optionField[f]}</div>)}
 
@@ -275,6 +319,7 @@ export function ProbeFormModal({ probe, onClose }: { probe: Probe | null; onClos
             {' · Latency '}{formatMs(testMut.data.latency_ms)}
             {testMut.data.packet_loss_pct != null && ` · Loss ${formatLossPct(testMut.data.packet_loss_pct)}`}
             {testMut.data.cert_expires_at && ` · Certificate expires ${formatBackendDateTime(testMut.data.cert_expires_at)}`}
+            {testMut.data.app && <div style={{ marginTop: 'var(--space-2)' }}><AppFactsPanel app={testMut.data.app} /></div>}
             <div className="text-muted" style={{ fontSize: '0.85em' }}>Nothing was saved.</div>
           </Callout>
         )}

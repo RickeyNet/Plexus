@@ -17,7 +17,9 @@ export type ServiceSlaStatusValue = 'met' | 'warn' | 'breach' | 'no_data';
 
 // ── Probes ────────────────────────────────────────────────────────────────
 
-export type ProbeType = 'http' | 'tcp' | 'dns' | 'icmp';
+export type ProbeType = 'http' | 'tcp' | 'dns' | 'icmp' | 'app';
+/** The applications an `app` probe reads over their own API. */
+export type ProbeApp = 'home_assistant' | 'jellyfin';
 export type ProbeStatus = 'up' | 'down' | 'unknown';
 export type ProbeSeverity = 'critical' | 'warning';
 export type DnsRecordType = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'TXT' | 'NS' | 'PTR' | 'SOA';
@@ -46,8 +48,36 @@ export interface IcmpProbeOptions {
   count?: number;
 }
 
+export interface AppProbeOptions {
+  app?: ProbeApp;
+  verify_tls?: boolean;
+  cert_warn_days?: number;
+}
+
 /** The options of a probe; a missing key means its default. */
-export type ProbeOptions = HttpProbeOptions & TcpProbeOptions & DnsProbeOptions & IcmpProbeOptions;
+export type ProbeOptions = HttpProbeOptions & TcpProbeOptions & DnsProbeOptions & IcmpProbeOptions & AppProbeOptions;
+
+/** One component an application reports (Home Assistant Core, its OS, a Jellyfin server). */
+export interface ProbeAppComponent {
+  key: string;
+  label: string;
+  installed: string;
+  latest: string;
+  /** null: the application does not say. */
+  update_available: boolean | null;
+  skipped?: string;
+}
+
+/** What an application reported about itself at the last check that read it. */
+export interface ProbeAppFacts {
+  app: ProbeApp;
+  version: string;
+  update_available: boolean | null;
+  components: ProbeAppComponent[];
+  facts: { label: string; value: string }[];
+  warnings: string[];
+  checked_at?: string;
+}
 
 export interface Probe {
   id: number;
@@ -72,6 +102,10 @@ export interface Probe {
   last_detail: string;
   consecutive_failures: number;
   cert_expires_at: string | null;
+  /** `app` probes: whether a token / API key is stored (it is never sent back). */
+  has_credential?: boolean;
+  /** `app` probes: the application's facts (null until a check read them). */
+  app?: ProbeAppFacts | null;
   created_by: string;
   created_at: string;
   updated_at: string;
@@ -91,6 +125,10 @@ export interface ProbeInput {
   severity: ProbeSeverity;
   latency_warn_ms: number | null;
   options: ProbeOptions;
+  /** `app` probes, write-only: omit to keep the stored one, '' to clear it. */
+  credential?: string;
+  /** The test only: the stored probe whose credential to use when none is sent. */
+  probe_id?: number;
 }
 
 /** POST /api/monitoring/probes/test: one check, nothing stored. */
@@ -100,6 +138,7 @@ export interface ProbeTestResult {
   packet_loss_pct: number | null;
   detail: string;
   cert_expires_at: string | null;
+  app?: ProbeAppFacts | null;
 }
 
 export interface ProbeResult {

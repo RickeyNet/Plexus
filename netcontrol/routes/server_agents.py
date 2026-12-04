@@ -30,13 +30,65 @@ _TOKEN = re.compile(re.escape(protocol.TOKEN_PREFIX) + r"[A-Za-z0-9_-]{43}")
 _evaluating = asyncio.Lock()
 Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 Text = Annotated[str, Field(min_length=1, max_length=200)]
-_METRICS = ("server_agent_offline", "server_disk_percent", "server_service", "server_container")
+Count = Annotated[int, Field(ge=0, le=10_000)]
+_METRICS = ("server_agent_offline", "server_disk_percent", "server_service", "server_container", "server_storage")
+_STRICT = ConfigDict(extra="forbid", strict=True)
 
 
 class Report(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: Literal[1]
     distro: Text
+
+
+class MdArray(BaseModel):
+    model_config = _STRICT
+    name: Text
+    state: Literal["active", "broken", "inactive"]
+    read_only: bool
+    level: Text | None = None
+    devices: Count | None = None
+    working: Count | None = None
+    failed: Count
+    spares: Count
+    sync: Literal["resync", "recovery", "reshape", "check", "delayed", "pending"] | None = None
+    progress: Percent | None = None
+
+
+class MdCheck(Check):
+    model_config = _STRICT
+    total: Count | None = None
+    arrays: list[MdArray] | None = Field(default=None, max_length=protocol.MAX_ARRAYS)
+
+
+class ZfsPool(BaseModel):
+    model_config = _STRICT
+    name: Text
+    health: Literal["ONLINE", "DEGRADED", "FAULTED", "OFFLINE", "REMOVED", "UNAVAIL"]
+
+
+class ZfsCheck(Check):
+    model_config = _STRICT
+    total: Count | None = None
+    pools: list[ZfsPool] | None = Field(default=None, max_length=protocol.MAX_ARRAYS)
+
+
+class Storage(BaseModel):
+    model_config = _STRICT
+    md: MdCheck
+    zfs: ZfsCheck
+
+
+class SmartDisk(BaseModel):
+    model_config = _STRICT
+    name: Text
+    health: Literal["passed", "failing", "unknown"]
+
+
+class SmartCheck(Check):
+    model_config = _STRICT
+    total: Count | None = None
+    disks: list[SmartDisk] | None = Field(default=None, max_length=protocol.MAX_DISKS)
 
 
 class HealthReport(Report):
@@ -48,6 +100,7 @@ class HealthReport(Report):
     mounts: dict[Text, Percent | None] = Field(max_length=protocol.MAX_MOUNTS)
     services: dict[Text, Text] = Field(max_length=protocol.MAX_UNITS)
     docker: DockerCheck
+    storage: Storage | None = None  # agents before storage readings omit it
 
 
 class Firewall(Check):
@@ -72,12 +125,13 @@ class ImagesCheck(Check):
 
 class PostureReport(Report):
     kind: Literal["posture"]
-    source: Literal["canonical", "dnf", "arch"] | None = None
+    source: Literal["canonical", "dnf", "arch", "debian"] | None = None
     updates: UpdateCheck
     cves: ServerCves
     firewall: Firewall
     unattended: UnattendedCheck | None = None
     image_cves: ImagesCheck | None = None
+    smart: SmartCheck | None = None
 
 
 _BODY = TypeAdapter(Annotated[HealthReport | PostureReport, Field(discriminator="kind")])
@@ -231,7 +285,42 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
             )
         elif len(containers) == docker.get("total"):
             result["server_container"] = (None, None)
+    posture_at = parse_time(row.get("posture_at"))
+    fresh = posture_at is not None and (now - posture_at).total_seconds() < protocol.POSTURE_STALE_SECONDS
+    storage = _storage(health.get("storage"), row.get("smart") if fresh else None)
+    if storage is not None:
+        result["server_storage"] = storage
     return result
+
+
+def _storage(storage: dict | None, smart: dict | None) -> tuple[str | None, float | None] | None:
+    """md/ZFS from the last heartbeat and SMART from a fresh posture report.
+
+    A missing tool (unavailable) means there is nothing of that kind to watch;
+    an absent or failed read is unknown and never clears an open alert.
+    """
+    md, zfs = (storage or {}).get("md"), (storage or {}).get("zfs")
+    known = all(check is not None and check["status"] != "error" for check in (md, zfs, smart))
+    problems: list[tuple[int, str]] = []
+    if md and md["status"] == "ok":
+        arrays = md.get("arrays") or []
+        bad = sum(
+            a["state"] != "active"
+            or a["failed"] > 0
+            or a.get("working", a.get("devices", 0)) < a.get("devices", 0)  # stored without None fields
+            for a in arrays
+        )
+        problems.append((bad, f"{bad} md array(s) degraded, failed or inactive"))
+    if zfs and zfs["status"] == "ok":
+        bad = sum(pool["health"] != "ONLINE" for pool in zfs.get("pools") or [])
+        problems.append((bad, f"{bad} ZFS pool(s) not ONLINE"))
+    if smart and smart["status"] == "ok":
+        bad = sum(disk["health"] == "failing" for disk in smart.get("disks") or [])
+        problems.append((bad, f"{bad} disk(s) failing SMART health"))
+    found = [(count, text) for count, text in problems if count]
+    if found:
+        return "; ".join(text for _, text in found), float(sum(count for count, _ in found))
+    return (None, None) if known else None
 
 
 async def evaluate_agents() -> None:

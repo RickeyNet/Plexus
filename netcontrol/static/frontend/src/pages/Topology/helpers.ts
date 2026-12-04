@@ -186,6 +186,7 @@ export const DEVICE_ROLES = ['', 'router', 'switch', 'firewall', 'wireless', 'wl
 // DEVICE_TYPE_CATEGORIES): drawn with that role's icon until one is set.
 const DEVICE_TYPE_ROLES: Record<string, string> = {
   apc_ups: 'ups',
+  synology_dsm: 'server',
 };
 
 const FIREWALL_DEVICE_TYPES = new Set([

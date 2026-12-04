@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from netcontrol import ha_health, health_checks, ipsec_health, layer2_health
+from netcontrol.integrations.synology.snmp import RESULT_KEY as _SYNOLOGY_KEY
 
 PROTOCOL_VERSION = 1
 API_PREFIX = "/api/poller/v1"
@@ -232,10 +233,11 @@ def _vpn_row(raw: Any) -> dict[str, str]:
 def extra_result_keys() -> frozenset[str]:
     """The health entries a result may carry besides the core fields: the
     state of every SNMP health check (``health_checks``), the HA role
-    changes, the layer 2 lists, the IPsec state and an APC UPS state."""
+    changes, the layer 2 lists, the IPsec state, an APC UPS state and a
+    Synology NAS state."""
     keys = {check.result_key for check in (*health_checks.CHECKS, *health_checks.STATE_ONLY_CHECKS)}
     keys.update(layer2_health.TABLE_LISTS)
-    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, "ups"})
+    keys.update({ha_health.ROLE_CHANGES_KEY, ipsec_health.RESULT_KEY, "ups", _SYNOLOGY_KEY})
     return frozenset(keys)
 
 
@@ -365,8 +367,8 @@ def clean_result(host_id: int, raw: Any, extra_keys: frozenset[str] | None = Non
         if key not in allowed or value is None:
             dropped += 1
             continue
-        if key == "ups" and not isinstance(value, dict):
-            raise InvalidResult("ups must be an object")
+        if key in ("ups", _SYNOLOGY_KEY) and not isinstance(value, dict):
+            raise InvalidResult(f"{key} must be an object")
         result[key] = _bounded(value, MAX_EXTRA_DEPTH, budget)
     return result, dropped
 

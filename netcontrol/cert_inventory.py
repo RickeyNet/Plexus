@@ -454,7 +454,7 @@ def probe_target(probe: dict) -> tuple[str, int] | None:
     options = synthetic_probes.effective_options(probe)
     if not int(options.get("cert_warn_days") or 0):
         return None
-    if probe.get("probe_type") == "http":
+    if probe.get("probe_type") in ("http", "app"):
         parts = urlsplit(str(probe.get("target") or ""))
         if parts.scheme.lower() != "https" or not parts.hostname:
             return None

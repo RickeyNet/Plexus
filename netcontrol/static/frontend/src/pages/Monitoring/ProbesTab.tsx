@@ -15,6 +15,7 @@ import { formatBackendDate, formatBackendDateTime, formatInterval } from '@/lib/
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { INACTIVE_OPACITY } from './helpers';
+import { AppVersionLine } from './ProbeAppFacts';
 import { ProbeFormModal } from './ProbeFormModal';
 import { ProbeResultsModal } from './ProbeResultsModal';
 import { certExpiryState, probeTargetText, probeTypeLabel } from './probes';
@@ -73,8 +74,9 @@ export function ProbesTab() {
     <div className="stack stack-sm">
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
         <p className="text-muted" style={{ margin: 0, fontSize: '0.85em', flex: '1 1 20rem' }}>
-          A probe checks a web page (HTTP), a TCP port, a DNS answer or ping (ICMP) from the Plexus server on a
-          schedule, and raises an alert after the set number of failed checks in a row.
+          A probe checks a web page (HTTP), a TCP port, a DNS answer, ping (ICMP) or an application&apos;s own API
+          (Home Assistant, Jellyfin) from the Plexus server on a schedule, and raises an alert after the set number
+          of failed checks in a row.
         </p>
         {isAdmin && <button className="btn btn-primary" onClick={() => setCreating(true)}>+ Add probe</button>}
       </div>
@@ -107,7 +109,7 @@ export function ProbesTab() {
             {probes.map((p) => (
               <tr key={p.id} className="row-clickable" {...clickableProps(() => setResultsId(p.id), { role: null })}>
                 <td style={{ opacity: p.enabled ? 1 : INACTIVE_OPACITY }}><strong>{p.name}</strong></td>
-                <td>{probeTypeLabel(p.probe_type)}</td>
+                <td>{probeTypeLabel(p.probe_type, p.options?.app)}</td>
                 <td style={{ wordBreak: 'break-all' }}><code>{probeTargetText(p)}</code></td>
                 <td>{p.hostname ?? '-'}</td>
                 <td><StatusCell status={p.status} since={p.status_since} /></td>
@@ -117,7 +119,10 @@ export function ProbesTab() {
                     <span className="text-muted" style={{ marginLeft: '0.3rem' }}>({formatLossPct(p.last_packet_loss_pct)} loss)</span>
                   )}
                 </td>
-                <td className="text-muted" style={{ maxWidth: '18rem' }}>{p.last_detail || '-'}</td>
+                <td style={{ maxWidth: '18rem' }}>
+                  <span className="text-muted">{p.last_detail || '-'}</span>
+                  {p.probe_type === 'app' && <AppVersionLine app={p.app} />}
+                </td>
                 <td><CertCell probe={p} /></td>
                 <td>{formatInterval(p.interval_seconds)}</td>
                 <td>{p.enabled ? 'Yes' : 'No'}</td>

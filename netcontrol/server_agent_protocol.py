@@ -8,3 +8,6 @@ MAX_REPORT_BYTES = 1024 * 1024
 MAX_UNITS = 32
 MAX_MOUNTS = 16
 DISK_WARNING = 90
+MAX_ARRAYS = 32  # md arrays and ZFS pools per report
+MAX_DISKS = 16  # SMART reads per posture run
+POSTURE_STALE_SECONDS = 2 * 3600

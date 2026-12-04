@@ -19,7 +19,7 @@ import { TimeSeriesChart } from '@/lib/echart';
 import { checkStatus } from '@/lib/hostCheckStatus';
 
 import { FormRow } from './FormFields';
-import { CveResults, DockerResults } from './HostMonitorReadings';
+import { CveResults, DockerResults, StorageResults } from './HostMonitorReadings';
 import { SectionCard } from './SectionCard';
 
 function points(rows: MetricSample[]) {
@@ -92,6 +92,7 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
                   ))}</ul> : <p>No required services configured.</p>}
                 </div>
                 <DockerResults docker={health.docker} />
+                <StorageResults storage={health.storage} smart={posture?.smart} />
               </>
             )}
             <MetricHistory hostId={hostId} />
@@ -122,6 +123,7 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
                   )}
                   <h5>Package CVEs</h5>
                   {posture.source === 'dnf' && <p>Security updates from enabled repositories; does not include CVEs with no available advisory.</p>}
+                  {posture.source === 'debian' && posture.cves.status === 'ok' && <p>Debian Security Tracker data for Debian&apos;s own source packages; packages a derivative ships itself are not assessed.</p>}
                   {posture.cves.advisory_total != null && <p>{posture.cves.advisory_total} applicable security advisories</p>}
                   {!!posture.cves.advisories?.length && (
                     <details><summary>Show {posture.cves.advisories.length} advisory IDs</summary><ul>

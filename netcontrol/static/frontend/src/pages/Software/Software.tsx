@@ -486,6 +486,15 @@ function DevicesCard({ devices, loading, filtered, onHistory }: DevicesCardProps
                       behind
                     </span>
                   )}
+                  {d.update_available && (
+                    <span
+                      className="badge badge-warning"
+                      style={{ fontSize: '0.7em', marginLeft: '0.4rem' }}
+                      title="The application reports this release as available"
+                    >
+                      update {d.update_available}
+                    </span>
+                  )}
                   {d.changed_at && (
                     <div className="text-muted" style={{ fontSize: '0.8em' }} title={formatBackendDateTime(d.changed_at, 'Never')}>
                       was {d.previous_version || '?'}

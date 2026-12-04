@@ -10,6 +10,7 @@ import { formatBackendTimestamp } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
 
 import { formatUptimePct } from './helpers';
+import { AppFactsPanel } from './ProbeAppFacts';
 import { failedChecks, latencyPoints, probeTargetText } from './probes';
 import { formatLossPct, formatMs, HOUR_WINDOWS } from './serviceMonitoring';
 import { PeriodSelect, StatusCell } from './ServiceMonitoringParts';
@@ -63,6 +64,17 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
                 <TimeSeriesChart series={series} unit=" ms" yAxisName="ms" yMin={0} height={220} />
               )}
             </div>
+
+            {probe.probe_type === 'app' && (
+              <div className="card card-sm">
+                <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Application</div>
+                {probe.app ? (
+                  <AppFactsPanel app={probe.app} />
+                ) : (
+                  <EmptyState compact message="Nothing read from the application yet." />
+                )}
+              </div>
+            )}
 
             <div className="card card-sm">
               <div style={{ fontWeight: 600, marginBottom: '0.5rem' }}>Recent failed checks</div>

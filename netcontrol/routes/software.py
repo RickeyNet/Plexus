@@ -6,13 +6,16 @@ What runs what:
   Plexus knows - inventory hosts (what SNMP or SSH stored on the host) and
   the devices of the latest topology collection of every Meraki
   organization, Cato account and Cisco FMC (firmware, Socket version,
-  FTD software, FMC version) - stores them as the tracked set, records
+  FTD software, FMC version), and the applications of application probes
+  (Home Assistant, Jellyfin: ``netcontrol.integrations.apps``) - stores them as the tracked set, records
   version changes, then matches every device against the advisories and
   opens, reopens or resolves alerts. It runs on a schedule, after each
   topology collection, and on **Refresh**.
-* Advisories come from three places: entered by hand, imported as JSON, or
+* Advisories come from four places: entered by hand, imported as JSON,
   synced from Cisco PSIRT (openVuln), which asks Cisco about every distinct
-  version of every Cisco platform in the tracked set.
+  version of every Cisco platform in the tracked set, or synced from the
+  GitHub repository security advisories of the monitored applications
+  (:mod:`software_ghsa`).
 * When turned on, the advisories' CVE ids are enriched from NVD (CVSS) and
   the CISA KEV catalogue (known exploited); see :mod:`software_cve`.
 * A new or reopened alert at or above the configured severity floor is
@@ -41,6 +44,7 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from netcontrol.integrations import apps as app_monitors
 from netcontrol.integrations.apc.snmp import STATUS_KIND as UPS_STATUS_KIND
 from netcontrol.integrations.software.lifecycle import (
     MAX_WARN_DAYS,
@@ -75,7 +79,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.payload_cache import JsonPayload, PayloadCache, encoded_json, json_response
-from netcontrol.routes import background_jobs, notification_channels, software_cve
+from netcontrol.routes import background_jobs, notification_channels, software_cve, software_ghsa
 from netcontrol.routes.meraki_topology import latest_snapshots
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.software_eol import device_statuses, router as eol_router, sync_lifecycle_advisories
@@ -107,6 +111,7 @@ SETTING_DEFAULTS = {
     "psirt_client_id": "",
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
     WARN_DAYS_SETTING: "60",
+    **software_ghsa.SETTING_DEFAULTS,
 }
 _PSIRT_PLATFORMS = {key: entry["psirt"] for key, entry in PLATFORMS.items() if entry.get("psirt")}
 _PLATFORM_OF_OS_TYPE = {os_type: key for key, os_type in _PSIRT_PLATFORMS.items()}
@@ -188,6 +193,8 @@ class SettingsBody(BaseModel):
     nvd_api_key: str | None = Field(default=None, max_length=200)
     nvd_base_url: str | None = Field(default=None, max_length=500)
     kev_url: str | None = Field(default=None, max_length=500)
+    # GitHub security advisories of the monitored applications (no token).
+    ghsa_enabled: bool | None = None
 
 
 def _severity_source(body: AdvisoryBody, existing: dict | None, severity: str) -> str:
@@ -270,6 +277,7 @@ def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
         "last_refresh_at": raw.get("last_refresh_at") or "",
         "eol_warn_days": warn_days_setting(raw.get(WARN_DAYS_SETTING)),
         **software_cve.public_settings(raw),
+        **software_ghsa.public_settings(raw),
     }
 
 
@@ -354,6 +362,11 @@ async def collect_software_entries() -> list[dict[str, Any]]:
                 "raw_version": str(status.get("firmware") or ""),
             }
         )
+    # An application probe: the application and the components it reports
+    # (``probe:<id>``, ``probe:<id>:<component>``), linked to the probe's
+    # inventory host when it has one (object scope), never claiming it.
+    for probe in await db.list_synthetic_probes():
+        entries.extend(app_monitors.tracked_devices(probe))
     return entries
 
 
@@ -653,6 +666,11 @@ async def _software_refresh_loop() -> None:
                 if last_at is None or (datetime.now(UTC) - last_at).total_seconds() >= due_after:
                     job = background_jobs.create_job(_JOB_KIND, {"phase": "starting", "scheduled": True})
                     await run_psirt_sync(job["job_id"], "scheduler")
+            if software_ghsa.scheduled_run_due(await _settings()):
+                try:
+                    await software_ghsa.sync(evaluate_software_alerts)
+                except RuntimeError:
+                    pass  # an on-demand sync is running
             if software_cve.scheduled_run_due(await _settings()):
                 # A background job: NVD's pace must not hold the next refresh up.
                 software_cve.start_job("scheduler", evaluate_software_alerts)
@@ -733,7 +751,15 @@ async def _overview_payload(request: Request, raw: dict, platform: str, search: 
     spread = version_spread(every)
     newest = {entry["platform"]: entry["newest_version"] for entry in spread}
     lifecycle = await device_statuses(every, all_devices=tracked)
+    # The newer release an application reports as available (application probes).
+    updates = (
+        app_monitors.update_versions(await db.list_synthetic_probes())
+        if any(d["source"] == app_monitors.TRACKER_SOURCE for d in filtered)
+        else {}
+    )
     for device in filtered:
+        if device["device_key"] in updates:
+            device["update_available"] = updates[device["device_key"]]
         device["lifecycle"] = lifecycle.get(device["device_key"])
         counts = alerts_by_device.get(device["device_key"]) or {}
         device["behind_newest"] = bool(device["version"]) and device["version"] != newest.get(device["platform"])
@@ -994,6 +1020,7 @@ async def update_settings_api(body: SettingsBody, request: Request):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    values.update(software_ghsa.settings_update(body.ghsa_enabled))
     await db.set_software_settings(values)
     _overview_changed()
     if WARN_DAYS_SETTING in values:
@@ -1029,6 +1056,28 @@ async def start_psirt_sync_api(request: Request):
     await _psirt_credentials()
     job = _start_psirt_sync(_session_user(request))
     return {"job_id": job["job_id"], "status": "running"}
+
+
+@router.post("/api/software/ghsa/sync", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def sync_ghsa_api(request: Request):
+    """List the GitHub security advisories of the monitored applications
+    now (a few requests; the answer waits for it)."""
+    if not software_ghsa.public_settings(await _settings())["ghsa_enabled"]:
+        raise HTTPException(status_code=400, detail="Turn the GitHub advisory sync on first")
+    try:
+        result = await software_ghsa.sync(evaluate_software_alerts)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _overview_changed()
+    await _audit(
+        "software",
+        "ghsa_sync",
+        user=_session_user(request),
+        detail=f"status={result['status']} {result['message']}",
+        correlation_id=_corr_id(request),
+    )
+    return {key: result[key] for key in ("status", "upserted", "withdrawn", "unmapped", "errors", "message")}
 
 
 @router.post("/api/software/cve-enrichment/run", status_code=202, dependencies=[Depends(admin_session)])

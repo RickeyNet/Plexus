@@ -65,6 +65,24 @@ def run(*args: str, timeout: int = 30, ok_codes: tuple[int, ...] = (0,)) -> str:
     return result.stdout
 
 
+def download(url: str, path: Path, max_bytes: int, timeout: int) -> None:
+    """Fetch a vendor feed: HTTPS only, size capped, no redirects and no curl config files."""
+    run(
+        "curl",
+        "-q",
+        "--fail",
+        "--silent",
+        "--proto",
+        "=https",
+        "--max-filesize",
+        str(max_bytes),
+        "--output",
+        str(path),
+        url,
+        timeout=timeout,
+    )
+
+
 def check(reader: Callable, *args) -> dict:
     try:
         return {"status": "ok", **reader(*args)}
@@ -184,25 +202,12 @@ def ubuntu_cves(codename: str, cache: Path) -> dict:
     cached = cache / (name + ".bz2")
     with tempfile.TemporaryDirectory(dir=cache) as temp:
         work = Path(temp)
-        download = work / "feed.bz2"
+        feed = work / "feed.bz2"
         refresh = not cached.exists() or time.time() - cached.stat().st_mtime >= FEED_TTL
         if refresh:
-            run(
-                "curl",
-                "-q",
-                "--fail",
-                "--silent",
-                "--proto",
-                "=https",
-                "--max-filesize",
-                "33554432",
-                "--output",
-                str(download),
-                f"https://security-metadata.canonical.com/oval/{name}.bz2",
-                timeout=90,
-            )
+            download(f"https://security-metadata.canonical.com/oval/{name}.bz2", feed, 33554432, timeout=90)
         oval = work / "feed.xml"
-        with bz2.open(download if refresh else cached, "rb") as source, oval.open("wb") as dest:
+        with bz2.open(feed if refresh else cached, "rb") as source, oval.open("wb") as dest:
             size = 0
             while chunk := source.read(1024 * 1024):
                 size += len(chunk)
@@ -214,7 +219,7 @@ def ubuntu_cves(codename: str, cache: Path) -> dict:
         run("oscap", "oval", "eval", "--without-syschar", "--results", str(result), str(oval), timeout=300)
         report = oval_results(result, codename)
         if refresh:
-            download.replace(cached)
+            feed.replace(cached)
         return {**report, "feed_fetched_at": datetime.fromtimestamp(cached.stat().st_mtime, UTC).isoformat()}
 
 

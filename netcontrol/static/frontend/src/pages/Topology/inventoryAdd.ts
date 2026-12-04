@@ -99,6 +99,9 @@ const RULES: readonly { test: RegExp; types: readonly string[] }[] = [
   // An APC UPS behind its Network Management Card: SNMP only. First, so a
   // card's text ("... PF:v6.8.2 ...") is never read as another platform.
   { test: /smart-?ups|\bapc\b.*\bups\b|management card|powernet/i, types: ['apc_ups'] },
+  // A Synology NAS (DSM): SNMP only. Its own sysDescr names only Linux; a
+  // neighbor's platform or model text may name Synology or DSM.
+  { test: /synology|diskstation|rackstation|\bdsm\s?\d/i, types: ['synology_dsm'] },
   { test: /nx-?os|nexus/i, types: ['cisco_nxos'] },
   { test: /\bftd\b|firepower|threat defense/i, types: ['cisco_ftd'] },
   { test: /\basa\d*\b|adaptive security/i, types: ['cisco_asa'] },

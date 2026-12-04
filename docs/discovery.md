@@ -164,8 +164,8 @@ on that device and in a summary under the results.
 Two cases skip or soften the login:
 
 - A device SNMP identified as a platform without a command line Plexus drives
-  (an APC Smart-UPS card, an Aruba Instant On or Netgear smart switch, an
-  ICMP-only host) is not logged into: SNMP already gave its facts, and a
+  (an APC Smart-UPS card, a Synology NAS, an Aruba Instant On or Netgear
+  smart switch, an ICMP-only host) is not logged into: SNMP already gave its facts, and a
   Cisco-style session would only fail on it.
 - When the credential has an enable secret and the device has no Cisco-style
   enable mode, discovery reads `show version` in user mode instead of failing

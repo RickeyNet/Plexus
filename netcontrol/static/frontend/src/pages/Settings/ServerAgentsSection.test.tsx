@@ -2,6 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { checkStatus } from '@/lib/hostCheckStatus';
+
+import { StorageResults } from './HostMonitorReadings';
 import { ServerAgentsSection } from './ServerAgentsSection';
 
 const state = vi.hoisted(() => ({
@@ -28,5 +31,24 @@ describe('Linux server agents', () => {
     expect(html).toMatch(/ubuntu-b.*Offline/);
     expect(html).toMatch(/arch-c.*Awaiting first report/);
     expect(html).toContain('Linux-Server-Monitoring');
+  });
+
+  it('shows storage problems and never reads a missing tool as healthy', () => {
+    const html = renderToStaticMarkup(<StorageResults
+      storage={{
+        md: { status: 'ok', total: 1, arrays: [{ name: 'md0', state: 'active', read_only: false, level: 'raid1', devices: 2, working: 1, failed: 1, spares: 0, sync: 'recovery', progress: 12.6 }] },
+        zfs: { status: 'unavailable' },
+      }}
+      smart={{ status: 'ok', total: 2, disks: [{ name: '/dev/sda', health: 'failing' }, { name: '/dev/sdb', health: 'unknown' }] }}
+    />);
+    expect(html).toContain('md0 (raid1): active · 1 of 2 devices working · 1 failed · recovery 12.6%');
+    expect(html).toMatch(/ZFS pools:<\/strong> Not available/);
+    expect(html).toContain('2 of 2 disks read');
+    expect(html).toMatch(/\/dev\/sda: <span[^>]*badge-danger[^>]*>Failing/);
+    expect(renderToStaticMarkup(<StorageResults />)).toMatch(/Linux md arrays:<\/strong> Unknown/);
+  });
+
+  it('labels posture that is not assessed on this distribution', () => {
+    expect(checkStatus({ status: 'unsupported' })).toBe('Not assessed on this distribution');
   });
 });

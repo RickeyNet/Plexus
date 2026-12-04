@@ -89,6 +89,22 @@ const list = () => [
   probe({ id: 4, name: 'D expiring', cert_expires_at: new Date(Date.now() + 5 * 86_400_000).toISOString() }),
 ];
 
+// Invented facts in the shape the probes API returns for an application probe.
+const haFacts = {
+  app: 'home_assistant' as const,
+  version: '2026.11.3',
+  update_available: true,
+  components: [
+    { key: 'core', label: 'Home Assistant Core', installed: '2026.11.3', latest: '2026.12.0', update_available: true, skipped: '' },
+    { key: 'os', label: 'Home Assistant OS', installed: '16.3', latest: '16.3', update_available: false, skipped: '' },
+  ],
+  facts: [{ label: 'State', value: 'RUNNING' }, { label: 'Install type', value: 'Home Assistant OS' }],
+  warnings: [],
+  checked_at: '2026-11-30T10:05:00Z',
+};
+const haProbe = () =>
+  probe({ id: 9, name: 'E home', probe_type: 'app', target: 'https://ha.example.com:8123', options: { app: 'home_assistant' }, has_credential: true, app: haFacts, last_detail: 'Home Assistant 2026.11.3' });
+
 const renderForm = (p: Probe | null) => renderToStaticMarkup(<ProbeFormModal probe={p} onClose={() => {}} />);
 
 describe('ProbesTab', () => {
@@ -127,6 +143,15 @@ describe('ProbesTab', () => {
     expect(html).not.toContain('+ Add probe');
     expect(html).not.toContain('Run now');
     expect(html).not.toContain('>Edit<');
+  });
+
+  it('shows an application probe by its application, version and pending update', () => {
+    state.probes = { probes: [haProbe()] };
+    const html = renderToStaticMarkup(<ProbesTab />);
+    expect(html).toContain('>Home Assistant<');
+    expect(html).toContain('Home Assistant 2026.11.3');
+    expect(html).toContain('update available');
+    expect(html).toContain('Home Assistant Core: 2026.11.3 → 2026.12.0');
   });
 });
 
@@ -169,6 +194,29 @@ describe('ProbeFormModal', () => {
     expect(html).not.toContain('DNS server');
   });
 
+  it('shows the application fields and never a stored token', () => {
+    const html = renderForm(haProbe());
+    expect(html).toContain('Base URL');
+    expect(html).toContain('<option value="home_assistant" selected="">Home Assistant</option>');
+    expect(html).toContain('Long-lived access token (stored; leave blank to keep)');
+    expect(html).toContain('type="password"');
+    expect(html).toContain('value=""');
+    expect(html).toContain('Verify the certificate');
+    expect(html).not.toContain('Expected status');
+    expect(html).not.toContain('Remove the stored');
+    const jf = renderForm(probe({ probe_type: 'app', target: 'http://media.example.com:8096', options: { app: 'jellyfin' }, has_credential: true }));
+    expect(jf).toContain('API key (stored; leave blank to keep)');
+    expect(jf).toContain('Remove the stored api key');
+  });
+
+  it('shows the facts of an application test', () => {
+    state.testResult = { status: 'up', latency_ms: 12, packet_loss_pct: null, detail: 'Home Assistant 2026.11.3', cert_expires_at: null, app: haFacts };
+    const html = renderForm(null);
+    expect(html).toContain('Test result: up');
+    expect(html).toContain('2026.12.0');
+    expect(html).toContain('Install type');
+  });
+
   it('shows a test result inline without saving', () => {
     state.testResult = { status: 'down', latency_ms: null, packet_loss_pct: null, detail: 'HTTP 503', cert_expires_at: null };
     const html = renderForm(null);
@@ -196,5 +244,16 @@ describe('ProbeResultsModal', () => {
     expect(html).toContain('latency-chart');
     expect(html).toContain('no replies');
     expect(html).toContain('Last 30 days');
+  });
+
+  it('shows what an application reported', () => {
+    state.results = { probe_id: 9, hours: 24, results: [], summary: { checks: 0, up_checks: 0, uptime_pct: null, latency_avg_ms: null, latency_max_ms: null, packet_loss_avg_pct: null } };
+    const html = renderToStaticMarkup(<ProbeResultsModal probe={haProbe()} onClose={() => {}} />);
+    expect(html).toContain('Application versions');
+    expect(html).toContain('Home Assistant OS');
+    expect(html).toContain('up to date');
+    expect(html).toContain('RUNNING');
+    const unread = renderToStaticMarkup(<ProbeResultsModal probe={{ ...haProbe(), app: null }} onClose={() => {}} />);
+    expect(unread).toContain('Nothing read from the application yet.');
   });
 });

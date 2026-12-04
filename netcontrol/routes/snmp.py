@@ -239,6 +239,16 @@ _APC_OS_NAMES = {"apc_ups": "apc-nmc"}
 APC_UPS_MODEL_OID = "1.3.6.1.4.1.318.1.1.1.1.1.1"  # upsBasicIdentModel
 APC_UPS_SERIAL_OID = "1.3.6.1.4.1.318.1.1.1.1.2.3"  # upsAdvIdentSerialNumber
 
+# A Synology NAS (DSM). Its sysDescr is a generic Linux one, so it is known by
+# Synology's enterprise subtree (6574): the SYNOLOGY-SYSTEM-MIB ``dsmInfo``
+# scalars (Synology DSM SNMP MIB Guide, Table 3-2; ``.0`` is the instance),
+# asked in the identity GET of every device. Read again by the monitoring
+# poll (``netcontrol/integrations/synology/snmp.py``).
+SYNOLOGY_DEVICE_TYPE = "synology_dsm"
+SYNOLOGY_MODEL_OID = "1.3.6.1.4.1.6574.1.5.1"  # modelName
+SYNOLOGY_SERIAL_OID = "1.3.6.1.4.1.6574.1.5.2"  # serialNumber
+SYNOLOGY_VERSION_OID = "1.3.6.1.4.1.6574.1.5.3"  # version
+
 
 def parse_apc_nmc_sys_descr(sys_descr: str) -> dict[str, str]:
     """The card facts of an APC Network Management Card sysDescr (format
@@ -592,6 +602,11 @@ _IDENTITY_OIDS = (
     "1.3.6.1.2.1.1.5.0",  # sysName
     "1.3.6.1.2.1.47.1.1.1.1.13.1",  # entPhysicalModelName.1 (chassis)
     "1.3.6.1.2.1.47.1.1.1.1.11.1",  # entPhysicalSerialNum.1 (chassis)
+    # A Synology NAS's model, serial and DSM version; noSuchObject elsewhere
+    # (SNMPv2c / v3 answer that per object, the rest of the GET stands).
+    f"{SYNOLOGY_MODEL_OID}.0",
+    f"{SYNOLOGY_SERIAL_OID}.0",
+    f"{SYNOLOGY_VERSION_OID}.0",
 )
 
 
@@ -748,6 +763,14 @@ async def _snmp_identity(
         ups_model, ups_serial = await _apc_ups_identity(_get, auth_data, ip_address)
         hw_model = ups_model or hw_model
         ent_serial = ups_serial or ent_serial
+    synology_model = _snmp_str(values.get(f"{SYNOLOGY_MODEL_OID}.0", ""))
+    if detected_type == "unknown" and synology_model:
+        # A Synology NAS: its sysDescr names only Linux; SYNOLOGY-SYSTEM-MIB
+        # names the model, serial and DSM version.
+        vendor, detected_type, os_name = "synology", SYNOLOGY_DEVICE_TYPE, "dsm"
+        hw_model = synology_model
+        ent_serial = real_serial(_snmp_str(values.get(f"{SYNOLOGY_SERIAL_OID}.0", ""))) or ent_serial
+        sw_version = _snmp_str(values.get(f"{SYNOLOGY_VERSION_OID}.0", "")) or sw_version
     category = _infer_device_category(hw_model, sys_descr, detected_type)
     return {
         "hostname": sys_name or placeholder_hostname("snmp", ip_address),

@@ -1,5 +1,6 @@
 import type { CveCheck } from '@/api/hostMonitor';
-import type { DockerReading } from '@/api/serverAgents';
+import type { DockerReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
+import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { checkStatus } from '@/lib/hostCheckStatus';
@@ -30,6 +31,47 @@ export function CveResults({ check }: { check?: CveCheck }) {
         </details>
       )}
     </>
+  );
+}
+
+function mdProblem(array: MdArray) {
+  return array.state !== 'active' || array.failed > 0 || (array.working ?? 0) < (array.devices ?? 0);
+}
+
+function mdSummary(array: MdArray) {
+  return [
+    `${array.name}${array.level ? ` (${array.level})` : ''}: ${array.state}${array.read_only ? ', read-only' : ''}`,
+    array.devices != null && `${array.working ?? 'unknown'} of ${array.devices} devices working`,
+    array.failed > 0 && `${array.failed} failed`,
+    array.spares > 0 && `${array.spares} spare`,
+    array.sync && `${array.sync}${array.progress != null ? ` ${array.progress}%` : ''}`,
+  ].filter(Boolean).join(' · ');
+}
+
+const SMART_LABEL = { passed: 'Passed', failing: 'Failing', unknown: 'Unknown (standby, unsupported or unreadable)' } as const;
+
+export function StorageResults({ storage, smart }: { storage?: StorageReading; smart?: SmartReading }) {
+  const arrays = storage?.md.arrays ?? [];
+  const pools = storage?.zfs.pools ?? [];
+  const disks = smart?.disks ?? [];
+  return (
+    <div>
+      <h5>Storage health</h5>
+      <p><strong>Linux md arrays:</strong> {storage?.md.status === 'ok' ? (arrays.length ? '' : 'None') : checkStatus(storage?.md)}</p>
+      {!!arrays.length && <ul>{arrays.map((array) => (
+        <li key={array.name}>{mdProblem(array) && <><Badge tone="danger" size="sm">Problem</Badge>{' '}</>}{mdSummary(array)}</li>
+      ))}</ul>}
+      <p><strong>ZFS pools:</strong> {storage?.zfs.status === 'ok' ? (pools.length ? '' : 'None') : checkStatus(storage?.zfs)}</p>
+      {!!pools.length && <ul>{pools.map((pool) => (
+        <li key={pool.name}>{pool.name}: <Badge tone={pool.health === 'ONLINE' ? 'success' : 'danger'} size="sm">{pool.health}</Badge></li>
+      ))}</ul>}
+      <p><strong>SMART health:</strong> {smart?.status === 'ok'
+        ? (disks.length ? `${disks.length} of ${smart.total ?? 'unknown'} disks read` : 'No disks found')
+        : checkStatus(smart)}</p>
+      {!!disks.length && <ul>{disks.map((disk) => (
+        <li key={disk.name}>{disk.name}: <Badge tone={disk.health === 'failing' ? 'danger' : disk.health === 'passed' ? 'success' : 'neutral'} size="sm">{SMART_LABEL[disk.health]}</Badge></li>
+      ))}</ul>}
+    </div>
   );
 }
 

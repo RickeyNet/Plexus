@@ -5,6 +5,16 @@ import type { Check, Container, CveCheck, UpdateCheck } from './hostMonitor';
 
 export type DockerReading = Check & { total?: number; containers?: Container[] };
 type AdvisoryReading = CveCheck & { advisory_total?: number; advisories?: string[]; image?: string };
+export interface MdArray {
+  name: string; state: 'active' | 'broken' | 'inactive'; read_only: boolean; level?: string;
+  devices?: number; working?: number; failed: number; spares: number;
+  sync?: 'resync' | 'recovery' | 'reshape' | 'check' | 'delayed' | 'pending'; progress?: number;
+}
+export type StorageReading = {
+  md: Check & { total?: number; arrays?: MdArray[] };
+  zfs: Check & { total?: number; pools?: { name: string; health: string }[] };
+};
+export type SmartReading = Check & { total?: number; disks?: { name: string; health: 'passed' | 'failing' | 'unknown' }[] };
 export interface AgentSummary {
   host_id: number;
   hostname: string;
@@ -16,15 +26,17 @@ export interface AgentDetail extends AgentSummary {
   health: null | {
     distro: string; release: string; kernel: string; cpu_percent?: number; memory_percent?: number;
     mounts: Record<string, number | null>; services: Record<string, string>; docker: DockerReading;
+    storage?: StorageReading;
   };
   posture: null | {
-    source?: 'canonical' | 'dnf' | 'arch'; updates: UpdateCheck; cves: AdvisoryReading;
+    source?: 'canonical' | 'dnf' | 'arch' | 'debian'; updates: UpdateCheck; cves: AdvisoryReading;
     firewall: Check & {
       backend?: string; active?: boolean; incoming?: string; default_zone?: string;
       active_zones?: string[]; input_policies?: string[];
     };
     unattended?: Check & { configured?: boolean };
     image_cves?: Check & { total?: number; images?: Record<string, AdvisoryReading> };
+    smart?: SmartReading;
   };
 }
 export type AgentCredential = { host_id: number; token: string };

@@ -40,6 +40,7 @@ import {
 import { AlertCorrelationModal } from './AlertCorrelationModal';
 import { DeviceInfoBar } from './DeviceInfoBar';
 import { HostDependencies } from './HostDependencies';
+import { SynologyStatusCard } from './SynologyStatusCard';
 import { UpsStatusCard } from './UpsStatusCard';
 import { IpsecPeersSection } from './IpsecPeersSection';
 
@@ -155,7 +156,9 @@ export function DeviceDetail() {
   // An APC UPS has no CPU or memory: its Overview charts battery, load,
   // runtime, voltage, frequency and temperature.
   const isUps = polls.data?.polls?.[0]?.device_type === 'apc_ups';
-  const vendor = useVendorStatus(hostId, isUps);
+  // A Synology NAS keeps the CPU and memory charts and adds its state card.
+  const isNas = polls.data?.polls?.[0]?.device_type === 'synology_dsm';
+  const vendor = useVendorStatus(hostId, isUps || isNas);
   const cpu = useMetricQuery('cpu_percent', hostId, range, loadOverview && !isUps);
   const mem = useMetricQuery('memory_percent', hostId, range, loadOverview && !isUps);
   const battery = useMetricQuery('ups_battery_capacity_pct', hostId, range, loadOverview && isUps);
@@ -208,6 +211,7 @@ export function DeviceDetail() {
       <div className="stack stack-sm" style={{ marginBottom: 'var(--space-4)' }}>
         <DeviceInfoBar poll={latestPoll} hostId={hostId} />
         {isUps && <UpsStatusCard vendor={vendor.data} />}
+        {isNas && <SynologyStatusCard vendor={vendor.data} />}
         {ipamCtx.data && <IpamContext ctx={ipamCtx.data} vrf={vrf} />}
         <HostClusters hostId={hostId} />
         <HostDependencies hostId={hostId} />

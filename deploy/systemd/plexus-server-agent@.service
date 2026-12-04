@@ -14,6 +14,7 @@ Nice=10
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
+# Leaves /dev and /proc readable for smartctl, zpool and /proc/mdstat; do not add PrivateDevices=.
 # DNF4 takes a metadata cache lock even with --cacheonly.
 ReadWritePaths=-/var/cache/dnf
 ProtectHome=read-only

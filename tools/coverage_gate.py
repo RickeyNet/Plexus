@@ -266,6 +266,10 @@ DEFAULT_RULES = {
     # tests/test_apc_ups*.py (100%, 100%); do not lower them to land a change.
     "netcontrol/integrations/apc/snmp.py": 95.0,
     "netcontrol/integrations/apc/traps.py": 95.0,
+    # Synology NAS monitoring: the Synology MIB readings, enum classes and
+    # alerts. Measured by tests/test_synology_*.py (98%); do not lower it to
+    # land a change.
+    "netcontrol/integrations/synology/snmp.py": 95.0,
     # Host down root cause classification (which down host is the cause,
     # which are unreachable behind it). Measured by
     # tests/test_host_reachability.py (100%); do not lower it to land a change.
@@ -339,6 +343,15 @@ DEFAULT_RULES = {
     "netcontrol/routes/services.py": 90.0,
     "routes/db/synthetic_probes.py": 90.0,
     "routes/db/services.py": 88.0,
+    # Application checks (Home Assistant, Jellyfin) and their GitHub
+    # advisory sync. Measured by tests/test_app_monitors.py (82-99%); do not
+    # lower them to land a change.
+    "netcontrol/integrations/apps/__init__.py": 95.0,
+    "netcontrol/integrations/apps/base.py": 95.0,
+    "netcontrol/integrations/apps/home_assistant.py": 85.0,
+    "netcontrol/integrations/apps/jellyfin.py": 80.0,
+    "netcontrol/integrations/apps/advisories.py": 90.0,
+    "netcontrol/routes/software_ghsa.py": 95.0,
 }
 
 

@@ -181,11 +181,75 @@ export interface UpsStatus {
   nmc_serial?: string;
 }
 
-/** The newest vendor-specific state of a host (`kind` '' when none). */
+/** A Synology NAS disk (SYNOLOGY-DISK-MIB row). `*_class` is the server's class of the code. */
+export interface SynologyDisk {
+  index: string;
+  name: string;
+  model?: string;
+  type?: string;
+  role?: string;
+  role_label?: string;
+  role_class?: string;
+  temperature_c?: number | null;
+  bad_sectors?: number | null;
+  remaining_life?: number | null;
+  status?: number | null;
+  status_label?: string;
+  status_class?: string;
+  health?: number | null;
+  health_label?: string;
+  health_class?: string;
+}
+
+/** A Synology NAS volume, storage pool or dual pool (SYNOLOGY-RAID-MIB row). */
+export interface SynologyVolume {
+  index: string;
+  name: string;
+  is_volume?: boolean;
+  free_bytes?: number | null;
+  total_bytes?: number | null;
+  used_pct?: number | null;
+  hotspares?: number | null;
+  status?: number | null;
+  status_label?: string;
+  status_class?: string;
+  summary?: number | null;
+  summary_label?: string;
+  summary_class?: string;
+}
+
+/** A Synology NAS's newest state, read over the Synology MIBs by the poll. */
+export interface SynologyStatus {
+  version?: string;
+  dsm_version?: string;
+  upgrade_available?: number | null;
+  upgrade_available_label?: string;
+  temperature_c?: number | null;
+  system_status_label?: string;
+  system_status_class?: string;
+  power_status_label?: string;
+  power_status_class?: string;
+  system_fan_status_label?: string;
+  system_fan_status_class?: string;
+  cpu_fan_status_label?: string;
+  cpu_fan_status_class?: string;
+  thermal_status_label?: string;
+  thermal_status_class?: string;
+  ha_cluster_status_label?: string;
+  ha_cluster_status_class?: string;
+  ha_heartbeat_status_label?: string;
+  ha_heartbeat_status_class?: string;
+  disks?: SynologyDisk[] | null;
+  volumes?: SynologyVolume[] | null;
+}
+
+/** The newest vendor-specific state of a host (`kind` '' when none): an APC
+ *  UPS (`apc_ups`) or a Synology NAS (`synology_dsm`). `model` and `serial`
+ *  are shared by both. */
 export interface VendorStatus {
   host_id: number;
   kind: string;
-  status: UpsStatus;
+  status: UpsStatus & SynologyStatus;
   polled_at: string;
 }
 

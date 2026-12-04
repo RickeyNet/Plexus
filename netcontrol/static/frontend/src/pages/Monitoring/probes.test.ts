@@ -163,3 +163,31 @@ describe('probe list and results', () => {
     expect(failedChecks(results, 1).map((x) => x.checked_at)).toEqual(['t4']);
   });
 });
+
+describe('application probes', () => {
+  it('sends the application options and the credential only when typed or cleared', () => {
+    const base = form({ probe_type: 'app', target: 'https://ha.example.com:8123', credential: 'invented-token' });
+    const body = probeFormBody(base);
+    expect(body.options).toEqual({ app: 'home_assistant', verify_tls: true, cert_warn_days: 21 });
+    expect(body.credential).toBe('invented-token');
+    expect('credential' in probeFormBody({ ...base, credential: '', has_credential: true })).toBe(false);
+    expect(probeFormBody({ ...base, app: 'jellyfin', credential: '', clear_credential: true }).credential).toBe('');
+    expect('credential' in probeFormBody(form({ credential: 'ignored' }))).toBe(false);
+  });
+
+  it('reads an application probe back without its credential', () => {
+    const f = probeFormFrom(probe({ probe_type: 'app', target: 'http://media.example.com:8096', options: { app: 'jellyfin' }, has_credential: true }));
+    expect([f.app, f.credential, f.has_credential, f.clear_credential]).toEqual(['jellyfin', '', true, false]);
+    expect(visibleOptionFields(f)).toEqual(['verify_tls', 'cert_warn_days']);
+  });
+
+  it('requires a Home Assistant token unless one is stored, and a base URL', () => {
+    const ha = form({ probe_type: 'app', target: 'https://ha.example.com:8123' });
+    expect(validateProbeForm(ha).credential).toContain('long-lived access token');
+    expect(validateProbeForm({ ...ha, has_credential: true }).credential).toBeUndefined();
+    expect(validateProbeForm({ ...ha, has_credential: true, clear_credential: true }).credential).toBeDefined();
+    expect(validateProbeForm({ ...ha, credential: 'two words' }).credential).toContain('no spaces');
+    expect(validateProbeForm({ ...ha, app: 'jellyfin' })).toEqual({});
+    expect(validateProbeForm({ ...ha, app: 'jellyfin', target: 'https://ha.example.com/?a=1' }).target).toContain('base URL');
+  });
+});

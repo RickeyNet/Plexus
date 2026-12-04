@@ -5,6 +5,8 @@
 import type {
   DnsRecordType,
   Probe,
+  ProbeApp,
+  ProbeAppFacts,
   ProbeInput,
   ProbeOptions,
   ProbeResult,
@@ -20,9 +22,26 @@ export const PROBE_TYPES: { value: ProbeType; label: string }[] = [
   { value: 'tcp', label: 'TCP port' },
   { value: 'dns', label: 'DNS lookup' },
   { value: 'icmp', label: 'ICMP ping' },
+  { value: 'app', label: 'Application' },
 ];
 
-export function probeTypeLabel(t: ProbeType): string {
+/** The applications an `app` probe reads, with what their credential is called. */
+export const PROBE_APPS: { value: ProbeApp; label: string; credential: string; credentialRequired: boolean }[] = [
+  { value: 'home_assistant', label: 'Home Assistant', credential: 'Long-lived access token', credentialRequired: true },
+  { value: 'jellyfin', label: 'Jellyfin', credential: 'API key', credentialRequired: false },
+];
+
+export function probeAppInfo(app: ProbeApp | undefined) {
+  return PROBE_APPS.find((a) => a.value === app) ?? PROBE_APPS[0];
+}
+
+/** The components of an application that report a newer release. */
+export function pendingUpdates(app: ProbeAppFacts | null | undefined) {
+  return (app?.components ?? []).filter((c) => c.update_available === true);
+}
+
+export function probeTypeLabel(t: ProbeType, app?: ProbeApp): string {
+  if (t === 'app' && app) return probeAppInfo(app).label;
   return PROBE_TYPES.find((p) => p.value === t)?.label ?? t;
 }
 
@@ -52,6 +71,7 @@ export const PROBE_OPTION_FIELDS: Record<ProbeType, ProbeOptionField[]> = {
   tcp: ['tls', 'verify_tls', 'cert_warn_days'],
   dns: ['server', 'record_type', 'expected'],
   icmp: ['count'],
+  app: ['verify_tls', 'cert_warn_days'],
 };
 
 /** The option fields the form shows: body match only for GET, certificate fields only with TLS. */
@@ -87,6 +107,14 @@ export interface ProbeForm {
   record_type: DnsRecordType;
   expected: string;
   count: string;
+  // `app` probes.
+  app: ProbeApp;
+  /** Typed only: the stored one is never sent to the browser. */
+  credential: string;
+  /** Remove the stored credential on save. */
+  clear_credential: boolean;
+  /** Whether the probe being edited has one stored. */
+  has_credential: boolean;
 }
 
 export function emptyProbeForm(): ProbeForm {
@@ -112,6 +140,10 @@ export function emptyProbeForm(): ProbeForm {
     record_type: 'A',
     expected: '',
     count: '3',
+    app: 'home_assistant',
+    credential: '',
+    clear_credential: false,
+    has_credential: false,
   };
 }
 
@@ -141,6 +173,10 @@ export function probeFormFrom(p: Probe): ProbeForm {
     record_type: o.record_type ?? d.record_type,
     expected: o.expected ?? d.expected,
     count: o.count != null ? String(o.count) : d.count,
+    app: o.app ?? d.app,
+    credential: '',
+    clear_credential: false,
+    has_credential: p.probe_type === 'app' && !!p.has_credential,
   };
 }
 
@@ -167,8 +203,9 @@ export function validateProbeForm(form: ProbeForm): ProbeFormErrors {
 
   const target = form.target.trim();
   if (!target) e.target = 'Target is required';
-  else if (form.probe_type === 'http') {
+  else if (form.probe_type === 'http' || form.probe_type === 'app') {
     if (!/^https?:\/\/\S+$/i.test(target)) e.target = 'Enter an http:// or https:// URL';
+    else if (form.probe_type === 'app' && /[?#]/.test(target)) e.target = 'Enter the base URL, without a query';
     else if (target.length > PROBE_URL_MAX) e.target = `At most ${PROBE_URL_MAX} characters`;
   } else if (target.length > PROBE_TARGET_MAX) e.target = `At most ${PROBE_TARGET_MAX} characters`;
   else if (form.probe_type !== 'dns' && /\s|\//.test(target)) e.target = 'Enter a host name or IP address';
@@ -205,6 +242,14 @@ export function validateProbeForm(form: ProbeForm): ProbeFormErrors {
     const count = intInRange(form.count, 1, 10, 'Count');
     if (count.error) e.count = count.error;
   }
+  if (form.probe_type === 'app') {
+    const info = probeAppInfo(form.app);
+    const typed = form.credential.trim();
+    if (/\s/.test(typed)) e.credential = `The ${info.credential.toLowerCase()} has no spaces`;
+    else if (info.credentialRequired && !typed && (!form.has_credential || form.clear_credential)) {
+      e.credential = `${info.label} needs a ${info.credential.toLowerCase()}`;
+    }
+  }
   return e;
 }
 
@@ -230,11 +275,24 @@ export function probeOptionsBody(form: ProbeForm): ProbeOptions {
       return { server: form.server.trim(), record_type: form.record_type, expected: form.expected.trim() };
     case 'icmp':
       return { count: Number(form.count.trim()) };
+    case 'app':
+      return { app: form.app, verify_tls: form.verify_tls, cert_warn_days: Number(form.cert_warn_days.trim()) };
   }
 }
 
 /** The request body of a valid form (validate first): POST, PUT and the test. */
 export function probeFormBody(form: ProbeForm): ProbeInput {
+  const body = probeSettingsBody(form);
+  if (form.probe_type === 'app') {
+    // Write-only: sent when typed, '' to remove it, left out to keep it.
+    const typed = form.credential.trim();
+    if (typed) body.credential = typed;
+    else if (form.clear_credential) body.credential = '';
+  }
+  return body;
+}
+
+function probeSettingsBody(form: ProbeForm): ProbeInput {
   return {
     name: form.name.trim(),
     probe_type: form.probe_type,

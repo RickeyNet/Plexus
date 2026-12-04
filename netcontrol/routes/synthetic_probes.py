@@ -17,6 +17,16 @@ storage is ``routes.db.synthetic_probes``.
   one app process runs each check, also with several processes) and runs
   each in a task of its own, at most ``CONCURRENCY`` at once, each bounded
   by the probe's timeout; the tick never waits for a check.
+- Credentials (``app`` probes): the body's ``credential`` is write-only
+  (left out or null keeps the stored one, ``""`` clears it), stored
+  encrypted, and the payload says only ``has_credential``. A stored one is
+  not reused when the address (scheme, host, port), the application or the
+  TLS verification (turned off) changes unless the request sends it again
+  (``secret_fields.refuse_secret_reuse``). A test may name ``probe_id`` to
+  use that probe's stored credential under the same rule.
+- Application facts: a check of an ``app`` probe that read a different
+  version than the one before refreshes the software tracker
+  (``software.refresh_after_collection``).
 - Alerts (``deliver_alert``): a probe with a ``host_id`` raises
   ``monitoring_alerts`` rows on that host (honouring its alert
   suppressions) that resolve when the condition clears; a probe without
@@ -35,11 +45,13 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 
 import netcontrol.routes.state as state
 from netcontrol import synthetic_probes as probes
+from netcontrol.integrations import apps
 from netcontrol.object_scope import ScopeModel, filter_rows, register_model, require_row, scoped
 from netcontrol.routes.net_guard import OutboundRequestError
 from netcontrol.routes.outbound_http import guard_host, guard_url
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.routes.topology_availability import deliver_alert
+from netcontrol.secret_fields import compared_tls_verify, refuse_secret_reuse, url_origin
 from netcontrol.service_status import iso_z, parse_utc
 from netcontrol.telemetry import configure_logging, redact_value
 
@@ -90,6 +102,10 @@ def probe_payload(row: dict) -> dict[str, Any]:
         "last_detail": row.get("last_detail") or "",
         "consecutive_failures": int(row.get("consecutive_failures") or 0),
         "cert_expires_at": iso_z(row.get("cert_expires_at")),
+        # ``app`` probes: whether a credential is stored (never the value)
+        # and what the application reported at the last check that read it.
+        "has_credential": bool(row.get("credential_enc")),
+        "app": row.get("app") if row.get("probe_type") == "app" else None,
         "created_by": row.get("created_by") or "",
         "created_at": iso_z(row.get("created_at")),
         "updated_at": iso_z(row.get("updated_at")),
@@ -97,13 +113,16 @@ def probe_payload(row: dict) -> dict[str, Any]:
 
 
 def result_payload(result: dict) -> dict[str, Any]:
-    return {
+    payload = {
         "status": result["status"],
         "latency_ms": result.get("latency_ms"),
         "packet_loss_pct": result.get("packet_loss_pct"),
         "detail": result.get("detail") or "",
         "cert_expires_at": iso_z(result.get("cert_expires_at")),
     }
+    if "app" in result:
+        payload["app"] = result["app"]
+    return payload
 
 
 def _icmp_privileged() -> bool:
@@ -178,6 +197,8 @@ async def run_probe(probe: dict, *, now: datetime | None = None) -> dict[str, An
         kept.append(action)
     if not await db.record_synthetic_probe_check(int(probe["id"]), result, new_state, checked_at):
         return None
+    if result.get("app") is not None and _versions(result["app"]) != _versions(probe.get("app")):
+        await _refresh_software()
     for action in kept:
         try:
             if action.action == "raise":
@@ -191,6 +212,25 @@ async def run_probe(probe: dict, *, now: datetime | None = None) -> dict[str, An
                 "probe %s: %s alert not delivered: %s", probe["id"], action.kind, redact_value(type(exc).__name__)
             )
     return result
+
+
+def _versions(facts: Any) -> list[tuple[str, str, str]]:
+    """The installed and latest version of each component an application
+    reported (what the software tracker shows of it)."""
+    if not isinstance(facts, dict):
+        return []
+    return sorted(
+        (str(c.get("key") or ""), str(c.get("installed") or ""), str(c.get("latest") or ""))
+        for c in facts.get("components") or []
+        if isinstance(c, dict)
+    )
+
+
+async def _refresh_software() -> None:
+    # Imported here: the software tracker imports much; it never raises.
+    from netcontrol.routes.software import refresh_after_collection
+
+    await refresh_after_collection()
 
 
 # ── Scheduler ────────────────────────────────────────────────────────────────
@@ -247,7 +287,7 @@ async def _check_target(fields: dict) -> None:
     """400 when the outbound address guard refuses the target (or the DNS
     server of a DNS probe)."""
     try:
-        if fields["probe_type"] == "http":
+        if fields["probe_type"] in ("http", "app"):
             await guard_url(fields["target"])
         elif fields["probe_type"] == "dns":
             server = str((fields.get("options") or {}).get("server") or "")
@@ -259,10 +299,72 @@ async def _check_target(fields: dict) -> None:
         raise HTTPException(status_code=400, detail=f"Refused by the outbound address guard: {exc}") from exc
 
 
+def _destination(fields: dict | None) -> dict[str, Any] | None:
+    """Where an ``app`` probe sends its credential (for the reuse rule)."""
+    if fields is None or fields.get("probe_type") != "app":
+        return None
+    options = fields.get("options") or {}
+    return {
+        "address": url_origin(fields.get("target")),
+        "application": str(options.get("app") or ""),
+        "TLS verification": bool(options.get("verify_tls", True)),
+    }
+
+
+def _credential(fields: dict, body: Any, current: dict | None) -> str | None:
+    """The clear credential the probe in ``fields`` is to use: the body's
+    ``credential`` (``""``: none), else the stored one of ``current`` when
+    the reuse rule allows it, else ``""``. ``None`` for a probe that is not
+    an ``app`` probe. 400 for an invalid or refused credential, or a
+    missing required one."""
+    if fields["probe_type"] != "app":
+        return None
+    sent = body.get("credential") if isinstance(body, dict) else None
+    old, new = _destination(current), _destination(fields)
+    stored = bool(current and current.get("credential_enc")) and old is not None
+    try:
+        if old is not None and new is not None:
+            new = {**new, "TLS verification": compared_tls_verify(old["TLS verification"], new["TLS verification"])}
+            refuse_secret_reuse(
+                old,
+                new,
+                ("address", "application", "TLS verification"),
+                stored=["credential"] if stored else [],
+                resent=["credential"] if sent is not None else [],
+            )
+        if sent is not None:
+            credential = probes.validate_credential(sent)
+        elif stored and current is not None:
+            credential = probes.probe_credential(current)
+        else:
+            credential = ""
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    app = apps.get_app((fields.get("options") or {}).get("app"))
+    if app is not None and app.credential_required and not credential:
+        raise HTTPException(status_code=400, detail=f"credential: {app.label} needs a {app.credential_label.lower()}")
+    return credential
+
+
+def _sealed(credential: str | None) -> str:
+    if not credential:
+        return ""
+    from routes.crypto import encrypt
+
+    return encrypt(credential)
+
+
 async def _check_host(fields: dict) -> None:
     host_id = fields.get("host_id")
     if host_id is not None and not await db.get_host(int(host_id)):
         raise HTTPException(status_code=400, detail="host_id: no such inventory host")
+
+
+def _stored_credential(current: dict) -> str:
+    try:
+        return probes.probe_credential(current) if current.get("probe_type") == "app" else ""
+    except RuntimeError:
+        return ""
 
 
 async def _check_name(name: str, exclude_id: int | None = None) -> None:
@@ -325,8 +427,9 @@ async def create_probe(request: Request, body: Any = Body(default=None)):
     await _check_host(fields)
     await _check_name(fields["name"])
     await _check_target(fields)
+    credential = _credential(fields, body, None)
     user = _session_user(request)
-    probe_id = await db.create_synthetic_probe(fields, created_by=user)
+    probe_id = await db.create_synthetic_probe(fields, created_by=user, credential_enc=_sealed(credential))
     await _audit(
         "monitoring",
         "probe.created",
@@ -340,13 +443,21 @@ async def create_probe(request: Request, body: Any = Body(default=None)):
 @admin_router.post("/api/monitoring/probes/test")
 async def test_probe(request: Request, body: Any = Body(default=None)):
     """Run one check of the probe in the body; nothing is stored and no
-    alert is raised."""
+    alert is raised. ``probe_id`` (optional): the stored probe whose
+    credential an ``app`` probe may use when the body sends none."""
     if isinstance(body, dict) and not body.get("name"):
         body = {**body, "name": "test"}
+    current = None
+    if isinstance(body, dict) and body.get("probe_id") is not None:
+        try:
+            current = await _stored_probe(int(body["probe_id"]))
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="probe_id must be a probe id") from exc
     fields = _validated(body)
     await _check_host(fields)
     await _check_target(fields)
-    result = await probes.run_check(fields, icmp_privileged=_icmp_privileged())
+    credential = _credential(fields, body, current)
+    result = await probes.run_check({**fields, "credential": credential}, icmp_privileged=_icmp_privileged())
     await _audit(
         "monitoring",
         "probe.tested",
@@ -366,11 +477,17 @@ async def update_probe(probe_id: int, request: Request, body: Any = Body(default
     changed_check = any(fields.get(k) != current.get(k) for k in probes.CHECK_FIELDS)
     if changed_check:
         await _check_target(fields)
+    credential = _credential(fields, body, current)
+    sent = isinstance(body, dict) and body.get("credential") is not None
+    # A new credential is a new check; another type drops the stored one.
+    changed_check = changed_check or (sent and credential != _stored_credential(current))
     reset = changed_check or (current["enabled"] and not fields["enabled"])
     if reset:
         # Its alerts are about what it checked, on the host it had.
         await resolve_probe_alerts(current, reason="probe changed")
-    await db.update_synthetic_probe(probe_id, fields, reset_state=reset)
+    # Not an app probe: no credential. Sent: the new one (or none). Else kept.
+    sealed = "" if credential is None else _sealed(credential) if sent else None
+    await db.update_synthetic_probe(probe_id, fields, reset_state=reset, credential_enc=sealed)
     await _audit(
         "monitoring",
         "probe.updated",

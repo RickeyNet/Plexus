@@ -42,7 +42,8 @@ class Container(BaseModel):
 
 
 class Check(BaseModel):
-    status: Literal["ok", "unavailable", "error", "disabled"]
+    # unavailable: the tool or data is missing; unsupported: not assessed on this distribution.
+    status: Literal["ok", "unavailable", "error", "disabled", "unsupported"]
 
 
 class UpdateCheck(Check):

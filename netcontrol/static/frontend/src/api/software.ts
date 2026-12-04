@@ -34,6 +34,8 @@ export interface SoftwareDevice {
   first_seen: string;
   last_seen: string;
   behind_newest?: boolean;
+  /** Application probes: the newer release the application reports as available. */
+  update_available?: string;
   alert_count?: number;
   unacknowledged_alerts?: number;
   worst_severity?: string;
@@ -184,6 +186,13 @@ export interface SoftwareSettings {
   cve_last_run_message?: string;
   cve_last_run_counts?: CveEnrichmentCounts;
   cve_running?: boolean;
+  /** GitHub security advisories of the monitored applications (off by default). */
+  ghsa_enabled?: boolean;
+  ghsa_repositories?: string[];
+  ghsa_last_sync_at?: string;
+  ghsa_last_sync_status?: string;
+  ghsa_last_sync_message?: string;
+  ghsa_running?: boolean;
 }
 
 export interface CveEnrichmentCounts {
@@ -212,6 +221,7 @@ export interface SoftwareSettingsPayload {
   nvd_api_key?: string;
   nvd_base_url?: string;
   kev_url?: string;
+  ghsa_enabled?: boolean;
 }
 
 export interface SoftwareSummary {
@@ -424,6 +434,19 @@ export function useSaveSoftwareSettings() {
 export function useTestPsirt() {
   return useMutation({
     mutationFn: () => apiRequest<{ ok: boolean; message: string }>('/software/psirt/test', { method: 'POST' }),
+  });
+}
+
+/** Admin: list the GitHub advisories of the monitored applications now. */
+export function useSyncGhsa() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiRequest<{ status: string; upserted: number; withdrawn: number; unmapped: number; errors: string[]; message: string }>(
+        '/software/ghsa/sync',
+        { method: 'POST' },
+      ),
+    onSuccess: () => invalidateAll(qc),
   });
 }
 

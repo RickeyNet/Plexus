@@ -1,5 +1,10 @@
 /** Shared formatting helpers for the Device Detail page. Mirrors legacy app.js. */
 
+/** A reading with its unit ("229.8 V"), "N/A" when the device did not report it. */
+export function unit(value: number | null | undefined, suffix: string): string {
+  return value != null ? `${value} ${suffix}` : 'N/A';
+}
+
 export function formatUptime(seconds: number | null | undefined): string {
   if (!seconds) return 'N/A';
   const d = Math.floor(seconds / 86400);

@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 
 import type { VendorStatus } from '@/api/deviceDetail';
 
-import { formatPower, formatRuntime, unit, upsBatteryTone, upsOutputTone } from './ups';
+import { unit } from './format';
+import { formatPower, formatRuntime, upsBatteryTone, upsOutputTone } from './ups';
 import { UpsStatusCard } from './UpsStatusCard';
 
 // Invented values in the shape GET /api/monitoring/hosts/{id}/vendor-status returns.

@@ -57,6 +57,9 @@ describe('guessDeviceType', () => {
     // An APC UPS card: SNMP only.
     expect(guess('APC Smart-UPS 1500')).toBe('apc_ups');
     expect(guess('', 'APC Web/SNMP Management Card (MB:v4.1.0 PF:v6.8.2)')).toBe('apc_ups');
+    // A Synology NAS: SNMP only.
+    expect(guess('Synology DS1621+')).toBe('synology_dsm');
+    expect(guess('DS1621+', 'DSM 7.2.1-69057')).toBe('synology_dsm');
   });
 
   it('makes unknown and Linux devices ICMP-only', () => {

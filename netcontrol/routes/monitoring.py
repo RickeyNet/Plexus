@@ -56,6 +56,7 @@ from netcontrol.executors import run_long_blocking
 from netcontrol.integrations.apc import snmp as apc_snmp
 from netcontrol.integrations.availability import ENTITY_TYPES as TOPOLOGY_ENTITY_TYPES
 from netcontrol.integrations.opnsense import health as opnsense_health
+from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
     name_hosts,
@@ -735,6 +736,17 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                             snmp_errors[-1] if snmp_errors else "the card answered none of the PowerNet-MIB objects"
                         ),
                     )
+            # A Synology NAS: system, disk, RAID / volume, expansion unit and
+            # HA state (Synology MIBs). Not asked of a NAS that answered none
+            # of the walks above.
+            elif device_type == synology_snmp.STATUS_KIND and (uptime_vals or if_oper):
+                result[synology_snmp.RESULT_KEY] = await synology_snmp.read_nas_status(_get, _walk_table)
+                if not result[synology_snmp.RESULT_KEY]:
+                    LOGGER.warning(
+                        "monitoring: no NAS state read from %s over SNMP: the device answered none of the "
+                        "Synology MIB objects",
+                        host.get("hostname", host["ip_address"]),
+                    )
 
         except Exception as exc:
             LOGGER.warning(
@@ -959,6 +971,38 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
     return result
 
 
+# The vendor states a poll result may carry, with their built-in alerts:
+# (result key, the checks a state raises, the alerts it clears, the dedup key
+# of one). An APC UPS: on battery, battery low / failed / to replace, output
+# off or on bypass, overload, battery temperature (its traps use the same
+# keys). An OPNsense firewall read over its API: a nearly full file system, a
+# state table near its limit. A Synology NAS: system, power, fans,
+# temperature, disks, RAID / volumes, expansion units, HA cluster.
+_VENDOR_ALERTS: tuple[
+    tuple[
+        str,
+        Callable[[dict], list[dict[str, Any]]],
+        Callable[[dict, list[dict[str, Any]]], list[str]],
+        Callable[[int, str], str],
+    ],
+    ...,
+] = (
+    ("ups", apc_snmp.ups_alert_checks, apc_snmp.ups_cleared_alerts, apc_snmp.alert_dedup_key),
+    (
+        "opnsense_health",
+        opnsense_health.firewall_alert_checks,
+        opnsense_health.firewall_cleared_alerts,
+        opnsense_health.alert_dedup_key,
+    ),
+    (
+        synology_snmp.RESULT_KEY,
+        synology_snmp.alert_checks,
+        synology_snmp.cleared_alerts,
+        synology_snmp.alert_dedup_key,
+    ),
+)
+
+
 def _metric_value_from_poll(res: dict, metric: str) -> float | None:
     """Extract a metric value from a poll result dict."""
     metric_map = {
@@ -982,6 +1026,8 @@ def _metric_value_from_poll(res: dict, metric: str) -> float | None:
         return dhcp_pools.metric_value(res, metric)
     if metric in apc_snmp.UPS_METRICS:
         return apc_snmp.ups_metric_value(res.get("ups"), metric)
+    if metric in synology_snmp.METRICS:
+        return synology_snmp.metric_value(res.get(synology_snmp.RESULT_KEY), metric)
     if metric in opnsense_health.FIREWALL_METRICS:
         return opnsense_health.firewall_metric_value(res.get("opnsense_health"), metric)
     if custom_oids.is_custom_metric(metric):
@@ -1328,22 +1374,14 @@ async def _evaluate_alerts_for_poll(
             }
         )
 
-    # An APC UPS: on battery, battery low / failed / to replace, output off or
-    # on bypass, overload, battery temperature. Each clears its open alert
-    # once the UPS reports it gone (the UPS's traps use the same keys).
-    ups_status = res.get("ups") or {}
-    ups_checks = apc_snmp.ups_alert_checks(ups_status)
-    built_in_checks.extend(ups_checks)
-    for metric in apc_snmp.ups_cleared_alerts(ups_status, ups_checks):
-        await _resolve_if_active(apc_snmp.alert_dedup_key(host_id, metric))
-
-    # An OPNsense firewall read over its API: a nearly full file system, a
-    # state table near its limit; each clears its open alert once below.
-    firewall_health = res.get("opnsense_health") or {}
-    firewall_checks = opnsense_health.firewall_alert_checks(firewall_health)
-    built_in_checks.extend(firewall_checks)
-    for metric in opnsense_health.firewall_cleared_alerts(firewall_health, firewall_checks):
-        await _resolve_if_active(opnsense_health.alert_dedup_key(host_id, metric))
+    # Vendor states (_VENDOR_ALERTS): each raises its own built-in alerts and
+    # clears its open ones once the device reports the condition gone.
+    for result_key, vendor_checks_of, vendor_cleared, vendor_key in _VENDOR_ALERTS:
+        vendor_state = res.get(result_key) or {}
+        vendor_checks = vendor_checks_of(vendor_state)
+        built_in_checks.extend(vendor_checks)
+        for metric in vendor_cleared(vendor_state, vendor_checks):
+            await _resolve_if_active(vendor_key(host_id, metric))
 
     # State-based health checks (modules, power supplies, fans, temperature,
     # BGP peers, OSPF neighbors, HA units and links, VRRP / HSRP groups): one
@@ -1977,14 +2015,18 @@ async def _process_poll_result(
         details_digest=poll_details_digest(res["if_details"], vpn_details, route_snapshot),
     )
 
-    # ── Vendor state: an APC UPS's newest state and identity ──
-    if res.get("ups"):
-        try:
-            await _store_ups_status(h, res["ups"])
-        except Exception as exc:
-            LOGGER.warning(
-                "monitoring: storing UPS state failed for host %s: %s", res["host_id"], redact_value(str(exc))
-            )
+    # ── Vendor state: an APC UPS's or a Synology NAS's newest state and identity ──
+    for result_key, kind, identity in _VENDOR_STATES:
+        if res.get(result_key):
+            try:
+                await _store_vendor_status(h, kind, res[result_key], *identity(res[result_key]))
+            except Exception as exc:
+                LOGGER.warning(
+                    "monitoring: storing %s state failed for host %s: %s",
+                    kind,
+                    res["host_id"],
+                    redact_value(str(exc)),
+                )
 
     # ── Availability Tracking: detect state transitions ──
     try:
@@ -2055,19 +2097,32 @@ async def _process_poll_result(
     return alerts_created
 
 
-async def _store_ups_status(h: dict, ups: dict) -> None:
-    """Keep a UPS's newest state as its vendor status, and its identity on
-    the host: the UPS model and serial (the card's sysDescr names only the
-    card) and the card's firmware as the software version. A field is
-    written only when the UPS reported it and it changed."""
-    await db.set_host_vendor_status(h["id"], apc_snmp.STATUS_KIND, ups)
-    model = str(ups.get("model") or "").strip()
-    version = str(ups.get("nmc_firmware") or "").strip()
+def _ups_identity(ups: dict) -> tuple[str, str, str]:
+    """A UPS's identity on its host: the UPS model and serial (the card's
+    sysDescr names only the card) and the card's firmware as the software
+    version."""
+    return str(ups.get("model") or ""), str(ups.get("nmc_firmware") or ""), str(ups.get("serial") or "")
+
+
+# The vendor states the poll keeps per host: (result key, the
+# host_vendor_status kind, the (model, software version, serial) it gives
+# the host).
+_VENDOR_STATES: tuple[tuple[str, str, Callable[[dict], tuple[str, str, str]]], ...] = (
+    ("ups", apc_snmp.STATUS_KIND, _ups_identity),
+    (synology_snmp.RESULT_KEY, synology_snmp.STATUS_KIND, synology_snmp.host_identity),
+)
+
+
+async def _store_vendor_status(h: dict, kind: str, status: dict, model: str, version: str, serial: str) -> None:
+    """Keep a host's newest vendor state (``host_vendor_status``) and the
+    identity it reported on the host. A field is written only when the
+    device reported it and it changed."""
+    await db.set_host_vendor_status(h["id"], kind, status)
+    model, version, serial = model.strip(), version.strip(), serial.strip()
     if (model and model != (h.get("model") or "")) or (version and version != (h.get("software_version") or "")):
         await db.update_host_device_info(
             h["id"], model or h.get("model") or "", version or h.get("software_version") or ""
         )
-    serial = str(ups.get("serial") or "").strip()
     if serial and serial != (h.get("serial_number") or ""):
         await db.update_host_serial(h["id"], serial)
 
@@ -2870,8 +2925,8 @@ async def monitoring_route_snapshots(request: Request, host_id: int, limit: int 
 @scoped("host")
 async def monitoring_vendor_status(request: Request, host_id: int):
     """The newest vendor-specific state the poll read from the host (an APC
-    UPS's battery, output and identity): ``{"kind": "", "status": {}}`` when
-    there is none."""
+    UPS's battery, output and identity; a Synology NAS's system, disks and
+    volumes): ``{"kind": "", "status": {}}`` when there is none."""
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     row = await db.get_host_vendor_status(host_id)
     if not row:

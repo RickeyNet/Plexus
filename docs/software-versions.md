@@ -42,11 +42,13 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
 
 | Source | Devices | Version read | Platform |
 |---|---|---|---|
-| Inventory | every host with a stored software version | `software_version` of the host (SNMP sysDescr, or SSH `show version` read by inventory **Discover devices** / **Sync** with the Plexus service credential or a picked one; that read also sets the host's model, serial and device type, so IOS XE switches are `cisco_xe` without SNMP) | from the host's driver: `cisco_ios` is IOS XE when the version is 16.x or later, `cisco_nxos`, `cisco_xr`, `cisco_ftd` (ASA when the model says so), `juniper_junos`, `arista_eos`, `fortinet_fortios`, `paloalto_panos`, `aruba_aoscx` (AOS-CX), `aruba_osswitch` and `hp_procurve` (AOS-Switch), `aruba_instant_on` (Instant On), `netgear_prosafe`, `netgear_smart` and `netgear_ap` (Netgear managed switch, smart switch, access point), `apc_ups` (APC Network Management Card: the card's firmware); otherwise guessed from the text, else **Other** |
+| Inventory | every host with a stored software version | `software_version` of the host (SNMP sysDescr, or SSH `show version` read by inventory **Discover devices** / **Sync** with the Plexus service credential or a picked one; that read also sets the host's model, serial and device type, so IOS XE switches are `cisco_xe` without SNMP) | from the host's driver: `cisco_ios` is IOS XE when the version is 16.x or later, `cisco_nxos`, `cisco_xr`, `cisco_ftd` (ASA when the model says so), `juniper_junos`, `arista_eos`, `fortinet_fortios`, `paloalto_panos`, `aruba_aoscx` (AOS-CX), `aruba_osswitch` and `hp_procurve` (AOS-Switch), `aruba_instant_on` (Instant On), `netgear_prosafe`, `netgear_smart` and `netgear_ap` (Netgear managed switch, smart switch, access point), `apc_ups` (APC Network Management Card: the card's firmware), `synology_dsm` (Synology DSM: SYNOLOGY-SYSTEM-MIB `version`, `DSM 7.2.1-69057 Update 5` is tracked as `7.2.1-69057-5`, ordered by version, build, then update; see [synology.md](synology.md)); otherwise guessed from the text, else **Other** |
 | Inventory (APC UPS) | every `apc_ups` host the monitoring poll has read | the UPS firmware (`upsAdvIdentFirmwareRevision`, `UPS 09.3 (ID18)` is shown as `9.3`), as a device of its own named `<host> (UPS)` | APC Smart-UPS firmware (`apc-ups`); see [apc-ups.md](apc-ups.md) |
 | Meraki | every device of the latest collection | the device's firmware (`wired-18-107-2` is shown as `18.107.2`) | by product: Meraki MX, MS, MR, MG, MV, MT |
 | Cato | every Socket of the latest collection | the Socket version | Cato Socket |
 | Cisco FMC | every managed device and the FMC of the latest collection | the FTD software version; the FMC version | Cisco Secure Firewall Threat Defense, Management Center |
+| Application probe (Home Assistant) | every `app` probe of Home Assistant whose last check read a version | Core: `/api/config` `version` (tracked device `probe:<id>`); on Home Assistant OS / Supervised installs also the OS and the Supervisor from their update entities (`probe:<id>:os`, `probe:<id>:supervisor`, named `<probe> (Home Assistant OS)` ...). Calendar versions (`2026.11.3`) order as numbers, `2026.03.1` equals `2026.3.1` | Home Assistant Core (`home-assistant`), Home Assistant OS (`home-assistant-os`), Home Assistant Supervisor (`home-assistant-supervisor`); see [app-monitoring.md](app-monitoring.md) |
+| Application probe (Jellyfin) | every `app` probe of Jellyfin whose last check read a version | `/System/Info/Public` `Version` (`probe:<id>`) | Jellyfin Server (`jellyfin`) |
 
 A topology device that is also an inventory host is listed once, under the
 collection: the controller knows the exact firmware. AWS resources carry no
@@ -149,6 +151,42 @@ reported.
 
 The credentials only ever reach `id.cisco.com` (the OAuth2 token) and
 `apix.cisco.com` (the API); redirects are not followed.
+
+### GitHub advisories (Home Assistant, Jellyfin)
+
+The applications monitored by an application probe publish their security
+advisories as GitHub repository security advisories: `home-assistant/core`
+and `jellyfin/jellyfin`. With **Sync the GitHub advisories on a schedule**
+on (Settings, off by default; setting `ghsa_enabled`), the published
+advisories of both repositories are listed once a day after the refresh,
+and on **Save & Sync Now**, through `GET
+/repos/{owner}/{repo}/security-advisories?state=published` on
+`api.github.com`, without a token (GitHub allows 60 unauthenticated
+requests an hour; a sync uses one per repository and page), through the
+outbound address guard, no redirects followed.
+
+An advisory is stored (source `github-ghsa`, upserted by its GHSA id;
+`<ghsa>:os` and `<ghsa>:supervisor` for the Home Assistant OS and
+Supervisor parts of one advisory) only where its versions map faithfully:
+
+- the vulnerability's package names a tracked component (Home Assistant
+  Core, Operating System, Supervisor; the Jellyfin server, which is also
+  what an advisory of `jellyfin/jellyfin` without a package name means).
+  Companion apps and libraries filed in the same repository are skipped;
+- its `vulnerable_version_range` is one or more comma-separated
+  `<`, `<=`, `>`, `>=`, `=` (or `≤` / `≥`) constraints on plain dotted
+  versions, with an upper bound, and no plain patched version falls inside
+  it. `< 10.11.10, > 10.9.0` becomes `<10.11.10,>10.9.0`.
+
+Free text (`2025.02 to 2026.01`), pre-release bounds (`<= 12.0-RC5`) and
+open-ended ranges (`>= 10.8.0`) are not approximated: they are counted in
+the sync's message ("range(s) not mappable") and can be entered by hand.
+GitHub's severity is kept as the vendor's (CVE enrichment does not change
+it); the CVSS v3 (else v4) score, CVE ids, patched versions and link are
+stored. An advisory the listing no longer gives (withdrawn, deleted or no
+longer mappable) keeps its record but its affected versions are emptied,
+so its alerts resolve; a repository that cannot be listed changes nothing.
+An administrator's enabled switch is kept.
 
 ### CVE enrichment (NVD and CISA KEV)
 
@@ -364,7 +402,7 @@ acknowledged like any other advisory's without anyone opening the page:
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/software/overview` | `summary`, `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, recent `changes`, `settings` (no secrets). Query `platform`, `source` (`inventory`, `meraki`, `cato`, `fmc`) and `search` narrow `devices` only |
+| `GET` | `/api/software/overview` | `summary`, `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, recent `changes`, `settings` (no secrets). Query `platform`, `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) and `search` narrow `devices` only. A device of an application probe whose application reports a newer release has `update_available` (that version) |
 | `POST` | `/api/software/refresh` | Rebuild the tracked set and re-match; returns counts and the version changes (`software.write`) |
 | `GET` | `/api/software/history?device_key=` | Every version one device was seen on, with `seen_from` / `seen_until` |
 | `GET` | `/api/software/advisories` | All advisories |
@@ -374,12 +412,13 @@ acknowledged like any other advisory's without anyone opening the page:
 | `POST` | `/api/software/advisories/import` | `{"advisories": [...]}`, up to 1000; replaces by ID |
 | `GET` | `/api/software/alerts?include_resolved=` | Alerts with their advisory and device |
 | `POST` | `/api/software/alerts/{id}/acknowledge` | Mark an open alert as seen |
-| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`); `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
+| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`); `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
 | `PUT` | `/api/software/settings` | Any of the fields; `psirt_client_secret` and `nvd_api_key` are write-only, `""` clears them (admin) |
 | `POST` | `/api/software/psirt/test` | Sign in to Cisco PSIRT with the stored credentials (admin) |
 | `POST` | `/api/software/psirt/sync` | Start a sync; returns `job_id` (admin) |
 | `GET` | `/api/software/psirt/jobs/{job_id}` | Progress and result of a sync |
 | `POST` | `/api/software/cve-enrichment/run` | Start an NVD / CISA KEV enrichment run; returns `job_id`; 400 while it is turned off, 409 while one runs (admin) |
+| `POST` | `/api/software/ghsa/sync` | List the GitHub advisories of the monitored applications now and wait for it; returns `status`, `upserted`, `withdrawn`, `unmapped`, `errors`, `message`; 400 while it is turned off, 409 while one runs (admin) |
 | `GET` | `/api/software/cve-enrichment/jobs/{job_id}` | Progress and result of a run (`counts`: `cves`, `looked_up`, `failed`, `remaining`, `known_exploited`, `advisories_updated`, `became_known_exploited`) |
 | `GET` | `/api/software/eol-entries` | The end-of-life entries and the warning window (`warn_days`) |
 | `POST` | `/api/software/eol-entries` | `{"platform", "series", "eol_date", "release_date"?, "url"?, "notes"?, "enabled"?}`; 409 when the platform and series exist (`software.write`) |

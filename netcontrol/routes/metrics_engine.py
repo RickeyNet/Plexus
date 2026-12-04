@@ -50,6 +50,7 @@ from netcontrol.bounded_map import BoundedDict
 from netcontrol.integrations.apc.snmp import UPS_METRICS, ups_metric_samples
 from netcontrol.integrations.apc.traps import handle_apc_trap, parse_apc_trap
 from netcontrol.integrations.opnsense.health import FIREWALL_METRICS, firewall_metric_samples
+from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.object_scope import (
     HOST_NOT_FOUND,
@@ -797,6 +798,9 @@ async def emit_metric_samples_from_poll(poll_result: dict) -> int:
     rows.extend(qos_health.metric_sample_rows(poll_result))
     # A UPS: battery, runtime, load and the output / battery state codes.
     rows.extend(ups_metric_samples(host_id, poll_result.get("ups") or {}))
+    # A Synology NAS: system and disk temperatures, volume use (labels disk,
+    # volume) and the disks and storage items with a problem.
+    rows.extend(synology_snmp.metric_samples(host_id, poll_result.get(synology_snmp.RESULT_KEY) or {}))
     # An OPNsense firewall read over its API: disks, temperature, state table, load.
     rows.extend(firewall_metric_samples(host_id, poll_result.get("opnsense_health") or {}))
     # Custom OID profiles (netcontrol/custom_oids.py): each value read, already
@@ -841,6 +845,7 @@ _DOWNSAMPLE_METRICS = [
     *sorted(qos_health.METRICS),
     *UPS_METRICS,
     *FIREWALL_METRICS,
+    *synology_snmp.METRICS,
 ]
 
 # The metrics of custom OID profiles are this prefix and the profile's

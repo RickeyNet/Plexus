@@ -60,6 +60,16 @@ PLATFORMS: dict[str, dict[str, Any]] = {
     # behind it (``UPS_FIRMWARE_PLATFORM``, from the poll's PowerNet-MIB read).
     "apc-nmc": {"label": "APC Network Management Card", "psirt": None},
     "apc-ups": {"label": "APC Smart-UPS firmware", "psirt": None},
+    # Applications read over their own API by an application probe
+    # (``netcontrol.integrations.apps``): one tracked device per component
+    # (``probe:<id>``, ``probe:<id>:os``, ``probe:<id>:supervisor``). Home
+    # Assistant's calendar versions (2026.11.3) order as numbers here.
+    "home-assistant": {"label": "Home Assistant Core", "psirt": None},
+    "home-assistant-os": {"label": "Home Assistant OS", "psirt": None},
+    "home-assistant-supervisor": {"label": "Home Assistant Supervisor", "psirt": None},
+    "jellyfin": {"label": "Jellyfin Server", "psirt": None},
+    # A Synology NAS: DSM's version from SYNOLOGY-SYSTEM-MIB, as ``dsm_version``.
+    "dsm": {"label": "Synology DSM", "psirt": None},
     "other": {"label": "Other", "psirt": None},
 }
 
@@ -89,6 +99,7 @@ DEVICE_TYPE_PLATFORMS = {
     "netgear_smart": "netgear-smart",
     "netgear_ap": "netgear-ap",
     "apc_ups": "apc-nmc",
+    "synology_dsm": "dsm",
 }
 
 # The platform of the UPS firmware of an ``apc_ups`` host (its own tracked
@@ -126,6 +137,11 @@ _TEXT_PLATFORMS = (
     ("aos-cx", "aos-cx"),
     ("procurve", "aos-switch"),
     ("management card", "apc-nmc"),
+    ("synology", "dsm"),
+    ("diskstation", "dsm"),
+    ("rackstation", "dsm"),
+    ("dsm 6.", "dsm"),
+    ("dsm 7.", "dsm"),
 )
 
 # An IOS XE release is 16.x or later with three dotted parts; classic IOS
@@ -179,6 +195,30 @@ def canonical_version(text: Any) -> str:
     return (
         version.replace("-", ".") if "-" in version and version.replace("-", "").replace(".", "").isdigit() else version
     )
+
+
+# A DSM release: version, build and the update number, written as Synology's
+# release notes ("7.2.1-69057 Update 5") or its security advisories
+# ("7.2.1-69057-5") write it; the SYNOLOGY-SYSTEM-MIB ``version`` object may
+# carry a "DSM" / "DSM UC" prefix. SYNOLOGY-SYSTEM-MIB documents the object
+# only as "The version of this DSM", not its format.
+_DSM_VERSION = re.compile(
+    r"(?:\bDSM\s*(?:UC\s*)?)?(\d+(?:\.\d+)+)-(\d+)(?:\s*Update\s*(\d+)|-(\d+))?",
+    re.IGNORECASE,
+)
+
+
+def dsm_version(raw: Any) -> str:
+    """A DSM version as ``<version>-<build>[-<update>]``, the form of
+    Synology's advisories, so releases order by version, build and update:
+    ``"DSM 7.2.1-69057 Update 5"`` -> ``"7.2.1-69057-5"``; ``"7.2-64570"``
+    -> ``"7.2-64570"``. ``""`` for text with no version and build."""
+    match = _DSM_VERSION.search(str(raw or ""))
+    if not match:
+        return ""
+    version, build, update, suffix = match.groups()
+    update = update or suffix
+    return f"{version}-{build}" + (f"-{update}" if update else "")
 
 
 def compare_versions(a: Any, b: Any) -> int:
@@ -288,6 +328,9 @@ def classify_host(device_type: Any, model: Any, raw_version: Any) -> tuple[str, 
         platform = "asa"
     if not platform:
         platform = next((key for needle, key in _TEXT_PLATFORMS if needle in text), "")
+    if platform == "dsm":
+        # Build and update number kept apart from the version (``dsm_version``).
+        version = dsm_version(raw_version) or version
     if not platform and version:
         platform = "other"
     return platform, version

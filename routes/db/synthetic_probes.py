@@ -8,6 +8,13 @@ Tables (migration 0155): ``synthetic_probes`` (settings and state),
 checks, up checks, latency count / sum / sum of squares / max, loss count /
 sum; kept for ``sla_retention_days``). Times are ``TIMESTAMPTZ``; the day
 of a rollup row is ``YYYY-MM-DD`` text (UTC).
+
+Migration 0173 adds two columns for application checks (type ``app``):
+``credential_enc`` (the application's token or API key, encrypted with
+``routes.crypto``; ``""`` for none; never returned by the API) and
+``app_json`` (what the application reported at the last check that read
+it; ``""`` for nothing). A probe dict has ``app`` (the parsed facts or
+``None``) and ``credential_enc``.
 """
 
 from __future__ import annotations
@@ -64,6 +71,7 @@ PROBE_STATE_COLUMNS = (
     "alert_down",
     "alert_latency",
     "alert_cert",
+    "app_json",
 )
 _BOOL_COLUMNS = ("enabled", "alert_down", "alert_latency", "alert_cert")
 
@@ -79,6 +87,12 @@ def _probe(row: dict | None) -> dict | None:
         item["options"] = json.loads(item.pop("options_json", None) or "{}")
     except TypeError, ValueError:
         item["options"] = {}
+    try:
+        facts = json.loads(item.pop("app_json", None) or "null")
+    except TypeError, ValueError:
+        facts = None
+    item["app"] = facts if isinstance(facts, dict) else None
+    item["credential_enc"] = str(item.get("credential_enc") or "")
     for column in _BOOL_COLUMNS:
         item[column] = bool(item.get(column))
     return item
@@ -134,12 +148,13 @@ async def synthetic_probe_name_taken(name: str, exclude_id: int | None = None) -
         await db.close()
 
 
-async def create_synthetic_probe(fields: dict, created_by: str = "") -> int:
-    """Store a new probe (``fields``: the checked writable fields); its
-    state starts ``unknown``. Returns its id."""
-    columns = [*_SETTING_COLUMNS, "options_json", "created_by"]
+async def create_synthetic_probe(fields: dict, created_by: str = "", credential_enc: str = "") -> int:
+    """Store a new probe (``fields``: the checked writable fields;
+    ``credential_enc``: an ``app`` probe's encrypted credential); its state
+    starts ``unknown``. Returns its id."""
+    columns = [*_SETTING_COLUMNS, "options_json", "created_by", "credential_enc"]
     values = [_db_value(c, fields.get(c)) for c in _SETTING_COLUMNS]
-    values += [json.dumps(fields.get("options") or {}, sort_keys=True), created_by]
+    values += [json.dumps(fields.get("options") or {}, sort_keys=True), created_by, credential_enc or ""]
     marks = ", ".join("?" for _ in columns)
     db = await _dbcore.get_db()
     try:
@@ -159,18 +174,24 @@ def _reset_sql() -> str:
     return (
         "status = 'unknown', status_since = NOW(), consecutive_failures = 0, latency_streak = 0, "
         "last_checked_at = NULL, last_latency_ms = NULL, last_packet_loss_pct = NULL, last_detail = '', "
-        "cert_expires_at = NULL, alert_down = 0, alert_latency = 0, alert_cert = 0, claimed_at = NULL"
+        "cert_expires_at = NULL, alert_down = 0, alert_latency = 0, alert_cert = 0, claimed_at = NULL, app_json = ''"
     )
 
 
-async def update_synthetic_probe(probe_id: int, fields: dict, *, reset_state: bool = False) -> None:
+async def update_synthetic_probe(
+    probe_id: int, fields: dict, *, reset_state: bool = False, credential_enc: str | None = None
+) -> None:
     """Write the checked writable fields of a probe. ``reset_state``: start
-    its state over (``unknown``, counters and alert flags cleared, due for a
-    check now): what it checks or where it alerts changed, or it was
-    disabled."""
+    its state over (``unknown``, counters and alert flags cleared, the
+    application facts dropped, due for a check now): what it checks or
+    where it alerts changed, or it was disabled. ``credential_enc``: the
+    new encrypted credential (``""`` clears it; ``None`` keeps it)."""
     sets = [f"{c} = ?" for c in _SETTING_COLUMNS] + ["options_json = ?", "updated_at = NOW()"]
     values = [_db_value(c, fields.get(c)) for c in _SETTING_COLUMNS]
     values.append(json.dumps(fields.get("options") or {}, sort_keys=True))
+    if credential_enc is not None:
+        sets.insert(len(_SETTING_COLUMNS) + 1, "credential_enc = ?")
+        values.append(credential_enc)
     if reset_state:
         sets.append(_reset_sql())
     db = await _dbcore.get_db()

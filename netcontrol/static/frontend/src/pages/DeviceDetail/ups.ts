@@ -1,5 +1,7 @@
 import type { Tone } from '@/lib/severity';
 
+import { unit } from './format';
+
 /**
  * Badge tones of an APC UPS's PowerNet-MIB state codes. The code sets match
  * the server's alert classes (netcontrol/integrations/apc/snmp.py): on
@@ -25,11 +27,6 @@ export function upsBatteryTone(code: number | null | undefined, needsReplacing?:
   if (needsReplacing) return 'warning';
   if (code === 2) return 'success';
   return 'neutral';
-}
-
-/** A reading with its unit ("229.8 V"), "N/A" when the UPS did not report it. */
-export function unit(value: number | null | undefined, suffix: string): string {
-  return value != null ? `${value} ${suffix}` : 'N/A';
 }
 
 /** Input voltage and frequency as "231.2 V, 49.9 Hz" (either may be missing). */

@@ -32,6 +32,10 @@ export function sourceLabel(source: string | null | undefined): string {
       return 'Imported';
     case 'cisco-psirt':
       return 'Cisco PSIRT';
+    case 'github-ghsa':
+      return 'GitHub advisories';
+    case 'probe':
+      return 'Application probe';
     case 'lifecycle':
       return 'End of life';
     default:

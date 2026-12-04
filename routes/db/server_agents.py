@@ -65,7 +65,7 @@ async def authenticated(digest: str) -> bool:
 
 def _row(row, *, wire: bool) -> dict:
     result = dict(row)
-    for column in ("health_json", "posture_json"):
+    for column in ("health_json", "posture_json", "smart_json"):
         if column in result:
             value = result.pop(column)
             result[column.removesuffix("_json")] = json.loads(value) if value else None
@@ -96,7 +96,8 @@ async def detail(host_id: int) -> dict | None:
 async def evaluation_rows(after: int) -> list[dict]:
     async with connection(read_only=True) as db:
         cursor = await db.execute(
-            """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.health_json
+            """SELECT a.host_id, h.hostname, h.group_id, a.enrolled_at, a.last_seen_at, a.health_json,
+                      a.posture_at, CAST(CAST(a.posture_json AS JSONB) -> 'smart' AS TEXT) AS smart_json
                FROM server_agents a JOIN hosts h ON h.id = a.host_id
                WHERE a.host_id > ? ORDER BY a.host_id LIMIT 100""",
             (after,),

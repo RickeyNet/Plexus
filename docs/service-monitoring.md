@@ -22,8 +22,8 @@ shown.
 | Field | Meaning |
 |---|---|
 | `name` | Unique (ignoring case), up to 120 characters |
-| `probe_type` | `http`, `tcp`, `dns` or `icmp` |
-| `target` | `http`: an `http://` or `https://` URL (up to 2000 characters, no `user:pass@`). `tcp`, `icmp`: a host name or an IP address. `dns`: the name to look up |
+| `probe_type` | `http`, `tcp`, `dns`, `icmp` or `app` (an application read over its own API: see [App-Monitoring](app-monitoring.md)) |
+| `target` | `http`: an `http://` or `https://` URL (up to 2000 characters, no `user:pass@`). `tcp`, `icmp`: a host name or an IP address. `dns`: the name to look up. `app`: the application's base URL (`https://ha.example.com:8123`), no query |
 | `port` | `tcp` only, 1 to 65535 |
 | `host_id` | Optional inventory host the probe belongs to: its alerts are raised on that host, and it follows the host's object permissions |
 | `interval_seconds` | 30 to 86400, default 60 |
@@ -49,6 +49,9 @@ shown.
 | | `record_type` | `A` | `A`, `AAAA`, `CNAME`, `MX`, `TXT`, `NS`, `PTR` or `SOA`. For `PTR` the target may be an IP address |
 | | `expected` | `""` | When set, some answer must contain this text |
 | `icmp` | `count` | `3` | Echo requests per check, 1 to 10 |
+| `app` | `app` | (required) | `home_assistant` or `jellyfin` |
+| | `verify_tls` | `true` | Check the server certificate |
+| | `cert_warn_days` | `21` | As for `http` |
 
 A check is up when:
 
@@ -60,7 +63,10 @@ A check is up when:
   the query goes over UDP and again over TCP when the answer is truncated;
 - `icmp`: at least one echo is answered. The latency is the mean round trip
   time, the loss the share of echoes lost. The monitoring setting
-  `icmp_privileged` applies as it does to the poll.
+  `icmp_privileged` applies as it does to the poll;
+- `app`: the application answers its API as it should (see
+  [App-Monitoring](app-monitoring.md)). The latency is the time of its first
+  request.
 
 ### Outbound address check
 

@@ -8,6 +8,12 @@ This module holds what a probe *is* and what one check does; storage is
 - ``validate_probe``: the writable fields of a probe and its ``options``
   per type (a missing option takes its default, an unknown one is an
   error), as the API takes them.
+- ``check_app`` (type ``app``): an application read over its own HTTP API
+  (``netcontrol.integrations.apps``: Home Assistant, Jellyfin) through the
+  same outbound path as an HTTP check; the result also carries what the
+  application reports about itself (``app``: version, update available,
+  health facts), stored on the probe as ``app_json``. Its credential is
+  stored encrypted (``credential_enc``) and never in ``detail``.
 - ``run_check``: one check of a probe. Every target address goes through
   the outbound address guard (``netcontrol.routes.net_guard``) and the
   traffic goes to the addresses it approved: HTTP through
@@ -34,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import re
 import secrets
 import socket
@@ -48,6 +55,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from netcontrol.integrations import apps
+from netcontrol.integrations.apps.base import CREDENTIAL_MAX, AppContext
 from netcontrol.routes import outbound_http
 from netcontrol.routes.icmp import ping_host
 from netcontrol.routes.net_guard import OutboundRequestError
@@ -56,7 +65,7 @@ from netcontrol.tls_pem import load_der_certificate
 
 # ── Field rules ──────────────────────────────────────────────────────────────
 
-PROBE_TYPES: tuple[str, ...] = ("http", "tcp", "dns", "icmp")
+PROBE_TYPES: tuple[str, ...] = ("http", "tcp", "dns", "icmp", "app")
 SEVERITIES: tuple[str, ...] = ("critical", "warning")
 STATUSES: tuple[str, ...] = ("up", "down", "unknown")
 MAX_PROBES = 500
@@ -116,6 +125,8 @@ OPTION_DEFAULTS: dict[str, dict[str, Any]] = {
     "tcp": {"tls": False, "verify_tls": True, "cert_warn_days": 21},
     "dns": {"server": "", "record_type": "A", "expected": ""},
     "icmp": {"count": 3},
+    # ``app``: the application (a key of ``netcontrol.integrations.apps.APPS``).
+    "app": {"app": "", "verify_tls": True, "cert_warn_days": 21},
 }
 
 DNS_RECORD_TYPES: dict[str, int] = {
@@ -229,6 +240,29 @@ def _validate_url(value: Any) -> str:
     return text
 
 
+def _validate_base_url(value: Any) -> str:
+    """The base URL of an application (``https://ha.example.com:8123``, or
+    a path it is served under): no query, no fragment, no trailing ``/``."""
+    text = _validate_url(value)
+    parts = urlsplit(text)
+    if parts.query or parts.fragment or text.endswith(("?", "#")):
+        raise ProbeValidationError("target must be the application's base URL, without a query or fragment")
+    return text.rstrip("/")
+
+
+def validate_credential(value: Any) -> str:
+    """An application's token or API key as sent (``""``: none). Raises
+    ``ProbeValidationError`` (never with the value in the message)."""
+    if not isinstance(value, str):
+        raise ProbeValidationError("credential must be text")
+    value = value.strip()
+    if len(value) > CREDENTIAL_MAX:
+        raise ProbeValidationError(f"credential must be at most {CREDENTIAL_MAX} characters")
+    if any(ord(ch) < 33 or ord(ch) == 127 for ch in value):
+        raise ProbeValidationError("credential must not contain spaces or control characters")
+    return value
+
+
 def _validate_dns_name(value: Any) -> str:
     """The name a DNS probe looks up (an IP address for a PTR lookup is
     accepted and turned into its reverse name at check time)."""
@@ -285,7 +319,13 @@ def validate_options(probe_type: str, options: Any) -> dict[str, Any]:
             out[key] = _text("options.expected", value, EXPECTED_MAX)
         elif key == "count":
             out[key] = _int_in("options.count", value, *ICMP_COUNT_RANGE)
+        elif key == "app":
+            if value not in apps.APPS:
+                raise ProbeValidationError(f"options.app must be one of {', '.join(apps.APPS)}")
+            out[key] = value
     merged = {**allowed, **out}
+    if probe_type == "app" and not merged["app"]:
+        raise ProbeValidationError(f"options.app is required: one of {', '.join(apps.APPS)}")
     if probe_type == "http" and merged["body_contains"] and merged["method"] != "GET":
         raise ProbeValidationError("options.body_contains needs method GET (a HEAD answer has no body)")
     if probe_type == "dns" and not merged["server"] and merged["record_type"] not in SYSTEM_RESOLVER_TYPES:
@@ -333,6 +373,8 @@ def validate_probe(body: Any, current: dict | None = None) -> dict[str, Any]:
         raise ProbeValidationError("target is required")
     if probe_type == "http":
         out["target"] = _validate_url(merged["target"])
+    elif probe_type == "app":
+        out["target"] = _validate_base_url(merged["target"])
     elif probe_type == "dns":
         out["target"] = _validate_dns_name(merged["target"])
     else:
@@ -367,11 +409,19 @@ def validate_probe(body: Any, current: dict | None = None) -> dict[str, Any]:
 
 def hard_limit_seconds(probe: dict) -> float:
     """How long one check of ``probe`` may take in all: its timeout, plus,
-    for ICMP, a second per echo (they are sent a second apart)."""
+    for ICMP, a second per echo (they are sent a second apart), and twice
+    it for an application (the reachability request has the timeout; the
+    reads of what the application reports share a second one)."""
     limit = float(probe.get("timeout_seconds") or DEFAULTS["timeout_seconds"])
     if probe.get("probe_type") == "icmp":
         limit += int(effective_options(probe)["count"])
+    if probe.get("probe_type") == "app":
+        limit *= APP_BUDGET_FACTOR
     return limit + 1.0
+
+
+# An application check's time budget, in timeouts (``hard_limit_seconds``).
+APP_BUDGET_FACTOR = 2
 
 
 # ── Check results ────────────────────────────────────────────────────────────
@@ -384,18 +434,19 @@ def check_result(
     latency_ms: float | None = None,
     packet_loss_pct: float | None = None,
     cert_expires_at: datetime | None = None,
+    secrets: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     return {
         "status": status,
         "latency_ms": round(float(latency_ms), 2) if latency_ms is not None else None,
         "packet_loss_pct": packet_loss_pct,
-        "detail": _safe_detail(detail),
+        "detail": _safe_detail(detail, secrets),
         "cert_expires_at": cert_expires_at,
     }
 
 
-def _safe_detail(text: str) -> str:
-    return redact_text(" ".join(str(text or "").split()))[:DETAIL_MAX]
+def _safe_detail(text: str, secrets: tuple[str, ...] = ()) -> str:
+    return redact_text(" ".join(str(text or "").split()), [s for s in secrets if s])[:DETAIL_MAX]
 
 
 def _elapsed_ms(started: float) -> float:
@@ -511,6 +562,70 @@ async def check_http(probe: dict, *, transport: httpx.AsyncBaseTransport | None 
             "down", "body does not contain the expected text", latency_ms=latency, cert_expires_at=cert["expires"]
         )
     return check_result("up", f"HTTP {code}", latency_ms=latency, cert_expires_at=cert["expires"])
+
+
+# ── Applications ─────────────────────────────────────────────────────────────
+
+
+def probe_credential(probe: dict) -> str:
+    """The credential of an ``app`` probe in clear: ``credential`` (a test
+    of unsaved settings) or the stored ``credential_enc`` decrypted. Raises
+    ``RuntimeError`` when the stored one cannot be decrypted."""
+    if probe.get("credential") is not None:
+        return str(probe["credential"])
+    sealed = str(probe.get("credential_enc") or "")
+    if not sealed:
+        return ""
+    from routes.crypto import decrypt
+
+    return decrypt(sealed)
+
+
+async def check_app(probe: dict, *, transport: httpx.AsyncBaseTransport | None = None) -> dict[str, Any]:
+    """One application check: the application's module
+    (``netcontrol.integrations.apps``) reads its API through
+    ``outbound_http.send_request`` like an HTTP check (guarded, pinned, no
+    redirects, bodies capped and never kept); the certificate of an https
+    target is read from the reachability request's connection. The result
+    has ``app``: the facts read (``None`` when none were)."""
+    options = effective_options(probe)
+    app = apps.get_app(options.get("app"))
+    if app is None:
+        return {**check_result("down", "unknown application"), "app": None}
+    try:
+        credential = probe_credential(probe)
+    except RuntimeError:
+        return {**check_result("down", "the stored credential cannot be decrypted: enter it again"), "app": None}
+    if app.credential_required and not credential:
+        return {**check_result("down", f"no {app.credential_label.lower()} is set"), "app": None}
+    url = str(probe["target"])
+    timeout_s = float(probe.get("timeout_seconds") or DEFAULTS["timeout_seconds"])
+    cert: dict[str, datetime | None] = {"expires": None}
+
+    def inspect(response: httpx.Response) -> None:
+        stream = response.extensions.get("network_stream")
+        if stream is not None and url.lower().startswith("https"):
+            cert["expires"] = _cert_expiry_of_ssl_object(stream.get_extra_info("ssl_object"))
+
+    ctx = AppContext(
+        base_url=url,
+        credential=credential,
+        verify=bool(options["verify_tls"]),
+        timeout_s=timeout_s,
+        budget_s=timeout_s * APP_BUDGET_FACTOR,
+        transport=transport,
+        auth=app.auth_headers,
+        inspect=inspect,
+    )
+    secrets = (credential,)
+    try:
+        verdict = await app.check(ctx)
+    except Exception as exc:  # noqa: BLE001 - every failure is a down check
+        return {**check_result("down", error_detail(exc), secrets=secrets), "app": None}
+    result = check_result(
+        verdict.status, verdict.detail, latency_ms=verdict.latency_ms, cert_expires_at=cert["expires"], secrets=secrets
+    )
+    return {**result, "app": verdict.facts}
 
 
 # ── TCP ──────────────────────────────────────────────────────────────────────
@@ -890,7 +1005,7 @@ async def check_icmp(probe: dict, *, privileged: bool = False) -> dict[str, Any]
 async def run_check(probe: dict, *, icmp_privileged: bool = False) -> dict[str, Any]:
     """One check of ``probe``, never longer than ``hard_limit_seconds``.
     Never raises: a failure is a ``down`` result."""
-    checks = {"http": check_http, "tcp": check_tcp, "dns": check_dns}
+    checks = {"http": check_http, "tcp": check_tcp, "dns": check_dns, "app": check_app}
     try:
         async with asyncio.timeout(hard_limit_seconds(probe)):
             if probe["probe_type"] == "icmp":
@@ -935,7 +1050,7 @@ def _cert_window(probe: dict, expires: datetime | None, now: datetime) -> bool |
     days = int(options.get("cert_warn_days") or 0)
     if not days:
         return False
-    if probe["probe_type"] == "http" and not str(probe["target"]).lower().startswith("https"):
+    if probe["probe_type"] in ("http", "app") and not str(probe["target"]).lower().startswith("https"):
         return None
     return expires - now <= timedelta(days=days)
 
@@ -1041,6 +1156,9 @@ def evaluate_check(probe: dict, result: dict, now: datetime) -> tuple[dict[str, 
         "cert_expires_at": expires if expires is not None else probe.get("cert_expires_at"),
         **{f"alert_{kind}": flags[kind] for kind in ALERT_KINDS},
     }
+    if result.get("app") is not None:
+        # What the application reported; kept from the last check that read it.
+        state["app_json"] = json.dumps({**result["app"], "checked_at": now.astimezone(UTC).isoformat()}, sort_keys=True)
     if new_status != status:
         state["status_since"] = now
     return state, actions

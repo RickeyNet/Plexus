@@ -1289,7 +1289,11 @@ CREATE TABLE IF NOT EXISTS synthetic_probes (
     claimed_at            TIMESTAMPTZ,
     created_by            TEXT    NOT NULL DEFAULT '',
     created_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
-    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+    updated_at            TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    -- 0173: an application probe's encrypted credential and its last facts
+    -- (netcontrol/integrations/apps, docs/app-monitoring.md).
+    credential_enc        TEXT    NOT NULL DEFAULT '',
+    app_json              TEXT    NOT NULL DEFAULT ''
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx_synthetic_probes_name ON synthetic_probes (LOWER(name));
 CREATE INDEX IF NOT EXISTS idx_synthetic_probes_host ON synthetic_probes (host_id);

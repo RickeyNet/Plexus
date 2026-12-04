@@ -46,6 +46,7 @@ _MANUFACTURER_PREFIXES: tuple[tuple[str, str], ...] = (
     ("hp", "HPE"),
     ("netgear", "Netgear"),
     ("apc", "APC"),
+    ("synology", "Synology"),
     ("dell", "Dell"),
     ("extreme", "Extreme Networks"),
     ("huawei", "Huawei"),
