@@ -116,7 +116,7 @@ ENTRYPOINT ["/docker-entrypoint.sh"]
 # Release builds set these so the running container can self-identify via
 # /api/version without git on PATH.  The bootstrap.sh / setup.sh flow does
 # not pass them, so dev builds fall through to the netcontrol/version.py
-# fallback ("1.0.0", no SHA).
+# fallback ("1.0.1", no SHA).
 ARG PLEXUS_VERSION=""
 ARG PLEXUS_GIT_SHA=""
 ENV PLEXUS_VERSION=${PLEXUS_VERSION}

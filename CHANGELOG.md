@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.0.1 - 2026-12-03
 
 - IPAM: subnets are now only the address space that is configured somewhere. Static routes, the subnets behind a VPN peer and local networks that are only advertised into a VPN are no longer listed as subnets of a Meraki, Cisco FMC, Panorama or OPNsense collection (they stay in the Topology search and Path Mode). Listed are Meraki VLANs, single LANs and switch SVIs, the interface subnets of FMC, Panorama and OPNsense firewalls and their VPN address pools, Cato and Appgate network ranges, and cloud networks with their subnets. A single address (a /32 or /128 on a loopback or tunnel interface) is not listed as a subnet either.
 - IPAM: on-prem subnets come from the interface addresses of inventory devices (a VLAN interface or routed port, read from the backed-up configuration) with their real prefix length, VRF and VLAN, and name the gateway (`core-sw-01 (Vlan10)`). A /24 was guessed from every host address before. An inventory host now counts as an address in use in the subnet that holds it and is no holder of it. Hosts that no subnet holds are counted above the list; **Include Inferred Subnets** (`include_inferred=true`) lists the guessed /24 or /64 for them, marked **On-prem (inferred)**. The export gains a **Gateways** column.
