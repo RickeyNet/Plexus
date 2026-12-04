@@ -366,13 +366,18 @@ An ExportTemplate: `id`, `name`, `object_type`, `description`, `template_text`, 
 | GET    | `/api/credentials`      | List all (passwords masked); an external reference shows as `ext_provider_id`, `ext_provider_name`, `ext_path`, `ext_key`, `ext_secret_key` |
 | POST   | `/api/credentials`      | Create `{name, username, password, secret}`, or `{name, username, external: {provider_id, path, key?, secret_key?}}` to read the password from a secrets provider |
 | PUT    | `/api/credentials/{id}` | Update; `external` replaces a stored password, a new `password` replaces a reference |
-| DELETE | `/api/credentials/{id}` | Delete                                        |
+| GET    | `/api/credentials/{id}/usage` | Where the caller's credential is used: one entry per kind with at least one record, `{kind, label, count, effect, items: [{id, name}], hidden}`. `effect`: `blocks` (a job awaiting approval, queued or running: the delete is refused), `deleted` (removed with it: backup policies, compliance assignments, deployments), `cleared` (kept without it: finished jobs, counted only, git sources, sync connections, inventory group discovery), `breaks` (kept pointing at it: FDM hosts, lab devices, upgrade campaigns that are not finished, the default and service credential settings). `items` names at most 10 records; `count` is exact. Records outside a scoped caller's inventory groups are counted in `hidden`, not named. Owner only: `404` unknown, `403` another user's or a service credential |
+| DELETE | `/api/credentials/{id}` | Delete. Finished jobs keep their rows with `credential_id` null; what the usage marks `deleted` goes with it. `409` while a job that uses it is not finished: `{ok: false, error: {code, message}, detail: {message, affected, usage}}`, `message` naming the jobs (`Credential "lab-admin" is used by 2 queued or running jobs (#41, #42). Cancel the jobs or wait for them to finish, then delete it.`), `affected` their count, `usage` the report above |
 | GET    | `/api/credentials/secrets-providers` | The enabled providers the caller may reference (`id`, `name`, `provider_type`): admins all, others those allowing personal credentials |
 
 Service credentials (`/api/credentials/service`) and secret variables
 (`/api/secret-variables`, `external: {provider_id, path, key?}` instead of
 `value`) take the same reference. See
 [secrets-providers.md](secrets-providers.md).
+
+`GET /api/credentials/service/{id}/usage` (admin) answers the same report
+for a service credential (`404` unless it is one), and
+`DELETE /api/credentials/service/{id}` refuses with the same `409` body.
 
 A secret variable also takes and returns `usable_by: {roles, groups}`: the
 user roles (`user`, `admin`) and access group ids whose jobs may have it

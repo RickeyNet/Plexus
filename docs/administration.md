@@ -487,6 +487,16 @@ to present it.
 - **Service Credentials.** **+ Add Service Credential** stores a **Name**,
   **Username**, **Password** and optional **Enable Secret** that only
   admins can create or change.
+- **Deleting a credential.** **Delete** on a service or device credential
+  first shows where it is used. Queued or running jobs that use it block
+  the delete: the dialog names them and offers only **Close** until they
+  are cancelled or finish. Otherwise it lists what is deleted with it
+  (backup policies, compliance assignments, deployments), what keeps going
+  without it (finished jobs, git sources, sync connections, the discovery
+  credential of inventory groups) and what stops working until another
+  credential is chosen (FDM hosts, lab devices, upgrade campaigns that are
+  not finished, the **Default Credential** and **Service Credential**
+  settings). See [Running jobs](jobs.md#deleting-a-credential).
 
 ### Security Check
 

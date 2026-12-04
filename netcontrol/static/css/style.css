@@ -5261,6 +5261,10 @@ code {
 }
 .custom-data-section-title { margin: 0 0 var(--space-3) 0; }
 
+/* Bulleted list of the records that use something (credential delete dialog). */
+.usage-list { padding-left: var(--space-5); }
+.usage-list li + li { margin-top: var(--space-1); }
+
 /* Count badge inside a Filter button. */
 .filter-count { margin-left: var(--space-1); }
 

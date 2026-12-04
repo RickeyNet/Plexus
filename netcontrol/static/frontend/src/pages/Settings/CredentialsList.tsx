@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react';
 
 import { Callout } from '@/components/Callout';
+import { CredentialDeleteDialog } from '@/components/CredentialDeleteDialog';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { EmptyState } from '@/components/EmptyState';
@@ -8,7 +9,6 @@ import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { Modal } from '@/components/Modal';
-import { useDialogs } from '@/components/DialogProvider-context';
 import {
   useCreateCredential,
   useDeleteCredential,
@@ -30,33 +30,15 @@ import {
   type ReferenceDraft,
   type ReferenceErrors,
 } from '@/lib/secretsProviders';
-import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { SectionCard } from './SectionCard';
 
 export function CredentialsList() {
-  const { confirm, alert } = useDialogs();
   const query = useJobCredentials();
   const deleteMut = useDeleteCredential();
-  const deleting = usePendingKeys<number>();
   // null: closed; 'new': create; a credential: edit that one.
   const [form, setForm] = useState<Credential | 'new' | null>(null);
-
-  async function handleDelete(c: Credential) {
-    const ok = await confirm({
-      title: 'Delete credential',
-      message: `Delete credential "${c.name}"?`,
-      confirmLabel: 'Delete',
-    });
-    if (!ok) return;
-    await deleting.run(c.id, async () => {
-      try {
-        await deleteMut.mutateAsync(c.id);
-      } catch (e) {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      }
-    });
-  }
+  const [toDelete, setToDelete] = useState<Credential | null>(null);
 
   return (
     <SectionCard
@@ -108,8 +90,7 @@ export function CredentialsList() {
                     <DeleteButton
                       size="sm"
                       aria-label={`Delete credential ${c.name}`}
-                      busy={deleting.isPending(c.id)}
-                      onClick={() => void handleDelete(c)}
+                      onClick={() => setToDelete(c)}
                     />
                   </div>
                 </td>
@@ -119,6 +100,14 @@ export function CredentialsList() {
         </DataTable>
       ))}
 
+      {toDelete && (
+        <CredentialDeleteDialog
+          key={toDelete.id}
+          credential={toDelete}
+          onDelete={() => deleteMut.mutateAsync(toDelete.id)}
+          onClose={() => setToDelete(null)}
+        />
+      )}
       {form && (
         <CredentialFormModal
           key={form === 'new' ? 'new' : form.id}

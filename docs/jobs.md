@@ -215,6 +215,27 @@ Failed to decrypt credential - the encryption key may have changed`. Edit
 the credential and enter the password again, or put the original key file in
 place (see [Deployment](../deploy/DEPLOYMENT.md#backups)).
 
+### Deleting a credential
+
+**Delete** first shows where the credential is used, each kind with a
+link to the page that owns it:
+
+- **Queued or running jobs** block the delete. The dialog names them and
+  offers only **Close**: cancel them on the Jobs page or wait for them to
+  finish, then delete the credential.
+- **Deleted with it:** configuration backup policies, compliance profile
+  assignments and deployments that use it.
+- **Kept, without this credential:** finished jobs keep their history and
+  lose the credential (a retry then uses the default credential), and git
+  sources, sync connections and inventory groups that remember it for
+  discovery keep their settings without it.
+- **Stops working until you choose another credential:** hosts read through
+  the FDM API, lab devices, upgrade campaigns that are not finished, and the
+  default or service credential setting.
+
+A credential nothing uses gets the plain question. Records outside the
+inventory groups you may see are counted, not named.
+
 **Secret Variables:** choose **+ New Secret** and enter **Name**, **Value**
 and **Description (optional)**. An instruction set uses the value with
 `{{secret.NAME}}`. The name may use letters, digits, `_` and `-`, starts with

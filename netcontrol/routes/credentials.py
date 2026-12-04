@@ -8,6 +8,13 @@ enable secret) resolved when the credential is used
 a credential at any provider; other users only at providers that allow
 personal credentials. Neither the stored nor the resolved values are ever
 returned.
+
+``/usage`` reports where a credential is used and what deleting it does
+(``routes.db.credentials.credential_usage`` plus the two settings that name
+a credential). A delete is refused with 409 and that report while a job that
+uses the credential is not finished. The report names hosts, inventory
+groups and records bound to them only when the caller's object scope lets
+them read the record; the others are counted (``hidden``), not named.
 """
 
 from __future__ import annotations
@@ -17,7 +24,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 from routes.crypto import encrypt
 
-from netcontrol.object_scope import scope_exempt
+from netcontrol.db_errors import REFERENCE, client_error_for
+from netcontrol.object_scope import ObjectScope, can_access, request_scope, scope_exempt, scoped
+from netcontrol.routes import state
 from netcontrol.routes.shared import _audit, _corr_id, admin_session, request_session
 from netcontrol.secrets_providers.base import check_reference
 from netcontrol.secrets_providers.service import reference_provider
@@ -150,6 +159,113 @@ def _what_changed(updates: dict) -> str:
     return ""
 
 
+# ── Where a credential is used ──────────────────────────────────────────────
+
+# The settings (state.AUTH_CONFIG) that name a credential: (key, kind, label).
+_SETTING_USAGE = (
+    ("default_credential_id", "default_credential", "Default job credential setting"),
+    ("service_credential_id", "service_credential", "Plexus service credential setting"),
+)
+# Kinds whose records name no host or inventory group: named to every caller.
+_UNSCOPED_KINDS = frozenset({"git_sources", "sync_connections", "default_credential", "service_credential"})
+# Kinds placed in the object scope by the inventory group of the record.
+_GROUP_KINDS = frozenset({"backup_policies", "compliance_assignments", "inventory_groups", "fdm_hosts"})
+
+
+async def _item_visible(kind: str, item: dict, scope: ObjectScope, username: str | None) -> bool:
+    """Whether a caller with ``scope`` may read the usage ``item`` of
+    ``kind``, by the rule of the module that owns the record. Unknown kinds
+    are not named (fail closed)."""
+    if scope.unrestricted or kind in _UNSCOPED_KINDS:
+        return True
+    if kind in _GROUP_KINDS:
+        return scope.can_read_group(item.get("group_id"))
+    if kind == "active_jobs":
+        from netcontrol.routes.jobs import job_visible
+
+        return await job_visible(scope, item, username)
+    if kind == "deployments":
+        from netcontrol.routes.deployments import _deployment_visible
+
+        return await _deployment_visible(scope, item)
+    if kind == "upgrade_campaigns":
+        from netcontrol.routes.upgrades import _campaign_visible
+
+        return await _campaign_visible(scope, int(item["id"]))
+    if kind == "lab_devices":
+        # Importing the lab routes registers the ``lab_device`` scope model.
+        import netcontrol.routes.lab  # noqa: F401
+
+        return await can_access(scope, "lab_device", item)
+    return False
+
+
+async def _usage_report(cred_id: int, request: Request, session: dict) -> list[dict]:
+    """Where credential ``cred_id`` is used, as the API answers it: per kind
+    ``kind``, ``label``, ``count``, ``effect``, ``items`` (``id``, ``name``)
+    and ``hidden``, the listed records the caller may not read (counted,
+    not named)."""
+    usage = await db.credential_usage(cred_id)
+    for key, kind, label in _SETTING_USAGE:
+        value = state.AUTH_CONFIG.get(key)
+        if value is not None and str(value) == str(cred_id):
+            usage.append({"kind": kind, "label": label, "count": 1, "effect": "breaks", "items": []})
+    scope = await request_scope(request)
+    username = None if session.get("auth_mode") == "token" else session.get("user")
+    report = []
+    for entry in usage:
+        items, hidden = [], 0
+        for item in entry["items"]:
+            if await _item_visible(entry["kind"], item, scope, username):
+                items.append({"id": item["id"], "name": str(item.get("name") or "")})
+            else:
+                hidden += 1
+        report.append({**entry, "items": items, "hidden": hidden})
+    return report
+
+
+def _blocked(cred: dict, usage: list[dict]) -> HTTPException | None:
+    """The 409 for a delete that ``usage`` blocks (jobs not finished), naming
+    the jobs the caller may read and what to do; ``None`` when nothing blocks."""
+    blocking = [u for u in usage if u["effect"] == "blocks"]
+    if not blocking:
+        return None
+    count = sum(int(u["count"]) for u in blocking)
+    ids = ", ".join(f"#{item['id']}" for u in blocking for item in u["items"])
+    jobs = "queued or running job" if count == 1 else "queued or running jobs"
+    what = "the job or wait for it" if count == 1 else "the jobs or wait for them"
+    message = (
+        f'Credential "{cred.get("name") or cred.get("id")}" is used by {count} {jobs}'
+        f"{f' ({ids})' if ids else ''}. Cancel {what} to finish, then delete it."
+    )
+    return HTTPException(status_code=409, detail={"message": message, "affected": count, "usage": usage})
+
+
+def _usage_audit(usage: list[dict]) -> str:
+    """The counts of what a delete changed, for its audit line (no names)."""
+    parts = [f"{u['kind']}={u['count']} {u['effect']}" for u in usage if u["effect"] != "blocks"]
+    return f" (affected: {', '.join(parts)})" if parts else ""
+
+
+async def _delete_with_usage(cred: dict, request: Request, session: dict) -> str:
+    """Delete ``cred`` unless a job that is not finished uses it (409 with
+    the usage). Returns the audit suffix of what the delete affected."""
+    cred_id = int(cred["id"])
+    usage = await _usage_report(cred_id, request, session)
+    refusal = _blocked(cred, usage)
+    if refusal is not None:
+        raise refusal
+    try:
+        await db.delete_credential(cred_id)
+    except Exception as exc:
+        # A job queued since the check still holds the credential.
+        if client_error_for(exc) is not REFERENCE:
+            raise
+        refusal = _blocked(cred, await _usage_report(cred_id, request, session))
+        raise refusal or HTTPException(status_code=409, detail=REFERENCE.message) from exc
+    return _usage_audit(usage)
+
+
 # ── Service credentials ─────────────────────────────────────────────────────
 #
 # Service credentials are owned by Plexus itself, not by any user. They are
@@ -207,19 +323,30 @@ async def update_service_credential(cred_id: int, body: CredentialUpdate, reques
     return {"ok": True}
 
 
+@router.get("/api/credentials/service/{cred_id}/usage")
+@scoped("admin")
+async def service_credential_usage(cred_id: int, request: Request):
+    """Where a service credential is used and what deleting it does."""
+    session = await admin_session(request)
+    cred = await db.get_credential_raw(cred_id, resolve_external=False)
+    if not cred or not cred.get("is_service"):
+        raise HTTPException(404, "Service credential not found")
+    return await _usage_report(cred_id, request, session)
+
+
 @router.delete("/api/credentials/service/{cred_id}")
-@scope_exempt("service credentials: admin only, no host or inventory group data")
+@scoped("admin")
 async def delete_service_credential(cred_id: int, request: Request):
     session = await admin_session(request)
     cred = await db.get_credential_raw(cred_id, resolve_external=False)
     if not cred or not cred.get("is_service"):
         raise HTTPException(404, "Service credential not found")
-    await db.delete_credential(cred_id)
+    affected = await _delete_with_usage(cred, request, session)
     await _audit(
         "config",
         "service_credential.delete",
         user=session["user"],
-        detail=f"deleted service credential {cred_id}",
+        detail=f"deleted service credential {cred_id}{affected}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True}
@@ -282,8 +409,24 @@ async def create_credential(body: CredentialCreate, request: Request):
     return {"id": cid}
 
 
+@router.get("/api/credentials/{cred_id}/usage")
+@scoped("list")
+async def credential_usage(cred_id: int, request: Request):
+    """Where one of the caller's credentials is used and what deleting it
+    does; records outside the caller's object scope are counted, not named."""
+    session = request_session(request)
+    if not session:
+        raise HTTPException(401, "Not authenticated")
+    cred = await db.get_credential_raw(cred_id, resolve_external=False)
+    if not cred:
+        raise HTTPException(404, "Credential not found")
+    if not _can_modify(cred, session):
+        raise HTTPException(403, "You can only view your own credentials")
+    return await _usage_report(cred_id, request, session)
+
+
 @router.delete("/api/credentials/{cred_id}")
-@scope_exempt("credentials are per owner: no host or inventory group data")
+@scoped("list")
 async def delete_credential(cred_id: int, request: Request):
     session = request_session(request)
     if not session:
@@ -293,12 +436,12 @@ async def delete_credential(cred_id: int, request: Request):
         raise HTTPException(404, "Credential not found")
     if not _can_modify(cred, session):
         raise HTTPException(403, "You can only delete your own credentials")
-    await db.delete_credential(cred_id)
+    affected = await _delete_with_usage(cred, request, session)
     await _audit(
         "config",
         "credential.delete",
         user=session["user"],
-        detail=f"deleted credential {cred_id}",
+        detail=f"deleted credential {cred_id}{affected}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True}

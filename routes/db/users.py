@@ -34,6 +34,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.credentials import clear_finished_job_credentials
 from routes.db.inventory import group_subtrees_sql
 from routes.db.mcp_tokens import _FMT as _UTC_TEXT_FMT, _now as _utc_now_text
 
@@ -457,6 +458,7 @@ async def delete_user(user_id: int):
     try:
         cursor = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
         row = await cursor.fetchone()
+        await clear_finished_job_credentials(db, owner_id=user_id)
         await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
         await db.execute("DELETE FROM users WHERE id = ?", (user_id,))
         if row is not None:
@@ -491,6 +493,7 @@ async def delete_user_guarded(user_id: int) -> str:
         row = await cur.fetchone()
         if row is None:
             return "not_found"
+        await clear_finished_job_credentials(db, owner_id=user_id)
         await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))
         cur2 = await db.execute(
             """DELETE FROM users

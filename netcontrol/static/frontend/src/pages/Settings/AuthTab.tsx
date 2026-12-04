@@ -1,7 +1,6 @@
 import { type ReactNode, useId, useState } from 'react';
 
 import { DeleteButton } from '@/components/DeleteButton';
-import { useDialogs } from '@/components/DialogProvider-context';
 import {
   AccessGroup,
   AdminCapabilities,
@@ -26,6 +25,7 @@ import {
 } from '@/api/settings';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
+import { CredentialDeleteDialog } from '@/components/CredentialDeleteDialog';
 import { DataTable } from '@/components/DataTable';
 import { Disclosure } from '@/components/Disclosure';
 import { EmptyState } from '@/components/EmptyState';
@@ -46,7 +46,6 @@ import {
   type ReferenceDraft,
   type ReferenceErrors,
 } from '@/lib/secretsProviders';
-import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { CopyField } from './CopyField';
 import { DeviceCredentialsSections } from './DeviceCredentialsSections';
@@ -1468,37 +1467,17 @@ function ServiceCredentialModal({
 }
 
 function ServiceCredentialsSection() {
-  const { confirm } = useDialogs();
   const list = useServiceCredentialsList();
   const remove = useDeleteServiceCredential();
-  const deleting = usePendingKeys<number>();
 
   // undefined = editor closed, null = new credential, else the row being edited.
   const [editing, setEditing] = useState<CredentialSummary | null | undefined>(undefined);
   const [status, setStatus] = useState<FormStatus | null>(null);
+  const [toDelete, setToDelete] = useState<CredentialSummary | null>(null);
 
   const openEditor = (cred: CredentialSummary | null) => {
     setStatus(null);
     setEditing(cred);
-  };
-
-  const onDelete = async (cred: CredentialSummary) => {
-    if (!(await confirm({
-      title: 'Delete service credential',
-      message: `Delete service credential “${cred.name}”?`,
-      confirmLabel: 'Delete',
-    }))) return;
-    await deleting.run(cred.id, async () => {
-      try {
-        await remove.mutateAsync(cred.id);
-        setStatus({ kind: 'success', message: `Service credential “${cred.name}” deleted` });
-      } catch (err) {
-        setStatus({
-          kind: 'error',
-          message: `Failed to delete service credential: ${(err as Error).message}`,
-        });
-      }
-    });
   };
 
   const addButton = (
@@ -1551,8 +1530,10 @@ function ServiceCredentialsSection() {
                     <DeleteButton
                       size="sm"
                       aria-label={`Delete service credential ${c.name}`}
-                      onClick={() => void onDelete(c)}
-                      busy={deleting.isPending(c.id)}
+                      onClick={() => {
+                        setStatus(null);
+                        setToDelete(c);
+                      }}
                     />
                   </div>
                 </td>
@@ -1562,6 +1543,17 @@ function ServiceCredentialsSection() {
         </DataTable>
       ))}
       <StatusLine status={status} />
+
+      {toDelete && (
+        <CredentialDeleteDialog
+          key={toDelete.id}
+          credential={toDelete}
+          service
+          onDelete={() => remove.mutateAsync(toDelete.id)}
+          onDeleted={() => setStatus({ kind: 'success', message: `Service credential “${toDelete.name}” deleted` })}
+          onClose={() => setToDelete(null)}
+        />
+      )}
 
       {editing !== undefined && (
         <ServiceCredentialModal

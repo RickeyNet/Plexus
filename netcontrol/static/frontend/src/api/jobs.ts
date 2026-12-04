@@ -532,6 +532,38 @@ export function useDeleteCredential() {
   });
 }
 
+/**
+ * What deleting a credential does to a record that uses it: `blocks` the
+ * delete (a job that is not finished), the record is `deleted` with it, kept
+ * but `cleared` of it, or kept pointing at it so it `breaks`.
+ */
+export type CredentialUsageEffect = 'blocks' | 'deleted' | 'cleared' | 'breaks';
+
+/** One kind of record that uses a credential (`GET /credentials/{id}/usage`). */
+export interface CredentialUsage {
+  kind: string;
+  label: string;
+  /** Exact number of records of this kind. */
+  count: number;
+  effect: CredentialUsageEffect;
+  /** Up to ten records the caller may read, by name. */
+  items: { id: number; name: string }[];
+  /** Listed records outside the caller's access: counted, not named. */
+  hidden: number;
+}
+
+/** Where a credential is used; `service` for a service credential (admins). */
+export function useCredentialUsage(id: number | null, service = false) {
+  return useQuery<CredentialUsage[]>({
+    queryKey: ['credential-usage', service ? 'service' : 'user', id],
+    queryFn: ({ signal }) =>
+      apiRequest<CredentialUsage[]>(`/credentials/${service ? 'service/' : ''}${id}/usage`, { signal }),
+    enabled: id != null,
+    // Asked again each time the delete dialog opens: usage changes as jobs run.
+    gcTime: 0,
+  });
+}
+
 // ── Secret Variables ───────────────────────────────────────────────────────
 
 /** `enabled` false skips the request (the list is admin only). */

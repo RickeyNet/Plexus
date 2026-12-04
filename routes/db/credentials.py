@@ -23,6 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.change_events import tracks_changes
+from routes.db.jobs import job_finished_condition
 
 __all__ = [
     "get_all_secret_variables",
@@ -37,6 +38,9 @@ __all__ = [
     "create_credential",
     "delete_credential",
     "update_credential",
+    "CREDENTIAL_USAGE_ITEM_LIMIT",
+    "credential_usage",
+    "clear_finished_job_credentials",
 ]
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -306,14 +310,187 @@ async def create_credential(
         await db.close()
 
 
+async def clear_finished_job_credentials(conn, *, cred_id: int | None = None, owner_id: int | None = None) -> int:
+    """On ``conn`` (the caller's transaction), clear the credential of the
+    finished jobs that use credential ``cred_id`` (or any credential of user
+    ``owner_id``), so the credential can be deleted while the jobs keep their
+    history. A job awaiting approval, queued or running keeps its credential:
+    the foreign key then refuses the delete, so the job never runs with
+    another credential. Returns the number of jobs cleared."""
+    finished_sql, finished_params = job_finished_condition()
+    if cred_id is not None:
+        target, arg = "credential_id = ?", int(cred_id)
+    elif owner_id is not None:
+        target, arg = "credential_id IN (SELECT id FROM credentials WHERE owner_id = ?)", int(owner_id)
+    else:
+        raise ValueError("clear_finished_job_credentials needs cred_id or owner_id")
+    cursor = await conn.execute(
+        f"UPDATE jobs SET credential_id = NULL WHERE {target} AND {finished_sql}",  # nosec B608 - fixed clauses, values bound
+        (arg, *finished_params),
+    )
+    return cursor.rowcount or 0
+
+
 @tracks_changes("credential", "delete", id_arg="cred_id")
 async def delete_credential(cred_id: int):
+    """Delete a credential. Finished jobs that used it lose the reference
+    (``clear_finished_job_credentials``) in the same transaction; a job that
+    is not finished still refuses the delete (foreign key)."""
     db = await _dbcore.get_db()
     try:
+        await clear_finished_job_credentials(db, cred_id=cred_id)
         await db.execute("DELETE FROM credentials WHERE id = ?", (cred_id,))
         await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()
+
+
+# ── Where a credential is used ──────────────────────────────────────────────
+
+# How many records ``credential_usage`` names per kind (the count is exact).
+CREDENTIAL_USAGE_ITEM_LIMIT = 10
+
+# Upgrade campaign statuses after which the campaign does not run again.
+_CAMPAIGN_FINISHED_STATUSES = ("cancelled", "activate_complete", "verify_complete")
+
+
+def _usage_sources() -> tuple[tuple[str, str, str, str, str, tuple], ...]:
+    """``(kind, label, effect, source, item columns, extra params)`` for each
+    table that refers to a credential. ``source`` is a fixed ``FROM ... WHERE``
+    clause whose first placeholder is the credential id, followed by the
+    extra params; the first item column is the record id. No item columns:
+    the count only."""
+    active_sql, active_params = job_finished_condition("j.status", finished=False)
+    done_sql, done_params = job_finished_condition()
+    return (
+        (
+            "active_jobs",
+            "Queued or running jobs",
+            "blocks",
+            f"jobs j LEFT JOIN playbooks p ON p.id = j.playbook_id WHERE j.credential_id = ? AND {active_sql}",
+            "j.id, '#' || CAST(j.id AS TEXT) || ' ' || COALESCE(p.name, '') AS name, j.status, j.inventory_group_id, j.host_ids, j.ad_hoc_ips, "
+            "j.dynamic_group_id, j.launched_by",
+            active_params,
+        ),
+        (
+            "backup_policies",
+            "Configuration backup policies",
+            "deleted",
+            "config_backup_policies WHERE credential_id = ?",
+            "id, name, group_id",
+            (),
+        ),
+        (
+            "compliance_assignments",
+            "Compliance profile assignments",
+            "deleted",
+            "compliance_profile_assignments a JOIN compliance_profiles p ON p.id = a.profile_id "
+            "LEFT JOIN inventory_groups g ON g.id = a.group_id WHERE a.credential_id = ?",
+            "a.id, p.name || ' (' || COALESCE(g.name, '') || ')' AS name, a.group_id",
+            (),
+        ),
+        (
+            "deployments",
+            "Deployments",
+            "deleted",
+            "deployments WHERE credential_id = ?",
+            "id, name, group_id, host_ids",
+            (),
+        ),
+        ("finished_jobs", "Finished jobs", "cleared", f"jobs WHERE credential_id = ? AND {done_sql}", "", done_params),
+        ("git_sources", "Git sources", "cleared", "git_sources WHERE credential_id = ?", "id, name", ()),
+        ("sync_connections", "Sync connections", "cleared", "sync_connections WHERE credential_id = ?", "id, name", ()),
+        (
+            "inventory_groups",
+            "Inventory groups that remember it for discovery",
+            "cleared",
+            "inventory_groups WHERE discovery_credential_id = ?",
+            "id, name, id AS group_id",
+            (),
+        ),
+        (
+            "fdm_hosts",
+            "Hosts read through the FDM API",
+            "breaks",
+            "hosts WHERE fdm_credential_id = ?",
+            "id, hostname AS name, group_id",
+            (),
+        ),
+        (
+            "lab_devices",
+            "Lab devices",
+            "breaks",
+            "lab_devices WHERE runtime_credential_id = ?",
+            "id, hostname AS name, source_host_id",
+            (),
+        ),
+    )
+
+
+def _campaign_credential_id(options: object) -> int | None:
+    """The ``credential_id`` of an upgrade campaign's stored ``options``."""
+    try:
+        data = json.loads(options) if isinstance(options, str) else options
+        value = data.get("credential_id") if isinstance(data, dict) else None
+        return int(value) if value is not None else None
+    except TypeError, ValueError:
+        return None
+
+
+async def credential_usage(cred_id: int) -> list[dict]:
+    """Every kind of record that refers to credential ``cred_id``, one entry
+    per kind with at least one: ``kind``, ``label``, ``count`` (exact),
+    ``effect`` of deleting the credential (``blocks``: the delete is refused
+    while these exist; ``deleted`` with it; ``cleared``: kept without it;
+    ``breaks``: kept pointing at a credential that no longer exists) and
+    ``items``, at most ``CREDENTIAL_USAGE_ITEM_LIMIT`` rows with ``id`` and
+    ``name`` plus the fields that place the record in the object scope
+    (group, hosts); finished jobs are counted only. Finished upgrade
+    campaigns are left out. Never a secret or a username."""
+    out: list[dict] = []
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        for kind, label, effect, source, columns, extra in _usage_sources():
+            params = (int(cred_id), *extra)
+            cursor = await db.execute(f"SELECT COUNT(*) FROM {source}", params)  # nosec B608 - fixed clauses
+            count = int((await cursor.fetchone())[0] or 0)
+            if not count:
+                continue
+            items: list[dict] = []
+            if columns:
+                cursor = await db.execute(
+                    f"SELECT {columns} FROM {source} ORDER BY 1 LIMIT ?",  # nosec B608 - fixed clauses
+                    (*params, CREDENTIAL_USAGE_ITEM_LIMIT),
+                )
+                items = rows_to_list(await cursor.fetchall())
+            out.append({"kind": kind, "label": label, "count": count, "effect": effect, "items": items})
+        marks = ",".join("?" * len(_CAMPAIGN_FINISHED_STATUSES))
+        cursor = await db.execute(
+            f"SELECT id, name, options FROM upgrade_campaigns WHERE status NOT IN ({marks}) "  # nosec B608 - fixed marks
+            "AND options LIKE ? ORDER BY id",
+            (*_CAMPAIGN_FINISHED_STATUSES, "%credential_id%"),
+        )
+        campaigns = [
+            {"id": r["id"], "name": r["name"]}
+            for r in rows_to_list(await cursor.fetchall())
+            if _campaign_credential_id(r.get("options")) == int(cred_id)
+        ]
+    finally:
+        await db.close()
+    if campaigns:
+        out.append(
+            {
+                "kind": "upgrade_campaigns",
+                "label": "Upgrade campaigns that are not finished",
+                "count": len(campaigns),
+                "effect": "breaks",
+                "items": campaigns[:CREDENTIAL_USAGE_ITEM_LIMIT],
+            }
+        )
+    return out
 
 
 @tracks_changes("credential", "update", id_arg="cred_id")
