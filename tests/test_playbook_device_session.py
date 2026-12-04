@@ -11,7 +11,10 @@ Every name and address below is invented.
 
 from __future__ import annotations
 
+import asyncio
 import importlib
+import re
+import threading
 
 import pytest
 import templates.playbooks  # noqa: F401 - registers the tasks
@@ -56,6 +59,7 @@ class FakeConn:
         # Per method: what the device sends before each failing call.
         self.failures: dict[str, list[str]] = {}
         self.disconnected = False
+        self.enable_check_threads: list[int] = []
 
     def device_sends(self, text: str) -> None:
         if self.log is not None:
@@ -77,6 +81,8 @@ class FakeConn:
         return [(arg, kw) for called, arg, kw in self.calls if called == name]
 
     def check_enable_mode(self) -> bool:
+        # A blocking read in Netmiko: it must not run on the event loop.
+        self.enable_check_threads.append(threading.get_ident())
         return True
 
     def find_prompt(self) -> str:
@@ -336,6 +342,154 @@ async def test_session_log_says_when_it_is_cut(device, monkeypatch):
     monkeypatch.setattr(common, "_TRANSCRIPT_BYTES", 16)
     events = await _session(_show_version, {"session_log": True})
     assert events[-1].message.startswith("Device session (the end of it; the start was dropped):\n")
+
+
+# ── A silent step ────────────────────────────────────────────────────────────
+
+# The heartbeat interval in these tests; a slow step lasts several of them.
+BEAT = 0.03
+WAITING = re.compile(r"Still waiting for sw1 \(192\.0\.2\.21\) to answer: \d+s so far\.")
+
+
+@pytest.fixture
+def heartbeat(monkeypatch):
+    monkeypatch.setattr(common, "SESSION_HEARTBEAT_SECONDS", BEAT)
+
+
+def _is_heartbeat(event) -> bool:
+    return event.message.startswith("Still waiting for ")
+
+
+async def _slow_show(pb, session):
+    await asyncio.sleep(BEAT * 5)
+    output = await session.show("show version")
+    yield pb.log_info(output, host="sw1")
+
+
+async def test_a_silent_step_gets_waiting_lines_before_its_event(device, heartbeat):
+    events = await _session(_slow_show)
+
+    beats = [e for e in events if _is_heartbeat(e)]
+    assert len(beats) >= 2
+    assert events[0].level == "success"
+    assert events[1 : 1 + len(beats)] == beats
+    assert events[-1].message == "<send_command>"
+    for beat in beats:
+        assert (beat.level, beat.host) == ("info", "sw1")
+        assert WAITING.fullmatch(beat.message)
+        # The executor counts a device as done from this text.
+        assert "Finished processing" not in beat.message
+
+    # A step that answers in time gets none.
+    events = await _session(_show_version)
+    assert not [e for e in events if _is_heartbeat(e)]
+
+
+async def test_waiting_line_quotes_the_device_only_with_the_session_log(device, heartbeat):
+    events = await _session(_slow_show, {"session_log": True})
+    beat = next(e for e in events if _is_heartbeat(e))
+    first_line, _, rest = beat.message.partition("\n")
+    assert WAITING.fullmatch(first_line)
+    assert rest == "Last output from the device:\nExample banner\nsw1#"
+
+    events = await _session(_slow_show)
+    beat = next(e for e in events if _is_heartbeat(e))
+    assert "\n" not in beat.message and "Example banner" not in beat.message
+
+
+async def test_a_failure_after_waiting_lines_is_the_same_device_error(device, heartbeat):
+    device.prepare = staticmethod(
+        lambda conn: conn.failures.update(send_command=["show version\nDestination filename [example]? "])
+    )
+    expected = (await _session(_show_version))[-1]
+
+    events = await _session(_slow_show)
+
+    assert [e.level for e in events if not _is_heartbeat(e)] == ["success", "error"]
+    assert any(_is_heartbeat(e) for e in events)
+    assert events[-1].level == "error"
+    assert events[-1].message == expected.message
+
+
+async def test_notices_still_come_before_the_event_that_follows_them(device, heartbeat):
+    answered = "show version\nExample Software, Version 1.0\nsw1#"
+    device.prepare = staticmethod(lambda conn: conn.failures.update(send_command=[answered]))
+
+    async def show_then_wait(pb, session):
+        output = await session.show("show version")
+        await asyncio.sleep(BEAT * 4)
+        yield pb.log_info(output, host="sw1")
+
+    events = [e for e in await _session(show_then_wait) if not _is_heartbeat(e)]
+
+    assert [e.level for e in events] == ["success", "warn", "info"]
+    assert "show version" in events[1].message
+
+
+async def test_cancelling_the_job_during_a_step_leaves_nothing_running(device, heartbeat):
+    started = asyncio.Event()
+    step_cancelled = asyncio.Event()
+    events: list = []
+
+    async def never_answers(pb, session):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            step_cancelled.set()
+            raise
+        yield pb.log_info("never", host="sw1")
+
+    async def consume():
+        pb = _Task()
+        pb.inputs = {}
+        async for ev in common.run_device_session(
+            pb, IP, "sw1", "cisco_ios", CREDENTIALS, lambda session: never_answers(pb, session)
+        ):
+            events.append(ev)
+
+    job = asyncio.create_task(consume())
+    await started.wait()
+    await asyncio.sleep(BEAT * 3)
+    job.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+
+    assert step_cancelled.is_set()
+    assert any(_is_heartbeat(e) for e in events)
+    assert device.conn.disconnected
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_closing_the_session_early_during_a_step_leaves_nothing_running(device, heartbeat):
+    step_cancelled = asyncio.Event()
+
+    async def never_answers(pb, session):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            step_cancelled.set()
+            raise
+        yield pb.log_info("never", host="sw1")
+
+    pb = _Task()
+    pb.inputs = {}
+    session = common.run_device_session(
+        pb, IP, "sw1", "cisco_ios", CREDENTIALS, lambda session: never_answers(pb, session)
+    )
+    assert (await anext(session)).level == "success"
+    assert _is_heartbeat(await anext(session))
+    await session.aclose()
+
+    assert step_cancelled.is_set()
+    assert device.conn.disconnected
+    assert asyncio.all_tasks() == {asyncio.current_task()}
+
+
+async def test_enable_mode_check_does_not_block_the_event_loop(device):
+    await _session(_show_version)
+    threads = device.conn.enable_check_threads
+    assert threads and threading.get_ident() not in threads
 
 
 # ── The inputs ───────────────────────────────────────────────────────────────

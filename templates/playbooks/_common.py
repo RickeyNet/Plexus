@@ -13,8 +13,9 @@ would otherwise be copy-pasted across every playbook:
 * ``run_device_session``, the way a task works on one device: it
   connects, hands the task a ``DeviceSession`` (longer time limits than
   Netmiko's, a second reading of a show command the device did answer),
-  reports a failure as that device's error line and, when the job asks
-  for it, adds the record of the session to the job log,
+  reports a failure as that device's error line, says the device is still
+  being waited for while a step is silent and, when the job asks for it,
+  adds the record of the session to the job log,
 * a ``pin_snmp_engine_id`` helper used by the SNMP-touching playbooks
   to keep SNMPv3 keys valid across config changes,
 * a ``simulate_connect`` helper that mimics a real connection (with an
@@ -28,6 +29,7 @@ simply remove the boilerplate so each playbook's file shows what is
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import random
 import re
@@ -84,6 +86,11 @@ _TRANSCRIPT_BYTES = 256 * 1024
 # How much of the device's last output an error line quotes.
 _ERROR_TAIL_LINES = 5
 _ERROR_TAIL_CHARS = 600
+
+# A device step can take minutes (a save may wait SAVE_READ_TIMEOUT twice).
+# While it does, the device gets a line in the job log this often, so that
+# the job does not look stuck.
+SESSION_HEARTBEAT_SECONDS = 30
 
 SESSION_LOG_INPUT = "session_log"
 RELAXED_INPUT = "relaxed_matching"
@@ -194,7 +201,7 @@ async def connect_device(
     if conn is not None:
         try:
             # Many show/config commands require enable mode; promote if needed.
-            if not conn.check_enable_mode():
+            if not await asyncio.to_thread(conn.check_enable_mode):
                 await asyncio.to_thread(conn.enable)
             # Strip the trailing prompt char so the success message is clean.
             prompt = (await asyncio.to_thread(conn.find_prompt)).replace("#", "").replace(">", "").strip()
@@ -249,6 +256,13 @@ class SessionRecord(io.BufferedIOBase):
             data = bytes(self._data[-(self.written - since) :]) if self.written > since else b""
         text = data.decode("utf-8", errors="replace")
         return text.replace("\r\n", "\n").replace("\r", "").rstrip()
+
+    def last_output(self) -> str:
+        """The end of the record as the lines that follow a log message
+        (its last ``_ERROR_TAIL_LINES`` lines, at most ``_ERROR_TAIL_CHARS``);
+        empty when the device sent nothing."""
+        last = "\n".join(self.text().splitlines()[-_ERROR_TAIL_LINES:])[-_ERROR_TAIL_CHARS:]
+        return f"\nLast output from the device:\n{last}" if last else ""
 
     def event(self, pb: BasePlaybook, hostname: str) -> LogEvent | None:
         """The whole record as one job log line; ``None`` when the device
@@ -388,10 +402,47 @@ class DeviceSession:
         if timed_out and not self._relaxed and self._answered():
             hint = f" The device's last output is a prompt: '{_RELAXED_LABEL}' at launch may help."
         message = f"Error configuring {self.hostname} ({self.ip}){unsaved}: {detail}.{hint}"
-        last = "\n".join(self.record.text().splitlines()[-_ERROR_TAIL_LINES:])[-_ERROR_TAIL_CHARS:]
-        if last:
-            message += f"\nLast output from the device:\n{last}"
-        return self._pb.log_error(message, host=self.hostname)
+        return self._pb.log_error(message + self.record.last_output(), host=self.hostname)
+
+
+async def _with_heartbeat(
+    events: AsyncGenerator[LogEvent],
+    interval: float,
+    beat: Callable[[int], LogEvent],
+) -> AsyncGenerator[LogEvent]:
+    """The events of ``events``, with ``beat(seconds)`` in between each time
+    ``events`` has produced nothing for ``interval`` seconds (``seconds``
+    since its last event, or since it started).
+
+    One step of ``events`` runs as a task that each heartbeat waits on
+    again, never a second one beside it. An error of ``events`` is raised
+    here as it is. When this generator is closed or cancelled while a step
+    runs, the step is cancelled and awaited and ``events`` is closed, so
+    that nothing is left running.
+    """
+    loop = asyncio.get_running_loop()
+    last = loop.time()
+    step: asyncio.Future[LogEvent] | None = None
+    try:
+        while True:
+            step = asyncio.ensure_future(anext(events))
+            while not (await asyncio.wait({step}, timeout=interval))[0]:
+                yield beat(int(loop.time() - last))
+            done, step = step, None
+            try:
+                event = done.result()
+            except StopAsyncIteration:
+                return
+            last = loop.time()
+            yield event
+    finally:
+        if step is not None:
+            step.cancel()
+            # Its outcome no longer matters; retrieving it keeps asyncio from
+            # warning that an exception was never retrieved.
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await step
+        await events.aclose()
 
 
 async def run_device_session(
@@ -405,13 +456,24 @@ async def run_device_session(
     """Connect to one device and run ``work(session)`` on it.
 
     ``work`` is an async generator of the task's log events. An error it
-    raises ends this device only, as the device's error line. The job's
-    inputs ``SESSION_INPUTS`` choose relaxed prompt matching and whether
-    the record of the session is added to the job log.
+    raises ends this device only, as the device's error line. While it is
+    silent for ``SESSION_HEARTBEAT_SECONDS``, an info line says the device
+    is still being waited for. The job's inputs ``SESSION_INPUTS`` choose
+    relaxed prompt matching and whether the record of the session is added
+    to the job log; with the record on, the waiting line also quotes the
+    end of it.
     """
     options = pb.inputs or {}
     relaxed = bool(options.get(RELAXED_INPUT))
     record = SessionRecord()
+
+    def still_waiting(seconds: int) -> LogEvent:
+        message = f"Still waiting for {hostname} ({ip}) to answer: {seconds}s so far."
+        # Device output only on the operator's opt-in: it can hold secrets.
+        if options.get(SESSION_LOG_INPUT):
+            message += record.last_output()
+        return pb.log_info(message, host=hostname)
+
     async with connect_device(pb, ip, hostname, device_type, credentials, record=record, relaxed=relaxed) as (
         conn,
         events,
@@ -421,10 +483,14 @@ async def run_device_session(
         if conn is not None:
             session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed)
             try:
-                async for ev in work(session):
-                    for notice in session.take_notices():
-                        yield notice
-                    yield ev
+                # Closed here, not left to the garbage collector, when the job
+                # is cancelled or the caller stops early: a step may be running.
+                steps = _with_heartbeat(work(session), SESSION_HEARTBEAT_SECONDS, still_waiting)
+                async with contextlib.aclosing(steps):
+                    async for ev in steps:
+                        for notice in session.take_notices():
+                            yield notice
+                        yield ev
             except Exception as exc:  # noqa: BLE001 - reported against this device
                 yield session.error_event(exc)
             for notice in session.take_notices():

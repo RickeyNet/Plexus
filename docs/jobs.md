@@ -330,6 +330,13 @@ states the mode (`DRY-RUN` or `LIVE MODE`). When the job ends a `[Job Complete]`
 with the status the job ended in. For the
 stream protocol see [WebSocket usage](websocket-usage.md).
 
+A device that takes long over one step is not silent: every 30 seconds
+without a new line, the built-in tasks add
+`Still waiting for <device> to answer`, with the time so far. With **Log the
+device session** on, that line ends with the device's last output, which
+shows what the device is waiting for (see
+[Device sessions of the built-in tasks](#device-sessions-of-the-built-in-tasks)).
+
 ### The summary at the end of the log
 
 A Python task's log ends with a summary of its devices:

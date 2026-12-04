@@ -165,6 +165,10 @@ class SetBanner(BasePlaybook):
 - `SESSION_INPUTS` adds **Log the device session** and **Relaxed prompt
   matching** to the launch dialog. `run_device_session` reads them from
   `self.inputs`; leave them out and both stay off.
+- While `work` yields nothing for 30 seconds, `run_device_session` adds an
+  info line, `Still waiting for <device> to answer`, and repeats it every 30
+  seconds until the step ends. Yield a line of your own before a slow step
+  (`Saving running config ...`) so the log says which step it is.
 
 ## Simulation Mode
 
