@@ -216,14 +216,16 @@ inside a VPC; see [path-trace.md](path-trace.md).
 
 ### IPAM
 
-The connected subnets, static route destinations and address pools also
+The connected subnets (the subnet of each FTD interface, which the FTD is
+the gateway of) and address pools also
 appear on the **IPAM** page as subnets of source **topology** (provider
 Cisco FMC), with the devices that hold them. The address pools are owned
 ranges: a pool carved out of a VPC's range, or handed out by two headends of
 different boxes, is listed under **Overlapping Ranges** (see the [Meraki
-guide](meraki-topology.md#ipam)). Connected subnets and routes are listed
-but, like a Meraki static route, are not owned ranges, so the subnet an FTDv
-sits in does not count as an overlap with its own VPC.
+guide](meraki-topology.md#ipam)). Connected subnets are listed
+but are not owned ranges, so the subnet an FTDv
+sits in does not count as an overlap with its own VPC. Static route
+destinations are not listed on the IPAM page.
 
 ## What is collected
 

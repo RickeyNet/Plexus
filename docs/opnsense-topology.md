@@ -320,7 +320,8 @@ connection: one warning, and the tunnels keep their phase 1 state.
 ### Search, Path Mode and IPAM
 
 The connected subnets and static routes join the subnet index, so they can
-be picked in **Path Mode** and appear on the **IPAM** page as subnets of
+be picked in **Path Mode**. The connected subnets (not the static routes)
+also appear on the **IPAM** page as subnets of
 source **topology**, owned by the firewall; its DNS names and DHCP
 reservations are allocations under them (see
 [DNS names and DHCP reservations](#dns-names-and-dhcp-reservations)). Once the firewall is an

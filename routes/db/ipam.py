@@ -16,6 +16,8 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from netcontrol.prefix_index import PrefixIndex
+
 import routes.database as _dbcore
 from routes.database import (
     _LOGGER,
@@ -144,6 +146,11 @@ def _ip_in_reservation(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, rsv:
 # the subnets carved out of one. Only these take part in overlap detection,
 # so a VPC and its own subnets are not reported against each other.
 _CLOUD_CONTAINER_TYPES = ("vpc", "vnet")
+# The only cloud resources whose range is a subnet of the address space: a
+# network and the subnets carved out of it. Any other resource with a range
+# (a route's destination, a rule of a security group or a network ACL) only
+# refers to addresses and is never listed.
+_CLOUD_SUBNET_TYPES = (*_CLOUD_CONTAINER_TYPES, "subnet")
 # Topology subnet kinds that are address space a site owns. Static routes and
 # the subnets behind a VPN peer are routes to someone else's space and are
 # listed but not checked for overlaps (a hub's summary route legitimately
@@ -228,9 +235,25 @@ async def get_ipam_overview(
     group_ids: Iterable[int] | None = None,
     prefix_scope: tuple[str, tuple] | None = None,
     allocation_scope: tuple[str, tuple] | None = None,
+    preview: int | None = _PREVIEW,
+    include_inferred: bool = True,
 ) -> dict:
     """Return a merged IPAM overview across inventory, cloud, external and
     topology sources.
+
+    On-prem subnets are the networks inventory devices have an interface
+    address in (an SVI, a routed port: ``interface_addresses``, read from
+    their stored configurations; never a /32 or /128) and the network of a
+    host address stored with its prefix. An inventory host is counted in the
+    most specific subnet of any source that holds its address (in its VRF;
+    cloud and topology subnets have none), which makes it an address in
+    use there, not a holder of the subnet. Only a host that no subnet holds
+    is given a guessed one (/24, /64): such a subnet is ``inferred`` and is
+    listed with ``include_inferred`` only; ``summary.unplaced_host_count``
+    counts those hosts either way.
+
+    ``preview``: how many gateway, cloud resource and topology site names
+    each subnet lists (``None``: every one, for an export).
 
     Object scope (``netcontrol.object_scope``; ``None``: no filter):
     ``group_ids`` keeps the hosts of those inventory groups,
@@ -238,10 +261,16 @@ async def get_ipam_overview(
     prefixes (alias ``p``) and allocations (alias ``a``) kept.
 
     ``topology_subnets`` are the rows of the topology subnet index (Meraki
-    VLANs, single LANs, SVIs and static routes, Cato network ranges, FMC and
-    Panorama connected subnets, static routes and VPN address pools), each with
+    VLANs, single LANs and SVIs, Cato and Appgate network ranges, the
+    connected subnets of FMC, Panorama and OPNsense firewalls and VPN address
+    pools), each with
     ``org_ref``, ``org_name`` and ``provider``; ``None`` leaves topology out.
     They have no VRF and are keyed with vrf="", like cloud resources.
+
+    Of the cloud resources only networks (a VPC, a VNet) and their subnets
+    are listed; each subnet names the ``cloud_providers``,
+    ``topology_providers`` and ``external_providers`` (IPAM source
+    providers) that hold it.
     """
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -279,25 +308,43 @@ async def get_ipam_overview(
         # rescan every host for each duplicate address.
         ip_host_count: dict[tuple[str, str], int] = {}
 
-        for row in host_rows:
-            ip = row["ip_address"].strip().split("/")[0]
-            group = row["group_name"]
-            vrf = (row.get("vrf_name") or "").strip()
-            vlan = (row.get("vlan_id") or "").strip()
-            sn = _infer_subnet(ip)
-            if sn is None:
+        # ── 1b. The subnets inventory devices are a gateway of ──────────────
+        # The network of every address a stored configuration puts on an
+        # interface (an SVI, a routed port). A host address (a loopback) is
+        # no subnet.
+        cursor = await db.execute(
+            """SELECT a.network, a.vrf_name, a.interface, a.svi_vid, h.hostname, g.name AS group_name
+               FROM interface_addresses a
+               JOIN hosts h ON h.id = a.host_id
+               JOIN inventory_groups g ON h.group_id = g.id
+               WHERE a.network != ''"""
+            + (" AND h.group_id = ?" if group_id is not None else "")
+            + scope_and
+            + " ORDER BY lower(h.hostname), a.interface, a.id",  # nosec B608 - placeholders only
+            (*((group_id,) if group_id is not None else ()), *scope_params),
+        )
+        interface_keys: set[tuple[str, str]] = set()
+        gateway_names: dict[tuple[str, str], dict[str, None]] = {}
+        gateway_groups: dict[tuple[str, str], set[str]] = {}
+        for row in rows_to_list(await cursor.fetchall()):
+            try:
+                net = ipaddress.ip_network(str(row.get("network") or "").strip(), strict=False)
+            except ValueError:
                 continue
-            key = (sn, vrf)
-            subnet_hosts.setdefault(key, []).append({"ip": ip, "group": group, "vrf": vrf, "vlan": vlan})
-            if vlan:
-                subnet_vlans.setdefault(key, set()).add(vlan)
-            ip_groups.setdefault((vrf, ip), set()).add(group)
-            ip_host_count[(vrf, ip)] = ip_host_count.get((vrf, ip), 0) + 1
+            if net.prefixlen == net.max_prefixlen:
+                continue
+            k = (str(net), (row.get("vrf_name") or "").strip())
+            interface_keys.add(k)
+            gateway_names.setdefault(k, {})[f"{row['hostname']} ({row['interface']})"] = None
+            gateway_groups.setdefault(k, set()).add(row["group_name"])
+            if int(row.get("svi_vid") or 0):
+                subnet_vlans.setdefault(k, set()).add(str(row["svi_vid"]))
 
         # ── 2. Cloud resources (no VRF concept - keyed with vrf="") ─────────
         cloud_keys: set[tuple[str, str]] = set()
         subnet_cloud_count: dict[tuple[str, str], int] = {}
         cloud_names: dict[tuple[str, str], list[str]] = {}
+        cloud_providers: dict[tuple[str, str], set[str]] = {}
         # Ranges checked for overlaps: cloud containers and owned topology subnets.
         owned_ranges: list[dict] = []
 
@@ -312,6 +359,8 @@ async def get_ipam_overview(
             )
             cloud_rows = rows_to_list(await cursor.fetchall())
             for row in cloud_rows:
+                if str(row.get("resource_type") or "").lower() not in _CLOUD_SUBNET_TYPES:
+                    continue
                 cidr = str(row.get("cidr") or "").strip()
                 try:
                     net = ipaddress.ip_network(cidr, strict=False)
@@ -324,8 +373,10 @@ async def get_ipam_overview(
                 name = str(row.get("name") or row.get("resource_uid") or "").strip()
                 if name:
                     cloud_names.setdefault(k, []).append(name)
+                provider = str(row.get("provider") or "")
+                if provider:
+                    cloud_providers.setdefault(k, set()).add(provider)
                 if str(row.get("resource_type") or "").lower() in _CLOUD_CONTAINER_TYPES:
-                    provider = str(row.get("provider") or "")
                     account = str(row.get("account_name") or "")
                     owned_ranges.append(
                         {
@@ -350,9 +401,14 @@ async def get_ipam_overview(
             if not isinstance(row, dict):
                 continue
             try:
-                sn = str(ipaddress.ip_network(str(row.get("cidr") or "").strip(), strict=False))
+                net = ipaddress.ip_network(str(row.get("cidr") or "").strip(), strict=False)
             except ValueError:
                 continue
+            # One address (a loopback, a tunnel interface, a host range) is
+            # no subnet, as for the interfaces of inventory devices above.
+            if net.prefixlen == net.max_prefixlen:
+                continue
+            sn = str(net)
             k = (sn, "")
             kind = str(row.get("kind") or "")
             name = str(row.get("name") or "").strip()
@@ -392,6 +448,7 @@ async def get_ipam_overview(
         external_keys: set[tuple[str, str]] = set()
         local_keys: set[tuple[str, str]] = set()
         key_vlans: dict[tuple[str, str], set[str]] = {}
+        external_providers: dict[tuple[str, str], set[str]] = {}
         subnet_ext_prefix_count: dict[tuple[str, str], int] = {}
         subnet_ext_alloc_count: dict[tuple[str, str], int] = {}
 
@@ -418,6 +475,7 @@ async def get_ipam_overview(
                     local_keys.add(k)
                 else:
                     external_keys.add(k)
+                    external_providers.setdefault(k, set()).add(str(row["provider"] or ""))
                     subnet_ext_prefix_count[k] = subnet_ext_prefix_count.get(k, 0) + 1
 
             cursor = await db.execute(
@@ -446,18 +504,72 @@ async def get_ipam_overview(
             sn = str(row.get("subnet") or "")
             subnet_reserved[sn] = subnet_reserved.get(sn, 0) + max(0, span)
 
+        # ── 3c. Inventory hosts, each into the subnet that holds it ─────────
+        # A host address stored with its prefix names its own subnet.
+        stated: dict[int, tuple[str, str]] = {}
+        for position, row in enumerate(host_rows):
+            raw = row["ip_address"].strip()
+            if "/" not in raw:
+                continue
+            try:
+                net = ipaddress.ip_interface(raw).network
+            except ValueError:
+                continue
+            if net.prefixlen < net.max_prefixlen:
+                stated[position] = (str(net), (row.get("vrf_name") or "").strip())
+        stated_keys = set(stated.values())
+        known_keys = interface_keys | stated_keys | cloud_keys | topology_keys | external_keys | local_keys
+        by_vrf: dict[str, list[tuple[Any, tuple[str, str]]]] = {}
+        for k in sorted(known_keys):
+            try:
+                by_vrf.setdefault(k[1], []).append((ipaddress.ip_network(k[0], strict=False), k))
+            except ValueError:
+                continue
+        holding = {vrf: PrefixIndex(entries) for vrf, entries in by_vrf.items()}
+
+        for position, row in enumerate(host_rows):
+            ip = row["ip_address"].strip().split("/")[0]
+            group = row["group_name"]
+            vrf = (row.get("vrf_name") or "").strip()
+            vlan = (row.get("vlan_id") or "").strip()
+            guess = _infer_subnet(ip)
+            if guess is None:
+                continue
+            found = stated.get(position)
+            if found is None and vrf in holding:
+                found = holding[vrf].match(ipaddress.ip_address(ip))
+            key = found or (guess, vrf)
+            subnet_hosts.setdefault(key, []).append({"ip": ip, "group": group, "vrf": vrf, "vlan": vlan})
+            if vlan:
+                subnet_vlans.setdefault(key, set()).add(vlan)
+            ip_groups.setdefault((vrf, ip), set()).add(group)
+            ip_host_count[(vrf, ip)] = ip_host_count.get((vrf, ip), 0) + 1
+
+        # A subnet only a guess says exists: the /24 or /64 of hosts that no
+        # subnet of any source holds.
+        inferred_keys = set(subnet_hosts) - known_keys
+        unplaced_hosts = sum(len(subnet_hosts[k]) for k in inferred_keys)
+        if not include_inferred:
+            for k in inferred_keys:
+                del subnet_hosts[k]
+                subnet_vlans.pop(k, None)
+            inferred_keys = set()
+
         # ── 4. Merge all (subnet, vrf) keys ─────────────────────────────────
-        inventory_keys = set(subnet_hosts.keys())
+        inventory_keys = interface_keys | stated_keys | inferred_keys
         all_keys: set[tuple[str, str]] = inventory_keys | cloud_keys | external_keys | local_keys | topology_keys
-        # Exact overlap is now inventory∩cloud per (subnet, vrf); cloud always vrf=""
-        exact_overlaps = {sn for (sn, v) in inventory_keys if (sn, "") in cloud_keys and v == ""}
+        # A cloud CIDR that inventory hosts or a device interface are in too
+        # (cloud subnets have no VRF).
+        exact_overlaps = {sn for (sn, v) in (inventory_keys | set(subnet_hosts)) if (sn, "") in cloud_keys and v == ""}
 
         subnets_out: list[dict] = []
         for k in sorted(all_keys):
             sn, vrf = k
             hosts_in = subnet_hosts.get(k, [])
             unique_ips = {h["ip"] for h in hosts_in}
-            group_names = sorted({h["group"] for h in hosts_in})
+            group_names = sorted({h["group"] for h in hosts_in} | gateway_groups.get(k, set()))
+            gateways_all = list(gateway_names.get(k, {}))
+            gateways_preview = gateways_all[:preview]
             vlans = sorted(
                 subnet_vlans.get(k, set()) | key_vlans.get(k, set()) | topology_vlans.get(k, set()),
                 key=lambda v: (not v.isdigit(), int(v) if v.isdigit() else 0, v),
@@ -485,8 +597,10 @@ async def get_ipam_overview(
             used = len(unique_ips)
             reserved = min(subnet_reserved.get(sn, 0), usable)
             utilization_pct = round((used / usable * 100), 1) if usable else 0.0
-            cloud_preview = cloud_names.get(k, [])
-            topology_preview = topology_names.get(k, [])
+            cloud_all = cloud_names.get(k, [])
+            cloud_preview = cloud_all[:preview]
+            topology_all = topology_names.get(k, [])
+            topology_preview = topology_all[:preview]
             subnets_out.append(
                 {
                     "subnet": sn,
@@ -496,15 +610,22 @@ async def get_ipam_overview(
                     "vrf_name": vrf,
                     "vlan_ids": vlans,
                     "inventory_host_count": len(hosts_in),
+                    # The devices with an interface in the subnet: "core-sw-01 (Vlan10)".
+                    "gateway_count": len(gateways_all),
+                    "gateways_preview": gateways_preview,
+                    "gateway_preview_truncated": len(gateways_all) - len(gateways_preview),
+                    "inferred": k in inferred_keys,
                     "cloud_resource_count": subnet_cloud_count.get(k, 0),
-                    "cloud_resource_names_preview": cloud_preview[:_PREVIEW],
-                    "cloud_preview_truncated": max(0, len(cloud_preview) - _PREVIEW),
+                    "cloud_providers": sorted(cloud_providers.get(k, set())),
+                    "cloud_resource_names_preview": cloud_preview,
+                    "cloud_preview_truncated": len(cloud_all) - len(cloud_preview),
                     "topology_count": subnet_topology_count.get(k, 0),
-                    "topology_sites_preview": topology_preview[:_PREVIEW],
-                    "topology_preview_truncated": max(0, len(topology_preview) - _PREVIEW),
+                    "topology_sites_preview": topology_preview,
+                    "topology_preview_truncated": len(topology_all) - len(topology_preview),
                     "topology_providers": sorted(topology_providers.get(k, set())),
                     "overlap_count": subnet_overlap_count.get(sn, 0) if vrf == "" else 0,
                     "external_prefix_count": subnet_ext_prefix_count.get(k, 0),
+                    "external_providers": sorted(p for p in external_providers.get(k, set()) if p),
                     "external_allocation_count": subnet_ext_alloc_count.get(k, 0),
                     "group_names": group_names,
                     "source_types": src_types,
@@ -539,6 +660,8 @@ async def get_ipam_overview(
             "inventory_host_count": len(host_rows),
             "total_subnets": len(all_keys),
             "inventory_subnets": len(inventory_keys),
+            "inferred_subnets": len(inferred_keys),
+            "unplaced_host_count": unplaced_hosts,
             "cloud_subnets": len(cloud_keys),
             "topology_subnets": len(topology_keys),
             "local_subnets": len(local_keys),

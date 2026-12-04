@@ -179,6 +179,14 @@ def fitted_widths(columns: Sequence[str], rows: Iterable[Sequence[Any]]) -> list
     return [min(MAX_WIDTH, max(MIN_WIDTH, math.ceil((length + PADDING) * 4) / 4)) for length in longest]
 
 
+def capped(lines: Sequence[str], limit: int) -> list[str]:
+    """``lines`` cut to the first ``limit``, then a line that says how many
+    more there are: the names one cell lists."""
+    if len(lines) <= limit:
+        return list(lines)
+    return [*lines[:limit], f"... and {len(lines) - limit} more"]
+
+
 _HEADER = 1
 _CELL = 2
 _SHEET = 3

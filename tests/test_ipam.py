@@ -190,7 +190,10 @@ def test_ipam_overview_returns_subnets_and_duplicates(monkeypatch, request):
         summary = body["summary"]
         assert summary["inventory_host_count"] == 4
         assert summary["total_subnets"] == 3
-        assert summary["inventory_subnets"] == 2
+        # The 10.0.0.x hosts are addresses in the VPC's range; only the host
+        # stored with its prefix names an on-prem subnet.
+        assert summary["inventory_subnets"] == 1
+        assert summary["unplaced_host_count"] == 0 and summary["inferred_subnets"] == 0
         assert summary["cloud_subnets"] == 2
         assert summary["duplicate_ip_count"] == 1
         assert summary["exact_source_overlap_count"] == 1
@@ -240,6 +243,8 @@ def _topology_rows() -> list[dict]:
         row(8, "cato", "Denver", "10.0.0.128/25", "range", "Users (VLAN 20)", True),
         # A Cisco FMC remote access VPN pool on its own.
         row(9, "fmc", "ftdv-1", "10.250.0.0/22", "pool", "VPN pool Corp", None),
+        # One address on a tunnel interface: no subnet.
+        row(9, "fmc", "ftdv-1", "192.0.2.1/32", "connected", "Tunnel1 (vpn)", None),
         # Not a network.
         row(9, "fmc", "ftdv-1", "garbage", "pool", "VPN pool Broken", None),
     ]
@@ -324,10 +329,10 @@ def test_ipam_overview_lists_topology_subnets_and_overlaps(monkeypatch, request)
         assert subnet_map["10.0.0.128/25"]["vlan_ids"] == ["20"] and subnet_map["10.0.0.128/25"]["overlap_count"] == 1
         assert subnet_map["10.250.0.0/22"]["source_types"] == ["topology"]
         assert subnet_map["10.250.0.0/22"]["topology_providers"] == ["fmc"]
-        assert "garbage" not in subnet_map
+        assert "garbage" not in subnet_map and "192.0.2.1/32" not in subnet_map
         # Cloud rows now carry their resource names and VPC ranges are checked.
         vpc = subnet_map["10.0.0.0/24"]
-        assert vpc["source_types"] == ["inventory", "cloud"]
+        assert vpc["source_types"] == ["cloud"]
         assert vpc["cloud_resource_names_preview"] == ["prod-vpc"] and vpc["overlap_count"] == 1
         assert vpc["version"] == 4 and vpc["prefix_length"] == 24 and vpc["total_addresses"] == 256
         assert vpc["allocated_address_count"] == 2 and vpc["available_address_count"] == 252
@@ -359,8 +364,173 @@ def test_ipam_overview_group_filter_scopes_inventory_only(monkeypatch, request):
         assert subnet_map["10.0.0.0/24"]["inventory_host_count"] == 1
         assert subnet_map["10.0.0.0/24"]["group_names"] == ["IPAM Core"]
         assert body["duplicate_ips"] == []
+        # Only the subnets the group's hosts are in are listed, each with who
+        # holds it; the cloud subnet beside them is counted, not listed.
+        assert set(subnet_map) == {"10.0.0.0/24"}
+        assert subnet_map["10.0.0.0/24"]["used_by"] == ["AWS"]
+        assert body["summary"]["cloud_subnets"] == 2 and body["summary"]["total_subnets"] == 2
     finally:
         client._client.__exit__(None, None, None)
+
+
+def test_ipam_overview_names_who_holds_a_subnet_and_lists_cloud_networks_only(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    try:
+        import asyncio
+
+        asyncio.run(_seed_ipam_data())
+        asyncio.run(_seed_external_ipam_snapshot())
+
+        async def _referenced_ranges():
+            # Ranges a cloud resource only refers to: a route's destination,
+            # a rule of a security group and of a network ACL.
+            db = await db_module.get_db()
+            try:
+                for uid, kind, cidr in (
+                    ("route-1", "route_entry", "172.16.0.0/16"),
+                    ("sg-rule-1", "security_group", "203.0.113.0/24"),
+                    ("acl-1", "network_acl", "198.51.100.0/24"),
+                ):
+                    await db.execute(
+                        """INSERT INTO cloud_resources
+                           (account_id, provider, resource_uid, resource_type, name, region, cidr, metadata_json)
+                           VALUES (1, 'aws', ?, ?, ?, 'us-east-1', ?, '{}')""",
+                        (uid, kind, uid, cidr),
+                    )
+                await db.commit()
+            finally:
+                await db.close()
+
+        asyncio.run(_referenced_ranges())
+
+        async def _fake_topology_subnets():
+            return _topology_rows()
+
+        monkeypatch.setattr(ipam_routes, "topology_subnets", _fake_topology_subnets)
+        assert client.post("/api/ipam/prefixes", json={"subnet": "10.0.1.0/24"}).status_code == 201
+
+        body = client.get("/api/ipam/overview").json()
+        subnet_map = {item["subnet"]: item for item in body["subnets"]}
+        assert not {"172.16.0.0/16", "203.0.113.0/24", "198.51.100.0/24"} & set(subnet_map)
+        assert body["summary"]["cloud_subnets"] == 2
+
+        # Inventory hosts in a subnet are addresses in use, not a holder of it.
+        assert subnet_map["10.0.0.0/24"]["used_by"] == ["AWS", "NetBox"]
+        assert subnet_map["10.0.0.0/24"]["inventory_host_count"] == 3
+        assert subnet_map["10.0.0.0/24"]["cloud_providers"] == ["aws"]
+        assert subnet_map["10.0.0.0/24"]["external_providers"] == ["netbox"]
+        assert subnet_map["10.0.1.0/24"]["used_by"] == ["On-prem", "Plexus"]
+        assert subnet_map["10.0.2.0/24"]["used_by"] == ["AWS"]
+        assert subnet_map["192.168.10.0/24"]["used_by"] == ["Meraki"]
+        assert subnet_map["10.0.0.128/25"]["used_by"] == ["Cato"]
+        assert subnet_map["10.250.0.0/22"]["used_by"] == ["Cisco FMC"]
+    finally:
+        client._client.__exit__(None, None, None)
+
+
+def _interface(name: str, address: str, vid: int = 0, vrf: str = "") -> dict:
+    """An interface address row as ``bindings_from_config`` builds it."""
+    import ipaddress
+
+    iface = ipaddress.ip_interface(address)
+    return {
+        "interface": name,
+        "interface_key": name.lower(),
+        "address": str(iface.ip),
+        "prefix_length": iface.network.prefixlen,
+        "network": str(iface.network),
+        "vrf_name": vrf,
+        "role": "primary",
+        "protocol": "ipv4",
+        "svi_vid": vid,
+    }
+
+
+def test_ipam_on_prem_subnets_are_the_interface_subnets_of_devices(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    try:
+        import asyncio
+
+        seeded = asyncio.run(_seed_ipam_data())
+
+        async def _more():
+            # core-sw-01 is the gateway of a /23 and has a loopback.
+            assert await db_module.replace_host_bindings(
+                101, [_interface("Vlan30", "10.30.0.1/23", 30), _interface("Loopback0", "10.255.0.1/32")], {}
+            )
+            db = await db_module.get_db()
+            try:
+                # One host inside the /23, one in no subnet anything holds.
+                await db.execute(
+                    "INSERT INTO hosts (id, group_id, hostname, ip_address, status) VALUES (401, ?, 'srv-01', '10.30.1.50', 'online')",
+                    (seeded["access_group_id"],),
+                )
+                await db.execute(
+                    "INSERT INTO hosts (id, group_id, hostname, ip_address, status) VALUES (402, ?, 'lost-01', '172.20.5.9', 'online')",
+                    (seeded["access_group_id"],),
+                )
+                await db.commit()
+            finally:
+                await db.close()
+
+        asyncio.run(_more())
+
+        body = client.get("/api/ipam/overview").json()
+        subnet_map = {item["subnet"]: item for item in body["subnets"]}
+        svi = subnet_map["10.30.0.0/23"]
+        assert svi["source_types"] == ["inventory"] and svi["used_by"] == ["On-prem"] and svi["inferred"] is False
+        assert svi["gateway_count"] == 1 and svi["gateways_preview"] == ["core-sw-01 (Vlan30)"]
+        assert svi["vlan_ids"] == ["30"]
+        # The host inside the /23 is counted there, not in a /24 of its own.
+        assert svi["inventory_host_count"] == 1 and svi["allocated_address_count"] == 1
+        assert svi["group_names"] == ["IPAM Access", "IPAM Core"]
+        # No guessed /24, no loopback, and the host nothing holds is counted.
+        assert not {"10.30.1.0/24", "10.255.0.1/32", "10.255.0.0/24", "172.20.5.0/24"} & set(subnet_map)
+        assert body["summary"]["unplaced_host_count"] == 1 and body["summary"]["inferred_subnets"] == 0
+        assert body["summary"]["inventory_subnets"] == 2
+
+        guessed = client.get("/api/ipam/overview?include_inferred=true").json()
+        lost = {item["subnet"]: item for item in guessed["subnets"]}["172.20.5.0/24"]
+        assert lost["inferred"] is True and lost["used_by"] == ["On-prem (inferred)"]
+        assert lost["source_types"] == ["inventory"] and lost["inventory_host_count"] == 1
+        assert guessed["summary"]["inferred_subnets"] == 1 and guessed["summary"]["unplaced_host_count"] == 1
+
+        # An inventory group: the subnets its hosts and its devices' interfaces are in.
+        core = client.get(f"/api/ipam/overview?group_id={seeded['core_group_id']}").json()
+        assert {item["subnet"] for item in core["subnets"]} == {"10.0.0.0/24", "10.30.0.0/23"}
+    finally:
+        client._client.__exit__(None, None, None)
+
+
+@pytest.mark.asyncio
+async def test_ipam_takes_only_configured_subnets_from_topology(monkeypatch):
+    import netcontrol.routes.meraki_topology as topology_routes
+
+    def row(kind: str, cidr: str) -> dict:
+        return {"cidr": cidr, "kind": kind, "name": kind, "site_id": "s1", "site_name": "Branch", "node_id": "n1"}
+
+    index = [
+        row("vlan", "192.168.10.0/24"),
+        row("lan", "192.168.20.0/24"),
+        row("svi", "192.168.30.0/24"),
+        row("connected", "192.168.40.0/24"),
+        row("range", "192.168.50.0/24"),
+        row("pool", "192.168.60.0/24"),
+        # Routes to someone else's space, and single addresses.
+        row("static", "10.0.0.0/8"),
+        row("vpn", "172.16.0.0/16"),
+        row("peer", "172.17.0.0/16"),
+        row("user", "192.168.99.7/32"),
+        row("host", "192.168.99.8/32"),
+    ]
+
+    async def entries():
+        return [(7, {"snapshot": {"provider": "meraki", "org": {"name": "Example Org"}}, "subnets": index})]
+
+    monkeypatch.setattr(topology_routes, "_latest_entries", entries)
+    rows = await topology_routes.ipam_subnets()
+    assert [r["kind"] for r in rows] == ["vlan", "lan", "svi", "connected", "range", "pool"]
+    assert all(r["provider"] == "meraki" and r["org_name"] == "Example Org" for r in rows)
 
 
 def test_ipam_subnet_detail_reports_available_capacity_and_allocations(monkeypatch, request):

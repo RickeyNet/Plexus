@@ -483,7 +483,8 @@ def test_unknown_filter_key_is_400(admin):
 
 
 def _ipam_subnets(admin: CsrfClient, query: str = "") -> dict[str, dict]:
-    resp = admin.get(f"/api/ipam/overview?include_cloud=false&include_topology=false{query}")
+    # The hosts here are in no subnet a device or source holds: list the guessed /24s.
+    resp = admin.get(f"/api/ipam/overview?include_cloud=false&include_topology=false&include_inferred=true{query}")
     assert resp.status_code == 200, resp.text
     return {s["subnet"]: s for s in resp.json()["subnets"]}
 

@@ -40,6 +40,7 @@ import {
   type IpamSubnet,
   type IpamSyncConfig,
   type ReconcileDiff,
+  ipamExportUrl,
   useDeleteDhcpServer,
   useDeleteIpamSource,
   useDhcpCorrelation,
@@ -72,10 +73,12 @@ import {
   driftBadgeClass,
   driftLabel,
   filterSubnetsByCustomData,
+  filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
   providerLabel,
   searchSubnets,
+  usedByCounts,
 } from './helpers';
 
 type DiffResolution = 'accept_plexus' | 'accept_ipam' | 'ignored';
@@ -150,11 +153,17 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const [groupId, setGroupId] = useState<number | null>(null);
   const [includeCloud, setIncludeCloud] = useState(true);
   const [includeTopology, setIncludeTopology] = useState(true);
+  // The /24 (or /64) guessed for inventory hosts that no subnet holds.
+  const [includeInferred, setIncludeInferred] = useState(false);
   const [selectedSubnet, setSelectedSubnet] = useState<string>('');
   const [dataFilter, setDataFilter] = useState<CustomDataFilterValue>(EMPTY_CUSTOM_DATA_FILTER);
   // ?q= opens the page already searched, e.g. from a device's IPAM context.
   const [searchParams] = useSearchParams();
   const [search, setSearch] = useState(() => searchParams.get('q') ?? '');
+  // The holder ("AWS", "Meraki", "On-prem"...) the list is narrowed to, and
+  // whether to subnets no other source holds.
+  const [usedBy, setUsedBy] = useState('');
+  const [usedByOnly, setUsedByOnly] = useState(false);
   const [modal, setModal] = useState<ModalState>({ kind: 'none' });
   const drilldownRef = useRef<HTMLDivElement>(null);
   // Widened, the side cards go full width under the subnet list.
@@ -168,7 +177,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   };
 
   const groups = useInventoryGroups();
-  const overview = useIpamOverview(groupId, includeCloud, includeTopology);
+  const overview = useIpamOverview(groupId, includeCloud, includeTopology, includeInferred);
   const sources = useIpamSources();
   const syncConfig = useIpamSyncConfig();
   const reconcileRuns = useReconcileRuns();
@@ -185,9 +194,14 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
 
   const summary = overview.data?.summary ?? {};
   const allSubnets = overview.data?.subnets;
+  const holders = useMemo(() => usedByCounts(allSubnets ?? []), [allSubnets]);
   const filteredSubnets = useMemo(
-    () => searchSubnets(filterSubnetsByCustomData(allSubnets ?? [], dataFilter), search),
-    [allSubnets, dataFilter, search],
+    () =>
+      searchSubnets(
+        filterSubnetsBySource(filterSubnetsByCustomData(allSubnets ?? [], dataFilter), usedBy, usedByOnly),
+        search,
+      ),
+    [allSubnets, dataFilter, usedBy, usedByOnly, search],
   );
   const {
     rows: subnets,
@@ -200,11 +214,13 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     { firstDir: SUBNET_FIRST_DIR, tieBreak: subnetTieBreak },
   );
   const { visible: visibleSubnets, hiddenCount, showMore } = useShowMore(subnets);
-  const hasDataFilter = !isEmptyFilter(dataFilter);
+  const hasDataFilter = !isEmptyFilter(dataFilter) || usedBy !== '';
   const hasSearch = search.trim() !== '';
   const isFiltered = hasDataFilter || hasSearch;
   const clearFilters = () => {
     setDataFilter(EMPTY_CUSTOM_DATA_FILTER);
+    setUsedBy('');
+    setUsedByOnly(false);
     setSearch('');
   };
   const selectedRow = allSubnets?.find((s) => s.subnet === selectedSubnet);
@@ -239,7 +255,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
       value: summary.duplicate_ip_count ?? 0,
       color: 'var(--danger)',
     },
-    { label: 'Inventory Subnets', value: summary.inventory_subnets ?? 0 },
+    { label: 'On-prem Subnets', value: summary.inventory_subnets ?? 0 },
     { label: 'Local Subnets', value: summary.local_subnets ?? 0 },
     { label: 'External Allocations', value: summary.external_allocation_count ?? 0 },
     {
@@ -290,7 +306,26 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           />
           Include Topology Subnets
         </label>
+        <label
+          style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
+          title="Also list a guessed /24 (IPv6: /64) for inventory hosts whose address is in no subnet of a device interface, a cloud, a topology source or an IPAM prefix"
+        >
+          <input
+            type="checkbox"
+            checked={includeInferred}
+            onChange={(e) => setIncludeInferred(e.target.checked)}
+          />
+          Include Inferred Subnets
+        </label>
         <CustomDataFilter objectType="prefix" value={dataFilter} onChange={setDataFilter} />
+        <a
+          className="btn btn-secondary"
+          href={ipamExportUrl(groupId, includeCloud, includeTopology, includeInferred)}
+          download
+          title="Download every subnet of the selected inventory group and sources as an Excel workbook, each with who uses it. The search box and the filters do not narrow it."
+        >
+          Export to Excel
+        </a>
         <ExportTemplatesMenu objectType="prefix" label="Export prefixes" />
         <ExportTemplatesMenu objectType="ip_address" label="Export addresses" />
         <button
@@ -305,7 +340,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
       <PageHelp
         pageKey="ipam"
         title="Address Space, Utilization & Conflicts"
-        text="Review inferred on-prem subnets, discovered cloud CIDRs, the subnets of your Meraki, Cato and Cisco FMC topology collections, duplicate IPs and ranges two sites both claim in one place so addressing issues are visible before they become outages."
+        text="Review the subnets your devices are a gateway of, the networks and subnets of your cloud accounts, the subnets of your Meraki, Cato and Cisco FMC topology collections, duplicate IPs and ranges two sites both claim in one place so addressing issues are visible before they become outages."
       />
 
       {tabBar}
@@ -357,16 +392,52 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   {isFiltered
                     ? `${formatCount(subnets.length)} of ${formatCount(allSubnets?.length ?? 0)} subnets match`
                     : `${formatCount(subnets.length)} subnet${subnets.length === 1 ? '' : 's'}`}
+                  {groupId ? ' with hosts or device interfaces of this inventory group' : ''}
+                  {!includeInferred && (summary.unplaced_host_count ?? 0) > 0
+                    ? ` · ${formatCount(summary.unplaced_host_count ?? 0)} inventory host${
+                        summary.unplaced_host_count === 1 ? ' is' : 's are'
+                      } in no known subnet`
+                    : ''}
                 </div>
               )}
             </div>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                className="form-select form-select-sm"
+                aria-label="Used by"
+                title="Show the subnets one source holds: the on-prem inventory, a cloud, a topology vendor, Plexus or an external IPAM system."
+                value={usedBy}
+                onChange={(e) => {
+                  setUsedBy(e.target.value);
+                  if (!e.target.value) setUsedByOnly(false);
+                }}
+              >
+                <option value="">Used by: any source</option>
+                {usedBy && !holders.some((h) => h.name === usedBy) && <option value={usedBy}>{usedBy} (0)</option>}
+                {holders.map((h) => (
+                  <option key={h.name} value={h.name}>
+                    {h.name} ({formatCount(h.count)})
+                  </option>
+                ))}
+              </select>
+              <label
+                style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', fontSize: '0.88em' }}
+                title="Only the subnets no other source holds"
+              >
+                <input
+                  type="checkbox"
+                  checked={usedByOnly}
+                  disabled={!usedBy}
+                  onChange={(e) => setUsedByOnly(e.target.checked)}
+                />
+                Only there
+              </label>
               <input
                 type="search"
                 className="form-input form-input-sm"
                 aria-label="Search subnets"
-                placeholder="IP, CIDR, VRF, VLAN, host, site, tag"
-                title="An address finds the subnets that contain it, a CIDR the subnets inside or around it; other words match subnet, VRF, VLAN, group, source, previewed host and site names, and tags."
+                placeholder="IP, CIDR, VRF, VLAN, source, site, tag"
+                title="An address finds the subnets that contain it, a CIDR the subnets inside or around it; other words match subnet, VRF, VLAN, group, source (aws, meraki, on-prem), previewed host and site names, and tags."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 style={{ width: 280, maxWidth: '100%' }}
@@ -410,8 +481,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           ) : subnets.length === 0 ? (
             <EmptyState
               compact
-              message="No subnets in this scope."
-              description="Add inventory hosts, collect a topology or cloud account, connect an IPAM source, or define a subnet."
+              message={groupId ? 'No subnets hold hosts or device interfaces of this inventory group.' : 'No subnets in this scope.'}
+              description="Back up device configurations, collect a topology or cloud account, connect an IPAM source, or define a subnet. Include Inferred Subnets lists a guessed /24 for hosts in no known subnet."
             />
           ) : (
             <>
@@ -432,7 +503,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   <SortableTh sortKey="groups" sort={subnetSort} onSort={toggleSubnetSort}>
                     Groups
                   </SortableTh>
-                  <th>Sources</th>
+                  <th>Used by</th>
                   <th>Preview</th>
                   <th></th>
                 </tr>
@@ -440,7 +511,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
               <tbody>
                 {visibleSubnets.map((item) => {
                   const groupNames = item.group_names ?? [];
-                  const sourceTypes = item.source_types ?? [];
+                  const sourceTypes = item.used_by ?? item.source_types ?? [];
                   const externals = item.external_source_names_preview ?? [];
                   const vlans = item.vlan_ids ?? [];
                   const isSelected = selectedSubnet === item.subnet;
@@ -742,23 +813,26 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
               style={{ display: 'grid', gap: '0.65rem', lineHeight: 1.55 }}
             >
               <div>
-                Inventory subnets are inferred from host addresses. Plain IPv4
-                addresses default to /24 and plain IPv6 addresses default to
-                /64 when prefixes are not stored.
+                On-prem subnets are the networks inventory devices have an
+                interface address in (an SVI, a routed port), read from their
+                backed-up configurations. An inventory host counts as an
+                address in use in the subnet that holds it. A host in no
+                known subnet is listed in a guessed /24 (IPv6: /64) only with
+                Include Inferred Subnets.
               </div>
               <div>
-                Cloud CIDRs come from discovered cloud resources such as VPCs,
-                VNets, and subnets.
+                Cloud CIDRs are the networks (VPCs, VNets) of your cloud
+                accounts and their subnets. A range that a route, a security
+                group or a network ACL refers to is not a subnet.
               </div>
               <div>
                 Topology subnets come from the latest collection of each
-                Meraki organization (VLANs, single LANs, switch SVIs, static
-                routes), Cato account (network ranges) and Cisco FMC
-                (connected subnets, static routes and VPN address pools) on the
-                Topology page. Overlapping Ranges lists
-                the ranges two sites, or a site and a VPC, both hold; static
-                routes are listed but not checked, since a hub's summary route
-                legitimately covers its spokes.
+                Meraki organization (VLANs, single LANs, switch SVIs), Cato
+                account and Appgate SDP (network ranges) and Cisco FMC,
+                Panorama and OPNsense firewall (interface subnets and VPN
+                address pools) on the Topology page. Static routes and the
+                subnets behind a VPN peer are not listed. Overlapping Ranges
+                lists the ranges two sites, or a site and a VPC, both hold.
               </div>
               <div>
                 Available-address calculations subtract reserved ranges before

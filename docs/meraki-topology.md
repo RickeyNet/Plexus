@@ -347,15 +347,18 @@ IP)** collection option (on by default), and have no move history.
 ### IPAM
 
 The subnets of the latest collection of every organization also appear on
-the **IPAM** page, next to the subnets inferred from inventory hosts, the
+the **IPAM** page, next to the interface subnets of inventory devices, the
 cloud CIDRs of Cloud Visibility and external IPAM prefixes: each VLAN,
-single LAN, switch SVI and static route is a row with source **topology**,
+single LAN and switch SVI is a row with source **topology**,
 its VLAN ID, and the sites that hold it in the **Preview** column (the same
-goes for Cato and Appgate network ranges and the connected subnets, static routes and
+goes for Cato and Appgate network ranges and the connected subnets and
 VPN address pools of a Cisco FMC's FTDs and of a Palo Alto Panorama's
-firewalls, and the connected subnets and static routes of an OPNsense
-firewall). The addresses of connected Cato and Appgate remote users, which
-Path Mode lists as `/32` subnets, are not rows here. Untick **Include
+firewalls, and the connected subnets of an OPNsense
+firewall). Static routes, the subnets behind non-Meraki VPN peers and local
+networks that are only advertised into the VPN are not rows here: they
+refer to address space and do not configure it. Neither are the addresses
+of connected Cato and Appgate remote users, which
+Path Mode lists as `/32` subnets. Untick **Include
 Topology Subnets** to leave them out (`GET /api/ipam/overview?include_topology=false`).
 
 **Overlapping Ranges** lists every range two sites both hold, or a site holds
@@ -364,7 +367,7 @@ other. A pair whose two sides are both advertised into the VPN is a **VPN
 conflict**, the usual AutoVPN problem where two branches use the same user
 VLAN and traffic for it reaches the wrong site; the summary card turns red
 when there is one. Static routes and the subnets behind non-Meraki VPN peers
-are listed but not checked, since a hub's summary route legitimately covers
+are not checked, since a hub's summary route legitimately covers
 its spokes, and the same range listed twice by one site (its VLAN and the L3
 switch's SVI) is not a pair. Subnets in the overlap list carry an **N
 overlaps** badge in the subnet table. The first 500 pairs are returned

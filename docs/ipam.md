@@ -27,15 +27,47 @@ a subnet are described in [Custom fields and tags](custom-fields-and-tags.md).
 
 ## Where subnets come from
 
-Each subnet row has one or more source badges in the **Sources** column:
+Each subnet row names who holds the subnet in the **Used by** column, one
+badge per holder:
 
-| Source | Where the subnet comes from |
+| Badge | The subnet is held by |
 |---|---|
-| `inventory` | Inventory host addresses. Plexus groups each host address into its /24 (IPv4) or /64 (IPv6). |
-| `cloud` | Cloud resources with a CIDR, such as VPCs, VNets and subnets. |
-| `topology` | The latest Topology collection of each Meraki organization, Cato account and Cisco FMC (VLANs, LANs, SVIs, static routes, network ranges, VPN pools). |
-| `local` | Subnets an admin defined in Plexus with **+ Define Subnet**. |
-| `external` | Prefixes synced from an external IPAM source. The source names show as more badges. |
+| **On-prem** | An inventory device with an interface address in the subnet: a VLAN interface (SVI) or a routed port of a router or switch, read from its backed-up configuration. |
+| **On-prem (inferred)** | Nothing. The /24 (IPv6: /64) is only guessed from inventory hosts that no subnet holds. Listed with **Include Inferred Subnets** only. |
+| **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one. |
+| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection. |
+| **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. |
+| **Cato**, **Appgate SDP** | A network range configured for a site. |
+| **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
+| **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
+
+A subnet with one badge is found in that source and in no other. A subnet
+with several is held by each of them, for example **On-prem** and
+**NetBox** for a range a core switch is the gateway of and NetBox lists.
+
+Only configured address space is a subnet. A range that something only
+refers to is never one:
+
+- Of a cloud account only networks (a VPC, a VNet) and their subnets are
+  listed, not the destination of a route or a rule of a security group or
+  of a network ACL.
+- Of a topology collection, static routes, the subnets behind a VPN peer
+  and local networks that are only advertised into a VPN are not listed.
+  They stay available to the Topology search and Path Mode.
+- A /32 or /128 (a loopback, a tunnel interface, a single-address range)
+  is an address, not a subnet, on an inventory device and in a topology
+  collection alike.
+
+An inventory host does not hold a subnet. Its address is counted as an
+address in use in the most specific subnet that contains it, in its VRF. A
+host address stored with its prefix (`192.0.2.10/26`) names its subnet. A
+host that no subnet holds is counted in the line above the subnet list
+("3 inventory hosts are in no known subnet"); tick **Include Inferred
+Subnets** to list a guessed /24 (IPv6: /64) for such hosts.
+
+On-prem subnets need a configuration backup of the gateway device: the
+interface addresses are read when a backup is stored. See
+[Configuration backups](config-backups-and-drift.md).
 
 A subnet is identified by its CIDR and its VRF. The same range in two VRFs
 is two rows.
@@ -44,13 +76,23 @@ is two rows.
 
 The controls at the top of the page:
 
-- **Inventory Group** limits inventory hosts to one group. **All Groups**
-  uses every group.
+- **Inventory Group** lists only the subnets that hold hosts or device
+  interfaces of one group, and counts only that group's hosts in them.
+  Each subnet still names its other holders, so you see whether a cloud or
+  a site has the range too. **All Groups** lists every subnet.
 - **Include Cloud CIDRs** and **Include Topology Subnets** add or remove
   those sources.
+- **Include Inferred Subnets** (off by default) adds a guessed /24 or /64
+  for inventory hosts that no subnet holds.
 - **Filter** narrows the list by tag and custom field value. See
   [Custom fields and tags](custom-fields-and-tags.md).
 - **Refresh** reloads every panel on the page.
+
+**Used by**, above the subnet list, shows the subnets one source holds:
+choose **AWS**, **Meraki**, **On-prem** or any other holder in the list
+(each with its number of subnets). Tick **Only there** for the subnets that
+source holds alone, for example the ranges Meraki has that no other source
+knows.
 
 The search box above the subnet list narrows it as you type:
 
@@ -59,9 +101,9 @@ The search box above the subnet list narrows it as you type:
 - A range, such as `192.0.2.0/23`, finds the subnets inside it and the ones
   around it.
 - Other text is split into words, and each word must appear in the subnet,
-  its VRF, VLANs (`vlan 10`), inventory groups, sources, previewed host,
-  cloud resource and site names, or tags. A partial address such as `198.51.`
-  matches as text.
+  its VRF, VLANs (`vlan 10`), inventory groups, holders (`aws`, `meraki`,
+  `on-prem`), previewed host, cloud resource and site names, or tags. A
+  partial address such as `198.51.` matches as text.
 
 Host names are searched only within each subnet's preview, so a host beyond
 the preview is not found. The device page links its subnet here, already
@@ -72,6 +114,29 @@ Subnets sort by address (IPv4 first); **Capacity** sorts by percent used,
 fullest first. The list shows 200 rows at a time; **Show more** adds the
 next 200.
 
+## Export the subnets to Excel
+
+Select **Export to Excel** at the top of the page. The download is an Excel
+workbook (`ipam-subnets-<date>-<time>.xlsx`) in the layout of the other
+Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
+every column and columns as wide as their text.
+
+- **Subnets** has one row per subnet and VRF, by address: the VLANs, **Used
+  by**, the description, IP version, prefix length, the total, usable,
+  allocated, reserved and available addresses, the percent used, the
+  inventory groups and host count, every cloud resource and every topology
+  site that holds the range (the page previews three), the IPAM sources with
+  their status and site, the external allocations, the overlaps, the tags,
+  and one column per custom field. A cell lists 50 names at most and then
+  says how many more there are.
+- **Summary** says when the export was made, what it covers and the counts
+  of the tiles.
+
+The export covers the **Inventory Group**, **Include Cloud CIDRs** and
+**Include Topology Subnets** choices. The search box, **Used by** and
+**Filter** do not narrow it: filter the **Used by** column in Excel instead
+(a cell that says only `Meraki` is a subnet no other source holds).
+
 ## Define a subnet
 
 1. Select **+ Define Subnet**.
@@ -81,7 +146,7 @@ next 200.
 3. Select **Add Subnet**.
 
 The subnet is stored in the built-in source named "Plexus (Built-in)" and
-shows with the `local` badge. A VRF name that has no VRF record yet gets one.
+shows with the **Plexus** badge. A VRF name that has no VRF record yet gets one.
 
 **Namespace** (optional) picks the namespace the subnet goes to. Left empty,
 it is the VRF's namespace, or **Global** for no VRF. The same subnet may be
@@ -164,8 +229,8 @@ and the address is added to the address history.
 | **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps. |
 | **Capacity** | Available, allocated and reserved addresses, and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
-| **Sources** | Where the subnet comes from (see above). |
-| **Preview** | A few host names, cloud resources, sites, external sources and free addresses. |
+| **Used by** | Who holds the subnet (see above). |
+| **Preview** | The gateways (device and interface, such as `core-sw-01 (Vlan10)`), a few host names, cloud resources, sites, external sources and free addresses. |
 
 In the list, **allocated** counts the distinct inventory host addresses in
 the subnet. Usable addresses leave out the network and broadcast addresses
@@ -178,10 +243,10 @@ The tiles at the top of the page:
 |---|---|
 | **Tracked Hosts** | Inventory hosts with an address. |
 | **Total Subnets** | All subnet rows. |
-| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **Inventory Subnets**, **Local Subnets** | Subnets from each source. |
+| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **On-prem Subnets**, **Local Subnets** | Subnets from each source. |
 | **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. |
 | **External Allocations** | Allocations synced from external sources. |
-| **Inventory / Cloud Overlaps** (yellow) | Subnets that are both an inventory subnet and a cloud CIDR. |
+| **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. |
 | **Overlapping Ranges** | Pairs of ranges two owners hold. Red when a pair is a VPN conflict. |
 
 ### Overlapping ranges
@@ -190,8 +255,9 @@ The **Overlapping Ranges** panel lists pairs of ranges held by two sites, or
 by a site and a VPC or VNet. Each pair says whether one range "is the same
 range as" or "contains" the other. A pair is marked **VPN conflict** (red)
 when both ranges are advertised into a VPN, so traffic for one goes to the
-wrong site. Other pairs are marked **Overlap** (yellow). Static routes are
-listed as subnets but not checked. The panel shows at most 500 pairs.
+wrong site. Other pairs are marked **Overlap** (yellow). The subnets of
+firewall interfaces are listed but not checked. The panel shows at most 500
+pairs.
 
 ### Duplicate IP conflicts
 
@@ -316,7 +382,7 @@ that discovery has not found.
 
 | Action | Needs |
 |---|---|
-| See the page, subnets, drill-down, sources, drifts and DHCP data | The `ipam` feature |
+| See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
 | Define subnets, add reservations and allocations | Admin |
 | Add, edit, sync, reconcile or delete sources; change the schedule | Admin |
 | Resolve drifts, push to IPAM | Admin |
@@ -335,7 +401,8 @@ Plexus API. Examples use invented data. See
 [API reference](api-reference.md) for the full list.
 
 ```
-GET    /api/ipam/overview[?group_id=&include_cloud=&include_external=&include_topology=]
+GET    /api/ipam/overview[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
+GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 POST   /api/ipam/prefixes
@@ -372,6 +439,18 @@ GET    /api/ipam/aggregates/containing?subnet=<cidr>
 PUT    /api/ipam/aggregates/{id}            {prefix?, rir_id?, date_added?, tenant_id?, description?}
 DELETE /api/ipam/aggregates/{id}
 ```
+
+Each subnet of the overview carries `used_by` (the names of the **Used by**
+column), `cloud_providers`, `topology_providers` and `external_providers`,
+the devices with an interface in it (`gateway_count`, `gateways_preview`)
+and `inferred` (true for a subnet only guessed from host addresses, listed
+with `include_inferred=true`). `summary.unplaced_host_count` counts the
+inventory hosts that no subnet holds.
+With `group_id` the subnet list holds only the subnets with hosts or device
+interfaces of that group; the summary counts stay those of the whole address space. The export
+answers the same subnets as an `.xlsx` file and takes the same parameters,
+the `tag=` and `cf.<key>=` filters included; an account limited to selected
+inventory groups gets the subnets of its scope.
 
 Define a subnet (`namespace_id` optional: the VRF's namespace, else Global):
 

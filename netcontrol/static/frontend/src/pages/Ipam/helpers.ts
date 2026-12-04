@@ -15,6 +15,12 @@ export function formatSubnetPreview(item: IpamSubnet): string {
     ? item.topology_sites_preview
     : [];
   const available = Array.isArray(item.available_preview) ? item.available_preview : [];
+  const gateways = Array.isArray(item.gateways_preview) ? item.gateways_preview : [];
+  if (gateways.length) {
+    parts.push(
+      `Gateways: ${gateways.join(', ')}${item.gateway_preview_truncated ? ` +${item.gateway_preview_truncated}` : ''}`,
+    );
+  }
   if (hosts.length) {
     parts.push(
       `Hosts: ${hosts.join(', ')}${item.host_preview_truncated ? ` +${item.host_preview_truncated}` : ''}`,
@@ -133,7 +139,31 @@ export function filterSubnetsByCustomData(subnets: IpamSubnet[], filter: CustomD
   return subnets.filter((subnet) => matchesCustomData(subnet, filter));
 }
 
-/** The text a subnet search matches against: the range, VRF, VLANs, groups, sources, names in the previews and tags. */
+/** Each holder of the subnets (`used_by`) with how many of them it holds, the most first, then by name. */
+export function usedByCounts(subnets: IpamSubnet[]): Array<{ name: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const item of subnets) {
+    for (const name of item.used_by ?? []) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+}
+
+/**
+ * The subnets `source` holds (a `used_by` name such as "Meraki"); with
+ * `only`, those no other source holds. An empty `source` returns `subnets`
+ * unchanged.
+ */
+export function filterSubnetsBySource(subnets: IpamSubnet[], source: string, only = false): IpamSubnet[] {
+  if (!source) return subnets;
+  return subnets.filter((item) => {
+    const holders = item.used_by ?? [];
+    return holders.includes(source) && (!only || holders.length === 1);
+  });
+}
+
+/** The text a subnet search matches against: the range, VRF, VLANs, groups, sources, holders, names in the previews and tags. */
 function subnetSearchText(item: IpamSubnet): string {
   const parts: Array<string | number | null | undefined> = [
     item.subnet,
@@ -141,8 +171,10 @@ function subnetSearchText(item: IpamSubnet): string {
     ...(item.vlan_ids ?? []).map((v) => `vlan ${v}`),
     ...(item.group_names ?? []),
     ...(item.source_types ?? []),
+    ...(item.used_by ?? []),
     ...(item.external_source_names_preview ?? []),
     ...(item.hostnames_preview ?? []),
+    ...(item.gateways_preview ?? []),
     ...(item.cloud_resource_names_preview ?? []),
     ...(item.topology_sites_preview ?? []),
     ...(item.topology_providers ?? []).map(providerLabel),
@@ -155,7 +187,8 @@ function subnetSearchText(item: IpamSubnet): string {
  * The subnets a search box query picks out. An address ("192.0.2.10") finds
  * the subnets that contain it; a range ("192.0.2.0/23") the subnets inside
  * or around it; anything else is matched as words, each of which must appear
- * in the subnet, VRF, VLANs, groups, sources, previewed names or tags.
+ * in the subnet, VRF, VLANs, groups, sources, holders ("aws", "on-prem"),
+ * previewed names or tags.
  * Hostnames beyond a subnet's preview are not searched.
  */
 export function searchSubnets(subnets: IpamSubnet[], query: string): IpamSubnet[] {

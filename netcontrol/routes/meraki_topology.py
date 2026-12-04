@@ -489,17 +489,25 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
     return entry["subnets"]
 
 
+# The subnet index kinds IPAM lists: address space a platform has configured
+# on it. A Meraki VLAN, single LAN or switch SVI; the subnet of a firewall
+# interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
+# or Appgate network range; a remote access VPN address pool.
+IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool")
+
+
 async def ipam_subnets() -> list[dict[str, Any]]:
     """The subnets of the latest snapshot of every organization and account,
-    for the IPAM overview: the ``subnet_index`` rows (Meraki VLANs, single
-    LANs, SVIs and static routes, Cato and Appgate network ranges, FMC and
-    Panorama connected subnets, static routes and remote access VPN address
-    pools)
-    with their organization and provider. AWS, Azure and GCP are left out:
-    their networks and subnets reach IPAM as Cloud Visibility resources
-    already. So is the address of each connected remote user (kind
-    ``user``): it is there for Path Mode and the search, and is no subnet
-    to manage."""
+    for the IPAM overview: the ``subnet_index`` rows of the
+    ``IPAM_SUBNET_KINDS``, with their organization and provider.
+
+    The other kinds only refer to addresses and are left out: a static
+    route and the subnets behind a VPN peer are routes to someone else's
+    space, a local network that is only advertised into a VPN has no VLAN
+    or interface behind it, and a remote user or a cloud host is one
+    address. They stay in the index for Path Mode and the search. AWS,
+    Azure and GCP are left out too: their networks and subnets reach IPAM
+    as Cloud Visibility resources already."""
     rows: list[dict[str, Any]] = []
     for org_ref, entry in await _latest_entries():
         if org_ref in _CLOUD_ORG_REFS:
@@ -511,7 +519,7 @@ async def ipam_subnets() -> list[dict[str, Any]]:
         rows.extend(
             {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
             for subnet in await _subnets_of(entry)
-            if subnet.get("kind") not in ("user", "host")
+            if subnet.get("kind") in IPAM_SUBNET_KINDS
         )
     return rows
 

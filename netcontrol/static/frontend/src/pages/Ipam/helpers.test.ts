@@ -4,10 +4,12 @@ import {
   driftBadgeClass,
   driftLabel,
   filterSubnetsByCustomData,
+  filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
   providerLabel,
   searchSubnets,
+  usedByCounts,
   validateConnectionForm,
 } from './helpers';
 
@@ -40,6 +42,16 @@ describe('formatSubnetPreview', () => {
     });
     expect(out).toContain('Hosts: a +5');
     expect(out).toContain('Cloud: vpc +3');
+  });
+
+  it('lists the devices with an interface in the subnet first', () => {
+    const out = formatSubnetPreview({
+      subnet: '192.0.2.0/24',
+      gateways_preview: ['core-sw-01 (Vlan10)'],
+      gateway_preview_truncated: 1,
+      cloud_resource_names_preview: ['vpc-prod'],
+    });
+    expect(out).toBe('Gateways: core-sw-01 (Vlan10) +1 | Cloud: vpc-prod');
   });
 
   it('lists the topology sites that hold the subnet', () => {
@@ -139,6 +151,38 @@ describe('filterSubnetsByCustomData', () => {
 
   it('returns the input unchanged for an empty filter', () => {
     expect(filterSubnetsByCustomData(subnets, { tagIds: [], fields: {} })).toBe(subnets);
+  });
+});
+
+describe('the holders of a subnet', () => {
+  const subnets = [
+    { subnet: '192.0.2.0/24', used_by: ['On-prem', 'Meraki'] },
+    { subnet: '198.51.100.0/24', used_by: ['Meraki'] },
+    { subnet: '203.0.113.0/24', used_by: ['AWS'] },
+    { subnet: '2001:db8::/48' },
+  ];
+  const names = (rows: { subnet: string }[]) => rows.map((r) => r.subnet);
+
+  it('counts the subnets of each holder, the most first', () => {
+    expect(usedByCounts(subnets)).toEqual([
+      { name: 'Meraki', count: 2 },
+      { name: 'AWS', count: 1 },
+      { name: 'On-prem', count: 1 },
+    ]);
+    expect(usedByCounts([])).toEqual([]);
+  });
+
+  it('keeps the subnets a source holds, or holds alone', () => {
+    expect(filterSubnetsBySource(subnets, '')).toBe(subnets);
+    expect(names(filterSubnetsBySource(subnets, 'Meraki'))).toEqual(['192.0.2.0/24', '198.51.100.0/24']);
+    expect(names(filterSubnetsBySource(subnets, 'Meraki', true))).toEqual(['198.51.100.0/24']);
+    expect(names(filterSubnetsBySource(subnets, 'On-prem', true))).toEqual([]);
+    expect(filterSubnetsBySource(subnets, 'Azure')).toEqual([]);
+  });
+
+  it('is found by the search box', () => {
+    expect(names(searchSubnets(subnets, 'aws'))).toEqual(['203.0.113.0/24']);
+    expect(names(searchSubnets(subnets, 'on-prem meraki'))).toEqual(['192.0.2.0/24']);
   });
 });
 

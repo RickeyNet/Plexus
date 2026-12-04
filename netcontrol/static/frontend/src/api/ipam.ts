@@ -19,6 +19,8 @@ export interface IpamSummary {
   external_subnets?: number;
   duplicate_ip_count?: number;
   inventory_subnets?: number;
+  /** Inventory hosts whose address no subnet of any source holds. */
+  unplaced_host_count?: number;
   local_subnets?: number;
   external_allocation_count?: number;
   exact_source_overlap_count?: number;
@@ -39,6 +41,14 @@ export interface IpamSubnet {
   utilization_pct?: number;
   group_names?: string[];
   source_types?: string[];
+  /** Who holds the subnet, by name: "On-prem", "AWS", "Meraki", "Plexus", "NetBox"... */
+  used_by?: string[];
+  /** Only guessed (/24, /64) from the addresses of inventory hosts that no subnet holds. */
+  inferred?: boolean;
+  /** Inventory devices with an interface in the subnet: "core-sw-01 (Vlan10)". */
+  gateway_count?: number;
+  gateways_preview?: string[];
+  gateway_preview_truncated?: number;
   external_source_names_preview?: string[];
   hostnames_preview?: string[];
   cloud_resource_names_preview?: string[];
@@ -276,8 +286,8 @@ export interface DhcpCorrelation {
 // ── Query keys ─────────────────────────────────────────────────────────────
 
 const KEYS = {
-  overview: (groupId: number | null, includeCloud: boolean, includeTopology: boolean) =>
-    ['ipam-overview', groupId ?? 'all', includeCloud, includeTopology] as const,
+  overview: (groupId: number | null, includeCloud: boolean, includeTopology: boolean, includeInferred: boolean) =>
+    ['ipam-overview', groupId ?? 'all', includeCloud, includeTopology, includeInferred] as const,
   subnetDetail: (subnet: string, groupId: number | null, includeCloud: boolean) =>
     ['ipam-subnet-detail', subnet, groupId ?? 'all', includeCloud] as const,
   providers: ['ipam-providers'] as const,
@@ -314,22 +324,48 @@ function invalidateDhcp(qc: ReturnType<typeof useQueryClient>) {
 
 // ── Queries ────────────────────────────────────────────────────────────────
 
+/** The query string (with its `?`, or empty) that selects the subnets of the overview and of its export. */
+function overviewQuery(
+  groupId: number | null,
+  includeCloud: boolean,
+  includeTopology: boolean,
+  includeInferred: boolean,
+): string {
+  const params: Record<string, string> = {};
+  if (groupId) params.group_id = String(groupId);
+  if (!includeCloud) params.include_cloud = 'false';
+  if (!includeTopology) params.include_topology = 'false';
+  if (includeInferred) params.include_inferred = 'true';
+  const qs = new URLSearchParams(params).toString();
+  return qs ? `?${qs}` : '';
+}
+
 export function useIpamOverview(
   groupId: number | null,
   includeCloud: boolean,
   includeTopology = true,
+  includeInferred = false,
 ) {
   return useQuery<IpamOverview>({
-    queryKey: KEYS.overview(groupId, includeCloud, includeTopology),
-    queryFn: ({ signal }) => {
-      const params: Record<string, string> = {};
-      if (groupId) params.group_id = String(groupId);
-      if (!includeCloud) params.include_cloud = 'false';
-      if (!includeTopology) params.include_topology = 'false';
-      const qs = new URLSearchParams(params).toString();
-      return apiRequest(`/ipam/overview${qs ? `?${qs}` : ''}`, { signal });
-    },
+    queryKey: KEYS.overview(groupId, includeCloud, includeTopology, includeInferred),
+    queryFn: ({ signal }) =>
+      apiRequest(`/ipam/overview${overviewQuery(groupId, includeCloud, includeTopology, includeInferred)}`, {
+        signal,
+      }),
   });
+}
+
+/**
+ * URL of the subnet export: an Excel workbook of every subnet the overview
+ * lists for this inventory group and these sources, one row each.
+ */
+export function ipamExportUrl(
+  groupId: number | null = null,
+  includeCloud = true,
+  includeTopology = true,
+  includeInferred = false,
+): string {
+  return `/api/ipam/export${overviewQuery(groupId, includeCloud, includeTopology, includeInferred)}`;
 }
 
 export function useIpamSubnetDetail(

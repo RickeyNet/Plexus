@@ -255,12 +255,14 @@ firewall have a zone of the same name, the zones are told apart as
 
 ### IPAM
 
-The connected subnets, static route destinations and GlobalProtect address
+The connected subnets (the subnet of each firewall interface) and
+GlobalProtect address
 pools also appear on the **IPAM** page as subnets of source **topology**
 (provider Palo Alto Panorama), with the firewalls that hold them. The
-address pools are owned ranges; connected subnets and routes are listed but,
-like a Meraki static route, are not owned ranges, so the subnet a VM-Series
-sits in does not count as an overlap with its own VPC.
+address pools are owned ranges; connected subnets are listed but
+are not owned ranges, so the subnet a VM-Series
+sits in does not count as an overlap with its own VPC. Static route
+destinations are not listed on the IPAM page.
 
 ## What is collected
 

@@ -39,6 +39,8 @@ from netcontrol.integrations.meraki.compliance import (
 )
 from routes.builtin_compliance_profiles import BUILTIN_PROFILES
 
+import xlsx_reader
+
 
 @pytest.fixture(autouse=True)
 def _empty_payload_cache():
@@ -1269,34 +1271,6 @@ def test_topology_build_keeps_payloads_only_for_an_organization_with_compliance(
 # ── Export ───────────────────────────────────────────────────────────────────
 
 
-def _sheets(payload: bytes) -> dict[str, list[list[str]]]:
-    """Each tab of an exported workbook by title, as rows of cell texts."""
-    import io
-    import re
-    import zipfile
-    from xml.etree import ElementTree
-
-    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
-    with zipfile.ZipFile(io.BytesIO(payload)) as archive:
-        workbook = ElementTree.fromstring(archive.read("xl/workbook.xml"))
-        titles = [s.get("name") or "" for s in workbook.iter(f"{{{ns['m']}}}sheet")]
-        out: dict[str, list[list[str]]] = {}
-        for number, title in enumerate(titles, start=1):
-            sheet = ElementTree.fromstring(archive.read(f"xl/worksheets/sheet{number}.xml"))
-            rows = []
-            for row in sheet.iter(f"{{{ns['m']}}}row"):
-                cells: dict[int, str] = {}
-                for cell in row:
-                    column = re.match(r"[A-Z]+", cell.get("r") or "A")
-                    index = 0
-                    for letter in column.group(0) if column else "A":
-                        index = index * 26 + ord(letter) - 64
-                    cells[index - 1] = "".join(t.text or "" for t in cell.iter() if t.tag.endswith(("}t", "}v")))
-                rows.append([cells.get(i, "") for i in range(max(cells, default=-1) + 1)])
-            out[title] = rows
-    return out
-
-
 def test_report_counts_topics_targets_and_the_remediation_plan(sample_results):
     from netcontrol.integrations.meraki.compliance_report import (
         FINDING_COLUMNS,
@@ -1354,7 +1328,7 @@ def test_api_export_of_the_demo_organization(api):
     assert resp.headers["content-type"].startswith("application/vnd.openxmlformats")
     assert 'filename="meraki-compliance-' in resp.headers["content-disposition"]
     assert resp.headers["content-disposition"].endswith('.xlsx"')
-    sheets = _sheets(resp.content)
+    sheets = xlsx_reader.sheets(resp.content)
     assert list(sheets)[:4] == ["Summary", "By topic", "By target", "Remediation plan"]
     assert "Switching (MS)" in sheets
     summary = {row[0]: row[1] for row in sheets["Summary"][1:]}
@@ -1373,5 +1347,5 @@ def test_api_export_of_the_demo_organization(api):
 
     assert api.get("/api/compliance/meraki/export?category=nope").status_code == 400
     assert api.get("/api/compliance/meraki/export?format=pdf").status_code == 422
-    empty = _sheets(api.get("/api/compliance/meraki/export?org_ref=999").content)
+    empty = xlsx_reader.sheets(api.get("/api/compliance/meraki/export?org_ref=999").content)
     assert list(empty) == ["Summary", "By topic", "By target", "Remediation plan"]

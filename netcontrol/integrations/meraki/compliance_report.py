@@ -249,9 +249,7 @@ def build_report(
                     item.severities.add(severity)
             if outcome == RESULT_PASS and not include_passed:
                 continue
-            evidence = [str(e) for e in finding.get("evidence") or []]
-            if len(evidence) > _MAX_EVIDENCE_LINES:
-                evidence = [*evidence[:_MAX_EVIDENCE_LINES], f"... and {len(evidence) - _MAX_EVIDENCE_LINES} more"]
+            evidence = xlsx.capped([str(e) for e in finding.get("evidence") or []], _MAX_EVIDENCE_LINES)
             finding_rows.setdefault(topic, []).append(
                 [
                     org,
@@ -318,9 +316,7 @@ def build_report(
         plan.items(), key=lambda pair: (-len(pair[1].targets), topic_order(pair[1].category), pair[1].name)
     ):
         names = sorted(item.targets.values())
-        listed = names[:_MAX_TARGETS_LISTED]
-        if len(names) > len(listed):
-            listed.append(f"... and {len(names) - len(listed)} more")
+        listed = xlsx.capped(names, _MAX_TARGETS_LISTED)
         check = CHECKS.get(check_id)
         plan_rows.append(
             [

@@ -7,15 +7,20 @@ inventory groups and the prefixes and IP addresses of their tenants
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 from collections.abc import Iterable
+from datetime import UTC, datetime
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
+from netcontrol import xlsx
 from netcontrol.data_validation import enforce as enforce_validation_rules
+from netcontrol.ipam_export import subnets_workbook
 from netcontrol.object_scope import (
     filter_rows,
     readable_host_ids,
@@ -44,6 +49,7 @@ from netcontrol.routes.ipam_reconciliation import (
 )
 from netcontrol.routes.meraki_topology import ipam_subnets as topology_subnets
 from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.routes.topology_availability import PROVIDER_LABELS
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
 
 router = APIRouter()
@@ -227,6 +233,34 @@ async def subnet_scope(request: Request) -> SubnetScope | None:
     return view
 
 
+# The names a subnet's holders are shown by (``used_by``): the inventory, a
+# subnet defined in Plexus, and an external IPAM system by its product name.
+USED_BY_INVENTORY = "On-prem"
+USED_BY_INFERRED = "On-prem (inferred)"
+USED_BY_LOCAL = "Plexus"
+_IPAM_PROVIDER_NAMES = {p["id"]: p["name"] for p in get_ipam_provider_catalog()}
+
+
+def used_by(row: dict) -> list[str]:
+    """Who holds a subnet of the overview, by name and each once: on-prem
+    devices with an interface in it (or, for a subnet only guessed from
+    host addresses, the inferred on-prem name), every cloud (AWS, Azure,
+    GCP) and topology vendor (Meraki, Cato...) with it, Plexus when it is
+    defined here, and every external IPAM system that lists it. Inventory
+    hosts with an address in a subnet are addresses in use, not a holder."""
+    kinds = row.get("source_types") or []
+    names: list[str] = []
+    if "inventory" in kinds:
+        names.append(USED_BY_INFERRED if row.get("inferred") else USED_BY_INVENTORY)
+    for provider in [*(row.get("cloud_providers") or []), *(row.get("topology_providers") or [])]:
+        names.append(PROVIDER_LABELS.get(provider, provider))
+    if "local" in kinds:
+        names.append(USED_BY_LOCAL)
+    for provider in row.get("external_providers") or []:
+        names.append(_IPAM_PROVIDER_NAMES.get(provider) or PROVIDER_LABELS.get(provider, provider))
+    return list(dict.fromkeys(names))
+
+
 def _subnet_key(row: dict) -> str:
     """The custom-data key of an overview or detail row (no data for a row
     whose subnet does not parse)."""
@@ -244,15 +278,47 @@ async def ipam_overview_api(
     include_cloud: bool = Query(default=True),
     include_external: bool = Query(default=True),
     include_topology: bool = Query(default=True),
+    include_inferred: bool = Query(default=False),
 ):
-    """The address space of every source: inventory hosts, cloud resources,
-    external and local IPAM prefixes and, with ``include_topology``, the
-    subnets of the latest Topology collections (Meraki VLANs and routes, Cato
-    and Appgate network ranges, FMC, Panorama and OPNsense connected subnets, routes and VPN pools), with the
-    ranges two sites or VPCs both claim listed under ``overlaps``.
+    """The address space of every source: the interface subnets of
+    inventory devices, cloud networks and their subnets, external and local
+    IPAM prefixes and, with ``include_topology``, the subnets of the latest
+    Topology collections (Meraki VLANs, LANs and SVIs, Cato and Appgate
+    network ranges, the connected subnets of FMC, Panorama and OPNsense
+    firewalls, VPN address pools), with the ranges two sites or VPCs both
+    claim listed under ``overlaps``. ``include_inferred`` adds the /24 (or
+    /64) guessed for inventory hosts that no subnet holds.
+
+    Each subnet names who holds it (``used_by``: "On-prem", "AWS",
+    "Meraki", "Plexus", "NetBox"...). ``group_id`` lists only the subnets
+    with hosts or device interfaces of that inventory group, each still
+    with its other holders.
 
     Each subnet carries its ``tags`` and ``custom_fields``; ``tag=`` and
-    ``cf.<key>=`` keep only the matching subnets (summary counts unchanged)."""
+    ``cf.<key>=`` keep only the matching subnets. The summary counts are
+    those of the whole address space, whatever narrows the list."""
+    overview, _cloud, _topology = await _read_overview(
+        request, group_id, include_cloud, include_external, include_topology, include_inferred
+    )
+    return overview
+
+
+async def _read_overview(
+    request: Request,
+    group_id: int | None,
+    include_cloud: bool,
+    include_external: bool,
+    include_topology: bool,
+    include_inferred: bool,
+    *,
+    every_name: bool = False,
+) -> tuple[dict, bool, bool]:
+    """The IPAM overview the caller may read, its subnets narrowed to
+    those with hosts or device interfaces of ``group_id`` and by the request's ``tag=`` /
+    ``cf.<key>=`` filters, each with who holds it (``used_by``), its tags
+    and custom fields; and whether cloud and topology subnets are in it
+    (never for a scoped caller). ``every_name`` lists every gateway, cloud
+    resource and topology site of a subnet, not a preview."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
     keys = await matching_keys("prefix", request.query_params)
@@ -260,19 +326,73 @@ async def ipam_overview_api(
     if filters:
         # Cloud and topology subnets belong to no inventory group or tenant.
         include_cloud = include_topology = False
+    if every_name:
+        filters["preview"] = None
     overview = await db.get_ipam_overview(
         group_id=group_id,
         include_cloud=include_cloud,
         include_external=include_external,
         topology_subnets=await topology_subnets() if include_topology else None,
+        include_inferred=include_inferred,
         **filters,
     )
     subnets = overview.get("subnets", [])
+    if group_id is not None:
+        # The group's subnets: the ranges its hosts and device interfaces are
+        # in, not every cloud and topology subnet beside them.
+        subnets = [s for s in subnets if s.get("inventory_host_count") or s.get("gateway_count")]
     if keys is not None:
         subnets = [s for s in subnets if _subnet_key(s) in keys]
-        overview["subnets"] = subnets
+    overview["subnets"] = subnets
+    for subnet in subnets:
+        subnet["used_by"] = used_by(subnet)
     await attach_custom_data("prefix", subnets, _subnet_key)
-    return overview
+    return overview, include_cloud, include_topology
+
+
+@router.get("/api/ipam/export")
+@scoped("list")
+async def export_ipam_subnets_api(
+    request: Request,
+    group_id: int | None = Query(default=None),
+    include_cloud: bool = Query(default=True),
+    include_external: bool = Query(default=True),
+    include_topology: bool = Query(default=True),
+    include_inferred: bool = Query(default=False),
+):
+    """Every subnet of the overview as a workbook: **Subnets** (one row per
+    subnet and VRF with its capacity, sources, every gateway, cloud resource and
+    topology site, the description, source, status and site of its IPAM
+    prefixes, its tags and a column per custom field), then **Summary**.
+    The parameters are those of ``/api/ipam/overview``, the ``tag=`` and
+    ``cf.<key>=`` filters included. A scoped caller gets the subnets of
+    their scope."""
+    overview, include_cloud, include_topology = await _read_overview(
+        request, group_id, include_cloud, include_external, include_topology, include_inferred, every_name=True
+    )
+    records = await filter_rows("ipam_prefix", await db.list_ipam_prefix_records(), request) if include_external else []
+    group = ""
+    if group_id is not None:
+        scope = await request_scope(request)
+        row = await db.get_group(group_id) if scope.unrestricted or group_id in scope.read_groups else None
+        group = str((row or {}).get("path") or (row or {}).get("name") or f"Group {group_id}")
+    now = datetime.now(UTC)
+    payload = await asyncio.to_thread(
+        subnets_workbook,
+        overview,
+        records,
+        await db.list_custom_fields("prefix"),
+        generated_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        group=group,
+        include_cloud=include_cloud,
+        include_topology=include_topology,
+        include_inferred=include_inferred,
+    )
+    return Response(
+        content=payload,
+        media_type=xlsx.XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f'attachment; filename="ipam-subnets-{now.strftime("%Y%m%d-%H%M")}.xlsx"'},
+    )
 
 
 @router.get("/api/ipam/address/{ip}")

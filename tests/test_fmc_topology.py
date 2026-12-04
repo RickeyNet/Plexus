@@ -1601,20 +1601,23 @@ def test_api_ipam_overview_lists_the_fmc_subnets(api):
     pool = subnets["10.220.8.0/24"]
     assert pool["source_types"] == ["topology"] and pool["topology_providers"] == ["fmc"]
     assert pool["topology_sites_preview"] == ["ftdv-ravpn-ha (VPN pool RAVPN-Pool-Contractors)"]
-    # The branch's connected subnets and static routes are listed too.
+    # The branch's connected subnets (its interface subnets) are listed too.
     voice = subnets["10.60.20.0/24"]
     assert voice["source_types"] == ["topology"] and voice["topology_sites_preview"] == [
         "ftd-branch-dc (voice (inside))"
     ]
-    assert subnets["10.70.0.0/16"]["topology_sites_preview"] == ["ftd-branch-dc (Static route DC-Networks)"]
-    # The AWS snapshot's subnets are not listed a second time as topology.
+    # A static route is a route to someone else's range, not a subnet of the firewall.
+    assert "10.70.0.0/16" not in subnets
+    # The AWS snapshot's subnets are not listed a second time as topology, and
+    # the firewalls that only route or tunnel to the VPC do not hold its range.
     vpc = subnets["10.220.0.0/16"]
-    assert vpc["source_types"] == ["cloud", "topology"] and vpc["topology_count"] == 2
+    assert vpc["source_types"] == ["cloud"] and vpc["topology_count"] == 0
+    assert vpc["used_by"] == ["AWS"]
     # The demo pools are carved out of the apps VPC: an overlap, not a VPN one.
     pairs = [(p["a"]["subnet"], p["b"]["subnet"], p["relation"], p["vpn_conflict"]) for p in body["overlaps"]]
     assert ("10.220.0.0/16", "10.220.0.0/22", "contains", False) in pairs
     assert ("10.220.0.0/16", "10.220.8.0/24", "contains", False) in pairs
-    # Connected subnets and routes are not owned ranges: no overlap of their own.
+    # Connected subnets are not owned ranges: no overlap of their own.
     assert not any("10.60.20.0/24" in (a, b) for a, b, _r, _v in pairs)
 
 
