@@ -994,6 +994,21 @@ async def opnsense_mask_record_async(
     )
 
 
+def device_login(cred: dict) -> dict:
+    """The decrypted sign-in values of a stored credential row, as playbooks
+    and the upgrade phases take them. Raises ``RuntimeError`` with a reason
+    safe to show when the password or enable secret cannot be read: this
+    server has another encryption key than the one that stored it, or an
+    external secret did not resolve."""
+    from routes.crypto import decrypt
+
+    return {
+        "username": cred["username"],
+        "password": decrypt(cred["password"]),
+        "secret": decrypt(cred["secret"]) if cred.get("secret") else "",
+    }
+
+
 def _open_netmiko_session(
     host: dict, credentials: dict, *, autodetect: bool = True, enable_optional: bool = False, **connect_options
 ):

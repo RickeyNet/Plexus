@@ -40,10 +40,14 @@ __all__ = [
     "update_job_priority",
     "JOB_PENDING_APPROVAL",
     "JOB_DENIED",
+    "JOB_FINISHED_STATUSES",
+    "job_finished_condition",
     "decide_job_approval",
     "get_jobs_pending_approval",
     "get_job_queue",
+    "get_queued_jobs",
     "get_next_queued_job",
+    "get_unmet_job_dependencies",
     "check_job_dependencies_met",
     "get_running_job_count",
     "reap_orphaned_running_jobs",
@@ -58,6 +62,17 @@ __all__ = [
 JOB_PENDING_APPROVAL = "pending_approval"
 # A job whose approval was denied (terminal).
 JOB_DENIED = "denied"
+# The statuses of a job that is over: it never runs (again). Retention
+# cleanup deletes these; a credential delete clears their credential.
+JOB_FINISHED_STATUSES: tuple[str, ...] = ("success", "partial", "failed", "cancelled", JOB_DENIED)
+
+
+def job_finished_condition(column: str = "status", *, finished: bool = True) -> tuple[str, tuple[str, ...]]:
+    """A SQL condition (and its parameters) keeping the jobs whose ``column``
+    is a finished status (``finished=False``: any other status, i.e. a job
+    awaiting approval, queued or running). ``column`` is a fixed identifier."""
+    marks = ",".join("?" * len(JOB_FINISHED_STATUSES))
+    return f"{column} {'IN' if finished else 'NOT IN'} ({marks})", JOB_FINISHED_STATUSES
 
 
 def host_ids_json_condition(column: str, group_ids: Iterable[int] | None) -> tuple[str, tuple[int, ...]]:
@@ -225,15 +240,33 @@ async def create_job(
 
 
 @tracks_changes("job", "update", id_arg="job_id")
-async def finish_job(job_id: int, status: str, hosts_ok: int = 0, hosts_failed: int = 0, hosts_skipped: int = 0):
+async def finish_job(
+    job_id: int,
+    status: str,
+    hosts_ok: int = 0,
+    hosts_failed: int = 0,
+    hosts_skipped: int = 0,
+    *,
+    only_from: Iterable[str] | None = None,
+) -> bool:
+    """End a job in ``status``. ``only_from``: only while the job is in one
+    of these statuses, so that a job cancelled meanwhile keeps its status.
+    Returns whether the job was changed."""
+    params: list = [status, datetime.now(UTC).isoformat(), hosts_ok, hosts_failed, hosts_skipped, job_id]
+    condition = ""
+    if only_from is not None:
+        current = tuple(only_from)
+        condition = f" AND status IN ({','.join('?' * len(current))})"
+        params.extend(current)
     db = await _dbcore.get_db()
     try:
-        await db.execute(
-            """UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
-               hosts_failed=?, hosts_skipped=? WHERE id=?""",
-            (status, datetime.now(UTC).isoformat(), hosts_ok, hosts_failed, hosts_skipped, job_id),
+        cursor = await db.execute(
+            f"""UPDATE jobs SET status=?, finished_at=?, hosts_ok=?,
+               hosts_failed=?, hosts_skipped=? WHERE id=?{condition}""",  # nosec B608 - placeholders only
+            tuple(params),
         )
         await db.commit()
+        return cursor.rowcount == 1
     finally:
         await db.close()
 
@@ -280,14 +313,15 @@ async def delete_expired_jobs(retention_days: int) -> int:
     db = await _dbcore.get_db()
     try:
         safe_days = max(1, int(retention_days))
+        finished_sql, finished_params = job_finished_condition()
         cursor = await db.execute(
-            """
+            f"""
             DELETE FROM jobs
-            WHERE status IN ('success', 'partial', 'failed', 'cancelled', 'denied')
+            WHERE {finished_sql}
               AND COALESCE(finished_at, started_at, queued_at) IS NOT NULL
               AND COALESCE(finished_at, started_at, queued_at)::timestamp <= (NOW() - (?::int * INTERVAL '1 day'))
-            """,
-            (safe_days,),
+            """,  # nosec B608 - fixed condition, values bound
+            (*finished_params, safe_days),
         )
         await db.commit()
         return cursor.rowcount or 0
@@ -432,42 +466,57 @@ async def get_job_queue(*, group_ids: Iterable[int] | None = None, launched_by: 
         await db.close()
 
 
-async def get_next_queued_job() -> dict | None:
-    """Get the next job to run: highest priority first, then earliest queued."""
+async def get_queued_jobs(limit: int | None = None) -> list[dict]:
+    """The queued jobs in the order they start: highest priority first, then
+    earliest queued. ``limit``: only the first that many."""
+    sql = """SELECT j.* FROM jobs j
+             WHERE j.status = 'queued'
+             ORDER BY j.priority DESC, j.queued_at ASC"""
+    params: tuple[int, ...] = ()
+    if limit is not None:
+        sql += " LIMIT ?"
+        params = (int(limit),)
     db = await _dbcore.get_db(read_only=True)
     try:
+        cursor = await db.execute(sql, params)
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def get_next_queued_job() -> dict | None:
+    """Get the next job to run: highest priority first, then earliest queued."""
+    queued = await get_queued_jobs(limit=1)
+    return queued[0] if queued else None
+
+
+async def get_unmet_job_dependencies(job_id: int) -> dict[int, str]:
+    """The jobs ``job_id`` depends on that have not ended in ``success``, with
+    the status each is in. Empty: the job may start. A dependency that no
+    longer exists holds nothing back."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT depends_on FROM jobs WHERE id = ?", (job_id,))
+        row = await cursor.fetchone()
+        if not row:
+            return {}
+        deps = json.loads(row[0] or "[]")
+        if not deps:
+            return {}
+        placeholders = ",".join("?" for _ in deps)
         cursor = await db.execute(
-            """SELECT j.* FROM jobs j
-               WHERE j.status = 'queued'
-               ORDER BY j.priority DESC, j.queued_at ASC
-               LIMIT 1"""
+            f"""SELECT id, status FROM jobs
+                WHERE id IN ({placeholders}) AND status != 'success'""",  # nosec B608 - placeholders only
+            tuple(deps),
         )
-        return row_to_dict(await cursor.fetchone())
+        return {int(dep[0]): str(dep[1]) for dep in await cursor.fetchall()}
     finally:
         await db.close()
 
 
 async def check_job_dependencies_met(job_id: int) -> bool:
     """Check if all dependency jobs have completed successfully."""
-    db = await _dbcore.get_db(read_only=True)
-    try:
-        cursor = await db.execute("SELECT depends_on FROM jobs WHERE id = ?", (job_id,))
-        row = await cursor.fetchone()
-        if not row:
-            return True
-        deps = json.loads(row[0] or "[]")
-        if not deps:
-            return True
-        placeholders = ",".join("?" for _ in deps)
-        cursor = await db.execute(
-            f"""SELECT COUNT(*) FROM jobs
-                WHERE id IN ({placeholders}) AND status != 'success'""",
-            tuple(deps),
-        )
-        unmet = (await cursor.fetchone())[0]
-        return unmet == 0
-    finally:
-        await db.close()
+    return not await get_unmet_job_dependencies(job_id)
 
 
 async def get_running_job_count() -> int:

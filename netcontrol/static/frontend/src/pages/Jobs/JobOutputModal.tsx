@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 
 import { ApprovalSection } from '@/components/ApprovalSection';
 import { Badge, StatusBadge } from '@/components/Badge';
@@ -13,6 +14,7 @@ import {
   useCancelJob,
   useJob,
   useJobEvents,
+  useJobQueue,
   useRerunJobLive,
   useRetryJob,
   type JobEvent,
@@ -21,7 +23,18 @@ import { formatBackendTime } from '@/lib/datetime';
 import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
 import { useJobSocket } from '@/lib/useJobSocket';
 
-import { isJobFinished, isJobRetryable, priorityLabel, priorityTone } from './helpers';
+import {
+  classifyJobFrame,
+  isJobFinished,
+  isJobRetryable,
+  jobStreamLabel,
+  jobWindowStatus,
+  jobWaitingMessage,
+  parseDeps,
+  priorityLabel,
+  priorityTone,
+  type JobStreamLine,
+} from './helpers';
 import { formatJobInputs } from './jobInputs';
 
 interface Props {
@@ -30,12 +43,7 @@ interface Props {
   onRetried?: (newJobId: number) => void;
 }
 
-interface LiveEvent {
-  level?: string;
-  message: string;
-  host?: string;
-  timestamp?: string;
-}
+type LiveEvent = JobStreamLine;
 
 export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const { alert } = useDialogs();
@@ -45,9 +53,13 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   const cancelMut = useCancelJob();
   const retryMut = useRetryJob();
   const rerunMut = useRerunJobLive();
+  const queueQuery = useJobQueue();
+  const qc = useQueryClient();
 
   const { lines: liveEvents, dropped: liveDropped, buffer: liveLog } = useBufferedLog<LiveEvent>();
   const [liveStatus, setLiveStatus] = useState<string | null>(null);
+  // The status the socket last reported (queued, running, awaiting approval).
+  const [streamStatus, setStreamStatus] = useState<string | null>(null);
   const [wsState, setWsState] = useState<'idle' | 'connecting' | 'open' | 'closed' | 'error'>('idle');
   const [confirmRunLive, setConfirmRunLive] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -61,6 +73,7 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
     setPrevJobId(jobId);
     liveLog.reset();
     setLiveStatus(null);
+    setStreamStatus(null);
     setWsState('idle');
     setConfirmRunLive(false);
     setConfirmCancel(false);
@@ -84,19 +97,24 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   useJobSocket(shouldConnect ? `jobs/${jobId}` : null, {
     onOpen: () => setWsState('open'),
     onMessage: (data, close) => {
-      if (data.type === 'job_complete') {
+      const frame = classifyJobFrame(data);
+      if (frame.kind === 'line') {
+        // Batched per frame and capped, so long-running jobs don't blow memory.
+        liveLog.push(frame.line);
+        return;
+      }
+      if (frame.kind === 'ignore') return;
+      if (frame.kind === 'complete') {
         liveLog.flush();
-        setLiveStatus((data.status as string | undefined) || 'completed');
+        setLiveStatus(frame.status);
         close();
       } else {
-        // Batched per frame and capped, so long-running jobs don't blow memory.
-        liveLog.push({
-          level: (data.level as string | undefined) || 'info',
-          message: (data.message as string | undefined) ?? '',
-          host: data.host as string | undefined,
-          timestamp: data.timestamp as string | undefined,
-        });
+        setStreamStatus(frame.status);
       }
+      // The list, the queue panel and this job's buttons follow now, not at their next poll.
+      void qc.invalidateQueries({ queryKey: ['jobs'] });
+      void qc.invalidateQueries({ queryKey: ['job-queue'] });
+      void qc.invalidateQueries({ queryKey: ['job', jobId] });
     },
     onError: () => setWsState('error'),
     onClose: () => {
@@ -123,7 +141,8 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
   // concatenated is what produced the duplicated/tripled output.
   const historicalEvents: JobEvent[] = eventsQuery.data ?? [];
   const showLive = liveEvents.length > 0 || wsState === 'open' || wsState === 'connecting';
-  const effectiveStatus = liveStatus || job?.status || '';
+  const effectiveStatus = jobWindowStatus(liveStatus, streamStatus, job?.status);
+  const streamLabel = jobStreamLabel(effectiveStatus);
   // Not finished while awaiting approval, queued or running (cancellable).
   const isFinished = isJobFinished(effectiveStatus);
   const approvalStatus = job?.approval_status && job.approval_status !== 'not_required' ? job.approval_status : null;
@@ -218,7 +237,11 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
               <Badge tone={priorityTone(job.priority)}>{priorityLabel(job.priority)}</Badge>
             )}
             {wsState === 'connecting' && <span className="text-muted">Connecting…</span>}
-            {wsState === 'open' && <span style={{ color: 'var(--success)' }}>Streaming</span>}
+            {wsState === 'open' && (
+              streamLabel.muted
+                ? <span className="text-muted">{streamLabel.text}</span>
+                : <span style={{ color: 'var(--success)' }}>{streamLabel.text}</span>
+            )}
             {wsState === 'error' && <span style={{ color: 'var(--danger)' }}>WebSocket error</span>}
           </div>
           {formatJobInputs(job.parameters) && (
@@ -268,7 +291,10 @@ export function JobOutputModal({ jobId, onClose, onRetried }: Props) {
               <QueryError what="job output" query={eventsQuery} />
             ) : (
               shownEvents.length === 0 && (
-                <EmptyState compact message="No output yet…" />
+                <EmptyState
+                  compact
+                  message={jobWaitingMessage(effectiveStatus, queueQuery.data, parseDeps(job.depends_on))}
+                />
               )
             )}
           </div>

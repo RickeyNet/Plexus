@@ -30,7 +30,6 @@ import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
-from routes.crypto import decrypt
 from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
@@ -67,6 +66,7 @@ from netcontrol.routes.shared import (
     _get_session,
     _read_device_configs,
     caller_is_admin,
+    device_login,
     limit_websocket,
     require_credential_access,
     require_owner_or_admin,
@@ -179,16 +179,6 @@ async def _resolve_campaign_credential(
     return cred
 
 
-def _device_login(cred: dict) -> dict:
-    """The decrypted sign-in values of a stored credential row, as the device
-    phases take them."""
-    return {
-        "username": cred["username"],
-        "password": decrypt(cred["password"]),
-        "secret": decrypt(cred["secret"]) if cred.get("secret") else "",
-    }
-
-
 async def _scheduled_run_credential(options: dict, created_by, scheduled_by: str | None = None) -> dict:
     """The campaign's credential, resolved as a scheduled phase starts.
 
@@ -267,7 +257,7 @@ async def _start_scheduled_phase(
         campaign_id,
         phase,
         devices,
-        _device_login(cred),
+        device_login(cred),
         image_map,
         options,
         operation_id=operation_id,
@@ -1768,7 +1758,7 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
                 campaign_id,
                 body.phase,
                 devices,
-                _device_login(cred),
+                device_login(cred),
                 image_map,
                 options,
                 operation_id=operation_id,

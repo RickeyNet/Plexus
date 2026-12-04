@@ -165,3 +165,17 @@ def test_unknown_credential_is_validated_at_each_endpoint(iso_env):
         resp = client.post(path, json=body, headers=hdrs)
         assert resp.status_code == 404, f"{path}: expected 404, got {resp.status_code} {resp.text}"
         assert _err_message(resp) == DENY_MISSING, f"{path}: {resp.text}"
+
+
+def test_a_credential_this_server_cannot_decrypt_refuses_the_launch(iso_env):
+    """alice's own credential holds text this server's key cannot read (as
+    after a move to an install with another key file): the launch is refused
+    with the reason, not answered with a 500."""
+    body = {
+        "playbook_id": iso_env["playbook_id"],
+        "host_ids": [iso_env["host_id"]],
+        "credential_id": iso_env["alice_cred"],
+    }
+    resp = iso_env["client"].post("/api/jobs/launch", json=body, headers={"X-CSRF-Token": iso_env["csrf"]})
+    assert resp.status_code == 400, resp.text
+    assert _err_message(resp).startswith("Credential check failed: Failed to decrypt credential"), resp.text

@@ -213,7 +213,7 @@ async def test_scheduled_execute_failure_is_recorded(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(upgrades, "NETMIKO_AVAILABLE", True)
     monkeypatch.setattr(upgrades, "_get_session", lambda _request: {"user": "alice"})
-    monkeypatch.setattr(upgrades, "decrypt", lambda value: value)
+    monkeypatch.setattr("routes.crypto.decrypt", lambda value: value)
     monkeypatch.setattr(upgrades.db, "get_upgrade_campaign", fake_get_upgrade_campaign)
     monkeypatch.setattr(upgrades.db, "get_credential_raw", fake_get_credential_raw)
 

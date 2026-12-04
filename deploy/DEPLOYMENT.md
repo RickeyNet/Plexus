@@ -940,6 +940,21 @@ key for stored device credentials) and `session.key`. **Losing
 and of the raw `config.xml` of OPNsense config backups (their masked text
 stays readable), so do not back up the database alone.
 
+The same holds when a database moves between installs: a run from source
+keeps the key in `netcontrol.key` at the repository root (or where
+`APP_ENCRYPTION_KEY_FILE` points), Docker Compose keeps it in the
+`plexus-db` volume. Move the key with the database, before the first start:
+
+```bash
+docker compose cp ./netcontrol.key plexus:/app/state/netcontrol.key  # the key the database was written with
+docker compose exec -u root plexus sh -c 'chown plexus:plexus /app/state/netcontrol.key && chmod 600 /app/state/netcontrol.key'
+docker compose restart plexus
+```
+
+Without it, jobs that use a stored credential are refused with `Failed to
+decrypt credential`; enter the passwords again under **Settings >
+Authentication** instead.
+
 Run on demand:
 
 ```bash

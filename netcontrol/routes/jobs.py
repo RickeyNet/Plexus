@@ -20,12 +20,12 @@ import asyncio
 import ipaddress
 import json
 import os
+from collections import deque
 from collections.abc import Iterable
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict
-from routes.crypto import decrypt
 from routes.runner import STATUS_PARTIAL, STATUS_SUCCESS, LogEvent, execute_playbook, get_playbook_class
 from routes.secret_resolver import (
     SecretResolutionError,
@@ -73,6 +73,7 @@ from netcontrol.routes.shared import (
     _get_session,
     caller_features,
     caller_is_admin,
+    device_login,
     limit_websocket,
     require_credential_access,
     require_owner_or_admin,
@@ -133,6 +134,14 @@ _job_output_maskers: dict[int, StreamRedactor] = {}
 # available via GET /api/jobs/{id}/events (limit up to 100k).
 _WS_HISTORY_REPLAY_LIMIT = 2000
 
+# The recent log of each job this process has taken from the queue, from the
+# moment it is picked until its stream ends: seeded with the stored lines
+# (rows with an ``id``), then every line broadcast for it (no ``id``; the
+# runner stores its lines in batches after broadcasting them). A viewer that
+# connects to such a job replays this instead of the database, under the
+# same lock the broadcast uses, so no line falls between replay and live.
+_job_live_backlogs: dict[int, deque[dict]] = {}
+
 # A job in one of these states has not finished: it is waiting for a worker
 # slot (queued) or executing (running). Anything else is terminal.
 _ACTIVE_JOB_STATUSES = ("queued", "running")
@@ -145,6 +154,12 @@ _CANCELLABLE_JOB_STATUSES = (db.JOB_PENDING_APPROVAL, *_ACTIVE_JOB_STATUSES)
 _LIVE_JOB_STATUSES = _CANCELLABLE_JOB_STATUSES
 # The feature key that lets a user approve or deny jobs (admins always may).
 JOB_APPROVE_FEATURE = "jobs.approve"
+# The log line of a cancelled job: written by its runner, or by the cancel
+# itself for a job that has none (awaiting approval, queued).
+_JOB_CANCELLED_LINE = "Job cancelled by user"
+# How long a cancel waits for the job's runner to log the cancellation and
+# end the stream, so that viewers get that line before job_complete.
+_CANCEL_WIND_DOWN_SECONDS = 5.0
 
 
 def _reads_raw(ws: WebSocket) -> bool:
@@ -165,9 +180,23 @@ async def _broadcast_to_job_sockets(job_id: int, payload: dict) -> None:
     masked, for the subscribers who do not read output as written. Every
     line passes the job's masker, viewers or not, so it knows a key block is
     open when a later line is masked.
+
+    A log line joins the job's live backlog in the same critical section
+    that reads the subscriber list, so a viewer subscribing at the same time
+    gets it either in its replay or live, never both and never neither. A
+    ``job_complete`` frame is the last of a stream: it takes the subscriber
+    list and the backlog away in that section too, so no viewer can
+    subscribe after it was sent and before the stream ends.
     """
     async with _job_sockets_lock:
-        sockets = list(_job_sockets.get(job_id, []))
+        if payload.get("type") == "job_complete":
+            sockets = _job_sockets.pop(job_id, [])
+            _job_live_backlogs.pop(job_id, None)
+        else:
+            sockets = list(_job_sockets.get(job_id, []))
+            backlog = _job_live_backlogs.get(job_id) if "type" not in payload else None
+            if backlog is not None:
+                backlog.append(payload)
     message = payload.get("message") if "type" not in payload else None
     masker = _job_output_maskers.setdefault(job_id, StreamRedactor()) if isinstance(message, str) else None
     source = str(payload.get("host") or "")
@@ -186,11 +215,7 @@ async def _broadcast_to_job_sockets(job_id: int, payload: dict) -> None:
                 masked_text = json.dumps({**payload, "message": masked})
 
     async def _send(ws: WebSocket) -> WebSocket | None:
-        try:
-            await asyncio.wait_for(ws.send_text(text if _reads_raw(ws) else masked_text), timeout=5)
-            return None
-        except Exception:
-            return ws
+        return None if await _deliver(ws, text if _reads_raw(ws) else masked_text) else ws
 
     results = await asyncio.gather(*(_send(ws) for ws in sockets))
     dead = [ws for ws in results if ws is not None]
@@ -203,11 +228,109 @@ async def _broadcast_to_job_sockets(job_id: int, payload: dict) -> None:
                     LOGGER.debug("job %s: dead WS already removed: %s", job_id, exc)
 
 
+async def _deliver(ws: WebSocket, text: str) -> bool:
+    """Send one serialized frame to a subscriber; False when it is gone.
+
+    A subscriber still sending its replay holds the frame in its pending
+    list instead (``websocket_job`` sends those after the replay). The
+    check and the append have no await between them, so a frame is either
+    held before the replay ends or sent after it.
+    """
+    pending = _replay_pending(ws)
+    if pending is not None:
+        pending.append(text)
+        return True
+    try:
+        await asyncio.wait_for(ws.send_text(text), timeout=5)
+        return True
+    except Exception:
+        return False
+
+
+def _replay_pending(ws: WebSocket) -> list[str] | None:
+    """The frames held for a subscriber that is still replaying, else None."""
+    return getattr(getattr(ws, "state", None), "job_replay_pending", None)
+
+
+def _subscribe_replaying(job_id: int, ws: WebSocket) -> None:
+    """Add a subscriber whose live frames wait until its replay is sent.
+    Call with ``_job_sockets_lock`` held."""
+    ws.state.job_replay_pending = []
+    _job_sockets.setdefault(job_id, []).append(ws)
+
+
+async def _unsubscribe(job_id: int, ws: WebSocket) -> None:
+    """Remove a subscriber; a job left with none is forgotten."""
+    async with _job_sockets_lock:
+        sockets = _job_sockets.get(job_id)
+        if sockets is not None and ws in sockets:
+            sockets.remove(ws)
+            if not sockets:
+                del _job_sockets[job_id]
+
+
+async def _flush_replay(ws: WebSocket) -> None:
+    """Send the frames held while a subscriber replayed, in order, then
+    stream to it directly. Frames held during a send join the same list and
+    go out in this loop; the list is found empty and dropped with no await
+    in between, so no frame is left behind."""
+    pending = _replay_pending(ws)
+    while pending:
+        await ws.send_text(pending.pop(0))
+    ws.state.job_replay_pending = None
+
+
+async def _open_job_backlog(job_id: int) -> None:
+    """Start the live backlog of a job the queue has picked, seeded with its
+    stored lines. Called before any line of the job is emitted."""
+    seed = await db.get_job_events(job_id, limit=_WS_HISTORY_REPLAY_LIMIT)
+    async with _job_sockets_lock:
+        _job_live_backlogs[job_id] = deque(seed, maxlen=_WS_HISTORY_REPLAY_LIMIT)
+
+
+async def _drop_job_backlog(job_id: int) -> None:
+    """Forget the backlog of a job that stays live but this process does not
+    run now; its subscribers stay, and the next pick seeds a new backlog."""
+    async with _job_sockets_lock:
+        _job_live_backlogs.pop(job_id, None)
+
+
 async def _end_job_stream(job_id: int) -> list[WebSocket]:
-    """Forget a finished job's subscribers and masker; the subscribers it had."""
+    """Forget a finished job's subscribers, masker and backlog; the
+    subscribers it had."""
     async with _job_sockets_lock:
         _job_output_maskers.pop(job_id, None)
+        _job_live_backlogs.pop(job_id, None)
         return _job_sockets.pop(job_id, [])
+
+
+async def _emit_job_event(job_id: int, level: str, message: str, host: str = "") -> None:
+    """Store one log line of a job that has not finished and stream it to
+    its viewers."""
+    await db.add_job_event(job_id, level, message, host)
+    await _broadcast_to_job_sockets(job_id, LogEvent(level, message, host).to_dict())
+
+
+async def _complete_job_stream(job_id: int, status: str) -> None:
+    """Tell a job's viewers how it ended and end its stream."""
+    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": status})
+    await _end_job_stream(job_id)
+
+
+async def _fail_queued_job(job_id: int, message: str, *, only_from: tuple[str, ...] = ("queued",)) -> None:
+    """Fail a job before it started: log why, mark it failed and end its
+    stream. The line is stored before the status changes, so a viewer that
+    sees the job finished finds the reason in the stored log.
+
+    Only a job still in ``only_from`` is failed: one cancelled while the
+    queue was preparing it stays cancelled, and its stream ends with that
+    status."""
+    await _emit_job_event(job_id, "error", message)
+    if await db.finish_job(job_id, status="failed", only_from=only_from):
+        await _complete_job_stream(job_id, "failed")
+    else:
+        LOGGER.info("Queue: job %d was no longer %s when it failed; its status is kept", job_id, " or ".join(only_from))
+        await _release_unstarted_job_stream(job_id)
 
 
 _running_job_tasks: dict[int, asyncio.Task] = {}  # job_id -> asyncio.Task for cancellation
@@ -849,10 +972,15 @@ async def _resolve_job_hosts(job: dict) -> list[dict]:
 
 
 async def _process_job_queue():
-    """Dequeue and run the next eligible job if concurrency allows."""
+    """Start queued jobs while concurrency allows.
+
+    Loops because one kick may have several jobs to start (boot, a pre-start
+    failure freeing the slot it never used). It ends: every round that goes
+    on took one job out of 'queued', and the concurrency check stops it."""
     try:
         async with _queue_dispatch_lock:
-            await _process_job_queue_inner()
+            while await _process_job_queue_inner():
+                pass
     except Exception as exc:
         LOGGER.exception("Queue processor error: %s", exc)
 
@@ -919,25 +1047,110 @@ async def drain_running_jobs(grace_seconds: float | None = None) -> None:
         )
 
 
-async def _process_job_queue_inner():
+async def _queue_may_start_a_job() -> bool:
+    """Whether the queue starts jobs now: not while shutting down, and not at
+    the concurrency limit."""
     if _shutting_down:
         # Don't start new work while the process is draining for shutdown.
-        return
+        return False
     running = await db.get_running_job_count()
     if running >= _MAX_CONCURRENT_JOBS:
         LOGGER.debug("Queue: max concurrency reached (%d/%d)", running, _MAX_CONCURRENT_JOBS)
-        return
+        return False
+    return True
 
-    next_job = await db.get_next_queued_job()
-    if not next_job:
-        LOGGER.debug("Queue: no queued jobs found")
-        return
 
-    # Check dependencies
-    deps_met = await db.check_job_dependencies_met(next_job["id"])
-    if not deps_met:
-        return
+async def _dependencies_of(job: dict) -> tuple[bool, dict[int, str]]:
+    """What a queued job's dependencies allow: whether it still waits for
+    one, and the ones that ended without success (job id -> status). A job
+    with such a dependency can never start: nothing turns an ended job into
+    a success (a retry is a new job)."""
+    if not _stored_list(job, "depends_on"):
+        return False, {}
+    unmet = await db.get_unmet_job_dependencies(job["id"])
+    ended = {dep: status for dep, status in unmet.items() if status not in _LIVE_JOB_STATUSES}
+    return bool(unmet), ended
 
+
+async def _process_job_queue_inner() -> bool:
+    """Start, or fail before it starts, the next eligible queued job.
+
+    True when a job left 'queued' this way, so the caller tries the next
+    one; False when there is nothing more to do now.
+
+    The queued jobs are taken in their order. One that waits for a
+    dependency is passed over, so the jobs behind it are not held up. One
+    whose dependency ended without success is failed, where it used to stay
+    queued for good. A job whose preparation raises is failed too (the
+    message names only the exception type: its text can hold secrets)
+    instead of staying queued and being picked again by every later kick."""
+    if not await _queue_may_start_a_job():
+        return False
+    for queued in await db.get_queued_jobs():
+        waits, ended = await _dependencies_of(queued)
+        if ended:
+            listed = ", ".join(f"#{dep} ({status})" for dep, status in sorted(ended.items()))
+            await _fail_queued_job(queued["id"], f"Not started, because a job it depends on did not succeed: {listed}")
+            return True
+        if not waits:
+            return await _prepare_and_start(queued)
+    LOGGER.debug("Queue: no queued job can start now")
+    return False
+
+
+async def _prepare_and_start(next_job: dict) -> bool:
+    """Start a picked job, or fail it; ``_process_job_queue_inner`` returns
+    what this returns."""
+    job_id = next_job["id"]
+    try:
+        await _open_job_backlog(job_id)
+        return await _start_queued_job(next_job)
+    except Exception as exc:
+        LOGGER.exception("Queue: job %d could not be started", job_id)
+        try:
+            # It may have been started already: fail it from running too.
+            await _fail_queued_job(
+                job_id,
+                f"The job could not be started ({type(exc).__name__}). The server log has the details.",
+                only_from=_ACTIVE_JOB_STATUSES,
+            )
+        except Exception:
+            LOGGER.exception("Queue: job %d could not be marked failed either; waiting for the next kick", job_id)
+            await _drop_job_backlog(job_id)
+            return False
+        return True
+
+
+async def _release_unstarted_job_stream(job_id: int) -> None:
+    """The stream of a job the queue picked but did not start because it
+    was no longer queued: ended if the job has finished (cancelled while it
+    was prepared), else only its backlog is dropped."""
+    current = await db.get_job(job_id)
+    status = current["status"] if current else None
+    if status in _LIVE_JOB_STATUSES:
+        await _drop_job_backlog(job_id)
+    elif status:
+        await _complete_job_stream(job_id, status)
+    else:
+        await _end_job_stream(job_id)
+
+
+async def _mark_job_started(job_id: int) -> bool:
+    """Move a prepared job from queued to running and tell its viewers.
+
+    False when the job was no longer queued (a cancel, or a concurrent kick):
+    someone else owns it now, so no second runner is launched."""
+    if not await db.start_job(job_id):
+        LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
+        await _release_unstarted_job_stream(job_id)
+        return False
+    await _broadcast_to_job_sockets(job_id, {"type": "job_status", "job_id": job_id, "status": "running"})
+    return True
+
+
+async def _start_queued_job(next_job: dict) -> bool:
+    """Prepare and launch a picked job; True when it left 'queued' (started
+    or failed), False when it was no longer queued at start."""
     job_id = next_job["id"]
     LOGGER.info(
         "Queue: processing job %d (playbook_id=%s, group_id=%s, host_ids=%s, ad_hoc_ips=%s)",
@@ -951,13 +1164,11 @@ async def _process_job_queue_inner():
     # Fetch all the info needed to run this job
     playbook = await db.get_playbook(next_job["playbook_id"])
     if not playbook:
-        await db.finish_job(job_id, status="failed")
-        await db.add_job_event(job_id, "error", "Playbook not found")
-        return
+        await _fail_queued_job(job_id, "Playbook not found")
+        return True
     if not await _launcher_may_run(playbook, next_job.get("launched_by")):
-        await db.finish_job(job_id, status="failed")
-        await db.add_job_event(job_id, "error", f"{_ANSIBLE_ADMIN_ONLY}; the job's launcher is not an admin")
-        return
+        await _fail_queued_job(job_id, f"{_ANSIBLE_ADMIN_ONLY}; the job's launcher is not an admin")
+        return True
 
     hosts = await _resolve_job_hosts(next_job)
 
@@ -979,9 +1190,8 @@ async def _process_job_queue_inner():
             LOGGER.warning("job %s: failed to parse stored ad_hoc_ips: %s", job_id, exc)
 
     if not hosts:
-        await db.finish_job(job_id, status="failed")
-        await db.add_job_event(job_id, "error", "No hosts found for this job")
-        return
+        await _fail_queued_job(job_id, "No hosts found for this job")
+        return True
 
     # Get credentials - use job-specific, then app-wide default.  Revalidate
     # ownership against the job's original submitter (launched_by) so a queued
@@ -994,23 +1204,25 @@ async def _process_job_queue_inner():
                 cred_id,
                 submitter_username=next_job.get("launched_by") or None,
             )
-            credentials = {
-                "username": cred["username"],
-                "password": decrypt(cred["password"]),
-                "secret": decrypt(cred["secret"]) if cred["secret"] else "",
-            }
+            credentials = device_login(cred)
         except HTTPException as exc:
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", f"Credential check failed: {exc.detail}")
-            return
+            await _fail_queued_job(job_id, f"Credential check failed: {exc.detail}")
+            return True
+        except RuntimeError as exc:
+            # The stored password or enable secret cannot be read: the
+            # server runs with another encryption key than the one that
+            # stored them (a database moved to a new install without its key
+            # file), or an external secret did not resolve. The message is
+            # written for the user and holds no secret.
+            LOGGER.warning("job %s: credential %s cannot be decrypted: %s", job_id, cred_id, exc)
+            await _fail_queued_job(job_id, f"Credential check failed: {exc}")
+            return True
     if not credentials:
-        await db.finish_job(job_id, status="failed")
-        await db.add_job_event(
+        await _fail_queued_job(
             job_id,
-            "error",
             "No credential configured - set a default credential in Settings or select one when launching the job",
         )
-        return
+        return True
     # A shared credential (the default or a service credential) never goes to
     # an inventory host whose address awaits an admin's confirmation. The job
     # runs after its launch request, for the stored launcher (deferred use):
@@ -1021,15 +1233,14 @@ async def _process_job_queue_inner():
     if awaiting:
         hosts = [h for h in hosts if h.get("id") is None or may_send_credential(h, cred, deferred=True)]
         reason = ADDRESS_AWAITING_CONFIRMATION if credential_is_shared(cred) else ADDRESS_NOT_SET_BY_OWNER
-        await db.add_job_event(
+        await _emit_job_event(
             job_id,
             "warning",
             f"Skipped {len(awaiting)} host(s), {reason}: {name_hosts(awaiting)}",
         )
         if not hosts:
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", "No host left to run on")
-            return
+            await _fail_queued_job(job_id, "No host left to run on")
+            return True
 
     # Get template commands.  ``template_commands`` is the flat generic
     # body used by every legacy playbook.  ``template_by_device_type``
@@ -1075,9 +1286,8 @@ async def _process_job_queue_inner():
         # host may have left the inventory, or the job came from a preset.
         refused = await _launcher_secret_targets_refused(next_job, hosts)
         if refused:
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", _secrets_need_inventory(refused))
-            return
+            await _fail_queued_job(job_id, _secrets_need_inventory(refused))
+            return True
         launcher = await job_inputs.launcher_permissions(next_job.get("launched_by"))
     if _needs_secrets:
         try:
@@ -1088,17 +1298,15 @@ async def _process_job_queue_inner():
             for dt, body in zip(list(template_by_device_type), _resolved_bodies[1:], strict=True):
                 template_by_device_type[dt] = body
             _secret_redact_values |= _body_values
-            await db.add_job_event(job_id, "info", "Secret variables resolved successfully")
+            await _emit_job_event(job_id, "info", "Secret variables resolved successfully")
         except SecretResolutionError as exc:
             # The job log is readable by the launcher: no names (see SECRET_UNAVAILABLE).
             LOGGER.warning("job %s: unresolved secret variable(s): %s", job_id, ", ".join(exc.missing))
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(
+            await _fail_queued_job(
                 job_id,
-                "error",
                 f"{SECRET_UNAVAILABLE}. Check the template against Credentials → Secret Variables.",
             )
-            return
+            return True
 
     # Resolve dry_run: the DB stores 1/0; treat NULL or missing as dry-run (safe default)
     raw_dry_run = next_job.get("dry_run")
@@ -1116,7 +1324,7 @@ async def _process_job_queue_inner():
     mode_label = (
         "DRY-RUN (simulation only - no changes will be made)" if dry_run else "LIVE MODE - changes WILL be applied"
     )
-    await db.add_job_event(job_id, "info", f"Job mode: {mode_label}")
+    await _emit_job_event(job_id, "info", f"Job mode: {mode_label}")
 
     pb_type = playbook.get("type", "python")
 
@@ -1126,9 +1334,8 @@ async def _process_job_queue_inner():
         job_parameters, input_redact = await job_inputs.resolve_secret_inputs(stored_inputs, user=launcher)
     except SecretResolutionError as exc:
         LOGGER.warning("job %s: unresolved secret input(s): %s", job_id, ", ".join(exc.missing))
-        await db.finish_job(job_id, status="failed")
-        await db.add_job_event(job_id, "error", f"{SECRET_UNAVAILABLE} (a job input).")
-        return
+        await _fail_queued_job(job_id, f"{SECRET_UNAVAILABLE} (a job input).")
+        return True
     _secret_redact_values |= input_redact
     # The device credential's password and enable secret are scrubbed from
     # the output too (a task or command may print them).
@@ -1137,20 +1344,15 @@ async def _process_job_queue_inner():
     if pb_type == "ansible":
         # ── Ansible playbook path ──
         if not ANSIBLE_RUNNER_AVAILABLE:
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", "ansible-runner is not installed on the server")
-            return
+            await _fail_queued_job(job_id, "ansible-runner is not installed on the server")
+            return True
         if not playbook.get("content", "").strip():
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", "Ansible playbook has no YAML content")
-            return
+            await _fail_queued_job(job_id, "Ansible playbook has no YAML content")
+            return True
         group = await db.get_group(next_job["inventory_group_id"])
         group_name = group["name"] if group else "plexus_targets"
-        if not await db.start_job(job_id):
-            # Lost the queued→running transition (concurrent kick or cancel):
-            # someone else owns this job now — do not launch a second runner.
-            LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
-            return
+        if not await _mark_job_started(job_id):
+            return False
         task = asyncio.create_task(
             _run_ansible_job(
                 job_id,
@@ -1167,12 +1369,10 @@ async def _process_job_queue_inner():
         # ── Python playbook path ──
         pb_class = get_playbook_class(playbook["filename"])
         if not pb_class:
-            await db.finish_job(job_id, status="failed")
-            await db.add_job_event(job_id, "error", f"No runner for '{playbook['filename']}'")
-            return
-        if not await db.start_job(job_id):
-            LOGGER.warning("Queue: job %d was no longer queued at start; skipping launch", job_id)
-            return
+            await _fail_queued_job(job_id, f"No runner for '{playbook['filename']}'")
+            return True
+        if not await _mark_job_started(job_id):
+            return False
         task = asyncio.create_task(
             _run_job(
                 job_id,
@@ -1198,6 +1398,7 @@ async def _process_job_queue_inner():
         asyncio.ensure_future(_cleanup())
 
     task.add_done_callback(_on_done)
+    return True
 
 
 # ── Job runners ──────────────────────────────────────────────────────────────
@@ -1248,7 +1449,7 @@ async def _run_ansible_job(
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
-            event = LogEvent(level="warning", message="Job cancelled by user")
+            event = LogEvent(level="warning", message=_JOB_CANCELLED_LINE)
             if event_writer.closed:
                 await db.add_job_event(job_id, event.level, event.message, event.host)
             else:
@@ -1273,8 +1474,7 @@ async def _run_ansible_job(
             LOGGER.exception("job %s: failed to close Ansible event writer", job_id)
 
     # Tell WebSocket clients the job is done and how it ended.
-    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": final_status})
-    await _end_job_stream(job_id)
+    await _complete_job_stream(job_id, final_status)
 
     # Re-probe affected hosts via SNMP after a successful live job.
     if job_succeeded:
@@ -1336,7 +1536,7 @@ async def _run_job(
     except asyncio.CancelledError:
         final_status = "cancelled"
         try:
-            event = LogEvent(level="warning", message="Job cancelled by user")
+            event = LogEvent(level="warning", message=_JOB_CANCELLED_LINE)
             if event_writer.closed:
                 await db.add_job_event(job_id, event.level, event.message, event.host)
             else:
@@ -1362,8 +1562,7 @@ async def _run_job(
 
     # Tell WebSocket clients the job is done and how it ended, so an open
     # job window shows the status the job list will.
-    await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": final_status})
-    await _end_job_stream(job_id)
+    await _complete_job_stream(job_id, final_status)
 
     # Re-probe affected hosts via SNMP after a live job that changed devices
     # so that any transient SNMP agent restart doesn't leave inventory stale.
@@ -1441,12 +1640,10 @@ async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, 
     who = user or "API token"
     level = "info" if approve else "warning"
     message = f"{'Approved' if approve else 'Denied'} by {who}" + (f": {comment}" if comment else "")
-    await db.add_job_event(job_id, level, message)
     # Viewers of the pending job see the decision; a denied job is finished.
-    await _broadcast_to_job_sockets(job_id, LogEvent(level, message).to_dict())
+    await _emit_job_event(job_id, level, message)
     if not approve:
-        await _broadcast_to_job_sockets(job_id, {"type": "job_complete", "job_id": job_id, "status": db.JOB_DENIED})
-        await _end_job_stream(job_id)
+        await _complete_job_stream(job_id, db.JOB_DENIED)
     await _audit(
         "jobs",
         "job.approved" if approve else "job.approval_denied",
@@ -1590,11 +1787,12 @@ async def launch_job(body: JobLaunch, request: Request):
             400, "No credential configured - set a default credential in Settings or select one when launching the job"
         )
     cred = await require_credential_access(cred_id, session=session)
-    credentials = {
-        "username": cred["username"],
-        "password": decrypt(cred["password"]),
-        "secret": decrypt(cred["secret"]) if cred["secret"] else "",
-    }
+    try:
+        credentials = device_login(cred)
+    except RuntimeError as exc:
+        # Unreadable under this server's key (see _start_queued_job): refuse
+        # with the reason instead of answering 500.
+        raise HTTPException(400, f"Credential check failed: {exc}") from exc
 
     # Get template commands.  This is the pre-launch validation path:
     # it only checks that secret references resolve before the job is
@@ -1692,6 +1890,33 @@ async def launch_job(body: JobLaunch, request: Request):
     return {"job_id": job_id, "status": launch_status(needs_approval)}
 
 
+async def _cancel_job(job_id: int, user: str) -> bool:
+    """Cancel a job for ``user``, stop its runner and end its stream; False
+    when the job could no longer be cancelled.
+
+    Viewers get the cancellation line before ``job_complete``. A running
+    job's runner writes it behind the job's last output and ends the stream
+    itself, so the cancel waits for it (``_CANCEL_WIND_DOWN_SECONDS``; a
+    runner that takes longer still stores the line). A job without a runner
+    (awaiting approval, queued, being prepared) gets the line here."""
+    async with _running_tasks_lock:
+        task = _running_job_tasks.pop(job_id, None)
+    if task and not task.done():
+        task.cancel()
+
+    if not await db.cancel_job(job_id, user):
+        return False
+
+    if task is None:
+        await _emit_job_event(job_id, "warning", _JOB_CANCELLED_LINE)
+    else:
+        await asyncio.wait({task}, timeout=_CANCEL_WIND_DOWN_SECONDS)
+    # Each send is bounded, so one wedged client socket can't stall the
+    # teardown; a no-op when the runner has ended the stream.
+    await _complete_job_stream(job_id, "cancelled")
+    return True
+
+
 @router.post("/api/jobs/{job_id}/cancel")
 @scoped("job")
 async def cancel_job_endpoint(job_id: int, request: Request):
@@ -1704,25 +1929,8 @@ async def cancel_job_endpoint(job_id: int, request: Request):
     session = _get_session(request)
     user = session["user"] if session else ""
 
-    # Cancel running asyncio task if applicable
-    async with _running_tasks_lock:
-        task = _running_job_tasks.pop(job_id, None)
-    if task and not task.done():
-        task.cancel()
-
-    ok = await db.cancel_job(job_id, user)
-    if not ok:
+    if not await _cancel_job(job_id, user):
         raise HTTPException(400, "Job could not be cancelled")
-
-    # Notify WebSocket clients
-    done_msg = {"type": "job_complete", "job_id": job_id, "status": "cancelled"}
-    sockets = await _end_job_stream(job_id)
-    for ws in sockets:
-        try:
-            # Timeout so one wedged client socket can't stall job teardown.
-            await asyncio.wait_for(ws.send_json(done_msg), timeout=5)
-        except Exception as exc:
-            LOGGER.debug("job %s: failed to send job_complete to WS client: %s", job_id, exc)
 
     await _audit("jobs", "job.cancelled", user=user, detail=f"cancelled job {job_id}", correlation_id=_corr_id(request))
 
@@ -1843,8 +2051,10 @@ async def websocket_job(websocket: WebSocket, job_id: int):
     Stream job events in real-time.
 
     1. Client connects to /ws/jobs/{job_id}
-    2. Server immediately sends all existing events for the job
-    3. Server streams new events as they arrive
+    2. Server immediately sends the job's recent events
+    3. A job that has not finished gets {"type": "job_status"} with its
+       current status, then new events as they arrive, and another
+       ``job_status`` when it starts running
     4. Server sends {"type": "job_complete"} when done
     """
     token = websocket.cookies.get("session")
@@ -1883,9 +2093,8 @@ async def websocket_job(websocket: WebSocket, job_id: int):
     )
     websocket.state.raw_job_output = raw
 
-    async def stored_events() -> list[dict]:
-        stored = await db.get_job_events(job_id, limit=_WS_HISTORY_REPLAY_LIMIT)
-        return stored if raw else redact_log_events(stored)
+    def history(rows: list[dict]) -> list[dict]:
+        return rows if raw else redact_log_events(rows)
 
     async def send_events(batch: list[dict]) -> None:
         for event in batch:
@@ -1902,48 +2111,74 @@ async def websocket_job(websocket: WebSocket, job_id: int):
 
     await websocket.accept()
 
-    # Send historical events first. Replay is capped to the most recent
-    # lines - a verbose multi-host job can log tens of thousands, and
-    # replaying them one frame at a time stalled the event loop on every
-    # page open. Full history: GET /api/jobs/{id}/events.
-    events = await stored_events()
-    await send_events(events)
-
-    # Already finished: say so and close. A queued job is not finished - it
-    # is waiting for a worker slot - so it subscribes like a running one
-    # (treating it as done closed the stream before the job even started).
-    if job["status"] not in _LIVE_JOB_STATUSES:
-        await websocket.send_json({"type": "job_complete", "job_id": job_id, "status": job["status"]})
-        await websocket.close()
-        return
-
-    # Subscribe to live events
-    async with _job_sockets_lock:
-        if job_id not in _job_sockets:
-            _job_sockets[job_id] = []
-        _job_sockets[job_id].append(websocket)
-
-    # A short job can finish between the status read above and this
-    # subscription, so its final lines and job_complete broadcast went to
-    # nobody. Re-check now: send what was logged after the replay, then
-    # job_complete, instead of leaving the viewer waiting on a dead stream.
-    latest = await db.get_job(job_id)
-    if latest and latest["status"] not in _LIVE_JOB_STATUSES:
-        last_id = max((int(e["id"]) for e in events if e.get("id") is not None), default=0)
-        missed = [e for e in await stored_events() if e.get("id") is not None and int(e["id"]) > last_id]
-        try:
-            await send_events(missed)
-            await websocket.send_json({"type": "job_complete", "job_id": job_id, "status": latest["status"]})
-            await websocket.close()
-        except Exception as exc:
-            LOGGER.debug("job %s: WS client gone before late completion was sent: %s", job_id, exc)
-        finally:
-            async with _job_sockets_lock:
-                if job_id in _job_sockets and websocket in _job_sockets[job_id]:
-                    _job_sockets[job_id].remove(websocket)
-        return
-
+    # Replay is capped to the most recent lines - a verbose multi-host job
+    # can log tens of thousands, and replaying them one frame at a time
+    # stalled the event loop on every page open. Full history:
+    # GET /api/jobs/{id}/events.
+    #
+    # The replay and the subscription are one step: a job this process runs
+    # has a live backlog, and the viewer copies it and subscribes under the
+    # lock every broadcast takes, so each line is in the copy or reaches the
+    # socket, never both. Frames that reach the socket while the replay is
+    # sent are held (``_deliver``) and sent after it.
+    subscribed = False
     try:
+        async with _job_sockets_lock:
+            backlog = _job_live_backlogs.get(job_id)
+            if backlog is not None:
+                replay = list(backlog)
+                _subscribe_replaying(job_id, websocket)
+                subscribed = True
+        from_backlog = subscribed
+        if not subscribed:
+            stored = await db.get_job_events(job_id, limit=_WS_HISTORY_REPLAY_LIMIT)
+            # Already finished: say so and close. A queued job is not
+            # finished - it is waiting for a worker slot - so it subscribes
+            # like a running one.
+            if job["status"] not in _LIVE_JOB_STATUSES:
+                await send_events(history(stored))
+                await websocket.send_json({"type": "job_complete", "job_id": job_id, "status": job["status"]})
+                await websocket.close()
+                return
+            # The queue may have picked the job during the read: its backlog
+            # then holds every stored line as well as the lines broadcast
+            # since, and replaces the rows just read.
+            async with _job_sockets_lock:
+                backlog = _job_live_backlogs.get(job_id)
+                from_backlog = backlog is not None
+                replay = list(backlog) if backlog is not None else stored
+                _subscribe_replaying(job_id, websocket)
+                subscribed = True
+        await send_events(history(replay))
+
+        latest = await db.get_job(job_id)
+        live = latest is None or latest["status"] in _LIVE_JOB_STATUSES
+        if not live and not from_backlog:
+            # No backlog when subscribing: the job had not been picked yet,
+            # or its stream had already ended. In the second case nothing
+            # more reaches this socket, so send what was stored after the
+            # rows replayed, then job_complete. The stored log is complete
+            # once a job is finished (its lines are stored before the
+            # status changes), so the held frames are dropped, not sent.
+            last_id = max((int(e["id"]) for e in replay if e.get("id") is not None), default=0)
+            fresh = history(await db.get_job_events(job_id, limit=_WS_HISTORY_REPLAY_LIMIT))
+            missed = [e for e in fresh if e.get("id") is not None and int(e["id"]) > last_id]
+            try:
+                await send_events(missed)
+                await websocket.send_json({"type": "job_complete", "job_id": job_id, "status": latest["status"]})
+                await websocket.close()
+            except Exception as exc:
+                LOGGER.debug("job %s: WS client gone before late completion was sent: %s", job_id, exc)
+            return
+        # The job's stream reaches this socket until it ends. Subscribed to a
+        # backlog, the stream had not ended yet, and its job_complete takes
+        # the subscriber list in the same critical section, so that frame
+        # reaches this socket (held or live) even when the status read above
+        # is already final; no job_status is sent for a final status.
+        if latest is not None and live:
+            await websocket.send_json({"type": "job_status", "job_id": job_id, "status": latest["status"]})
+        await _flush_replay(websocket)
+
         # Keep connection alive until client disconnects (120s idle timeout)
         while True:
             try:
@@ -1956,6 +2191,5 @@ async def websocket_job(websocket: WebSocket, job_id: int):
     except WebSocketDisconnect as exc:
         LOGGER.debug("job %s: WS client disconnected: %s", job_id, exc)
     finally:
-        async with _job_sockets_lock:
-            if job_id in _job_sockets and websocket in _job_sockets[job_id]:
-                _job_sockets[job_id].remove(websocket)
+        if subscribed:
+            await _unsubscribe(job_id, websocket)

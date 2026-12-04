@@ -285,3 +285,39 @@ async def test_event_writer_rejects_enqueue_after_close():
     await writer.close()
     with pytest.raises(RuntimeError):
         writer.enqueue(LogEvent(level="info", message="too late"))
+
+
+async def test_unmet_dependencies_name_each_job_and_its_status():
+    pb = await _init_clean_db()
+    done, failed, waiting = [await db_module.create_job(pb, None) for _ in range(3)]
+    await db_module.finish_job(done, "success", hosts_ok=1)
+    await db_module.finish_job(failed, "failed", hosts_failed=1)
+    dependent = await db_module.create_job(pb, None, depends_on=[done, failed, waiting])
+
+    assert await db_module.get_unmet_job_dependencies(dependent) == {failed: "failed", waiting: "queued"}
+    assert await db_module.get_unmet_job_dependencies(done) == {}
+
+
+async def test_queued_jobs_are_listed_in_start_order():
+    pb = await _init_clean_db()
+    before = {job["id"] for job in await db_module.get_queued_jobs()}
+    normal = await db_module.create_job(pb, None)
+    urgent = await db_module.create_job(pb, None, priority=4)
+    running = await db_module.create_job(pb, None)
+    await db_module.start_job(running)
+
+    mine = [job["id"] for job in await db_module.get_queued_jobs() if job["id"] not in before]
+    assert mine == [urgent, normal]
+    assert len(await db_module.get_queued_jobs(limit=1)) == 1
+
+
+async def test_finish_only_from_keeps_a_job_that_moved_on():
+    pb = await _init_clean_db()
+    cancelled = await db_module.create_job(pb, None)
+    await db_module.cancel_job(cancelled)
+    assert await db_module.finish_job(cancelled, "failed", only_from=("queued",)) is False
+    assert (await db_module.get_job(cancelled))["status"] == "cancelled"
+
+    queued = await db_module.create_job(pb, None)
+    assert await db_module.finish_job(queued, "failed", only_from=("queued",)) is True
+    assert (await db_module.get_job(queued))["status"] == "failed"
