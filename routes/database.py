@@ -1514,8 +1514,63 @@ CREATE TABLE IF NOT EXISTS server_agents (
     last_seen_at  TIMESTAMPTZ,
     posture_at    TIMESTAMPTZ,
     health_json   TEXT,
-    posture_json  TEXT
+    posture_json  TEXT,
+    -- 0175: the package inventory of the latest posture report, apart from it.
+    packages_json TEXT
 );
+
+-- 0174: vendor security feeds of the server-side Linux package CVE check
+-- (netcontrol/integrations/os_cves, routes/db/os_cves.py, docs/os-cve-feeds.md).
+CREATE TABLE IF NOT EXISTS os_cve_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS os_cve_feeds (
+    feed          TEXT PRIMARY KEY,
+    wanted_at     TIMESTAMPTZ,
+    fetched_at    TIMESTAMPTZ,
+    attempted_at  TIMESTAMPTZ,
+    state         TEXT    NOT NULL DEFAULT 'pending',
+    error         TEXT    NOT NULL DEFAULT '',
+    version       INTEGER NOT NULL DEFAULT 0,
+    definitions   INTEGER NOT NULL DEFAULT 0,
+    tests         INTEGER NOT NULL DEFAULT 0,
+    rejected      INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS os_cve_tests (
+    feed     TEXT    NOT NULL REFERENCES os_cve_feeds(feed) ON DELETE CASCADE,
+    test_no  INTEGER NOT NULL,
+    kind     TEXT    NOT NULL,
+    name     TEXT    NOT NULL DEFAULT '',
+    version  TEXT    NOT NULL DEFAULT '',
+    extra    TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_os_cve_tests_name ON os_cve_tests (feed, name);
+CREATE INDEX IF NOT EXISTS idx_os_cve_tests_kind ON os_cve_tests (feed, kind);
+CREATE TABLE IF NOT EXISTS os_cve_clauses (
+    feed       TEXT    NOT NULL REFERENCES os_cve_feeds(feed) ON DELETE CASCADE,
+    clause_no  INTEGER NOT NULL,
+    test_no    INTEGER NOT NULL,
+    PRIMARY KEY (feed, clause_no, test_no)
+);
+CREATE INDEX IF NOT EXISTS idx_os_cve_clauses_test ON os_cve_clauses (feed, test_no);
+CREATE TABLE IF NOT EXISTS os_cve_sets (
+    feed       TEXT    NOT NULL REFERENCES os_cve_feeds(feed) ON DELETE CASCADE,
+    set_no     INTEGER NOT NULL,
+    clause_no  INTEGER NOT NULL,
+    PRIMARY KEY (feed, set_no, clause_no)
+);
+CREATE INDEX IF NOT EXISTS idx_os_cve_sets_clause ON os_cve_sets (feed, clause_no);
+CREATE TABLE IF NOT EXISTS os_cve_definitions (
+    feed      TEXT    NOT NULL REFERENCES os_cve_feeds(feed) ON DELETE CASCADE,
+    def_no    INTEGER NOT NULL,
+    cve       TEXT    NOT NULL,
+    severity  TEXT    NOT NULL,
+    set_no    INTEGER NOT NULL,
+    package   TEXT    NOT NULL DEFAULT '',
+    PRIMARY KEY (feed, def_no)
+);
+CREATE INDEX IF NOT EXISTS idx_os_cve_definitions_set ON os_cve_definitions (feed, set_no);
 
 -- 0166: remote polling agents and the groups / hosts they poll
 -- (netcontrol/remote_pollers.py, routes/db/remote_pollers.py, docs/remote-pollers.md).

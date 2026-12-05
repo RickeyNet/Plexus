@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Host-side Ubuntu collector. Installed separately; never run by the web app."""
+"""Host-side Ubuntu collector. Installed separately; never run by the web app.
+
+It reports only the host's own state: Plexus downloads the vendor CVE feeds
+and assesses the reported package inventory (docs/os-cve-feeds.md). The one
+exception is the opt-in Trivy image scan, whose database Trivy refreshes.
+"""
 
 from __future__ import annotations
 
-import bz2
 import json
 import logging
 import os
@@ -11,45 +15,50 @@ import platform
 import re
 import shutil
 import subprocess  # nosec B404 - fixed commands, no shell
+import sys
 import tempfile
-import time
 from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime, timezone
 from pathlib import Path
-from xml.etree.ElementTree import ParseError
+from typing import TYPE_CHECKING, Any
 
-_CHECK_ERRORS: tuple[type[Exception], ...] = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, ParseError)
-try:
-    from defusedxml import ElementTree
-    from defusedxml.common import DefusedXmlException
-except ImportError:  # optional on non-Ubuntu fleet agents, which do not read OVAL
-    ElementTree = None
-else:
-    _CHECK_ERRORS += (DefusedXmlException,)
+if TYPE_CHECKING or __package__:
+    from netcontrol import server_agent_protocol as protocol
+else:  # standalone install: the root-owned files live together
+    import server_agent_protocol as protocol
 
+_CHECK_ERRORS: tuple[type[Exception], ...] = (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError)
 STATE_DIR = Path("/var/lib/plexus-host-monitor")
 RELEASES = {"22.04": "jammy", "24.04": "noble", "26.04": "resolute"}
 CVE_ID = re.compile(r"CVE-[0-9]{4}-[0-9]{4,}")
 CVE_LIMIT = 100
 ROW_LIMIT = 200
 IMAGE_LIMIT = 12
-FEED_TTL = 12 * 3600
-MAX_FEED_SIZE = 512 * 1024 * 1024  # uncompressed
 SEVERITIES = ("critical", "high", "medium", "low", "negligible", "unknown")
 IMAGE_ID = re.compile(r"sha256:[a-f0-9]{64}")
 CONTAINER_ID = re.compile(r"[a-f0-9]{64}")
+PACKAGE_FIELD = re.compile(protocol.PACKAGE_FIELD)
+# Readers that need no privilege run as this account when the collector runs as root.
+UNPRIVILEGED = "nobody"
 LOG = logging.getLogger("plexus-host-monitor")
 UTC = timezone.utc  # noqa: UP017 - Ubuntu 22.04 ships Python 3.10
 
 
-def run(*args: str, timeout: int = 30, ok_codes: tuple[int, ...] = (0,)) -> str:
+def run(*args: str, timeout: int = 30, ok_codes: tuple[int, ...] = (0,), unprivileged: bool = False) -> str:
     # No login shell, inherited Docker context, SSH agent, or user-supplied arguments.
     env = {
         "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
         "LC_ALL": "C",
         "HOME": str(STATE_DIR),
     }
+    drop: dict[str, Any] = {}
+    if unprivileged and sys.platform != "win32" and os.geteuid() == 0:
+        import pwd  # POSIX only
+
+        account = pwd.getpwnam(UNPRIVILEGED)
+        drop = {"user": account.pw_uid, "group": account.pw_gid, "extra_groups": []}
+        env["HOME"] = "/"
     result = subprocess.run(  # nosec B603 - command vectors built below, no shell
         args,
         check=False,
@@ -59,28 +68,11 @@ def run(*args: str, timeout: int = 30, ok_codes: tuple[int, ...] = (0,)) -> str:
         encoding="utf-8",
         errors="replace",
         timeout=timeout,
+        **drop,
     )
     if result.returncode not in ok_codes:
         result.check_returncode()
     return result.stdout
-
-
-def download(url: str, path: Path, max_bytes: int, timeout: int) -> None:
-    """Fetch a vendor feed: HTTPS only, size capped, no redirects and no curl config files."""
-    run(
-        "curl",
-        "-q",
-        "--fail",
-        "--silent",
-        "--proto",
-        "=https",
-        "--max-filesize",
-        str(max_bytes),
-        "--output",
-        str(path),
-        url,
-        timeout=timeout,
-    )
 
 
 def check(reader: Callable, *args) -> dict:
@@ -99,7 +91,7 @@ def updates(apt_lists: Path = Path("/var/lib/apt/lists"), run_dir: Path = Path("
     if not any(apt_lists.glob("*_Packages*")):
         return {"status": "unavailable", "reboot_required": reboot}
     stamp = apt_lists.parent / "periodic" / "update-success-stamp"
-    output = run("apt-get", "-s", "--with-new-pkgs", "upgrade")
+    output = run("apt-get", "-s", "--with-new-pkgs", "upgrade", timeout=120, unprivileged=True)
     # Only Inst entries with an installed version are upgrades (new dependencies aren't).
     matches = re.findall(r"^Inst (\S+) \[([^\]]+)\] \((\S+)", output, re.MULTILINE)
     return {
@@ -122,7 +114,7 @@ def ufw() -> dict:
 
 
 def unattended() -> dict:
-    output = run("apt-config", "shell", "upgrades", "APT::Periodic::Unattended-Upgrade")
+    output = run("apt-config", "shell", "upgrades", "APT::Periodic::Unattended-Upgrade", unprivileged=True)
     value = re.fullmatch(r"upgrades='([0-9]+)'", output.strip())
     return {"configured": int(value[1]) > 0 if value else False}
 
@@ -141,86 +133,43 @@ def findings(rows: Iterable[dict]) -> dict:
     }
 
 
-def oval_results(path: Path, codename: str) -> dict:
-    """Join definitions to their evaluation results, not to package-name guesses."""
-    if ElementTree is None:
-        raise FileNotFoundError("defusedxml")
-    defs = "{http://oval.mitre.org/XMLSchema/oval-definitions-5}"
-    results = "{http://oval.mitre.org/XMLSchema/oval-results-5}"
-    applicable = f"oval:com.ubuntu.{codename}:def:100"
-    metadata: dict[str, dict] = {}
-    matched: dict[str, dict] = {}
-    release_matched = False
-    incomplete = 0
-    evaluated = 0
-    stack = []
-    for event, element in ElementTree.iterparse(path, events=("start", "end"), forbid_dtd=True):
-        if event == "start":
-            stack.append(element)
-            continue
-        tag = element.tag
-        if tag == defs + "definition" and element.get("class") == "vulnerability":
-            for ref in element.findall(f"{defs}metadata/{defs}reference"):
-                cve = ref.get("ref_id", "")
-                if ref.get("source") == "CVE" and CVE_ID.fullmatch(cve):
-                    rating = element.findtext(f"{defs}metadata/{defs}advisory/{defs}severity", "")
-                    metadata[element.attrib["id"]] = {"id": cve, "severity": severity(rating)}
-                    break
-        elif tag == results + "definition":
-            definition = element.get("definition_id", "")
-            result = element.get("result")
-            if definition == applicable and result == "true":
-                release_matched = True
-            if definition in metadata:
-                evaluated += 1
-                if result == "true":
-                    row = metadata[definition]
-                    matched[row["id"]] = row
-                elif result not in ("false", "not applicable"):
-                    incomplete += 1
-        # Drop each completed subtree below the tables; keep metadata intact until its definition ends.
-        if len(stack) > 1 and stack[-2].tag.rsplit("}", 1)[-1] in (
-            "definitions",
-            "tests",
-            "objects",
-            "states",
-            "variables",
-        ):
-            stack[-2].remove(element)
-        stack.pop()
-    if not release_matched or not evaluated:
-        raise ValueError("Canonical OVAL did not evaluate this Ubuntu release")
-    return {**findings(matched.values()), "incomplete": incomplete + max(0, len(metadata) - evaluated)}
+def inventory(manager: str, rows: Iterable[tuple[str, ...]]) -> dict:
+    """The installed packages as the server assesses them (netcontrol.integrations.os_cves)."""
+    unique = sorted(set(rows))
+    for row in unique:
+        if not all(PACKAGE_FIELD.fullmatch(value) for value in row):
+            raise ValueError("invalid package name or version")
+    return {"manager": manager, "total": len(unique), "rows": [list(row) for row in unique[: protocol.MAX_PACKAGES]]}
 
 
-def ubuntu_cves(codename: str, cache: Path) -> dict:
-    if codename not in RELEASES.values():
-        raise ValueError("unsupported Canonical OVAL feed")
-    if ElementTree is None or shutil.which("oscap") is None:
-        raise FileNotFoundError("OpenSCAP and defusedxml are required")
-    name = f"com.ubuntu.{codename}.cve.oval.xml"
-    cached = cache / (name + ".bz2")
-    with tempfile.TemporaryDirectory(dir=cache) as temp:
-        work = Path(temp)
-        feed = work / "feed.bz2"
-        refresh = not cached.exists() or time.time() - cached.stat().st_mtime >= FEED_TTL
-        if refresh:
-            download(f"https://security-metadata.canonical.com/oval/{name}.bz2", feed, 33554432, timeout=90)
-        oval = work / "feed.xml"
-        with bz2.open(feed if refresh else cached, "rb") as source, oval.open("wb") as dest:
-            size = 0
-            while chunk := source.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_FEED_SIZE:
-                    raise ValueError("oversized Canonical OVAL feed")
-                dest.write(chunk)
-        result = work / "results.xml"
-        # Don't request system characteristics or remote OVAL resources.
-        run("oscap", "oval", "eval", "--without-syschar", "--results", str(result), str(oval), timeout=300)
-        report = oval_results(result, codename)
-        if refresh:
-            feed.replace(cached)
-        return {**report, "feed_fetched_at": datetime.fromtimestamp(cached.stat().st_mtime, UTC).isoformat()}
+def dpkg_packages() -> dict:
+    """Installed binary packages with their source package and source version."""
+    output = run(
+        "dpkg-query",
+        "--show",
+        "--showformat=${db:Status-Status}\t${Package}\t${Version}\t${source:Package}\t${source:Version}\n",
+        timeout=60,
+        unprivileged=True,
+    )
+    rows = []
+    for line in output.splitlines():
+        status, *fields = line.split("\t")
+        if status == "installed":
+            if len(fields) != 4:
+                raise ValueError("unrecognized dpkg-query output")
+            rows.append(tuple(fields))
+    return inventory("dpkg", rows)
+
+
+def pacman_packages() -> dict:
+    """Installed native (repository) packages; foreign ones such as AUR builds are not in Arch's data."""
+    rows = []
+    for line in run("pacman", "-Qn", timeout=60, unprivileged=True).splitlines():
+        fields = tuple(line.split())
+        if len(fields) != 2:
+            raise ValueError("unrecognized pacman output")
+        rows.append(fields)
+    return inventory("pacman", rows)
 
 
 def docker(*args: str) -> str:
@@ -313,8 +262,9 @@ def collect(cache: Path, scan_images: bool) -> dict:
     os_info = platform.freedesktop_os_release()
     release, codename = os_info.get("VERSION_ID", ""), os_info.get("VERSION_CODENAME", "")
     supported = os_info.get("ID") == "ubuntu" and bool(codename) and RELEASES.get(release) == codename
-    report = {
+    report: dict[str, Any] = {
         "schema_version": 1,
+        "distro": (os_info.get("ID") or "unknown")[:200],
         "release": release,
         "codename": codename,
         "kernel": platform.release(),
@@ -338,10 +288,10 @@ def collect(cache: Path, scan_images: bool) -> dict:
             "updates": check(updates),
             "ufw": check(ufw),
             "unattended": check(unattended),
-            "ubuntu_cves": check(ubuntu_cves, codename, cache),
             "docker": docker_report,
             "image_cves": image_report,
         }
+        report["packages"] = check(dpkg_packages)
     report["collected_at"] = datetime.now(UTC).isoformat()
     return report
 

@@ -1,17 +1,46 @@
 [Unit]
 Description=Collect read-only Ubuntu and Docker posture for Plexus
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 -I /usr/local/lib/plexus/ubuntu_host_monitor.py
+# -E -s, not -I: the collector imports server_agent_protocol.py from its own directory.
+ExecStart=/usr/bin/python3 -E -s /usr/local/lib/plexus/ubuntu_host_monitor.py
 StateDirectory=plexus-host-monitor
 StateDirectoryMode=0700
 UMask=0077
 TimeoutStartSec=20min
 Nice=10
+
+# Root is kept for `ufw status` (netfilter over netlink) and the Docker socket
+# (root-owned). dpkg-query, apt-get -s and apt-config run as nobody (setuid).
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID CAP_SETGID
 NoNewPrivileges=true
-PrivateTmp=true
+
+# No network: Plexus downloads the CVE feeds; the collector only reports.
+# Trivy image scanning needs an override (docs/ubuntu-host-monitoring.md).
+IPAddressDeny=any
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
 ProtectSystem=strict
 ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RemoveIPC=true
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallFilter=@setuid
+SystemCallErrorNumber=EPERM

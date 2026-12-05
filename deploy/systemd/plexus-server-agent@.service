@@ -11,10 +11,37 @@ StateDirectoryMode=0700
 UMask=0077
 TimeoutStartSec=20min
 Nice=10
+
+# Root is kept for the firewall (netfilter over netlink, firewalld over D-Bus),
+# the Docker socket, SMART (SG_IO and NVMe admin commands need CAP_SYS_RAWIO and
+# CAP_SYS_ADMIN) and zpool. dpkg-query, apt-get -s, apt-config and pacman -Q run
+# as nobody (setuid).
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SETUID CAP_SETGID CAP_SYS_RAWIO CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
 NoNewPrivileges=true
-PrivateTmp=true
+
+# Outbound HTTPS to Plexus (and the repositories checkupdates reads on Arch).
+# To pin the destination add IPAddressDeny=any and IPAddressAllow=<Plexus address>.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+
 ProtectSystem=strict
-# Leaves /dev and /proc readable for smartctl, zpool and /proc/mdstat; do not add PrivateDevices=.
 # DNF4 takes a metadata cache lock even with --cacheonly.
 ReadWritePaths=-/var/cache/dnf
 ProtectHome=read-only
+PrivateTmp=true
+# Leaves /dev and /proc readable for smartctl, zpool and /proc/mdstat: do not add
+# PrivateDevices=, DevicePolicy= or ProtectClock= (which sets a device allow list).
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+KeyringMode=private
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@resources
+SystemCallErrorNumber=EPERM

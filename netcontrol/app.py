@@ -49,6 +49,7 @@ from netcontrol.db_errors import client_error_for
 from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
+from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
 from netcontrol.object_scope import request_scope
@@ -333,6 +334,7 @@ from netcontrol.routes.organization import (
     admin_router as organization_admin_router,
     router as organization_router,
 )
+from netcontrol.routes.os_cve_feeds import router as os_cve_feeds_router
 from netcontrol.routes.path_tests import (
     admin_router as path_tests_admin_router,
     path_test_loop,
@@ -2033,6 +2035,7 @@ async def lifespan(app: FastAPI):
             git_sources_loop,
             _lifecycle_check_loop,
             sync_jobs_loop,
+            os_cve_feed_loop,
         )
     ]
     for task in background_tasks:
@@ -2836,6 +2839,8 @@ app.include_router(
 app.include_router(remote_pollers_admin_router, dependencies=[Depends(require_admin)])
 app.include_router(remote_poller_api_router)
 app.include_router(server_agents_admin_router, dependencies=[Depends(require_admin)])
+# Vendor security feeds of the server-side Linux package CVE check (docs/os-cve-feeds.md).
+app.include_router(os_cve_feeds_router, dependencies=[Depends(require_admin)])
 app.include_router(server_agent_ingest_router)
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.

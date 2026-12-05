@@ -352,6 +352,20 @@ DEFAULT_RULES = {
     "netcontrol/integrations/apps/jellyfin.py": 80.0,
     "netcontrol/integrations/apps/advisories.py": 90.0,
     "netcontrol/routes/software_ghsa.py": 95.0,
+    # Server-side Linux package CVE check (feeds, parser child, matching).
+    # Measured by tests/test_os_cves.py (85-100%); the parser's resource
+    # limits and Landlock confinement run only in the child, so feed_parser
+    # sits lower (76%).
+    "netcontrol/integrations/os_cves/__init__.py": 95.0,
+    "netcontrol/integrations/os_cves/assessment.py": 85.0,
+    "netcontrol/integrations/os_cves/feed_parser.py": 72.0,
+    "netcontrol/integrations/os_cves/feeds.py": 95.0,
+    "netcontrol/integrations/os_cves/records.py": 95.0,
+    "netcontrol/integrations/os_cves/sandbox.py": 85.0,
+    "netcontrol/integrations/os_cves/sync.py": 80.0,
+    "netcontrol/integrations/os_cves/versions.py": 95.0,
+    "netcontrol/routes/os_cve_feeds.py": 88.0,
+    "routes/db/os_cves.py": 92.0,
 }
 
 

@@ -14,7 +14,9 @@ once and every sender imports them.
 A client that keeps its own ``httpx.AsyncClient`` (the integration API
 clients, a sync connection) gets the same check and pin on every request
 from ``guarded_transport``; a caller that sends one request of its own
-after ``guard_url`` pins it with ``pinned_transport``.
+after ``guard_url`` pins it with ``pinned_transport``. A large file (a
+vendor security feed) is streamed to disk over the same guarded, pinned
+path by ``download_to_file``.
 
 TLS contexts and connection pools are reused across requests (see
 ``cached_ssl_context`` and ``_POOLED_TRANSPORTS``); every request is still
@@ -45,6 +47,7 @@ __all__ = [
     "DEFAULT_MAX_RESPONSE_BYTES",
     "DELIVERY_ERROR_MAX_CHARS",
     "DELIVERY_RESPONSE_MAX_BYTES",
+    "DownloadError",
     "ExchangeTimeoutError",
     "GuardRefusedError",
     "GuardedTransport",
@@ -53,6 +56,7 @@ __all__ = [
     "ResponseTooLargeError",
     "cached_ssl_context",
     "delivery_error_text",
+    "download_to_file",
     "guard_host",
     "guard_url",
     "guarded_transport",
@@ -469,6 +473,88 @@ async def send_request(
         except TimeoutError as exc:
             # httpx's own timeouts are not ``TimeoutError``: this is the deadline.
             raise ExchangeTimeoutError(f"No complete answer within {deadline:g} seconds", request=request) from exc
+
+
+class DownloadError(httpx.HTTPError):
+    """A download answered with something other than a plain ``200`` body
+    (a redirect, an error status or a compressed body)."""
+
+
+# How much of a download is held in memory before it is written out.
+DOWNLOAD_BUFFER_BYTES = 1024 * 1024
+
+
+async def download_to_file(
+    url: str,
+    path: str,
+    *,
+    max_bytes: int,
+    total_timeout_s: float,
+    timeout_s: float = 30.0,
+    verify: Any = True,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> int:
+    """Guard ``url``, then stream one ``GET`` of it to the new file ``path``
+    (created exclusively; it must not exist) and return the bytes written.
+
+    The same path as ``send_request``: the outbound address guard, a
+    connection to an address it approved (``PinnedTransport``), the TLS
+    trust ``verify``, no redirects. At most ``DOWNLOAD_BUFFER_BYTES`` are
+    held in memory; the file is written from a worker thread, so the event
+    loop never waits on the disk. The body is asked for and accepted
+    uncompressed only (``Accept-Encoding: identity``; a ``Content-Encoding``
+    in the answer raises ``DownloadError``), so a small compressed answer
+    cannot expand in memory. Past ``max_bytes`` it raises
+    ``ResponseTooLargeError``; a status other than 200 raises
+    ``DownloadError``; past ``total_timeout_s`` ``ExchangeTimeoutError``.
+    A failed download leaves a partial file for the caller to discard."""
+    ips = await guard_url(url)
+    if verify is True:
+        verify = _system_trust_context()
+    if transport is None:
+        transport = pinned_transport(url, ips, verify)
+    async with httpx.AsyncClient(
+        timeout=timeout_s, verify=verify, follow_redirects=False, transport=transport
+    ) as client:
+        request = client.build_request("GET", url, headers={"Accept-Encoding": "identity"})
+        try:
+            async with asyncio.timeout(total_timeout_s):
+                return await _download_body(client, request, path, max_bytes)
+        except TimeoutError as exc:
+            raise ExchangeTimeoutError(
+                f"No complete answer within {total_timeout_s:g} seconds", request=request
+            ) from exc
+
+
+async def _download_body(client: httpx.AsyncClient, request: httpx.Request, path: str, max_bytes: int) -> int:
+    streamed = await client.send(request, stream=True)
+    try:
+        if streamed.status_code != 200:
+            raise DownloadError(f"The answer was HTTP {streamed.status_code}, not 200")
+        if streamed.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
+            raise DownloadError("The answer is compressed although an uncompressed body was asked for")
+        length = streamed.headers.get("content-length", "")
+        if length.isdigit() and int(length) > max_bytes:
+            raise ResponseTooLargeError(f"The response is larger than {max_bytes} bytes")
+        stream = await asyncio.to_thread(open, path, "xb")
+        try:
+            written = 0
+            buffer = bytearray()
+            async for chunk in streamed.aiter_raw():
+                written += len(chunk)
+                if written > max_bytes:
+                    raise ResponseTooLargeError(f"The response is larger than {max_bytes} bytes")
+                buffer += chunk
+                if len(buffer) >= DOWNLOAD_BUFFER_BYTES:
+                    await asyncio.to_thread(stream.write, bytes(buffer))
+                    buffer.clear()
+            if buffer:
+                await asyncio.to_thread(stream.write, bytes(buffer))
+        finally:
+            await asyncio.to_thread(stream.close)
+        return written
+    finally:
+        await streamed.aclose()
 
 
 async def _send_bounded(

@@ -43,44 +43,18 @@ def test_pending_updates_exit_codes_and_parsers(monkeypatch):
     assert agent.arch_updates()["packages"] == [{"name": "openssl", "installed": "3.1-1", "candidate": "3.1-2"}]
 
 
-def test_arch_feed_matches_only_native_affected_versions(monkeypatch, tmp_path):
-    data = {
-        "status": "Fixed",
-        "packages": ["pam", "other"],
-        "affected": "2",
-        "fixed": "4",
-        "issues": ["CVE-2025-12345"],
-        "severity": "High",
-    }
-
-    def run(*args, **kwargs):
-        if args[0] == "curl":
-            assert args[-1] == agent.ARCH_FEED
-            Path(args[-2]).write_text(json.dumps([data, {**data, "affected": "4"}]), encoding="utf-8")
-        elif args[0] == "pacman":
-            assert args[1] == "-Qn"
-            return "pam 3\n"
-        else:
-            return str(int(args[1]) - int(args[2]))
-
-    monkeypatch.setattr(agent.local, "run", run)
-    assert agent.arch_cves(tmp_path)["findings"] == [
-        {"id": "CVE-2025-12345", "package": "pam", "severity": "high", "installed": "3", "fixed": "4"},
-    ]
-
-
 @pytest.mark.parametrize(
-    ("distro", "source"),
+    ("distro", "source", "inventory"),
     [
-        ("ubuntu", "canonical"),
-        ("arch", "arch"),
-        ("omarchy", "arch"),
-        ("rhel", "dnf"),
-        ("rocky", "dnf"),
-        ("fedora", "dnf"),
+        ("ubuntu", "canonical", "dpkg_packages"),
+        ("arch", "arch", "pacman_packages"),
+        ("omarchy", "arch", "pacman_packages"),
+        ("rhel", "dnf", None),
+        ("rocky", "dnf", None),
+        ("fedora", "dnf", None),
     ],
 )
-def test_posture_dispatches_by_release(monkeypatch, tmp_path, distro, source):
+def test_posture_dispatches_by_release(monkeypatch, tmp_path, distro, source, inventory):
     monkeypatch.setattr(
         agent.platform,
         "freedesktop_os_release",
@@ -93,7 +67,14 @@ def test_posture_dispatches_by_release(monkeypatch, tmp_path, distro, source):
     monkeypatch.setattr(agent.local, "check", lambda reader, *args: {"status": "ok", "reader": reader.__name__})
     report = agent.collect_posture({}, tmp_path)
     assert report["source"] == source
-    assert report["cves"]["reader"] == {"canonical": "ubuntu_cves", "arch": "arch_cves", "dnf": "dnf_cves"}[source]
+    assert (report["release"], report["codename"]) == ("24.04", "noble")
+    if inventory:
+        # Plexus assesses the inventory; the agent downloads no feed.
+        assert report["packages"]["reader"] == inventory
+        assert "cves" not in report
+    else:
+        assert report["cves"]["reader"] == "dnf_cves"
+        assert "packages" not in report
 
 
 @pytest.mark.parametrize(
@@ -113,15 +94,15 @@ def test_family_uses_id_and_id_like(os_info, family):
 
 
 @pytest.mark.parametrize(
-    ("os_info", "cves"),
+    "os_info",
     [
-        ({"ID": "debian", "VERSION_ID": "12", "VERSION_CODENAME": "bookworm"}, "debian_cves"),
-        ({"ID": "debian", "VERSION_ID": "13", "VERSION_CODENAME": "trixie"}, "debian_cves"),
-        ({"ID": "debian", "VERSION_CODENAME": "forky"}, None),
-        ({"ID": "raspbian", "ID_LIKE": "debian", "VERSION_ID": "12", "VERSION_CODENAME": "bookworm"}, None),
+        {"ID": "debian", "VERSION_ID": "12", "VERSION_CODENAME": "bookworm"},
+        {"ID": "debian", "VERSION_ID": "13", "VERSION_CODENAME": "trixie"},
+        {"ID": "debian", "VERSION_CODENAME": "forky"},
+        {"ID": "raspbian", "ID_LIKE": "debian", "VERSION_ID": "12", "VERSION_CODENAME": "bookworm"},
     ],
 )
-def test_debian_family_posture(monkeypatch, tmp_path, os_info, cves):
+def test_debian_family_posture(monkeypatch, tmp_path, os_info):
     monkeypatch.setattr(agent.platform, "freedesktop_os_release", lambda: os_info)
     monkeypatch.setattr(agent.local, "check", lambda reader, *args: {"status": "ok", "reader": reader.__name__})
     report = agent.collect_posture({}, tmp_path)
@@ -129,7 +110,9 @@ def test_debian_family_posture(monkeypatch, tmp_path, os_info, cves):
     assert report["updates"]["reader"] == "updates"
     assert report["unattended"]["reader"] == "unattended"
     assert report["smart"]["reader"] == "smart_disks"
-    assert report["cves"] == ({"status": "ok", "reader": cves} if cves else {"status": "unsupported"})
+    # Whether a feed covers the release (and a derivative's archive) is decided by Plexus.
+    assert report["packages"]["reader"] == "dpkg_packages"
+    assert report["distro"] == os_info["ID"]
 
 
 def test_unrecognised_distribution_reports_health_and_says_not_assessed(monkeypatch, tmp_path):
@@ -264,111 +247,6 @@ def test_smart_health_never_wakes_disks_and_failing_wins(monkeypatch):
         agent.smart_disks()
 
 
-TRACKER = {
-    "openssl": {
-        "CVE-2025-1001": {
-            "releases": {"bookworm": {"status": "resolved", "fixed_version": "3.0.17-1~deb12u2", "urgency": "high"}}
-        },
-        "CVE-2025-1002": {
-            "releases": {"bookworm": {"status": "resolved", "fixed_version": "3.0.1-1", "urgency": "low"}}
-        },
-        "CVE-2025-1003": {"releases": {"bookworm": {"status": "open", "urgency": "unimportant"}}},
-        "CVE-2025-1004": {"releases": {"bookworm": {"status": "undetermined", "urgency": "not yet assigned"}}},
-        "CVE-2025-1005": {"releases": {"trixie": {"status": "open", "urgency": "high"}}},
-        "TEMP-0000000-ABCDEF": {"releases": {"bookworm": {"status": "open", "urgency": "high"}}},
-    },
-    "not-installed": {"CVE-2025-2001": {"releases": {"bookworm": {"status": "open", "urgency": "high"}}}},
-    "glibc": {
-        "CVE-2025-3001": {"releases": {"bookworm": {"status": "open", "urgency": "not yet assigned"}}},
-    },
-}
-
-
-def test_tracker_packages_streams_only_wanted_sources(tmp_path):
-    path = tmp_path / "tracker.json"
-    path.write_text(json.dumps(TRACKER, indent=1), encoding="utf-8")
-    assert [name for name, _ in agent.tracker_packages(path, {"glibc", "openssl"})] == ["openssl", "glibc"]
-    path.write_text(" { } ", encoding="utf-8")
-    assert list(agent.tracker_packages(path, {"glibc"})) == []
-    for broken in ("[]", '{"a": {} "b": {}}', '{"a": []}'):
-        path.write_text(broken, encoding="utf-8")
-        with pytest.raises(ValueError):
-            list(agent.tracker_packages(path, {"a"}))
-
-
-def test_debian_cves_compare_source_versions_with_dpkg(monkeypatch, tmp_path):
-    def older(installed, fixed):  # enough of dpkg for the sample versions
-        return installed.split("-")[0] < fixed.split("-")[0] or installed < fixed
-
-    compared = []
-
-    def run(*args, **kwargs):
-        if args[0] == "dpkg-query":
-            assert args[2] == "--showformat=${db:Status-Status}\t${source:Package}\t${source:Version}\n"
-            return (
-                "installed\topenssl\t3.0.16-1~deb12u1\n"
-                "installed\topenssl\t3.0.16-1~deb12u1\n"
-                "config-files\told\t1.0-1\n"
-                "installed\tglibc\t2.36-9+deb12u10\n"
-            )
-        if args[0] == "curl":
-            assert args[-1] == agent.DEBIAN_FEED
-            Path(args[-2]).write_text(json.dumps(TRACKER), encoding="utf-8")
-            return ""
-        assert args[:2] == ("dpkg", "--compare-versions") and args[3] == "lt"
-        compared.append(args[2:])
-        if not older(args[2], args[4]):
-            raise agent.subprocess.CalledProcessError(1, args)
-        return ""
-
-    monkeypatch.setattr(agent.local, "run", run)
-    with pytest.raises(ValueError):
-        agent.debian_cves("bullseye", tmp_path)
-    result = agent.debian_cves("bookworm", tmp_path)
-    assert result["findings"] == [
-        {
-            "id": "CVE-2025-1001",
-            "severity": "high",
-            "package": "openssl",
-            "installed": "3.0.16-1~deb12u1",
-            "fixed": "3.0.17-1~deb12u2",
-        },
-        {
-            "id": "CVE-2025-1003",
-            "severity": "negligible",
-            "package": "openssl",
-            "installed": "3.0.16-1~deb12u1",
-            "fixed": None,
-        },
-        {
-            "id": "CVE-2025-3001",
-            "severity": "unknown",
-            "package": "glibc",
-            "installed": "2.36-9+deb12u10",
-            "fixed": None,
-        },
-    ]
-    assert result["total"] == 3
-    assert result["incomplete"] == 1
-    assert result["feed_fetched_at"]
-    assert len(compared) == 2
-    assert (tmp_path / "debian-security-tracker.json").exists()
-
-
-def test_debian_version_comparison_rejects_option_like_versions(monkeypatch):
-    monkeypatch.setattr(agent.local, "run", lambda *args, **kwargs: "")
-    assert agent.debian_older("1:2.0-1", "1:2.0-2")
-    with pytest.raises(ValueError):
-        agent.debian_older("--help", "1.0")
-
-    def fatal(*args, **kwargs):
-        raise agent.subprocess.CalledProcessError(2, args)
-
-    monkeypatch.setattr(agent.local, "run", fatal)
-    with pytest.raises(agent.subprocess.CalledProcessError):
-        agent.debian_older("1.0", "2.0")
-
-
 def test_firewall_uses_ufw_on_debian_only_when_installed(monkeypatch):
     monkeypatch.setattr(agent.local, "ufw", lambda: {"active": True, "incoming": "deny"})
     monkeypatch.setattr(agent.shutil, "which", lambda cmd: cmd if cmd in ("ufw", "nft") else None)
@@ -481,7 +359,7 @@ def test_storage_condition_needs_every_read_before_clearing():
         "enrolled_at": now - timedelta(days=1),
         "last_seen_at": now,
         "posture_at": now - timedelta(minutes=20),
-        "smart": {"status": "ok", "total": 1, "disks": [{"name": "/dev/sda", "health": "passed"}]},
+        "posture": {"smart": {"status": "ok", "total": 1, "disks": [{"name": "/dev/sda", "health": "passed"}]}},
         "health": health(storage=storage()),
     }
     assert endpoints.conditions(row, now)["server_storage"] == (None, None)
@@ -496,9 +374,9 @@ def test_storage_condition_needs_every_read_before_clearing():
         "pools": [{"name": "a", "health": "ONLINE"}, {"name": "b", "health": "FAULTED"}],
     }
     failing = {"status": "ok", "total": 1, "disks": [{"name": "/dev/sda", "health": "failing"}]}
-    message, value = endpoints.conditions({**row, "smart": failing, "health": health(storage=storage(zfs=pools))}, now)[
-        "server_storage"
-    ]
+    message, value = endpoints.conditions(
+        {**row, "posture": {"smart": failing}, "health": health(storage=storage(zfs=pools))}, now
+    )["server_storage"]
     assert message == "1 ZFS pool(s) not ONLINE; 1 disk(s) failing SMART health" and value == 2
     # Unknown reads: an old agent without storage, a failed zpool read, or a stale/absent SMART read.
     assert "server_storage" not in endpoints.conditions({**row, "health": health()}, now)
@@ -506,7 +384,7 @@ def test_storage_condition_needs_every_read_before_clearing():
         {**row, "health": health(storage=storage(zfs={"status": "error"}))}, now
     )
     assert "server_storage" not in endpoints.conditions({**row, "posture_at": now - timedelta(hours=3)}, now)
-    assert "server_storage" not in endpoints.conditions({**row, "smart": None}, now)
+    assert "server_storage" not in endpoints.conditions({**row, "posture": {}}, now)
     # A stale posture never hides a degraded array reported by the heartbeat.
     stale = {**row, "posture_at": None, "health": health(storage=storage({"status": "ok", "arrays": [degraded]}))}
     assert endpoints.conditions(stale, now)["server_storage"][1] == 1
@@ -552,7 +430,7 @@ async def test_storage_alert_opens_and_resolves_on_revoke(monkeypatch):
     }
     assert await store.ingest(digest, endpoints.PostureReport.model_validate(posture).model_dump(mode="json"), [])
     rows = await store.evaluation_rows(host - 1)
-    assert rows[0]["smart"]["disks"] == [{"name": "/dev/sda", "health": "passed"}]
+    assert rows[0]["posture"]["smart"]["disks"] == [{"name": "/dev/sda", "health": "passed"}]
     await endpoints.evaluate_agents()
     keys = await db.list_open_monitoring_alert_keys(host, alert_type="server_agent")
     assert endpoints._alert_key(host, "server_storage") in keys
@@ -637,3 +515,250 @@ async def test_scheduled_alerts_are_deduplicated_and_clear_on_recovery():
     assert await store.ingest(digest, healthy, [])
     await endpoints.evaluate_agents()
     assert await db.list_open_monitoring_alert_keys(host, alert_type="server_agent") == []
+
+
+INVENTORY = {
+    "status": "ok",
+    "manager": "dpkg",
+    "total": 2,
+    "rows": [
+        ["libssl3", "3.0.15-1~deb12u1", "openssl", "3.0.15-1~deb12u1"],
+        ["zlib1g", "1:1.2.13.dfsg-1", "zlib", "1:1.2.13.dfsg-1"],
+    ],
+}
+
+
+def posture_report(**overrides):
+    return {
+        "kind": "posture",
+        "distro": "debian",
+        "schema_version": 1,
+        "source": "debian",
+        "release": "12",
+        "codename": "bookworm",
+        "kernel": "6.1.0-28-amd64",
+        "updates": {"status": "ok", "total": 3, "reboot_required": True},
+        "firewall": {"status": "ok", "backend": "ufw", "active": False},
+        "packages": INVENTORY,
+        **overrides,
+    }
+
+
+class Feed:
+    """Stands in for netcontrol.integrations.os_cves (the feed worker's module)."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.calls = []
+
+    async def want(self, *args):
+        self.calls.append(("want", *args))
+
+    async def assess(self, **kwargs):
+        self.calls.append(
+            ("assess", kwargs["distro"], kwargs["codename"], kwargs["kernel"], len(kwargs["packages"]["rows"]))
+        )
+        return self.answer
+
+
+@pytest.fixture
+def feed(monkeypatch):
+    stub = Feed({"status": "ok", "total": 3, "counts": {"critical": 1, "high": 2}, "findings": [], "incomplete": 0})
+    monkeypatch.setattr(endpoints.os_cves, "want", stub.want)
+    monkeypatch.setattr(endpoints.os_cves, "assess", stub.assess)
+    monkeypatch.setattr(endpoints.posture.os_cves, "want", stub.want)
+    monkeypatch.setattr(endpoints.posture.os_cves, "assess", stub.assess)
+    endpoints.posture._assessed.clear()
+    return stub
+
+
+def test_a_full_inventory_fits_the_report_limit():
+    rows = [
+        [f"lib{n:05d}-common-data", f"2:1.{n}.3+dfsg-1~deb12u1", f"src{n:05d}-project", f"2:1.{n}.3+dfsg-1~deb12u1"]
+        for n in range(protocol.MAX_PACKAGES)
+    ]
+    report = posture_report(packages={"status": "ok", "manager": "dpkg", "total": 12_000, "rows": rows})
+    body = json.dumps(report, separators=(",", ":"))
+    assert len(body) < protocol.MAX_REPORT_BYTES
+    assert len(endpoints.PostureReport.model_validate_json(body).packages.rows) == protocol.MAX_PACKAGES
+
+
+@pytest.mark.asyncio
+async def test_inventory_is_stored_apart_and_assessed_by_plexus(monkeypatch, feed):
+    import netcontrol.app as app_module
+
+    group = await db.create_group("Linux inventory")
+    host = await db.add_host(group, "debian-a", "192.0.2.30")
+    token, digest, _ = generate_token(protocol.TOKEN_PREFIX)
+    assert await store.enroll(host, digest)
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "general-test-credential")
+    client = TestClient(app_module.app, base_url="https://testserver")
+    sent = client.post(protocol.REPORT_PATH, json=posture_report(), headers={"Authorization": "Bearer " + token})
+    assert sent.status_code == 204
+    assert feed.calls == [("want", "debian", "12", "bookworm")]
+    # Only the CVE assessment loads the rows; the posture keeps the count.
+    assert (await store.packages(host))["rows"] == INVENTORY["rows"]
+    assert (await store.detail(host))["posture"]["packages"] == {"status": "ok", "manager": "dpkg", "total": 2}
+    admin = {"X-API-Token": "general-test-credential"}
+    detail = client.get(f"/api/admin/server-agents/{host}", headers=admin).json()
+    assert detail["posture"]["cves"]["counts"] == {"critical": 1, "high": 2}
+    assert detail["posture"]["packages"] == {"status": "ok", "manager": "dpkg", "total": 2}
+    assert "libssl3" not in json.dumps(detail)
+    assert "libssl3" not in client.get("/api/admin/server-agents", headers=admin).text
+    assert ("assess", "debian", "bookworm", "6.1.0-28-amd64", 2) in feed.calls
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_agent_keeps_its_own_cve_check(feed):
+    group = await db.create_group("Linux legacy")
+    host = await db.add_host(group, "legacy", "192.0.2.31")
+    digest = hash_token("legacy")
+    assert await store.enroll(host, digest)
+    legacy = posture_report(cves={"status": "ok", "total": 1, "counts": {"high": 1}, "findings": []})
+    for key in ("packages", "release", "codename", "kernel"):
+        legacy.pop(key)
+    report = endpoints.PostureReport.model_validate_json(json.dumps(legacy)).model_dump(mode="json", exclude_none=True)
+    assert await store.ingest(digest, report, [])
+    row = await store.detail(host)
+    assert await endpoints.agent_cves(host, row["posture_at"], row["posture"]) == legacy["cves"]
+    assert await store.packages(host) is None
+    assert feed.calls == []
+
+
+def test_posture_conditions_never_clear_on_an_unknown_assessment():
+    cves = endpoints.posture.cve_conditions
+    assert cves({"status": "ok", "counts": {"critical": 2, "low": 9}}) == {
+        "server_cves_critical": ("2 critical package CVE(s) on the host", 2.0),
+        "server_cves_high": (None, None),
+    }
+    for unknown in ({"status": "error"}, {"status": "unavailable"}, None):
+        assert cves(unknown) == {}
+    assert cves({"status": "unsupported"}) == {"server_cves_critical": (None, None), "server_cves_high": (None, None)}
+    wall = endpoints.posture.firewall_condition
+    assert wall({"status": "ok", "backend": "firewalld", "active": False})[0] == "The firewalld firewall is inactive"
+    assert (
+        wall({"status": "ok", "active": True, "incoming": "allow"}, "ufw")[0]
+        == "The ufw firewall allows incoming traffic by default"
+    )
+    assert wall({"status": "ok", "backend": "nftables", "input_policies": ["accept"]}) == (None, None)
+    assert wall({"status": "unavailable"}) == (None, None)
+    assert wall({"status": "error"}) is None and wall(None) is None
+
+
+async def open_alerts(host):
+    async with store.connection(read_only=True) as conn:
+        cursor = await conn.execute(
+            "SELECT metric, severity FROM monitoring_alerts WHERE host_id = ? AND acknowledged = 0 ORDER BY metric",
+            (host,),
+        )
+        return [tuple(row) for row in await cursor.fetchall()]
+
+
+@pytest.mark.asyncio
+async def test_posture_alerts_and_history_follow_the_server_assessment(feed):
+    group = await db.create_group("Linux posture")
+    host = await db.add_host(group, "debian-b", "192.0.2.32")
+    digest = hash_token("posture")
+    assert await store.enroll(host, digest)
+    healthy = health(mounts={"/": 20}, services={"sshd.service": "active"}, docker={"status": "ok", "total": 0})
+    assert await store.ingest(digest, healthy, [])
+    report = endpoints.PostureReport.model_validate_json(json.dumps(posture_report())).model_dump(
+        mode="json", exclude_none=True
+    )
+    assert await store.ingest(digest, report, [])
+    await endpoints.evaluate_agents()
+    await endpoints.evaluate_agents()
+    assert await open_alerts(host) == [
+        ("server_cves_critical", "critical"),
+        ("server_cves_high", "warning"),
+        ("server_firewall", "warning"),
+    ]
+    # One set of history samples per report, timed at the report, however often it is evaluated.
+    assert [s["value"] for s in await db.query_metric_samples("server_cves_critical", [host])] == [1]
+    assert [s["value"] for s in await db.query_metric_samples("server_updates_pending", [host])] == [3]
+    assert [s["value"] for s in await db.query_metric_samples("server_firewall_active", [host])] == [0]
+    # A stale feed (error) is not a clear.
+    feed.answer = {"status": "error"}
+    endpoints.posture._assessed.clear()
+    await endpoints.evaluate_agents()
+    assert len(await open_alerts(host)) == 3
+    feed.answer = {"status": "ok", "total": 0, "counts": {}, "findings": []}
+    endpoints.posture._assessed.clear()
+    await endpoints.evaluate_agents()
+    assert await open_alerts(host) == [("server_firewall", "warning")]
+    # A stale posture report neither raises nor clears.
+    async with store.connection() as conn:
+        await conn.execute(
+            "UPDATE server_agents SET posture_at = NOW() - INTERVAL '3 hours' WHERE host_id = ?", (host,)
+        )
+        await conn.commit()
+    await endpoints.evaluate_agents()
+    assert await open_alerts(host) == [("server_firewall", "warning")]
+
+
+@pytest.mark.asyncio
+async def test_local_report_alerts_and_history_on_the_linked_host(monkeypatch, tmp_path, feed):
+    import netcontrol.app as app_module
+    from netcontrol import ubuntu_host_monitor as collector
+
+    group = await db.create_group("Plexus server")
+    host = await db.add_host(group, "plexus", "192.0.2.40")
+    monkeypatch.setenv("APP_HOST_MONITOR_DIR", str(tmp_path))
+    local = endpoints.posture
+    # Not linked to an inventory host: nothing is kept.
+    await local.evaluate_host_monitor()
+    assert await open_alerts(host) == []
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "general-test-credential")
+    client = TestClient(app_module.app, base_url="https://testserver")
+    admin = {"X-API-Token": "general-test-credential"}
+    assert client.put("/api/admin/host-monitor/settings", json={"host_id": 999_999}, headers=admin).status_code == 404
+    linked = client.put("/api/admin/host-monitor/settings", json={"host_id": host}, headers=admin)
+    assert linked.json() == {"host_id": host, "hostname": "plexus"}
+    assert client.get("/api/admin/host-monitor/settings", headers=admin).json()["host_id"] == host
+    await local.evaluate_host_monitor()
+    assert await open_alerts(host) == [("host_monitor_report", "warning")]  # configured, no report yet
+    container = {
+        "id": "c" * 64,
+        "name": "web",
+        "image": "web",
+        "image_id": "sha256:" + "d" * 64,
+        "state": "running",
+        "health": "unhealthy",
+        "restarts": 3,
+    }
+    report = {
+        "schema_version": 1,
+        "distro": "ubuntu",
+        "release": "24.04",
+        "codename": "noble",
+        "kernel": "6.8.0-50-generic",
+        "supported": True,
+        "checks": {
+            "updates": {"status": "ok", "total": 4, "reboot_required": False},
+            "ufw": {"status": "ok", "active": True, "incoming": "allow"},
+            "docker": {"status": "ok", "total": 1, "containers": [container]},
+        },
+        "packages": INVENTORY,
+        "collected_at": datetime.now(UTC).isoformat(),
+    }
+    collector.publish(tmp_path, report)
+    for _ in range(2):
+        await local.evaluate_host_monitor()
+    assert await open_alerts(host) == [
+        ("server_container", "warning"),
+        ("server_cves_critical", "critical"),
+        ("server_cves_high", "warning"),
+        ("server_firewall", "warning"),
+    ]
+    samples = await db.query_metric_samples("server_containers_unhealthy", [host])
+    assert [s["value"] for s in samples] == [1]
+    assert [s["value"] for s in await db.query_metric_samples("server_cves_high", [host])] == [2]
+    # A stale report raises its own warning and keeps the others as they were.
+    collector.publish(tmp_path, {**report, "collected_at": (datetime.now(UTC) - timedelta(hours=3)).isoformat()})
+    await local.evaluate_host_monitor()
+    assert len(await open_alerts(host)) == 5
+    # Unlinking resolves everything the local report raised.
+    assert client.put("/api/admin/host-monitor/settings", json={"host_id": None}, headers=admin).status_code == 200
+    assert await open_alerts(host) == []
+    await local.evaluate_host_monitor()
+    assert await open_alerts(host) == []

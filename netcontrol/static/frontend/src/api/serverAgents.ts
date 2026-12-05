@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
-import type { Check, Container, CveCheck, UpdateCheck } from './hostMonitor';
+import type { Check, Container, CveCheck, PackagesCheck, UpdateCheck } from './hostMonitor';
 
 export type DockerReading = Check & { total?: number; containers?: Container[] };
 type AdvisoryReading = CveCheck & { advisory_total?: number; advisories?: string[]; image?: string };
@@ -29,7 +29,11 @@ export interface AgentDetail extends AgentSummary {
     storage?: StorageReading;
   };
   posture: null | {
-    source?: 'canonical' | 'dnf' | 'arch' | 'debian'; updates: UpdateCheck; cves: AdvisoryReading;
+    source?: 'canonical' | 'dnf' | 'arch' | 'debian'; release?: string; codename?: string; kernel?: string;
+    updates: UpdateCheck;
+    /** Plexus's assessment of `packages`, or the check a DNF host or an earlier agent sent. */
+    cves?: AdvisoryReading;
+    packages?: PackagesCheck;
     firewall: Check & {
       backend?: string; active?: boolean; incoming?: string; default_zone?: string;
       active_zones?: string[]; input_policies?: string[];

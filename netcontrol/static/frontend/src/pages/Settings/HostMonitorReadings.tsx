@@ -1,18 +1,29 @@
-import type { CveCheck } from '@/api/hostMonitor';
+import { useState } from 'react';
+
+import { useMetricsQuery } from '@/api/dashboard';
+import type { CveCheck, PackagesCheck } from '@/api/hostMonitor';
 import type { DockerReading, MdArray, SmartReading, StorageReading } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
+import { LoadingState } from '@/components/LoadingState';
+import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
-import { checkStatus } from '@/lib/hostCheckStatus';
+import { TimeSeriesChart } from '@/lib/echart';
+import { checkStatus, cveCheckStatus } from '@/lib/hostCheckStatus';
+import { metricPoints as points } from '@/lib/metricPoints';
 
-export function CveResults({ check }: { check?: CveCheck }) {
-  if (check?.status !== 'ok') return <p>{checkStatus(check)}</p>;
+/**
+ * `assessed`: the check is Plexus's assessment of a reported package list
+ * (its states read differently from a check the host ran itself).
+ */
+export function CveResults({ check, assessed = false }: { check?: CveCheck; assessed?: boolean }) {
+  if (check?.status !== 'ok') return <p>{assessed ? cveCheckStatus(check) : checkStatus(check)}</p>;
   return (
     <>
       <p>
         {check.total ?? 'Unknown'} findings
         {check.counts && Object.keys(check.counts).length > 0 && ` (${Object.entries(check.counts).map(([level, n]) => `${n} ${level}`).join(', ')})`}
-        {check.feed_fetched_at && ` · Feed downloaded ${formatBackendDateTime(check.feed_fetched_at)}`}
+        {check.feed_fetched_at && ` · ${assessed ? 'Assessed by Plexus against the feed downloaded' : 'Feed downloaded'} ${formatBackendDateTime(check.feed_fetched_at)}`}
       </p>
       {!!check.incomplete && <Callout tone="warning">{check.incomplete} advisory checks could not be evaluated.</Callout>}
       {!!check.findings?.length && (
@@ -99,5 +110,49 @@ export function DockerResults({ docker }: { docker?: DockerReading }) {
         </>
       )}
     </div>
+  );
+}
+
+/** The package list a collector reported, which Plexus assesses for CVEs. */
+export function PackageInventory({ packages }: { packages?: PackagesCheck }) {
+  if (!packages) return null;
+  return (
+    <p>
+      <strong>Installed packages reported:</strong>{' '}
+      {packages.status === 'ok'
+        ? `${packages.total ?? 'Unknown'}${packages.manager ? ` (${packages.manager})` : ''}`
+        : checkStatus(packages)}
+    </p>
+  );
+}
+
+/** Package CVEs and pending updates over time, one sample per posture report. */
+export function PostureHistory({ hostId }: { hostId: number }) {
+  const [range, setRange] = useState('7d');
+  const opts = { host: String(hostId), range, refetchInterval: 300_000 } as const;
+  const critical = useMetricsQuery({ ...opts, metric: 'server_cves_critical' });
+  const high = useMetricsQuery({ ...opts, metric: 'server_cves_high' });
+  const updates = useMetricsQuery({ ...opts, metric: 'server_updates_pending' });
+  const queries = [critical, high, updates];
+  const failed = queries.find((query) => query.isError);
+  return (
+    <section>
+      <h5>Posture history</h5>
+      <label>
+        Range{' '}
+        <select className="form-select" value={range} onChange={(event) => setRange(event.target.value)}>
+          <option value="7d">7 days</option><option value="30d">30 days</option>
+        </select>
+      </label>
+      {failed && <QueryError what="posture history" query={failed} />}
+      {!failed && queries.some((query) => query.isLoading) && <LoadingState />}
+      {queries.some((query) => !!query.data?.count) ? (
+        <TimeSeriesChart yMin={0} series={[
+          { name: 'Critical CVEs', data: points(critical.data?.data ?? []) },
+          { name: 'High CVEs', data: points(high.data?.data ?? []) },
+          { name: 'Pending updates', data: points(updates.data?.data ?? []) },
+        ]} />
+      ) : queries.every((query) => query.isSuccess) && <p>No posture samples in this range.</p>}
+    </section>
   );
 }

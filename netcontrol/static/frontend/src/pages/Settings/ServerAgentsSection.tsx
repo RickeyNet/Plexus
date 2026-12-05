@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 
-import { type MetricSample, useMetricsQuery } from '@/api/dashboard';
+import { useMetricsQuery } from '@/api/dashboard';
 import { useHostOptions } from '@/api/inventory';
 import { type AgentCredential, type AgentSummary, useChangeServerAgent, useServerAgent, useServerAgents } from '@/api/serverAgents';
 import { Badge } from '@/components/Badge';
@@ -17,18 +17,12 @@ import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime, parseBackendDate } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
 import { checkStatus } from '@/lib/hostCheckStatus';
+import { metricPoints as points } from '@/lib/metricPoints';
 
 import { FormRow } from './FormFields';
-import { CveResults, DockerResults, StorageResults } from './HostMonitorReadings';
+import { CveResults, DockerResults, PackageInventory, PostureHistory, StorageResults } from './HostMonitorReadings';
+import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
-
-function points(rows: MetricSample[]) {
-  return rows.flatMap((row) => {
-    const value = row.value ?? row.val_avg;
-    const time = parseBackendDate(row.sampled_at ?? row.period_start)?.toISOString();
-    return value != null && time ? [{ time, value }] : [];
-  }).reverse();
-}
 
 function MetricHistory({ hostId }: { hostId: number }) {
   const [range, setRange] = useState('6h');
@@ -96,6 +90,7 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
               </>
             )}
             <MetricHistory hostId={hostId} />
+            <PostureHistory hostId={hostId} />
             <section>
               <h5>Security posture</h5>
               <p>Last read {formatBackendDateTime(data.posture_at)}</p>
@@ -123,14 +118,15 @@ function Details({ hostId, now, onClose }: { hostId: number; now: number; onClos
                   )}
                   <h5>Package CVEs</h5>
                   {posture.source === 'dnf' && <p>Security updates from enabled repositories; does not include CVEs with no available advisory.</p>}
-                  {posture.source === 'debian' && posture.cves.status === 'ok' && <p>Debian Security Tracker data for Debian&apos;s own source packages; packages a derivative ships itself are not assessed.</p>}
-                  {posture.cves.advisory_total != null && <p>{posture.cves.advisory_total} applicable security advisories</p>}
-                  {!!posture.cves.advisories?.length && (
+                  {posture.source === 'debian' && posture.cves?.status === 'ok' && <p>Debian Security Tracker data for Debian&apos;s own source packages; packages a derivative ships itself are not assessed.</p>}
+                  <PackageInventory packages={posture.packages} />
+                  {posture.cves?.advisory_total != null && <p>{posture.cves.advisory_total} applicable security advisories</p>}
+                  {!!posture.cves?.advisories?.length && (
                     <details><summary>Show {posture.cves.advisories.length} advisory IDs</summary><ul>
                       {posture.cves.advisories.map((id) => <li key={id}>{id}</li>)}
                     </ul></details>
                   )}
-                  <CveResults check={posture.cves} />
+                  <CveResults check={posture.cves} assessed={!!posture.packages} />
                   <h5>Docker image CVEs</h5>
                   {!posture.image_cves && <p>Disabled</p>}
                   {posture.image_cves && posture.image_cves.status !== 'ok' && <p>{checkStatus(posture.image_cves)}</p>}
@@ -246,6 +242,7 @@ export function ServerAgentsSection() {
             })}</tbody>
           </DataTable>
         )}
+        <OsCveFeedStatus />
         {(after > 0 || query.data?.next != null) && (
           <div className="toolbar">
             {after > 0 && <button type="button" className="btn btn-sm btn-secondary" onClick={() => setAfter(0)}>First page</button>}

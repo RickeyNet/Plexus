@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import re
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -14,10 +15,12 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 from routes.db import server_agents as store
 
 from netcontrol import server_agent_protocol as protocol
+from netcontrol.integrations import os_cves
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import scope_exempt, scoped
-from netcontrol.routes.host_monitor import Check, CveCheck, DockerCheck, UnattendedCheck, UpdateCheck
+from netcontrol.routes import host_monitor as posture
+from netcontrol.routes.host_monitor import Check, CveCheck, DockerCheck, PackagesCheck, UnattendedCheck, UpdateCheck
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body
 from netcontrol.telemetry import configure_logging
 
@@ -31,7 +34,14 @@ _evaluating = asyncio.Lock()
 Percent = Annotated[float, Field(ge=0, le=100, allow_inf_nan=False)]
 Text = Annotated[str, Field(min_length=1, max_length=200)]
 Count = Annotated[int, Field(ge=0, le=10_000)]
-_METRICS = ("server_agent_offline", "server_disk_percent", "server_service", "server_container", "server_storage")
+_METRICS = (
+    "server_agent_offline",
+    "server_disk_percent",
+    "server_service",
+    "server_container",
+    "server_storage",
+    *posture.POSTURE_METRICS,
+)
 _STRICT = ConfigDict(extra="forbid", strict=True)
 
 
@@ -123,11 +133,20 @@ class ImagesCheck(Check):
     images: dict[Text, ServerCves] | None = Field(default=None, max_length=12)
 
 
+OsField = Annotated[str, Field(max_length=200)]
+
+
 class PostureReport(Report):
     kind: Literal["posture"]
     source: Literal["canonical", "dnf", "arch", "debian"] | None = None
+    # os-release VERSION_ID and VERSION_CODENAME and the running kernel; earlier agents omit them.
+    release: OsField | None = None
+    codename: OsField | None = None
+    kernel: OsField | None = None
     updates: UpdateCheck
-    cves: ServerCves
+    # Earlier agents assessed CVEs themselves; newer ones report packages (DNF hosts still send cves).
+    cves: ServerCves | None = None
+    packages: PackagesCheck | None = None
     firewall: Firewall
     unattended: UnattendedCheck | None = None
     image_cves: ImagesCheck | None = None
@@ -177,6 +196,11 @@ async def receive_report(request: Request) -> Response:
         if not await store.authenticated(digest):
             raise _denied()
         raise HTTPException(429, "Reports arrived too quickly")
+    if isinstance(report, PostureReport) and report.packages is not None:
+        try:
+            await os_cves.want(report.distro, report.release or "", report.codename or "")
+        except Exception as exc:  # noqa: BLE001 - the report is stored; the feed is fetched on the next read
+            LOGGER.warning("Package feed request failed (%s)", type(exc).__name__)
     return Response(status_code=204)
 
 
@@ -194,8 +218,25 @@ async def agent_detail(host_id: int, response: Response) -> dict:
     row = await store.detail(host_id)
     if row is None:
         raise HTTPException(404, "Server agent not enrolled")
+    if row.get("posture"):
+        row["posture"]["cves"] = await agent_cves(host_id, row["posture_at"], row["posture"])
     response.headers["Cache-Control"] = "no-store"
     return row
+
+
+async def agent_cves(host_id: int, posture_at: Any, report: dict[str, Any]) -> dict[str, Any] | None:
+    """The posture's package CVE check: Plexus's assessment of the reported
+    inventory, or the check an agent of an earlier release (or a DNF host) sent."""
+    # One stamp per report whichever reader asks: the list gives the time as text, the evaluation as a datetime.
+    reported = parse_time(posture_at)
+    return await posture.cve_check(
+        f"agent:{host_id}",
+        reported.replace(microsecond=0).isoformat() if reported else str(posture_at),
+        report,
+        report.get("packages"),
+        lambda: store.packages(host_id),
+        report.get("cves"),
+    )
 
 
 async def _audit_action(request: Request, host_id: int, action: str) -> None:
@@ -244,6 +285,7 @@ async def revoke_agent(host_id: int, request: Request) -> Response:
             raise HTTPException(404, "Server agent not enrolled")
         for metric in _METRICS:
             await db.resolve_monitoring_alerts(_alert_key(host_id, metric))
+        posture.forget_assessment(f"agent:{host_id}")
     await _audit_action(request, host_id, "revoked")
     return Response(status_code=204)
 
@@ -271,26 +313,22 @@ def conditions(row: dict, now: datetime) -> dict[str, tuple[str | None, float | 
         result["server_service"] = (f"{stopped} required systemd service(s) stopped or missing", float(stopped))
     elif all(value == "active" for value in services):
         result["server_service"] = (None, None)
-    docker = health["docker"]
-    if docker["status"] == "ok":
-        containers = docker.get("containers") or []
-        unhealthy = sum(
-            c["state"] in ("dead", "restarting") or (c["state"] == "running" and c.get("health") == "unhealthy")
-            for c in containers
-        )
-        if unhealthy:
-            result["server_container"] = (
-                f"{unhealthy} Docker container(s) unhealthy, dead or restarting",
-                float(unhealthy),
-            )
-        elif len(containers) == docker.get("total"):
-            result["server_container"] = (None, None)
-    posture_at = parse_time(row.get("posture_at"))
-    fresh = posture_at is not None and (now - posture_at).total_seconds() < protocol.POSTURE_STALE_SECONDS
-    storage = _storage(health.get("storage"), row.get("smart") if fresh else None)
+    containers = posture.container_condition(health["docker"])
+    if containers is not None:
+        result["server_container"] = containers
+    report = row.get("posture") if fresh_posture(row, now) else None
+    storage = _storage(health.get("storage"), (report or {}).get("smart"))
     if storage is not None:
         result["server_storage"] = storage
+    if report is not None:
+        # The package CVE check is the server's assessment (evaluate_agents puts it in the row).
+        result.update(posture.posture_conditions(row.get("cves"), report.get("firewall")))
     return result
+
+
+def fresh_posture(row: dict, now: datetime) -> bool:
+    posture_at = parse_time(row.get("posture_at"))
+    return posture_at is not None and (now - posture_at).total_seconds() < protocol.POSTURE_STALE_SECONDS
 
 
 def _storage(storage: dict | None, smart: dict | None) -> tuple[str | None, float | None] | None:
@@ -330,39 +368,51 @@ async def evaluate_agents() -> None:
     while rows := await store.evaluation_rows(after):
         for row in rows:
             host = row["host_id"]
-            actions = [
-                (_alert_key(host, metric), metric, message, value)
-                for metric, (message, value) in conditions(row, datetime.now(UTC)).items()
-                if message is not None or _alert_key(host, metric) in opened
-            ]
-            if not actions:
-                continue
-            async with _evaluating:
-                if not await store.is_enrolled(host, row["enrolled_at"]):
-                    continue
-                for key, metric, message, value in actions:
-                    if message is None:
-                        await db.resolve_monitoring_alerts(key)
-                    elif not await db.is_alert_suppressed(host, metric, row["group_id"]):
-                        await db.create_monitoring_alert(
-                            host,
-                            None,
-                            "server_agent",
-                            metric,
-                            message,
-                            value=value,
-                            dedup_key=key,
-                            hostname=row["hostname"],
-                            hold_acknowledged=True,
-                            threshold=protocol.DISK_WARNING if metric == "server_disk_percent" else None,
-                        )
+            now = datetime.now(UTC)
+            report = row.get("posture") if fresh_posture(row, now) else None
+            if report is not None:
+                row["cves"] = await agent_cves(host, row["posture_at"], report)
+            found = {
+                metric: condition
+                for metric, condition in conditions(row, now).items()
+                if condition[0] is not None or _alert_key(host, metric) in opened
+            }
+            if found:
+                async with _evaluating:
+                    if not await store.is_enrolled(host, row["enrolled_at"]):
+                        continue
+                    await posture.apply_conditions(
+                        row,
+                        "server_agent",
+                        functools.partial(_alert_key, host),
+                        found,
+                        opened,
+                        {"server_disk_percent": protocol.DISK_WARNING},
+                    )
+            if report is not None:
+                samples = posture.posture_samples(
+                    "agent",
+                    cves=row.get("cves"),
+                    updates=report.get("updates"),
+                    firewall=report.get("firewall"),
+                    docker=(row.get("health") or {}).get("docker"),
+                )
+                await store.record_posture_history(host, str(row["posture_at"]), samples)
         after = rows[-1]["host_id"]
+
+
+async def evaluate_all() -> None:
+    """One scheduled pass: the Linux agents, then the local host report."""
+    try:
+        await evaluate_agents()
+    finally:
+        await posture.evaluate_host_monitor()
 
 
 async def server_agent_loop() -> None:
     while True:
         await asyncio.sleep(protocol.HEALTH_INTERVAL)
         try:
-            await evaluate_agents()
+            await evaluate_all()
         except Exception as exc:
             LOGGER.warning("Server agent evaluation failed (%s)", type(exc).__name__)

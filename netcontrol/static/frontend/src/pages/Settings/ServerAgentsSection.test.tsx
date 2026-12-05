@@ -2,9 +2,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { checkStatus } from '@/lib/hostCheckStatus';
+import { checkStatus, cveCheckStatus } from '@/lib/hostCheckStatus';
 
-import { StorageResults } from './HostMonitorReadings';
+import { CveResults, PackageInventory, StorageResults } from './HostMonitorReadings';
 import { ServerAgentsSection } from './ServerAgentsSection';
 
 const state = vi.hoisted(() => ({
@@ -20,6 +20,7 @@ vi.mock('@/api/serverAgents', () => ({
 }));
 vi.mock('@/api/inventory', () => ({ useHostOptions: () => ({}) }));
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({}) }));
+vi.mock('./OsCveFeedStatus', () => ({ OsCveFeedStatus: () => null }));
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -50,5 +51,16 @@ describe('Linux server agents', () => {
 
   it('labels posture that is not assessed on this distribution', () => {
     expect(checkStatus({ status: 'unsupported' })).toBe('Not assessed on this distribution');
+  });
+
+  it('reads the states of a CVE check Plexus makes from a package list', () => {
+    expect(cveCheckStatus({ status: 'disabled' })).toBe('CVE feed downloads are turned off');
+    expect(cveCheckStatus({ status: 'error' })).toContain('feed is too old');
+    expect(renderToStaticMarkup(<CveResults check={{ status: 'unavailable' }} assessed />)).toContain('still downloading the feed');
+    // A check the host ran itself keeps the plain labels.
+    expect(renderToStaticMarkup(<CveResults check={{ status: 'unavailable' }} />)).toContain('Not available');
+    expect(renderToStaticMarkup(<PackageInventory packages={{ status: 'ok', manager: 'pacman', total: 140 }} />)).toContain('140 (pacman)');
+    expect(renderToStaticMarkup(<PackageInventory packages={{ status: 'error' }} />)).toContain('Collection failed');
+    expect(renderToStaticMarkup(<PackageInventory />)).toBe('');
   });
 });

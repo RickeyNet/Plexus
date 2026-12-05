@@ -13,10 +13,7 @@ import shutil
 import ssl
 import subprocess  # nosec B404 - exception type only; commands run through ubuntu_host_monitor.run
 import sys
-import tempfile
 import time
-from collections.abc import Container, Iterator
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -32,17 +29,7 @@ LOG = logging.getLogger("plexus-server-agent")
 CONFIG = Path("/etc/plexus-server-agent.json")
 CACHE = Path("/var/lib/plexus-server-agent")
 UNIT = re.compile(r"[A-Za-z0-9_.@:-]{1,120}\.service")
-PKG = re.compile(r"[A-Za-z0-9_+.@:-]+")
 DNF_ADVISORY = re.compile(r"(?:RHSA|RLSA|FEDORA|FEDORA-EPEL)-[\w:.-]+")
-ARCH_FEED = "https://security.archlinux.org/json"
-# Debian stable releases whose system Python is 3.10+; the tracker keys its JSON by source package.
-DEBIAN_RELEASES = {"12": "bookworm", "13": "trixie"}
-DEBIAN_FEED = "https://security-tracker.debian.org/tracker/data/json"
-DEBIAN_FEED_BYTES = 160 * 1024 * 1024
-# Debian Policy: an optional numeric epoch, then an upstream version starting with a digit.
-DEBIAN_VERSION = re.compile(r"(?:[0-9]+:)?[0-9][A-Za-z0-9.+~:-]{0,127}")
-DEBIAN_URGENCY = {"unimportant": "negligible", "low": "low", "medium": "medium", "high": "high"}
-JSON_SPACE = re.compile(r"[ \t\n\r]*")
 MD_HEADER = re.compile(r"(md[\w-]{1,32}) : (active|broken|inactive)((?: \((?:read-only|auto-read-only)\))?)(.*)")
 MD_MEMBER = re.compile(r"\S+\[\d+\]((?:\([WJFSR]\))*)")
 MD_SYNC = re.compile(r"\b(resync|recovery|reshape|check) =\s*(\d{1,3}\.\d)%")
@@ -319,7 +306,12 @@ def dnf_updates(dnf: str, cache: Path = CACHE) -> dict:
     packages = {}
     for line in output.splitlines():
         fields = line.split()
-        if len(fields) == 3 and "." in fields[0] and PKG.fullmatch(fields[0]) and fields[1][0].isdigit():
+        if (
+            len(fields) == 3
+            and "." in fields[0]
+            and local.PACKAGE_FIELD.fullmatch(fields[0])
+            and fields[1][0].isdigit()
+        ):
             packages[fields[0]] = {"name": fields[0], "candidate": fields[1]}
     return {"total": len(packages), "packages": list(packages.values())[: local.ROW_LIMIT]}
 
@@ -359,160 +351,6 @@ def arch_updates() -> dict:
     return {"total": len(rows), "packages": rows[: local.ROW_LIMIT]}
 
 
-def newer_or_equal(installed: str, advisory_version: str) -> bool:
-    if not all(re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._+:-]{0,127}", v) for v in (installed, advisory_version)):
-        raise ValueError("invalid Arch package version")
-    return int(local.run("vercmp", installed, advisory_version)) >= 0
-
-
-def arch_cves(cache: Path) -> dict:
-    installed = dict(line.split(maxsplit=1) for line in local.run("pacman", "-Qn").splitlines() if line)
-    if not installed:
-        return {"status": "unavailable"}
-    rows: dict[tuple[str, str], dict] = {}
-    with tempfile.TemporaryDirectory(dir=cache) as temp:
-        path = Path(temp) / "arch-security.json"
-        local.download(ARCH_FEED, path, 8388608, timeout=75)
-        groups = json.loads(path.read_bytes())
-    if not isinstance(groups, list) or not groups:
-        raise ValueError("invalid Arch Security Tracker feed")
-    for group in groups:
-        if group.get("status") not in ("Vulnerable", "Fixed", "Testing") or not group.get("affected"):
-            continue
-        for package in sorted(set(group["packages"]) & installed.keys()):
-            version, fixed = installed[package], group.get("fixed")
-            if newer_or_equal(version, group["affected"]) and (not fixed or not newer_or_equal(version, fixed)):
-                for cve in group["issues"]:
-                    if local.CVE_ID.fullmatch(cve):
-                        level = local.severity(group["severity"])
-                        key = (cve, package)
-                        if key not in rows or local.SEVERITIES.index(level) < local.SEVERITIES.index(
-                            rows[key]["severity"]
-                        ):
-                            rows[key] = {
-                                "id": cve,
-                                "severity": level,
-                                "package": package,
-                                "installed": version,
-                                "fixed": fixed,
-                            }
-    return local.findings(rows.values())
-
-
-def debian_sources() -> dict[str, set[str]]:
-    """Installed source packages and versions; Debian's tracker is keyed by source package."""
-    output = local.run(
-        "dpkg-query", "--show", "--showformat=${db:Status-Status}\t${source:Package}\t${source:Version}\n", timeout=60
-    )
-    sources: dict[str, set[str]] = {}
-    for line in output.splitlines():
-        fields = line.split("\t")
-        if len(fields) == 3 and fields[0] == "installed" and PKG.fullmatch(fields[1]):
-            if not DEBIAN_VERSION.fullmatch(fields[2]):
-                raise ValueError("invalid Debian package version")
-            sources.setdefault(fields[1], set()).add(fields[2])
-    return sources
-
-
-def debian_older(installed: str, fixed: str) -> bool:
-    if not (DEBIAN_VERSION.fullmatch(installed) and DEBIAN_VERSION.fullmatch(fixed)):
-        raise ValueError("invalid Debian package version")
-    try:
-        local.run("dpkg", "--compare-versions", installed, "lt", fixed, timeout=10)
-    except subprocess.CalledProcessError as exc:
-        if exc.returncode == 1:  # dpkg: 0 when the relation holds, 1 when it does not
-            return False
-        raise
-    return True
-
-
-def tracker_packages(path: Path, wanted: Container[str]) -> Iterator[tuple[str, dict]]:
-    """Decode the tracker one source package at a time, keeping only installed ones in memory."""
-    text = path.read_text(encoding="utf-8")
-    decoder = json.JSONDecoder()
-    position = JSON_SPACE.match(text, 0).end()  # type: ignore[union-attr]
-    if text[position : position + 1] != "{":
-        raise ValueError("invalid Debian Security Tracker feed")
-    position = JSON_SPACE.match(text, position + 1).end()  # type: ignore[union-attr]
-    if text[position : position + 1] == "}":
-        return
-    while True:
-        name, position = decoder.raw_decode(text, position)
-        position = JSON_SPACE.match(text, position).end()  # type: ignore[union-attr]
-        if not isinstance(name, str) or text[position : position + 1] != ":":
-            raise ValueError("invalid Debian Security Tracker feed")
-        value, position = decoder.raw_decode(text, JSON_SPACE.match(text, position + 1).end())  # type: ignore[union-attr]
-        if not isinstance(value, dict):
-            raise ValueError("invalid Debian Security Tracker feed")
-        if name in wanted:
-            yield name, value
-        position = JSON_SPACE.match(text, position).end()  # type: ignore[union-attr]
-        separator = text[position : position + 1]
-        position = JSON_SPACE.match(text, position + 1).end()  # type: ignore[union-attr]
-        if separator == "}":
-            return
-        if separator != ",":
-            raise ValueError("invalid Debian Security Tracker feed")
-
-
-def debian_cves(codename: str, cache: Path) -> dict:
-    if codename not in DEBIAN_RELEASES.values():
-        raise ValueError("unsupported Debian release")
-    installed = debian_sources()
-    if not installed:
-        return {"status": "unavailable"}
-    cached = cache / "debian-security-tracker.json"
-    if not cached.exists() or time.time() - cached.stat().st_mtime >= local.FEED_TTL:
-        with tempfile.TemporaryDirectory(dir=cache) as temp:
-            download = Path(temp) / "feed.json"
-            local.download(DEBIAN_FEED, download, DEBIAN_FEED_BYTES, timeout=600)
-            if download.stat().st_size > DEBIAN_FEED_BYTES:
-                raise ValueError("oversized Debian Security Tracker feed")
-            download.replace(cached)
-    rows: dict[tuple[str, str], dict] = {}
-    older: dict[tuple[str, str], bool] = {}
-    undetermined = packages = 0
-    for package, issues in tracker_packages(cached, installed):
-        packages += 1
-        for cve, issue in issues.items():
-            releases = issue.get("releases") if isinstance(issue, dict) else None
-            state = releases.get(codename) if isinstance(releases, dict) else None
-            if not local.CVE_ID.fullmatch(cve) or not isinstance(state, dict):
-                continue
-            status = state.get("status")
-            if status == "undetermined":
-                undetermined += 1
-                continue
-            fixed = state.get("fixed_version") if status == "resolved" else None
-            if status not in ("open", "resolved") or (status == "resolved" and not isinstance(fixed, str)):
-                continue
-            if isinstance(fixed, str) and not DEBIAN_VERSION.fullmatch(fixed):
-                undetermined += 1  # can't compare it, so neither a finding nor proof of a fix
-                continue
-            for version in sorted(installed[package]):
-                # Open issues have no fix in this release yet, so every installed version is affected.
-                if isinstance(fixed, str):
-                    if (version, fixed) not in older:
-                        older[(version, fixed)] = debian_older(version, fixed)
-                    if not older[(version, fixed)]:
-                        continue
-                rows[(cve, package)] = {
-                    "id": cve,
-                    "severity": local.severity(DEBIAN_URGENCY.get(str(state.get("urgency")), "unknown")),
-                    "package": package,
-                    "installed": version,
-                    "fixed": fixed,
-                }
-                break
-    if not packages:
-        raise ValueError("Debian Security Tracker has none of the installed source packages")
-    return {
-        **local.findings(rows.values()),
-        "incomplete": undetermined,
-        "feed_fetched_at": datetime.fromtimestamp(cached.stat().st_mtime, local.UTC).isoformat(),
-    }
-
-
 def firewall(kind: str | None) -> dict:
     """Firewall state by distribution family (see ``family``)."""
     if kind == "ubuntu" or (kind in ("arch", "debian") and shutil.which("ufw")):
@@ -542,9 +380,11 @@ def firewall(kind: str | None) -> dict:
 
 
 def collect_posture(settings: dict, cache: Path) -> dict:
+    """The host's own security posture. Package CVEs are assessed by Plexus
+    from the reported inventory (``packages``); only DNF hosts read their
+    advisories here, from the repository metadata already on the host."""
     os_info = os_release()
     distro, kind = (os_info.get("ID") or "unknown")[:200], family(os_info)
-    release, codename = os_info.get("VERSION_ID", ""), os_info.get("VERSION_CODENAME", "")
     unknown: dict = {"status": "unavailable"}
     # Not assessed is a plain statement about the distribution, not a failed or clean read.
     unsupported: dict = {"status": "unsupported"}
@@ -552,17 +392,20 @@ def collect_posture(settings: dict, cache: Path) -> dict:
         "schema_version": 1,
         "kind": "posture",
         "distro": distro,
+        "release": os_info.get("VERSION_ID", "")[:200],
+        "codename": os_info.get("VERSION_CODENAME", "")[:200],
+        "kernel": platform.release()[:200],
         "updates": unsupported,
-        "cves": unsupported,
         "firewall": local.check(firewall, kind),
         "smart": local.check(smart_disks),
     }
-    if kind == "ubuntu" and codename and local.RELEASES.get(release) == codename:
+    if kind in ("ubuntu", "debian"):
+        # APT state is the same on derivatives; whether a feed covers the distribution is Plexus's call.
         result.update(
             updates=local.check(local.updates),
-            cves=local.check(local.ubuntu_cves, codename, cache),
             unattended=local.check(local.unattended),
-            source="canonical",
+            packages=local.check(local.dpkg_packages),
+            source="canonical" if kind == "ubuntu" else "debian",
         )
     elif kind == "dnf":
         dnf = "dnf5" if shutil.which("dnf5") else "dnf"
@@ -570,16 +413,9 @@ def collect_posture(settings: dict, cache: Path) -> dict:
             updates=local.check(dnf_updates, dnf, cache), cves=local.check(dnf_cves, dnf, cache), source="dnf"
         )
     elif kind == "arch":
-        result.update(updates=local.check(arch_updates), cves=local.check(arch_cves, cache), source="arch")
-    elif kind == "debian":
-        # APT state is the same on derivatives; Debian's CVE data only describes Debian's own archive.
-        debian = distro == "debian" and codename and DEBIAN_RELEASES.get(release) == codename
-        result.update(
-            updates=local.check(local.updates),
-            unattended=local.check(local.unattended),
-            cves=local.check(debian_cves, codename, cache) if debian else unsupported,
-            source="debian",
-        )
+        result.update(updates=local.check(arch_updates), packages=local.check(local.pacman_packages), source="arch")
+    else:
+        result["cves"] = unsupported
     if settings.get("scan_images") is True:
         docker = local.check(local.containers)
         if docker["status"] == "ok" and shutil.which("trivy"):

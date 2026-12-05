@@ -1,4 +1,7 @@
-import { useHostMonitor } from '@/api/hostMonitor';
+import { useId } from 'react';
+
+import { useHostMonitor, useHostMonitorSettings, useSaveHostMonitorSettings } from '@/api/hostMonitor';
+import { useHostOptions } from '@/api/inventory';
 import { Callout } from '@/components/Callout';
 import { GuideLink } from '@/components/GuideLink';
 import { LoadingState } from '@/components/LoadingState';
@@ -6,8 +9,36 @@ import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { checkStatus } from '@/lib/hostCheckStatus';
 
-import { CveResults, DockerResults } from './HostMonitorReadings';
+import { CveResults, DockerResults, PackageInventory, PostureHistory } from './HostMonitorReadings';
+import { OsCveFeedStatus } from './OsCveFeedStatus';
 import { SectionCard } from './SectionCard';
+
+/** The inventory host this Plexus server is: Plexus keeps the report's alerts and history on it. */
+function AlertHost() {
+  const settings = useHostMonitorSettings();
+  const save = useSaveHostMonitorSettings();
+  const hosts = useHostOptions();
+  const fid = useId();
+  const current = settings.data?.host_id ?? null;
+  return (
+    <div className="stack stack-sm">
+      <h4>Alerts and history</h4>
+      {settings.isError && <QueryError what="host monitoring settings" query={settings} />}
+      {hosts.isError && <QueryError what="inventory hosts" query={hosts} />}
+      {save.isError && <Callout tone="danger">{save.error.message}</Callout>}
+      <div className="form-group">
+        <label className="form-label" htmlFor={`${fid}-host`}>Inventory host of this Plexus server</label>
+        <select id={`${fid}-host`} className="form-select" value={current ?? ''} disabled={!settings.data || !hosts.data || save.isPending}
+          onChange={(event) => save.mutate({ host_id: event.target.value ? Number(event.target.value) : null })}>
+          <option value="">None (no alerts or history)</option>
+          {hosts.data?.map((option) => <option key={option.id} value={option.id}>{option.label} ({option.group_name})</option>)}
+        </select>
+        <p className="form-help">Package CVEs, an inactive or allow-by-default firewall, unhealthy containers and a missing or stale report raise alerts on this host, and the report&apos;s posture history is kept there.</p>
+      </div>
+      {current != null && <PostureHistory hostId={current} />}
+    </div>
+  );
+}
 
 export function HostMonitorSection() {
   const query = useHostMonitor();
@@ -56,7 +87,8 @@ export function HostMonitorSection() {
             </div>
             <div>
               <h4>Ubuntu package CVEs</h4>
-              <CveResults check={ubuntu_cves} />
+              <PackageInventory packages={report.packages} />
+              <CveResults check={ubuntu_cves} assessed={!!report.packages} />
             </div>
             <DockerResults docker={docker} />
             <div>
@@ -75,6 +107,8 @@ export function HostMonitorSection() {
             </div>
           </>
         )}
+        <OsCveFeedStatus />
+        {data && data.status !== 'not_configured' && <AlertHost />}
       </div>
     </SectionCard>
   );
