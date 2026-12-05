@@ -1,9 +1,30 @@
-# Development-only override: publishes the compose Postgres on host loopback so
-# the app can run from source (python templates/run.py) against it. Never
-# auto-loaded; pass it explicitly alongside the main file:
+# Development-only override. It does two things:
+#   - publishes the compose Postgres on host loopback, so the app can run from
+#     source (python templates/run.py) against it;
+#   - gives the app container the encryption key of a run from source
+#     (netcontrol.key in the repository root), so a secret saved in one loop
+#     can be read in the other.
+# Never auto-loaded; pass it alongside the main file:
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres
-# See DEVSETUP.md, "Loop B".
+# or name both files in COMPOSE_FILE in .env, so plain `docker compose` loads
+# it. See DEVSETUP.md, "Loop B" and "One database, two key files".
+# Never use it on a deployment: there the key belongs in the plexus-db volume.
 services:
   postgres:
     ports:
       - "127.0.0.1:5432:5432"
+  plexus:
+    volumes:
+      # Mounted over the key in the plexus-db volume, which stays there
+      # untouched. The file must exist before the container starts. When it is
+      # missing, Docker Engine on Linux refuses to start the container
+      # (create_host_path: false; the short "host:container" form would create
+      # a directory). Docker Desktop creates a directory named netcontrol.key
+      # in the repository either way, and the app stops with "is a directory,
+      # not a key file".
+      - type: bind
+        source: ./netcontrol.key
+        target: /app/state/netcontrol.key
+        read_only: true
+        bind:
+          create_host_path: false

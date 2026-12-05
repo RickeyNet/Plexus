@@ -234,8 +234,9 @@ Notes:
   `http://127.0.0.1:8080` silently fails (the browser drops the Secure
   cookie). Use `https://localhost`, or set `APP_COOKIE_SECURE=false`.
 - Compose always runs on Postgres: its `environment:` block overrides `.env`.
-- The container has its own encryption key, not the one a run from source
-  uses: see "One database, two key files" below before switching loops.
+- By default the container has its own encryption key, not the one a run
+  from source uses. See "One database, two key files" below before switching
+  loops; two lines in `.env` give both loops one key.
 
 ## Loop B: fast loop (Postgres in Docker, app from source)
 
@@ -271,8 +272,11 @@ Why it looks like this:
   with the unhashed dev/cloud requirement files.
 - `APP_ENV=dev` bootstraps `admin` / `netcontrol` without a forced password
   change.
-- `docker-compose.dev.yml` only publishes Postgres on `127.0.0.1:5432` and is
-  never auto-loaded; pass it explicitly with `-f`.
+- `docker-compose.dev.yml` publishes Postgres on `127.0.0.1:5432` and mounts
+  the repository's `netcontrol.key` into the app container. `up -d postgres`
+  starts Postgres only, so the mount has no effect in this loop. The file is
+  never auto-loaded: pass it with `-f`, or name it in `COMPOSE_FILE` (see
+  "One database, two key files").
 
 Optionally, keep a shortcut in `~/.bashrc` (run it from the repo root):
 
@@ -284,9 +288,9 @@ Loop B skips nginx and HTTPS, so run Loop A before shipping.
 
 ## One database, two key files
 
-Both loops use the same Postgres (the `plexus-postgres` container), but each
-has its own encryption key for stored secrets (source API keys, device
-credentials, SNMP and notification secrets):
+Both loops use the same Postgres (the `plexus-postgres` container), but by
+default each has its own encryption key for stored secrets (source API keys,
+device credentials, SNMP and notification secrets):
 
 | Loop | Key file |
 |---|---|
@@ -298,21 +302,69 @@ sources report `The stored API key cannot be decrypted`, jobs fail with
 `Failed to decrypt credential`, and nothing is lost: the values are still in
 the database, readable with the key they were saved with.
 
-To use one key in both loops, give the container the key of the run from
-source (PowerShell or bash, from the repository root, stack running):
+### One key for both loops
 
-```bash
-docker cp plexus-app:/app/state/netcontrol.key netcontrol.container.key   # keep the container's key
-docker cp netcontrol.key plexus-app:/app/state/netcontrol.key
-docker exec -u root plexus-app sh -c "chown plexus:plexus /app/state/netcontrol.key && chmod 600 /app/state/netcontrol.key"
-docker compose restart plexus
+`docker-compose.dev.yml` mounts the repository's `netcontrol.key` read-only
+over the container's key, so both loops encrypt and decrypt with the same
+key. Add these two lines to `.env`, and every plain `docker compose` command
+loads the override (the same two lines work on Windows, Linux and macOS):
+
+```ini
+COMPOSE_PATH_SEPARATOR=:
+COMPOSE_FILE=docker-compose.yml:docker-compose.dev.yml
 ```
 
-Secrets saved only in the container before the copy were encrypted with
-`netcontrol.container.key` and have to be entered again. `*.key` is in
-`.gitignore` and `.dockerignore`; never commit a key file. The key survives
-`docker compose up --build -d`; only `docker compose down -v` (or removing
-the `plexus-db` volume) deletes it, together with the database.
+Then start the stack as usual; the app container is recreated with the mount:
+
+```bash
+docker compose up --build -d
+```
+
+Without the two lines, pass both files on each command:
+`docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d`.
+
+Before the first start with the override, choose the key both loops keep.
+Secrets saved with the other key have to be entered again.
+
+- **The key of the run from source:** nothing to do, it is the one that gets
+  mounted.
+- **The key of the container:** put it in the repository first (PowerShell or
+  bash, repository root, stack running without the override):
+  ```bash
+  cp netcontrol.key netcontrol.source.key     # keep the key of the run from source
+  docker cp plexus-app:/app/state/netcontrol.key netcontrol.key
+  ```
+
+What to know:
+
+- `netcontrol.key` must exist in the repository root before the container
+  starts. A run from source creates it; the commands above copy the
+  container's key there. When the file is missing, Docker Engine on Linux
+  refuses to start the container (`bind source path does not exist`), but
+  Docker Desktop creates a **directory** named `netcontrol.key` and the app
+  stops with `Encryption key path ... is a directory, not a key file`. Remove
+  the directory, create the file and start again.
+- The key in the `plexus-db` volume is hidden by the mount, not changed. Take
+  the two lines out of `.env`, run `docker compose up -d`, and the container
+  uses it again.
+- A `plexus-db` volume first created under the override holds an empty
+  placeholder, not a key. Without the override the app then stops with
+  `Encryption key file ... is corrupt (expected 44 bytes, got 0)`. Remove the
+  placeholder and the app creates a key at the next start:
+  ```bash
+  docker compose run --rm --no-deps --entrypoint rm plexus /app/state/netcontrol.key
+  ```
+- On Docker Desktop the mounted file shows mode 777 inside the container, so
+  the app logs `Encryption key file ... is readable by group/other` at start.
+  That is how the Windows file share presents the file. On Linux the file must
+  be readable by uid 1000, the user the app runs as in the container.
+- The override also publishes Postgres on `127.0.0.1:5432`, as Loop B needs.
+- The override is for development only. On a deployment the key stays in the
+  `plexus-db` volume and in its backup (`deploy/DEPLOYMENT.md`, "Backups").
+- `*.key` is in `.gitignore` and `.dockerignore`; never commit a key file.
+  The key in the volume survives `docker compose up --build -d`; only
+  `docker compose down -v` (or removing the `plexus-db` volume) deletes it,
+  together with the database.
 
 ## Updating dependencies
 
@@ -445,7 +497,12 @@ Re-verify in Loop A:
 - Sources say `The stored API key cannot be decrypted`, or a job fails with
   `Failed to decrypt credential`, after a switch between the run from source
   and the container → the two use different key files; see "One database,
-  two key files".
+  two key files" for the two `.env` lines that give both loops one key.
+- The app container stops with `Encryption key path ... is a directory, not a
+  key file` → `netcontrol.key` was missing when the container started with
+  `docker-compose.dev.yml`, and Docker Desktop created a directory in its
+  place. Remove the directory and create the key file; see "One key for both
+  loops".
 - Port 8080, 5432 or 443 already in use (a Windows-side Plexus or Postgres,
   or other Windows software such as Adobe Connect on 8080) → stop it, or
   change the published port in the compose override. Find the owner in

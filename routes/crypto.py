@@ -80,6 +80,15 @@ def _load_or_create_key() -> bytes:
 
     New installations generate a 32-byte key directly.
     """
+    if os.path.isdir(KEY_FILE):
+        # Docker makes a directory where a file it should mount is missing on
+        # the host. Without this check the creation below finds the name taken,
+        # takes that for another process's key and calls itself without end.
+        raise RuntimeError(
+            f"Encryption key path {KEY_FILE} is a directory, not a key file. Docker creates such a directory "
+            "when a key file it should mount does not exist on the host: remove the directory and put the "
+            "key file in its place."
+        )
     if os.path.isfile(KEY_FILE):
         with open(KEY_FILE, "rb") as f:
             raw = f.read().strip()

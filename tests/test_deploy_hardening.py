@@ -304,6 +304,30 @@ def test_compose_mounts_the_update_status_read_only():
     assert "update-status" not in _read(DEPLOY / "docker-entrypoint.sh")
 
 
+def test_only_the_dev_override_mounts_a_host_encryption_key():
+    """A deployment keeps netcontrol.key in the plexus-db volume. Only the
+    development override replaces it, with the key of a run from source:
+    read-only, and in the form that does not ask Docker to create the path."""
+    host_key = re.compile(r"netcontrol\.key\s*:|source:\s*\S*netcontrol\.key")
+    for path in _compose_files():
+        if path.name != "docker-compose.dev.yml":
+            assert not host_key.search(_read(path)), path
+    main = yaml.safe_load(_read(ROOT / "docker-compose.yml"))["services"]["plexus"]
+    target = main["environment"]["APP_ENCRYPTION_KEY_FILE"]
+    assert target == "/app/state/netcontrol.key"
+
+    dev = yaml.safe_load(_read(ROOT / "docker-compose.dev.yml"))["services"]["plexus"]
+    assert dev["volumes"] == [
+        {
+            "type": "bind",
+            "source": "./netcontrol.key",
+            "target": target,
+            "read_only": True,
+            "bind": {"create_host_path": False},
+        }
+    ]
+
+
 def test_updater_git_ref_cannot_start_with_a_dash():
     """The ref reaches ``git checkout`` on the host as root; the app refuses
     a leading ``-`` (admin_updates._REF_RE) and the host check must too."""

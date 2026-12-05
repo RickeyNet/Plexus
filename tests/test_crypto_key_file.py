@@ -9,6 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 import routes.crypto as crypto
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -27,6 +28,20 @@ def test_creates_a_key_file_and_reads_it_back(tmp_path, monkeypatch) -> None:
     assert crypto._load_or_create_key() == created
     # Only the key itself is left behind, no temporary file.
     assert [p.name for p in key_file.parent.iterdir()] == ["netcontrol.key"]
+
+
+def test_a_directory_at_the_key_path_is_refused(tmp_path, monkeypatch) -> None:
+    """Docker makes a directory where a key file it should mount is missing
+    on the host. The loader must say so instead of calling itself forever."""
+    key_dir = tmp_path / "netcontrol.key"
+    key_dir.mkdir()
+    monkeypatch.setattr(crypto, "KEY_FILE", str(key_dir))
+
+    with pytest.raises(RuntimeError, match="is a directory, not a key file"):
+        crypto._load_or_create_key()
+
+    # No temporary key file is left next to it.
+    assert list(tmp_path.iterdir()) == [key_dir]
 
 
 def test_processes_starting_together_share_one_whole_key(tmp_path) -> None:
