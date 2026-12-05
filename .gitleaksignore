@@ -52,3 +52,7 @@ d229474e915e08f8806ccc7db20fafc8b36763b4:tests/test_job_output_redaction.py:gene
 # - RemotePollersSection.test.tsx: the invented token prefix of the remote
 #   poller fixture (the display prefix only, never a whole token).
 275fd4685b6d940ace1af0813c3bc73fb70693b1:netcontrol/static/frontend/src/pages/Settings/RemotePollersSection.test.tsx:generic-api-key:39
+# - netcontrol/integrations/apps/sample.py: the invented Jellyfin credential
+#   of the application sample data (a repeated 0-9a-f run), which the app
+#   monitor tests send to a mocked server.
+25f9d89282b7bef4b7b0a807eae4849b368fd260:netcontrol/integrations/apps/sample.py:generic-api-key:25
