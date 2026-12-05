@@ -356,6 +356,12 @@ _POLL_CLIENTS: ClientCache[MerakiClient] = ClientCache(
 )
 
 
+# The ``MerakiApiError`` texts of a source whose key cannot be used: none is
+# stored, or the stored one cannot be decrypted. Retrying soon helps neither.
+NO_API_KEY = "no API key"
+NO_KEY_ERRORS = (NO_API_KEY, db.SOURCE_API_KEY_UNREADABLE)
+
+
 async def _poll_client(org: dict) -> tuple[MerakiClient, str]:
     """A Dashboard API client for one source with the poll's settings (short
     timeout, one request at a time, one retry, the client's own rate
@@ -370,7 +376,7 @@ async def _poll_client(org: dict) -> tuple[MerakiClient, str]:
         raise MerakiApiError("invalid organization ID")
     api_key = await db.get_meraki_org_api_key(int(org["id"]))
     if not api_key:
-        raise MerakiApiError("no API key")
+        raise MerakiApiError(await db.missing_source_api_key_reason(int(org["id"]), NO_API_KEY))
     base_url = str(org.get("base_url") or "") or DEFAULT_BASE_URL
     transport = _TRANSPORT
     built: list[MerakiClient] = []
@@ -457,7 +463,7 @@ def _error_text(exc: Exception) -> str:
         if exc.status_code:
             return f"HTTP {exc.status_code}"
         text = str(exc)
-        return text if text in ("no API key", "invalid organization ID") else "Meraki API unreachable"
+        return text if text in (*NO_KEY_ERRORS, "invalid organization ID") else "Meraki API unreachable"
     return type(exc).__name__
 
 
@@ -465,7 +471,7 @@ def _back_off(org_ref: int, exc: Exception) -> float:
     entry = _BACKOFF.setdefault(org_ref, {"failures": 0.0, "next_at": 0.0})
     entry["failures"] += 1
     status = getattr(exc, "status_code", None)
-    cap = _MAX_BACKOFF_AUTH if status in (401, 403, 404) or str(exc) == "no API key" else _MAX_BACKOFF_OTHER
+    cap = _MAX_BACKOFF_AUTH if status in (401, 403, 404) or str(exc) in NO_KEY_ERRORS else _MAX_BACKOFF_OTHER
     interval = int(_config().get("interval_seconds") or 60)
     delay = backoff_delay(int(entry["failures"]), interval, cap)
     entry["next_at"] = time.monotonic() + delay

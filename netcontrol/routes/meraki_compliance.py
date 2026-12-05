@@ -248,7 +248,9 @@ async def collect_meraki_compliance_raw(
         return build_sample_compliance_raw()
     api_key = await db.get_meraki_org_api_key(org["id"])
     if not api_key:
-        raise ValueError("No API key is stored for this organization")
+        raise ValueError(
+            await db.missing_source_api_key_reason(org["id"], "No API key is stored for this organization")
+        )
     options = sanitize_options(org.get("options"))
     async with MerakiClient(
         api_key,

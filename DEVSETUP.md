@@ -234,6 +234,8 @@ Notes:
   `http://127.0.0.1:8080` silently fails (the browser drops the Secure
   cookie). Use `https://localhost`, or set `APP_COOKIE_SECURE=false`.
 - Compose always runs on Postgres: its `environment:` block overrides `.env`.
+- The container has its own encryption key, not the one a run from source
+  uses: see "One database, two key files" below before switching loops.
 
 ## Loop B: fast loop (Postgres in Docker, app from source)
 
@@ -279,6 +281,38 @@ plexus-dev() { source scripts/dev-env.sh; }
 ```
 
 Loop B skips nginx and HTTPS, so run Loop A before shipping.
+
+## One database, two key files
+
+Both loops use the same Postgres (the `plexus-postgres` container), but each
+has its own encryption key for stored secrets (source API keys, device
+credentials, SNMP and notification secrets):
+
+| Loop | Key file |
+|---|---|
+| App from source (`scripts\dev-up.ps1`, `python templates/run.py`) | `netcontrol.key` in the repository root |
+| App in the container (`docker compose up --build -d`) | `/app/state/netcontrol.key` in the `plexus-db` volume |
+
+A secret saved in one loop cannot be decrypted in the other. After a switch,
+sources report `The stored API key cannot be decrypted`, jobs fail with
+`Failed to decrypt credential`, and nothing is lost: the values are still in
+the database, readable with the key they were saved with.
+
+To use one key in both loops, give the container the key of the run from
+source (PowerShell or bash, from the repository root, stack running):
+
+```bash
+docker cp plexus-app:/app/state/netcontrol.key netcontrol.container.key   # keep the container's key
+docker cp netcontrol.key plexus-app:/app/state/netcontrol.key
+docker exec -u root plexus-app sh -c "chown plexus:plexus /app/state/netcontrol.key && chmod 600 /app/state/netcontrol.key"
+docker compose restart plexus
+```
+
+Secrets saved only in the container before the copy were encrypted with
+`netcontrol.container.key` and have to be entered again. `*.key` is in
+`.gitignore` and `.dockerignore`; never commit a key file. The key survives
+`docker compose up --build -d`; only `docker compose down -v` (or removing
+the `plexus-db` volume) deletes it, together with the database.
 
 ## Updating dependencies
 
@@ -408,6 +442,10 @@ Re-verify in Loop A:
   `sudo usermod -aG docker $USER` and re-login (or `newgrp docker`).
 - `Cannot connect to the Docker daemon` → Docker Desktop is not running, or in
   WSL2 systemd is not enabled or Docker Desktop WSL integration is off.
+- Sources say `The stored API key cannot be decrypted`, or a job fails with
+  `Failed to decrypt credential`, after a switch between the run from source
+  and the container → the two use different key files; see "One database,
+  two key files".
 - Port 8080, 5432 or 443 already in use (a Windows-side Plexus or Postgres,
   or other Windows software such as Adobe Connect on 8080) → stop it, or
   change the published port in the compose override. Find the owner in

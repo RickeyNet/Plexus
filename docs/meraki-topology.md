@@ -70,6 +70,17 @@ A **read-only** organization administrator key is sufficient. Plexus issues
 only `GET` requests and never changes Meraki configuration. The key is stored
 encrypted and is never returned by the API or shown in the UI again.
 
+**A key the server cannot read:** the key of every source (Meraki, Cato,
+FMC, Panorama, Appgate, OPNsense) is encrypted with the install's key file,
+`netcontrol.key`. A database that moved to an install with another key file
+(for example from a run from source to Docker Compose, which keeps its own
+key in the `plexus-db` volume) holds keys this server cannot decrypt. The
+key is still stored, so the source shows it as saved, but **Collect Now**,
+**Test Key** and the scheduled reads fail with `The stored API key cannot be
+decrypted: it was saved with a different encryption key (netcontrol.key)
+than this server has`. Enter the key again, or put the original key file
+back: see [Backups](../deploy/DEPLOYMENT.md#backups).
+
 Regional clouds are supported through the *API base URL* field
 (`api.meraki.com`, `api.meraki.cn`, `api.meraki.in`, `api.meraki.ca`,
 `api.gov-meraki.com`). Other hosts are rejected, and redirects are followed

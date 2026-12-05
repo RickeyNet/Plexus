@@ -9,7 +9,9 @@ Built from the invented samples in
 
 from __future__ import annotations
 
+import base64
 import json
+import os
 
 import httpx
 import netcontrol.app as app_module
@@ -18,6 +20,7 @@ import netcontrol.routes.state as state
 import netcontrol.routes.topology_availability as tracking
 import pytest
 import routes.database as db_module
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from netcontrol.integrations.meraki import alerts, alerts_sample as sample
 
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
@@ -466,6 +469,51 @@ async def test_sources_without_a_key_or_org_id_and_demo_entries_are_skipped(monk
     calls: list[str] = []
     monkeypatch.setattr(routes, "_TRANSPORT", _transport({}, calls))
     assert (await routes.run_alert_poll_cycle())["polled"] == 0 and calls == []
+
+
+async def _store_a_key_of_another_install(org_ref: int) -> None:
+    """Replace the stored key by one sealed with an encryption key this
+    install does not have, as after a database moved between installs."""
+    nonce = os.urandom(12)
+    sealed = AESGCM(AESGCM.generate_key(bit_length=256)).encrypt(nonce, b"k", None)
+    stored = base64.urlsafe_b64encode(b"" + nonce + sealed).decode()
+    conn = await db_module.get_db()
+    try:
+        await conn.execute("UPDATE meraki_orgs SET api_key_enc = ? WHERE id = ?", (stored, org_ref))
+        await conn.commit()
+    finally:
+        await conn.close()
+
+
+async def test_a_key_this_server_cannot_decrypt_is_not_reported_as_missing(monkeypatch):
+    moved = await _source("Moved")
+    empty = await _source("No key", org_id="900003", api_key="")
+    await _store_a_key_of_another_install(moved["id"])
+
+    assert await db_module.get_meraki_org_api_key(moved["id"]) == ""
+    unreadable = db_module.SOURCE_API_KEY_UNREADABLE
+    assert await db_module.missing_source_api_key_reason(moved["id"], "none stored") == unreadable
+    assert await db_module.missing_source_api_key_reason(empty["id"], "none stored") == "none stored"
+
+    # The poll names the reason, calls nothing and backs off as for a refused key.
+    calls: list[str] = []
+    monkeypatch.setattr(routes, "_TRANSPORT", _transport({}, calls))
+    result = await routes.run_alert_poll_cycle()
+    assert result["sources"] == [{"org_ref": moved["id"], "ok": False, "error": unreadable}] and calls == []
+    monkeypatch.setitem(routes._BACKOFF, moved["id"], {"failures": 9.0, "next_at": 0.0})
+    assert routes._back_off(moved["id"], routes.MerakiApiError(unreadable)) == routes._MAX_BACKOFF_AUTH
+
+
+async def test_validate_names_a_key_this_server_cannot_decrypt(api):  # noqa: F811
+    moved = await _source("Moved")
+    await _store_a_key_of_another_install(moved["id"])
+    checked = api.post(f"/api/sources/{moved['id']}/validate").json()
+    assert checked == {"ok": False, "message": db_module.SOURCE_API_KEY_UNREADABLE, "organizations": []}
+
+    empty = await _source("No key", org_id="900003", api_key="")
+    assert api.post(f"/api/sources/{empty['id']}/validate").json()["message"] == (
+        "No API key is stored for this organization"
+    )
 
 
 # ── Devices removed from Meraki ──────────────────────────────────────────────

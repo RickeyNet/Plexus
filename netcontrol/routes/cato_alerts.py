@@ -50,7 +50,8 @@ async def read_pages(source: dict, cursor: str, max_pages: int) -> AsyncIterator
         raise vendor_alerts.FeedError("Set a valid Cato account ID on this source", "error", access=True)
     api_key = await db.get_meraki_org_api_key(int(source["id"]))
     if not api_key:
-        raise vendor_alerts.FeedError("No API key is stored for this source", "no_access", access=True)
+        reason = await db.missing_source_api_key_reason(int(source["id"]), "No API key is stored for this source")
+        raise vendor_alerts.FeedError(reason, "no_access", access=True)
     org_name = str(source.get("name") or "")
     async with CatoClient(
         api_key,

@@ -1185,7 +1185,8 @@ async def validate_meraki_org_api(org_ref: int):
     org = await _get_org_or_404(org_ref)
     api_key = await db.get_meraki_org_api_key(org_ref)
     if not api_key:
-        return {"ok": False, "message": "No API key is stored for this organization", "organizations": []}
+        message = await db.missing_source_api_key_reason(org_ref, "No API key is stored for this organization")
+        return {"ok": False, "message": message, "organizations": []}
     if _provider_of(org) == PROVIDER_CATO:
         return await _validate_cato(org, api_key)
     if _provider_of(org) == PROVIDER_FMC:
@@ -1545,7 +1546,9 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
     try:
         api_key = await db.get_meraki_org_api_key(org_ref)
         if not api_key:
-            raise ValueError("No API key is stored for this organization")
+            raise ValueError(
+                await db.missing_source_api_key_reason(org_ref, "No API key is stored for this organization")
+            )
         if provider == PROVIDER_CATO:
             raw = await _collect_cato(org, api_key, options, progress)
         elif provider == PROVIDER_FMC:

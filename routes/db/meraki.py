@@ -26,6 +26,8 @@ __all__ = [
     "update_meraki_org",
     "delete_meraki_org",
     "get_meraki_org_api_key",
+    "missing_source_api_key_reason",
+    "SOURCE_API_KEY_UNREADABLE",
     "create_meraki_snapshot",
     "list_meraki_snapshots",
     "get_latest_meraki_snapshot_ids",
@@ -259,15 +261,34 @@ async def delete_meraki_org(org_ref: int) -> bool:
         await db.close()
 
 
-async def get_meraki_org_api_key(org_ref: int) -> str:
-    """Decrypted Dashboard API key for collectors. Never returned by the API."""
+# What a collection says when a source has a key that this server cannot
+# decrypt: the database came from an install with another netcontrol.key, or
+# the app runs from source and in a container against one database, each
+# with its own key file. The key is not lost, and "no API key" would send
+# the user looking for a save that failed.
+SOURCE_API_KEY_UNREADABLE = (
+    "The stored API key cannot be decrypted: it was saved with a different encryption key "
+    "(netcontrol.key) than this server has. Enter the API key again, or restore the original key file."
+)
+
+
+async def _stored_api_key(org_ref: int) -> str:
+    """The API key of a source as stored (encrypted), "" when it has none."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT api_key_enc FROM meraki_orgs WHERE id = ?", (org_ref,))
         row = await cursor.fetchone()
     finally:
         await db.close()
-    stored = str(row[0] or "") if row else ""
+    return str(row[0] or "") if row else ""
+
+
+async def get_meraki_org_api_key(org_ref: int) -> str:
+    """Decrypted Dashboard API key for collectors. Never returned by the API.
+
+    "" when the source has no key and when its key cannot be decrypted;
+    ``missing_source_api_key_reason`` tells the two apart for the user."""
+    stored = await _stored_api_key(org_ref)
     if not stored:
         return ""
     from routes.crypto import decrypt
@@ -277,6 +298,13 @@ async def get_meraki_org_api_key(org_ref: int) -> str:
     except Exception:
         _LOGGER.warning("meraki: could not decrypt stored API key for org %s", org_ref)
         return ""
+
+
+async def missing_source_api_key_reason(org_ref: int, none_stored: str) -> str:
+    """Why ``get_meraki_org_api_key`` handed out nothing: ``none_stored``
+    when the source has no key, ``SOURCE_API_KEY_UNREADABLE`` when it has
+    one that this server cannot decrypt."""
+    return SOURCE_API_KEY_UNREADABLE if await _stored_api_key(org_ref) else none_stored
 
 
 async def create_meraki_snapshot(

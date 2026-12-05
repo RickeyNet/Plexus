@@ -249,7 +249,7 @@ async def _read_cato(source: StatusSource) -> StatusRead:
         raise ValueError("Set the Cato account ID on this entry")
     api_key = await db.get_meraki_org_api_key(source.org_ref)
     if not api_key:
-        raise ValueError("No API key is stored for this source")
+        raise ValueError(await db.missing_source_api_key_reason(source.org_ref, "No API key is stored for this source"))
     errors: list[dict] = []
     async with CatoClient(api_key, base_url=source.org.get("base_url") or CATO_BASE_URL, max_retries=1) as client:
         sites = await read_sites(client, account, errors)
@@ -307,7 +307,10 @@ def error_text(exc: BaseException) -> str:
 
 
 def _refused(exc: BaseException) -> bool:
-    return getattr(exc, "status_code", None) in (401, 403) or str(exc) == "no API key"
+    # Imported here: meraki_alerts imports the tracker, which this module feeds.
+    from netcontrol.routes.meraki_alerts import NO_KEY_ERRORS
+
+    return getattr(exc, "status_code", None) in (401, 403) or str(exc) in NO_KEY_ERRORS
 
 
 def _back_off(source: StatusSource, exc: BaseException, now: float) -> float:

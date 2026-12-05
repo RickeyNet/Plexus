@@ -132,6 +132,8 @@ async def backup_firewall(host: dict, *, policy_id: int | None, capture_method: 
     name = str(org.get("name") or org.get("id"))
     secret = await db.get_meraki_org_api_key(int(org["id"]))
     if not secret:
+        if await db.missing_source_api_key_reason(int(org["id"]), ""):
+            raise FirewallBackupError(f"OPNsense source '{name}': {db.SOURCE_API_KEY_UNREADABLE}")
         raise FirewallBackupError(
             f"OPNsense source '{name}' has no API key: enter its key:secret under Map sources and run the policy again"
         )
