@@ -855,7 +855,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                     try:
                         net_connect.disconnect()
                     except Exception:
-                        pass
+                        LOGGER.debug("monitoring: SSH disconnect failed", exc_info=True)
 
             # A session can hold its thread for the whole per-host timeout:
             # the dedicated pool, not the one logins and short calls share.

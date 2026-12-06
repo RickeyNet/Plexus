@@ -275,7 +275,7 @@ async def _finish_deploy_job(job_id: str, status: str = "completed"):
         async with _deployment_jobs_lock:
             _deployment_jobs.pop(job_id, None)
 
-    asyncio.ensure_future(_deferred_cleanup())
+    supervise_task(asyncio.ensure_future(_deferred_cleanup()), f"deployment job {job_id} cleanup")
 
 
 async def _run_post_deployment_verification(

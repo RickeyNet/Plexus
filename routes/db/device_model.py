@@ -30,6 +30,7 @@ from routes.database import _LOGGER, _is_unique_violation, _safe_dynamic_update,
 from routes.db.change_events import tracks_changes
 from routes.db.custom_fields import _IN_LIMIT, _chunks, _marks, _now
 from routes.db.organization import region_subtree_sql
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "CATALOGUE_KINDS",
@@ -662,7 +663,7 @@ async def link_host_hardware(host_id: int, vendor: str = "", model: str = "", ca
                     (name, _now()),
                 )
                 cursor = await db.execute("SELECT id FROM manufacturers WHERE lower(name) = lower(?)", (name,))
-                manufacturer_id = int((await cursor.fetchone())["id"])
+                manufacturer_id = int(await fetch_required_scalar(cursor, "manufacturer lookup"))
                 await db.execute(
                     """INSERT INTO device_types (manufacturer_id, model, created_at) VALUES (?, ?, ?)
                        ON CONFLICT DO NOTHING""",
@@ -672,7 +673,7 @@ async def link_host_hardware(host_id: int, vendor: str = "", model: str = "", ca
                     "SELECT id FROM device_types WHERE manufacturer_id = ? AND lower(model) = lower(?)",
                     (manufacturer_id, model),
                 )
-                device_type_id = int((await cursor.fetchone())["id"])
+                device_type_id = int(await fetch_required_scalar(cursor, "device type lookup"))
                 await db.execute(
                     "UPDATE hosts SET device_type_id = ? WHERE id = ? AND hardware_locked = 0",
                     (device_type_id, int(host_id)),

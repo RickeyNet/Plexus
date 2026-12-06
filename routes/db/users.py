@@ -37,6 +37,7 @@ from routes.database import (
 from routes.db.credentials import clear_finished_job_credentials
 from routes.db.inventory import group_subtrees_sql
 from routes.db.mcp_tokens import _FMT as _UTC_TEXT_FMT, _now as _utc_now_text
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "get_user_by_username",
@@ -642,7 +643,7 @@ async def get_access_group(group_id: int) -> dict | None:
             (group_id,),
         )
         group["feature_keys"] = [r[0] for r in await fcur.fetchall()]
-        group["member_count"] = int((await mcur.fetchone())[0])
+        group["member_count"] = int(await fetch_scalar(mcur, 0))
         await _attach_inventory_scopes(db, [group])
         return group
     finally:
@@ -803,7 +804,7 @@ async def get_user_effective_features(user_id: int) -> list[str] | None:
             "SELECT COUNT(*) FROM user_group_memberships WHERE user_id = ?",
             (user_id,),
         )
-        count = (await cursor.fetchone())[0]
+        count = await fetch_scalar(cursor, 0)
         if count == 0:
             return None  # No memberships - caller decides default
 

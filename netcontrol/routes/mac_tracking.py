@@ -1208,7 +1208,8 @@ async def mac_tracking_by_host(request: Request = None) -> list[dict]:  # type: 
         for row, cfg in _hosts_with_snmp_config(rows, enabled_only=False):
             row["snmp_enabled"] = bool(cfg.get("enabled"))
     except Exception:
-        pass
+        # The rollup is still returned; every host then reads as "no SNMP".
+        LOGGER.warning("mac tracking: SNMP configuration of the hosts could not be read", exc_info=True)
     return rows
 
 

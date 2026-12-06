@@ -22,6 +22,7 @@ import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
 from routes.db.like import search_clause
+from routes.db.scalars import fetch_required_scalar, fetch_scalar
 
 __all__ = [
     "get_hardware_state",
@@ -231,10 +232,10 @@ async def save_hardware_read(
                     source,
                 ),
             )
-            row = await cursor.fetchone()
+            event_id = int(await fetch_required_scalar(cursor, "hardware component event insert"))
             stored.append(
                 {
-                    "id": int(row["id"]),
+                    "id": event_id,
                     "host_id": int(host_id),
                     "hostname": hostname,
                     "occurred_at": now,
@@ -247,7 +248,7 @@ async def save_hardware_read(
             " FROM hardware_components WHERE host_id = ? AND status <> 'removed'",
             (int(host_id),),
         )
-        counts = dict(await cursor.fetchone())
+        counts = dict(await cursor.fetchone() or {})
         recheck = 1 if int(counts.get("missing") or 0) or empty_reads else 0
         await db.execute(
             """INSERT INTO hardware_collection_state
@@ -316,7 +317,7 @@ async def list_hardware_components(
             f"SELECT COUNT(*) AS n FROM hardware_components c JOIN hosts h ON h.id = c.host_id {where}",  # nosec B608
             tuple(params),
         )
-        total = int(dict(await cursor.fetchone())["n"] or 0)
+        total = int(await fetch_scalar(cursor, 0) or 0)
         cursor = await db.execute(
             f"""{_COMPONENT_SELECT} {where}
                 ORDER BY h.hostname, c.host_id, CASE c.status WHEN 'removed' THEN 1 ELSE 0 END, c.slot, c.serial, c.id
@@ -364,7 +365,7 @@ async def list_hardware_events(
             f"SELECT COUNT(*) AS n FROM hardware_component_events {where}",  # nosec B608 - fixed clauses
             tuple(params),
         )
-        total = int(dict(await cursor.fetchone())["n"] or 0)
+        total = int(await fetch_scalar(cursor, 0) or 0)
         cursor = await db.execute(
             f"""SELECT {_EVENT_COLUMNS} FROM hardware_component_events {where}
                 ORDER BY occurred_at DESC, id DESC LIMIT ? OFFSET ?""",  # nosec B608 - fixed clauses

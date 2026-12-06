@@ -145,12 +145,8 @@ async def refused_secret_references(texts: Iterable[str], user: SecretUser, *, n
     if user is None or user[0] == "admin":
         return []
     wanted = referenced_secret_names(texts, names=names)
-    refused: list[str] = []
-    for name in sorted(wanted):
-        row = await db.get_secret_variable_by_name(name)
-        if row is None or not may_use_secret(row, user):
-            refused.append(name)
-    return refused
+    rows = await db.get_secret_variables_by_names(wanted)
+    return [name for name in sorted(wanted) if name not in rows or not may_use_secret(rows[name], user)]
 
 
 async def require_usable_secret_references(request: Any, texts: Iterable[str], *, names: Iterable[str] = ()) -> None:
@@ -245,8 +241,9 @@ async def _usable_values(names: set[str], user: SecretUser, *, redact: bool = Fa
     fetched once. Raises ``SecretResolutionError`` naming those that do not
     exist, that ``user`` may not use, or whose external reference failed."""
     secrets_map: dict[str, str] = {}
+    rows = await db.get_secret_variables_by_names(names)
     for name in names:
-        row = await db.get_secret_variable_by_name(name)
+        row = rows.get(name)
         if row is None or not may_use_secret(row, user):
             continue
         if redact:
@@ -308,8 +305,9 @@ async def build_redaction_set(template_commands: list[str], *, user: SecretUser 
         return set()
     values: set[str] = set()
     failed: list[str] = []
+    rows = await db.get_secret_variables_by_names(names)
     for name in names:
-        row = await db.get_secret_variable_by_name(name)
+        row = rows.get(name)
         if row and may_use_secret(row, user):
             val = await _plaintext(row)
             if val is None:

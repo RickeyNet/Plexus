@@ -27,6 +27,7 @@ from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_i
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import search_clause as _search_clause
 from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
+from routes.db.scalars import fetch_scalar
 
 # Each host's newest poll as ``p``, joined after ``FROM hosts h`` (probes
 # idx_monitoring_polls_host_id, migration 0046).
@@ -371,7 +372,7 @@ async def count_latest_monitoring_polls(
                 WHERE {where}""",
             tuple(params),
         )
-        return int((await cursor.fetchone())[0])
+        return int(await fetch_scalar(cursor, 0))
     finally:
         await db.close()
 
@@ -505,7 +506,7 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
                 WHERE a.acknowledged = 0 {group_filter}""",
             tuple(a_params),
         )
-        open_alerts = (await cursor.fetchone())[0]
+        open_alerts = await fetch_scalar(cursor, 0)
 
         return {
             "monitored_hosts": monitored_hosts,
@@ -858,7 +859,7 @@ async def count_monitoring_alerts(
                 WHERE {where}""",
             tuple(params),
         )
-        return int((await cursor.fetchone())[0])
+        return int(await fetch_scalar(cursor, 0))
     finally:
         await db.close()
 
@@ -1417,7 +1418,7 @@ async def is_alert_suppressed(
                  )""",
             (host_id, metric, group_id or 0, metric, metric),
         )
-        count = (await cursor.fetchone())[0]
+        count = await fetch_scalar(cursor, 0)
         return count > 0
     finally:
         await db.close()

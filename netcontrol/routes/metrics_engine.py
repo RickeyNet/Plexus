@@ -62,7 +62,7 @@ from netcontrol.object_scope import (
 )
 from netcontrol.payload_cache import PayloadCache
 from netcontrol.routes import opnsense_filterlog
-from netcontrol.routes.shared import _audit, _corr_id, _get_session
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, supervise_task
 from netcontrol.routes.snmp import trap_community_matches
 from netcontrol.sample_history import history_complete
 from netcontrol.snmp_trap_codec import decode_snmp_trap, decode_trap_batch, snmp_inform_response
@@ -84,29 +84,6 @@ from netcontrol.telemetry import configure_logging, redact_value
 router = APIRouter()
 admin_router = APIRouter()
 LOGGER = configure_logging("plexus.metrics_engine")
-
-# Strong references to fire-and-forget background tasks. asyncio only holds a
-# weak reference to a pending task, so without this a spike-event or trap/syslog
-# store task can be garbage-collected before it runs. Tasks discard themselves
-# on completion.
-_bg_tasks: set[asyncio.Task] = set()
-
-
-def _spawn_bg(coro) -> asyncio.Task:
-    """Schedule a background coroutine, retaining a strong reference and
-    logging any exception it raises instead of dropping it silently."""
-    task = asyncio.ensure_future(coro)
-    _bg_tasks.add(task)
-
-    def _done(t: asyncio.Task) -> None:
-        _bg_tasks.discard(t)
-        if not t.cancelled():
-            exc = t.exception()
-            if exc is not None:
-                LOGGER.error("metrics: background task failed: %s", exc, exc_info=exc)
-
-    task.add_done_callback(_done)
-    return task
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -576,17 +553,20 @@ async def store_interface_error_metrics_from_poll(
                     spike_factor = rate / max(baseline_rate, 0.001)
                     severity = "critical" if spike_factor >= 20 or rate >= 100 else "warning"
                     # Trigger root-cause correlation asynchronously
-                    _spawn_bg(
-                        _create_correlated_error_event(
-                            host_id=host_id,
-                            if_index=if_index,
-                            if_name=if_name,
-                            metric_name=metric_name,
-                            current_rate=rate,
-                            baseline_rate=baseline_rate,
-                            spike_factor=spike_factor,
-                            severity=severity,
-                        )
+                    supervise_task(
+                        asyncio.ensure_future(
+                            _create_correlated_error_event(
+                                host_id=host_id,
+                                if_index=if_index,
+                                if_name=if_name,
+                                metric_name=metric_name,
+                                current_rate=rate,
+                                baseline_rate=baseline_rate,
+                                spike_factor=spike_factor,
+                                severity=severity,
+                            )
+                        ),
+                        "metrics error-spike correlation",
                     )
 
         error_stat_rows.append(

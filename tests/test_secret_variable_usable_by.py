@@ -301,6 +301,45 @@ def test_api_token_and_system_callers_are_not_restricted(env):
     asyncio.run(_check())
 
 
+def test_several_references_are_read_in_one_query(env, monkeypatch):
+    """Text naming several secrets reads them together, not one query each;
+    a name without a secret has no row."""
+    from routes import secret_resolver
+
+    calls: list[list[str]] = []
+    bulk = db_module.get_secret_variables_by_names
+
+    async def _counted(names):
+        calls.append(sorted(names))
+        return await bulk(names)
+
+    async def _per_name(_name):
+        raise AssertionError("looked a secret up by itself")
+
+    monkeypatch.setattr(db_module, "get_secret_variables_by_names", _counted)
+    monkeypatch.setattr(db_module, "get_secret_variable_by_name", _per_name)
+    lines = ["a {{secret.open_key}}", "b {{secret.role_key}} {{secret.admin_key}}"]
+
+    async def _check():
+        rows = await bulk(["open_key", "admin_key", "no_such_key", ""])
+        assert sorted(rows) == ["admin_key", "open_key"]
+        assert rows["admin_key"]["usable_by"] and rows["admin_key"]["enc_value"]
+        assert await bulk([]) == {}
+
+        resolved = await resolve_secrets(lines)
+        assert resolved == [f"a {SECRET_VALUE}", f"b {SECRET_VALUE} {SECRET_VALUE}"]
+        assert await secret_resolver.build_redaction_set(lines) == {SECRET_VALUE}
+        refused = await secret_resolver.refused_secret_references([*lines, "{{secret.no_such_key}}"], ("user", []))
+        assert refused == ["admin_key", "no_such_key"]
+
+    asyncio.run(_check())
+    assert calls == [
+        ["admin_key", "open_key", "role_key"],
+        ["admin_key", "open_key", "role_key"],
+        ["admin_key", "no_such_key", "open_key", "role_key"],
+    ]
+
+
 def _stored_job(env, *, template: str | None = None, params: dict | None = None, status: str = "failed") -> int:
     async def _make():
         job_id = await db_module.create_job(

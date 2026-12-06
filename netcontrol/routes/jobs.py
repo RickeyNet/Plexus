@@ -77,6 +77,7 @@ from netcontrol.routes.shared import (
     limit_websocket,
     require_credential_access,
     require_owner_or_admin,
+    supervise_task,
     unattended_refusal,
     verify_ws_session,
 )
@@ -779,7 +780,7 @@ async def queue_job_from_spec(
         approval_required=approval_required,
     )
     if not approval_required:
-        asyncio.ensure_future(_process_job_queue())
+        supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
     return new_job_id
 
 
@@ -1414,7 +1415,7 @@ async def _start_queued_job(next_job: dict) -> bool:
                 _running_job_tasks.pop(job_id, None)
             await _process_job_queue()
 
-        asyncio.ensure_future(_cleanup())
+        supervise_task(asyncio.ensure_future(_cleanup()), f"job {job_id} cleanup")
 
     task.add_done_callback(_on_done)
     return True
@@ -1497,7 +1498,9 @@ async def _run_ansible_job(
 
     # Re-probe affected hosts via SNMP after a successful live job.
     if job_succeeded:
-        asyncio.ensure_future(_reprobe_hosts_after_job(hosts, credentials, dry_run))
+        supervise_task(
+            asyncio.ensure_future(_reprobe_hosts_after_job(hosts, credentials, dry_run)), "job SNMP re-probe"
+        )
 
 
 async def _run_job(
@@ -1586,7 +1589,9 @@ async def _run_job(
     # Re-probe affected hosts via SNMP after a live job that changed devices
     # so that any transient SNMP agent restart doesn't leave inventory stale.
     if devices_changed:
-        asyncio.ensure_future(_reprobe_hosts_after_job(hosts, credentials, dry_run))
+        supervise_task(
+            asyncio.ensure_future(_reprobe_hosts_after_job(hosts, credentials, dry_run)), "job SNMP re-probe"
+        )
 
 
 # ── Job REST routes ──────────────────────────────────────────────────────────
@@ -1671,7 +1676,7 @@ async def _decide_job(job_id: int, body: ApprovalDecision, request: Request, *, 
         correlation_id=_corr_id(request),
     )
     if approve:
-        asyncio.ensure_future(_process_job_queue())
+        supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
     status = "queued" if approve else db.JOB_DENIED
     return {"ok": True, "job_id": job_id, "status": status, "approval_status": "approved" if approve else "denied"}
 
@@ -1893,7 +1898,7 @@ async def launch_job(body: JobLaunch, request: Request):
     # Trigger queue processor to potentially start this job immediately (a
     # job awaiting approval is queued when it is approved).
     if not needs_approval:
-        asyncio.ensure_future(_process_job_queue())
+        supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
 
     await _audit(
         "jobs",
@@ -1954,7 +1959,7 @@ async def cancel_job_endpoint(job_id: int, request: Request):
     await _audit("jobs", "job.cancelled", user=user, detail=f"cancelled job {job_id}", correlation_id=_corr_id(request))
 
     # Try to start the next queued job
-    asyncio.ensure_future(_process_job_queue())
+    supervise_task(asyncio.ensure_future(_process_job_queue()), "job queue")
     return {"ok": True}
 
 

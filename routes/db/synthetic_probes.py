@@ -26,6 +26,7 @@ from typing import Any
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "PROBE_STATE_COLUMNS",
@@ -163,9 +164,9 @@ async def create_synthetic_probe(fields: dict, created_by: str = "", credential_
                 VALUES ({marks}, NOW()) RETURNING id""",  # nosec B608 - fixed column names
             tuple(values),
         )
-        row = await cursor.fetchone()
+        probe_id = int(await fetch_required_scalar(cursor, "synthetic probe insert"))
         await db.commit()
-        return int(row["id"])
+        return probe_id
     finally:
         await db.close()
 

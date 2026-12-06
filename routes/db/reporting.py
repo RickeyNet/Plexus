@@ -22,6 +22,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.metrics import _interface_parts_params, _interface_parts_sql, _interface_rollup_window
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "create_report_definition",
@@ -392,7 +393,7 @@ async def generate_interface_report_data(
         span = None
         if days > 1:
             cursor = await db.execute(f"SELECT {_dbcore._now_minus_expr('days')} AS start", (days,))
-            start = (await cursor.fetchone())["start"]
+            start = await fetch_required_scalar(cursor, "report window start")
             span = await _interface_rollup_window(db, start)
         if span is not None:
             cursor = await db.execute(

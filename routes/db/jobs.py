@@ -24,6 +24,7 @@ from routes.database import (
 )
 from routes.db.change_events import tracks_changes
 from routes.db.playbooks import get_template_digest
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "host_ids_json_condition",
@@ -531,7 +532,7 @@ async def get_running_job_count() -> int:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT COUNT(*) FROM jobs WHERE status = 'running'")
-        return (await cursor.fetchone())[0]
+        return await fetch_scalar(cursor, 0)
     finally:
         await db.close()
 

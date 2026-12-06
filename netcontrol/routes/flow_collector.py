@@ -30,6 +30,7 @@ from netcontrol import listener_sources
 from netcontrol.bounded_map import BoundedDict
 from netcontrol.flow_asn import lookup_flow_asns
 from netcontrol.object_scope import group_filter, readable_host_ids, require_host, scope_exempt, scoped
+from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -754,11 +755,9 @@ class _FlowCollectorProtocol(asyncio.DatagramProtocol):
         self._queued_bytes = 0
         self._drain_task: asyncio.Task | None = None
         self._closing: asyncio.Task | None = None
-        # Hold strong references to fire-and-forget tasks spawned from the hot
-        # UDP path. The event loop only keeps a weak reference, so without this
-        # a task can be garbage-collected before it runs, silently dropping an
-        # exporter-stat update or a buffer flush under load.
-        self._bg_tasks: set[asyncio.Task] = set()
+        # Flushes started from the hot UDP path and not finished yet; close
+        # waits for them.
+        self._bg_tasks: set[asyncio.Future] = set()
 
     def connection_made(self, transport):
         self.transport = transport
@@ -864,14 +863,7 @@ class _FlowCollectorProtocol(asyncio.DatagramProtocol):
 
         # A flush already running picks these records up before it ends.
         if not self._flushing and len(self._buffer) >= FLOW_COLLECTOR_CONFIG.get("batch_size", 100):
-            self._spawn(self._flush_buffer())
-
-    def _spawn(self, coro) -> None:
-        """Fire off a background coroutine, holding a strong reference until it
-        finishes so the loop's weak reference can't let it be GC'd mid-flight."""
-        task = asyncio.create_task(coro)
-        self._bg_tasks.add(task)
-        task.add_done_callback(self._bg_tasks.discard)
+            supervise_task(asyncio.create_task(self._flush_buffer()), "flow-collector flush", group=self._bg_tasks)
 
     async def _flush_buffer(self):
         """Write the buffer to the database. One flush at a time per

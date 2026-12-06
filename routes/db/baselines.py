@@ -24,6 +24,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "upsert_metric_baseline",
@@ -113,9 +114,9 @@ async def upsert_metric_baseline(
                 learning_window_days,
             ),
         )
-        row = await cursor.fetchone()
+        baseline_id = int(await fetch_required_scalar(cursor, "baseline upsert"))
         await db.commit()
-        return int(row[0])
+        return baseline_id
     except Exception:
         await db.rollback()
         raise

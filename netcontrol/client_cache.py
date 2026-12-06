@@ -36,6 +36,7 @@ from collections.abc import Awaitable, Callable, Hashable
 from dataclasses import dataclass
 from typing import Any
 
+from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
 __all__ = ["ClientCache", "close_all_caches", "fingerprint"]
@@ -90,7 +91,7 @@ class ClientCache[V]:
         self._entries: OrderedDict[Hashable, _Entry[V]] = OrderedDict()
         self._lock = threading.Lock()
         # Close tasks in flight, kept so they are not garbage collected.
-        self._closing: set[asyncio.Task[Any]] = set()
+        self._closing: set[asyncio.Future[Any]] = set()
         _CACHES.add(self)
 
     def __len__(self) -> int:
@@ -208,9 +209,7 @@ class ClientCache[V]:
             if inspect.iscoroutine(result):
                 result.close()
             return
-        task = loop.create_task(self._await_close(result))
-        self._closing.add(task)
-        task.add_done_callback(self._closing.discard)
+        supervise_task(loop.create_task(self._await_close(result)), f"{self.name} client close", group=self._closing)
 
     async def _await_close(self, result: Awaitable[Any]) -> None:
         try:

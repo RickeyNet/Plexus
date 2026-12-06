@@ -20,6 +20,8 @@ import asyncio
 import logging
 import time
 
+from netcontrol.task_supervision import supervise_task
+
 LOGGER = logging.getLogger(__name__)
 
 # Hosts with a re-poll scheduled that has not started yet.
@@ -27,14 +29,8 @@ _repoll_waiting: set[int] = set()
 # host_id -> monotonic time the host's last re-poll was scheduled.
 _last_scheduled: dict[int, float] = {}
 _LAST_SCHEDULED_MAX = 4096
-_background: set[asyncio.Task] = set()
-
-
-def keep_task(task: asyncio.Task) -> asyncio.Task:
-    """Hold a strong reference to ``task`` until it is done."""
-    _background.add(task)
-    task.add_done_callback(_background.discard)
-    return task
+# Re-poll tasks not finished yet (held by ``supervise_task``).
+_background: set[asyncio.Future] = set()
 
 
 async def _repoll(host_id: int, delay: float) -> None:
@@ -97,5 +93,5 @@ def schedule_repoll(host_id: int, delay: float, *, min_interval: float = 0.0) ->
     _repoll_waiting.add(host_id)
     _last_scheduled[host_id] = now
     _prune(now, max(min_interval, 3600.0))
-    keep_task(asyncio.ensure_future(_repoll(host_id, delay)))
+    supervise_task(asyncio.ensure_future(_repoll(host_id, delay)), "monitoring re-poll", group=_background)
     return True

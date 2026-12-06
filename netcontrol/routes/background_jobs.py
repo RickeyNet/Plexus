@@ -23,6 +23,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
+from netcontrol.task_supervision import supervise_task
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.background_jobs")
@@ -103,7 +104,7 @@ def finish_job(job_id: str, status: str = "completed", result: dict | None = Non
         _jobs.pop(job_id, None)
 
     try:
-        asyncio.ensure_future(_deferred_cleanup())
+        supervise_task(asyncio.ensure_future(_deferred_cleanup()), f"background-job cleanup {job_id}")
     except RuntimeError:
         # No running loop (sync test context) - skip cleanup; the record
         # lives until process exit, which is fine outside the server.

@@ -42,15 +42,11 @@ from netcontrol.routes.cloud_collectors import (
     get_provider_capabilities,
     with_skipped_note,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session, supervise_task
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
 LOGGER = configure_logging("plexus.cloud_visibility")
-
-# Strong references to fire-and-forget manual pull tasks (background=true) so
-# the event loop can't garbage-collect them mid-run.
-_BACKGROUND_PULL_TASKS: set[asyncio.Task] = set()
 
 # An account id no account has (ids start at 1): what a caller limited to
 # selected inventory groups reads its cloud summaries and timelines for.
@@ -2336,9 +2332,7 @@ async def trigger_cloud_flow_sync_api(
             except Exception:
                 LOGGER.error("background cloud flow pull failed", exc_info=True)
 
-        task = asyncio.create_task(_run_logged())
-        _BACKGROUND_PULL_TASKS.add(task)
-        task.add_done_callback(_BACKGROUND_PULL_TASKS.discard)
+        supervise_task(asyncio.create_task(_run_logged()), "cloud-flow-pull")
         await _audit(
             "cloud_visibility",
             "manual_flow_sync_pull",
@@ -2477,9 +2471,7 @@ async def trigger_cloud_traffic_sync_api(
             except Exception:
                 LOGGER.error("background cloud traffic pull failed", exc_info=True)
 
-        task = asyncio.create_task(_run_logged())
-        _BACKGROUND_PULL_TASKS.add(task)
-        task.add_done_callback(_BACKGROUND_PULL_TASKS.discard)
+        supervise_task(asyncio.create_task(_run_logged()), "cloud-traffic-pull")
         await _audit(
             "cloud_visibility",
             "manual_traffic_sync_pull",

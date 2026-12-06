@@ -39,6 +39,7 @@ from routes.database import (
     seed_builtin_templates,
     set_auth_setting,
 )
+from routes.db.scalars import fetch_scalar
 from routes.runner import list_registered_playbooks
 
 # The auth setting that records a seed run, so a database whose demo groups
@@ -55,7 +56,7 @@ async def database_is_fresh() -> bool:
         return False
     db = await get_db()
     try:
-        groups = (await (await db.execute("SELECT COUNT(*) FROM inventory_groups")).fetchone())[0]
+        groups = await fetch_scalar(await db.execute("SELECT COUNT(*) FROM inventory_groups"), 0)
     finally:
         await db.close()
     if groups > 0:

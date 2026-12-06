@@ -23,6 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "upsert_mac_entry",
@@ -86,9 +87,9 @@ async def upsert_mac_entry(
                RETURNING id""",
             (host_id, mac_address, vlan, port_name, port_index, ip_address, entry_type),
         )
-        row = await cursor.fetchone()
+        entry_id = int(await fetch_required_scalar(cursor, "MAC/ARP entry upsert"))
         await db.commit()
-        return int(row[0])
+        return entry_id
     except Exception:
         await db.rollback()
         raise
@@ -113,9 +114,9 @@ async def upsert_arp_entry(
                RETURNING id""",
             (host_id, ip_address, mac_address, interface_name, vrf),
         )
-        row = await cursor.fetchone()
+        entry_id = int(await fetch_required_scalar(cursor, "MAC/ARP entry upsert"))
         await db.commit()
-        return int(row[0])
+        return entry_id
     except Exception:
         await db.rollback()
         raise

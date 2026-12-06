@@ -30,6 +30,7 @@ from datetime import UTC, datetime
 
 import routes.database as _dbcore
 from routes.database import _is_unique_violation, row_to_dict, rows_to_list
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "add_relationship_link",
@@ -196,7 +197,7 @@ async def delete_tag(tag_id: int) -> int:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute("SELECT COUNT(*) AS n FROM tag_assignments WHERE tag_id = ?", (int(tag_id),))
-        removed = int((await cursor.fetchone())["n"])
+        removed = int(await fetch_scalar(cursor, 0))
         await db.execute("DELETE FROM tag_assignments WHERE tag_id = ?", (int(tag_id),))
         await db.execute("DELETE FROM tags WHERE id = ?", (int(tag_id),))
         await db.commit()
@@ -382,7 +383,7 @@ async def count_custom_field_values(field_id: int, object_types: list[str] | Non
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(sql, tuple(params))
-        return int((await cursor.fetchone())["n"])
+        return int(await fetch_scalar(cursor, 0))
     finally:
         await db.close()
 
@@ -392,7 +393,7 @@ async def delete_custom_field(field_id: int) -> int:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute("SELECT COUNT(*) AS n FROM custom_field_values WHERE field_id = ?", (int(field_id),))
-        removed = int((await cursor.fetchone())["n"])
+        removed = int(await fetch_scalar(cursor, 0))
         await db.execute("DELETE FROM custom_field_values WHERE field_id = ?", (int(field_id),))
         await db.execute("DELETE FROM custom_fields WHERE id = ?", (int(field_id),))
         await db.commit()
@@ -869,7 +870,7 @@ async def delete_relationship(relationship_id: int) -> int:
         cursor = await db.execute(
             "SELECT COUNT(*) AS n FROM relationship_links WHERE relationship_id = ?", (int(relationship_id),)
         )
-        removed = int((await cursor.fetchone())["n"])
+        removed = int(await fetch_scalar(cursor, 0))
         await db.execute("DELETE FROM relationship_links WHERE relationship_id = ?", (int(relationship_id),))
         await db.execute("DELETE FROM relationships WHERE id = ?", (int(relationship_id),))
         await db.commit()

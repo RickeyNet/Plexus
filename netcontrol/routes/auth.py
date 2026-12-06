@@ -829,7 +829,7 @@ def _safe_unbind(conn) -> None:
     try:
         conn.unbind_s()
     except Exception:
-        pass
+        LOGGER.debug("ldap: unbind failed", exc_info=True)
 
 
 class LdapClearTextRefused(Exception):

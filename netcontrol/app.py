@@ -2101,16 +2101,15 @@ async def lifespan(app: FastAPI):
     # the ports), so only it restores, or every worker would start the same
     # backups.
     from netcontrol import syslog_rules
-    from netcontrol.monitoring_repoll import keep_task
     from netcontrol.routes.metrics_engine import receiver_running
 
     if receiver_running("syslog"):
-        keep_task(asyncio.ensure_future(syslog_rules.restore_state()))
+        shared.supervise_task(asyncio.ensure_future(syslog_rules.restore_state()), "syslog rule state restore")
     # The trap threshold counters, from the stored traps, likewise.
     if receiver_running("trap"):
         from netcontrol import trap_rules
 
-        keep_task(asyncio.ensure_future(trap_rules.restore_state()))
+        shared.supervise_task(asyncio.ensure_future(trap_rules.restore_state()), "trap rule state restore")
 
     # Plugins: migrations, startup hooks and background tasks. Each plugin is
     # isolated - one that fails is marked failed and the rest carry on.

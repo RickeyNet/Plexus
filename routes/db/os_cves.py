@@ -13,6 +13,7 @@ from typing import Any
 
 import routes.database  # noqa: F401 - loaded before routes.db.path_tests, which it imports back
 from routes.db.path_tests import utc_text
+from routes.db.scalars import fetch_required_scalar
 from routes.db.server_agents import connection
 
 _FEED_COLUMNS = """feed, wanted_at, fetched_at, attempted_at, state, error, version,
@@ -111,7 +112,7 @@ async def replace_feed(
                        WHERE feed = ? RETURNING version""",
                     (fetched_at, definitions, tests, rejected, feed),
                 )
-                row = await cursor.fetchone()
+                version = int(await fetch_required_scalar(cursor, "OS CVE feed version update"))
             await db.commit()
         except BaseException:
             await db.rollback()
@@ -121,7 +122,7 @@ async def replace_feed(
         for table in _ROW_TABLES:
             await db.execute(f"ANALYZE {table}")  # nosec B608 - fixed table names
         await db.commit()
-        return int(row["version"])
+        return version
 
 
 async def tests_for(feed: str, names: list[str]) -> list[dict[str, Any]]:

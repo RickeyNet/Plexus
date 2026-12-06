@@ -32,6 +32,7 @@ from routes.db.custom_fields import purge_object_data
 from routes.db.device_model import link_host_hardware
 from routes.db.ipam import record_ip_assignment, record_ip_release
 from routes.db.network_objects import ensure_vrfs
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "get_all_groups",
@@ -563,7 +564,7 @@ async def delete_group(group_id: int):
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute("SELECT COUNT(*) FROM inventory_groups WHERE parent_id = ?", (group_id,))
-        if (await cursor.fetchone())[0]:
+        if await fetch_scalar(cursor, 0):
             raise ValueError("The group has sub-groups: delete them or move them to another parent first")
         # The group's hosts go with it (FK cascade): purge their custom data too.
         cursor = await db.execute("SELECT id FROM hosts WHERE group_id = ?", (group_id,))

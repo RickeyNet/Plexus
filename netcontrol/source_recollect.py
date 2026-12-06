@@ -58,7 +58,7 @@ from urllib.parse import urlsplit
 import routes.database as db
 
 from netcontrol.integrations.opnsense.normalize import PROVIDER, snapshot_addresses
-from netcontrol.monitoring_repoll import keep_task
+from netcontrol.task_supervision import supervise_task
 
 LOGGER = logging.getLogger("plexus.source_recollect")
 
@@ -239,7 +239,7 @@ def note_recollect(org_ref: int, reason: str) -> bool:
     _due[org_ref] = due
     task = _tasks.get(org_ref)
     if task is None or task.done():
-        _tasks[org_ref] = keep_task(asyncio.ensure_future(_waiter(org_ref)))
+        _tasks[org_ref] = supervise_task(asyncio.ensure_future(_waiter(org_ref)), "source re-collect")
     return True
 
 

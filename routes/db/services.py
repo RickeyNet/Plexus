@@ -18,6 +18,7 @@ from typing import Any
 
 import routes.database as _dbcore
 from routes.database import row_to_dict, rows_to_list
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "SERVICE_SLA_COLUMNS",
@@ -211,7 +212,7 @@ async def create_service(fields: dict, created_by: str = "") -> int:
                 created_by,
             ),
         )
-        service_id = int((await cursor.fetchone())["id"])
+        service_id = int(await fetch_required_scalar(cursor, "service insert"))
         await _replace_members(db, service_id, list(fields.get("members") or []))
         await db.execute(
             "INSERT INTO service_status_history (service_id, status, started_at) VALUES (?, 'unknown', NOW())",

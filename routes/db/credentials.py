@@ -12,6 +12,7 @@ import ipaddress
 import json
 import os
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
 import routes.database as _dbcore
@@ -24,11 +25,13 @@ from routes.database import (
 )
 from routes.db.change_events import tracks_changes
 from routes.db.jobs import job_finished_condition
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "get_all_secret_variables",
     "get_secret_variable",
     "get_secret_variable_by_name",
+    "get_secret_variables_by_names",
     "create_secret_variable",
     "update_secret_variable",
     "delete_secret_variable",
@@ -102,6 +105,26 @@ async def get_secret_variable_by_name(name: str) -> dict | None:
             (name,),
         )
         return row_to_dict(await cursor.fetchone())
+    finally:
+        await conn.close()
+
+
+async def get_secret_variables_by_names(names: Iterable[str]) -> dict[str, dict]:
+    """The secret variables called ``names``, by name, each as
+    ``get_secret_variable_by_name`` returns it, read in one query. A name
+    with no secret variable has no key."""
+    wanted = sorted({str(n) for n in names if n})
+    if not wanted:
+        return {}
+    placeholders = ",".join("?" * len(wanted))
+    conn = await _dbcore.get_db()
+    try:
+        cursor = await conn.execute(
+            "SELECT id, name, enc_value, description, created_by, ext_provider_id, ext_path, ext_key, usable_by "
+            f"FROM secret_variables WHERE name IN ({placeholders})",  # nosec B608 - placeholders only
+            wanted,
+        )
+        return {str(row["name"]): row for row in rows_to_list(await cursor.fetchall())}
     finally:
         await conn.close()
 
@@ -456,7 +479,7 @@ async def credential_usage(cred_id: int) -> list[dict]:
         for kind, label, effect, source, columns, extra in _usage_sources():
             params = (int(cred_id), *extra)
             cursor = await db.execute(f"SELECT COUNT(*) FROM {source}", params)  # nosec B608 - fixed clauses
-            count = int((await cursor.fetchone())[0] or 0)
+            count = int(await fetch_scalar(cursor, 0) or 0)
             if not count:
                 continue
             items: list[dict] = []

@@ -27,6 +27,7 @@ from routes.db.change_events import tracks_changes
 from routes.db.device_model import _select
 from routes.db.inventory import group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
+from routes.db.scalars import fetch_scalar
 from routes.user_regex import UserRegex, compile_user_regex
 
 # Each host's newest backup as ``b``, joined after ``FROM hosts h``.
@@ -3563,37 +3564,37 @@ async def get_deployment_summary(*, group_ids: Iterable[int] | None = None) -> d
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(f"SELECT COUNT(*) FROM deployments{scope_where}", scope_params)  # nosec B608
-        total = (await cursor.fetchone())[0]
+        total = await fetch_scalar(cursor, 0)
 
         cursor = await db.execute(
             f"SELECT COUNT(*) FROM deployments WHERE status = 'completed'{scope_and}",  # nosec B608
             scope_params,
         )
-        completed = (await cursor.fetchone())[0]
+        completed = await fetch_scalar(cursor, 0)
 
         cursor = await db.execute(
             f"SELECT COUNT(*) FROM deployments WHERE status IN ('executing', 'pre-check', 'post-check'){scope_and}",  # nosec B608
             scope_params,
         )
-        active = (await cursor.fetchone())[0]
+        active = await fetch_scalar(cursor, 0)
 
         cursor = await db.execute(
             f"SELECT COUNT(*) FROM deployments WHERE status = 'rolled-back'{scope_and}",  # nosec B608
             scope_params,
         )
-        rolled_back = (await cursor.fetchone())[0]
+        rolled_back = await fetch_scalar(cursor, 0)
 
         cursor = await db.execute(
             f"SELECT COUNT(*) FROM deployments WHERE status = 'failed'{scope_and}",  # nosec B608
             scope_params,
         )
-        failed = (await cursor.fetchone())[0]
+        failed = await fetch_scalar(cursor, 0)
 
         cursor = await db.execute(
             f"SELECT COUNT(*) FROM deployments WHERE status = 'planning'{scope_and}",  # nosec B608
             scope_params,
         )
-        planning = (await cursor.fetchone())[0]
+        planning = await fetch_scalar(cursor, 0)
 
         return {
             "total": total,

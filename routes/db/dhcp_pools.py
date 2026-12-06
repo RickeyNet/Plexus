@@ -25,6 +25,7 @@ from typing import Any
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.path_tests import utc_text
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "get_dhcp_pool",
@@ -151,8 +152,7 @@ async def save_dhcp_pools(source_ref: str, pools: list[dict], *, now: datetime |
                     RETURNING id""",  # nosec B608 - fixed column names
                 tuple(params),
             )
-            row = await cursor.fetchone()
-            pool_id = int(row[0] if isinstance(row, (list, tuple)) else row["id"])
+            pool_id = int(await fetch_required_scalar(cursor, "DHCP pool upsert"))
             await db.execute(
                 "INSERT INTO dhcp_pool_samples (pool_id, sampled_at, size, used) VALUES (?, ?, ?, ?)",
                 (pool_id, moment, int(values["size"] or 0), int(values["used"] or 0)),

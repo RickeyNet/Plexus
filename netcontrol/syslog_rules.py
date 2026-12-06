@@ -83,8 +83,9 @@ from routes.user_regex import UserRegex, compile_user_regex
 import netcontrol.routes.state as state
 from netcontrol import source_recollect
 from netcontrol.bounded_map import BoundedDict
-from netcontrol.monitoring_repoll import keep_task, mark_hardware_stale, schedule_repoll
+from netcontrol.monitoring_repoll import mark_hardware_stale, schedule_repoll
 from netcontrol.syslog_vendor_formats import aos_switch_tag, vendor_tag
+from netcontrol.task_supervision import supervise_task
 
 LOGGER = logging.getLogger("plexus.syslog_rules")
 
@@ -2505,7 +2506,7 @@ def note_config_change(host_id: int) -> None:
     _config_due[host_id] = due
     task = _config_tasks.get(host_id)
     if task is None or task.done():
-        _config_tasks[host_id] = keep_task(asyncio.ensure_future(_config_waiter(host_id)))
+        _config_tasks[host_id] = supervise_task(asyncio.ensure_future(_config_waiter(host_id)), "syslog config-change run")
 
 
 async def _config_waiter(host_id: int) -> None:

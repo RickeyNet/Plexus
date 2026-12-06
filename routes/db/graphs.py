@@ -22,6 +22,7 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
+from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
     "list_graph_templates",
@@ -1543,9 +1544,9 @@ async def upsert_snmp_data_source(host_id: int, ds_type: str, instance_key: str,
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(sql + " RETURNING id", params)
-        row = await cursor.fetchone()
+        data_source_id = int(await fetch_required_scalar(cursor, "SNMP data source upsert"))
         await db.commit()
-        return int(row[0])
+        return data_source_id
     except Exception:
         await db.rollback()
         raise

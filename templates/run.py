@@ -98,8 +98,8 @@ def generate_self_signed_cert():
 
         try:
             os.chmod(key_file, 0o600)
-        except OSError:
-            pass
+        except OSError as exc:
+            print(f"[ssl] Could not restrict {key_file} to its owner: {exc}")
 
         print(f"[ssl] Generated self-signed certificate in {CERTS_DIR}/")
         return cert_file, key_file

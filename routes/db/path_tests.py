@@ -25,6 +25,7 @@ from typing import Any
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.scalars import fetch_scalar
 
 __all__ = [
     "claim_due_path_tests",
@@ -149,7 +150,7 @@ async def count_path_tests() -> int:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT COUNT(*) FROM path_tests")
-        return int((await cursor.fetchone())[0])
+        return int(await fetch_scalar(cursor, 0))
     finally:
         await db.close()
 

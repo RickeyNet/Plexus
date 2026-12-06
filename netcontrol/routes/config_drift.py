@@ -311,7 +311,7 @@ async def _finish_capture_job(job_id: str, status: str) -> None:
         async with _capture_jobs_lock:
             _capture_jobs.pop(job_id, None)
 
-    asyncio.ensure_future(_deferred_capture_cleanup())
+    supervise_task(asyncio.ensure_future(_deferred_capture_cleanup()), f"config-capture job {job_id} cleanup")
 
 
 async def _run_config_capture_job(
@@ -575,7 +575,7 @@ async def _finish_revert_job(job_id: str, status: str = "completed"):
         async with _revert_jobs_lock:
             _revert_jobs.pop(job_id, None)
 
-    asyncio.ensure_future(_deferred_revert_cleanup())
+    supervise_task(asyncio.ensure_future(_deferred_revert_cleanup()), f"config-revert job {job_id} cleanup")
 
 
 def _build_revert_commands(diff_text: str, baseline_text: str = "") -> list[str]:
