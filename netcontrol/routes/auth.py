@@ -789,30 +789,95 @@ def _ldap_whoami(conn) -> tuple[str, str]:
     return "", ""
 
 
-def _ldap_bound_user_entries(
-    conn, base_dn: str, user_search_filter: str, username: str, attr_names: list[str] | None = None
-) -> tuple[list, bool]:
-    """``(entries, mismatch)``: the entry of the user a direct bind just
-    authenticated, read after the bind.
+def _ldap_is_dn(name: str) -> bool:
+    """Whether a bind name has the form of a distinguished name (it starts
+    with ``attribute=``), not of an account name or a UPN. A directory
+    binds a DN as exactly that entry."""
+    return bool(re.match(r"\s*(?:[A-Za-z][A-Za-z0-9-]*|\d+(?:\.\d+)+)\s*=", name))
 
-    The typed name chose the bind name, but ``user_search_filter`` may
-    match another entry (one account's logon name can equal another's
-    ``sAMAccountName``), and that entry's groups decide the role. So the
-    entry is tied to the bound identity where the server reports it: a
-    bound DN is read directly; a bound account name must equal the found
-    entry's ``sAMAccountName`` or ``mismatch`` is true. More than one
-    entry is for the caller to refuse."""
+
+def _ldap_password_binds(uri: str, ldap_cfg: dict, timeout: int, dn: str, password: str) -> bool:
+    """Whether ``password`` binds as ``dn``, on a connection of its own."""
+    probe = _ldap_open_connection(uri, ldap_cfg, timeout=timeout)
+    try:
+        probe.simple_bind_s(dn, password)
+    except python_ldap.INVALID_CREDENTIALS:
+        return False
+    finally:
+        _safe_unbind(probe)
+    return True
+
+
+def _ldap_bound_user_entries(
+    conn,
+    base_dn: str,
+    user_search_filter: str,
+    username: str,
+    attr_names: list[str] | None = None,
+    *,
+    bind_name: str = "",
+    password_binds: Callable[[str], bool] | None = None,
+) -> tuple[list, str]:
+    """``(entries, problem)``: the entry of the user a direct bind just
+    authenticated, read after the bind, and why the sign-in is refused
+    ("" when it is not).
+
+    The typed name chose the bind name, but a directory resolves a bind
+    name that is not a DN in more than one way (Active Directory also takes
+    a logon name of another form and a display name), and
+    ``user_search_filter`` may match another entry than the one bound (one
+    account's logon name can equal another's ``sAMAccountName``). The
+    entry's groups decide the role and the typed name names the account, so
+    both are tied to the bound identity:
+
+    - The server names the bound DN ("Who am I?"), or the bind name is a
+      DN: that entry is read and the filter chooses nothing.
+    - The server names the bound account: the one entry the filter finds
+      must carry that ``sAMAccountName``; when no entry is found, the typed
+      name must be that account name.
+    - The server says nothing: the one entry the filter finds must accept
+      the same password (``password_binds``).
+
+    More than one entry is refused. Nothing is read without ``base_dn``; an
+    entry that cannot be read is no entry. What ``password_binds`` raises
+    (the server is down) is the caller's."""
     attr_names = attr_names or _LDAP_USER_ATTRS
     kind, who = _ldap_whoami(conn)
-    if kind == "dn":
-        return _ldap_entries(conn.search_s(who, python_ldap.SCOPE_BASE, "(objectClass=*)", attr_names)), False
-    search_filter = user_search_filter.replace("{username}", _escape_filter_chars(username))
-    entries = _ldap_entries(conn.search_s(base_dn, python_ldap.SCOPE_SUBTREE, search_filter, attr_names))
-    if kind == "user" and len(entries) == 1:
-        account = _ldap_first_str(entries[0][1], "sAMAccountName")
-        if account and account.casefold() != who.casefold():
-            return entries, True
-    return entries, False
+    bound_dn = who if kind == "dn" else bind_name if _ldap_is_dn(bind_name) else ""
+    entries: list = []
+    if base_dn:
+        try:
+            if bound_dn:
+                result = conn.search_s(bound_dn, python_ldap.SCOPE_BASE, "(objectClass=*)", attr_names)
+            else:
+                search_filter = user_search_filter.replace("{username}", _escape_filter_chars(username))
+                result = conn.search_s(base_dn, python_ldap.SCOPE_SUBTREE, search_filter, attr_names)
+            entries = _ldap_entries(result)
+        except Exception as exc:
+            LOGGER.warning("ldap: failed to retrieve user attributes for '%s': %s", username, exc)
+    if len(entries) > 1:
+        return entries, f"the user search matched {len(entries)} entries (tighten user_search_filter or base_dn)"
+    if bound_dn:
+        return entries, ""
+    if kind == "user":
+        if entries:
+            account = _ldap_first_str(entries[0][1], "sAMAccountName")
+            if account and account.casefold() != who.casefold():
+                return entries, (
+                    "the entry the user search found is not the bound account's "
+                    "(tighten user_search_filter or base_dn)"
+                )
+        elif who.casefold() != username.casefold():
+            return entries, (
+                "the directory bound another account than the name typed, and the user search found no "
+                "entry for it (the person signs in with their account name, or user_search_filter finds them)"
+            )
+    elif entries and password_binds is not None and not password_binds(entries[0][0]):
+        return entries, (
+            "the entry the user search found does not accept the password, and the server does not say "
+            "who is bound (tighten user_search_filter or base_dn)"
+        )
+    return entries, ""
 
 
 def _upn_domain_from_base_dn(base_dn: str) -> str:
@@ -1035,21 +1100,21 @@ def _ldap_authenticate_sync(username: str, password: str, ldap_cfg: dict) -> tup
             return False, "reject", user_attrs
 
         # Direct bind: no entry was read before the bind, so read the bound
-        # user's now. Its groups decide the role, so an entry that is not
-        # provably this user's is refused, like the ambiguous match above.
-        if not user_attrs.get("display_name") and base_dn:
-            entries, mismatch = [], False
-            try:
-                entries, mismatch = _ldap_bound_user_entries(conn, base_dn, user_search_filter, username, attr_names)
-            except Exception as exc:
-                LOGGER.warning("ldap: failed to retrieve user attributes for '%s': %s", username, exc)
-            if mismatch or len(entries) > 1:
-                LOGGER.warning(
-                    "ldap: the entry found for '%s' after the bind is %s - refusing the sign-in "
-                    "(tighten user_search_filter or base_dn)",
-                    username,
-                    "not the bound account" if mismatch else f"ambiguous ({len(entries)} entries)",
-                )
+        # user's now. Its groups decide the role and the typed name names the
+        # account, so an entry or a name that is not provably this user's is
+        # refused, like the ambiguous match above.
+        if not entry_read:
+            entries, problem = _ldap_bound_user_entries(
+                conn,
+                base_dn,
+                user_search_filter,
+                username,
+                attr_names,
+                bind_name=user_dn,
+                password_binds=lambda dn: _ldap_password_binds(uri, ldap_cfg, timeout, dn, password),
+            )
+            if problem:
+                LOGGER.warning("ldap: refusing the sign-in of '%s' after the bind: %s", username, problem)
                 return False, "reject", {}
             if entries:
                 user_attrs.update(_ldap_entry_attrs(entries[0][1], username, account_attribute))

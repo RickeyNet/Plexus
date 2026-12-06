@@ -273,8 +273,8 @@ nothing ticked, so a secret nobody set a rule on is not overlooked; tick
   access group, since launch, the job fails before it signs in, with the
   same message and no secret name in the job log. The server log names
   the secret for admins.
-- A job started with the server API token (retry or **Run Live** through
-  the API) is stored as launched by `api-token`, a name no account can
+- A job started with the server API token (launch, retry or **Run Live**
+  through the API) is stored as launched by `api-token`, a name no account can
   take. At the queue it counts as the token: an admin for this rule and the
   other queue checks, and it may use the credential stored on the job,
   whoever owns it. Only an admin or the token can read or control it.

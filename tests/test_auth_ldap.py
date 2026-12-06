@@ -596,7 +596,9 @@ def test_direct_bind_reads_the_bound_dn_when_the_server_reports_one(monkeypatch)
     assert attrs["display_name"] == "jdoe"
 
 
-def test_whoami_failure_falls_back_to_the_filter(monkeypatch):
+def test_without_a_whoami_answer_the_found_entry_must_accept_the_password(monkeypatch):
+    """The server does not say who is bound, so the entry the filter found
+    is tied to the sign-in by a bind as that entry with the same password."""
     fake = WhoamiLdapModule("", search_hook=lambda base, flt: [_account_entry("jdoe")])
     _install_fake_ldap(monkeypatch, fake)
 
@@ -608,6 +610,88 @@ def test_whoami_failure_falls_back_to_the_filter(monkeypatch):
 
     assert (ok, status) == (True, "accept")
     assert attrs["groups"] == ["CN=Team,DC=example,DC=com"]
+    assert [conn.binds for conn in fake.connections] == [
+        [("jdoe@example.com", "pw")],
+        [("CN=jdoe,OU=Users,DC=example,DC=com", "pw")],
+    ]
+    assert all(conn.unbound for conn in fake.connections)
+
+
+def test_without_a_whoami_answer_an_entry_of_another_account_is_refused(monkeypatch):
+    """The bind was as ``jdoe``; the filter found the entry of ``admin`` (its
+    attribute equals the typed name), whose password this is not."""
+    admin_dn = "CN=admin,OU=Users,DC=example,DC=com"
+
+    def bind_hook(dn, password):
+        if dn == admin_dn:
+            raise FakeLdapModule.INVALID_CREDENTIALS()
+
+    fake = FakeLdapModule(
+        search_hook=lambda base, flt: [_account_entry("admin", "CN=Admins,DC=example,DC=com")], bind_hook=bind_hook
+    )
+    _install_fake_ldap(monkeypatch, fake)
+
+    assert auth._ldap_authenticate_sync("jdoe", "pw", dict(_UPN_CFG)) == (False, "reject", {})
+    assert fake.connections[1].binds == [(admin_dn, "pw")]
+    assert all(conn.unbound for conn in fake.connections)
+
+
+@pytest.mark.parametrize("whoami", ["", "u:EXAMPLE\\jdoe"])
+def test_a_bind_as_a_dn_reads_that_entry_whatever_the_filter_matches(monkeypatch, whoami):
+    """A User DN Template binds as exactly one entry. That entry is read
+    (base scope), with or without a "Who am I?" answer: the search filter
+    would have found the entry of ``admin``."""
+    bound = "uid=jdoe,ou=people,dc=example,dc=com"
+
+    def search_hook(base, flt):
+        return [_account_entry("jdoe")] if base == bound else [_account_entry("admin", "CN=Admins,DC=example,DC=com")]
+
+    fake = WhoamiLdapModule(whoami, search_hook=search_hook)
+    _install_fake_ldap(monkeypatch, fake)
+
+    cfg = {**_UPN_CFG, "user_dn_template": "uid={username},ou=people,dc=example,dc=com"}
+    ok, status, attrs = auth._ldap_authenticate_sync("jdoe", "pw", cfg)
+
+    assert (ok, status) == (True, "accept")
+    assert fake.searches == [(bound, FakeLdapModule.SCOPE_BASE, "(objectClass=*)")]
+    assert attrs["groups"] == ["CN=Team,DC=example,DC=com"]
+    assert len(fake.connections) == 1
+
+
+@pytest.mark.parametrize("base_dn", [_UPN_CFG["base_dn"], "OU=Users", ""])
+def test_a_name_the_directory_bound_as_another_account_is_refused(monkeypatch, base_dn):
+    """Active Directory also binds a display name, or a logon name whose
+    left half is not the account name. No entry ties such a sign-in to the
+    person, so the typed name would name a second account for them."""
+    fake = WhoamiLdapModule("u:EXAMPLE\\jdoe", search_hook=lambda base, flt: [])
+    _install_fake_ldap(monkeypatch, fake)
+    cfg = {**_UPN_CFG, "base_dn": base_dn}
+
+    assert auth._ldap_authenticate_sync("jane.doe", "pw", cfg) == (False, "reject", {})
+    # The account name, in any letter case, is the person's one name.
+    ok, status, _ = auth._ldap_authenticate_sync("JDoe", "pw", cfg)
+    assert (ok, status) == (True, "accept")
+    if not base_dn:
+        assert fake.searches == []
+
+
+def test_an_entry_that_cannot_be_read_does_not_skip_the_name_check(monkeypatch):
+    def search_hook(base, flt):
+        raise RuntimeError("insufficient access")
+
+    fake = WhoamiLdapModule("u:EXAMPLE\\jdoe", search_hook=search_hook)
+    _install_fake_ldap(monkeypatch, fake)
+
+    assert auth._ldap_authenticate_sync("jane.doe", "pw", dict(_UPN_CFG)) == (False, "reject", {})
+    ok, status, _ = auth._ldap_authenticate_sync("jdoe", "pw", dict(_UPN_CFG))
+    assert (ok, status) == (True, "accept")
+
+
+def test_bind_names_that_are_distinguished_names():
+    for name in ("CN=J Doe,OU=Users,DC=example,DC=com", "uid=jdoe,dc=example,dc=com", " cn = x", "2.5.4.3=x"):
+        assert auth._ldap_is_dn(name), name
+    for name in ("jdoe", "jdoe@example.com", "EXAMPLE\\jdoe", "J Doe", "=x", ""):
+        assert not auth._ldap_is_dn(name), name
 
 
 @pytest.mark.parametrize("name", ["jdoe@other.example.com", "OTHER\\jdoe", " jdoe", "jdoe "])

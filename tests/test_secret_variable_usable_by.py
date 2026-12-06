@@ -31,6 +31,8 @@ from routes.secret_resolver import (
 )
 
 SECRET_VALUE = "Usable-By-Value-7"
+# The start of ``netcontrol.routes.jobs.SECRET_UNAVAILABLE``.
+SECRET_UNAVAILABLE_TEXT = "references a secret variable that does not exist"
 HOST_IP = "192.0.2.57"
 
 
@@ -299,6 +301,38 @@ def test_api_token_and_system_callers_are_not_restricted(env):
         assert await job_inputs.launcher_permissions("nobody") == ("", [])
 
     asyncio.run(_check())
+
+
+@pytest.mark.parametrize("how", ["template", "input"])
+def test_a_job_launched_with_the_api_token_runs_as_the_token(env, monkeypatch, how):
+    """The whole path of a launch over HTTP with the server API token and no
+    session: accepted with a secret only admins may use, stored under the
+    token's reserved name, and resolved for that name when the queue starts
+    the job."""
+    import netcontrol.app as app_module
+    from starlette.testclient import TestClient
+
+    api_token = "usable-by-server-api-token-0123456789"
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", api_token)
+    token = TestClient(app_module.app, raise_server_exceptions=False, headers={"X-API-Token": api_token})
+    body = {"playbook_id": env["playbook"], "credential_id": env["creds"]["admin"], "host_ids": [env["host"]]}
+    body.update({"template_id": env["templates"]["admin_key"]} if how == "template" else {"inputs": {"key": "admin_key"}})
+
+    launched = token.post("/api/jobs/launch", json=body)
+    assert launched.status_code == 201, launched.text
+    job_id = int(launched.json()["job_id"])
+    assert asyncio.run(db_module.get_job(job_id))["launched_by"] == "api-token"
+
+    job, events = _run_queue_and_events(job_id)
+    assert job["status"] != "failed", events
+    assert SECRET_UNAVAILABLE_TEXT not in events
+    assert SECRET_VALUE not in events
+    if how == "template":
+        assert "Secret variables resolved successfully" in events
+
+    # A wrong token is nobody: no job, whatever the body names.
+    nobody = TestClient(app_module.app, raise_server_exceptions=False, headers={"X-API-Token": api_token + "x"})
+    assert nobody.post("/api/jobs/launch", json=body).status_code == 401
 
 
 def test_several_references_are_read_in_one_query(env, monkeypatch):

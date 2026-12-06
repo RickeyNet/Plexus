@@ -365,6 +365,30 @@ to present it.
   is cleared in both directions: an account set back to `local` has none
   until an admin sets one (**Reset password**). `GET /api/admin/users`
   shows each account's `auth_provider`.
+- **LDAP sign-in without a service account.** With a **User DN
+  Template**, or with no Bind DN (Plexus then binds as `name@domain`,
+  the domain taken from the Base DN, or as the plain name), the person's
+  password is tried first and their entry is read afterwards. Plexus
+  ties that entry, and the name typed, to the account the directory
+  bound. A template that gives a DN binds as exactly one entry, and
+  that entry is read (with a Base DN set); the User Search Filter
+  chooses nothing. Where the directory names the bound account (Active
+  Directory does), the entry the User Search Filter finds must be that
+  account's, and a sign-in that finds no entry is accepted only when
+  the name typed is the account name (`sAMAccountName`): Active
+  Directory also binds other forms of a person's name, and each would
+  otherwise become an account of its own. Where the directory does not
+  say who is bound, the entry found must accept the same password (one
+  more bind; when it is refused, the directory counts a failed attempt
+  on that entry). A sign-in refused by these rules gets "Invalid
+  username or password", and the server log has a warning that starts
+  `ldap: refusing the sign-in`. A person whose logon name (the part
+  before `@`) differs from their account name signs in with the account
+  name, or the User Search Filter is set to find them by what they type
+  (for example `(userPrincipalName={username}@example.com)`). A bind
+  with the plain name to a directory that neither names the bound
+  account nor has an entry to read is taken as typed: use a service
+  account or a User DN Template there.
 - **LDAP accounts are re-checked.** When LDAP is the sign-in provider and
   it finds users with a service account (Bind DN, Bind Password and Base
   DN set, no User DN Template), Plexus checks every enabled LDAP account
