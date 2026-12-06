@@ -107,7 +107,7 @@ const LOGIN_RULE_FIELDS: Array<{
     label: 'Idle timeout (s, 0 = off)',
     min: 0,
     max: 86400,
-    help: 'Signs a session out after this long without a request; at most 86400 (24 h).',
+    help: 'Signs a session out after this long without user activity (a page refreshing itself does not count); at most 86400 (24 h).',
   },
   {
     key: 'external_idle_days',

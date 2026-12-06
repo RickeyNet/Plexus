@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ApiError, apiRequest, errorMessage, formatErrorDetail, getCsrfToken, setCsrfToken } from './client';
+import { noteUserInput } from '@/lib/userActivity';
+
+import {
+  ApiError,
+  apiRequest,
+  errorMessage,
+  formatErrorDetail,
+  getCsrfToken,
+  setCsrfToken,
+  USER_IDLE_HEADER,
+} from './client';
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -24,6 +34,37 @@ function stubFetch(...answers: Response[]) {
   vi.stubGlobal('fetch', fetchMock);
   return calls;
 }
+
+describe('apiRequest and the user\'s idle time', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('reports the seconds since the last input with every request', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-05T10:00:00Z'));
+    noteUserInput();
+    const sent: (string | undefined)[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        sent.push(((init?.headers ?? {}) as Record<string, string>)[USER_IDLE_HEADER]);
+        return json(200, { ok: true });
+      }),
+    );
+
+    await apiRequest('/inventory');
+    // A page refreshing itself, nobody at it.
+    vi.advanceTimersByTime(90_000);
+    await apiRequest('/inventory');
+    await apiRequest('/groups', { method: 'POST', body: { name: 'core' } });
+    noteUserInput();
+    await apiRequest('/inventory');
+
+    expect(sent).toEqual(['0', '90', '90', '0']);
+  });
+});
 
 describe('apiRequest and a refused CSRF token', () => {
   afterEach(() => {

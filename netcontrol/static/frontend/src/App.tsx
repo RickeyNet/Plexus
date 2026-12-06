@@ -2,7 +2,7 @@ import { Fragment, lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 
-import { useAuthStatus } from '@/api/auth';
+import { authStatusQueryOptions, useAuthStatus } from '@/api/auth';
 import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
@@ -15,6 +15,7 @@ import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
 import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { pageLoaders } from '@/lib/pageLoaders';
+import { clearSessionCaches } from '@/lib/queryClient';
 import { Login } from '@/pages/Login/Login';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 
@@ -126,10 +127,24 @@ export function App() {
     const isAuthed = !!auth?.authenticated;
     if (isAuthed && !wasAuthedRef.current) resetSessionExpiryFlag();
     wasAuthedRef.current = isAuthed;
-    // Every sign-out (menu, idle timeout, expired session) ends here, and so
-    // does a load with no session: drop what the last user's session stored.
-    if (auth?.authenticated === false) clearPollProgress();
   }, [auth?.authenticated]);
+
+  // Who the last status says is signed in: null for nobody, undefined before
+  // the first status.
+  const signedInAs = auth ? (auth.authenticated ? (auth.username ?? '') : null) : undefined;
+  const lastSignedInAs = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (signedInAs === undefined) return;
+    const before = lastSignedInAs.current;
+    lastSignedInAs.current = signedInAs;
+    // Every sign-out (menu, idle timeout, expired session) ends here, and so
+    // does a load with no session and a sign-in as someone else in another
+    // tab: drop what the last user's session left in this one.
+    if (signedInAs === null || (before != null && before !== signedInAs)) {
+      clearPollProgress();
+      clearSessionCaches(qc, authStatusQueryOptions.queryKey);
+    }
+  }, [signedInAs, qc]);
 
   // While the initial auth check is in flight, render nothing - the bundled
   // styles already paint the space-depth background, and a flash-of-login is

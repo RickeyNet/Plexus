@@ -868,9 +868,10 @@ async def verify_user(username: str, password: str) -> dict | None:
 
 def create_session_token(username: str, user_id: int, session_epoch: int = 0, sid: str = "") -> str:
     # `originally_issued_at` is the absolute-cap anchor; `last_activity` is
-    # bumped on every authenticated request to support idle-timeout. Both
-    # are unix timestamps. The serializer also embeds its own issue time
-    # (used by max_age=) but we need our own field that survives refreshes.
+    # moved to the user's last activity by authenticated requests
+    # (_activity_time) to support idle-timeout. Both are unix timestamps.
+    # The serializer also embeds its own issue time (used by max_age=) but
+    # we need our own field that survives refreshes.
     # `session_epoch` binds the token to the user's current revocation
     # generation; bumping the user's epoch invalidates every prior token.
     # `sid` is a random id of this one session, kept by every refresh; the
@@ -890,17 +891,19 @@ def create_session_token(username: str, user_id: int, session_epoch: int = 0, si
     )
 
 
-def _refresh_session_token(data: dict) -> str:
-    """Re-issue a session token with `last_activity` bumped to now, preserving
+def _refresh_session_token(data: dict, last_activity: int | None = None) -> str:
+    """Re-issue a session token with `last_activity` moved to
+    ``last_activity`` (now when not given), preserving
     `originally_issued_at` so the absolute lifetime cap continues to apply,
     and `sid` so the session's CSRF token stays valid. A token from before
     `sid` existed stays without one: its binding is its creation time."""
+    now = int(time.time())
     refreshed = {
         "user": data["user"],
         "user_id": data["user_id"],
         "session_epoch": int(data.get("session_epoch") or 0),
-        "originally_issued_at": data.get("originally_issued_at", int(time.time())),
-        "last_activity": int(time.time()),
+        "originally_issued_at": data.get("originally_issued_at", now),
+        "last_activity": now if last_activity is None else int(last_activity),
     }
     if data.get("sid"):
         refreshed["sid"] = data["sid"]
@@ -914,12 +917,34 @@ SESSION_REFRESH_MAX_LAG_SECONDS = 60
 # Paths that always re-issue the cookie: the SPA's "Stay signed in" button
 # reports the new last activity as now.
 _SESSION_ALWAYS_REFRESH_PATHS = frozenset({"/api/auth/heartbeat"})
+# The web interface sends this with every request: the whole seconds since
+# the user last touched the page (pointer, key, wheel). The idle timeout
+# then counts the user's activity: a page that refreshes itself, with nobody
+# at it, does not keep its session alive. A request without the header (any
+# other client) is activity itself.
+USER_IDLE_HEADER = "X-Plexus-User-Idle"
+_USER_IDLE_MAX_DIGITS = 9
 
 
-def _session_cookie_due(request: Request, session: dict) -> bool:
+def _activity_time(request: Request) -> int:
+    """The time of the user activity this request stands for: now, less the
+    seconds ``USER_IDLE_HEADER`` reports. Now for the heartbeat ("Stay
+    signed in"), a request without the header and a value that is not a
+    whole number of seconds."""
+    now = int(time.time())
+    if request.url.path in _SESSION_ALWAYS_REFRESH_PATHS:
+        return now
+    idle = str(request.headers.get(USER_IDLE_HEADER) or "").strip()
+    if not (idle.isascii() and idle.isdigit() and len(idle) <= _USER_IDLE_MAX_DIGITS):
+        return now
+    return now - int(idle)
+
+
+def _session_cookie_due(request: Request, session: dict, activity: int) -> bool:
     """Whether ``require_auth`` re-issues the session cookie for this request:
-    when its `last_activity` is at least ``SESSION_REFRESH_MAX_LAG_SECONDS``
-    (or a tenth of the idle timeout, if smaller) old, when the token lacks a
+    when the user's ``activity`` (``_activity_time``) is at least
+    ``SESSION_REFRESH_MAX_LAG_SECONDS`` (or a tenth of the idle timeout, if
+    smaller) after the cookie's `last_activity`, when the token lacks a
     field a refresh adds, and on the heartbeat. Re-signing on every request
     cost an HMAC and a Set-Cookie per response."""
     if request.url.path in _SESSION_ALWAYS_REFRESH_PATHS:
@@ -931,7 +956,7 @@ def _session_cookie_due(request: Request, session: dict) -> bool:
     lag = SESSION_REFRESH_MAX_LAG_SECONDS
     if idle_timeout > 0:
         lag = min(lag, idle_timeout // 10)
-    return int(time.time()) - last_activity >= lag
+    return activity - last_activity >= lag
 
 
 def verify_session_token(token: str) -> dict | None:
@@ -1085,7 +1110,9 @@ async def require_auth(request: Request, response: Response = None):
     """Dependency that checks for a valid session cookie. Returns session dict.
 
     Enforces the configurable idle timeout (state.LOGIN_RULES.session_idle_timeout)
-    and refreshes the cookie's `last_activity` on every authenticated request.
+    and moves the cookie's `last_activity` to the user's last activity: the
+    time of the request, or the earlier time the web interface reports
+    (USER_IDLE_HEADER), so its background refreshes keep no session alive.
     Users with users.session_never_expires=1 bypass both the idle check and
     the absolute lifetime - intended for kiosk/display accounts.
     """
@@ -1150,11 +1177,18 @@ async def require_auth(request: Request, response: Response = None):
             detail="Password change required before accessing this resource",
         )
 
-    # Bump activity by re-issuing the cookie, with the attributes the login
-    # flow uses, once it is due (_session_cookie_due). Kiosk accounts keep
-    # their cookie; a call with no Response has nowhere to set one.
-    if not user.get("session_never_expires") and response is not None and _session_cookie_due(request, session):
-        refreshed = _refresh_session_token(session)
+    # Record the user's activity by re-issuing the cookie, with the
+    # attributes the login flow uses, once it is due (_session_cookie_due).
+    # Kiosk accounts keep their cookie; a call with no Response has nowhere
+    # to set one. The activity is never earlier than the cookie's own: it
+    # only moves forward.
+    activity = max(_activity_time(request), int(session.get("last_activity") or 0))
+    if (
+        not user.get("session_never_expires")
+        and response is not None
+        and _session_cookie_due(request, session, activity)
+    ):
+        refreshed = _refresh_session_token(session, activity)
         response.set_cookie(
             key="session",
             value=refreshed,
@@ -2324,7 +2358,7 @@ app.add_middleware(
     allow_origins=APP_CORS_ALLOW_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-CSRF-Token", "X-API-Token", "Authorization"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "X-API-Token", "Authorization", USER_IDLE_HEADER],
 )
 
 # Inside the HTTP middleware below and outside every route, so it compresses

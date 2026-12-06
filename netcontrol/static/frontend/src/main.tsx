@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter } from 'react-router';
 
 // The one stylesheet, built by Vite (minified, hashed, cached as immutable
@@ -11,21 +11,16 @@ import { App } from '@/App';
 import { AddSourceProvider } from '@/components/AddSourceProvider';
 import { DialogProvider } from '@/components/DialogProvider';
 import { initAppearance } from '@/lib/appearance';
+import { createAppQueryClient } from '@/lib/queryClient';
 import { startEarlyLoads } from '@/lib/startupPreload';
+import { watchUserInput } from '@/lib/userActivity';
 import { bindQueryClient as bindPollNowQueryClient } from '@/pages/Monitoring/pollNowStore';
 import { TimeRangeProvider } from '@/lib/timeRange';
 
 initAppearance();
+watchUserInput();
 
-const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      retry: 1,
-      refetchOnWindowFocus: false,
-      staleTime: 30_000,
-    },
-  },
-});
+const queryClient = createAppQueryClient();
 
 bindPollNowQueryClient(queryClient);
 startEarlyLoads(queryClient, window.location.pathname);

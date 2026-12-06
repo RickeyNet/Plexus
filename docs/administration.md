@@ -198,10 +198,16 @@ to present it.
   **Lockout time (s)** (default 900). **Rate limit max** (default 10)
   refuses new attempts from an IP after that many failures in the window,
   without a lockout. **Idle timeout (s, 0 = off)** (default 1800, at most
-  86400) signs out a session with no requests for that long. The session
-  cookie records the last request at most every 60 seconds (every tenth
-  of the idle timeout when that is shorter), so a session can end up to
-  that much before the full timeout; **Stay signed in** always renews it.
+  86400) signs out a session with no user activity for that long. In the
+  web interface activity is the user's input (pointer, keyboard, wheel,
+  touch): every request reports when that last was, so a page that
+  refreshes itself with nobody at it is signed out like one that sends
+  nothing. Give a wall display an account with **Session never expires**.
+  A request of another client (a script that signed in) is activity
+  itself; "API", below, has the header. The session cookie records the
+  last activity at most every 60 seconds (every tenth of the idle timeout
+  when that is shorter), so a session can end up to that much before the
+  full timeout; **Stay signed in** always renews it.
   **External account idle limit (days, 0 = off)** (`external_idle_days`,
   default 90, at most 3650) disables external accounts not used for that
   many days ("Accounts not used for a long time", below). Choose
@@ -906,6 +912,14 @@ belongs to one session: use the `csrf_token` the sign-in returned, or the one
 `GET /api/auth/status` returns for the same session cookie. A token from
 another session of the same account, or from before a new sign-in, is refused
 with `403`. See [api-reference.md](api-reference.md) for the general rules.
+
+Every request with a session cookie counts as user activity for the idle
+timeout (Login Rules), unless it says otherwise: the header
+`X-Plexus-User-Idle: <seconds>` reports that the user's last input was that
+many whole seconds before the request, and the session's last activity moves
+to that time, never back. The web interface sends it with every request. A
+value that is not a whole number of at most 9 digits is ignored, and
+`POST /api/auth/heartbeat` renews the session whatever the header says.
 
 Sign-in (`POST /api/auth/login`) and registration (`POST /api/auth/register`)
 take no token, because there is no session yet. A browser request to them is

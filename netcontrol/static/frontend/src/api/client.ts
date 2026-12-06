@@ -6,11 +6,18 @@
  *   state-changing requests, matching the contract enforced by app.py. A
  *   write the server refuses for its token is sent once more with the token
  *   of the current session.
+ * - Reports the seconds since the user last touched the page
+ *   (`X-Plexus-User-Idle`): the server's idle timeout counts that, so a page
+ *   refreshing itself keeps no session alive.
  * - Throws ApiError with status + parsed body on non-2xx responses so
  *   TanStack Query can surface useful error UI.
  */
 
+import { secondsSinceUserInput } from '@/lib/userActivity';
+
 const API_BASE = '/api';
+/** Request header: whole seconds since the user's last input (netcontrol/app.py). */
+export const USER_IDLE_HEADER = 'X-Plexus-User-Idle';
 const MUTATION_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 let csrfToken: string | null = null;
@@ -189,14 +196,15 @@ export async function apiRequest<T = unknown>(
     }
   }
 
-  // The token is read at send time, so a second send carries a fresh one.
+  // The token and the user's idle time are read at send time, so a second
+  // send carries fresh ones.
   const send = async (): Promise<{ res: Response; parsed: unknown }> => {
+    const sent = { ...finalHeaders, [USER_IDLE_HEADER]: String(secondsSinceUserInput()) };
     const res = await fetch(`${API_BASE}${endpoint}`, {
       ...rest,
       method,
       credentials: 'include',
-      headers:
-        csrfToken && isMutation ? { ...finalHeaders, 'X-CSRF-Token': csrfToken } : finalHeaders,
+      headers: csrfToken && isMutation ? { ...sent, 'X-CSRF-Token': csrfToken } : sent,
       body: serializedBody,
     });
     const text = await res.text();

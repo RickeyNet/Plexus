@@ -198,6 +198,104 @@ async def test_recently_refreshed_cookie_is_not_reissued(monkeypatch):
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+# 4b. The activity the web interface reports (USER_IDLE_HEADER)
+# ═════════════════════════════════════════════════════════════════════════════
+
+
+async def _refreshed_last_activity(monkeypatch, *, cookie_age: int, idle: str | None, path: str = "/api/inventory"):
+    """The `last_activity` of the cookie ``require_auth`` sets for a request
+    whose cookie is ``cookie_age`` seconds old and that reports ``idle``
+    (no header when None), as seconds before now; None when no cookie is
+    set."""
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "")
+    monkeypatch.setitem(state.LOGIN_RULES, "session_idle_timeout", 1800)
+
+    async def fake_get_user_by_id(uid):
+        return {"id": uid, "username": "gina", "role": "user", "must_change_password": 0, "session_never_expires": 0}
+
+    monkeypatch.setattr(app_module.db, "get_user_by_id", fake_get_user_by_id)
+    req = DummyRequest(cookies={"session": _make_expired_token("gina", 31, age_seconds=cookie_age)}, path=path)
+    if idle is not None:
+        req.headers = {app_module.USER_IDLE_HEADER: idle}
+    resp = Response()
+    now = int(time.time())
+    await app_module.require_auth(cast(Request, req), response=resp)
+    for key, value in resp.raw_headers:
+        if key.decode().lower() == "set-cookie" and value.startswith(b"session="):
+            token = value.split(b";", 1)[0].split(b"=", 1)[1].decode()
+            return now - int(app_module._serializer.loads(token)["last_activity"])
+    return None
+
+
+@pytest.mark.asyncio
+async def test_a_background_refresh_does_not_renew_the_session(monkeypatch):
+    # Nobody touched the page since the cookie was issued: the cookie stays,
+    # and so does its last activity, however many requests the page sends.
+    assert await _refreshed_last_activity(monkeypatch, cookie_age=600, idle="600") is None
+    assert await _refreshed_last_activity(monkeypatch, cookie_age=600, idle="86400") is None
+    # Input too recent after the cookie's to be worth a new cookie.
+    assert await _refreshed_last_activity(monkeypatch, cookie_age=600, idle="590") is None
+
+
+@pytest.mark.asyncio
+async def test_the_session_is_renewed_to_the_users_last_input(monkeypatch):
+    age = await _refreshed_last_activity(monkeypatch, cookie_age=600, idle="45")
+    assert age is not None and 45 <= age <= 47
+    # A request without the header (another client) is activity itself.
+    age = await _refreshed_last_activity(monkeypatch, cookie_age=600, idle=None)
+    assert age is not None and 0 <= age <= 2
+
+
+@pytest.mark.parametrize("idle", ["", "-5", "1.5", "soon", "٣", "1" * 10])
+@pytest.mark.asyncio
+async def test_an_idle_value_that_is_no_whole_number_counts_as_activity(monkeypatch, idle):
+    age = await _refreshed_last_activity(monkeypatch, cookie_age=600, idle=idle)
+    assert age is not None and 0 <= age <= 2
+
+
+@pytest.mark.asyncio
+async def test_stay_signed_in_renews_whatever_the_page_reports(monkeypatch):
+    age = await _refreshed_last_activity(monkeypatch, cookie_age=600, idle="600", path="/api/auth/heartbeat")
+    assert age is not None and 0 <= age <= 2
+
+
+@pytest.mark.asyncio
+async def test_a_page_left_alone_is_signed_out_while_it_keeps_refreshing(monkeypatch):
+    monkeypatch.setattr(app_module, "APP_API_TOKEN", "")
+    monkeypatch.setitem(state.LOGIN_RULES, "session_idle_timeout", 300)
+
+    async def fake_get_user_by_id(uid):
+        return {"id": uid, "username": "hal", "role": "user", "must_change_password": 0, "session_never_expires": 0}
+
+    monkeypatch.setattr(app_module.db, "get_user_by_id", fake_get_user_by_id)
+    token = _make_expired_token("hal", 32, age_seconds=0)
+    clock = int(time.time())
+    recorder = AuditRecorder()
+    with patch.object(app_module.shared, "_audit", recorder.record):
+        # One refresh a minute, the user last at the page when it signed in.
+        for minute in range(1, 7):
+            monkeypatch.setattr(time, "time", lambda minute=minute: clock + 60 * minute)
+            req = DummyRequest(cookies={"session": token})
+            req.headers = {app_module.USER_IDLE_HEADER: str(60 * minute)}
+            resp = Response()
+            try:
+                await app_module.require_auth(cast(Request, req), response=resp)
+            except HTTPException as exc:
+                assert exc.status_code == 401 and "idle" in str(exc.detail).lower()
+                break
+            assert not any(k.decode().lower() == "set-cookie" for k, _ in resp.raw_headers)
+        else:
+            pytest.fail("the session outlived the idle timeout")
+    assert minute == 6
+    assert [e["action"] for e in recorder.events] == ["session.idle_timeout"]
+
+
+def test_the_idle_header_passes_the_cors_preflight():
+    cors = next(m for m in app_module.app.user_middleware if m.cls.__name__ == "CORSMiddleware")
+    assert app_module.USER_IDLE_HEADER in cors.kwargs["allow_headers"]
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 # 5-6. /api/auth/status path
 # ═════════════════════════════════════════════════════════════════════════════
 
