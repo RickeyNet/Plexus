@@ -326,6 +326,39 @@ def test_deploy_topology_happy_path(tmp_path, monkeypatch, request):
         assert d["runtime_mgmt_address"]
 
 
+def test_deploy_that_cannot_run_containerlab_records_the_error(tmp_path, monkeypatch, request):
+    """containerlab failing to start (not a non-zero exit) still takes the
+    topology and its members out of "provisioning"."""
+    monkeypatch.setattr(lab_runtime.shutil, "which", lambda _n: "/usr/bin/containerlab")
+
+    async def _fake_run(args, cwd=None):
+        if args[0] == "version":
+            return 0, "containerlab version 0.50\n", ""
+        raise FileNotFoundError("containerlab")
+
+    monkeypatch.setattr(lab_runtime, "_run_containerlab", _fake_run)
+    monkeypatch.setenv("PLEXUS_LAB_WORKDIR", str(tmp_path / "labwd"))
+
+    client = _auth_client(monkeypatch, request)
+    env_id = client.post("/api/lab/environments", json={"name": "broken-env"}).json()["id"]
+    topo_id = client.post(
+        f"/api/lab/environments/{env_id}/topologies",
+        json={"name": "broken-topo"},
+    ).json()["id"]
+    dev = _create_member_device(client, env_id, "rtr-x")
+    client.post(f"/api/lab/topologies/{topo_id}/devices", json={"device_id": dev})
+
+    resp = client.post(f"/api/lab/topologies/{topo_id}/deploy")
+    assert resp.status_code == 500
+    assert "could not be run" in resp.text
+
+    detail = client.get(f"/api/lab/topologies/{topo_id}").json()
+    assert detail["status"] == "error"
+    assert "could not be run" in detail["error"]
+    assert [d["runtime_status"] for d in detail["devices"]] == ["error"]
+    assert "could not be run" in detail["devices"][0]["runtime_error"]
+
+
 def test_deploy_rejects_when_topology_empty(monkeypatch, request):
     monkeypatch.setattr(lab_runtime.shutil, "which", lambda _n: "/usr/bin/containerlab")
     monkeypatch.setattr(

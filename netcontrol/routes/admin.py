@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from routes.secret_resolver import secret_rule
+from routes.secret_resolver import referenced_secret_names, schema_secret_references, secret_rule
 
 import netcontrol.routes.state as state
 from netcontrol import account_rules, idle_accounts, lab_images, ldap_recheck, listener_sources, oidc, saml
@@ -635,17 +635,53 @@ async def _secret_variable_warnings() -> list[str]:
     """A warning naming the secret variables left on the open "Usable by"
     rule (``usable_by`` empty): every user who can run a job may have them
     resolved. A rule that names a role or an access group, "Every user"
-    included, was chosen by an admin and raises nothing."""
-    names = [
-        str(row["name"])
-        for row in await db.get_all_secret_variables()
-        if is_open_rule(secret_rule(row.get("usable_by")))
-    ]
-    if not names:
+    included, was chosen by an admin and raises nothing. Then the warning of
+    ``_unchecked_secret_reference_warnings`` for the secrets that do have a
+    rule."""
+    secrets_rows = await db.get_all_secret_variables()
+    names = [str(row["name"]) for row in secrets_rows if is_open_rule(secret_rule(row.get("usable_by")))]
+    restricted = {str(row["name"]) for row in secrets_rows} - set(names)
+    warnings: list[str] = []
+    if names:
+        warnings.append(
+            f'{len(names)} secret variable(s) have no "Usable by" rule, so every user who can run a job '
+            f"may use them: {_listed_names(names)}. Set a rule on each under Secret Variables."
+        )
+    warnings.extend(await _unchecked_secret_reference_warnings(restricted))
+    return warnings
+
+
+async def _unchecked_secret_reference_warnings(restricted: set[str]) -> list[str]:
+    """A warning naming the templates and playbooks that reference a secret
+    variable with a "Usable by" rule (``restricted``) and have no recorded
+    saver (``updated_by``): they were saved before a save checked that the
+    saver may use each secret they name, so nobody knows whether it was
+    allowed. Saving one runs that check and records the saver. A template's
+    body is checked, a playbook's input schema (the text a save checks).
+    Rows a Git source owns come from a repository only an admin connects
+    and raise nothing."""
+    if not restricted:
+        return []
+    found: list[str] = []
+    for tpl in await db.get_all_templates():
+        if tpl.get("updated_by") or tpl.get("git_source_id"):
+            continue
+        if referenced_secret_names([str(tpl.get("content") or "")]) & restricted:
+            variant = f" ({tpl['device_type']})" if tpl.get("device_type") else ""
+            found.append(f'template "{tpl["name"]}"{variant}')
+    for playbook in await db.get_all_playbooks():
+        if playbook.get("updated_by") or playbook.get("git_source_id"):
+            continue
+        texts, defaults = schema_secret_references(playbook.get("input_schema"))
+        if referenced_secret_names(texts, names=defaults) & restricted:
+            found.append(f'playbook "{playbook["name"]}"')
+    if not found:
         return []
     return [
-        f'{len(names)} secret variable(s) have no "Usable by" rule, so every user who can run a job '
-        f"may use them: {_listed_names(names)}. Set a rule on each under Secret Variables."
+        f'{len(found)} template(s) or playbook(s) reference a secret variable that has a "Usable by" rule but '
+        f"have no recorded saver, so nobody checked that whoever wrote them may use it: {_listed_names(found)}. "
+        "Open and save each one (Templates, or a playbook's inputs): the save checks every secret it names "
+        "against you and records you as its saver."
     ]
 
 

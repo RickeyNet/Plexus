@@ -89,6 +89,19 @@ def _percentile(values: list[float], pct: float) -> float:
     return sorted_vals[f] + d * (sorted_vals[c] - sorted_vals[f])
 
 
+def _number_token(token: str) -> float | None:
+    """The value of a numeric literal token (``8``, ``-0.5``, ``1e6``);
+    ``None`` when the token is no number. A literal that is not finite
+    (``inf``, ``nan``, ``1e999``) is refused with ``ValueError``."""
+    try:
+        value = float(token)
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        raise ValueError(f"{token!r} is not a finite number")
+    return value
+
+
 def evaluate_cdef_expression(expression: str, data_map: dict[str, list[float]]) -> list[float]:
     """Evaluate a CDEF RPN expression against data series.
 
@@ -150,8 +163,8 @@ def evaluate_cdef_expression(expression: str, data_map: dict[str, list[float]]) 
                 series = data_map[token]
                 val = series[i] if i < len(series) else 0.0
                 stack.append(val if val is not None else 0.0)
-            elif token.lstrip("-").replace(".", "", 1).isdigit():
-                stack.append(float(token))
+            elif (number := _number_token(token)) is not None:
+                stack.append(number)
             elif token == "+":
                 if len(stack) >= 2:
                     b, a = stack.pop(), stack.pop()
@@ -222,11 +235,7 @@ def evaluate_cdef_expression(expression: str, data_map: dict[str, list[float]]) 
                     b, a, cond = stack.pop(), stack.pop(), stack.pop()
                     stack.append(a if cond != 0 else b)
             else:
-                # Unknown token - try as number or skip
-                try:
-                    stack.append(float(token))
-                except ValueError as exc:
-                    LOGGER.debug("cdef: skipping unknown token %r: %s", token, exc)
+                LOGGER.debug("cdef: skipping unknown token %r", token)
 
         result.append(stack[-1] if stack else 0.0)
 

@@ -2025,7 +2025,16 @@ async def update_dashboard_panel(dashboard_id: int, panel_id: int, **kwargs) -> 
     allowed = {"title", "chart_type", "metric_query_json", "grid_x", "grid_y", "grid_w", "grid_h", "options_json"}
     updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
     if not updates:
-        return None
+        # Nothing to change: answer with the panel as it is.
+        db = await _dbcore.get_db(read_only=True)
+        try:
+            cursor = await db.execute(
+                "SELECT * FROM dashboard_panels WHERE id = ? AND dashboard_id = ?", (panel_id, dashboard_id)
+            )
+            row = await cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            await db.close()
     set_exprs = [f"{k} = ?" for k in updates]
     sql, sql_params = _safe_dynamic_update("dashboard_panels", set_exprs, list(updates.values()), "id = ?", panel_id)
     db = await _dbcore.get_db()

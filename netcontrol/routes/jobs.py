@@ -1060,6 +1060,22 @@ async def _queue_may_start_a_job() -> bool:
     return True
 
 
+def _template_changed_since_launch(job: dict, tpl: dict, variants: list[dict]) -> bool:
+    """Whether ``job`` was created with other template text than ``tpl`` and
+    its ``variants`` hold now (``template_sha256``, set by ``create_job``).
+    A job without a stored digest (created before it was recorded) runs
+    with the current text."""
+    pinned = job.get("template_sha256")
+    return bool(pinned) and pinned != db.template_text_digest(tpl, variants)
+
+
+def _template_changed_message(name: str) -> str:
+    return (
+        f'Not started: template "{name}" was changed after this job was launched. '
+        "Launch the job again to run the new text."
+    )
+
+
 async def _dependencies_of(job: dict) -> tuple[bool, dict[int, str]]:
     """What a queued job's dependencies allow: whether it still waits for
     one, and the ones that ended without success (job id -> status). A job
@@ -1263,6 +1279,9 @@ async def _start_queued_job(next_job: dict) -> bool:
             # cost ~3 database round-trips each - the launch
             # latency the operator reported.)
             variants = await db.get_template_variants(tpl["name"])
+            if _template_changed_since_launch(next_job, tpl, variants):
+                await _fail_queued_job(job_id, _template_changed_message(tpl["name"]))
+                return True
             seen_dts = {h.get("device_type") or "" for h in hosts}
             for dt in seen_dts:
                 resolved = db.resolve_variant_in_memory(tpl, variants, dt)

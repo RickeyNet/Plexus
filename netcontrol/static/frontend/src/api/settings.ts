@@ -1199,6 +1199,84 @@ export function useUpdateEventReceiverConfig() {
   });
 }
 
+// ── Listener sources (trap, syslog and flow allowlist) ─────────────────────
+
+/** `inventory`: inventory host addresses plus `extra_cidrs`; `any`: every source. */
+export type ListenerSourcePolicy = 'inventory' | 'any';
+
+/** The listeners that share the source allowlist (`netcontrol/listener_sources.py`). */
+export type ListenerName = 'trap' | 'syslog' | 'flow';
+
+/** The saved settings: the body of `PUT /api/admin/listener-sources`. */
+export interface ListenerSourceSettings {
+  policy: ListenerSourcePolicy;
+  extra_cidrs: string[];
+  /** Packets per second per source address; 0 = no limit. */
+  trap_rate_limit: number;
+  syslog_rate_limit: number;
+  flow_rate_limit: number;
+}
+
+/** One listener's drop counters since Plexus started. */
+export interface ListenerSourceStats {
+  dropped_source: number;
+  dropped_rate: number;
+  dropped_community: number;
+  dropped_v3: number;
+  tracked_sources: number;
+}
+
+/** `GET` / `PUT /api/admin/listener-sources`: the settings plus runtime state. */
+export interface ListenerSourcesState extends ListenerSourceSettings {
+  inventory_addresses: number;
+  listeners: Record<ListenerName, ListenerSourceStats>;
+}
+
+const LISTENER_SOURCES_KEY = ['admin', 'listener-sources'] as const;
+
+export function useListenerSources() {
+  return useQuery<ListenerSourcesState>({
+    queryKey: LISTENER_SOURCES_KEY,
+    queryFn: ({ signal }) => apiRequest('/admin/listener-sources', { signal }),
+    // Keeps the drop counters current while the tab is open.
+    refetchInterval: 15_000,
+  });
+}
+
+export function useUpdateListenerSources() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: ListenerSourceSettings) =>
+      apiRequest<ListenerSourcesState>('/admin/listener-sources', { method: 'PUT', body: data }),
+    onSuccess: (saved) => qc.setQueryData(LISTENER_SOURCES_KEY, saved),
+  });
+}
+
+// ── Lab image allowlist ────────────────────────────────────────────────────
+
+/** `GET` / `PUT /api/admin/lab-image-allowlist` (`netcontrol/lab_images.py`). */
+export interface LabImageAllowlist {
+  entries: string[];
+}
+
+const LAB_IMAGE_ALLOWLIST_KEY = ['admin', 'lab-image-allowlist'] as const;
+
+export function useLabImageAllowlist() {
+  return useQuery<LabImageAllowlist>({
+    queryKey: LAB_IMAGE_ALLOWLIST_KEY,
+    queryFn: ({ signal }) => apiRequest('/admin/lab-image-allowlist', { signal }),
+  });
+}
+
+export function useUpdateLabImageAllowlist() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (data: LabImageAllowlist) =>
+      apiRequest<LabImageAllowlist>('/admin/lab-image-allowlist', { method: 'PUT', body: data }),
+    onSuccess: (saved) => qc.setQueryData(LAB_IMAGE_ALLOWLIST_KEY, saved),
+  });
+}
+
 /** The stored syslog TLS server certificate (parsed). */
 export interface SyslogTlsCertificate {
   subject: string;

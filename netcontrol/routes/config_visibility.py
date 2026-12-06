@@ -131,6 +131,26 @@ def holds_mask(text: str) -> bool:
     return MASK in (text or "")
 
 
+# Stands in for the mask when a command is tested for one: a value no
+# masking rule treats as already hidden.
+_MASK_PROBE = "PlexusMaskProbe1"
+
+
+def commands_with_masked_secret(commands: Iterable[str]) -> list[str]:
+    """The ``commands`` that carry the mask where a secret belongs: text
+    copied from a masked view, which would set the secret to the mask on
+    the device. A command that only happens to hold the mask's characters
+    (a banner line, a description) is not one."""
+    found: list[str] = []
+    for command in commands:
+        if not holds_mask(command):
+            continue
+        probe = command.replace(MASK, _MASK_PROBE)
+        if mask_commands([probe]) != [probe]:
+            found.append(command)
+    return found
+
+
 def restore_masked_lines(text: str, *sources: str) -> str:
     """``text`` with each line that is the masked form of a line of one of
     ``sources`` (the stored configuration it was read from) given back as

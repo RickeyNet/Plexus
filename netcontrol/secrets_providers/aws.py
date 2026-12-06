@@ -103,6 +103,8 @@ class AwsSecretsManagerProvider(SecretsProvider):
             if self.secrets.get("session_token"):
                 session_kwargs["aws_session_token"] = self.secrets["session_token"]
         client_kwargs: dict[str, Any] = {"region_name": region}
+        # The STS call for AssumeRole goes to AWS itself, never endpoint_url.
+        sts_kwargs: dict[str, Any] = {"region_name": region}
         endpoint_url = str(self.config.get("endpoint_url") or "")
         if endpoint_url:
             if not self.config.get("access_key_id"):
@@ -120,7 +122,9 @@ class AwsSecretsManagerProvider(SecretsProvider):
             from botocore.config import Config
 
             timeout = int(self.config.get("timeout", 10))
-            client_kwargs["config"] = Config(
+            # Both clients get the same limits, so neither waits on
+            # botocore's defaults (60 s per read, several retries).
+            client_kwargs["config"] = sts_kwargs["config"] = Config(
                 connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 2, "mode": "standard"}
             )
         except ImportError:
@@ -131,7 +135,7 @@ class AwsSecretsManagerProvider(SecretsProvider):
                 assume: dict[str, Any] = {"RoleArn": self.config["role_arn"], "RoleSessionName": "plexus-secrets"}
                 if self.config.get("external_id"):
                     assume["ExternalId"] = self.config["external_id"]
-                creds = session.client("sts", region_name=region).assume_role(**assume)["Credentials"]
+                creds = session.client("sts", **sts_kwargs).assume_role(**assume)["Credentials"]
                 session = boto3.session.Session(
                     region_name=region,
                     aws_access_key_id=creds["AccessKeyId"],

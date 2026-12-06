@@ -106,6 +106,31 @@ def test_upload_rejects_duplicate_filename(image_client):
     assert "already exists" in second.json()["error"]["message"].lower()
 
 
+def test_losing_concurrent_upload_keeps_the_stored_file(image_client, monkeypatch):
+    """Two uploads of one name can both pass the early duplicate check; the
+    one whose row insert loses must leave the stored file as it was."""
+    client, images_dir = image_client
+    first = client.post(
+        "/api/upgrades/images",
+        files={"file": ("race.bin", io.BytesIO(b"first-image"), "application/octet-stream")},
+    )
+    assert first.status_code == 200, first.text
+
+    # The second request checked before the first one's row existed.
+    async def not_found_yet(_filename):
+        return None
+
+    monkeypatch.setattr(upgrades.db, "get_upgrade_image_by_filename", not_found_yet)
+    second = client.post(
+        "/api/upgrades/images",
+        files={"file": ("race.bin", io.BytesIO(b"second-image-longer"), "application/octet-stream")},
+    )
+
+    assert second.status_code == 409, second.text
+    assert (images_dir / "race.bin").read_bytes() == b"first-image"
+    assert sorted(p.name for p in images_dir.iterdir()) == ["race.bin"]
+
+
 def test_upload_rejects_invalid_filename(image_client):
     client, images_dir = image_client
     resp = client.post(

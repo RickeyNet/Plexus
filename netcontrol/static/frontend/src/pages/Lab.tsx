@@ -875,6 +875,10 @@ function RuntimeCard({ deviceId }: { deviceId: number }) {
               onChange={(e) => setImage(e.target.value)}
               placeholder="e.g. frrouting/frr:latest, ceos:4.30.0F, ghcr.io/nokia/srlinux:latest"
             />
+            <div className="form-help">
+              Users who are not admins can deploy only images on the lab image allowlist, which admins edit under
+              Settings &gt; Lab Images.
+            </div>
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor="rt-cred">

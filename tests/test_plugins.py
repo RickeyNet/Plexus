@@ -464,6 +464,50 @@ def test_plugin_migration_outside_namespace_is_refused(bad_migrations):
     assert cols == []
 
 
+@pytest.fixture
+def half_done_migrations(tmp_path, monkeypatch):
+    pkg = tmp_path / "plexus_half_plugin_migs"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "0001_half_done.py").write_text(
+        textwrap.dedent(
+            """
+            VERSION = 1
+            DESCRIPTION = "writes, then fails"
+
+            async def up(db):
+                await db.execute("CREATE TABLE plugin_half_rows (id INTEGER PRIMARY KEY)")
+                await db.execute("INSERT INTO plugin_half_rows (id) VALUES (1)")
+                raise RuntimeError("second step failed")
+            """
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    yield "plexus_half_plugin_migs"
+    for mod in [m for m in sys.modules if m.startswith("plexus_half_plugin_migs")]:
+        del sys.modules[mod]
+
+
+def test_a_failed_migration_leaves_nothing_pending_on_the_connection(half_done_migrations):
+    async def run() -> bool:
+        conn = await db.get_db()
+        try:
+            with pytest.raises(RuntimeError, match="second step failed"):
+                await run_plugin_migrations(conn, "half", half_done_migrations, "plugin_half_")
+            still_open = conn.in_transaction
+            # A caller that commits on the same connection afterwards keeps none of it.
+            await conn.commit()
+            return still_open
+        finally:
+            await conn.close()
+
+    assert asyncio.run(run()) is False
+    tables = asyncio.run(_fetch("SELECT 1 FROM information_schema.tables WHERE table_name = 'plugin_half_rows'"))
+    assert tables == []
+    assert asyncio.run(_fetch("SELECT 1 FROM plugin_schema_migrations WHERE plugin = 'half'")) == []
+
+
 def test_failed_migration_marks_plugin_failed(bad_migrations):
     reg = PluginRegistry()
     reg.register(_plugin("bad", migrations=bad_migrations))

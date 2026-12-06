@@ -21,6 +21,7 @@ import json
 import os
 import re
 import socket
+import tempfile
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1067,6 +1068,15 @@ async def upload_image(request: Request):
         return await _store_uploaded_image(request, file)
 
 
+def _remove_partial_upload(path: str) -> None:
+    """Remove a temporary upload file, logging (not raising) a failure."""
+    if os.path.isfile(path):
+        try:
+            os.remove(path)
+        except OSError as exc:
+            LOGGER.warning("Failed to remove partial upload %s: %s", path, exc)
+
+
 async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     session = _get_session(request)
     user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
@@ -1091,15 +1101,23 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             f'An image named "{filename}" already exists. Delete it first or rename the file.',
         )
 
-    dest = os.path.join(SOFTWARE_IMAGES_DIR, filename)
-
     # Stream to disk and compute MD5, enforcing size limit.  MD5 is the
     # checksum IOS-XE's `verify /md5` reports, so it must be MD5; it is an
     # integrity check against the vendor image, not a security primitive.
+    #
+    # Each request writes its own temporary file in the images directory
+    # and moves it to the final name only after its row insert succeeds, so
+    # a concurrent upload of the same name never truncates or deletes the
+    # file a stored image row points to.
     md5 = hashlib.md5(usedforsecurity=False)
     size = 0
     try:
-        with open(dest, "wb") as f:
+        handle, upload_path = tempfile.mkstemp(prefix=".upload-", suffix=".partial", dir=SOFTWARE_IMAGES_DIR)
+    except OSError:
+        LOGGER.exception("Failed to create a temporary file for image %s", filename)
+        raise HTTPException(503, _storage_unavailable_detail("store"))
+    try:
+        with os.fdopen(handle, "wb") as f:
             while True:
                 chunk = await file.read(8 * 1024 * 1024)
                 if not chunk:
@@ -1113,20 +1131,14 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
                 f.write(chunk)
                 md5.update(chunk)
     except HTTPException:
-        if os.path.isfile(dest):
-            try:
-                os.remove(dest)
-            except OSError:
-                LOGGER.warning("Failed to remove partial upload %s", dest, exc_info=True)
+        _remove_partial_upload(upload_path)
         raise
     except OSError:
-        if os.path.isfile(dest):
-            try:
-                os.remove(dest)
-            except OSError as exc:
-                LOGGER.debug("Failed to remove partial upload %s: %s", dest, exc)
+        _remove_partial_upload(upload_path)
         LOGGER.exception("Failed to write image file %s", filename)
         raise HTTPException(503, _storage_unavailable_detail("store"))
+    # The file that becomes the stored image once the row is recorded.
+    stored_from = upload_path
 
     md5_hash = md5.hexdigest()
     original_name = filename
@@ -1146,20 +1158,25 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
     # APC Smart-UPS firmware: an .enc file, or a vendor .zip holding one
     # (extracted here). Its UPS ID is the model pattern a UPS matches on.
     try:
-        ups = await asyncio.to_thread(apc_upgrade.prepare_uploaded_image, dest, filename, SOFTWARE_IMAGES_DIR)
+        ups = await asyncio.to_thread(apc_upgrade.prepare_uploaded_image, upload_path, filename, SOFTWARE_IMAGES_DIR)
     except (ValueError, OSError) as exc:
-        os.remove(dest)
+        _remove_partial_upload(upload_path)
         raise HTTPException(400, str(exc)) from exc
     if ups is not None:
         if ups.filename != filename and await db.get_upgrade_image_by_filename(ups.filename):
             ups.discard()
+            _remove_partial_upload(upload_path)
             raise HTTPException(
                 409, f'An image named "{ups.filename}" already exists. Delete it first or rename the file.'
             )
-        ups.commit()
-        dest, filename, size, md5_hash = ups.final_path, ups.filename, ups.size, ups.md5_hash
+        if ups.staged_path:
+            # A zip upload: the .enc extracted from it is stored, not the zip.
+            _remove_partial_upload(upload_path)
+            stored_from = ups.staged_path
+        filename, size, md5_hash = ups.filename, ups.size, ups.md5_hash
         version, model_pattern = ups.image.version, ups.image.ups_id
         platform, notes = apc_upgrade.IMAGE_PLATFORM, ups.notes
+    dest = os.path.join(SOFTWARE_IMAGES_DIR, filename)
 
     try:
         image_id = await db.create_upgrade_image(
@@ -1174,11 +1191,9 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             uploaded_by=user,
         )
     except Exception as exc:
-        if os.path.isfile(dest):
-            try:
-                os.remove(dest)
-            except OSError as rm_err:
-                LOGGER.debug("Failed to remove partial upload %s: %s", dest, rm_err)
+        # Only this request's own temporary file is removed: when another
+        # upload of the same name won the insert, its file stays in place.
+        _remove_partial_upload(stored_from)
         if db._is_unique_violation(exc):
             raise HTTPException(
                 409,
@@ -1186,6 +1201,13 @@ async def _store_uploaded_image(request: Request, file: UploadFile) -> dict:
             )
         LOGGER.exception("Failed to record uploaded image %s", filename)
         raise HTTPException(500, "Image upload failed")
+    try:
+        os.replace(stored_from, dest)
+    except OSError:
+        _remove_partial_upload(stored_from)
+        await db.delete_upgrade_image(image_id)
+        LOGGER.exception("Failed to move uploaded image %s into place", filename)
+        raise HTTPException(503, _storage_unavailable_detail("store"))
 
     await _audit("upgrades", "image_upload", user=user, detail=f"Uploaded {filename} ({size} bytes, md5={md5_hash})")
     LOGGER.info("Image uploaded: %s (%s bytes) by %s", filename, size, user)
@@ -3420,6 +3442,16 @@ async def _connect_device(ip, credentials, options, retries=1, device_type="cisc
     raise ConnectionError(f"Failed to connect to {ip} after {retries} attempts: {last_err}")
 
 
+async def _disconnect_quietly(conn, ip) -> None:
+    """Close a device session if one is open; a failed logout is logged only."""
+    if conn is None:
+        return
+    try:
+        await asyncio.to_thread(conn.disconnect)
+    except Exception as exc:
+        LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
+
+
 def _resolve_image(model, image_map):
     """Match a model string against the image map patterns."""
     if not model:
@@ -4112,6 +4144,7 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
                 f"SCP error after {elapsed / 60:.1f} minutes: {transfer_err or 'unknown'} - verifying flash...",
                 host=ip,
             )
+            verify_conn = None
             try:
                 verify_conn = await _connect_device(ip, credentials, options, retries=1, device_type=device_type)
                 exists = await asyncio.to_thread(_check_image_exists, verify_conn, image_name, dest_path)
@@ -4173,25 +4206,17 @@ async def _device_transfer(campaign_id, dev, credentials, image_map, options):
                             await _emit(
                                 campaign_id, dev_id, "error", f"Pre-stage (install add) failed: {prestage_err}", host=ip
                             )
-                            try:
-                                await asyncio.to_thread(verify_conn.disconnect)
-                            except Exception as exc:
-                                LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                             return
                         await db.update_upgrade_device(dev_id, transfer_status="completed", phase="transfer_done")
                         await _emit_device_status(campaign_id, dev_id, transfer_status="completed")
                         await _emit(campaign_id, dev_id, "success", "Transfer phase complete", host=ip)
-                    try:
-                        await asyncio.to_thread(verify_conn.disconnect)
-                    except Exception as exc:
-                        LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                     return
-                try:
-                    await asyncio.to_thread(verify_conn.disconnect)
-                except Exception as exc:
-                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
             except Exception:
                 await _emit(campaign_id, dev_id, "warn", "Could not reconnect to verify flash", host=ip)
+            finally:
+                # The verification session is closed on every path, also
+                # when a step above raised.
+                await _disconnect_quietly(verify_conn, ip)
 
             err_detail = f"SCP transfer failed: {transfer_err}" if transfer_err else "SCP transfer failed"
             await db.update_upgrade_device(dev_id, transfer_status="failed", phase="failed", error_message=err_detail)
@@ -4244,6 +4269,8 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
         await _emit(campaign_id, dev_id, "error", f"Connection failed: {e}", host=ip)
         return
 
+    # The session opened after the reload, closed in ``finally`` below.
+    new_conn = None
     try:
         await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
         device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
@@ -4597,10 +4624,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                     verify_status="failed",
                                     error_message=msg,
                                 )
-                                try:
-                                    await asyncio.to_thread(new_conn.disconnect)
-                                except Exception as exc:
-                                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                                 return
                             await _emit(
                                 campaign_id, dev_id, "success", "Standby is STANDBY HOT - safe to commit", host=ip
@@ -4634,10 +4657,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                 status_keys=("activate_status", "verify_status"),
                                 current_version=running_version,
                             )
-                            try:
-                                await asyncio.to_thread(new_conn.disconnect)
-                            except Exception as exc:
-                                LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                             return
 
                         # Commit the install to make the new version permanent.
@@ -4693,10 +4712,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                     verify_status="failed",
                                     error_message=msg,
                                 )
-                                try:
-                                    await asyncio.to_thread(new_conn.disconnect)
-                                except Exception as exc:
-                                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                                 return
 
                             # Re-verify AFTER commit: a "successful" commit
@@ -4726,10 +4741,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                     verify_status="failed",
                                     error_message=msg,
                                 )
-                                try:
-                                    await asyncio.to_thread(new_conn.disconnect)
-                                except Exception as exc:
-                                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                                 return
                             running_version = post_commit_version
 
@@ -4748,10 +4759,6 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                                     status_keys=("activate_status", "verify_status"),
                                     current_version=running_version,
                                 )
-                                try:
-                                    await asyncio.to_thread(new_conn.disconnect)
-                                except Exception as exc:
-                                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                                 return
 
                         await _emit(
@@ -4799,16 +4806,8 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
                             verify_status="failed",
                             error_message=f"Version mismatch: {running_version}{suffix}",
                         )
-                        try:
-                            await asyncio.to_thread(new_conn.disconnect)
-                        except Exception as exc:
-                            LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
                         return
 
-                try:
-                    await asyncio.to_thread(new_conn.disconnect)
-                except Exception as exc:
-                    LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
             else:
                 # A switch that is slow to answer is usually still booting
                 # or upgrading firmware; a power cycle then is what corrupts
@@ -4837,6 +4836,7 @@ async def _device_activate(campaign_id, dev, credentials, image_map, options):
             await asyncio.to_thread(conn.disconnect)
         except Exception as exc:
             LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
+        await _disconnect_quietly(new_conn, ip)
 
 
 # ── VERIFY ──────────────────────────────────────────────────────────────────

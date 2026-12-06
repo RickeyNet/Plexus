@@ -145,3 +145,43 @@ def test_execute_pushes_the_commands_as_written_and_logs_them_masked(env, monkey
     assert job["status"] == "completed", job["output"]
     assert "snmp-server community " in job["output"]
     assert _leaked(job["output"]) == [], "deployment log listed the commands with their secrets"
+
+
+def test_create_refuses_a_command_copied_from_a_masked_view(env):
+    """A masked command typed back in would set the secret to the mask on
+    the device: the plan is refused and nothing is stored."""
+    from netcontrol.routes.config_visibility import commands_with_masked_secret
+
+    dep_id = _deployment(env, "admin")
+    reader = user_client(env["admin"], "deploy-copier", features=["deployments"])
+    row = next(d for d in reader.get("/api/deployments").json() if d["id"] == dep_id)
+    masked = row["proposed_commands"].split("\n")
+    assert len(commands_with_masked_secret(masked)) == 3
+
+    body = {
+        "name": "copied-change",
+        "group_id": env["gid"],
+        "credential_id": env["cred_id"],
+        "host_ids": [env["host_id"]],
+        "proposed_commands": masked,
+    }
+    before = len(env["admin"].get("/api/deployments").json())
+    resp = env["admin"].post("/api/deployments", json=body)
+    assert resp.status_code == 422, resp.text
+    assert "3 commands" in resp.json()["error"]["message"]
+    assert len(env["admin"].get("/api/deployments").json()) == before
+
+
+def test_a_command_that_only_holds_the_mask_characters_is_no_masked_secret():
+    from netcontrol.mcp.redact import MASK
+    from netcontrol.routes.config_visibility import commands_with_masked_secret
+
+    plain = [
+        f"banner motd ^C {MASK} authorized use only {MASK} ^C",
+        f" description uplink {MASK}",
+        "hostname edge-sw1",
+    ]
+    assert commands_with_masked_secret(plain) == []
+    assert commands_with_masked_secret([f"no snmp-server community {MASK} RO"]) == [
+        f"no snmp-server community {MASK} RO"
+    ]

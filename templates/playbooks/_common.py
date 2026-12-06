@@ -209,17 +209,18 @@ async def connect_device(
         except Exception as exc:  # noqa: BLE001
             events.append(pb.log_error(f"Post-connect error for {ip}: {exc}", host=hostname))
             try:
-                conn.disconnect()
+                await asyncio.to_thread(conn.disconnect)
             finally:
                 conn = None
 
     try:
         yield conn, events
     finally:
-        # Always release the SSH session, even if the caller raised.
+        # Always release the SSH session, even if the caller raised. The
+        # logout waits on the device, so it runs on a worker thread too.
         if conn is not None:
             try:
-                conn.disconnect()
+                await asyncio.to_thread(conn.disconnect)
             except Exception:  # noqa: BLE001 - disconnect failures are non-fatal
                 pass
 

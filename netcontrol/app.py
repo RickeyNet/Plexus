@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import difflib
-import hashlib
 import ipaddress
 import json
 import os
@@ -42,7 +41,7 @@ import asyncpg
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 
-from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_sources, syslog_tls
+from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_sources, password_hashing, syslog_tls
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
@@ -649,10 +648,8 @@ _csrf_serializer = URLSafeTimedSerializer(_secret_key + "-csrf")
 
 
 def _hash_password(password: str, salt: str = "") -> str:
-    # Use PBKDF2 with 600 000 iterations (OWASP recommendation) instead of
-    # a single SHA-256 round.  Existing hashes are 64-char hex (SHA-256);
-    # new hashes are 128-char hex (PBKDF2-SHA-256, 64-byte dk).
-    return hashlib.pbkdf2_hmac("sha256", password.encode(), f"{salt}:".encode(), 600_000, dklen=64).hex()
+    # PBKDF2-SHA256, 600 000 iterations (netcontrol.password_hashing).
+    return password_hashing.hash_password(password, salt)
 
 
 def _bootstrap_admin_username() -> str:
@@ -860,7 +857,11 @@ async def verify_user(username: str, password: str) -> dict | None:
     # PBKDF2 with 600k iterations is deliberately expensive (~200-500ms CPU);
     # run it off the event loop so a login burst can't stall every other request.
     computed = await asyncio.to_thread(_hash_password, password, salt)
-    if user and secrets.compare_digest(computed, user["password_hash"]) and not (user.get("auth_provider") or ""):
+    if (
+        user
+        and password_hashing.stored_hash_matches(computed, user["password_hash"])
+        and not (user.get("auth_provider") or "")
+    ):
         return user
     return None
 

@@ -719,6 +719,35 @@ async def run_config_backup_policy_now(policy_id: int, request: Request):
         _running_policies.discard(policy_id)
 
 
+def _push_backup_config(host: dict, cred: dict, config_text: str) -> None:
+    """Blocking: push a backed-up configuration to a device over SSH.
+
+    The login and the push get the same explicit limits as the job tasks'
+    device sessions, so an unresponsive device fails the request instead of
+    holding a worker thread on Netmiko's defaults; the session is closed on
+    every path."""
+    import netmiko
+    from routes.crypto import decrypt
+    from templates.playbooks._common import COMMAND_READ_TIMEOUT, DEFAULT_BANNER_TIMEOUT, DEFAULT_TIMEOUT
+
+    device = {
+        "device_type": host.get("device_type", "cisco_ios"),
+        "host": host["ip_address"],
+        "username": cred["username"],
+        "password": decrypt(cred["password"]),
+        "secret": decrypt(cred.get("secret", "")),
+        "timeout": DEFAULT_TIMEOUT,
+        "banner_timeout": DEFAULT_BANNER_TIMEOUT,
+    }
+    net_connect = netmiko.ConnectHandler(**device)
+    try:
+        if device["secret"]:
+            net_connect.enable()
+        net_connect.send_config_set(config_text.splitlines(), read_timeout=COMMAND_READ_TIMEOUT)
+    finally:
+        net_connect.disconnect()
+
+
 @router.post("/api/config-backups/restore")
 @scoped("backup")
 async def restore_config_from_backup(body: ConfigBackupRestoreRequest, request: Request):
@@ -738,29 +767,8 @@ async def restore_config_from_backup(body: ConfigBackupRestoreRequest, request: 
         raise HTTPException(status_code=400, detail="This device type has no command line: nothing can be pushed to it")
     cred = await require_credential_access(body.credential_id, session=_get_session(request))
 
-    # Push config
-    import netmiko
-    from routes.crypto import decrypt
-
-    def _push_config():
-        device = {
-            "device_type": host.get("device_type", "cisco_ios"),
-            "host": host["ip_address"],
-            "username": cred["username"],
-            "password": decrypt(cred["password"]),
-            "secret": decrypt(cred.get("secret", "")),
-        }
-        net_connect = netmiko.ConnectHandler(**device)
-        try:
-            if device["secret"]:
-                net_connect.enable()
-            config_lines = backup["config_text"].splitlines()
-            net_connect.send_config_set(config_lines)
-        finally:
-            net_connect.disconnect()
-
     try:
-        await asyncio.to_thread(_push_config)
+        await asyncio.to_thread(_push_backup_config, host, cred, backup["config_text"])
     except Exception as exc:
         LOGGER.error("Config restore push failed for host %s backup %s: %s", host["ip_address"], body.backup_id, exc)
         raise HTTPException(status_code=502, detail="Config push failed - see server logs for details")

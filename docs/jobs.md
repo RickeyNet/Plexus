@@ -160,7 +160,9 @@ always have it) opens the **Approvals** tab. It lists the jobs waiting for
 them, oldest first, with the task, targets, mode (dry run or commit), inputs
 and requester. Type an optional comment and choose:
 
-- **Approve**: the job moves to `queued` and runs like any other job.
+- **Approve**: the job moves to `queued` and runs like any other job. If its
+  instruction set changes after launch, the job is not run (see
+  [Launching a job](#launching-a-job)).
 - **Deny**: after you confirm, the job ends as `denied` and never runs. The
   requester can **Retry** it, which asks for approval again.
 
@@ -338,6 +340,18 @@ Python tasks with `dry_run` set and Ansible tasks with `--check --diff`.
 **Run and commit** asks you to confirm first, because the job changes the
 devices. A task whose code cannot preview (`supports_dry_run = False`) shows
 only **Run and commit**, with a warning. After launch the job output opens.
+
+A job runs only the instruction text it was launched with. When the job is
+created (launched, retried, run live, or started from a ChatOps preset) it
+stores a fingerprint of its instruction set: the selected body and every
+device-type variant of the same name. If anyone changes that text before
+the job starts (while it waits in the queue, for a dependency or for
+approval), the queue does not run it. The job ends as `failed` with the line
+`Not started: template "<name>" was changed after this job was launched.
+Launch the job again to run the new text.`, and the next queued job starts.
+**Retry** creates a new job that stores the current text. Jobs created
+before this check existed run with the text the instruction set holds when
+they start.
 
 ## Watching a job
 

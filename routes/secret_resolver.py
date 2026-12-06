@@ -99,6 +99,41 @@ async def saving_user(request: Any) -> SecretUser:
     return await user_permissions(session)
 
 
+def saving_username(request: Any) -> str | None:
+    """The username recorded as the saver of text sent through ``request``
+    (a template's or playbook's ``updated_by``): the signed-in user, or the
+    API token's reserved name ``api-token`` for a token caller, as jobs
+    record their launcher. ``None`` without a request or session: nothing
+    is recorded."""
+    if request is None:
+        return None
+    from netcontrol.routes.shared import request_session
+
+    session = request_session(request)
+    return str(session["user"]) if session and session.get("user") else None
+
+
+def referenced_secret_names(texts: Iterable[str], *, names: Iterable[str] = ()) -> set[str]:
+    """The secret variables ``texts`` reference as ``{{secret.NAME}}`` (the
+    parser ``resolve_secrets`` substitutes with), plus the bare ``names``."""
+    wanted = extract_secret_names([t for t in texts if isinstance(t, str)])
+    wanted |= {n for n in names if isinstance(n, str) and n}
+    return wanted
+
+
+def schema_secret_references(schema: list | None) -> tuple[list[str], list[str]]:
+    """What a playbook's input schema can make a job resolve: the schema as
+    text (any ``{{secret.NAME}}`` in it) and the bare secret names given as
+    the default of a ``secret`` field, as ``(texts, names)`` for
+    ``referenced_secret_names`` and ``require_usable_secret_references``."""
+    if not schema:
+        return [], []
+    defaults = [
+        str(f.get("default")) for f in schema if isinstance(f, dict) and f.get("type") == "secret" and f.get("default")
+    ]
+    return [json.dumps(schema)], defaults
+
+
 async def refused_secret_references(texts: Iterable[str], user: SecretUser, *, names: Iterable[str] = ()) -> list[str]:
     """The secret variables referenced in ``texts`` as ``{{secret.NAME}}``
     (the parser ``resolve_secrets`` substitutes with), plus the bare
@@ -109,8 +144,7 @@ async def refused_secret_references(texts: Iterable[str], user: SecretUser, *, n
     rule and may name a secret that is yet to be created."""
     if user is None or user[0] == "admin":
         return []
-    wanted = extract_secret_names([t for t in texts if isinstance(t, str)])
-    wanted |= {n for n in names if isinstance(n, str) and n}
+    wanted = referenced_secret_names(texts, names=names)
     refused: list[str] = []
     for name in sorted(wanted):
         row = await db.get_secret_variable_by_name(name)

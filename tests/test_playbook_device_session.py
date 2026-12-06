@@ -60,6 +60,7 @@ class FakeConn:
         self.failures: dict[str, list[str]] = {}
         self.disconnected = False
         self.enable_check_threads: list[int] = []
+        self.disconnect_threads: list[int] = []
 
     def device_sends(self, text: str) -> None:
         if self.log is not None:
@@ -98,6 +99,8 @@ class FakeConn:
         return self._call("save_config", None, {})
 
     def disconnect(self) -> None:
+        # The logout waits on the device: it must not run on the event loop.
+        self.disconnect_threads.append(threading.get_ident())
         self.disconnected = True
 
 
@@ -489,6 +492,26 @@ async def test_closing_the_session_early_during_a_step_leaves_nothing_running(de
 async def test_enable_mode_check_does_not_block_the_event_loop(device):
     await _session(_show_version)
     threads = device.conn.enable_check_threads
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_logout_does_not_block_the_event_loop(device):
+    await _session(_show_version)
+    threads = device.conn.disconnect_threads
+    assert threads and threading.get_ident() not in threads
+
+
+async def test_logout_after_a_post_connect_error_does_not_block_the_event_loop(device):
+    def no_prompt() -> str:
+        raise OSError("socket closed")
+
+    device.prepare = staticmethod(lambda conn: setattr(conn, "find_prompt", no_prompt))
+
+    events = await _session(_show_version)
+
+    assert [e.level for e in events] == ["error"]
+    assert "Post-connect error" in events[0].message
+    threads = device.conn.disconnect_threads
     assert threads and threading.get_ident() not in threads
 
 

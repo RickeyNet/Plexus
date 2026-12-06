@@ -31,11 +31,13 @@ has its own guide, this page gives a short summary and the link.
 | **Monitoring** | Polling switch, interval, retention, CPU and memory thresholds, alert escalation |
 | **NetFlow** | The NetFlow, IPFIX and sFlow collector |
 | **Syslog & Traps** | The receivers for device syslog messages (UDP, TCP and TLS) and SNMP traps, the syslog TLS certificate, and what a received syslog message triggers |
+| **Listener Sources** | Which source addresses the syslog, trap and flow listeners accept, their per-source rate limits and drop counters |
 | **Notifications** | Alert notification channels |
 | **Features** | Which features appear in the navigation |
 | **Custom Fields & Tags** | Extra fields and tags for hosts, groups and IPAM prefixes |
 | **Device Model** | Manufacturers, device types, roles and lifecycle statuses |
 | **AI Access** | The read-only MCP endpoint and its tokens |
+| **Lab Images** | The container images users who are not admins may deploy in the Lab |
 | **ChatOps** | Slack, Webex and Teams bots, Matrix and Session relays, user mappings, job presets and the command log ([chatops.md](chatops.md)) |
 | **System** | Version, updates and job history retention |
 
@@ -517,7 +519,14 @@ provider's default role is `admin`, and while the session cookie is issued
 without `Secure`. It also names the secret variables that have nothing
 ticked under **Usable by**, which every user who can run a job may use
 ([jobs.md](jobs.md#who-may-use-a-secret-variable)); the first ten names
-are listed and the rest counted. In the same way it names the active AI
+are listed and the rest counted. It names the instruction sets (templates)
+and playbooks that reference a secret variable with a **Usable by** rule
+but have no recorded saver: they were saved before a save checked that the
+person saving may use every secret the text names, so nobody knows whether
+that was allowed. Open and save each one (an instruction set's body, or a
+playbook's inputs): the save runs that check and records you as the saver,
+and the row is no longer named. Rows a Git source owns are not named. In
+the same way it names the active AI
 access tokens that have no expiry date
 ([ai-access.md](ai-access.md#creating-and-revoking-tokens)).
 `cookies.session_cookie_secure` is the flag the cookie really carries
@@ -687,25 +696,35 @@ changed here needs the matching container port in `docker-compose.yml`, and
 the firewall must let the devices reach the host port
 ([deploy/FIREWALL.md](../deploy/FIREWALL.md)).
 
-#### Listener sources
+### Listener sources
 
 UDP source addresses can be forged, so the trap receiver, the syslog
 receiver and the flow collector share one source allowlist and a
-per-source rate limit (`netcontrol/listener_sources.py`):
+per-source rate limit (`netcontrol/listener_sources.py`). Set them on the
+**Listener Sources** tab (under **Monitoring**, below **Syslog & Traps**)
+and choose **Save Listener Sources**; they apply to the next datagram,
+without a restart.
 
-| Setting | Default | Meaning |
+| Field (API key) | Default | Meaning |
 |---|---|---|
-| `policy` | `inventory` | `inventory`: a datagram is processed only when its source is an inventory host address (a host's primary IP or a recorded interface IP). `any`: every source, as before. |
-| `extra_cidrs` | none | Networks (or single addresses) accepted in addition to the inventory hosts, up to 256. For a flow exporter or firewall that is not an inventory host. |
-| `trap_rate_limit` | 100 | SNMP trap datagrams per second per source address. |
-| `syslog_rate_limit` | 1000 | Syslog datagrams per second per source address. |
-| `flow_rate_limit` | 5000 | NetFlow / IPFIX / sFlow datagrams per second per source address. |
+| **Accept datagrams from** (`policy`) | **Inventory hosts and extra networks** (`inventory`) | `inventory`: a datagram is processed only when its source is an inventory host address (a host's primary IP or a recorded interface IP) or is in **Extra networks**. **Any source** (`any`): every source, as before. |
+| **Extra networks** (`extra_cidrs`) | none | One IP address or network per line, accepted in addition to the inventory hosts, up to 256. For a flow exporter, firewall or log relay that is not an inventory host. |
+| **SNMP traps** (`trap_rate_limit`) | 100 | SNMP trap datagrams per second per source address. |
+| **Syslog** (`syslog_rate_limit`) | 1000 | Syslog datagrams per second per source address. |
+| **NetFlow / IPFIX / sFlow** (`flow_rate_limit`) | 5000 | NetFlow / IPFIX / sFlow datagrams per second per source address. |
 
-A rate limit of 0 turns it off. A source may send a burst of two seconds'
-worth of its limit. The settings have no Settings tab field yet: read and
-change them with `GET` / `PUT /api/admin/listener-sources` (admin only; a
-field left out keeps its saved value, an invalid network or policy is
-refused with 422, and every change is audited as
+A rate limit of 0 turns it off; the largest is 1,000,000. A source may
+send a burst of two seconds' worth of its limit. The tab checks each
+network and rate limit before it saves, warns when **Any source** is
+chosen or when no inventory address and no extra network is known (every
+datagram would be dropped), and shows the number of inventory host
+addresses known now. A network with host bits set (`192.0.2.5/24`) is
+saved as its network (`192.0.2.0/24`).
+
+The same settings are read and changed with `GET` /
+`PUT /api/admin/listener-sources` (admin only; a field left out keeps its
+saved value, an invalid network or policy is refused with 422, and every
+change, from the tab or the API, is audited as
 `listener_sources.updated`):
 
 ```bash
@@ -732,7 +751,10 @@ level). They are in the GET response above, in
 `GET /api/admin/metrics/receivers/config` (`syslog_dropped_source`,
 `trap_dropped_rate`, `trap_dropped_community`, `trap_dropped_v3`, ...) and
 in the flow
-collector's `GET /api/flows/status` and `/api/admin/flows/config`. Drops are
+collector's `GET /api/flows/status` and `/api/admin/flows/config`. The
+**Dropped since Plexus started** table of the **Listener Sources** tab shows
+them per listener (refreshed every 15 seconds), with a count above zero
+marked, and the number of source addresses the rate limit tracks. Drops are
 logged at warning level at most once a minute per listener, with the count
 since the last line.
 
@@ -740,8 +762,9 @@ since the last line.
 A device that sends syslog, traps or flows from an address Plexus does not
 know (not its primary IP and not a recorded interface IP) is silent after
 the upgrade until its address is added to the host (or recorded by
-discovery), its network is added to `extra_cidrs`, or `policy` is set to
-`any`. The drop counters and the log line name the case.
+discovery), its network is added to **Extra networks**, or **Accept
+datagrams from** is set to **Any source**. The drop counters and the log
+line name the case.
 
 ### Notifications
 
@@ -774,6 +797,13 @@ today to at most 365 days from today; an expired token cannot be changed,
 create a new one instead. On upgrade, every active token that had no expiry
 date gets one 90 days from the day of the upgrade. See
 [ai-access.md](ai-access.md).
+
+### Lab Images
+
+The lab image allowlist: the container images users who are not admins
+may deploy as live Lab devices and topologies, one entry per line. Choose
+**Save Allowlist** to store it. See
+[lab-mode.md](lab-mode.md#lab-image-allowlist) for what an entry matches.
 
 ### System
 

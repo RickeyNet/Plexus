@@ -35,6 +35,19 @@ def test_evaluator_refuses_more_than_the_step_budget():
     assert result == [8.0] * points
 
 
+def test_numeric_literals_are_read_as_finite_numbers():
+    assert cdef.evaluate_cdef_expression("a,-0.5,*", {"a": [4.0]}) == [-2.0]
+    assert cdef.evaluate_cdef_expression("a,1e3,+", {"a": [1.0]}) == [1001.0]
+    # A digit that float() cannot read is an unknown token, skipped.
+    assert cdef.evaluate_cdef_expression("a,²", {"a": [3.0]}) == [3.0]
+
+
+@pytest.mark.parametrize("literal", ["inf", "-Infinity", "nan", "1e999"])
+def test_a_literal_that_is_not_finite_is_refused(literal):
+    with pytest.raises(ValueError, match="not a finite number"):
+        cdef.evaluate_cdef_expression(f"a,{literal},+", {"a": [1.0]})
+
+
 async def test_route_answers_400_for_an_over_budget_expression():
     # Every field is inside its own limit; only the product is too large.
     body = cdef.CdefEvaluateRequest(expression=",".join(["a"] * 500), data={"a": [1.0] * 1000})

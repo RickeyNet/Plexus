@@ -36,6 +36,8 @@ __all__ = [
     "create_template",
     "update_template",
     "get_template_variants",
+    "get_template_digest",
+    "template_text_digest",
     "resolve_template_for_device_type",
     "resolve_variant_in_memory",
     "delete_template",
@@ -110,12 +112,16 @@ async def create_playbook(
     input_schema: list[dict] | None = None,
     permissions: dict | None = None,
     approval_required: bool = False,
+    updated_by: str | None = None,
 ) -> int:
+    """Store a new playbook. ``updated_by``: the username that saved it (the
+    API token's reserved name for a token caller); ``None`` for a playbook
+    the server adds itself."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             "INSERT INTO playbooks (name, filename, description, tags, content, type, input_schema, permissions,"
-            " approval_required) VALUES (?,?,?,?,?,?,?,?,?)",
+            " approval_required, updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 name,
                 filename,
@@ -126,6 +132,7 @@ async def create_playbook(
                 json.dumps(input_schema or []),
                 json.dumps(permissions or {}),
                 1 if approval_required else 0,
+                updated_by,
             ),
         )
         await db.commit()
@@ -164,8 +171,10 @@ async def update_playbook(
     input_schema: list[dict] | None = None,
     permissions: dict | None = None,
     approval_required: bool | None = None,
+    updated_by: str | None = None,
 ):
-    """Update playbook fields. None values are not updated."""
+    """Update playbook fields. None values are not updated. ``updated_by``:
+    the username that saved the change (see ``create_playbook``)."""
     db = await _dbcore.get_db()
     try:
         updates = []
@@ -198,6 +207,9 @@ async def update_playbook(
         if approval_required is not None:
             updates.append("approval_required = ?")
             params.append(1 if approval_required else 0)
+        if updated_by is not None:
+            updates.append("updated_by = ?")
+            params.append(updated_by)
 
         if updates:
             updates.append("updated_at = NOW()::text")
@@ -248,12 +260,17 @@ async def get_template(template_id: int) -> dict | None:
         await db.close()
 
 
-async def create_template(name: str, content: str, description: str = "", device_type: str = "") -> int:
+async def create_template(
+    name: str, content: str, description: str = "", device_type: str = "", *, updated_by: str | None = None
+) -> int:
+    """Store a template row. ``updated_by``: the username that saved it (the
+    API token's reserved name for a token caller); ``None`` for a template
+    the server adds itself."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            "INSERT INTO templates (name, device_type, content, description) VALUES (?,?,?,?)",
-            (name, device_type, content, description),
+            "INSERT INTO templates (name, device_type, content, description, updated_by) VALUES (?,?,?,?,?)",
+            (name, device_type, content, description, updated_by),
         )
         await db.commit()
         return cursor.lastrowid
@@ -261,13 +278,24 @@ async def create_template(name: str, content: str, description: str = "", device
         await db.close()
 
 
-async def update_template(template_id: int, name: str, content: str, description: str = "", device_type: str = ""):
+async def update_template(
+    template_id: int,
+    name: str,
+    content: str,
+    description: str = "",
+    device_type: str = "",
+    *,
+    updated_by: str | None = None,
+):
+    """Replace a template row. ``updated_by``: as for ``create_template``;
+    ``None`` keeps the recorded saver."""
     db = await _dbcore.get_db()
     try:
         await db.execute(
             """UPDATE templates SET name=?, device_type=?, content=?,
-               description=?, updated_at=datetime('now') WHERE id=?""",
-            (name, device_type, content, description, template_id),
+               description=?, updated_by=COALESCE(?, updated_by),
+               updated_at=datetime('now') WHERE id=?""",
+            (name, device_type, content, description, updated_by, template_id),
         )
         await db.commit()
     finally:
@@ -287,6 +315,31 @@ async def get_template_variants(name: str) -> list[dict]:
         return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+
+
+def template_text_digest(base: dict, variants: list[dict]) -> str:
+    """SHA-256 (hex) of the text a job of the template ``base`` pushes: its
+    own body and the body of every row sharing its name (``variants`` from
+    :func:`get_template_variants`), from which the queue picks one per
+    device type (``resolve_variant_in_memory``). A job stores it when it is
+    created; the queue refuses the job when it no longer matches."""
+    bodies = sorted([str(v.get("device_type") or ""), str(v.get("content") or "")] for v in variants)
+    payload = {
+        "selected": [str(base.get("device_type") or ""), str(base.get("content") or "")],
+        "variants": bodies,
+    }
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+async def get_template_digest(template_id: int | None) -> str | None:
+    """``template_text_digest`` of a stored template; ``None`` when there is
+    no template id or no such template."""
+    if not template_id:
+        return None
+    base = await get_template(template_id)
+    if base is None:
+        return None
+    return template_text_digest(base, await get_template_variants(base["name"]))
 
 
 async def resolve_template_for_device_type(template_id: int, device_type: str) -> dict | None:

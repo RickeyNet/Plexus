@@ -233,6 +233,44 @@ async def test_successful_commit_and_reverify_marks_verified(monkeypatch: pytest
     assert _patched["shared"] == ["17.15.05"]
 
 
+class _ClosingConn(_FakeConn):
+    """``_FakeConn`` that counts its logouts."""
+
+    def __init__(self, versions: list[str]) -> None:
+        super().__init__(versions)
+        self.disconnects = 0
+
+    def disconnect(self) -> None:
+        self.disconnects += 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("gate_raises", [True, False])
+async def test_post_reboot_session_is_closed_once(monkeypatch: pytest.MonkeyPatch, _patched, gate_raises: bool) -> None:
+    """The session opened after the reload is closed on every path, also
+    when a step after the reload raises."""
+    _patched["holder"]["conn"] = _FakeConn(versions=["17.15.04"])
+    after = _ClosingConn(versions=["17.15.05"])
+
+    async def wait_for_reboot(*_a, **_k):
+        return after
+
+    async def chassis_gate(*_a, **_k):
+        if gate_raises:
+            raise OSError("Socket is closed")
+        return None
+
+    monkeypatch.setattr(upgrades, "_wait_for_reboot", wait_for_reboot)
+    monkeypatch.setattr(upgrades, "_post_reload_chassis_gate", chassis_gate)
+
+    dev = {"id": 42, "ip_address": "192.0.2.40", "target_image": "cat9k_lite_iosxe.17.15.05.SPA.bin"}
+    await upgrades._device_activate(campaign_id=1, dev=dev, credentials={}, image_map={}, options={})
+
+    assert after.disconnects == 1
+    expected = "failed" if gate_raises else "completed"
+    assert _final_status(_patched["db"], "activate_status") == expected
+
+
 @pytest.mark.asyncio
 async def test_verify_mismatch_marks_activate_failed(monkeypatch: pytest.MonkeyPatch, _patched) -> None:
     """Verify Upgrade must clear the activate green check on version mismatch."""

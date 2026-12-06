@@ -402,3 +402,69 @@ async def test_backup_firewall_refuses_an_answer_that_is_no_config_xml(firewall_
     _answering(monkeypatch, lambda request: httpx.Response(200, text="<html>login</html>"))
     with pytest.raises(FirewallBackupError, match="did not answer with an OPNsense config.xml"):
         await backup_firewall(_FIREWALL, policy_id=1, capture_method="manual")
+
+
+# ── Restore push ─────────────────────────────────────────────────────────────
+
+
+class _RestoreSession:
+    """A Netmiko session for the restore push: records how it was opened and
+    used; ``fail_push`` makes the push raise."""
+
+    opened: list[dict] = []
+    fail_push = False
+
+    def __init__(self, **device):
+        self.device = device
+        self.pushes: list[tuple[list[str], dict]] = []
+        self.disconnected = False
+        _RestoreSession.opened.append(device)
+        _RestoreSession.last = self
+
+    def enable(self):
+        pass
+
+    def send_config_set(self, lines, **kwargs):
+        self.pushes.append((list(lines), kwargs))
+        if _RestoreSession.fail_push:
+            raise OSError("Socket is closed")
+        return ""
+
+    def disconnect(self):
+        self.disconnected = True
+
+
+@pytest.fixture
+def restore_session(monkeypatch):
+    import sys
+    import types
+
+    _RestoreSession.opened = []
+    _RestoreSession.fail_push = False
+    monkeypatch.setitem(sys.modules, "netmiko", types.SimpleNamespace(ConnectHandler=_RestoreSession))
+    monkeypatch.setattr("routes.crypto.decrypt", lambda text: text)
+    return _RestoreSession
+
+
+_RESTORE_HOST = {"id": 31, "ip_address": "192.0.2.31", "device_type": "cisco_ios"}
+_RESTORE_CRED = {"username": "u", "password": "p", "secret": ""}
+
+
+def test_restore_push_has_explicit_timeouts(restore_session):
+    from templates.playbooks import _common
+
+    config_backups_module._push_backup_config(_RESTORE_HOST, _RESTORE_CRED, "hostname sw\nntp server 192.0.2.1\n")
+
+    device = restore_session.opened[0]
+    assert device["timeout"] == _common.DEFAULT_TIMEOUT
+    assert device["banner_timeout"] == _common.DEFAULT_BANNER_TIMEOUT
+    session = restore_session.last
+    assert session.pushes == [(["hostname sw", "ntp server 192.0.2.1"], {"read_timeout": _common.COMMAND_READ_TIMEOUT})]
+    assert session.disconnected
+
+
+def test_restore_push_closes_the_session_when_the_push_fails(restore_session):
+    restore_session.fail_push = True
+    with pytest.raises(OSError):
+        config_backups_module._push_backup_config(_RESTORE_HOST, _RESTORE_CRED, "hostname sw\n")
+    assert restore_session.last.disconnected

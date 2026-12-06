@@ -184,6 +184,12 @@ async def _apply_pending(db, pending: list[dict], record, label: str, up_db=None
                 ver,
                 exc_info=True,
             )
+            # Undo what the failed migration left pending, so a later commit
+            # on this connection cannot keep half of it.
+            try:
+                await db.rollback()
+            except Exception as exc:
+                _LOGGER.warning("%s: rollback after migration %04d failed: %s", label, ver, exc)
             raise
     return len(pending)
 

@@ -140,5 +140,5 @@ async def check_image_allowed(image: str, *, is_admin: bool, what: str = "Image"
         return None
     return (
         f"{what} '{image}' is not in the lab image allowlist. Ask an admin to add it "
-        "(Admin API: /api/admin/lab-image-allowlist)."
+        "(Settings > Lab Images, or /api/admin/lab-image-allowlist)."
     )

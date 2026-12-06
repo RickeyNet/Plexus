@@ -1,5 +1,9 @@
 import { type ReactNode, useId } from 'react';
 
+import { FieldError } from '@/components/FieldError';
+
+import { parseGroupLines } from './oidcSettings';
+
 /**
  * A wrapping row of fields. Children are `.form-group`s (TextField,
  * NumberField, a hand-written select) and `CheckboxField`s with `inRow`.
@@ -140,6 +144,51 @@ export function PemField({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
       />
+      {help && <div className="form-help" id={`${id}-help`}>{help}</div>}
+    </div>
+  );
+}
+
+/**
+ * A list edited one entry per line in a textarea. `lines` keeps blank lines
+ * while typing (`parseGroupLines`); trim and drop them before saving.
+ * Takes the whole row of a <SettingList> or <FormRow>.
+ */
+export function LinesField({
+  label,
+  lines,
+  onChange,
+  rows = 6,
+  placeholder,
+  help,
+  error,
+}: {
+  label: string;
+  lines: string[];
+  onChange: (lines: string[]) => void;
+  rows?: number;
+  placeholder?: string;
+  help?: ReactNode;
+  error?: string;
+}) {
+  const id = useId();
+  const describedBy = [help ? `${id}-help` : '', error ? `${id}-error` : ''].filter(Boolean).join(' ');
+  return (
+    <div className="form-group form-wide">
+      <label className="form-label" htmlFor={id}>{label}</label>
+      <textarea
+        id={id}
+        className="form-textarea"
+        rows={rows}
+        spellCheck={false}
+        autoComplete="off"
+        value={lines.join('\n')}
+        placeholder={placeholder}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy || undefined}
+        onChange={(e) => onChange(parseGroupLines(e.target.value))}
+      />
+      <FieldError id={`${id}-error`}>{error}</FieldError>
       {help && <div className="form-help" id={`${id}-help`}>{help}</div>}
     </div>
   );

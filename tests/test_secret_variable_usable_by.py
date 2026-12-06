@@ -6,7 +6,10 @@ job). Admins and API token callers always pass; unattended system callers
 (``user=None``) apply no rule. A secret the caller may not use reads exactly
 like one that does not exist. Checked at launch (template references and
 typed secret inputs), at retry and rerun (Run Live), and again against the
-launcher when the queue starts the job.
+launcher when the queue starts the job. The admin security check names
+the secrets on the open rule, and the templates and playbooks that reference
+a restricted secret without a recorded saver (saved before the save checked
+the saver).
 """
 
 from __future__ import annotations
@@ -19,7 +22,13 @@ import routes.database as db_module
 from netcontrol import job_inputs
 from routes.crypto import encrypt
 from routes.runner import BasePlaybook, LogEvent, register_playbook
-from routes.secret_resolver import SecretResolutionError, may_use_secret, resolve_secrets, secret_rule
+from routes.secret_resolver import (
+    SecretResolutionError,
+    may_use_secret,
+    resolve_secrets,
+    saving_username,
+    secret_rule,
+)
 
 SECRET_VALUE = "Usable-By-Value-7"
 HOST_IP = "192.0.2.57"
@@ -368,10 +377,14 @@ def test_queue_runs_a_job_the_launcher_may_still_use(env):
 # ── Security check ───────────────────────────────────────────────────────────
 
 
-def _secret_warnings(env) -> list[str]:
+def _secret_warnings(env, marker: str = 'have no "Usable by" rule') -> list[str]:
     r = env["client"].get("/api/admin/security-check", headers=env["admin"])
     assert r.status_code == 200, r.text
-    return [w for w in r.json()["warnings"] if "secret variable" in w]
+    return [w for w in r.json()["warnings"] if "secret variable" in w and marker in w]
+
+
+def _unchecked_warnings(env) -> list[str]:
+    return _secret_warnings(env, "no recorded saver")
 
 
 def test_security_check_names_the_secrets_left_on_the_open_rule(env):
@@ -407,3 +420,82 @@ def test_security_check_warning_lists_ten_names_and_counts_the_rest(monkeypatch)
 
     assert warning.startswith("12 secret variable(s)")
     assert "key_09 and 2 more" in warning and "key_10" not in warning and "limited" not in warning
+
+
+def test_security_check_names_unchecked_rows_that_reference_restricted_secrets(env):
+    # Rows stored without a saver, as before the saver was recorded.
+    legacy = asyncio.run(
+        db_module.create_playbook(
+            "ub-legacy",
+            _UsableByEcho.filename,
+            input_schema=[{"name": "key", "type": "secret", "label": "Key", "default": "admin_key"}],
+        )
+    )
+    (warning,) = _unchecked_warnings(env)
+    for name in ("ub-role_key", "ub-group_key", "ub-admin_key", "ub-legacy"):
+        assert f'"{name}"' in warning, warning
+    assert warning.startswith("4 template(s) or playbook(s)")
+    # Open and missing secrets, and a schema without a default, are not named.
+    for name in ("ub-open_key", "ub-missing", "ub-echo"):
+        assert f'"{name}"' not in warning
+    assert SECRET_VALUE not in warning
+    assert "Open and save each one" in warning
+
+    # A non-admin re-saving the unchecked schema unchanged is checked in full.
+    schema = [{"name": "key", "type": "secret", "label": "Key", "default": "admin_key"}]
+    r = env["client"].put(
+        f"/api/playbooks/{legacy}/input-schema", json={"schema": schema}, headers=env["login"]("runner")
+    )
+    assert r.status_code == 403, r.text
+
+    # Saving runs the check and records the saver: the row is no longer named.
+    admin = env["login"]("admin", "netcontrol")
+    r = env["client"].put(f"/api/playbooks/{legacy}/input-schema", json={"schema": schema}, headers=admin)
+    assert r.status_code == 200, r.text
+    template_id = env["templates"]["admin_key"]
+    r = env["client"].put(
+        f"/api/templates/{template_id}",
+        json={"name": "ub-admin_key", "content": "secret {{secret.admin_key}}"},
+        headers=admin,
+    )
+    assert r.status_code == 200, r.text
+    assert asyncio.run(db_module.get_template(template_id))["updated_by"] == "admin"
+    assert asyncio.run(db_module.get_playbook(legacy))["updated_by"] == "admin"
+    (warning,) = _unchecked_warnings(env)
+    assert warning.startswith("2 template(s) or playbook(s)")
+    assert '"ub-admin_key"' not in warning and '"ub-legacy"' not in warning
+
+    # A saver the rule allows clears the others.
+    runner = env["login"]("runner")
+    for name in ("role_key", "group_key"):
+        r = env["client"].put(
+            f"/api/templates/{env['templates'][name]}",
+            json={"name": f"ub-{name}", "content": f"secret {{{{secret.{name}}}}}"},
+            headers=runner,
+        )
+        assert r.status_code == 200, r.text
+    assert asyncio.run(db_module.get_template(env["templates"]["role_key"]))["updated_by"] == "runner"
+    env["login"]("admin", "netcontrol")
+    assert _unchecked_warnings(env) == []
+
+
+def test_new_rows_record_their_saver(env):
+    admin = env["login"]("admin", "netcontrol")
+    r = env["client"].post(
+        "/api/templates", json={"name": "ub-new", "content": "secret {{secret.admin_key}}"}, headers=admin
+    )
+    assert r.status_code == 201, r.text
+    assert asyncio.run(db_module.get_template(r.json()["id"]))["updated_by"] == "admin"
+    assert _unchecked_warnings(env) and '"ub-new"' not in _unchecked_warnings(env)[0]
+
+
+def test_saver_of_an_api_token_call_is_the_token_name():
+    class _State:
+        auth_session = {"user": "api-token", "user_id": 0, "auth_mode": "token"}
+
+    class _Request:
+        state = _State()
+        cookies: dict = {}
+
+    assert saving_username(_Request()) == "api-token"
+    assert saving_username(None) is None

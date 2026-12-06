@@ -216,6 +216,17 @@ def _validate_member_for_deploy(device: dict) -> None:
 # ── Driver operations ───────────────────────────────────────────────────────
 
 
+async def _run_containerlab_step(action: str, args: list[str], workdir: Path) -> tuple[int, str, str]:
+    """Run ``containerlab <action> <args>``; a failure to run it at all
+    (binary removed, workdir gone) comes back as a non-zero exit, so the
+    caller's failure handling records the error state for it too."""
+    try:
+        return await lab_runtime._run_containerlab([action, *args], cwd=workdir)
+    except Exception:
+        LOGGER.exception("containerlab %s could not be run in %s", action, workdir)
+        return -1, "", f"containerlab {action} could not be run (see server logs)"
+
+
 async def deploy_topology(topology: dict, *, actor: str = "", is_admin: bool = False) -> dict:
     """Deploy every member of ``topology``. A caller that is not an admin
     may deploy only members whose image is in the lab image allowlist."""
@@ -282,10 +293,7 @@ async def deploy_topology(topology: dict, *, actor: str = "", is_admin: bool = F
             runtime_error="",
         )
 
-    rc, stdout, stderr = await lab_runtime._run_containerlab(
-        ["deploy", "-t", str(topo_path), "--reconfigure"],
-        cwd=workdir,
-    )
+    rc, stdout, stderr = await _run_containerlab_step("deploy", ["-t", str(topo_path), "--reconfigure"], workdir)
     if rc != 0:
         msg = (stderr or stdout).strip()[:500] or f"containerlab deploy exited rc={rc}"
         await db.update_lab_topology_status(
@@ -308,7 +316,12 @@ async def deploy_topology(topology: dict, *, actor: str = "", is_admin: bool = F
             )
         raise HTTPException(status_code=500, detail=msg)
 
-    inspect_doc = await lab_runtime._inspect_lab(workdir) or {}
+    try:
+        inspect_doc = await lab_runtime._inspect_lab(workdir) or {}
+    except Exception:
+        # The lab is up; only the management addresses are unknown.
+        LOGGER.warning("containerlab inspect failed for topology %s", topology["id"], exc_info=True)
+        inspect_doc = {}
     started_at = datetime.now(UTC).isoformat()
     await db.update_lab_topology_status(
         topology["id"],
@@ -392,10 +405,7 @@ async def destroy_topology(topology: dict, *, actor: str = "") -> dict:
             )
         return {"status": "destroyed", "reason": "containerlab_unavailable"}
 
-    rc, stdout, stderr = await lab_runtime._run_containerlab(
-        ["destroy", "-t", str(topo_path), "--cleanup"],
-        cwd=workdir,
-    )
+    rc, stdout, stderr = await _run_containerlab_step("destroy", ["-t", str(topo_path), "--cleanup"], workdir)
     if rc != 0:
         msg = (stderr or stdout).strip()[:500] or f"containerlab destroy exited rc={rc}"
         await db.update_lab_topology_status(

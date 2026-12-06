@@ -92,7 +92,8 @@ Plexus host" and only offline mode works.
 2. **Container image:** the image to run, for example `frrouting/frr:latest`.
    You must have the image (and any vendor licence) yourself. A user who is
    not an admin may deploy only an image on the lab image allowlist (see
-   below); any other image is refused with a message naming it.
+   below; the field's help says so too); any other image is refused with a
+   message naming it.
 3. **SSH credential ID (for live push):** the numeric ID of one of your
    credentials. It is needed only for live simulation.
 4. Choose **Deploy live**. When the container is up, the card shows the node
@@ -133,11 +134,19 @@ topology cannot be deleted.
 
 containerlab runs some node kinds (`ceos`, the `vr-*` kinds) as privileged
 containers, so the image of a live device runs with root rights on the lab
-host. Admins choose which images other users may deploy:
+host. Admins choose which images other users may deploy, on the **Lab
+Images** tab of **Settings** (under **Access**): type one entry per line
+under **Images and prefixes** and choose **Save Allowlist**. Blank lines
+and repeats are dropped, the tab names the first entry it cannot accept
+before it saves, and an empty list says that only admins can deploy.
 
-- `GET /api/admin/lab-image-allowlist` answers `{"entries": [...]}`;
+- The same list is read and changed through the API:
+  `GET /api/admin/lab-image-allowlist` answers `{"entries": [...]}`;
   `PUT` with `{"entries": [...]}` replaces the list (admin only, audited as
   `lab` / `image_allowlist.update`; `422` for an invalid entry, at most 200).
+- An entry is made of letters, digits, `.`, `_`, `-` and `/`, with an
+  optional `:tag` and an optional trailing `/`. A registry with a port
+  (`registry.example.com:5000/...`) cannot be entered.
 - An entry with a tag (`ghcr.io/nokia/srlinux:23.10.1`) allows that image
   only. An entry without a tag (`frrouting/frr`, `registry.example.com/team`)
   allows that repository with any tag and every repository below it, by
@@ -152,7 +161,6 @@ host. Admins choose which images other users may deploy:
 - **Deploy live** and **Deploy topology** both check it; a topology is
   refused when any member's image is not allowed, also when an admin set
   that image earlier.
-- There is no settings page for the list yet; use the API.
 
 ## Checking drift from production
 

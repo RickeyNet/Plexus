@@ -85,13 +85,13 @@ are stored.
 An exporter that is not (yet) an inventory host is still supported, in one
 of two ways:
 
-- add its address or network to `extra_cidrs`
-  (`PUT /api/admin/listener-sources`): its flows are stored with no host
+- add its address or network to **Extra networks** on **Settings >
+  Listener Sources** (`extra_cidrs`): its flows are stored with no host
   and it is listed under the exporters unlinked, as before; once its
   address becomes a host's primary or recorded interface address, the next
   refresh links the exporter to the host; or
-- set `policy` to `any` to accept every source (the behaviour before the
-  allowlist).
+- set **Accept datagrams from** to **Any source** (`policy: any`) to
+  accept every source (the behaviour before the allowlist).
 
 **Upgrading:** an exporter whose source address is not an inventory host
 address was accepted before and is dropped now until one of the above is

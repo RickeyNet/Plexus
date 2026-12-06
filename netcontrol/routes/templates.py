@@ -7,13 +7,16 @@ change them.
 
 A template (or a device-type variant) may reference only the secret
 variables its saving user may use (``require_usable_secret_references``):
-a job resolves them for whoever runs it, who may be an admin.
+a job resolves them for whoever runs it, who may be an admin. Every save
+records the saver in ``updated_by`` (``saving_username``); a row without one
+was never checked, and the admin security check names it when it references
+a restricted secret.
 """
 
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
-from routes.secret_resolver import require_usable_secret_references
+from routes.secret_resolver import require_usable_secret_references, saving_username
 
 from netcontrol.object_scope import require_model_write, scope_exempt, scoped
 from netcontrol.routes.git_sources import reject_git_owned
@@ -50,7 +53,9 @@ async def list_templates():
 async def create_template(body: TemplateCreate, request: Request = None):
     await require_model_write(request)
     await require_usable_secret_references(request, [body.content])
-    tid = await db.create_template(body.name, body.content, body.description, body.device_type)
+    tid = await db.create_template(
+        body.name, body.content, body.description, body.device_type, updated_by=saving_username(request)
+    )
     session = _get_session(request) if request else None
     _dt = f" [{body.device_type}]" if body.device_type else ""
     await _audit(
@@ -78,7 +83,9 @@ async def update_template(template_id: int, body: TemplateUpdate, request: Reque
     await require_model_write(request)
     reject_git_owned(await db.get_template(template_id), "template")
     await require_usable_secret_references(request, [body.content])
-    await db.update_template(template_id, body.name, body.content, body.description, body.device_type)
+    await db.update_template(
+        template_id, body.name, body.content, body.description, body.device_type, updated_by=saving_username(request)
+    )
     session = _get_session(request) if request else None
     await _audit(
         "config",

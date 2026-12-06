@@ -23,6 +23,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.change_events import tracks_changes
+from routes.db.playbooks import get_template_digest
 
 __all__ = [
     "host_ids_json_condition",
@@ -201,7 +202,12 @@ async def create_job(
     ``pending_approval`` (never started by the queue) instead of ``queued``.
     ``launched_by``: the launcher's username, or the API token's reserved
     name. A job stored without one belongs to nobody and the queue gives it
-    no rights; it is never stored under a name an account could hold."""
+    no rights; it is never stored under a name an account could hold.
+
+    A job with a template stores ``template_sha256``, the digest of the
+    template text as it is now (``get_template_digest``): the queue runs the
+    job only while the template still holds that text."""
+    template_sha256 = await get_template_digest(template_id)
     db = await _dbcore.get_db()
     try:
         deps_json = json.dumps(depends_on or [])
@@ -213,8 +219,9 @@ async def create_job(
             """INSERT INTO jobs
                (playbook_id, inventory_group_id, credential_id, template_id,
                 dry_run, status, priority, depends_on, queued_at, launched_by,
-                host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                host_ids, ad_hoc_ips, parameters, dynamic_group_id, approval_status,
+                template_sha256)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 playbook_id,
                 inventory_group_id,
@@ -231,6 +238,7 @@ async def create_job(
                 params_json,
                 dynamic_group_id,
                 "pending" if approval_required else "not_required",
+                template_sha256,
             ),
         )
         await db.commit()

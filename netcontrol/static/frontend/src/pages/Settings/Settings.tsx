@@ -35,6 +35,10 @@ const ExportTemplatesTab = lazy(() => import('./ExportTemplatesTab').then((m) =>
 const FeaturesTab = lazy(() => import('./FeaturesTab').then((m) => ({ default: m.FeaturesTab })));
 const GitSourcesTab = lazy(() => import('./GitSourcesTab').then((m) => ({ default: m.GitSourcesTab })));
 const HostMonitorSection = lazy(() => import('./HostMonitorSection').then((m) => ({ default: m.HostMonitorSection })));
+const LabImagesTab = lazy(() => import('./LabImagesTab').then((m) => ({ default: m.LabImagesTab })));
+const ListenerSourcesTab = lazy(() =>
+  import('./ListenerSourcesTab').then((m) => ({ default: m.ListenerSourcesTab })),
+);
 const JobRetentionSection = lazy(() =>
   import('./JobRetentionSection').then((m) => ({ default: m.JobRetentionSection })),
 );
@@ -75,6 +79,8 @@ type Tab =
   | 'monitoring'
   | 'netflow'
   | 'event-receivers'
+  | 'listener-sources'
+  | 'lab-images'
   | 'notifications'
   | 'webhooks'
   | 'features'
@@ -146,6 +152,16 @@ const TAB_HELP: Record<Tab, { title: string; guide: string; text: string }> = {
     title: 'Syslog & SNMP Trap Receivers',
     guide: 'Administration#syslog--traps',
     text: 'Turn the UDP receivers for device syslog messages and SNMP traps on or off and set their ports; enabled receivers start with Plexus. Choose what received syslog messages trigger: alerts, a config backup, an immediate re-poll. Received events appear in Monitoring > Events.',
+  },
+  'listener-sources': {
+    title: 'Listener Sources',
+    guide: 'Administration#listener-sources',
+    text: 'Choose which source addresses the syslog and SNMP trap receivers and the flow collector accept datagrams from: inventory hosts plus extra networks, or any source. Set a per-source rate limit for each listener and see how many datagrams each one dropped.',
+  },
+  'lab-images': {
+    title: 'Lab Image Allowlist',
+    guide: 'Lab-Mode#lab-image-allowlist',
+    text: 'The container images users who are not admins may deploy as live Lab devices and topologies. An entry is one image, a repository with any tag, or a whole registry.',
   },
   notifications: {
     title: 'Alert Notification Channels',
@@ -246,6 +262,7 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
       { key: 'security-check', label: 'Security Check' },
       { key: 'secrets-providers', label: 'Secrets Providers' },
       { key: 'ai-access', label: 'AI Access' },
+      { key: 'lab-images', label: 'Lab Images' },
     ],
   },
   {
@@ -255,6 +272,7 @@ const ADMIN_GROUPS: { title: string; tabs: TabItem[] }[] = [
       { key: 'monitoring', label: 'Monitoring' },
       { key: 'netflow', label: 'NetFlow' },
       { key: 'event-receivers', label: 'Syslog & Traps' },
+      { key: 'listener-sources', label: 'Listener Sources' },
     ],
   },
   {
@@ -419,6 +437,8 @@ export function Settings() {
               {tab === 'monitoring' && <MonitoringSettings confirmLeave={confirmLeave} />}
               {tab === 'netflow' && <NetFlowTab />}
               {tab === 'event-receivers' && <EventReceiversTab />}
+              {tab === 'listener-sources' && <ListenerSourcesTab />}
+              {tab === 'lab-images' && <LabImagesTab />}
               {tab === 'notifications' && <NotificationsTab />}
               {tab === 'webhooks' && <WebhooksTab />}
               {tab === 'features' && <FeaturesTab capabilities={caps} />}

@@ -48,6 +48,18 @@ def test_the_api_answers_404_for_a_panel_of_another_dashboard(admin) -> None:
     assert admin.get(f"/api/dashboards/{other['id']}").json()["panels"][0]["title"] == "Other panel"
 
 
+def test_an_empty_panel_update_answers_with_the_unchanged_panel(admin) -> None:
+    mine = admin.post("/api/dashboards", json={"name": "Mine"}).json()
+    other = admin.post("/api/dashboards", json={"name": "Other"}).json()
+    panel = admin.post(f"/api/dashboards/{mine['id']}/panels", json={"title": "Kept"}).json()
+    resp = admin.put(f"/api/dashboards/{mine['id']}/panels/{panel['id']}", json={})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] == panel["id"] and resp.json()["title"] == "Kept"
+    # Still a miss for a panel of another dashboard or one that does not exist.
+    assert admin.put(f"/api/dashboards/{other['id']}/panels/{panel['id']}", json={}).status_code == 404
+    assert admin.put(f"/api/dashboards/{mine['id']}/panels/{panel['id'] + 1000}", json={}).status_code == 404
+
+
 def test_a_new_dashboard_belongs_to_its_creator(admin) -> None:
     """The owner is the session user (it used to be stored empty, which
     locked the creator out of their own dashboard)."""

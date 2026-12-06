@@ -27,7 +27,7 @@ import sys
 import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
-from routes.secret_resolver import require_usable_secret_references
+from routes.secret_resolver import require_usable_secret_references, saving_username, schema_secret_references
 
 from netcontrol import job_inputs
 from netcontrol.object_scope import require_model_write, scope_exempt, scoped
@@ -316,8 +316,20 @@ async def _require_schema_secrets(
     unchanged (the editor sends every field) is not checked."""
     if not schema or schema == stored:
         return
-    defaults = [str(f.get("default")) for f in schema if f.get("type") == "secret" and f.get("default")]
-    await require_usable_secret_references(request, [json.dumps(schema)], names=defaults)
+    texts, defaults = schema_secret_references(schema)
+    await require_usable_secret_references(request, texts, names=defaults)
+
+
+def _checked_schema(playbook: dict, sent: list[dict] | None) -> tuple[list | None, list | None]:
+    """The schema a save of ``playbook`` checks and the stored one it may
+    skip as unchanged (see ``_require_schema_secrets``). A playbook with no
+    recorded saver (``updated_by``) was never checked: its schema is
+    checked in full, the stored one when the save does not send one, and
+    the save then records the saver."""
+    stored = playbook.get("input_schema")
+    if playbook.get("updated_by"):
+        return sent, stored
+    return (sent if sent is not None else stored), None
 
 
 async def _clean_permissions(raw: dict | None, request: Request | None) -> dict | None:
@@ -443,8 +455,9 @@ async def put_playbook_input_schema(playbook_id: int, body: InputSchemaBody, req
         raise HTTPException(404, "Playbook not found")
     await require_model_write(request)
     schema = _clean_schema(body.schema_) or []
-    await _require_schema_secrets(schema, request, playbook.get("input_schema"))
-    await db.update_playbook(playbook_id, input_schema=schema)
+    checked, unchanged = _checked_schema(playbook, schema)
+    await _require_schema_secrets(checked, request, unchanged)
+    await db.update_playbook(playbook_id, input_schema=schema, updated_by=saving_username(request))
     session = _get_session(request) if request else None
     await _audit(
         "config",
@@ -506,6 +519,7 @@ async def create_playbook(body: PlaybookCreate, request: Request = None):
         input_schema=input_schema,
         permissions=permissions,
         approval_required=bool(approval_required),
+        updated_by=saving_username(request),
     )
     session = _get_session(request) if request else None
     await _audit(
@@ -548,7 +562,8 @@ async def update_playbook(playbook_id: int, body: PlaybookUpdate, request: Reque
     if code_changed:
         await _require_admin_for_code(request)
     input_schema = _clean_schema(body.input_schema)
-    await _require_schema_secrets(input_schema, request, playbook.get("input_schema"))
+    checked, unchanged = _checked_schema(playbook, input_schema)
+    await _require_schema_secrets(checked, request, unchanged)
     permissions = await _clean_permissions(body.permissions, request)
     approval_required = await _clean_approval_required(
         body.approval_required, bool(playbook.get("approval_required")), request
@@ -574,6 +589,7 @@ async def update_playbook(playbook_id: int, body: PlaybookUpdate, request: Reque
         input_schema=input_schema,
         permissions=permissions,
         approval_required=approval_required,
+        updated_by=saving_username(request),
     )
     session = _get_session(request) if request else None
     await _audit(

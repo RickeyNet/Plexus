@@ -209,7 +209,7 @@ def test_restore_needs_write_on_the_backup_host(monkeypatch, abc, scoped, backup
         def enable(self):
             pass
 
-        def send_config_set(self, lines):
+        def send_config_set(self, lines, **_kwargs):
             return ""
 
         def disconnect(self):

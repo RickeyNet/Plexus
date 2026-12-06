@@ -182,6 +182,15 @@ checkpoints and the audit events around it.
   An active deployment cannot be deleted.
 - Deleting the inventory group or the credential deletes the deployment.
 - Commands: at most 10,000 lines of up to 4,000 characters each.
+- A command copied from a view that masks secrets is refused. Users
+  without Modify on Config Backups (`config-backups.write`) see the
+  secrets of a deployment's
+  commands as `********`. A new deployment whose commands hold that
+  placeholder where a secret belongs (`enable secret 0 ********`) is
+  refused (`422`, with the number of such commands), because pushing it
+  would set the secret to the placeholder. Enter the real value. A line
+  that only happens to hold the same characters, such as a banner, is
+  accepted.
 - Deployments created on this page target the whole group, so the
   **Correlation** timeline has no drift or alert events: those need a
   list of hosts, which only the API can set (`host_ids`).

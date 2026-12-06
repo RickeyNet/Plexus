@@ -26,11 +26,13 @@ import {
   useStartFleetMacCollection,
   useTriggerMacCollection,
 } from '@/api/networkTools';
+import { useAuthStatus } from '@/api/auth';
 
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { useShowMore } from '@/lib/useShowMore';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { canWriteFeature } from '@/lib/tabGating';
 
 
 type Tab = 'search' | 'moves' | 'hosts';
@@ -47,6 +49,9 @@ export function MacTracking() {
   const startFleet = useStartFleetMacCollection();
   const fleetJob = useMacCollectionJob(fleetJobId);
   const qc = useQueryClient();
+  // Collecting logs in to switches with the service credential, so
+  // POST /api/mac-tracking/collect (fleet and per host) needs inventory.write.
+  const canCollect = canWriteFeature('inventory', useAuthStatus().data);
 
   const jobStatus = fleetJob.data?.status;
   const isCollecting = startFleet.isPending || jobStatus === 'running';
@@ -63,20 +68,22 @@ export function MacTracking() {
   return (
     <>
       {/* Rendered inside Network Tools, which owns the page header. */}
-      <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={() =>
-            startFleet.mutate(undefined, {
-              onSuccess: (d) => setFleetJobId(d.job_id),
-            })
-          }
-          disabled={isCollecting}
-        >
-          {isCollecting ? 'Collecting…' : 'Collect Now'}
-        </button>
-      </div>
+      {canCollect && (
+        <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() =>
+              startFleet.mutate(undefined, {
+                onSuccess: (d) => setFleetJobId(d.job_id),
+              })
+            }
+            disabled={isCollecting}
+          >
+            {isCollecting ? 'Collecting…' : 'Collect Now'}
+          </button>
+        </div>
+      )}
 
       <PageHelp
         guide="Network-Tools"
@@ -154,15 +161,15 @@ export function MacTracking() {
 
         <TabBar tabs={TABS} active={tab} onChange={setTab} size="sm" aria-label="MAC tracking views" />
 
-        {tab === 'search' && <SearchTab />}
+        {tab === 'search' && <SearchTab canCollect={canCollect} />}
         {tab === 'moves' && <MovesTab />}
-        {tab === 'hosts' && <HostsTab />}
+        {tab === 'hosts' && <HostsTab canCollect={canCollect} />}
       </div>
     </>
   );
 }
 
-function SearchTab() {
+function SearchTab({ canCollect }: { canCollect: boolean }) {
   // Two pieces of state: the live input value, and the value that's been
   // submitted for search. Only the submitted value drives the network
   // request, so partial typing doesn't spam the backend.
@@ -246,7 +253,7 @@ function SearchTab() {
           Showing matches for &ldquo;{submitted}&rdquo;. MAC formats (with or
           without <code>:</code> <code>-</code> <code>.</code>) all match.
           A missing MAC usually means the host&apos;s switch hasn&apos;t been
-          polled yet — try &ldquo;Collect Now&rdquo;.
+          polled yet{canCollect ? <> — try &ldquo;Collect Now&rdquo;</> : ''}.
         </div>
       )}
 
@@ -267,9 +274,11 @@ function SearchTab() {
             <>No results found for &ldquo;{submitted}&rdquo;</>
           ) : (
             <>
-              No MAC/ARP entries collected yet. Click &ldquo;Collect Now&rdquo;
-              to gather them from your SNMP-enabled devices. Meraki clients
-              are added by a Meraki collection on the Topology page.
+              No MAC/ARP entries collected yet.{' '}
+              {canCollect
+                ? <>Click &ldquo;Collect Now&rdquo; to gather them from your SNMP-enabled devices. </>
+                : 'A user who may change the inventory gathers them from SNMP-enabled devices with Collect Now. '}
+              Meraki clients are added by a Meraki collection on the Topology page.
             </>
           )}
         </div>
@@ -456,7 +465,7 @@ type CollectAttempt = {
   ranAt: number;
 };
 
-function HostsTab() {
+function HostsTab({ canCollect }: { canCollect: boolean }) {
   // Filter state: by default show only hosts that should be returning data
   // but aren't, since that's what the diagnostic is for.
   const [filter, setFilter] = useState<'silent' | 'reporting' | 'all'>('silent');
@@ -560,7 +569,7 @@ function HostsTab() {
           {filter === 'silent'
             ? 'No silent hosts — every SNMP-enabled host is returning MAC entries.'
             : filter === 'reporting'
-              ? 'No host has returned any MAC entries yet. Try Collect Now.'
+              ? `No host has returned any MAC entries yet.${canCollect ? ' Try Collect Now.' : ''}`
               : 'No hosts found.'}
         </div>
       )}
@@ -570,7 +579,7 @@ function HostsTab() {
           <HostRollupTable
             rows={visible}
             attempts={attempts}
-            onCollect={runCollect}
+            onCollect={canCollect ? runCollect : undefined}
           />
         </div>
       )}
@@ -585,7 +594,8 @@ function HostRollupTable({
 }: {
   rows: MacHostRollup[];
   attempts: Record<number, CollectAttempt>;
-  onCollect: (hostId: number) => void;
+  /** Omitted for a user who may not start a collection (no inventory.write). */
+  onCollect?: (hostId: number) => void;
 }) {
   return (
     <table className="data-table">
@@ -640,19 +650,21 @@ function HostRollupTable({
                   {formatBackendDateTime(r.last_mac_seen)}
                 </td>
                 <td style={{ whiteSpace: 'nowrap' }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onCollect(r.host_id)}
-                    disabled={!r.snmp_enabled || isRunning}
-                    title={
-                      r.snmp_enabled
-                        ? 'Trigger an immediate MAC/ARP walk against this host'
-                        : 'SNMP is not enabled for this host or its group'
-                    }
-                  >
-                    {isRunning ? 'Walking…' : 'Collect'}
-                  </button>
+                  {onCollect && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onCollect(r.host_id)}
+                      disabled={!r.snmp_enabled || isRunning}
+                      title={
+                        r.snmp_enabled
+                          ? 'Trigger an immediate MAC/ARP walk against this host'
+                          : 'SNMP is not enabled for this host or its group'
+                      }
+                    >
+                      {isRunning ? 'Walking…' : 'Collect'}
+                    </button>
+                  )}
                 </td>
               </tr>
               {attempt && (

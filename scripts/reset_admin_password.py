@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import hashlib
 import os
 import secrets
 import sys
@@ -23,16 +22,7 @@ if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
 import routes.database as db
-
-
-def _hash_password(password: str, salt: str) -> str:
-    return hashlib.pbkdf2_hmac(
-        "sha256",
-        password.encode(),
-        f"{salt}:".encode(),
-        600_000,
-        dklen=64,
-    ).hex()
+from netcontrol.password_hashing import hash_password as _hash_password
 
 
 def _sanitize_username(raw: str) -> str:

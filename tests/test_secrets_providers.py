@@ -372,6 +372,59 @@ async def test_aws_json_key_binary_and_assume_role(monkeypatch):
             await aws.resolve(Reference(path))
 
 
+async def test_aws_assume_role_client_has_the_same_timeouts(monkeypatch):
+    """The STS client for AssumeRole gets the configured timeouts and retry
+    limit too, not botocore's defaults."""
+
+    class Config:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    botocore = types.ModuleType("botocore")
+    botocore_config = types.ModuleType("botocore.config")
+    botocore_config.Config = Config  # type: ignore[attr-defined]
+    botocore.config = botocore_config  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "botocore", botocore)
+    monkeypatch.setitem(sys.modules, "botocore.config", botocore_config)
+
+    clients: dict[str, dict] = {}
+
+    class Client:
+        def get_secret_value(self, SecretId):
+            return {"SecretString": FAKE_PASSWORD}
+
+        def assume_role(self, **kwargs):
+            return {"Credentials": {"AccessKeyId": "a", "SecretAccessKey": "b", "SessionToken": "c"}}
+
+    class Session:
+        def __init__(self, **kwargs):
+            pass
+
+        def client(self, service_name, **kwargs):
+            clients[service_name] = kwargs
+            return Client()
+
+    boto3 = types.ModuleType("boto3")
+    boto3.session = types.SimpleNamespace(Session=Session)  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "boto3", boto3)
+
+    aws = _aws(
+        access_key_id="test-key-id",
+        role_arn="arn:aws:iam::123456789012:role/test",
+        endpoint_url="https://secretsmanager.example.com",
+        timeout=7,
+    )
+    monkeypatch.setattr("netcontrol.secrets_providers.aws.validate_outbound_url", lambda url: url)
+    assert await aws.resolve(Reference("x")) == FAKE_PASSWORD
+
+    expected = {"connect_timeout": 7, "read_timeout": 7, "retries": {"max_attempts": 2, "mode": "standard"}}
+    assert clients["sts"]["config"].kwargs == expected
+    assert clients["secretsmanager"]["config"].kwargs == expected
+    # AssumeRole goes to AWS STS, not the Secrets Manager endpoint.
+    assert "endpoint_url" not in clients["sts"]
+    assert clients["secretsmanager"]["endpoint_url"] == "https://secretsmanager.example.com"
+
+
 @pytest.mark.parametrize(
     ("error", "code"),
     [

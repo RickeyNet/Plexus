@@ -566,3 +566,53 @@ async def test_successful_transfer_clears_the_previous_error(monkeypatch: pytest
     assert rec["updates"]["error_message"] == ""
     assert statuses[0] == {"transfer_status": "running", "error_message": ""}
     assert statuses[-1]["transfer_status"] == "completed"
+
+
+class _ClosingConn(_FakeConn):
+    """``_FakeConn`` that counts its logouts."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.disconnects = 0
+
+    def disconnect(self) -> None:
+        self.disconnects += 1
+
+
+@pytest.mark.asyncio
+async def test_flash_check_session_after_scp_error_is_closed_when_a_step_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After an SCP error a second session checks flash; it is closed even
+    when that check raises."""
+    rec = _patch_check(monkeypatch, on_flash=False)
+    main, verify = _ClosingConn(), _ClosingConn()
+    sessions = [main, verify]
+
+    async def connect(*args, **kwargs):
+        return sessions.pop(0)
+
+    def check_image_exists(conn, name, dest):
+        if conn is verify:
+            raise OSError("Socket is closed")
+        return False
+
+    async def flash_space(*args, **kwargs):
+        return True, 10**10
+
+    async def transfer_image(conn, *args, **kwargs):
+        return False, "connection dropped"
+
+    monkeypatch.setattr(upgrades, "_connect_device", connect)
+    monkeypatch.setattr(upgrades, "_check_image_exists", check_image_exists)
+    monkeypatch.setattr(upgrades, "_check_flash_space", flash_space)
+    monkeypatch.setattr(upgrades, "_transfer_image", transfer_image)
+
+    dev = {"id": 5, "ip_address": "192.0.2.41", "target_image": _TARGET}
+    await upgrades._device_transfer(1, dev, {}, [], {})
+
+    assert sessions == [], "the flash check must have opened its own session"
+    assert verify.disconnects == 1
+    assert main.disconnects == 1
+    assert rec["updates"]["transfer_status"] == "failed"
+    assert any("Could not reconnect to verify flash" in message for _level, message in rec["emits"])

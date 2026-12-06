@@ -135,6 +135,42 @@ async def test_run_fdm_poll_once_polls_each_host_and_processes(monkeypatch):
     assert sorted(processed) == [1, 2]
 
 
+@pytest.mark.asyncio
+async def test_run_fdm_poll_once_counts_a_post_process_failure_as_an_error(monkeypatch):
+    hosts = [
+        {"id": 1, "hostname": "ftd-a", "ip_address": "192.0.2.1", "fdm_credential_id": 1, "address_confirmed": 1},
+        {"id": 2, "hostname": "ftd-b", "ip_address": "192.0.2.2", "fdm_credential_id": 1, "address_confirmed": 1},
+    ]
+
+    async def _fake_get_fdm_hosts():
+        return hosts
+
+    async def _fake_get_alert_rules(enabled_only=True):
+        return []
+
+    monkeypatch.setattr(collector.db, "get_fdm_hosts", _fake_get_fdm_hosts)
+    monkeypatch.setattr(collector.db, "get_alert_rules", _fake_get_alert_rules)
+
+    async def _fake_collect(host):
+        return {"host_id": host["id"], "poll_status": "ok"}
+
+    monkeypatch.setattr(collector, "collect_host", _fake_collect)
+
+    async def _fake_process(h, res, rules):
+        if res["host_id"] == 2:
+            raise RuntimeError("store unavailable")
+        return 1
+
+    import netcontrol.routes.monitoring as monitoring
+
+    monkeypatch.setattr(monitoring, "_process_poll_result", _fake_process)
+
+    out = await collector.run_fdm_poll_once(force=True)
+    assert out["hosts_polled"] == 2
+    assert out["alerts_created"] == 1
+    assert out["errors"] == 1
+
+
 def _coro(value):
     async def _inner():
         return value

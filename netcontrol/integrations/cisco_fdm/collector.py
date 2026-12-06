@@ -195,6 +195,7 @@ async def run_fdm_poll_once(*, force: bool = False) -> dict:
         try:
             alerts += await _process_poll_result(h, res, alert_rules_cache)
         except Exception as exc:  # noqa: BLE001 - one host must not abort the cycle
+            errors += 1
             LOGGER.warning("cisco_fdm: post-process error for %s: %s", h.get("hostname", "?"), redact_value(str(exc)))
 
     LOGGER.info("cisco_fdm: poll complete - %d hosts, %d alerts, %d errors", polled, alerts, errors)

@@ -45,7 +45,12 @@ from netcontrol.object_scope import (
     ws_scope,
 )
 from netcontrol.routes.config_drift import _analyze_drift_for_host
-from netcontrol.routes.config_visibility import has_raw_config_feature, mask_commands, mask_config_rows
+from netcontrol.routes.config_visibility import (
+    commands_with_masked_secret,
+    has_raw_config_feature,
+    mask_commands,
+    mask_config_rows,
+)
 from netcontrol.routes.device_config import get_device_config
 from netcontrol.routes.intended_config import RemediationTargets, remediation_for_hosts, resolve_remediation_targets
 from netcontrol.routes.maintenance_windows import evaluate_change_gate
@@ -971,6 +976,17 @@ async def create_deployment(body: DeploymentCreate, request: Request):
         ]
     if not commands:
         raise HTTPException(status_code=400, detail="No proposed commands provided")
+    # Text copied from a masked view carries the mask where the secret was;
+    # pushed as written it would set that secret to the mask on the device.
+    masked = len(commands_with_masked_secret(commands))
+    if masked:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{masked} command{'s' if masked != 1 else ''} hold{'' if masked != 1 else 's'} the placeholder "
+                "a masked view shows in place of a secret. Enter the real value before planning the change."
+            ),
+        )
 
     # Bind-time IDOR gate: the creator must own (or, for a service credential,
     # be an admin able to use) the credential they're attaching to this plan.
