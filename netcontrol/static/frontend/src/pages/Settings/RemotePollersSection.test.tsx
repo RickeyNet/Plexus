@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { RemotePoller, RemotePollerList } from '@/api/remotePollers';
 import {
+  TOKEN_FILE_COMMAND,
   agentCommands,
   failoverOptions,
   failoverValue,
@@ -127,12 +128,20 @@ describe('remote poller helpers', () => {
   });
 
   it('builds commands that read the token from a file', () => {
-    const [docker, python] = agentCommands('https://plexus.example.com/', 'plx_poller_TOKEN');
+    const [docker, python] = agentCommands('https://plexus.example.com/');
     expect(docker.text).toContain('PLEXUS_CENTRAL_URL=https://plexus.example.com \\');
     expect(docker.text).toContain('PLEXUS_POLLER_TOKEN_FILE=/run/secrets/poller_token');
     expect(docker.text).toContain('python -m netcontrol.remote_poller');
     expect(docker.text).not.toContain('PLEXUS_POLLER_TOKEN=');
     expect(python.text).toContain('--token-file poller_token');
+  });
+
+  it('writes the token file from standard input, owner-only, in a subshell', () => {
+    expect(TOKEN_FILE_COMMAND).toBe('( umask 077; rm -f poller_token; cat > poller_token )');
+    for (const { text } of agentCommands('https://plexus.example.com')) {
+      expect(text).not.toContain('printf');
+      expect(text).not.toContain('plx_poller_');
+    }
   });
 
   it('validates the name', () => {
@@ -185,8 +194,14 @@ describe('RemotePollersSection', () => {
       );
       expect(html).toContain('This token is shown once.');
       expect(html).toContain('value="plx_poller_SECRET"');
+      expect(html).toContain('Copy token');
+      expect(html).toContain('Copy Token file command');
+      expect(html).toContain('paste the token, press Enter, then Ctrl-D');
       expect(html).toContain('Copy Docker command');
       expect(html).toContain('PLEXUS_CENTRAL_URL=https://plexus.example.com');
+      // The token is in its own field only, never inside a command to copy.
+      expect(html.split('plx_poller_SECRET')).toHaveLength(2);
+      for (const pre of html.match(/<pre[^>]*>[\s\S]*?<\/pre>/g) ?? []) expect(pre).not.toContain('plx_poller_SECRET');
     } finally {
       vi.unstubAllGlobals();
     }

@@ -36,6 +36,10 @@ router = APIRouter()
 
 # Parents one host or group may name.
 MAX_PARENTS = 20
+# The answer for a parent id no host has and for one the caller cannot read.
+PARENT_NOT_FOUND = "A parent host does not exist"
+# A host of a refused cycle that the caller cannot read, in place of its name.
+HIDDEN_HOST = "a host outside your groups"
 
 
 class DependencyUpdate(BaseModel):
@@ -49,23 +53,29 @@ def _visible(rows: list[dict], readable: frozenset[int] | None) -> tuple[list[di
 
 async def _check_parents(request: Request, owner_label: str, parent_ids: list[int], self_id: int | None) -> list[int]:
     """The parent ids, checked: no duplicates kept, not the host itself,
-    every one an existing host the caller can read."""
+    every one an existing host the caller can read. An id no host has gets
+    the same 404 as a host the caller cannot read, so the answer does not
+    tell a caller which hosts exist outside its groups."""
     wanted = sorted(set(parent_ids))
     if self_id is not None and self_id in wanted:
         raise HTTPException(400, f"{owner_label} cannot depend on itself")
-    for parent_id in wanted:
-        if not await db.get_host(parent_id):
-            raise HTTPException(400, f"Parent host {parent_id} does not exist")
-    await require_host_ids(request, wanted, not_found="A parent host does not exist")
+    await require_host_ids(request, wanted, not_found=PARENT_NOT_FOUND)
+    if len(await db.get_hosts_by_ids(wanted)) != len(wanted):
+        raise HTTPException(404, PARENT_NOT_FOUND)
     return wanted
 
 
-async def _refuse_cycle(parents: dict[int, set[int]]) -> None:
+async def _refuse_cycle(parents: dict[int, set[int]], readable: frozenset[int] | None) -> None:
+    """400 naming the hosts of the cycle ``parents`` would make, if any; a
+    host the caller cannot read is not named."""
     cycle = dependency_cycle(parents)
     if not cycle:
         return
     names = []
     for host_id in cycle:
+        if readable is not None and host_id not in readable:
+            names.append(HIDDEN_HOST)
+            continue
         host = await db.get_host(host_id)
         names.append(str((host or {}).get("hostname") or f"host {host_id}"))
     raise HTTPException(400, "This would make a dependency cycle: " + " -> ".join(names))
@@ -113,7 +123,8 @@ async def get_host_dependencies(host_id: int, request: Request) -> dict:
 @scoped("host")
 async def set_host_dependencies(host_id: int, body: DependencyUpdate, request: Request) -> dict:
     """Replace the hosts this host depends on (``[]``: none; it then uses
-    its group's). 400 for itself, an unknown host or a cycle."""
+    its group's). 400 for itself or a cycle, 404 for an unknown or unreadable
+    parent."""
     host = await require_host(request, host_id, write=True)
     wanted = await _check_parents(request, "A host", body.parent_ids, host_id)
     # Parents the caller cannot see stay: it can only change what it sees.
@@ -121,7 +132,7 @@ async def set_host_dependencies(host_id: int, body: DependencyUpdate, request: R
     if readable is not None:
         kept = [r["id"] for r in await db.get_host_dependency_parents(host_id) if r["id"] not in readable]
         wanted = sorted({*wanted, *kept})
-    await _refuse_cycle(await db.get_effective_host_parents(host_overrides={host_id: wanted}))
+    await _refuse_cycle(await db.get_effective_host_parents(host_overrides={host_id: wanted}), readable)
     await db.set_host_dependencies(host_id, wanted)
     await _audit(
         "inventory",
@@ -146,15 +157,15 @@ async def get_group_dependencies(group_id: int, request: Request) -> dict:
 @scoped("group")
 async def set_group_dependencies(group_id: int, body: DependencyUpdate, request: Request) -> dict:
     """Replace the hosts every host of the group depends on. A parent in
-    the group itself does not depend on itself. 400 for an unknown host or
-    a cycle."""
+    the group itself does not depend on itself. 400 for a cycle, 404 for an
+    unknown or unreadable parent."""
     await require_group(request, group_id, write=True)
     wanted = await _check_parents(request, "A group", body.parent_ids, None)
     readable = await readable_host_ids(request)
     if readable is not None:
         kept = [r["id"] for r in await db.get_group_dependency_parents(group_id) if r["id"] not in readable]
         wanted = sorted({*wanted, *kept})
-    await _refuse_cycle(await db.get_effective_host_parents(group_overrides={group_id: wanted}))
+    await _refuse_cycle(await db.get_effective_host_parents(group_overrides={group_id: wanted}), readable)
     await db.set_group_dependencies(group_id, wanted)
     await _audit(
         "inventory",

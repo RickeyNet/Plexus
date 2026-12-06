@@ -550,6 +550,8 @@ bash deploy/upgrade.sh  # snapshot DB, fast-forward current branch, rebuild, res
 
 `upgrade.sh` records the previous commit under `state/.upgrade-previous` and
 keeps the last 10 pre-upgrade database dumps under `state/backups/upgrades/`.
+The folder and its dumps are readable by the install owner only (`0700`,
+`0600`): a dump holds the password hashes and the encrypted credentials.
 Other forms:
 
 ```bash
@@ -974,6 +976,11 @@ bash deploy/backup.sh  # dump postgres + archive state volume to default locatio
 # Override destination or retention:
 BACKUP_DEST=/mnt/nas/plexus RETENTION_DAYS=60 bash deploy/backup.sh  # write to NAS, keep 60 days instead of 30
 ```
+
+The dump and the archive are written for the user that runs the script only
+(mode `0600`; a destination folder the script creates is `0700`), and earlier
+backups in the folder are narrowed the same way. A job that copies them off
+the host must run as that user.
 
 Schedule nightly via cron:
 

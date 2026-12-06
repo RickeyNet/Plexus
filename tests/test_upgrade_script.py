@@ -320,7 +320,7 @@ def test_a_branch_that_left_the_remote_history_is_not_touched(host: Host) -> Non
 
 
 def test_the_rollback_record_takes_no_branch_name_a_shell_would_run(host: Host) -> None:
-    # git allows this name; the record is sourced at rollback.
+    # git allows this name.
     host.git(host.install, "checkout", "--quiet", "-b", "x$(touch${IFS}pwned)")
     done = host.upgrade("--image", NEW_IMAGE)
     assert done.returncode == 0, done.stdout + done.stderr
@@ -330,6 +330,45 @@ def test_the_rollback_record_takes_no_branch_name_a_shell_would_run(host: Host) 
     assert done.returncode == 0, done.stdout + done.stderr
     assert host.head() == host.first
     assert not (host.install / "pwned").exists()
+
+
+def test_the_rollback_record_takes_no_image_name_a_shell_would_run(host: Host) -> None:
+    (host.stub / "running_image").write_text("x$(touch${IFS}pwned)\n", encoding="utf-8")
+    done = host.upgrade("--image", NEW_IMAGE)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "rollback will not work" in done.stdout + done.stderr
+    assert not (host.install / "state" / ".upgrade-previous").exists()
+    assert not (host.install / "pwned").exists()
+
+
+def test_the_rollback_record_is_read_and_not_run(host: Host) -> None:
+    assert host.upgrade("--image", NEW_IMAGE).returncode == 0
+    record = host.install / "state" / ".upgrade-previous"
+    # Lines a shell would run, and a name the script does not own.
+    with record.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write("PREV_NOTE=$(touch pwned)\ntouch pwned\nPATH=/nowhere\n")
+
+    done = host.upgrade("--rollback")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.env_image() == OLD_IMAGE
+    assert host.head() == host.first
+    assert not (host.install / "pwned").exists()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+def test_the_database_snapshot_is_for_the_owner_only(host: Host) -> None:
+    folder = host.install / "state" / "backups" / "upgrades"
+    folder.mkdir(parents=True)
+    earlier = folder / "db-20200101-000000.sql.gz"
+    earlier.write_bytes(b"")
+    earlier.chmod(0o644)
+    folder.chmod(0o755)
+
+    assert host.upgrade("--image", NEW_IMAGE).returncode == 0
+    assert folder.stat().st_mode & 0o777 == 0o700
+    snapshots = sorted(folder.glob("db-*.sql.gz"))
+    assert len(snapshots) == 2
+    assert all(path.stat().st_mode & 0o077 == 0 for path in snapshots)
 
 
 def test_host_files_stay_when_asked(host: Host) -> None:

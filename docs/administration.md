@@ -122,6 +122,14 @@ access tokens keep working.
 
 - 3 to 150 characters, no control characters or line breaks; leading and
   trailing spaces are removed.
+- No invisible formatting characters (Unicode format characters such as
+  text-direction controls, zero-width spaces, the byte order mark or the
+  soft hyphen): they would let one name read as another in the audit log
+  and in owner fields. The rule applies when an account is created or
+  renamed. An external sign-in (LDAP, RADIUS, TACACS+, OIDC, SAML) that
+  would create an account with such a name is refused and audited
+  (`auth` / `login.adopt_refused`); an account that already carries such a
+  name keeps signing in.
 - A name that differs from an existing account's only in case is refused
   (`Admin` next to `admin`), when an admin creates or renames an account
   and at self-registration. Accounts that already differ only in case

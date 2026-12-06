@@ -93,6 +93,7 @@ _ERROR_TAIL_CHARS = 600
 SESSION_HEARTBEAT_SECONDS = 30
 
 SESSION_LOG_INPUT = "session_log"
+_SESSION_LOG_LABEL = "Log the device session"
 RELAXED_INPUT = "relaxed_matching"
 _RELAXED_LABEL = "Relaxed prompt matching"
 
@@ -102,7 +103,7 @@ SESSION_INPUTS: list[dict] = [
     {
         "name": SESSION_LOG_INPUT,
         "type": "boolean",
-        "label": "Log the device session",
+        "label": _SESSION_LOG_LABEL,
         "default": False,
         "help": (
             "Adds everything each device sent during its session to the job log. It can hold configuration secrets."
@@ -315,6 +316,7 @@ class DeviceSession:
         record: SessionRecord,
         *,
         relaxed: bool = False,
+        log_output: bool = False,
     ) -> None:
         self.conn = conn
         self.ip = ip
@@ -326,6 +328,8 @@ class DeviceSession:
         self.notices: list[LogEvent] = []
         self._pb = pb
         self._relaxed = relaxed
+        # The operator's opt-in to device output in the job log.
+        self._log_output = log_output
 
     def _answered(self, since: int = 0) -> bool:
         """True when the device's output (from ``since``) ends in a prompt:
@@ -388,7 +392,9 @@ class DeviceSession:
 
         The first line says what failed and whether configuration may be
         left unsaved on the device: the job summary repeats that line. The
-        device's last output follows it.
+        device's last output follows it when the operator opted in to the
+        session log; it can hold secrets, so without that the line only says
+        it was withheld.
         """
         timed_out = isinstance(exc, NetmikoReadTimeout)
         # Netmiko follows its first sentence with general advice.
@@ -403,7 +409,12 @@ class DeviceSession:
         if timed_out and not self._relaxed and self._answered():
             hint = f" The device's last output is a prompt: '{_RELAXED_LABEL}' at launch may help."
         message = f"Error configuring {self.hostname} ({self.ip}){unsaved}: {detail}.{hint}"
-        return self._pb.log_error(message + self.record.last_output(), host=self.hostname)
+        last = self.record.last_output()
+        if last and not self._log_output:
+            message += f" The device's output is withheld: '{_SESSION_LOG_LABEL}' at launch adds it."
+        elif last:
+            message += last
+        return self._pb.log_error(message, host=self.hostname)
 
 
 async def _with_heartbeat(
@@ -466,12 +477,14 @@ async def run_device_session(
     """
     options = pb.inputs or {}
     relaxed = bool(options.get(RELAXED_INPUT))
+    # Device output reaches the job log only on the operator's opt-in: it
+    # can hold secrets.
+    log_output = bool(options.get(SESSION_LOG_INPUT))
     record = SessionRecord()
 
     def still_waiting(seconds: int) -> LogEvent:
         message = f"Still waiting for {hostname} ({ip}) to answer: {seconds}s so far."
-        # Device output only on the operator's opt-in: it can hold secrets.
-        if options.get(SESSION_LOG_INPUT):
+        if log_output:
             message += record.last_output()
         return pb.log_info(message, host=hostname)
 
@@ -482,7 +495,7 @@ async def run_device_session(
         for ev in events:
             yield ev
         if conn is not None:
-            session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed)
+            session = DeviceSession(pb, conn, ip, hostname, record, relaxed=relaxed, log_output=log_output)
             try:
                 # Closed here, not left to the garbage collector, when the job
                 # is cancelled or the caller stops early: a step may be running.
@@ -498,7 +511,7 @@ async def run_device_session(
                 yield notice
     # After the disconnect, so that the record holds the whole session; a
     # login that failed is in it too.
-    if options.get(SESSION_LOG_INPUT):
+    if log_output:
         logged = record.event(pb, hostname)
         if logged is not None:
             yield logged

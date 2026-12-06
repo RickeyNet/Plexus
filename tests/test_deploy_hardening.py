@@ -404,6 +404,32 @@ def test_upgrade_script_forward_only_compares_before_the_checkout_moves():
     assert guard < sync.index("git merge --quiet --ff-only") and guard < sync.index("git checkout --quiet --detach")
 
 
+def test_upgrade_script_reads_the_rollback_record_as_text():
+    body = _read(DEPLOY / "upgrade.sh")
+    # No line of the record is run: it is parsed, and only PREV_ names are set.
+    assert not re.search(r'^\s*(source|\.)\s+"\$\{ROLLBACK_FILE\}"', body, re.MULTILINE)
+    assert "load_rollback_record\n    if $RESTORE_DB" in body
+    assert '[[ "${key}" =~ ^PREV_[A-Z0-9_]+$ ]]' in body
+    # The image name is checked before it is written, like the other values.
+    record = body.split("record_rollback() {", 1)[1].split("\n}\n", 1)[0]
+    assert '[[ ! "${prev_image}" =~ ^[A-Za-z0-9._/:@-]+$ ]]' in record
+    assert record.index('"${prev_image}" =~') < record.index("PREV_IMAGE=${prev_image}")
+
+
+def test_database_dumps_and_key_archives_are_for_their_owner_only():
+    upgrade = _read(DEPLOY / "upgrade.sh")
+    assert 'chmod 700 "${BACKUP_DIR}"' in upgrade
+    snapshot = upgrade.split("Snapshotting Postgres", 1)[1].split("Retain the last 10", 1)[0]
+    assert snapshot.index("umask 077") < snapshot.index("pg_dump -U \"${user}\" \"${db}\" | gzip")
+
+    backup = _read(DEPLOY / "backup.sh")
+    assert backup.index("\numask 077\n") < backup.index('mkdir -p "${BACKUP_DEST}"') < backup.index("pg_dump -U")
+    # The archive of the state volume holds the encryption key and is written
+    # by a container, outside the script's own mask.
+    assert "sh -c 'umask 077 && tar czf \"$1\" -C /src ." in backup
+    assert 'tar czf "/dest/' not in backup
+
+
 def test_upgrade_script_refuses_a_ref_that_reads_as_an_option_or_shell():
     """``upgrade.sh`` is also run by hand, without the updater's check: the
     ref goes to ``git checkout`` through ``eval``."""

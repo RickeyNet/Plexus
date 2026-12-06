@@ -77,3 +77,55 @@ describe('poll-now progress', () => {
     unsubscribe();
   });
 });
+
+/** A Storage backed by a Map (the test environment has no DOM storage). */
+function memoryStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() {
+      return items.size;
+    },
+    clear: () => items.clear(),
+    getItem: (key) => items.get(key) ?? null,
+    key: (index) => Array.from(items.keys())[index] ?? null,
+    removeItem: (key) => {
+      items.delete(key);
+    },
+    setItem: (key, value) => {
+      items.set(key, String(value));
+    },
+  };
+}
+
+describe('poll-now progress at sign-out', () => {
+  it('keeps the progress for the session only and drops it at sign-out', async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    // A copy left in localStorage by an earlier version is removed on load.
+    local.setItem('plexus.monitoring.pollProgress', JSON.stringify({ log: [{ hostname: 'edge-old' }] }));
+    vi.stubGlobal('localStorage', local);
+    vi.stubGlobal('sessionStorage', session);
+    const store = await import('./pollNowStore');
+    expect(local.getItem(store.STORAGE_KEY)).toBeNull();
+
+    const run = store.startPollNow();
+    mocks.emit?.({ type: 'start', total_hosts: 2 } as PollNowEvent);
+    mocks.emit?.(host(1));
+    runFrames();
+    expect(session.getItem(store.STORAGE_KEY)).toContain('edge-1');
+    expect(local.getItem(store.STORAGE_KEY)).toBeNull();
+
+    // What App runs once auth status says the session is gone.
+    store.clearPollProgress();
+    expect(session.getItem(store.STORAGE_KEY)).toBeNull();
+    expect(store.getPollProgress().log).toEqual([]);
+    expect(store.isPollRunning()).toBe(false);
+
+    // The aborted run ending afterwards stores nothing again.
+    mocks.emit?.(host(2));
+    mocks.finish?.();
+    await run;
+    runFrames();
+    expect(session.getItem(store.STORAGE_KEY)).toBeNull();
+  });
+});

@@ -1439,6 +1439,8 @@ export function useCreateMcpToken() {
     mutationFn: (data: McpTokenCreatePayload) =>
       apiRequest<McpTokenCreated>('/admin/mcp/tokens', { method: 'POST', body: data }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'mcp', 'tokens'] }),
+    // The answer holds the token: drop it from the cache once the dialog is gone.
+    gcTime: 0,
   });
 }
 

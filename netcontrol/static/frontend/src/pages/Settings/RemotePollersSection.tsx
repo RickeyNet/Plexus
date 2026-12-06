@@ -27,6 +27,7 @@ import {
   POLLER_NAME_MAX,
   STATE_LABEL,
   STATE_TONE,
+  TOKEN_FILE_COMMAND,
   agentCommands,
   failoverOptions,
   failoverTarget,
@@ -38,7 +39,23 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { SectionCard } from './SectionCard';
 
-/** The token of a poller, shown once after create or rotate, with the commands that start the agent. */
+/** A shell command with its copy button. */
+function CommandSnippet({ label, hint, text }: { label: string; hint: string; text: string }) {
+  return (
+    <div className="card-inset">
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div>
+          <strong>{label}</strong>
+          <div className="form-help">{hint}</div>
+        </div>
+        <CopyButton text={text} label={`Copy ${label} command`} />
+      </div>
+      <pre style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</pre>
+    </div>
+  );
+}
+
+/** The token of a poller, shown once after create or rotate, with the commands that write it and start the agent. */
 export function PollerTokenModal({ created, onClose }: { created: RemotePollerWithToken; onClose: () => void }) {
   const id = useId();
   return (
@@ -68,23 +85,24 @@ export function PollerTokenModal({ created, onClose }: { created: RemotePollerWi
             readOnly
             value={created.token}
             onFocus={(e) => e.currentTarget.select()}
+            aria-describedby={`${id}-token-help`}
           />
           <CopyButton text={created.token} label="Copy token" className="btn btn-primary" />
         </div>
+        <div className="form-help" id={`${id}-token-help`}>
+          Paste it at the prompt of the token file command below, not on a command line.
+        </div>
       </div>
+      <h4 style={{ margin: 'var(--space-3) 0 var(--space-2) 0' }}>Write the token file</h4>
+      <CommandSnippet
+        label="Token file"
+        hint="Run it, paste the token, press Enter, then Ctrl-D. The file is readable by its owner only."
+        text={TOKEN_FILE_COMMAND}
+      />
       <h4 style={{ margin: 'var(--space-3) 0 var(--space-2) 0' }}>Start the agent</h4>
       <div className="stack stack-sm">
-        {agentCommands(window.location.origin, created.token).map((snippet) => (
-          <div key={snippet.label} className="card-inset">
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem', flexWrap: 'wrap' }}>
-              <div>
-                <strong>{snippet.label}</strong>
-                <div className="form-help">{snippet.hint}</div>
-              </div>
-              <CopyButton text={snippet.text} label={`Copy ${snippet.label} command`} />
-            </div>
-            <pre style={{ margin: '0.5rem 0 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{snippet.text}</pre>
-          </div>
+        {agentCommands(window.location.origin).map((snippet) => (
+          <CommandSnippet key={snippet.label} {...snippet} />
         ))}
       </div>
       <p className="form-help">

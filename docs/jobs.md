@@ -451,8 +451,10 @@ configuration lines the task sent, with their keys, and it is deleted with
 the job. The login password and the enable secret are replaced by
 `********` before the log is stored.
 
-An error line of these tasks ends with the device's last output, up to five
-lines, which shows what the device was waiting for:
+With **Log the device session** on, an error line of these tasks ends with
+the device's last output, up to five lines, which shows what the device was
+waiting for. Without it the output is held back (it can hold secrets) and
+the line says so; the reason for the failure is still on it:
 
 ```
 Error configuring sw-access-2 (192.0.2.12): Pattern not detected: 'sw-access-2#' in output.

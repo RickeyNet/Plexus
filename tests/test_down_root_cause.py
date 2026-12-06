@@ -17,6 +17,7 @@ Covers, with invented data:
 from __future__ import annotations
 
 import copy
+import re
 
 import netcontrol.app as app_module
 import netcontrol.routes.state as state
@@ -29,6 +30,7 @@ from netcontrol.integrations.entity_dependencies import dependency_graph, entity
 from netcontrol.routes import entity_root_cause, monitoring
 from netcontrol.routes.monitoring import _track_availability_from_poll
 
+from mcp_helpers import admin_client, user_client
 from test_topology_availability import SNAPSHOTS
 
 T0 = "2026-02-01 00:00:00"
@@ -353,6 +355,54 @@ async def test_inventory_host_is_the_root_cause_of_its_entity(notifications, swe
     assert message.endswith("collected entities are down behind it")
 
 
+async def _entity_alert(host_id: int) -> str:
+    alerts = await db_module.get_monitoring_alerts(host_id=host_id, acknowledged=False)
+    found = [a["message"] for a in alerts if a["alert_type"] == tracking.ALERT_TYPE]
+    assert len(found) == 1, found
+    return found[0]
+
+
+async def test_entity_alert_names_only_what_is_in_its_hosts_group(notifications):
+    """A root cause entity matched to a host of one group, with entities
+    behind it matched to hosts of that group, of another group and of none:
+    its alert (read by the users of the first group) names only the first."""
+    await db_module.init_db()
+    branch = await db_module.create_group("entity-scope-branch")
+    hub = await db_module.create_group("entity-scope-hub")
+    mx = await _host(branch, "scope-branch-mx", 71)
+    sw_in = await _host(branch, "scope-branch-sw", 72)
+    sw_out = await _host(hub, "scope-hub-sw", 73)
+    matched = {"d:Q2MX-0001-0001": mx, "d:Q2SW-0001-0001": sw_in, "d:Q2SW-0001-0002": sw_out}
+    base = SNAPSHOTS["meraki"]()
+    for node in base["nodes"]:
+        if node["id"] in matched:
+            node["inventory"] = {"host_id": matched[node["id"]]}
+    names = {e["entity_id"]: e["name"] for e in _entities("meraki", base)}
+    await tracking.record_snapshot_states("meraki", 64, base, now=T0)
+    await tracking.record_snapshot_states("meraki", 64, _set_status(base, "offline", *_BRANCH), now=T1)
+
+    message = await _entity_alert(mx)
+    # Everything behind it is in the count; only the switch of its group is
+    # named, the rest are counted.
+    found = re.search(r"; (\d+) behind it are unreachable: (.*), (\d+) others outside this group$", message)
+    assert found, message
+    assert int(found[1]) >= len(_BRANCH) - 1
+    assert found[2] == names["d:Q2SW-0001-0001"] and int(found[3]) == int(found[1]) - 1
+    for entity_id in _BRANCH[2:]:
+        assert names[entity_id] not in message, entity_id
+
+    # The appliance answers again; both switches stay down and alert on
+    # their own: the one of the other group does not name the appliance.
+    await tracking.record_snapshot_states(
+        "meraki", 64, _set_status(base, "offline", "d:Q2SW-0001-0001", "d:Q2SW-0001-0002"), now=T2
+    )
+    inside = await _entity_alert(sw_in)
+    assert f"was unreachable behind {names['d:Q2MX-0001-0001']}," in inside, inside
+    outside = await _entity_alert(sw_out)
+    assert "was unreachable behind 1 other outside this group," in outside, outside
+    assert names["d:Q2MX-0001-0001"] not in outside
+
+
 async def test_host_down_sweep_follows_manual_and_group_dependencies(sweep):
     await db_module.init_db()
     site = await db_module.create_group("root-cause-site")
@@ -429,9 +479,9 @@ def test_api_sets_and_validates_host_dependencies(api):
     dependants = client.get(f"/api/hosts/{ids['rtr-a']}/dependencies").json()["dependants"]
     assert [d["hostname"] for d in dependants] == ["fw-b"]
 
-    # Itself, an unknown host, a cycle: refused.
+    # Itself, a cycle: 400; an unknown host: 404.
     assert client.put(url, json={"parent_ids": [ids["fw-b"]]}, headers=headers).status_code == 400
-    assert client.put(url, json={"parent_ids": [999999]}, headers=headers).status_code == 400
+    assert client.put(url, json={"parent_ids": [999999]}, headers=headers).status_code == 404
     back = client.put(f"/api/hosts/{ids['rtr-a']}/dependencies", json={"parent_ids": [ids["fw-b"]]}, headers=headers)
     assert back.status_code == 400 and "cycle" in back.text
     too_many = client.put(url, json={"parent_ids": list(range(1, 30))}, headers=headers)
@@ -447,10 +497,61 @@ def test_api_sets_and_validates_host_dependencies(api):
     cycle = client.put(f"/api/inventory/{group}/dependencies", json={"parent_ids": [ids["fw-b"]]}, headers=headers)
     assert cycle.status_code == 400 and "cycle" in cycle.text
     unknown = client.put(f"/api/inventory/{group}/dependencies", json={"parent_ids": [999999]}, headers=headers)
-    assert unknown.status_code == 400
+    assert unknown.status_code == 404
     client.put(f"/api/inventory/{group}/dependencies", json={"parent_ids": []}, headers=headers)
     assert client.put(url, json={"parent_ids": []}, headers=headers).json()["effective"] == ""
     assert client.get("/api/hosts/999999/dependencies").status_code == 404
+
+
+def _scoped_world(monkeypatch, request):
+    """An admin, a user limited to (and writing) group "deps-branch", two
+    hosts there and one in "deps-hub" that the user cannot read."""
+    admin = admin_client(monkeypatch, request)
+    ids = {}
+    for group_name, hosts in (("deps-branch", ("branch-gw", "branch-sw")), ("deps-hub", ("hub-core",))):
+        group = admin.post("/api/inventory", json={"name": group_name, "description": ""}).json()["id"]
+        ids[group_name] = group
+        for n, name in enumerate(hosts, start=len(ids) * 10):
+            resp = admin.post(
+                f"/api/inventory/{group}/hosts",
+                json={"hostname": name, "ip_address": f"203.0.113.{n}", "device_type": "cisco_ios"},
+            )
+            assert resp.status_code == 201, resp.text
+            ids[name] = resp.json()["id"]
+    user = user_client(
+        admin, "branch-operator", features=["inventory", "inventory.write"], write_groups=[ids["deps-branch"]]
+    )
+    assert user.get(f"/api/hosts/{ids['hub-core']}/dependencies").status_code == 404
+    return admin, user, ids
+
+
+@pytest.mark.parametrize("level", ["host", "group"])
+def test_api_unknown_and_unreadable_parents_get_the_same_answer(monkeypatch, request, level):
+    admin, user, ids = _scoped_world(monkeypatch, request)
+    url = f"/api/hosts/{ids['branch-sw']}/dependencies"
+    if level == "group":
+        url = f"/api/inventory/{ids['deps-branch']}/dependencies"
+    unknown = user.put(url, json={"parent_ids": [999999]})
+    hidden = user.put(url, json={"parent_ids": [ids["hub-core"]]})
+    assert (unknown.status_code, unknown.json()) == (hidden.status_code, hidden.json())
+    assert unknown.status_code == 404 and "A parent host does not exist" in unknown.text
+    # An unrestricted caller gets the same answer for an unknown id.
+    assert admin.put(url, json={"parent_ids": [999999]}).status_code == 404
+
+
+def test_api_cycle_refusal_does_not_name_a_host_outside_the_callers_groups(monkeypatch, request):
+    admin, user, ids = _scoped_world(monkeypatch, request)
+    gw, sw, hub = ids["branch-gw"], ids["branch-sw"], ids["hub-core"]
+    assert admin.put(f"/api/hosts/{gw}/dependencies", json={"parent_ids": [hub]}).status_code == 200
+    assert admin.put(f"/api/hosts/{hub}/dependencies", json={"parent_ids": [sw]}).status_code == 200
+    # sw -> gw -> hub -> sw: refused, the hub host is not named.
+    resp = user.put(f"/api/hosts/{sw}/dependencies", json={"parent_ids": [gw]})
+    assert resp.status_code == 400, resp.text
+    assert "cycle" in resp.text and "hub-core" not in resp.text
+    assert "a host outside your groups" in resp.text and "branch-gw" in resp.text
+    # An admin sees every name.
+    resp = admin.put(f"/api/hosts/{sw}/dependencies", json={"parent_ids": [gw]})
+    assert resp.status_code == 400 and "hub-core" in resp.text
 
 
 # ── Correlation with the neighbors' alerts ───────────────────────────────────

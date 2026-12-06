@@ -51,6 +51,41 @@ def test_delete_user_guarded_not_found(user_db):
     asyncio.run(_go())
 
 
+async def _enabled_admins() -> list[int]:
+    return [u["id"] for u in await db_module.get_all_users() if u["role"] == "admin" and not u["disabled"]]
+
+
+def _disable(user_id: int):
+    return db_module.update_user_admin(user_id, disabled=True, keep_enabled_admin=True)
+
+
+def _demote(user_id: int):
+    return db_module.update_user_admin(user_id, role="user", keep_enabled_admin=True)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [(_disable, _demote), (_disable, _disable), (db_module.delete_user_guarded, _disable)],
+    ids=["disable+demote", "disable+disable", "delete+disable"],
+)
+def test_concurrent_guarded_changes_leave_one_enabled_admin(user_db, first, second):
+    """Two guarded changes of the last two enabled admins, each on its own
+    connection and committed at the same moment: one of them is refused."""
+
+    async def _go():
+        for round_no in range(6):
+            for admin_id in await _enabled_admins():
+                await db_module.update_user_admin(admin_id, role="user")
+            a1 = await _mk(f"race-a-{round_no}", "admin")
+            a2 = await _mk(f"race-b-{round_no}", "admin")
+            results = await asyncio.gather(first(a1), second(a2))
+            assert len(await _enabled_admins()) == 1, (round_no, results)
+            # Exactly one change went through.
+            assert sorted(r in (True, "deleted") for r in results) == [False, True], results
+
+    asyncio.run(_go())
+
+
 # ── HTTP role validation ─────────────────────────────────────────────────────
 
 

@@ -21,7 +21,9 @@ export interface PollProgress {
   startedAt: number | null;
 }
 
-const STORAGE_KEY = 'plexus.monitoring.pollProgress';
+// Host names and readings: kept for this tab's session only (survives a
+// reload, not the browser) and cleared at sign-out (clearPollProgress).
+export const STORAGE_KEY = 'plexus.monitoring.pollProgress';
 const FINISHED_TTL_MS = 60 * 60 * 1000;
 
 const initial: PollProgress = {
@@ -34,9 +36,24 @@ const initial: PollProgress = {
   startedAt: null,
 };
 
-function loadFromStorage(): PollProgress {
+// Earlier versions kept it in localStorage, where it outlived the session.
+function removeLegacy() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    localStorage.removeItem(STORAGE_KEY);
+  } catch { /* disabled storage - nothing stored */ }
+}
+
+function removeStored() {
+  try {
+    sessionStorage.removeItem(STORAGE_KEY);
+  } catch { /* disabled storage - nothing stored */ }
+  removeLegacy();
+}
+
+function loadFromStorage(): PollProgress {
+  removeLegacy();
+  try {
+    const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return initial;
     const saved = JSON.parse(raw) as PollProgress;
     // Drop stale finished runs; let the next start clear things.
@@ -71,7 +88,7 @@ export function bindQueryClient(qc: QueryClient) {
 
 function persist() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch { /* quota / disabled storage - ignore */ }
 }
 
@@ -110,6 +127,16 @@ export function dismissPollProgress() {
   setState(() => ({ ...initial }));
 }
 
+/** Forgets the progress of the signed-out user: stops a running stream and drops the stored copy. */
+export function clearPollProgress() {
+  abort?.abort();
+  abort = null;
+  logBuffer.reset();
+  state = { ...initial };
+  for (const fn of listeners) fn(state);
+  removeStored();
+}
+
 export async function startPollNow(): Promise<void> {
   if (state.active && abort) return;
 
@@ -126,6 +153,7 @@ export async function startPollNow(): Promise<void> {
 
   try {
     await streamPollNow((event: PollNowEvent) => {
+      if (controller.signal.aborted) return;
       if (event.type === 'host_done' || event.type === 'host_error') {
         const ok = event.type === 'host_done' && event.status === 'ok';
         const details: string[] = [];
@@ -176,6 +204,8 @@ export async function startPollNow(): Promise<void> {
         return prev;
       });
     }, controller.signal);
+    // Cleared at sign-out meanwhile: do not store this run again.
+    if (controller.signal.aborted) return;
     logBuffer.flush();
     setState((prev) => prev.active ? { ...prev, active: false } : prev);
     queryClient?.invalidateQueries({ queryKey: ['monitoring-polls'] });

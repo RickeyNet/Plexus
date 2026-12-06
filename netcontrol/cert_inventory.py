@@ -38,6 +38,7 @@ from netcontrol import synthetic_probes
 from netcontrol.integrations.availability import CERTIFICATE_TIER_SEVERITY, certificate_tier
 from netcontrol.managed_targets import ADDRESS_AWAITING_CONFIRMATION, address_confirmed
 from netcontrol.routes.net_guard import OutboundRequestError, validate_outbound_host
+from netcontrol.sso import single_line
 from netcontrol.synthetic_probes import AlertAction
 from netcontrol.tls_pem import certificate_details, load_der_certificate, name_matches
 
@@ -344,17 +345,23 @@ def metric_of(kind: str) -> str:
     return METRICS[kind.split(":", 1)[0]]
 
 
+# The most characters of a certificate's name or common name in an alert.
+ALERT_NAME_MAX = 200
+
+
 def label(cert: dict) -> str:
-    """How a certificate is named in an alert: ``host:port`` or its name."""
+    """How a certificate is named in an alert: ``host:port`` or its name,
+    on one line (a name may come from a served certificate or a form)."""
     if cert.get("source") == "manual":
-        return str(cert.get("name") or "certificate")
-    host = str(cert.get("hostname") or cert.get("ip_address") or f"host {cert.get('host_id')}")
+        return single_line(cert.get("name") or "certificate", ALERT_NAME_MAX)
+    host = single_line(cert.get("hostname") or cert.get("ip_address") or f"host {cert.get('host_id')}", ALERT_NAME_MAX)
     return f"{host}:{cert.get('port')}"
 
 
 def _expiry_message(cert: dict, tier: str, left: int | None, not_after: datetime) -> str:
     when = not_after.astimezone(UTC).strftime("%Y-%m-%d")
-    subject = f" ({cert['common_name']})" if cert.get("common_name") else ""
+    common_name = single_line(cert.get("common_name"), ALERT_NAME_MAX)
+    subject = f" ({common_name})" if common_name else ""
     if tier == "expired":
         ago = -(left or 0)
         return f"Certificate {label(cert)}{subject} expired on {when}" + (f" ({ago} days ago)" if ago > 0 else "")

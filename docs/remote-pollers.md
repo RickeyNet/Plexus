@@ -46,7 +46,9 @@ the Inventory page (**Polled by**), also by admins only (see
 1. **Settings > Monitoring > Remote pollers > Add poller**: a name (the
    site) and an optional description.
 2. Copy the token shown. **It is shown once**: Plexus keeps only its
-   SHA-256 hash. The dialog also shows the commands that start the agent.
+   SHA-256 hash. The dialog also shows the command that writes the token
+   file and the commands that start the agent; the token is never part of
+   a command.
 3. Start the agent at the site (below).
 4. Assign hosts: in **Inventory**, edit a group and set **Polled by** to the
    poller, or edit a host and choose it for that host alone.
@@ -63,9 +65,19 @@ but the token file, and no published port. The token is read from a file,
 so it does not show in `docker inspect` or a process list; the container
 user is uid 1000.
 
+First write the token file. The command reads the token from standard
+input, so it never lands in the shell history or a process list, and the
+`umask` in the subshell creates the file readable by its owner only. Run it,
+paste the token, press Enter, then Ctrl-D:
+
 ```sh
-# Write the token without leaving it in the shell history, then:
-chmod 600 poller_token && sudo chown 1000 poller_token
+( umask 077; rm -f poller_token; cat > poller_token )
+```
+
+Then start the agent:
+
+```sh
+sudo chown 1000 poller_token
 docker run -d --name plexus-poller --restart unless-stopped \
   -v "$PWD/poller_token:/run/secrets/poller_token:ro" \
   -e PLEXUS_CENTRAL_URL=https://plexus.example.com \
@@ -126,9 +138,10 @@ devices on SNMP (UDP 161) and ICMP, and central on HTTPS.
   timeout, intervals); and the OID map of each device type. **Never an SSH
   or CLI credential**, and nothing about any other host.
 - **HTTPS only.** Central answers the poller API only over HTTPS: the
-  request's own scheme, or `X-Forwarded-Proto: https` from the reverse
-  proxy (the same header the session cookie and the HTTPS redirect read;
-  the bundled nginx sets it). For a lab without TLS, set
+  connection's own scheme, or `X-Forwarded-Proto: https` from a reverse
+  proxy that `FORWARDED_ALLOW_IPS` trusts (the bundled nginx sets the
+  header and `docker-compose.yml` trusts it). The same header sent by any
+  other client is ignored. For a lab without TLS, set
   `PLEXUS_POLLER_ALLOW_HTTP=1` on central **and** on the agent; the poller
   list then shows a warning. Never in production: the SNMP credentials
   would cross the network in clear text.
@@ -290,7 +303,7 @@ clock when a result is stored, so an old reading cannot be put back in time.
 
 | Symptom | Cause and fix |
 |---|---|
-| The agent logs `central refused the request (403): The poller API answers over HTTPS only` | central saw plain HTTP: put it behind TLS (or a proxy that sets `X-Forwarded-Proto: https`) |
+| The agent logs `central refused the request (403): The poller API answers over HTTPS only` | central saw plain HTTP: put it behind TLS (or a proxy that sets `X-Forwarded-Proto: https` and is listed in `FORWARDED_ALLOW_IPS`) |
 | `central refused the request (401)` | wrong or rotated token, or the poller is disabled or deleted: copy the current token into the token file |
 | `ConnectError` / `certificate verify failed` | central is not reachable, or its certificate is not trusted: give `--ca-bundle` with the CA that signed it |
 | The poller is **Online** but its hosts show no new polls | no host is assigned (the list's **Hosts** column), monitoring is off, or the hosts' address awaits an admin's confirmation |

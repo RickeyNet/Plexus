@@ -25,6 +25,10 @@ break normal use. The policy, in order:
    Loopback and private ranges are permitted unless
    ``APP_SSRF_BLOCK_PRIVATE=true``.
 
+An IPv6 address that carries an IPv4 one (IPv4-mapped, 6to4, Teredo, the
+NAT64 well-known prefix) must pass these rules both as itself and as the
+IPv4 address it carries.
+
 ``validate_outbound_url`` / ``validate_outbound_host`` return the addresses
 they checked. ``outbound_http.send_request`` connects only to those
 (pinning: the first that accepts the connection), so a second DNS answer
@@ -79,19 +83,39 @@ def _allow_list() -> set[str]:
     return {item.strip().lower() for item in raw.split(",") if item.strip()}
 
 
-def _canonical(ip: IPAddress) -> IPAddress:
-    """An IPv4-mapped IPv6 address (``::ffff:a.b.c.d``) as its IPv4 form."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+_NAT64_WELL_KNOWN = ipaddress.IPv6Network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: IPAddress) -> ipaddress.IPv4Address | None:
+    """The IPv4 address an IPv6 address carries and is delivered to:
+    IPv4-mapped (``::ffff:a.b.c.d``), 6to4 (``2002::/16``), the client of a
+    Teredo address (``2001::/32``) and the NAT64 well-known prefix
+    (``64:ff9b::/96``). A relay or gateway on the path may hand the request
+    to that IPv4 address, so it is judged as well."""
+    if not isinstance(ip, ipaddress.IPv6Address):
+        return None
+    if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped
-    return ip
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip.teredo is not None:
+        return ip.teredo[1]
+    if ip in _NAT64_WELL_KNOWN:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
 
 
 def is_always_blocked(ip: IPAddress) -> bool:
-    """Whether ``ip`` is a cloud metadata/platform address (``ALWAYS_BLOCKED``)."""
-    return _canonical(ip) in ALWAYS_BLOCKED
+    """Whether ``ip`` is a cloud metadata/platform address (``ALWAYS_BLOCKED``),
+    or an IPv6 address that carries one."""
+    embedded = _embedded_ipv4(ip)
+    return ip in ALWAYS_BLOCKED or (embedded is not None and embedded in ALWAYS_BLOCKED)
 
 
 def _ip_is_blocked(ip: IPAddress, *, block_private: bool) -> bool:
+    embedded = _embedded_ipv4(ip)
+    if embedded is not None and _ip_is_blocked(embedded, block_private=block_private):
+        return True
     # Loopback is judged first: ``::1`` lies in the reserved ``::/8`` block,
     # so ``is_reserved`` alone would refuse ``localhost`` on a dual-stack host.
     if is_always_blocked(ip):

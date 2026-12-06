@@ -54,6 +54,7 @@ from netcontrol.routes.net_guard import OutboundRequestError
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 from netcontrol.routes.topology_availability import deliver_alert
 from netcontrol.service_status import iso_z, parse_utc
+from netcontrol.sso import CONTROL_CHARS
 from netcontrol.synthetic_probes import AlertAction
 from netcontrol.telemetry import configure_logging, redact_value
 
@@ -461,7 +462,7 @@ def sort_key(item: dict) -> tuple:
 # ── Validation of manual entries ─────────────────────────────────────────────
 
 
-def _text(name: str, value: Any, max_len: int, *, required: bool = False) -> str:
+def _text(name: str, value: Any, max_len: int, *, required: bool = False, multiline: bool = False) -> str:
     if value is None:
         value = ""
     if not isinstance(value, str):
@@ -473,6 +474,9 @@ def _text(name: str, value: Any, max_len: int, *, required: bool = False) -> str
         raise HTTPException(status_code=400, detail=f"{name} must be at most {max_len} characters")
     if any(ord(ch) < 32 and ch not in "\n\t" for ch in value):
         raise HTTPException(status_code=400, detail=f"{name} must not contain control characters")
+    # Names reach alert text, where a line break would start a line of its own.
+    if not multiline and CONTROL_CHARS.search(value):
+        raise HTTPException(status_code=400, detail=f"{name} must be one line without control characters")
     return value
 
 
@@ -497,7 +501,7 @@ def validate_manual(body: Any) -> dict[str, Any]:
         "host_id": host_id,
         "not_after": not_after,
         "location": _text("location", body.get("location"), TEXT_MAX),
-        "notes": _text("notes", body.get("notes"), NOTES_MAX),
+        "notes": _text("notes", body.get("notes"), NOTES_MAX, multiline=True),
         "common_name": _text("common_name", body.get("common_name"), TEXT_MAX),
         "issuer": _text("issuer", body.get("issuer"), TEXT_MAX),
     }

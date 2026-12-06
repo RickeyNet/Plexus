@@ -1,11 +1,13 @@
 """The rules for account names and local passwords, on every path that
 creates or renames an account or sets a password: no reserved name (the
 server API token's ``api-token``), no name that differs from an existing one
-only in case, no control characters, a bounded password that is not the
-username. Every name is invented.
+only in case, no control or invisible formatting characters, a bounded
+password that is not the username. Every name is invented.
 """
 
 from __future__ import annotations
+
+import functools
 
 import netcontrol.app as app_module
 import netcontrol.routes.auth as auth
@@ -37,6 +39,15 @@ def _create(admin: CsrfClient, username: str, password: str = "password123", **m
     return admin.post(USERS, json={"username": username, "password": password, **more})
 
 
+# Invisible or reordering characters (Unicode category Cf): text-direction
+# controls, zero-width characters, the byte order mark, the soft hyphen.
+FORMAT_CHARS = ["‮", "‪", "⁦", "⁩", "​", "‏", "⁠", "﻿", "­", "؜"]
+
+
+def _with(char: str, name: str = "zara") -> str:
+    return name[:2] + char + name[2:]
+
+
 # ── the rules themselves ─────────────────────────────────────────────────────
 
 
@@ -46,6 +57,10 @@ def test_username_rules():
     assert "at least 3" in account_rules.username_problem("zo")
     assert "at most" in account_rules.username_problem("z" * 151)
     assert "control characters" in account_rules.username_problem("zara\nadmin")
+    for char in FORMAT_CHARS:
+        assert "invisible formatting characters" in account_rules.username_problem(_with(char)), char
+    # Letters of any script are fine.
+    assert account_rules.username_problem("zo\u00eb-\u0396\u03c9\u03ae") is None
     for reserved in ("api-token", "API-Token", "unknown", "Unknown"):
         assert account_rules.username_problem(reserved) == "This username is reserved"
         assert account_rules.is_reserved_username(f" {reserved} ")
@@ -66,6 +81,9 @@ def test_admin_cannot_create_a_reserved_or_look_alike_account(admin):
     assert _message(_create(admin, "api-token")) == "This username is reserved"
     assert _create(admin, "Api-Token").status_code == 400
     assert _create(admin, "zara\u2028admin").status_code == 400
+    for char in ("‮", "﻿", "​"):
+        refused = _create(admin, _with(char, "zeke"))
+        assert refused.status_code == 400 and "invisible formatting" in _message(refused), char
 
     assert _create(admin, "zara").status_code == 201
     look_alike = _create(admin, "ZARA")
@@ -88,6 +106,7 @@ def test_admin_cannot_rename_an_account_to_a_reserved_or_taken_name(admin):
     assert _message(rename("api-token")) == "This username is reserved"
     assert rename("Zara").status_code == 400
     assert rename("zo").status_code == 400
+    assert "invisible formatting" in _message(rename(_with("‮", "zoltan")))
     # Its own name in another case, and the unchanged name, are fine.
     assert rename("Zoltan").status_code == 200
     assert rename("Zoltan").status_code == 200
@@ -127,6 +146,7 @@ def test_self_registration_follows_the_same_rules(admin, monkeypatch):
     assert _message(register("api-token")) == "This username is reserved"
     assert _message(register("ZARA")) == "Username already taken"
     assert register("zed\nadmin").status_code == 400
+    assert "invisible formatting" in _message(register(_with("﻿", "zedd")))
     assert "differ from the username" in _message(register("zebedee1", "ZEBEDEE1"))
 
     ok = register("  zed  ")
@@ -145,3 +165,21 @@ def test_an_external_sign_in_never_creates_the_reserved_account(admin, provider)
     assert "reserved" in refused["detail"]
     # Any other name is created as before.
     assert call(auth.upsert_external_user, "zina", "Zina", "user", provider)["auth_provider"] == provider
+
+
+@pytest.mark.parametrize("provider", ["ldap", "oidc"])
+def test_an_external_sign_in_creates_no_account_with_formatting_characters(admin, provider):
+    call = admin.raw.portal.call
+    hidden = _with("‮", "zuri")
+    assert call(auth.upsert_external_user, hidden, "Zuri", "user", provider) is None
+    assert call(db_module.get_user_by_username, hidden) is None
+    events = call(db_module.get_audit_events, 50)
+    (refused,) = [e for e in events if e["action"] == "login.adopt_refused"]
+    assert "invisible formatting" in refused["detail"]
+
+    # An account that already holds such a name still signs in.
+    older = _with("﻿", "zuri")
+    create = functools.partial(db_module.create_user, older, "x", "y", role="user", auth_provider=provider)
+    call(create)
+    signed_in = call(auth.upsert_external_user, older, "Zuri", "user", provider)
+    assert signed_in is not None and signed_in["username"] == older

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import socket
+import zlib
 
 import httpx
 import pytest
@@ -314,6 +315,102 @@ async def test_bounded_response_counts_decoded_bytes(monkeypatch):
         "GET", "https://peer.example.com/api", transport=_answering(gz(b'{"ok": true}')), max_bytes=10_000
     )
     assert resp.json() == {"ok": True}
+
+
+@pytest.mark.asyncio
+async def test_bounded_request_asks_for_an_uncompressed_answer_unless_the_caller_chose(monkeypatch):
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.10"]))
+    seen: list[str] = []
+
+    def handler(request):
+        seen.append(request.headers.get("accept-encoding", ""))
+        return httpx.Response(200, text="ok")
+
+    await send_request("GET", "https://peer.example.com/api", transport=_answering(handler))
+    await send_request(
+        "GET", "https://peer.example.com/api", transport=_answering(handler), headers={"accept-encoding": "gzip"}
+    )
+    assert seen == ["identity", "gzip"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("truncate", [False, True])
+async def test_a_compressed_answer_is_never_expanded_past_the_limit(monkeypatch, truncate):
+    """A server that compresses anyway: a small gzip body that expands far
+    past the limit is decoded no more than the limit at a time."""
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.10"]))
+    bomb = gzip.compress(b"\0" * (32 * 1024 * 1024))
+    largest = {"n": 0}
+    real = outbound_http.zlib.decompressobj
+
+    class Recording:
+        def __init__(self, *args):
+            self._inner = real(*args)
+
+        def decompress(self, data, max_length=0):
+            out = self._inner.decompress(data, max_length)
+            largest["n"] = max(largest["n"], len(out))
+            return out
+
+        @property
+        def unconsumed_tail(self):
+            return self._inner.unconsumed_tail
+
+    monkeypatch.setattr(outbound_http.zlib, "decompressobj", Recording)
+
+    async def streamed():
+        # Streamed, as from a network, so httpx does not read it up front.
+        for start in range(0, len(bomb), 4096):
+            yield bomb[start : start + 4096]
+
+    transport = _answering(
+        lambda request: httpx.Response(200, content=streamed(), headers={"content-encoding": "gzip"})
+    )
+
+    if truncate:
+        resp = await send_request(
+            "GET", "https://peer.example.com/api", transport=transport, max_bytes=10_000, truncate=True
+        )
+        assert len(resp.content) == 10_000
+    else:
+        with pytest.raises(ResponseTooLargeError):
+            await send_request("GET", "https://peer.example.com/api", transport=transport, max_bytes=10_000)
+    assert 0 < largest["n"] <= 10_001
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("encoding", "compress"), [("gzip", gzip.compress), ("deflate", zlib.compress)]
+)
+async def test_a_streamed_compressed_answer_within_the_limit_is_decoded_once(monkeypatch, encoding, compress):
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.10"]))
+    packed = compress(b'{"ok": true}')
+
+    async def streamed():
+        yield packed[:5]
+        yield packed[5:]
+
+    transport = _answering(
+        lambda request: httpx.Response(200, content=streamed(), headers={"content-encoding": encoding})
+    )
+
+    resp = await send_request("GET", "https://peer.example.com/api", transport=transport, max_bytes=10_000)
+    assert resp.json() == {"ok": True}
+    assert "content-encoding" not in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_an_answer_in_an_encoding_that_is_not_read_is_refused(monkeypatch):
+    monkeypatch.setattr(net_guard, "_getaddrinfo", _rebinding_resolver(["192.0.2.10"]))
+    async def streamed():
+        yield b"\x8b\x00"
+
+    transport = _answering(
+        lambda request: httpx.Response(200, content=streamed(), headers={"content-encoding": "br"})
+    )
+
+    with pytest.raises(httpx.DecodingError):
+        await send_request("GET", "https://peer.example.com/api", transport=transport, max_bytes=10_000)
 
 
 @pytest.mark.asyncio

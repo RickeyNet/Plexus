@@ -213,12 +213,12 @@ async def test_every_task_reports_a_failed_push_as_the_device_error(device, monk
     assert device.conn.disconnected
 
 
-async def test_error_line_quotes_the_last_device_output(device):
+async def test_error_line_quotes_the_last_device_output_only_with_the_session_log(device):
     device.prepare = staticmethod(
         lambda conn: conn.failures.update(send_command=["show version\nDestination filename [example]? "])
     )
 
-    events = await _session(_show_version)
+    events = await _session(_show_version, {"session_log": True})
 
     error = next(e for e in events if e.level == "error")
     first_line, _, rest = error.message.partition("\n")
@@ -227,6 +227,15 @@ async def test_error_line_quotes_the_last_device_output(device):
     assert rest.rstrip().endswith("Destination filename [example]?")
     # The device asked a question: reading again would not help.
     assert len(device.conn.named("send_command")) == 1
+
+    # Without the opt-in the line says what failed, and that output was held back.
+    events = await _session(_show_version)
+    error = next(e for e in events if e.level == "error")
+    assert error.message.splitlines() == [
+        "Error configuring sw1 (192.0.2.21): Pattern not detected: 'sw1\\#' in output. "
+        "The device's output is withheld: 'Log the device session' at launch adds it."
+    ]
+    assert "Destination filename" not in error.message and "Example banner" not in error.message
 
 
 async def test_error_line_says_when_relaxed_matching_may_help(device):

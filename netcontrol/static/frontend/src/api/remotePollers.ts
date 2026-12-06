@@ -118,6 +118,8 @@ export function useCreateRemotePoller() {
     mutationFn: (data: { name: string; description: string } & Partial<FailoverChoice>) =>
       apiRequest<RemotePollerWithToken>('/admin/remote-pollers', { method: 'POST', body: data }),
     onSuccess: invalidate,
+    // The answer holds the token: drop it from the cache once the dialog is gone.
+    gcTime: 0,
   });
 }
 
@@ -139,6 +141,8 @@ export function useRotateRemotePollerToken() {
     mutationFn: (id: number) =>
       apiRequest<RemotePollerWithToken>(`/admin/remote-pollers/${id}/token`, { method: 'POST' }),
     onSuccess: invalidate,
+    // The answer holds the token: drop it from the cache once the dialog is gone.
+    gcTime: 0,
   });
 }
 

@@ -13,7 +13,9 @@ classifier as inventory hosts (``netcontrol.host_reachability
   of its own; what it is behind is stored on its state row
   (``topology_entity_state.behind_json``) for the Availability page and the
   host down alert's message;
-- a root cause's alert names the entities behind it (``notes``);
+- a root cause's alert names the entities behind it (``notes``); an alert
+  stored on an inventory host names only what is in that host's group and
+  counts the rest;
 - an entity that was stored behind something, is still down and no longer
   behind anything (its parent recovered) raises its own alert now
   (``released``).
@@ -34,7 +36,7 @@ import routes.database as db
 
 from netcontrol import host_reachability
 from netcontrol.integrations.entity_dependencies import dependency_graph, entity_key, host_key, host_of_key
-from netcontrol.managed_targets import name_hosts
+from netcontrol.managed_targets import name_hosts, name_hosts_in_group
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.entity_root_cause")
@@ -53,6 +55,13 @@ class Decision:
     notes: dict[tuple[str, str], str] = field(default_factory=dict)
     # Entities to alert on now: down, stored behind something, no longer.
     released: list[dict] = field(default_factory=list)
+
+
+# What an alert's text counts instead of naming (see ``name_hosts_in_group``).
+OUTSIDE_GROUP = ("other outside this group", "others outside this group")
+# The scope of an alert that is not stored on an inventory host: it goes to
+# the notification channels only, which an admin sets up; it names everything.
+_ANY_GROUP = object()
 
 
 def _names(rows: Iterable[str]) -> str:
@@ -80,6 +89,20 @@ async def _down_hosts(entities: list[dict]) -> dict[int, str]:
     }
 
 
+async def _hosts(
+    entities: list[dict], down_hosts: Mapping[int, str], stored: Mapping[tuple[str, str], dict]
+) -> dict[int, dict]:
+    """The inventory hosts the entities are matched to, the down hosts and
+    the hosts stored as what an entity is behind, by id: whose group an
+    alert may name (``decide``)."""
+    ids = {int(e["host_id"]) for e in entities if e.get("host_id")}
+    ids |= set(down_hosts)
+    ids |= {int(h) for value in stored.values() for h in value.get("hosts") or []}
+    if not ids:
+        return {}
+    return {int(r["id"]): r for r in await db.get_hosts_by_ids(sorted(ids))}
+
+
 def decide(
     provider: str,
     snapshot: Mapping[str, Any] | None,
@@ -87,10 +110,16 @@ def decide(
     down_hosts: Mapping[int, str],
     stored_behind: Mapping[tuple[str, str], dict],
     alerted: Iterable[tuple[str, str]] = (),
+    hosts: Mapping[int, Mapping[str, Any]] | None = None,
 ) -> tuple[Decision, dict[tuple[str, str], dict]]:
     """The decision for one collection and the ``behind_json`` values to
     store. Pure. ``alerted``: the entities whose transition alert this
-    collection raises anyway (not released twice)."""
+    collection raises anyway (not released twice). ``hosts``: the inventory
+    hosts the entities are matched to and the down hosts, by id
+    (``hostname``, ``group_id``). An alert stored on a host names only the
+    hosts of its group and the entities matched to one of them; the others
+    are counted. An entity on a host missing from ``hosts`` names nothing."""
+    hosts = hosts or {}
     by_key = {entity_key(str(e["entity_type"]), str(e["entity_id"])): e for e in entities}
     down = {k for k, e in by_key.items() if e.get("state") == "down"}
     down |= {host_key(h) for h in down_hosts}
@@ -105,8 +134,31 @@ def decide(
     def name_of(key: str) -> str:
         host_id = host_of_key(key)
         if host_id is not None:
-            return down_hosts.get(host_id, f"host {host_id}")
-        return str(by_key[key].get("name") or by_key[key]["entity_id"])
+            return down_hosts.get(host_id) or str((hosts.get(host_id) or {}).get("hostname") or f"host {host_id}")
+        entity = by_key.get(key)
+        return str(entity.get("name") or entity["entity_id"]) if entity else key
+
+    def group_of(key: str) -> Any:
+        host_id = host_of_key(key)
+        if host_id is None:
+            host_id = (by_key.get(key) or {}).get("host_id")
+        row = hosts.get(int(host_id)) if host_id else None
+        return row.get("group_id") if row else None
+
+    def scope_of(entity: Mapping[str, Any]) -> Any:
+        """The inventory group whose users read the entity's alert."""
+        host_id = entity.get("host_id")
+        if not host_id:
+            return _ANY_GROUP
+        group_id = (hosts.get(int(host_id)) or {}).get("group_id")
+        # Unknown group: a fresh object equals no group, so nothing is named.
+        return object() if group_id is None else group_id
+
+    def described(keys: list[str], scope: Any) -> str:
+        if scope is _ANY_GROUP:
+            return _names(map(name_of, keys))
+        rows = ({"hostname": name_of(k), "group_id": group_of(k)} for k in keys)
+        return name_hosts_in_group(rows, scope, NAMES_IN_MESSAGE, OUTSIDE_GROUP)
 
     for key, cls in classes.items():
         entity = by_key.get(key)
@@ -117,16 +169,17 @@ def decide(
             behind = [k for k in cls.unreachable if k in by_key]
             if behind:
                 verb = "is" if len(behind) == 1 else "are"
-                decision.notes[ident] = f"; {len(behind)} behind it {verb} unreachable: {_names(map(name_of, behind))}"
+                names = described(behind, scope_of(entity))
+                decision.notes[ident] = f"; {len(behind)} behind it {verb} unreachable: {names}"
             continue
         decision.held.add(ident)
         value: dict[str, Any] = {
             "keys": [k for k in cls.behind if k in by_key],
             "names": sorted((name_of(k) for k in cls.behind), key=str.lower),
         }
-        hosts = sorted(h for h in (host_of_key(k) for k in cls.behind) if h is not None)
-        if hosts:
-            value["hosts"] = hosts
+        behind_hosts = sorted(h for h in (host_of_key(k) for k in cls.behind) if h is not None)
+        if behind_hosts:
+            value["hosts"] = behind_hosts
         behind_values[ident] = value
 
     already = set(alerted)
@@ -134,9 +187,13 @@ def decide(
         entity = by_key.get(entity_key(*ident))
         if entity is None or entity.get("state") != "down" or ident in decision.held or ident in already:
             continue
-        decision.released.append(
-            {**entity, "old_state": "down", "new_state": "down", "was_behind": list(before.get("names") or [])}
-        )
+        scope = scope_of(entity)
+        if scope is _ANY_GROUP:
+            was_behind = list(before.get("names") or [])
+        else:
+            keys = [*(before.get("keys") or []), *(host_key(int(h)) for h in before.get("hosts") or [])]
+            was_behind = [text] if (text := described(keys, scope)) else []
+        decision.released.append({**entity, "old_state": "down", "new_state": "down", "was_behind": was_behind})
     return decision, behind_values
 
 
@@ -153,7 +210,8 @@ async def evaluate(
     try:
         down_hosts = await _down_hosts(entities)
         stored = await db.list_topology_entity_behind(provider, org_ref)
-        decision, values = decide(provider, snapshot, entities, down_hosts, stored, alerted)
+        hosts = await _hosts(entities, down_hosts, stored)
+        decision, values = decide(provider, snapshot, entities, down_hosts, stored, alerted, hosts)
         if values or stored:
             await db.set_topology_entities_behind(provider, org_ref, values)
         return decision

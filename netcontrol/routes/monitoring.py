@@ -59,7 +59,7 @@ from netcontrol.integrations.opnsense import health as opnsense_health
 from netcontrol.integrations.synology import snmp as synology_snmp
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
-    name_hosts,
+    name_hosts_in_group,
     split_by_confirmation,
     unattended_credential,
 )
@@ -1799,21 +1799,14 @@ def _down_host_names(down: dict[int, dict], host_ids: Iterable[int], group_id: A
     group ``group_id``: the names of those in that group, by name, capped;
     the others are only counted. An alert is read by the users who may see
     its host's group, and its text must not name a host outside it."""
-    ids = list(host_ids)
-    rows = sorted(
-        (
-            {"hostname": down[h].get("hostname") or down[h].get("ip_address") or f"host {h}"}
-            for h in ids
-            if down[h].get("group_id") == group_id
-        ),
-        key=lambda r: str(r["hostname"]).lower(),
+    rows = (
+        {
+            "hostname": down[h].get("hostname") or down[h].get("ip_address") or f"host {h}",
+            "group_id": down[h].get("group_id"),
+        }
+        for h in host_ids
     )
-    outside = len(ids) - len(rows)
-    named = name_hosts(rows, _HOST_NAMES_IN_MESSAGE)
-    if not outside:
-        return named
-    elsewhere = "1 host in another group" if outside == 1 else f"{outside} hosts in other groups"
-    return f"{named}, {elsewhere}" if named else elsewhere
+    return name_hosts_in_group(rows, group_id, _HOST_NAMES_IN_MESSAGE)
 
 
 def _down_since_text(value: Any) -> str:

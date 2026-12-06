@@ -345,17 +345,18 @@ def test_a_failed_pollers_late_post_is_accepted_and_its_work_is_empty(api, monke
 
     # Every poller not seen within no time is offline: the ridge poller has failed over.
     monkeypatch.setattr(rp, "offline_after_seconds", lambda config=None: 0.0)
-    headers = {"X-Forwarded-Proto": "https", "Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json"}
+    results, work_url = "https://testserver" + RESULTS_PATH, "https://testserver" + WORK_PATH
     entry = {"host_id": host, "polled_at": time.time(), "result": _sample(host)}
     body = json.dumps({"agent": {"counts": {}}, "results": [entry]})
-    late = api._c.post(RESULTS_PATH, content=body, headers={**headers, "Authorization": f"Bearer {token}"})
+    late = api._c.post(results, content=body, headers={**headers, "Authorization": f"Bearer {token}"})
     assert late.status_code == 200, late.text
     assert late.json()["accepted"] == 1
     # Another poller's post for the host is refused.
-    refused = api._c.post(RESULTS_PATH, content=body, headers={**headers, "Authorization": f"Bearer {other}"})
+    refused = api._c.post(results, content=body, headers={**headers, "Authorization": f"Bearer {other}"})
     assert refused.json()["rejected"] == 1
     # Its work is empty while it is failed: no double polling.
-    work = api._c.get(WORK_PATH, headers={"X-Forwarded-Proto": "https", "Authorization": f"Bearer {token}"})
+    work = api._c.get(work_url, headers={"Authorization": f"Bearer {token}"})
     assert work.status_code == 200 and work.json()["hosts"] == []
     listed = {p["id"]: p for p in api.get("/api/admin/remote-pollers").json()["pollers"]}
     assert listed[poller]["failover"] == {"to": "central", "poller_id": None, "poller_name": None}

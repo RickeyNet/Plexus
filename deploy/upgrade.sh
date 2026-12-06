@@ -258,7 +258,21 @@ preflight() {
     fi
 
     mkdir -p "${BACKUP_DIR}"
+    # The dumps hold password hashes and the encrypted credentials: for the
+    # install owner only, also the ones an earlier version left readable.
+    chmod 700 "${BACKUP_DIR}" 2>/dev/null || warn "could not narrow ${BACKUP_DIR} to its owner"
+    find "${BACKUP_DIR}" -maxdepth 1 -type f -name 'db-*.sql.gz' -exec chmod 600 {} + 2>/dev/null || true
     mkdir -p "$(dirname "${ROLLBACK_FILE}")"
+}
+
+# The rollback record is KEY=VALUE lines. It is read, never run: only PREV_
+# names are set, each to the text after its `=`.
+load_rollback_record() {
+    local key value
+    while IFS='=' read -r key value || [[ -n "${key}" ]]; do
+        value="${value%$'\r'}"
+        if [[ "${key}" =~ ^PREV_[A-Z0-9_]+$ ]]; then printf -v "${key}" '%s' "${value}"; fi
+    done < "${ROLLBACK_FILE}"
 }
 
 # ── Rollback flow ─────────────────────────────────────────────────────
@@ -266,8 +280,7 @@ do_rollback() {
     [[ -f "${ROLLBACK_FILE}" ]] || die "no previous upgrade recorded - nothing to roll back to"
     stage restore
     log "Rolling back using ${ROLLBACK_FILE}"
-    # shellcheck disable=SC1090
-    source "${ROLLBACK_FILE}"
+    load_rollback_record
     if $RESTORE_DB; then
         if [[ -z "${RESTORE_FILE}" ]]; then
             # record_rollback writes this form only.
@@ -407,7 +420,13 @@ snapshot_db() {
     if $DRY_RUN; then
         echo "  DRY-RUN: docker compose exec -T postgres pg_dump -U ${user} ${db} | gzip > ${dest}"
     else
+        # Created for the owner only (no subshell: a failure in one would
+        # run the ERR trap twice).
+        local mask
+        mask="$(umask)"
+        umask 077
         compose exec -T postgres pg_dump -U "${user}" "${db}" | gzip > "${dest}"
+        umask "${mask}"
         log "  $(du -h "${dest}" | cut -f1)"
         DB_SNAPSHOT="${dest}"
     fi
@@ -507,7 +526,8 @@ EOF
         local prev_image prev_image_id prev_host_ref="" prev_host_branch=""
         prev_image="$(docker inspect --format='{{.Config.Image}}' plexus-app 2>/dev/null || true)"
         prev_image_id="$(docker inspect --format='{{.Image}}' plexus-app 2>/dev/null || true)"
-        if [[ -z "${prev_image}" ]]; then
+        # Empty, or not an image reference (the test do_rollback applies).
+        if [[ ! "${prev_image}" =~ ^[A-Za-z0-9._/:@-]+$ ]]; then
             warn "could not determine current image - rollback will not work"
             return
         fi
@@ -515,9 +535,9 @@ EOF
             prev_host_ref="$(git rev-parse HEAD 2>/dev/null || true)"
             prev_host_branch="$(git symbolic-ref -q --short HEAD 2>/dev/null || true)"
         fi
-        # The file is sourced at rollback: nothing goes in that is not
-        # plainly an image id, a commit id or a simple branch name (git
-        # allows `$`, `;` and quotes in a branch name).
+        # Nothing goes in that is not plainly an image id, a commit id or a
+        # simple branch name (git allows `$`, `;` and quotes in a branch
+        # name), though the file is read as text at rollback, not run.
         [[ "${prev_image_id}" =~ ^sha256:[0-9a-f]{64}$ ]] || prev_image_id=""
         [[ "${prev_host_ref}" =~ ^[0-9a-f]{40,64}$ ]] || prev_host_ref=""
         [[ "${prev_host_branch}" =~ ^[A-Za-z0-9._/][A-Za-z0-9._/-]*$ ]] || prev_host_branch=""

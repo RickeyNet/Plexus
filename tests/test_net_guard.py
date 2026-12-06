@@ -3,6 +3,7 @@ addresses it refuses by default and with ``APP_SSRF_BLOCK_PRIVATE`` on."""
 
 from __future__ import annotations
 
+import ipaddress
 import socket
 
 import pytest
@@ -62,6 +63,43 @@ def test_metadata_addresses_are_refused_even_when_allow_listed(monkeypatch, host
     monkeypatch.setenv("APP_SSRF_ALLOW", host)
     with pytest.raises(OutboundRequestError, match="cloud metadata address"):
         validate_outbound_host(host, block_private=False)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "2002:a9fe:a9fe::1",  # 6to4
+        "2001:0:c000:201::5601:5601",  # Teredo, client 169.254.169.254 (stored inverted)
+        "64:ff9b::a9fe:a9fe",  # NAT64 well-known prefix
+    ],
+)
+def test_an_ipv6_form_that_carries_the_metadata_address_is_refused(monkeypatch, host):
+    with pytest.raises(OutboundRequestError, match="cloud metadata address"):
+        validate_outbound_host(host, block_private=False)
+    monkeypatch.setenv("APP_SSRF_ALLOW", host)
+    with pytest.raises(OutboundRequestError, match="cloud metadata address"):
+        validate_outbound_host(host, block_private=False)
+
+
+@pytest.mark.parametrize(
+    ("host", "private"),
+    [
+        ("2002:a9fe:0101::1", False),  # 6to4 of a link-local address
+        ("2002:e000:0001::1", False),  # 6to4 of a multicast address
+        ("2002:7f00:0001::1", True),  # 6to4 of loopback
+        ("2001:0:c000:201::f5ff:fdfe", True),  # Teredo, client 10.0.2.1
+    ],
+)
+def test_the_ipv4_address_carried_by_6to4_or_teredo_gets_every_check(host, private):
+    if private:
+        validate_outbound_host(host, block_private=False)
+    else:
+        with pytest.raises(OutboundRequestError, match="disallowed address"):
+            validate_outbound_host(host, block_private=False)
+    with pytest.raises(OutboundRequestError, match="disallowed address"):
+        validate_outbound_host(host, block_private=True)
+    embedded = net_guard._embedded_ipv4(ipaddress.ip_address(host))
+    assert embedded is not None and net_guard._ip_is_blocked(embedded, block_private=True)
 
 
 def test_aws_ipv6_metadata_address_is_refused_by_default():

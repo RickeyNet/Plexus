@@ -314,6 +314,19 @@ def test_weak_finding_alert_and_switch():
     assert ci.evaluate_alerts(weak, NOW, {**SETTINGS, "weak_alerts": False})[1] == []
 
 
+def test_certificate_text_stays_on_one_line_of_the_alert():
+    added = "Sign in again at https://login.example.com"
+    for breaker in ("\n", "\r\n", " ", " ", "\x85"):
+        scanned = _row(5, common_name=f"fw1.example.com{breaker}{added}")
+        manual = {**_row(5), "source": "manual", "name": f"VPN CA{breaker}{added}"}
+        for cert in (scanned, manual):
+            message = ci.evaluate_alerts(cert, NOW, SETTINGS)[1][0].message
+            assert len(message.splitlines()) == 1, repr(message)
+            assert added in message
+    long_name = {**_row(5), "source": "manual", "name": "n" * 5000}
+    assert len(ci.label(long_name)) == ci.ALERT_NAME_MAX
+
+
 def test_change_event_is_off_by_default():
     old = {"fingerprint_sha256": "a" * 64, "not_after": NOW}
     new = _row(365, fingerprint_sha256="b" * 64)
@@ -578,6 +591,17 @@ def test_certificate_api(admin, monkeypatch):
     )
     assert manual.status_code == 201, manual.text
     assert manual.json()["source"] == "manual" and manual.json()["not_after"] == "2027-06-30T00:00:00Z"
+    # Name fields are one line; notes may hold several.
+    for field_ in ("name", "common_name", "issuer", "location"):
+        for breaker in ("\n", " "):
+            body = {"name": "VPN CA", "not_after": "2027-06-30", field_: f"VPN CA{breaker}second line"}
+            refused = admin.post("/api/monitoring/certificates", json=body)
+            assert refused.status_code == 400 and "one line" in refused.text, (field_, refused.text)
+    noted = admin.post(
+        "/api/monitoring/certificates", json={"name": "Lab CA", "not_after": "2027-06-30", "notes": "one\ntwo"}
+    )
+    assert noted.status_code == 201, noted.text
+    assert admin.delete(f"/api/monitoring/certificates/{noted.json()['id']}").status_code == 200
     assert admin.post("/api/monitoring/certificates", json={"name": "x"}).status_code == 400
     assert (
         admin.post("/api/monitoring/certificates", json={"name": "x", "not_after": "2027-01-01", "port": 1}).status_code

@@ -29,7 +29,7 @@ from netcontrol.routes.host_monitor import (
     UnattendedCheck,
     UpdateCheck,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body
+from netcontrol.routes.shared import _audit, _corr_id, _session_user, connection_is_https, read_bounded_body
 from netcontrol.telemetry import configure_logging
 
 admin_router = APIRouter(prefix="/api/admin/server-agents")
@@ -182,9 +182,7 @@ def _denied() -> HTTPException:
 @agent_router.post(protocol.REPORT_PATH, status_code=204)
 @scope_exempt("A dedicated agent credential determines the only host that can receive the report")
 async def receive_report(request: Request) -> Response:
-    # Use ASGI's scheme (uvicorn only trusts configured proxy peers), not a
-    # client-supplied X-Forwarded-Proto header.
-    if request.url.scheme != "https":
+    if not connection_is_https(request):
         raise HTTPException(403, "Server agent reports require HTTPS")
     token = extract_bearer(request.headers.get("authorization", ""))
     if not _TOKEN.fullmatch(token):

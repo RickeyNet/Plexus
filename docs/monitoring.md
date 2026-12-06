@@ -1235,7 +1235,10 @@ group is reached through (a remote site behind one WAN router); a host
 that names its own parents uses those instead, and a parent in the group
 does not depend on itself. Sub-groups do not inherit a group's parents.
 The API refuses a host depending on itself, an unknown host and any edit
-that would make a cycle (a depends on b depends on a). The device page
+that would make a cycle (a depends on b depends on a). For a user limited
+to some inventory groups, an unknown host and one outside those groups get
+the same answer, and a refused cycle names a host outside them only as "a
+host outside your groups". The device page
 shows what a host depends on (its own or its group's) and what depends on
 it. API: `GET` / `PUT /api/hosts/{id}/dependencies`, `GET` / `PUT
 /api/inventory/{group_id}/dependencies` (`{"parent_ids": [...]}`).
@@ -1296,7 +1299,11 @@ inventory hosts reported down:
 - A root cause's alert names what is behind it: `Device branch-mx at
   Branch-01 (Meraki Example) is down (was up); 3 behind it are unreachable:
   branch-ap-01, branch-sw-01, branch-sw-02` (up to 10 names, then "and N
-  more").
+  more"). An alert stored on an inventory host (the entity is matched to
+  one) names only the hosts of that host's inventory group and the
+  entities matched to one of them; the rest are counted (`2 others outside
+  this group`), as in the host down messages. The same holds for the
+  "was unreachable behind" alert below.
 - An entity that was behind something, is still down and is no longer
   behind anything (its root cause recovered, it did not) raises its own
   alert at that collection: `... is down; it was unreachable behind

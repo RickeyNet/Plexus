@@ -341,6 +341,10 @@ async def upsert_external_user(
         # own everything created through the token.
         await _refuse_adoption(username, provider, "nobody", "the name is reserved")
         return None
+    if account_rules.has_format_characters(username):
+        # New accounts only: one that exists already still signs in.
+        await _refuse_adoption(username, provider, "nobody", "the name holds invisible formatting characters")
+        return None
     pw_hash, salt = await unknown_password_hash()
     try:
         user_id = await db.create_user(

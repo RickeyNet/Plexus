@@ -50,6 +50,8 @@ target in the same request keeps sending their credential anywhere.
   confirmed inventory host the caller may change.
 - ``same_address``: whether two address strings name the same address.
 - ``name_hosts``: the hosts a path refused, as text for its message.
+- ``name_hosts_in_group``: hosts for an alert message, naming only those in
+  the alerted host's inventory group.
 """
 
 from __future__ import annotations
@@ -102,6 +104,31 @@ def name_hosts(hosts: Iterable[Mapping[str, Any]], limit: int = 5) -> str:
         names.append(f"{name} ({address})" if name and address else name or address or "unnamed host")
     shown = ", ".join(names)
     return f"{shown} and {len(rows) - limit} more" if len(rows) > limit else shown
+
+
+def name_hosts_in_group(
+    rows: Iterable[Mapping[str, Any]],
+    group_id: Any,
+    limit: int = 5,
+    elsewhere: tuple[str, str] = ("host in another group", "hosts in other groups"),
+) -> str:
+    """``rows`` (``hostname`` and ``group_id`` each) for the message of an
+    alert on a host of inventory group ``group_id``: the names of those in
+    that group, by name, capped at ``limit``; the others are only counted
+    (``elsewhere``: singular and plural noun). An alert is read by the users
+    who may see its host's group, so its text must not name anything
+    outside it."""
+    rows = list(rows)
+    inside = sorted(
+        ({"hostname": r.get("hostname")} for r in rows if r.get("group_id") == group_id),
+        key=lambda r: str(r["hostname"] or "").lower(),
+    )
+    outside = len(rows) - len(inside)
+    named = name_hosts(inside, limit)
+    if not outside:
+        return named
+    counted = f"1 {elsewhere[0]}" if outside == 1 else f"{outside} {elsewhere[1]}"
+    return f"{named}, {counted}" if named else counted
 
 
 def address_confirmed(host: Mapping[str, Any] | None) -> bool:

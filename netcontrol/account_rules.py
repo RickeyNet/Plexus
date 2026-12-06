@@ -7,6 +7,8 @@ form and the accounts an external sign-in creates.
 
 from __future__ import annotations
 
+import unicodedata
+
 from netcontrol.sso import CONTROL_CHARS, USERNAME_MAX_LENGTH
 
 # Username the server API token acts as (``require_auth``). Objects it
@@ -47,6 +49,14 @@ def is_reserved_username(username: str) -> bool:
     return username.strip().lower() in RESERVED_USERNAMES or is_former_user_name(username)
 
 
+def has_format_characters(name: str) -> bool:
+    """Whether ``name`` holds a Unicode format character (category ``Cf``):
+    text-direction controls, zero-width characters, the byte order mark, the
+    soft hyphen. They are invisible or reorder the text around them, so a
+    name that holds one can read as another account's name."""
+    return any(unicodedata.category(ch) == "Cf" for ch in name)
+
+
 def username_problem(username: str) -> str | None:
     """Why ``username`` (already trimmed) cannot be an account name, or
     ``None``. Uniqueness is the caller's check (it needs the database)."""
@@ -56,6 +66,8 @@ def username_problem(username: str) -> str | None:
         return f"Username must be at most {USERNAME_MAX_LENGTH} characters"
     if CONTROL_CHARS.search(username):
         return "Username must not contain control characters or line breaks"
+    if has_format_characters(username):
+        return "Username must not contain invisible formatting characters (text-direction or zero-width characters)"
     if is_reserved_username(username):
         return "This username is reserved"
     return None

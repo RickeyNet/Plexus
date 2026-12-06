@@ -66,7 +66,14 @@ from netcontrol.remote_poller_protocol import (
     work_settings,
 )
 from netcontrol.routes.metrics_engine import resolve_oids_for_device
-from netcontrol.routes.shared import _audit, _corr_id, _request_scheme, _session_user, admin_session, read_bounded_body
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    _session_user,
+    admin_session,
+    connection_is_https,
+    read_bounded_body,
+)
 from netcontrol.routes.snmp import _resolve_snmp_secrets
 from netcontrol.telemetry import configure_logging, redact_value
 
@@ -465,7 +472,7 @@ async def _authenticate(request: Request) -> dict:
     """The poller a request comes from: HTTPS (unless allowed for a lab),
     a bearer poller token whose hash matches an enabled poller. Nothing
     else authenticates here."""
-    if _request_scheme(request) != "https" and not truthy(os.getenv(ALLOW_HTTP_ENV)):
+    if not connection_is_https(request) and not truthy(os.getenv(ALLOW_HTTP_ENV)):
         raise _refuse(403, "https_required", "The poller API answers over HTTPS only")
     token = extract_bearer(request.headers.get("authorization", ""))
     if not token.startswith(TOKEN_PREFIX) or len(token) > 200:

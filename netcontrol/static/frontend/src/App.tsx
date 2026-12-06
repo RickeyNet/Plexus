@@ -16,6 +16,7 @@ import { UserMenu } from '@/components/UserMenu';
 import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { Login } from '@/pages/Login/Login';
+import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 
 // Route-level code splitting: each page becomes its own chunk so the initial
 // bundle no longer pulls in vis-network (Topology), echarts (Dashboard tiles),
@@ -125,6 +126,9 @@ export function App() {
     const isAuthed = !!auth?.authenticated;
     if (isAuthed && !wasAuthedRef.current) resetSessionExpiryFlag();
     wasAuthedRef.current = isAuthed;
+    // Every sign-out (menu, idle timeout, expired session) ends here, and so
+    // does a load with no session: drop what the last user's session stored.
+    if (auth?.authenticated === false) clearPollProgress();
   }, [auth?.authenticated]);
 
   // While the initial auth check is in flight, render nothing - the bundled

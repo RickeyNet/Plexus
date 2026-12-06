@@ -209,6 +209,11 @@ Cato, Meraki and the FDM API of a Cisco FTD host) first passes one guard
    private and loopback ranges too when `APP_SSRF_BLOCK_PRIVATE=true`.
    A name with several addresses is refused when any of them is.
 
+An IPv6 address that carries an IPv4 address (IPv4-mapped `::ffff:0:0/96`,
+6to4 `2002::/16`, Teredo `2001::/32`, NAT64 `64:ff9b::/96`) is judged as
+itself and as the IPv4 address it carries, so `2002:a9fe:a9fe::1` is
+refused like `169.254.169.254`.
+
 **The connection goes to the checked address.** HTTP requests to event
 webhooks, notification webhooks and Teams cards, SIEM HTTPS sinks,
 federation peers, secrets providers, the ChatOps bots, the OIDC and SAML

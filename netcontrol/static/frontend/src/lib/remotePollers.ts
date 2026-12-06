@@ -119,17 +119,26 @@ export function polledByText(poller: PollRowPoller | null | undefined): string {
 export const AGENT_IMAGE = 'plexus-app:local';
 
 /**
- * The commands that start an agent for `origin` with `token`: the agent
- * reads the token from a file, so it never shows in a process list.
+ * Writes the token file from standard input: the token is pasted at the
+ * prompt of `cat`, so it is never on a command line (shell history, process
+ * list), and the umask in the subshell creates the file owner-only. The old
+ * file is removed first so a rotated token does not inherit its mode.
  */
-export function agentCommands(origin: string, token: string): { label: string; hint: string; text: string }[] {
+export const TOKEN_FILE_COMMAND = '( umask 077; rm -f poller_token; cat > poller_token )';
+
+/**
+ * The commands that start an agent for `origin`, once TOKEN_FILE_COMMAND has
+ * written the token file: the agent reads the token from that file, so it
+ * never shows in a process list.
+ */
+export function agentCommands(origin: string): { label: string; hint: string; text: string }[] {
   const url = origin.replace(/\/+$/, '');
   return [
     {
       label: 'Docker',
       hint: 'On the remote site. Uses the Plexus image; no database, no inbound port.',
       text: [
-        `printf '%s' '${token}' > poller_token && chmod 600 poller_token && sudo chown 1000 poller_token`,
+        'sudo chown 1000 poller_token',
         'docker run -d --name plexus-poller --restart unless-stopped \\',
         '  -v "$PWD/poller_token:/run/secrets/poller_token:ro" \\',
         `  -e PLEXUS_CENTRAL_URL=${url} \\`,
@@ -140,10 +149,7 @@ export function agentCommands(origin: string, token: string): { label: string; h
     {
       label: 'Python',
       hint: 'From a Plexus checkout with its requirements installed.',
-      text: [
-        `printf '%s' '${token}' > poller_token && chmod 600 poller_token`,
-        `python -m netcontrol.remote_poller --central-url ${url} --token-file poller_token`,
-      ].join('\n'),
+      text: `python -m netcontrol.remote_poller --central-url ${url} --token-file poller_token`,
     },
   ];
 }

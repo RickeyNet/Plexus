@@ -80,6 +80,21 @@ __all__ = [
 # Users
 # ═════════════════════════════════════════════════════════════════════════════
 
+# Postgres advisory lock key taken by every change that can remove an
+# enabled admin (a demotion, a disable, a delete). The "another enabled
+# admin remains" count in the guarded statements reads committed rows only
+# (READ COMMITTED), so two such changes committed at the same moment could
+# each still count the other; with the lock the second one waits for the
+# first to commit and counts what it left.
+_ENABLED_ADMINS_PG_LOCK_KEY = 0x506C_6578_4144_4D4E  # "PlexADMN"
+
+
+async def _lock_enabled_admins(db) -> None:
+    """Take the enabled admins lock in ``db``'s transaction (opened here if
+    none is): released when that transaction commits or rolls back."""
+    async with db.atomic():
+        await db.execute("SELECT pg_advisory_xact_lock(?)", (_ENABLED_ADMINS_PG_LOCK_KEY,))
+
 
 async def get_user_by_username(username: str) -> dict | None:
     db = await _dbcore.get_db(read_only=True)
@@ -379,11 +394,17 @@ async def update_user_admin(
 
     ``keep_enabled_admin``: refuse a demotion or a disable that would leave
     no enabled admin. As in ``delete_user_guarded``, the count is part of
-    the UPDATE statement itself rather than a separate check before it.
+    the UPDATE statement itself rather than a separate check before it, and
+    a role or disabled change runs under ``_lock_enabled_admins``.
 
     A rename takes the account's objects along (``USERNAME_OWNER_COLUMNS``)."""
     db = await _dbcore.get_db()
     try:
+        if role is not None or disabled is not None:
+            # Also unguarded, so a guarded change never counts an admin
+            # that a concurrent change is removing. Before any row lock:
+            # every writer then takes the two in the same order.
+            await _lock_enabled_admins(db)
         old_username = None
         if username is not None:
             cursor = await db.execute("SELECT username FROM users WHERE id = ? FOR UPDATE", (user_id,))
@@ -457,6 +478,7 @@ async def get_all_users() -> list[dict]:
 async def delete_user(user_id: int):
     db = await _dbcore.get_db()
     try:
+        await _lock_enabled_admins(db)
         cursor = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
         row = await cursor.fetchone()
         await clear_finished_job_credentials(db, owner_id=user_id)
@@ -477,11 +499,11 @@ async def delete_user_guarded(user_id: int) -> str:
     """Delete a user, refusing to remove the last remaining enabled admin
     (a disabled admin cannot sign in, so it does not count).
 
-    The last-admin check lives *inside* the DELETE statement — its COUNT
-    subquery is evaluated atomically at execution — so two concurrent deletes
-    of the final two admins can't both pass a separate check and leave zero
-    admins (the check-then-act TOCTOU the route-level guard had). Credentials
-    are removed first for the FK, and rolled back if the user delete is blocked.
+    The last-admin check lives *inside* the DELETE statement, and the
+    delete runs under ``_lock_enabled_admins``: two concurrent deletes (or
+    a delete and a demotion) of the final two admins run one after the
+    other, so the second counts what the first left. Credentials are
+    removed first for the FK, and rolled back if the user delete is blocked.
 
     What the account owned by name stays under a name no later account can
     take (``USERNAME_OWNER_COLUMNS``), in the same transaction.
@@ -490,9 +512,11 @@ async def delete_user_guarded(user_id: int) -> str:
     """
     db = await _dbcore.get_db()
     try:
+        await _lock_enabled_admins(db)
         cur = await db.execute("SELECT username FROM users WHERE id = ?", (user_id,))
         row = await cur.fetchone()
         if row is None:
+            await db.rollback()
             return "not_found"
         await clear_finished_job_credentials(db, owner_id=user_id)
         await db.execute("DELETE FROM credentials WHERE owner_id = ?", (user_id,))

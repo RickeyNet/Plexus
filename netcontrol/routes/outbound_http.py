@@ -32,7 +32,8 @@ import threading
 import time
 import urllib.request
 import weakref
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+import zlib
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Sequence
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -78,6 +79,9 @@ DELIVERY_ERROR_MAX_CHARS = 500
 # ``timeout_s``, and at least the floor.
 TOTAL_TIMEOUT_FACTOR = 6
 MIN_TOTAL_TIMEOUT_SECONDS = 30.0
+# Asked of every target, so a small compressed answer cannot expand in
+# memory before a size limit sees it.
+UNCOMPRESSED = {"Accept-Encoding": "identity"}
 
 
 class ResponseTooLargeError(httpx.HTTPError):
@@ -462,8 +466,11 @@ async def send_request(
     async with httpx.AsyncClient(
         timeout=timeout_s, verify=verify, follow_redirects=False, transport=transport
     ) as client:
+        request_headers = httpx.Headers(headers)
+        if "accept-encoding" not in request_headers:
+            request_headers.update(UNCOMPRESSED)
         request = client.build_request(
-            method.upper(), url, content=content, data=data, json=json, headers=headers
+            method.upper(), url, content=content, data=data, json=json, headers=request_headers
         )
         try:
             async with asyncio.timeout(deadline):
@@ -516,7 +523,7 @@ async def download_to_file(
     async with httpx.AsyncClient(
         timeout=timeout_s, verify=verify, follow_redirects=False, transport=transport
     ) as client:
-        request = client.build_request("GET", url, headers={"Accept-Encoding": "identity"})
+        request = client.build_request("GET", url, headers=UNCOMPRESSED)
         try:
             async with asyncio.timeout(total_timeout_s):
                 return await _download_body(client, request, path, max_bytes)
@@ -566,18 +573,38 @@ async def _send_bounded(
 ) -> httpx.Response:
     """Send ``request`` and read at most ``max_bytes`` of decoded body: past
     it the response is refused, or cut there with ``truncate``. ``inspect``
-    sees the streamed response first (``send_request``)."""
+    sees the streamed response first (``send_request``). A body compressed
+    although ``UNCOMPRESSED`` was asked for is decoded here, never more than
+    the limit at a time; an encoding other than gzip or deflate is refused."""
     streamed = await client.send(request, stream=True)
     try:
         if inspect is not None:
             inspect(streamed)
+        # A response already read (a body given as bytes, as a mock
+        # transport builds it) is decoded by httpx already.
+        consumed = streamed.is_stream_consumed
+        decoder = None if consumed else _bounded_decoder(streamed.headers.get("content-encoding", ""))
         body = bytearray()
-        async for chunk in streamed.aiter_bytes():
-            body += chunk
-            if len(body) > max_bytes:
-                if not truncate:
-                    raise ResponseTooLargeError(f"The response is larger than {max_bytes} bytes")
-                del body[max_bytes:]
+        async for raw in _raw_chunks(streamed, consumed):
+            data = raw
+            while data:
+                if decoder is None:
+                    body += data
+                    data = b""
+                else:
+                    # At most one byte past the limit per call; the rest of
+                    # the input waits in ``unconsumed_tail``.
+                    try:
+                        body += decoder.decompress(data, max_bytes - len(body) + 1)
+                    except zlib.error as exc:
+                        raise httpx.DecodingError(f"The compressed answer does not decode: {exc}") from exc
+                    data = decoder.unconsumed_tail
+                if len(body) > max_bytes:
+                    if not truncate:
+                        raise ResponseTooLargeError(f"The response is larger than {max_bytes} bytes")
+                    del body[max_bytes:]
+                    break
+            if len(body) >= max_bytes and truncate:
                 break
     finally:
         await streamed.aclose()
@@ -589,3 +616,23 @@ async def _send_bounded(
         if name.lower() not in ("content-encoding", "content-length", "transfer-encoding")
     ]
     return httpx.Response(streamed.status_code, headers=headers, content=bytes(body), request=request)
+
+
+async def _raw_chunks(response: httpx.Response, consumed: bool) -> AsyncIterator[bytes]:
+    if consumed:
+        yield response.content
+        return
+    async for chunk in response.aiter_raw():
+        yield chunk
+
+
+def _bounded_decoder(content_encoding: str) -> Any:
+    """A ``zlib`` decompressor for a gzip or deflate ``Content-Encoding``,
+    ``None`` for an uncompressed body; any other encoding is refused."""
+    encoding = content_encoding.strip().lower()
+    if encoding in ("", "identity"):
+        return None
+    if encoding in ("gzip", "x-gzip", "deflate"):
+        # 32 + MAX_WBITS takes a gzip or a zlib header.
+        return zlib.decompressobj(32 + zlib.MAX_WBITS)
+    raise httpx.DecodingError(f"The answer uses an encoding that is not read: {content_encoding}")

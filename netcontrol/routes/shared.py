@@ -397,6 +397,14 @@ def _request_scheme(request) -> str:
     return request.headers.get("x-forwarded-proto", request.url.scheme).strip().lower()
 
 
+def connection_is_https(request) -> bool:
+    """Whether the request reached the app over HTTPS, for a check that a
+    client must not satisfy with a header of its own. Reads ASGI's scheme:
+    uvicorn takes ``X-Forwarded-Proto`` only from a peer listed in
+    ``FORWARDED_ALLOW_IPS`` (nginx in the compose setup)."""
+    return request.url.scheme == "https"
+
+
 # ── Session helper (initialized by app.py) ───────────────────────────────────
 
 _verify_session_token_fn = None

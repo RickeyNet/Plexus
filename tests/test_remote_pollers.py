@@ -306,11 +306,15 @@ async def test_a_remote_poll_reads_no_database(monkeypatch):
 # ── API: tokens, work, results, the central sweep ────────────────────────────
 
 
+# The test client's own address over HTTPS: the poller API reads the
+# connection's scheme, never a client's X-Forwarded-Proto.
+HTTPS_BASE = "https://testserver"
+
+
 def _poller_call(client, token: str, method: str = "get", path: str = WORK_PATH, *, https: bool = True, **kwargs):
     headers = {"Authorization": f"Bearer {token}", **kwargs.pop("headers", {})}
-    if https:
-        headers["X-Forwarded-Proto"] = "https"
-    return getattr(client._c, method)(path, headers=headers, **kwargs)
+    url = HTTPS_BASE + path if https else path
+    return getattr(client._c, method)(url, headers=headers, **kwargs)
 
 
 def _post_results(client, token: str, entries: list[dict], agent: dict | None = None):
@@ -348,8 +352,11 @@ def test_the_poller_api_takes_only_a_poller_token_over_https(api, monkeypatch): 
     listing = api.get("/api/admin/remote-pollers").json()
     assert "token_hash" not in json.dumps(listing) and token not in json.dumps(listing)
 
-    # Plain HTTP: refused before the token is looked at.
+    # Plain HTTP: refused before the token is looked at, also when the
+    # client claims HTTPS in a header of its own.
     assert _poller_call(api, token, https=False).status_code == 403
+    claimed = _poller_call(api, token, https=False, headers={"X-Forwarded-Proto": "https"})
+    assert claimed.status_code == 403 and claimed.json()["detail"]["code"] == "https_required"
     monkeypatch.setenv("PLEXUS_POLLER_ALLOW_HTTP", "1")
     assert _poller_call(api, token, https=False).status_code == 200
     monkeypatch.delenv("PLEXUS_POLLER_ALLOW_HTTP")
@@ -358,7 +365,7 @@ def test_the_poller_api_takes_only_a_poller_token_over_https(api, monkeypatch): 
     assert _poller_call(api, token[:-2] + "xx").status_code == 401
     assert _poller_call(api, "plx_mcp_" + token[11:]).status_code == 401
     # The session alone (the client carries one) and the server API token: refused.
-    assert api._c.get(WORK_PATH, headers={"X-Forwarded-Proto": "https"}).status_code == 401
+    assert api._c.get(HTTPS_BASE + WORK_PATH).status_code == 401
     monkeypatch.setattr(app_module, "APP_API_TOKEN", "server-api-token-invented")
     assert _poller_call(api, "server-api-token-invented").status_code == 401
     monkeypatch.setattr(app_module, "APP_API_TOKEN", "")
