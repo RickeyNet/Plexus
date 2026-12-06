@@ -2,7 +2,30 @@ import { describe, expect, it } from 'vitest';
 
 import type { InventoryGroupFull } from '@/api/inventory';
 
-import { countTargetHosts, filterTargetGroups, jobDeviceCounts } from './helpers';
+import { countTargetHosts, filterTargetGroups, jobDeviceCounts, tabFromRoutePath } from './helpers';
+
+describe('tabFromRoutePath', () => {
+  const tabs = new Map([
+    ['/assignments', 'assignments'],
+    ['/tasks', 'tasks'],
+    ['/playbooks', 'tasks'],
+  ]);
+
+  it('reads the tab of a path the router sends to the page', () => {
+    expect(tabFromRoutePath('/tasks', tabs, 'assignments')).toBe('tasks');
+    expect(tabFromRoutePath('/playbooks', tabs, 'assignments')).toBe('tasks');
+  });
+
+  it('reads a trailing slash or another letter case as the same route', () => {
+    expect(tabFromRoutePath('/tasks/', tabs, 'assignments')).toBe('tasks');
+    expect(tabFromRoutePath('/Tasks//', tabs, 'assignments')).toBe('tasks');
+  });
+
+  it('gives the fallback for a path no tab names', () => {
+    expect(tabFromRoutePath('/', tabs, 'assignments')).toBe('assignments');
+    expect(tabFromRoutePath('/tasksx', tabs, 'assignments')).toBe('assignments');
+  });
+});
 
 const GROUPS: InventoryGroupFull[] = [
   {

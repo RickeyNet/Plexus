@@ -121,8 +121,10 @@ export const authStatusQueryOptions = queryOptions({
     const status = await apiRequest<AuthStatus>('/auth/status', { signal });
     // The backend returns a fresh CSRF token alongside the auth status -
     // mirror what the legacy SPA does and cache it for mutations. When
-    // logged out the field is absent, so we clear the cache.
-    setCsrfToken(status.csrf_token ?? null);
+    // logged out the field is absent, so we clear the cache. A reply to a
+    // request that was cancelled meanwhile (a newer one replaced it, for
+    // example after a sign-in) is out of date and must not replace the token.
+    if (!signal.aborted) setCsrfToken(status.csrf_token ?? null);
     return status;
   },
   // The global default disables refetchOnWindowFocus, but auth state is the

@@ -6,6 +6,7 @@ import { Callout } from '@/components/Callout';
 import { CheckList, type CheckItem } from '@/components/CheckList';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import {
   useBulkCreateAssignments,
@@ -14,7 +15,9 @@ import {
   useCredentials,
   useInventoryGroups,
 } from '@/api/compliance';
+import { parseBoundedInt } from '@/lib/numberInput';
 import { chosenOrFirst } from '@/lib/selection';
+import { useMountedRef } from '@/lib/useMountedRef';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import {
@@ -47,13 +50,14 @@ export function HostAssignModal({
   const create = useBulkCreateAssignments();
   const submitting = usePendingKeys<'assign'>();
   const fid = useId();
+  const mounted = useMountedRef();
 
   const [profileIds, setProfileIds] = useState<Set<number>>(
     () => new Set(initialProfileId != null ? [initialProfileId] : []),
   );
   const [groupIds, setGroupIds] = useState<Set<number>>(new Set());
   const [pickedCredentialId, setCredentialId] = useState<number | null>(null);
-  const [hours, setHours] = useState(24);
+  const [hoursText, setHoursText] = useState('24');
   const [error, setError] = useState<string | null>(null);
 
   const hostProfiles = useMemo(
@@ -98,14 +102,17 @@ export function HostAssignModal({
           profile_ids: [...chosenProfiles],
           group_ids: [...groupIds],
           credential_id: credentialId,
-          interval_seconds: hours * 3600,
+          interval_seconds: parseBoundedInt(hoursText, 1, 168, 24) * 3600,
         });
       } catch (e) {
-        setError((e as Error).message);
+        if (mounted.current) setError((e as Error).message);
         return;
       }
-      onClose();
+      if (mounted.current) onClose();
     });
+
+  const formId = `${fid}-form`;
+  const cannotSubmit = plan.toCreate.length === 0 || credentialId == null;
 
   return (
     <Modal
@@ -118,87 +125,90 @@ export function HostAssignModal({
             Cancel
           </button>
           <BusyButton
+            type="submit"
+            form={formId}
             className="btn btn-primary"
             busy={submitting.anyPending}
             busyLabel="Assigning…"
-            disabled={plan.toCreate.length === 0 || credentialId == null}
-            onClick={submit}
+            disabled={cannotSubmit}
           >
             Assign
           </BusyButton>
         </>
       }
     >
-      {credentials.isError && !credentials.data && (
-        <QueryError what="credentials" query={credentials} />
-      )}
-      {existing.isError && !existing.data && (
-        <QueryError what="existing assignments" query={existing} />
-      )}
-      <CheckList
-        label="Compliance Profiles (with config rules)"
-        items={profileItems}
-        selected={chosenProfiles}
-        onChange={setProfileIds}
-        placeholder={
-          profiles.isError && !profiles.data ? (
-            <QueryError what="compliance profiles" query={profiles} />
-          ) : profiles.isLoading ? (
-            <LoadingState variant="inline" />
-          ) : hostProfiles.length === 0 ? (
-            <span className="text-muted">No profiles with config rules. Create one or load the built-in profiles.</span>
-          ) : null
-        }
-      />
-      <CheckList
-        label="Inventory Groups"
-        items={groupItems}
-        selected={groupIds}
-        onChange={setGroupIds}
-        placeholder={
-          groups.isError && !groups.data ? (
-            <QueryError what="inventory groups" query={groups} />
-          ) : groups.isLoading ? (
-            <LoadingState variant="inline" />
-          ) : groupItems.length === 0 ? (
-            <span className="text-muted">No inventory groups found</span>
-          ) : null
-        }
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-credential`}>Credential</label>
-        <select
-          id={`${fid}-credential`}
-          className="form-select"
-          value={credentialId ?? ''}
-          onChange={(e) =>
-            setCredentialId(e.target.value ? parseInt(e.target.value, 10) : null)
+      <ModalForm id={formId} onSubmit={submit} disabled={cannotSubmit || submitting.anyPending}>
+        {credentials.isError && !credentials.data && (
+          <QueryError what="credentials" query={credentials} />
+        )}
+        {existing.isError && !existing.data && (
+          <QueryError what="existing assignments" query={existing} />
+        )}
+        <CheckList
+          label="Compliance Profiles (with config rules)"
+          items={profileItems}
+          selected={chosenProfiles}
+          onChange={setProfileIds}
+          placeholder={
+            profiles.isError && !profiles.data ? (
+              <QueryError what="compliance profiles" query={profiles} />
+            ) : profiles.isLoading ? (
+              <LoadingState variant="inline" />
+            ) : hostProfiles.length === 0 ? (
+              <span className="text-muted">No profiles with config rules. Create one or load the built-in profiles.</span>
+            ) : null
           }
-        >
-          <option value="">Select credential…</option>
-          {credList.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-interval`}>Scan Interval (hours)</label>
-        <input
-          id={`${fid}-interval`}
-          type="number"
-          min={1}
-          max={168}
-          className="form-input"
-          value={hours}
-          onChange={(e) => setHours(parseInt(e.target.value, 10) || 24)}
         />
-      </div>
-      <p style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }} aria-live="polite">
-        {describeAssignPlan(plan, 'inventory group')}
-      </p>
-      {error && <Callout tone="danger">{error}</Callout>}
+        <CheckList
+          label="Inventory Groups"
+          items={groupItems}
+          selected={groupIds}
+          onChange={setGroupIds}
+          placeholder={
+            groups.isError && !groups.data ? (
+              <QueryError what="inventory groups" query={groups} />
+            ) : groups.isLoading ? (
+              <LoadingState variant="inline" />
+            ) : groupItems.length === 0 ? (
+              <span className="text-muted">No inventory groups found</span>
+            ) : null
+          }
+        />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-credential`}>Credential</label>
+          <select
+            id={`${fid}-credential`}
+            className="form-select"
+            value={credentialId ?? ''}
+            onChange={(e) =>
+              setCredentialId(e.target.value ? parseInt(e.target.value, 10) : null)
+            }
+          >
+            <option value="">Select credential…</option>
+            {credList.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-interval`}>Scan Interval (hours)</label>
+          <input
+            id={`${fid}-interval`}
+            type="number"
+            min={1}
+            max={168}
+            className="form-input"
+            value={hoursText}
+            onChange={(e) => setHoursText(e.target.value)}
+          />
+        </div>
+        <p style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }} aria-live="polite">
+          {describeAssignPlan(plan, 'inventory group')}
+        </p>
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }

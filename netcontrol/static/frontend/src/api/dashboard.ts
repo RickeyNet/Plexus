@@ -257,7 +257,9 @@ export function useCustomDashboard(id: number | null) {
   return useQuery<CustomDashboard>({
     queryKey: ['custom-dashboard', id],
     queryFn: ({ signal }) => apiRequest(`/dashboards/${id}`, { signal }),
-    enabled: id != null,
+    // Ids start at 1: `/dashboards/0` or `/dashboards/NaN` (a route
+    // parameter that is no number) has nothing to fetch.
+    enabled: id != null && Number.isInteger(id) && id > 0,
   });
 }
 

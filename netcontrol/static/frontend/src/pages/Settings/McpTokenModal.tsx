@@ -109,7 +109,11 @@ export function McpTokenModal({
     );
   }
 
-  const submit = () => {
+  const formId = `${id}-form`;
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    // Enter in a field submits too; the button's disabled state does not cover that.
+    if (create.isPending) return;
     setTouched({ name: true, owner: true, categories: true, expiresAt: true });
     if (Object.keys(errors).length > 0 || ownerId === null) return;
     setFailure(null);
@@ -129,107 +133,116 @@ export function McpTokenModal({
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <BusyButton className="btn btn-primary" busy={create.isPending} busyLabel="Creating…" onClick={submit}>
+          <BusyButton
+            type="submit"
+            form={formId}
+            className="btn btn-primary"
+            busy={create.isPending}
+            busyLabel="Creating…"
+          >
             Create token
           </BusyButton>
         </>
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The token was not created">
-          {failure} Check the fields and try again.
-        </Callout>
-      )}
+      {/* noValidate: the field errors below report problems, not the browser's bubbles. */}
+      <form id={formId} onSubmit={submit} noValidate>
+        {failure && (
+          <Callout tone="danger" title="The token was not created">
+            {failure} Check the fields and try again.
+          </Callout>
+        )}
 
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-name`}>Name</label>
-        <input
-          id={`${id}-name`}
-          className="form-input"
-          value={name}
-          maxLength={TOKEN_NAME_MAX + 1}
-          autoFocus
-          aria-invalid={!!shown('name')}
-          aria-describedby={`${id}-name-help ${id}-name-error`}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={() => touch('name')}
-        />
-        <div className="form-help" id={`${id}-name-help`}>
-          Shown in this list and in the audit log. Name the client or person that uses it.
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-name`}>Name</label>
+          <input
+            id={`${id}-name`}
+            className="form-input"
+            value={name}
+            maxLength={TOKEN_NAME_MAX + 1}
+            autoFocus
+            aria-invalid={!!shown('name')}
+            aria-describedby={`${id}-name-help ${id}-name-error`}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => touch('name')}
+          />
+          <div className="form-help" id={`${id}-name-help`}>
+            Shown in this list and in the audit log. Name the client or person that uses it.
+          </div>
+          <FieldError id={`${id}-name-error`}>{shown('name')}</FieldError>
         </div>
-        <FieldError id={`${id}-name-error`}>{shown('name')}</FieldError>
-      </div>
 
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-owner`}>Owner</label>
-        <select
-          id={`${id}-owner`}
-          className="form-select"
-          value={ownerId ?? ''}
-          aria-invalid={!!shown('owner')}
-          aria-describedby={`${id}-owner-help ${id}-owner-error`}
-          onChange={(e) => setOwnerId(e.target.value ? Number(e.target.value) : null)}
-          onBlur={() => touch('owner')}
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-owner`}>Owner</label>
+          <select
+            id={`${id}-owner`}
+            className="form-select"
+            value={ownerId ?? ''}
+            aria-invalid={!!shown('owner')}
+            aria-describedby={`${id}-owner-help ${id}-owner-error`}
+            onChange={(e) => setOwnerId(e.target.value ? Number(e.target.value) : null)}
+            onBlur={() => touch('owner')}
+          >
+            <option value="">Choose a user</option>
+            {(users.data || []).map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.username}
+                {u.role === 'admin' ? ' (admin)' : ''}
+              </option>
+            ))}
+          </select>
+          <div className="form-help" id={`${id}-owner-help`}>
+            The token can read only what this user can. Removing a feature from the user narrows the token
+            at once.
+          </div>
+          <FieldError id={`${id}-owner-error`}>{shown('owner')}</FieldError>
+        </div>
+
+        <fieldset
+          className="form-group"
+          style={{ border: 0, padding: 0, margin: 0 }}
+          aria-describedby={`${id}-categories-error`}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) touch('categories');
+          }}
         >
-          <option value="">Choose a user</option>
-          {(users.data || []).map((u) => (
-            <option key={u.id} value={u.id}>
-              {u.username}
-              {u.role === 'admin' ? ' (admin)' : ''}
-            </option>
-          ))}
-        </select>
-        <div className="form-help" id={`${id}-owner-help`}>
-          The token can read only what this user can. Removing a feature from the user narrows the token
-          at once.
-        </div>
-        <FieldError id={`${id}-owner-error`}>{shown('owner')}</FieldError>
-      </div>
-
-      <fieldset
-        className="form-group"
-        style={{ border: 0, padding: 0, margin: 0 }}
-        aria-describedby={`${id}-categories-error`}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) touch('categories');
-        }}
-      >
-        <legend className="form-label">Data categories</legend>
-        <div className="stack stack-sm">
-          {categories.map((category) => {
-            const blocked = category === 'audit' && !ownerIsAdmin;
-            return (
-              <label key={category} className="form-check" style={{ alignItems: 'flex-start' }}>
-                <input
-                  type="checkbox"
-                  checked={chosen.includes(category)}
-                  disabled={blocked && !chosen.includes(category)}
-                  onChange={(e) =>
-                    setChosen(e.target.checked ? [...chosen, category] : chosen.filter((c) => c !== category))
-                  }
-                />
-                <span>
-                  <strong>{category}</strong>
-                  <span className="form-help" style={{ display: 'block', margin: 0 }}>
-                    {CATEGORY_HELP[category] || ''}
-                    {blocked ? ' Choose an admin owner to enable it.' : ''}
+          <legend className="form-label">Data categories</legend>
+          <div className="stack stack-sm">
+            {categories.map((category) => {
+              const blocked = category === 'audit' && !ownerIsAdmin;
+              return (
+                <label key={category} className="form-check" style={{ alignItems: 'flex-start' }}>
+                  <input
+                    type="checkbox"
+                    checked={chosen.includes(category)}
+                    disabled={blocked && !chosen.includes(category)}
+                    onChange={(e) =>
+                      setChosen(e.target.checked ? [...chosen, category] : chosen.filter((c) => c !== category))
+                    }
+                  />
+                  <span>
+                    <strong>{category}</strong>
+                    <span className="form-help" style={{ display: 'block', margin: 0 }}>
+                      {CATEGORY_HELP[category] || ''}
+                      {blocked ? ' Choose an admin owner to enable it.' : ''}
+                    </span>
                   </span>
-                </span>
-              </label>
-            );
-          })}
-        </div>
-        <FieldError id={`${id}-categories-error`}>{shown('categories')}</FieldError>
-      </fieldset>
+                </label>
+              );
+            })}
+          </div>
+          <FieldError id={`${id}-categories-error`}>{shown('categories')}</FieldError>
+        </fieldset>
 
-      <TokenExpiryField
-        id={`${id}-expires`}
-        value={expiresAt}
-        expiryMaxDays={expiryMaxDays}
-        error={shown('expiresAt')}
-        onChange={setExpiresAt}
-        onBlur={() => touch('expiresAt')}
-      />
+        <TokenExpiryField
+          id={`${id}-expires`}
+          value={expiresAt}
+          expiryMaxDays={expiryMaxDays}
+          error={shown('expiresAt')}
+          onChange={setExpiresAt}
+          onBlur={() => touch('expiresAt')}
+        />
+      </form>
     </Modal>
   );
 }

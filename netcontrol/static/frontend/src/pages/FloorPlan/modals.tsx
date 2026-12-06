@@ -5,6 +5,7 @@ import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { TenantSelect } from '@/components/TenantSelect';
 import {
   GeoFloor,
@@ -98,148 +99,154 @@ export function SiteModal({ site, onClose }: { site: EditableSite | null; onClos
           onClose={onClose}
           primaryLabel={site ? 'Save Site' : 'Create Site'}
           primaryDisabled={!name.trim() || save.isPending}
-          onPrimary={() => void submit()}
+          formId={`${id}-form`}
         />
       }
     >
-      <FieldRow label="Name *" htmlFor={`${id}-name`}>
-        <input
-          id={`${id}-name`}
-          className="form-input"
-          placeholder="Site name"
-          value={name}
-          aria-invalid={!!fieldErrors.name}
-          onChange={(e) => {
-            setName(e.target.value);
-            clearError('name');
+      <ModalForm
+        id={`${id}-form`}
+        onSubmit={() => void submit()}
+        disabled={!name.trim() || save.isPending}
+      >
+        <FieldRow label="Name *" htmlFor={`${id}-name`}>
+          <input
+            id={`${id}-name`}
+            className="form-input"
+            placeholder="Site name"
+            value={name}
+            aria-invalid={!!fieldErrors.name}
+            onChange={(e) => {
+              setName(e.target.value);
+              clearError('name');
+            }}
+            autoFocus
+          />
+          <FieldError>{fieldErrors.name}</FieldError>
+        </FieldRow>
+        <FieldRow label="Address" htmlFor={`${id}-address`}>
+          <input
+            id={`${id}-address`}
+            className="form-input"
+            placeholder="Street address or description"
+            value={address}
+            onChange={(e) => setAddress(e.target.value)}
+          />
+        </FieldRow>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+          <FieldRow label="Latitude" htmlFor={`${id}-lat`}>
+            <input
+              id={`${id}-lat`}
+              className="form-input"
+              type="number"
+              step="any"
+              placeholder="-90 to 90"
+              value={lat}
+              onChange={(e) => setLat(e.target.value)}
+            />
+          </FieldRow>
+          <FieldRow label="Longitude" htmlFor={`${id}-lng`}>
+            <input
+              id={`${id}-lng`}
+              className="form-input"
+              type="number"
+              step="any"
+              placeholder="-180 to 180"
+              value={lng}
+              onChange={(e) => setLng(e.target.value)}
+            />
+          </FieldRow>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+          <FieldRow label="Region" htmlFor={`${id}-region`}>
+            <select
+              id={`${id}-region`}
+              className="form-select"
+              value={idToSelect(regionId)}
+              aria-invalid={!!fieldErrors.region_id}
+              onChange={(e) => {
+                setRegionId(selectToId(e.target.value));
+                clearError('region_id');
+              }}
+            >
+              <option value="">No region</option>
+              {regionChoices.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+            <FieldError>{fieldErrors.region_id}</FieldError>
+          </FieldRow>
+          <FieldRow label="Status" htmlFor={`${id}-status`}>
+            <select
+              id={`${id}-status`}
+              className="form-select"
+              value={status}
+              aria-invalid={!!fieldErrors.status}
+              onChange={(e) => {
+                setStatus(e.target.value);
+                clearError('status');
+              }}
+            >
+              {SITE_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {siteStatusLabel(s)}
+                </option>
+              ))}
+            </select>
+            <FieldError>{fieldErrors.status}</FieldError>
+          </FieldRow>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+          <FieldRow label="Facility" htmlFor={`${id}-facility`}>
+            <input
+              id={`${id}-facility`}
+              className="form-input"
+              placeholder="Data center or building"
+              value={facility}
+              maxLength={100}
+              aria-invalid={!!fieldErrors.facility}
+              onChange={(e) => {
+                setFacility(e.target.value);
+                clearError('facility');
+              }}
+            />
+            <FieldError>{fieldErrors.facility}</FieldError>
+          </FieldRow>
+          <FieldRow label="Time zone" htmlFor={`${id}-tz`}>
+            <input
+              id={`${id}-tz`}
+              className="form-input"
+              placeholder="Europe/Amsterdam"
+              list={`${id}-tz-list`}
+              value={timeZone}
+              maxLength={64}
+              spellCheck={false}
+              aria-invalid={!!fieldErrors.time_zone}
+              onChange={(e) => {
+                setTimeZone(e.target.value);
+                clearError('time_zone');
+              }}
+            />
+            <datalist id={`${id}-tz-list`}>
+              {timeZoneOptions().map((z) => (
+                <option key={z} value={z} />
+              ))}
+            </datalist>
+            <FieldError>{fieldErrors.time_zone}</FieldError>
+          </FieldRow>
+        </div>
+        <TenantSelect
+          id={`${id}-tenant`}
+          value={tenantId}
+          error={fieldErrors.tenant_id}
+          onChange={(v) => {
+            setTenantId(v);
+            clearError('tenant_id');
           }}
-          autoFocus
         />
-        <FieldError>{fieldErrors.name}</FieldError>
-      </FieldRow>
-      <FieldRow label="Address" htmlFor={`${id}-address`}>
-        <input
-          id={`${id}-address`}
-          className="form-input"
-          placeholder="Street address or description"
-          value={address}
-          onChange={(e) => setAddress(e.target.value)}
-        />
-      </FieldRow>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-        <FieldRow label="Latitude" htmlFor={`${id}-lat`}>
-          <input
-            id={`${id}-lat`}
-            className="form-input"
-            type="number"
-            step="any"
-            placeholder="-90 to 90"
-            value={lat}
-            onChange={(e) => setLat(e.target.value)}
-          />
-        </FieldRow>
-        <FieldRow label="Longitude" htmlFor={`${id}-lng`}>
-          <input
-            id={`${id}-lng`}
-            className="form-input"
-            type="number"
-            step="any"
-            placeholder="-180 to 180"
-            value={lng}
-            onChange={(e) => setLng(e.target.value)}
-          />
-        </FieldRow>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-        <FieldRow label="Region" htmlFor={`${id}-region`}>
-          <select
-            id={`${id}-region`}
-            className="form-select"
-            value={idToSelect(regionId)}
-            aria-invalid={!!fieldErrors.region_id}
-            onChange={(e) => {
-              setRegionId(selectToId(e.target.value));
-              clearError('region_id');
-            }}
-          >
-            <option value="">No region</option>
-            {regionChoices.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-          <FieldError>{fieldErrors.region_id}</FieldError>
-        </FieldRow>
-        <FieldRow label="Status" htmlFor={`${id}-status`}>
-          <select
-            id={`${id}-status`}
-            className="form-select"
-            value={status}
-            aria-invalid={!!fieldErrors.status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              clearError('status');
-            }}
-          >
-            {SITE_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {siteStatusLabel(s)}
-              </option>
-            ))}
-          </select>
-          <FieldError>{fieldErrors.status}</FieldError>
-        </FieldRow>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
-        <FieldRow label="Facility" htmlFor={`${id}-facility`}>
-          <input
-            id={`${id}-facility`}
-            className="form-input"
-            placeholder="Data center or building"
-            value={facility}
-            maxLength={100}
-            aria-invalid={!!fieldErrors.facility}
-            onChange={(e) => {
-              setFacility(e.target.value);
-              clearError('facility');
-            }}
-          />
-          <FieldError>{fieldErrors.facility}</FieldError>
-        </FieldRow>
-        <FieldRow label="Time zone" htmlFor={`${id}-tz`}>
-          <input
-            id={`${id}-tz`}
-            className="form-input"
-            placeholder="Europe/Amsterdam"
-            list={`${id}-tz-list`}
-            value={timeZone}
-            maxLength={64}
-            spellCheck={false}
-            aria-invalid={!!fieldErrors.time_zone}
-            onChange={(e) => {
-              setTimeZone(e.target.value);
-              clearError('time_zone');
-            }}
-          />
-          <datalist id={`${id}-tz-list`}>
-            {timeZoneOptions().map((z) => (
-              <option key={z} value={z} />
-            ))}
-          </datalist>
-          <FieldError>{fieldErrors.time_zone}</FieldError>
-        </FieldRow>
-      </div>
-      <TenantSelect
-        id={`${id}-tenant`}
-        value={tenantId}
-        error={fieldErrors.tenant_id}
-        onChange={(v) => {
-          setTenantId(v);
-          clearError('tenant_id');
-        }}
-      />
-      {err && <ErrorBox message={err} />}
+        {err && <ErrorBox message={err} />}
+      </ModalForm>
     </Modal>
   );
 }
@@ -261,6 +268,7 @@ export function AddFloorModal({
   const [floorNumber, setFloorNumber] = useState('0');
   const [err, setErr] = useState<string | null>(null);
   const create = useCreateGeoFloor(siteId);
+  const formId = useId();
 
   return (
     <Modal
@@ -273,46 +281,52 @@ export function AddFloorModal({
           onClose={onClose}
           primaryLabel="Add Floor"
           primaryDisabled={!name.trim() || create.isPending}
-          onPrimary={async () => {
-            setErr(null);
-            if (!name.trim()) {
-              setErr('Floor name is required');
-              return;
-            }
-            try {
-              await create.mutateAsync({
-                name: name.trim(),
-                floor_number: parseInt(floorNumber, 10) || 0,
-              });
-              onClose();
-            } catch (e) {
-              setErr(e instanceof Error ? e.message : String(e));
-            }
-          }}
+          formId={formId}
         />
       }
     >
-      <FieldRow label="Floor Name *" htmlFor="geo-floor-name">
-        <input
-          id="geo-floor-name"
-          className="form-input"
-          placeholder="e.g. Building A – Floor 2"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoFocus
-        />
-      </FieldRow>
-      <FieldRow label="Floor Number" htmlFor="geo-floor-number">
-        <input
-          id="geo-floor-number"
-          className="form-input"
-          type="number"
-          placeholder="0"
-          value={floorNumber}
-          onChange={(e) => setFloorNumber(e.target.value)}
-        />
-      </FieldRow>
-      {err && <ErrorBox message={err} />}
+      <ModalForm
+        id={formId}
+        disabled={!name.trim() || create.isPending}
+        onSubmit={async () => {
+          setErr(null);
+          if (!name.trim()) {
+            setErr('Floor name is required');
+            return;
+          }
+          try {
+            await create.mutateAsync({
+              name: name.trim(),
+              floor_number: parseInt(floorNumber, 10) || 0,
+            });
+            onClose();
+          } catch (e) {
+            setErr(e instanceof Error ? e.message : String(e));
+          }
+        }}
+      >
+        <FieldRow label="Floor Name *" htmlFor="geo-floor-name">
+          <input
+            id="geo-floor-name"
+            className="form-input"
+            placeholder="e.g. Building A – Floor 2"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
+        </FieldRow>
+        <FieldRow label="Floor Number" htmlFor="geo-floor-number">
+          <input
+            id="geo-floor-number"
+            className="form-input"
+            type="number"
+            placeholder="0"
+            value={floorNumber}
+            onChange={(e) => setFloorNumber(e.target.value)}
+          />
+        </FieldRow>
+        {err && <ErrorBox message={err} />}
+      </ModalForm>
     </Modal>
   );
 }
@@ -330,6 +344,7 @@ export function EditFloorModal({
   const [floorNumber, setFloorNumber] = useState(String(floor.floor_number ?? 0));
   const [err, setErr] = useState<string | null>(null);
   const update = useUpdateGeoFloor();
+  const formId = useId();
 
   return (
     <Modal
@@ -342,47 +357,53 @@ export function EditFloorModal({
           onClose={onClose}
           primaryLabel="Save"
           primaryDisabled={!name.trim() || update.isPending}
-          onPrimary={async () => {
-            setErr(null);
-            if (!name.trim()) {
-              setErr('Floor name is required');
-              return;
-            }
-            try {
-              await update.mutateAsync({
-                floorId: floor.id,
-                body: {
-                  name: name.trim(),
-                  floor_number: parseInt(floorNumber, 10) || 0,
-                },
-              });
-              onClose();
-            } catch (e) {
-              setErr(e instanceof Error ? e.message : String(e));
-            }
-          }}
+          formId={formId}
         />
       }
     >
-      <FieldRow label="Floor Name *" htmlFor="geo-edit-floor-name">
-        <input
-          id="geo-edit-floor-name"
-          className="form-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoFocus
-        />
-      </FieldRow>
-      <FieldRow label="Floor Number" htmlFor="geo-edit-floor-number">
-        <input
-          id="geo-edit-floor-number"
-          className="form-input"
-          type="number"
-          value={floorNumber}
-          onChange={(e) => setFloorNumber(e.target.value)}
-        />
-      </FieldRow>
-      {err && <ErrorBox message={err} />}
+      <ModalForm
+        id={formId}
+        disabled={!name.trim() || update.isPending}
+        onSubmit={async () => {
+          setErr(null);
+          if (!name.trim()) {
+            setErr('Floor name is required');
+            return;
+          }
+          try {
+            await update.mutateAsync({
+              floorId: floor.id,
+              body: {
+                name: name.trim(),
+                floor_number: parseInt(floorNumber, 10) || 0,
+              },
+            });
+            onClose();
+          } catch (e) {
+            setErr(e instanceof Error ? e.message : String(e));
+          }
+        }}
+      >
+        <FieldRow label="Floor Name *" htmlFor="geo-edit-floor-name">
+          <input
+            id="geo-edit-floor-name"
+            className="form-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            autoFocus
+          />
+        </FieldRow>
+        <FieldRow label="Floor Number" htmlFor="geo-edit-floor-number">
+          <input
+            id="geo-edit-floor-number"
+            className="form-input"
+            type="number"
+            value={floorNumber}
+            onChange={(e) => setFloorNumber(e.target.value)}
+          />
+        </FieldRow>
+        {err && <ErrorBox message={err} />}
+      </ModalForm>
     </Modal>
   );
 }

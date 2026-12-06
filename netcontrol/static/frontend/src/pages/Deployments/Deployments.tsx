@@ -21,6 +21,7 @@ import { SummaryStrip, type SummaryStripItem } from '@/components/SummaryStrip';
 import { changeTypeLabel } from '@/lib/changeTypes';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { statusLabel } from '@/lib/severity';
+import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { DeploymentCorrelationModal } from './DeploymentCorrelationModal';
 import { DeploymentDetailModal } from './DeploymentDetailModal';
@@ -31,10 +32,13 @@ import {
   canExecute,
   canRollback,
   deploymentIdFromSearch,
+  type DeploymentRowAction,
   executeConfirmOptions,
   filterDeployments,
   isApprovalBlocking,
+  pendingRowAction,
   rollbackConfirmOptions,
+  rowActionKey,
 } from './helpers';
 
 const STATUS_FILTERS = [
@@ -158,11 +162,14 @@ export function Deployments() {
         </div>
       </div>
 
-      <NewDeploymentModal
-        isOpen={showNew}
-        onClose={() => setShowNew(false)}
-        onCreated={(id) => setDetailId(id)}
-      />
+      {/* Mounted only while open, so each opening starts from an empty form. */}
+      {showNew && (
+        <NewDeploymentModal
+          isOpen
+          onClose={() => setShowNew(false)}
+          onCreated={(id) => setDetailId(id)}
+        />
+      )}
       <DeploymentDetailModal
         isOpen={detailId != null}
         onClose={closeDetail}
@@ -229,6 +236,49 @@ function DeploymentList({
   onExecuted: (r: DeploymentJobStartResult) => void;
   onRolledBack: (r: DeploymentJobStartResult) => void;
 }) {
+  const { confirm, alert } = useDialogs();
+  const execute = useExecuteDeployment();
+  const rollback = useRollbackDeployment();
+  const remove = useDeleteDeployment();
+  // Keyed by action and row, so each row shows its own busy state.
+  const pending = usePendingKeys<string>();
+
+  // A row with any action in flight starts no other one.
+  const runRowAction = (
+    d: Deployment,
+    action: DeploymentRowAction,
+    task: () => Promise<unknown>,
+  ) => {
+    if (pendingRowAction(d.id, pending.isPending)) return;
+    void pending.run(rowActionKey(action, d.id), async () => {
+      try {
+        await task();
+      } catch (e) {
+        void alert({ message: (e as Error).message, variant: 'error' });
+      }
+    });
+  };
+
+  const handleExecute = async (d: Deployment) => {
+    if (!(await confirm(executeConfirmOptions(d.name)))) return;
+    runRowAction(d, 'execute', async () => onExecuted(await execute.mutateAsync(d.id)));
+  };
+
+  const handleRollback = async (d: Deployment) => {
+    if (!(await confirm(rollbackConfirmOptions(d.name)))) return;
+    runRowAction(d, 'rollback', async () => onRolledBack(await rollback.mutateAsync(d.id)));
+  };
+
+  const handleDelete = async (d: Deployment) => {
+    const ok = await confirm({
+      title: 'Delete deployment',
+      message: `Delete deployment "${d.name}" and all its checkpoints/snapshots?`,
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
+    runRowAction(d, 'delete', () => remove.mutateAsync(d.id));
+  };
+
   if (error) {
     return <QueryError what="deployments" error={error} onRetry={onRetry} isRetrying={isRetrying} />;
   }
@@ -250,9 +300,11 @@ function DeploymentList({
         <DeploymentRow
           key={d.id}
           deployment={d}
+          busyAction={pendingRowAction(d.id, pending.isPending)}
           onView={() => onView(d.id)}
-          onExecuted={onExecuted}
-          onRolledBack={onRolledBack}
+          onExecute={() => void handleExecute(d)}
+          onRollback={() => void handleRollback(d)}
+          onDelete={() => void handleDelete(d)}
         />
       ))}
     </div>
@@ -261,59 +313,26 @@ function DeploymentList({
 
 function DeploymentRow({
   deployment,
+  busyAction,
   onView,
-  onExecuted,
-  onRolledBack,
+  onExecute,
+  onRollback,
+  onDelete,
 }: {
   deployment: Deployment;
+  /** The action in flight on this row; while set, every action is off. */
+  busyAction: DeploymentRowAction | null;
   onView: () => void;
-  onExecuted: (r: DeploymentJobStartResult) => void;
-  onRolledBack: (r: DeploymentJobStartResult) => void;
+  onExecute: () => void;
+  onRollback: () => void;
+  onDelete: () => void;
 }) {
-  const { confirm, alert } = useDialogs();
-  const execute = useExecuteDeployment();
-  const rollback = useRollbackDeployment();
-  const remove = useDeleteDeployment();
-
   const created = formatBackendDateTime(deployment.created_at, '');
   const finished = formatBackendDateTime(deployment.finished_at, '');
   const approvalBlocking = isApprovalBlocking(deployment);
   const showRollback = canRollback(deployment.status);
   const showDelete = canDelete(deployment.status);
-
-  const handleExecute = async () => {
-    if (!(await confirm(executeConfirmOptions(deployment.name)))) return;
-    execute.mutate(deployment.id, {
-      onSuccess: onExecuted,
-      onError: (e) => {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      },
-    });
-  };
-
-  const handleRollback = async () => {
-    if (!(await confirm(rollbackConfirmOptions(deployment.name)))) return;
-    rollback.mutate(deployment.id, {
-      onSuccess: onRolledBack,
-      onError: (e) => {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      },
-    });
-  };
-
-  const handleDelete = async () => {
-    const ok = await confirm({
-      title: 'Delete deployment',
-      message: `Delete deployment "${deployment.name}" and all its checkpoints/snapshots?`,
-      confirmLabel: 'Delete',
-    });
-    if (!ok) return;
-    remove.mutate(deployment.id, {
-      onError: (e) => {
-        void alert({ message: (e as Error).message, variant: 'error' });
-      },
-    });
-  };
+  const busy = busyAction != null;
 
   return (
     <div className="card-inset">
@@ -355,15 +374,15 @@ function DeploymentRow({
           {canExecute(deployment.status) && (
             <BusyButton
               className="btn btn-sm btn-primary"
-              busy={execute.isPending}
+              busy={busyAction === 'execute'}
               busyLabel="Starting…"
-              disabled={approvalBlocking}
+              disabled={approvalBlocking || busy}
               title={
                 approvalBlocking
                   ? 'Awaiting approval - open Details to request or review it'
                   : undefined
               }
-              onClick={handleExecute}
+              onClick={onExecute}
             >
               Execute
             </BusyButton>
@@ -371,13 +390,13 @@ function DeploymentRow({
           {(showRollback || showDelete) && (
             <KebabMenu label={`Actions for ${deployment.name}`}>
               {showRollback && (
-                <MenuItem danger disabled={rollback.isPending} onSelect={handleRollback}>
-                  {rollback.isPending ? 'Starting…' : 'Rollback'}
+                <MenuItem danger disabled={busy} onSelect={onRollback}>
+                  {busyAction === 'rollback' ? 'Starting…' : 'Rollback'}
                 </MenuItem>
               )}
               {showRollback && showDelete && <MenuSeparator />}
               {showDelete && (
-                <MenuItem danger disabled={remove.isPending} onSelect={handleDelete}>
+                <MenuItem danger disabled={busy} onSelect={onDelete}>
                   Delete
                 </MenuItem>
               )}

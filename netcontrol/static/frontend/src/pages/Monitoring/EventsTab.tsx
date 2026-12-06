@@ -8,7 +8,7 @@ import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
 import { formatBackendTimestamp } from '@/lib/datetime';
 
-import { EVENT_TYPES, eventHostLabel, trapName } from './events';
+import { EVENT_TYPES, eventHostLabel, eventRowKey, trapName } from './events';
 import { countTone } from './helpers';
 
 const SEVERITIES = [
@@ -100,7 +100,7 @@ export function EventsTab() {
               {items.map((e, i) => {
                 const message = e.message || e.event_data || '';
                 return (
-                <tr key={i}>
+                <tr key={eventRowKey(e, i)}>
                   <td style={{ whiteSpace: 'nowrap' }}>{formatBackendTimestamp(e.received_at)}</td>
                   <td>{eventHostLabel(e)}</td>
                   <td><SeverityBadge severity={e.severity} /></td>

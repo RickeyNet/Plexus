@@ -2354,6 +2354,22 @@ def _auto_resolution(delta: timedelta, series: int) -> tuple[str, int]:
     return "daily", 0
 
 
+def _rollups_by_host(data: list[dict]) -> list[tuple[int | None, str, list[dict]]]:
+    """Daily rollup rows grouped per host, as ``(host_id, name, rows)`` in
+    the order the hosts first appear. The key is the host id: two hosts
+    that share a hostname each keep their own trend. A row with no host id
+    is grouped by its name."""
+    groups: dict[Any, tuple[int | None, str, list[dict]]] = {}
+    for d in data:
+        host_id = d.get("host_id")
+        name = d.get("hostname") or f"host-{'?' if host_id is None else host_id}"
+        key = name if host_id is None else host_id
+        if key not in groups:
+            groups[key] = (host_id, name, [])
+        groups[key][2].append(d)
+    return list(groups.values())
+
+
 @router.get("/api/metrics/capacity-planning")
 @scoped("list")
 async def capacity_planning(
@@ -2417,17 +2433,9 @@ async def capacity_planning(
             "per_host": [],
         }
 
-    # Group data by host for per-host projections
-    by_host: dict[str, list[dict]] = {}
-    for d in data:
-        key = d.get("hostname") or f"host-{d.get('host_id', '?')}"
-        if key not in by_host:
-            by_host[key] = []
-        by_host[key].append(d)
-
     per_host_results: list[dict[str, Any]] = []
 
-    for hostname, points in by_host.items():
+    for host_id, hostname, points in _rollups_by_host(data):
         # Convert to (day_offset, value) for regression
         regression_points = []
         for p in points:
@@ -2445,6 +2453,7 @@ async def capacity_planning(
         if len(regression_points) < 2:
             per_host_results.append(
                 {
+                    "host_id": host_id,
                     "hostname": hostname,
                     "trend": None,
                     "projection": [],
@@ -2485,6 +2494,7 @@ async def capacity_planning(
 
         per_host_results.append(
             {
+                "host_id": host_id,
                 "hostname": hostname,
                 "trend": {"slope": round(slope, 6), "intercept": round(intercept, 2)},
                 "projection": projection,

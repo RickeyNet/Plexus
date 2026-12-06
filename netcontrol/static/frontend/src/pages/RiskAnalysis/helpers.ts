@@ -4,26 +4,6 @@ export function scorePercent(score: number | undefined): number {
   return Math.round((score || 0) * 100);
 }
 
-export function parseJsonArray<T = unknown>(raw: string | null | undefined): T[] {
-  if (!raw) return [];
-  try {
-    const v = JSON.parse(raw);
-    return Array.isArray(v) ? (v as T[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-export function parseJsonObject<T = Record<string, unknown>>(raw: string | null | undefined): T {
-  if (!raw) return {} as T;
-  try {
-    const v = JSON.parse(raw);
-    return v && typeof v === 'object' ? (v as T) : ({} as T);
-  } catch {
-    return {} as T;
-  }
-}
-
 export function targetLabel(a: RiskAnalysis): string {
   if (a.hostname) return `${a.hostname}${a.ip_address ? ` (${a.ip_address})` : ''}`;
   if (a.group_name) return `Group: ${a.group_name}`;

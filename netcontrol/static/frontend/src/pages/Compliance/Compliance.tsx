@@ -50,6 +50,7 @@ import {
 
 import { AuditContent } from '@/pages/Audit/Audit';
 import { formatBackendDateTime, formatInterval, parseBackendDate } from '@/lib/datetime';
+import { parseJsonArray } from '@/lib/json';
 
 import { EditProfileModal, NewProfileModal } from './ProfileModals';
 import { FindingsModal } from './FindingsModal';
@@ -366,12 +367,7 @@ function ProfilesTab({
   return (
     <>
       {filtered.map((p) => {
-        let rules: { name?: string; pattern?: string }[];
-        try {
-          rules = JSON.parse(p.rules || '[]');
-        } catch {
-          rules = [];
-        }
+        const rules = parseJsonArray<{ name?: string; pattern?: string }>(p.rules);
         const ruleNames = rules.map((r) => r.name || r.pattern || '?').join(', ');
         return (
           <div key={p.id} className="card">

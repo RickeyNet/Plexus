@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useSourceSchedule, useUpdateSourceSchedule } from "@/api/meraki";
 import { Callout } from "@/components/Callout";
 import { QueryError } from "@/components/QueryError";
+import { parseBoundedInt } from "@/lib/numberInput";
 
 /**
  * The schedule that collects every Meraki, Cato, Cisco FMC, Palo Alto
@@ -21,15 +22,23 @@ export function SourceScheduleBar() {
   );
 
   const [enabled, setEnabled] = useState(true);
-  const [minutes, setMinutes] = useState(60);
+  // The field's raw text, so it can be cleared and retyped; an empty field
+  // stands for the stored interval.
+  const [minutesText, setMinutesText] = useState('60');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [prevConfig, setPrevConfig] = useState(config);
   // Re-seed the editable fields when the stored schedule loads or changes.
   if (config !== prevConfig) {
     setPrevConfig(config);
     setEnabled(Boolean(config?.enabled));
-    setMinutes(Math.round((config?.interval_seconds ?? 3600) / 60));
+    setMinutesText(String(Math.round((config?.interval_seconds ?? 3600) / 60)));
   }
+  const minutes = parseBoundedInt(
+    minutesText,
+    minMinutes,
+    maxMinutes,
+    Math.round((config?.interval_seconds ?? 3600) / 60),
+  );
 
   const dirty =
     config !== null &&
@@ -93,11 +102,9 @@ export function SourceScheduleBar() {
             style={{ width: "6rem" }}
             min={minMinutes}
             max={maxMinutes}
-            value={minutes}
+            value={minutesText}
             disabled={!config}
-            onChange={(e) =>
-              setMinutes(parseInt(e.target.value, 10) || minMinutes)
-            }
+            onChange={(e) => setMinutesText(e.target.value)}
           />
           minutes
         </label>

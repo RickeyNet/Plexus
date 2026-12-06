@@ -21,6 +21,8 @@ import { FieldError } from '@/components/FieldError';
 import { GuideLink } from '@/components/GuideLink';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
+import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import {
@@ -161,6 +163,7 @@ function CreatePollerModal({
 }) {
   const create = useCreateRemotePoller();
   const id = useId();
+  const formId = `${id}-form`;
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [failover, setFailover] = useState('central');
@@ -184,69 +187,70 @@ function CreatePollerModal({
       onClose={onClose}
       title="Add remote poller"
       footer={
-        <>
-          <button type="button" className="btn btn-secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <BusyButton className="btn btn-primary" busy={create.isPending} busyLabel="Adding…" onClick={submit}>
-            Add poller
-          </BusyButton>
-        </>
+        <ModalActions
+          onClose={onClose}
+          formId={formId}
+          primaryLabel="Add poller"
+          primaryBusy={create.isPending}
+          primaryBusyLabel="Adding…"
+        />
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The poller was not added">
-          {failure} Check the name and try again.
-        </Callout>
-      )}
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-name`}>
-          Name
-        </label>
-        <input
-          id={`${id}-name`}
-          className="form-input"
-          value={name}
-          maxLength={POLLER_NAME_MAX + 1}
-          autoFocus
-          aria-invalid={!!nameError}
-          aria-describedby={`${id}-name-help ${id}-name-error`}
-          onChange={(e) => setName(e.target.value)}
-          onBlur={() => setTouched(true)}
-        />
-        <div className="form-help" id={`${id}-name-help`}>
-          The site or building it polls, for example &quot;North campus&quot;.
+      <ModalForm id={formId} onSubmit={submit} disabled={create.isPending}>
+        {failure && (
+          <Callout tone="danger" title="The poller was not added">
+            {failure} Check the name and try again.
+          </Callout>
+        )}
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-name`}>
+            Name
+          </label>
+          <input
+            id={`${id}-name`}
+            className="form-input"
+            value={name}
+            maxLength={POLLER_NAME_MAX + 1}
+            autoFocus
+            aria-invalid={!!nameError}
+            aria-describedby={`${id}-name-help ${id}-name-error`}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => setTouched(true)}
+          />
+          <div className="form-help" id={`${id}-name-help`}>
+            The site or building it polls, for example &quot;North campus&quot;.
+          </div>
+          <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
         </div>
-        <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-description`}>
-          Description
-        </label>
-        <input
-          id={`${id}-description`}
-          className="form-input"
-          value={description}
-          maxLength={500}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-failover`}>
-          When it is offline
-        </label>
-        <FailoverSelect
-          id={`${id}-failover`}
-          value={failover}
-          pollers={pollers}
-          selfId={null}
-          onChange={setFailover}
-          aria-describedby={`${id}-failover-help`}
-        />
-        <div className="form-help" id={`${id}-failover-help`}>
-          Who polls its hosts until it has checked in again for a full poll interval.
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-description`}>
+            Description
+          </label>
+          <input
+            id={`${id}-description`}
+            className="form-input"
+            value={description}
+            maxLength={500}
+            onChange={(e) => setDescription(e.target.value)}
+          />
         </div>
-      </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-failover`}>
+            When it is offline
+          </label>
+          <FailoverSelect
+            id={`${id}-failover`}
+            value={failover}
+            pollers={pollers}
+            selfId={null}
+            onChange={setFailover}
+            aria-describedby={`${id}-failover-help`}
+          />
+          <div className="form-help" id={`${id}-failover-help`}>
+            Who polls its hosts until it has checked in again for a full poll interval.
+          </div>
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

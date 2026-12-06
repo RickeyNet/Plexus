@@ -39,6 +39,33 @@ export function parseOidEntries(oidsJson: string | null | undefined): OidEntry[]
   return out;
 }
 
+/**
+ * Why the OID mappings text of the profile form is not a list of mappings,
+ * each an object that names an `oid` and a `metric_name`; '' when it is.
+ * Only the shape is checked here, so a slip is named next to the field. The
+ * rules for the values (OID syntax, metric name pattern, limits) are the
+ * server's, `parse_entries` in netcontrol/custom_oids.py, and its refusal is
+ * shown as the save error.
+ */
+export function oidMappingsError(text: string): string {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text.trim() || '[]');
+  } catch {
+    return 'OID mappings must be valid JSON';
+  }
+  if (!Array.isArray(raw)) return 'OID mappings must be a JSON list';
+  for (const [i, item] of raw.entries()) {
+    const n = i + 1;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return `OID mapping ${n} must be an object`;
+    const e = item as Record<string, unknown>;
+    for (const key of ['oid', 'metric_name']) {
+      if (typeof e[key] !== 'string' || !e[key].trim()) return `OID mapping ${n} needs "${key}"`;
+    }
+  }
+  return '';
+}
+
 /** One alert rule metric option per custom metric name of the profiles
  *  (the first profile naming it gives the label), sorted by label. */
 export function customMetricOptions(profiles: OidProfile[]): { value: string; label: string }[] {

@@ -59,8 +59,7 @@ export function NewAnalysisModal({ isOpen, onClose, onAnalyzed }: Props) {
       },
       {
         onSuccess: (result) => {
-          setCommands('');
-          setTemplateId('');
+          // The parent unmounts the modal on close, which clears the form.
           onClose();
           onAnalyzed(result);
         },

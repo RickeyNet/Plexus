@@ -36,3 +36,14 @@ describe('SourceFormModal secret fields', () => {
     expect(html.match(/aria-pressed="false"/g)).toHaveLength(2);
   });
 });
+
+describe('SourceFormModal submit', () => {
+  it('ties the footer button to the form, so Enter in a field submits it', () => {
+    const html = render();
+    const formId = html.match(/<form id="([^"]+)"/)?.[1];
+    expect(formId).toBeTruthy();
+    expect(html).toContain(`type="submit" form="${formId}"`);
+    // Only the footer action submits; the show/hide toggles stay plain buttons.
+    expect(html.match(/type="submit"/g)).toHaveLength(1);
+  });
+});

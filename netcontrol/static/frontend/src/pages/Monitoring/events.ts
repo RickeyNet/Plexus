@@ -20,6 +20,15 @@ export function eventHostLabel(e: Pick<SyslogEvent, 'hostname' | 'host_id' | 'so
 }
 
 /**
+ * The React key of an event row: the stored row id, so a row keeps its key
+ * when a refetch or the search shifts the list. The position is only the
+ * fallback for a row without one.
+ */
+export function eventRowKey(e: SyslogEvent, index: number): string {
+  return typeof e.id === 'number' ? `id:${e.id}` : `at:${index}`;
+}
+
+/**
  * The trap name of a stored trap message (`linkDown: ifIndex 12, ...` ->
  * `linkDown`); '' for an unknown trap (`SNMP trap <oid>: ...`) or a message
  * with no name.

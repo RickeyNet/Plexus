@@ -30,6 +30,7 @@ import {
   executeConfirmOptions,
   isApprovalBlocking,
   rollbackConfirmOptions,
+  verificationMetricRows,
 } from './helpers';
 
 interface Props {
@@ -39,18 +40,6 @@ interface Props {
   onExecuted: (r: DeploymentJobStartResult) => void;
   onRolledBack: (r: DeploymentJobStartResult) => void;
   onShowCorrelation: (id: number) => void;
-}
-
-interface MetricDetail {
-  metric: string;
-  pre?: number | null;
-  post?: number | null;
-  delta?: number | null;
-  concern?: boolean;
-}
-
-interface MetricResult {
-  details?: MetricDetail[];
 }
 
 export function DeploymentDetailModal({
@@ -420,43 +409,7 @@ function CheckpointTable({
 }
 
 function VerificationMetricsTable({ checks }: { checks: DeploymentCheckpoint[] }) {
-  const healthChecks = checks.filter((c) => c.check_type === 'metric_health');
-  const rows: Array<{
-    host: string;
-    metric: string;
-    pre: string;
-    post: string;
-    delta: string;
-    concern: boolean;
-  }> = [];
-
-  for (const cp of healthChecks) {
-    let parsed: MetricResult;
-    try {
-      parsed = JSON.parse(cp.result || '{}') as MetricResult;
-    } catch {
-      continue;
-    }
-    for (const m of parsed.details || []) {
-      const preStr = m.pre != null ? m.pre.toFixed(1) : 'N/A';
-      const postStr = m.post != null ? m.post.toFixed(1) : 'N/A';
-      const deltaStr =
-        m.delta != null
-          ? m.delta >= 0
-            ? `+${m.delta.toFixed(1)}`
-            : m.delta.toFixed(1)
-          : '-';
-      rows.push({
-        host: cp.hostname || cp.ip_address || '-',
-        metric: m.metric,
-        pre: preStr,
-        post: postStr,
-        delta: deltaStr,
-        concern: !!m.concern,
-      });
-    }
-  }
-
+  const rows = verificationMetricRows(checks);
   if (!rows.length) return null;
 
   return (

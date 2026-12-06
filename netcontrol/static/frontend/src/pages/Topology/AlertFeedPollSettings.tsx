@@ -2,6 +2,7 @@ import { useState } from 'react';
 
 import { BusyButton } from '@/components/BusyButton';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { parseBoundedInt } from '@/lib/numberInput';
 
 export interface AlertFeedPollConfig {
   poll_enabled: boolean;
@@ -66,14 +67,17 @@ export function AlertFeedPollSettings({
   vendor,
 }: AlertFeedPollSettingsProps) {
   const [pollEnabled, setPollEnabled] = useState(true);
-  const [seconds, setSeconds] = useState(60);
+  // The field's raw text, so it can be cleared and retyped; an empty field
+  // stands for the stored interval.
+  const [secondsText, setSecondsText] = useState('60');
   const [prevConfig, setPrevConfig] = useState(config);
   // Re-seed the editable fields when the stored settings load or change.
   if (config !== prevConfig) {
     setPrevConfig(config);
     setPollEnabled(Boolean(config?.poll_enabled));
-    setSeconds(config?.interval_seconds ?? 60);
+    setSecondsText(String(config?.interval_seconds ?? 60));
   }
+  const seconds = parseBoundedInt(secondsText, minSeconds, maxSeconds, config?.interval_seconds ?? minSeconds);
   const pollDirty = config !== null && (pollEnabled !== config.poll_enabled || seconds !== config.interval_seconds);
   const showStatus = sources.some((s) => s.status !== undefined);
 
@@ -99,9 +103,9 @@ export function AlertFeedPollSettings({
             style={{ width: '6rem' }}
             min={minSeconds}
             max={maxSeconds}
-            value={seconds}
+            value={secondsText}
             disabled={!config}
-            onChange={(e) => setSeconds(parseInt(e.target.value, 10) || minSeconds)}
+            onChange={(e) => setSecondsText(e.target.value)}
           />
           seconds
         </label>

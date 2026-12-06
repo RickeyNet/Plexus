@@ -218,6 +218,17 @@ export function countTargetHosts(groups: InventoryGroupFull[]): number {
   return ids.size;
 }
 
+/**
+ * The Delegator tab a URL path names. Each tab is its own top-level route
+ * (/tasks, /instructions, ...), and the router matches those routes with a
+ * trailing slash or in another letter case too, so the path is compared in
+ * that form; a path no tab names gives `fallback`.
+ */
+export function tabFromRoutePath<K extends string>(pathname: string, tabByPath: ReadonlyMap<string, K>, fallback: K): K {
+  const path = pathname.toLowerCase().replace(/(.)\/+$/, '$1');
+  return tabByPath.get(path) ?? fallback;
+}
+
 export function withinDateRange(dateStr: string, range: 'all' | 'today' | '7d' | '30d'): boolean {
   if (range === 'all') return true;
   const ms = stampMs(dateStr);

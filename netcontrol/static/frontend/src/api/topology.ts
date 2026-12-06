@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 
 import { onPageVisibilityChange, pageHidden } from '@/lib/pageVisibility';
 import { apiRequest, getCsrfToken } from './client';
+import { readStreamChunks, sseEventData } from './stream';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -382,31 +383,15 @@ export async function discoverTopologyStream(
   if (!res.ok || !res.body) {
     throw new Error(`Discovery stream failed: ${res.status} ${res.statusText}`);
   }
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = '';
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    const parts = buf.split('\n\n');
-    buf = parts.pop() ?? '';
-    for (const block of parts) {
-      // SSE: optionally has `event:` line, but we just look at `data:` lines.
-      const lines = block.split('\n');
-      const dataLines = lines
-        .filter((l) => l.startsWith('data:'))
-        .map((l) => l.slice(5).trim());
-      if (!dataLines.length) continue;
-      const raw = dataLines.join('\n');
-      try {
-        const ev = JSON.parse(raw) as DiscoveryStreamEvent;
-        onEvent(ev);
-      } catch {
-        /* skip parse errors */
-      }
+  await readStreamChunks(res.body, '\n\n', (block) => {
+    const payload = sseEventData(block);
+    if (!payload) return;
+    try {
+      onEvent(JSON.parse(payload) as DiscoveryStreamEvent);
+    } catch {
+      /* skip parse errors */
     }
-  }
+  });
 }
 
 export interface UtilizationStreamEdge {

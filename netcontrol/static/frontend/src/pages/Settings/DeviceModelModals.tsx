@@ -19,6 +19,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { TagChip } from '@/components/TagChips';
 import { TagColorPicker } from '@/components/TagColorPicker';
@@ -37,6 +38,7 @@ const U_HEIGHT_MAX = 100;
 
 export function ManufacturerModal({ manufacturer, onClose }: { manufacturer: Manufacturer | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const create = useCreateManufacturer();
   const update = useUpdateManufacturer();
   const name = useNameField(manufacturer?.name ?? '', MANUFACTURER_NAME_MAX, 'Name', (n) => `A manufacturer named "${n}" already exists.`);
@@ -67,19 +69,21 @@ export function ManufacturerModal({ manufacturer, onClose }: { manufacturer: Man
           primaryLabel={manufacturer ? 'Save manufacturer' : 'Create manufacturer'}
           primaryBusy={create.isPending || update.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="manufacturer" message={failure} />
-      <NameInput
-        id={id}
-        label="Name"
-        field={name}
-        max={MANUFACTURER_NAME_MAX}
-        help={`Up to ${MANUFACTURER_NAME_MAX} characters. Names are unique, ignoring case.`}
-      />
-      <DescriptionInput id={id} value={description} onChange={setDescription} />
+      <ModalForm id={formId} onSubmit={submit} disabled={create.isPending || update.isPending}>
+        <SaveFailure what="manufacturer" message={failure} />
+        <NameInput
+          id={id}
+          label="Name"
+          field={name}
+          max={MANUFACTURER_NAME_MAX}
+          help={`Up to ${MANUFACTURER_NAME_MAX} characters. Names are unique, ignoring case.`}
+        />
+        <DescriptionInput id={id} value={description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }
@@ -88,6 +92,7 @@ export function ManufacturerModal({ manufacturer, onClose }: { manufacturer: Man
 
 export function DeviceTypeModal({ deviceType, onClose }: { deviceType: DeviceType | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const manufacturersQ = useManufacturers();
   const create = useCreateDeviceType();
   const update = useUpdateDeviceType();
@@ -144,76 +149,78 @@ export function DeviceTypeModal({ deviceType, onClose }: { deviceType: DeviceTyp
           primaryLabel={deviceType ? 'Save device type' : 'Create device type'}
           primaryBusy={create.isPending || update.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="device type" message={failure} />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-manufacturer`}>
-          Manufacturer
-        </label>
-        <select
-          id={`${id}-manufacturer`}
-          className="form-select"
-          value={idToSelect(chosenManufacturer)}
-          aria-invalid={manufacturerTouched && !!manufacturerError}
-          onChange={(e) => setManufacturerId(selectToId(e.target.value))}
-          onBlur={() => setManufacturerTouched(true)}
-        >
-          <option value="">Choose a manufacturer</option>
-          {manufacturers.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-        <FieldError>{manufacturerTouched ? manufacturerError : undefined}</FieldError>
-      </div>
-      <NameInput
-        id={id}
-        label="Model"
-        field={model}
-        max={MODEL_MAX}
-        help={`Up to ${MODEL_MAX} characters, unique per manufacturer ignoring case, such as C9300-48P.`}
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-part`}>
-          Part number (optional)
-        </label>
-        <input
-          id={`${id}-part`}
-          className="form-input"
-          value={partNumber}
-          maxLength={PART_NUMBER_MAX}
-          spellCheck={false}
-          onChange={(e) => setPartNumber(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-u`}>
-          U height
-        </label>
-        <input
-          id={`${id}-u`}
-          className="form-input"
-          type="number"
-          inputMode="numeric"
-          min={0}
-          max={U_HEIGHT_MAX}
-          step={1}
-          value={uHeight}
-          aria-invalid={!!uHeightError}
-          aria-describedby={`${id}-u-help`}
-          onChange={(e) => setUHeight(e.target.value)}
-          style={{ maxWidth: '8rem' }}
-        />
-        <div className="form-help" id={`${id}-u-help`}>
-          Rack units the device takes, 0 to {U_HEIGHT_MAX}. Use 0 for devices that are not rack mounted.
+      <ModalForm id={formId} onSubmit={submit} disabled={create.isPending || update.isPending}>
+        <SaveFailure what="device type" message={failure} />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-manufacturer`}>
+            Manufacturer
+          </label>
+          <select
+            id={`${id}-manufacturer`}
+            className="form-select"
+            value={idToSelect(chosenManufacturer)}
+            aria-invalid={manufacturerTouched && !!manufacturerError}
+            onChange={(e) => setManufacturerId(selectToId(e.target.value))}
+            onBlur={() => setManufacturerTouched(true)}
+          >
+            <option value="">Choose a manufacturer</option>
+            {manufacturers.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+          <FieldError>{manufacturerTouched ? manufacturerError : undefined}</FieldError>
         </div>
-        <FieldError>{uHeightError}</FieldError>
-      </div>
-      <DescriptionInput id={id} value={description} onChange={setDescription} />
+        <NameInput
+          id={id}
+          label="Model"
+          field={model}
+          max={MODEL_MAX}
+          help={`Up to ${MODEL_MAX} characters, unique per manufacturer ignoring case, such as C9300-48P.`}
+        />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-part`}>
+            Part number (optional)
+          </label>
+          <input
+            id={`${id}-part`}
+            className="form-input"
+            value={partNumber}
+            maxLength={PART_NUMBER_MAX}
+            spellCheck={false}
+            onChange={(e) => setPartNumber(e.target.value)}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-u`}>
+            U height
+          </label>
+          <input
+            id={`${id}-u`}
+            className="form-input"
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={U_HEIGHT_MAX}
+            step={1}
+            value={uHeight}
+            aria-invalid={!!uHeightError}
+            aria-describedby={`${id}-u-help`}
+            onChange={(e) => setUHeight(e.target.value)}
+            style={{ maxWidth: '8rem' }}
+          />
+          <div className="form-help" id={`${id}-u-help`}>
+            Rack units the device takes, 0 to {U_HEIGHT_MAX}. Use 0 for devices that are not rack mounted.
+          </div>
+          <FieldError>{uHeightError}</FieldError>
+        </div>
+        <DescriptionInput id={id} value={description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }
@@ -242,6 +249,7 @@ export function ColorRecordModal({
   onClose: () => void;
 }) {
   const id = useId();
+  const formId = `${id}-form`;
   const createRole = useCreateDeviceRole();
   const updateRole = useUpdateDeviceRole();
   const createStatus = useCreateHostStatus();
@@ -281,45 +289,47 @@ export function ColorRecordModal({
           primaryLabel={record ? `Save ${text.title}` : `Create ${text.title}`}
           primaryBusy={busy}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what={text.noun} message={failure} />
-      <NameInput
-        id={id}
-        label="Name"
-        field={name}
-        max={ROLE_NAME_MAX}
-        help={`Up to ${ROLE_NAME_MAX} characters. Names are unique, ignoring case.`}
-      />
-      <TagColorPicker value={color} onChange={setColor} />
-      <DescriptionInput id={id} value={description} onChange={setDescription} />
-      {kind === 'status' && (
+      <ModalForm id={formId} onSubmit={submit} disabled={busy}>
+        <SaveFailure what={text.noun} message={failure} />
+        <NameInput
+          id={id}
+          label="Name"
+          field={name}
+          max={ROLE_NAME_MAX}
+          help={`Up to ${ROLE_NAME_MAX} characters. Names are unique, ignoring case.`}
+        />
+        <TagColorPicker value={color} onChange={setColor} />
+        <DescriptionInput id={id} value={description} onChange={setDescription} />
+        {kind === 'status' && (
+          <div className="form-group">
+            <label className="form-check">
+              <input
+                type="checkbox"
+                checked={isDefault}
+                disabled={wasDefault}
+                aria-describedby={`${id}-default-help`}
+                onChange={(e) => setIsDefault(e.target.checked)}
+              />
+              Default
+            </label>
+            <div className="form-help" id={`${id}-default-help`}>
+              {wasDefault
+                ? 'This is the default status. To change that, edit another status and make it the default.'
+                : 'New hosts get the default status. Making this the default takes the flag off the current one.'}
+            </div>
+          </div>
+        )}
         <div className="form-group">
-          <label className="form-check">
-            <input
-              type="checkbox"
-              checked={isDefault}
-              disabled={wasDefault}
-              aria-describedby={`${id}-default-help`}
-              onChange={(e) => setIsDefault(e.target.checked)}
-            />
-            Default
-          </label>
-          <div className="form-help" id={`${id}-default-help`}>
-            {wasDefault
-              ? 'This is the default status. To change that, edit another status and make it the default.'
-              : 'New hosts get the default status. Making this the default takes the flag off the current one.'}
+          <span className="form-label">Preview</span>
+          <div>
+            <TagChip color={color}>{name.trimmed || 'Name'}</TagChip>
           </div>
         </div>
-      )}
-      <div className="form-group">
-        <span className="form-label">Preview</span>
-        <div>
-          <TagChip color={color}>{name.trimmed || 'Name'}</TagChip>
-        </div>
-      </div>
+      </ModalForm>
     </Modal>
   );
 }

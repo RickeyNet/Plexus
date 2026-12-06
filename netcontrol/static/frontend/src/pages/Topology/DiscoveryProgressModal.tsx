@@ -28,6 +28,12 @@ export function DiscoveryProgressModal({ isOpen, groupId, onClose, onComplete }:
   const [failed, setFailed] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const startedRef = useRef(false);
+  // The latest callback, read when the stream ends: a caller passing a new
+  // function each render must not restart (and so abort) the running stream.
+  const onCompleteRef = useRef(onComplete);
+  useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
 
   function append(entry: FeedEntry) {
     setFeed((f) => [...f, entry]);
@@ -109,7 +115,7 @@ export function DiscoveryProgressModal({ isOpen, groupId, onClose, onComplete }:
           setTitle('Discovery Finished');
           setStep('No results received');
         }
-        onComplete();
+        onCompleteRef.current();
       })
       .catch((err: Error) => {
         if (err.name === 'AbortError') return;
@@ -128,7 +134,7 @@ export function DiscoveryProgressModal({ isOpen, groupId, onClose, onComplete }:
       clearInterval(elapsedTimer);
       controller.abort();
     };
-  }, [isOpen, groupId, onComplete]);
+  }, [isOpen, groupId]);
 
   function handleClose() {
     abortRef.current?.abort();

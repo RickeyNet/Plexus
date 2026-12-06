@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
@@ -30,8 +30,12 @@ export function PeerFormModal({ existing, onClose, onSaved }: PeerFormModalProps
   const create = useCreateFederationPeer();
   const update = useUpdateFederationPeer();
   const pending = create.isPending || update.isPending;
+  const canSubmit = name.trim() !== '' && url.trim() !== '' && !pending;
+  const formId = useId();
 
-  const submit = async () => {
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
     setErrMsg(null);
     const body: FederationPeerInput = {
       name: name.trim(),
@@ -71,92 +75,94 @@ export function PeerFormModal({ existing, onClose, onSaved }: PeerFormModalProps
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
+            form={formId}
             className="btn btn-primary"
-            disabled={!name.trim() || !url.trim() || pending}
-            onClick={submit}
+            disabled={!canSubmit}
           >
             {isEdit ? 'Save' : 'Add Peer'}
           </button>
         </>
       }
     >
-      <div className="form-group">
-        <label className="form-label" htmlFor="fed-name">
-          Name <span style={{ color: 'var(--danger)' }}>*</span>
-        </label>
-        <input
-          id="fed-name"
-          className="form-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor="fed-url">
-          URL <span style={{ color: 'var(--danger)' }}>*</span>
-        </label>
-        <input
-          id="fed-url"
-          className="form-input"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="https://plexus-remote.example.com"
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor="fed-token">API Token</label>
-        <input
-          id="fed-token"
-          className="form-input"
-          type="password"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          placeholder={isEdit ? '(unchanged if empty)' : ''}
-          autoComplete="new-password"
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor="fed-desc">Description</label>
-        <input
-          id="fed-desc"
-          className="form-input"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+      <form id={formId} onSubmit={submit}>
+        <div className="form-group">
+          <label className="form-label" htmlFor="fed-name">
+            Name <span style={{ color: 'var(--danger)' }}>*</span>
+          </label>
           <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(e) => setEnabled(e.target.checked)}
+            id="fed-name"
+            className="form-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
-          Enabled
-        </label>
-      </div>
-      <div className="form-group">
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="fed-url">
+            URL <span style={{ color: 'var(--danger)' }}>*</span>
+          </label>
           <input
-            type="checkbox"
-            checked={tlsVerify}
-            onChange={(e) => setTlsVerify(e.target.checked)}
+            id="fed-url"
+            className="form-input"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://plexus-remote.example.com"
           />
-          Verify TLS certificate
-        </label>
-        {!tlsVerify && (
-          <div style={{ color: 'var(--danger)', fontSize: '0.9em', marginTop: '0.25rem' }}>
-            Disabling verification allows on-path attackers to intercept the
-            peer API token. Only use for self-signed certs on trusted networks.
-          </div>
-        )}
-      </div>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="fed-token">API Token</label>
+          <input
+            id="fed-token"
+            className="form-input"
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            placeholder={isEdit ? '(unchanged if empty)' : ''}
+            autoComplete="new-password"
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="fed-desc">Description</label>
+          <input
+            id="fed-desc"
+            className="form-input"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+        <div className="form-group">
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              type="checkbox"
+              checked={enabled}
+              onChange={(e) => setEnabled(e.target.checked)}
+            />
+            Enabled
+          </label>
+        </div>
+        <div className="form-group">
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              type="checkbox"
+              checked={tlsVerify}
+              onChange={(e) => setTlsVerify(e.target.checked)}
+            />
+            Verify TLS certificate
+          </label>
+          {!tlsVerify && (
+            <div style={{ color: 'var(--danger)', fontSize: '0.9em', marginTop: '0.25rem' }}>
+              Disabling verification allows on-path attackers to intercept the
+              peer API token. Only use for self-signed certs on trusted networks.
+            </div>
+          )}
+        </div>
 
-      {errMsg && (
-        <Callout tone="danger">
-          <strong>{isEdit ? 'Update failed' : 'Create failed'}:</strong> {errMsg}
-        </Callout>
-      )}
+        {errMsg && (
+          <Callout tone="danger">
+            <strong>{isEdit ? 'Update failed' : 'Create failed'}:</strong> {errMsg}
+          </Callout>
+        )}
+      </form>
     </Modal>
   );
 }

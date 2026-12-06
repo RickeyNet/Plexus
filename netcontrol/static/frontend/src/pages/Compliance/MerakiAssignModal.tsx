@@ -6,6 +6,7 @@ import { CheckList, type CheckItem } from '@/components/CheckList';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import {
   useBulkCreateMerakiAssignments,
@@ -14,6 +15,8 @@ import {
   useMerakiComplianceOrgs,
   useRunMerakiScanBulk,
 } from '@/api/compliance';
+import { parseBoundedInt } from '@/lib/numberInput';
+import { useMountedRef } from '@/lib/useMountedRef';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import {
@@ -50,12 +53,13 @@ export function MerakiAssignModal({
   const submitting = usePendingKeys<'assign'>();
   const { alert } = useDialogs();
   const fid = useId();
+  const mounted = useMountedRef();
 
   const [profileIds, setProfileIds] = useState<Set<number>>(
     () => new Set(initialProfileId != null ? [initialProfileId] : []),
   );
   const [orgRefs, setOrgRefs] = useState<Set<number>>(new Set());
-  const [hours, setHours] = useState(24);
+  const [hoursText, setHoursText] = useState('24');
   const [scanAfter, setScanAfter] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -92,18 +96,21 @@ export function MerakiAssignModal({
         const res = await create.mutateAsync({
           profile_ids: [...profileIds],
           org_refs: [...orgRefs],
-          interval_seconds: hours * 3600,
+          interval_seconds: parseBoundedInt(hoursText, 1, 168, 24) * 3600,
         });
         createdIds = res.created.map((c) => c.id);
       } catch (e) {
-        setError((e as Error).message);
+        if (mounted.current) setError((e as Error).message);
         return;
       }
+      if (!mounted.current) return;
       if (scanAfter && onScanStarted && createdIds.length > 0) {
         try {
           const job = await scanBulk.mutateAsync(createdIds);
+          if (!mounted.current) return;
           onScanStarted(job.job_id);
         } catch (e) {
+          if (!mounted.current) return;
           // The assignments exist; only the scan did not start.
           onClose();
           void alert({ title: 'Scan failed to start', message: (e as Error).message, variant: 'error' });
@@ -112,6 +119,9 @@ export function MerakiAssignModal({
       }
       onClose();
     });
+
+  const formId = `${fid}-form`;
+  const cannotSubmit = plan.toCreate.length === 0;
 
   return (
     <Modal
@@ -124,76 +134,79 @@ export function MerakiAssignModal({
             Cancel
           </button>
           <BusyButton
+            type="submit"
+            form={formId}
             className="btn btn-primary"
             busy={submitting.anyPending}
             busyLabel="Assigning…"
-            disabled={plan.toCreate.length === 0}
-            onClick={submit}
+            disabled={cannotSubmit}
           >
             Assign
           </BusyButton>
         </>
       }
     >
-      {existing.isError && !existing.data && (
-        <QueryError what="existing Meraki assignments" query={existing} />
-      )}
-      <CheckList
-        label="Compliance Profiles (with Meraki rules)"
-        items={profileItems}
-        selected={profileIds}
-        onChange={setProfileIds}
-        placeholder={
-          profiles.isError && !profiles.data ? (
-            <QueryError what="compliance profiles" query={profiles} />
-          ) : profiles.isLoading ? (
-            <LoadingState variant="inline" />
-          ) : merakiProfiles.length === 0 ? (
-            <span className="text-muted">No profiles with Meraki rules. Load the built-in profiles.</span>
-          ) : null
-        }
-      />
-      <CheckList
-        label="Meraki Organizations"
-        items={orgItems}
-        selected={orgRefs}
-        onChange={setOrgRefs}
-        placeholder={
-          orgs.isError && !orgs.data ? (
-            <QueryError what="Meraki organizations" query={orgs} />
-          ) : orgs.isLoading ? (
-            <LoadingState variant="inline" />
-          ) : orgItems.length === 0 ? (
-            <span className="text-muted">
-              No Meraki organizations. Register one on the Topology page (Sources).
-            </span>
-          ) : null
-        }
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-interval`}>Scan Interval (hours)</label>
-        <input
-          id={`${fid}-interval`}
-          type="number"
-          min={1}
-          max={168}
-          className="form-input"
-          value={hours}
-          onChange={(e) => setHours(parseInt(e.target.value, 10) || 24)}
+      <ModalForm id={formId} onSubmit={submit} disabled={cannotSubmit || submitting.anyPending}>
+        {existing.isError && !existing.data && (
+          <QueryError what="existing Meraki assignments" query={existing} />
+        )}
+        <CheckList
+          label="Compliance Profiles (with Meraki rules)"
+          items={profileItems}
+          selected={profileIds}
+          onChange={setProfileIds}
+          placeholder={
+            profiles.isError && !profiles.data ? (
+              <QueryError what="compliance profiles" query={profiles} />
+            ) : profiles.isLoading ? (
+              <LoadingState variant="inline" />
+            ) : merakiProfiles.length === 0 ? (
+              <span className="text-muted">No profiles with Meraki rules. Load the built-in profiles.</span>
+            ) : null
+          }
         />
-      </div>
-      {onScanStarted && (
+        <CheckList
+          label="Meraki Organizations"
+          items={orgItems}
+          selected={orgRefs}
+          onChange={setOrgRefs}
+          placeholder={
+            orgs.isError && !orgs.data ? (
+              <QueryError what="Meraki organizations" query={orgs} />
+            ) : orgs.isLoading ? (
+              <LoadingState variant="inline" />
+            ) : orgItems.length === 0 ? (
+              <span className="text-muted">
+                No Meraki organizations. Register one on the Topology page (Sources).
+              </span>
+            ) : null
+          }
+        />
         <div className="form-group">
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
-            <input type="checkbox" checked={scanAfter} onChange={(e) => setScanAfter(e.target.checked)} />
-            Scan now after assigning
-          </label>
+          <label className="form-label" htmlFor={`${fid}-interval`}>Scan Interval (hours)</label>
+          <input
+            id={`${fid}-interval`}
+            type="number"
+            min={1}
+            max={168}
+            className="form-input"
+            value={hoursText}
+            onChange={(e) => setHoursText(e.target.value)}
+          />
         </div>
-      )}
-      <p style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }} aria-live="polite">
-        {describeAssignPlan(plan, 'organization')}
-      </p>
-      {error && <Callout tone="danger">{error}</Callout>}
+        {onScanStarted && (
+          <div className="form-group">
+            <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', cursor: 'pointer' }}>
+              <input type="checkbox" checked={scanAfter} onChange={(e) => setScanAfter(e.target.checked)} />
+              Scan now after assigning
+            </label>
+          </div>
+        )}
+        <p style={{ margin: '0 0 0.75rem', fontSize: '0.9em' }} aria-live="polite">
+          {describeAssignPlan(plan, 'organization')}
+        </p>
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }

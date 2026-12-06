@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -14,7 +14,9 @@ import {
   useCredentials,
   useRemediateFinding,
 } from '@/api/compliance';
+import { parseJsonArray } from '@/lib/json';
 import { chosenOrFirst } from '@/lib/selection';
+import { useMountedRef } from '@/lib/useMountedRef';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { FindingResultCell } from './FindingResultCell';
@@ -44,6 +46,13 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
 
   const [pickedCredentialId, setCredentialId] = useState<number | null>(null);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
+  // A rescan swaps in a new result whose findings may be ordered differently;
+  // an open preview would otherwise show another rule's remediation.
+  const [previewResultId, setPreviewResultId] = useState(resultId);
+  if (previewResultId !== resultId) {
+    setPreviewResultId(resultId);
+    setPreviewIndex(null);
+  }
   const [error, setError] = useState<string | null>(null);
   const [fixAll, setFixAll] = useState<FixAllProgress | null>(null);
   // Single Fix buttons are busy per rule; Fix All has its own progress.
@@ -52,21 +61,11 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
 
   // A fix keeps running if the modal is closed, but must not reopen it with
   // its rescan id or pop result dialogs over another page afterwards.
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useMountedRef();
 
   const findings = useMemo<ComplianceFinding[]>(() => {
     if (!result.data) return [];
-    try {
-      return JSON.parse(result.data.findings || '[]') as ComplianceFinding[];
-    } catch {
-      return [];
-    }
+    return parseJsonArray<ComplianceFinding>(result.data.findings);
   }, [result.data]);
 
   const credList = useMemo(() => credentials.data || [], [credentials.data]);

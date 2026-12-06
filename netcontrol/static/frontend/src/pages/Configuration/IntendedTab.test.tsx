@@ -286,6 +286,18 @@ describe('TemplateModal', () => {
     for (const text of ['Preview', 'Variables', 'Save template']) expect(html).toContain(text);
   });
 
+  it('saves through a form, so Enter in a field saves; the preview buttons do not submit it', () => {
+    const html = renderToStaticMarkup(<TemplateModal template={TEMPLATE} onClose={() => {}} />);
+    const formId = /<form id="([^"]+)"/.exec(html)?.[1];
+    expect(formId).toBeTruthy();
+    const save = /<button ([^>]*)>Save template<\/button>/.exec(html)?.[1] ?? '';
+    expect(save).toContain('type="submit"');
+    expect(save).toContain(`form="${formId}"`);
+    const others = [...html.matchAll(/<button ([^>]*)>/g)].map((m) => m[1]).filter((a) => !a.includes('form='));
+    expect(others.length).toBeGreaterThan(1);
+    for (const attrs of others) expect(attrs).toContain('type="button"');
+  });
+
   it('hides the scope of a snippet', () => {
     const html = renderToStaticMarkup(<TemplateModal template={{ ...TEMPLATE, kind: 'snippet' }} onClose={() => {}} />);
     expect(html).not.toContain('Applies to');

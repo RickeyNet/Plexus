@@ -37,6 +37,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
+import { parseBoundedInt } from '@/lib/numberInput';
 import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLinkedParam } from '@/lib/useLinkedParam';
@@ -203,7 +204,9 @@ export function Topology() {
   const [showEndDevices, setShowEndDevices] = useState(false);
   const [utilOverlay, setUtilOverlay] = useState(false);
   const [stpOverlay, setStpOverlay] = useState(false);
-  const [stpVlan, setStpVlan] = useState(1);
+  // The VLAN field's raw text, so it can be cleared and retyped; the number is derived.
+  const [stpVlanText, setStpVlanText] = useState('1');
+  const stpVlan = parseBoundedInt(stpVlanText, 1, 4094, 1);
   const [stpAllVlans, setStpAllVlans] = useState(false);
   const [pathMode, setPathMode] = useState(false);
   const [pathPicks, setPathPicks] = useState<PathPick[]>([]);
@@ -285,6 +288,8 @@ export function Topology() {
   const nodeMetaRef = useRef<Map<number | string, NodeMeta>>(new Map());
   const edgeMetaRef = useRef<Map<number | string, EdgeMeta>>(new Map());
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The pending auto-fit; one at a time, dropped with the network it was for.
+  const fitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // Tidy-tree positions of the rendered graph; null in every other layout.
   const tidyPosRef = useRef<Map<number | string, XY> | null>(null);
   // The piece of its site each node of the tidy layout is framed in.
@@ -426,7 +431,7 @@ export function Topology() {
     const created = renderGraph(data, savedPositionsRef.current, layout, viewKey);
     const refit = !created && fittedFilterRef.current !== filterKey;
     fittedFilterRef.current = filterKey;
-    if (refit) setTimeout(() => fitView(300), 50);
+    if (refit) scheduleFit();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data, positions, layout, viewKey]);
 
@@ -539,7 +544,9 @@ export function Topology() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [statusOverlay, overlayStatusQuery.data]);
 
-  // Apply settings tweaks live.
+  // Apply settings tweaks live. Not keyed on `layout`: a layout change builds
+  // a new instance that already takes these settings, and re-applying them
+  // here would restart its stabilization.
   useEffect(() => {
     const network = networkRef.current;
     if (!network) return;
@@ -566,6 +573,9 @@ export function Topology() {
   }, [spacing, repulsion, edgeLen]);
 
   function destroyNetwork() {
+    // A fit queued for this instance has nothing left to fit.
+    if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+    fitTimerRef.current = null;
     mapRef.current?.destroy();
     networkRef.current = null;
     nodesDSRef.current = null;
@@ -1066,6 +1076,8 @@ export function Topology() {
       };
       return options;
     });
+    // A fit queued for the instance just replaced must not fire on this one.
+    if (created) cancelFit();
     const parts = map.current!;
     const network = parts.network;
     networkRef.current = network;
@@ -1119,9 +1131,9 @@ export function Topology() {
     } else if (usePhysics) {
       network.once('stabilizationIterationsDone', () => fitView(500));
     } else if (allPinned || isCircular || isTidy) {
-      setTimeout(() => fitView(300), 50);
+      scheduleFit();
     } else if (pendingFocusRef.current != null) {
-      setTimeout(() => fitView(300), 50);
+      scheduleFit();
     }
     return true;
   }
@@ -1276,6 +1288,21 @@ export function Topology() {
   };
   const mapHandlersRef = useRef(mapHandlers);
   mapHandlersRef.current = mapHandlers;
+
+  // Fit shortly after a draw, once vis has laid the nodes out. A newer request
+  // replaces a pending one, so quick changes do not stack fits.
+  function scheduleFit() {
+    cancelFit();
+    fitTimerRef.current = setTimeout(() => {
+      fitTimerRef.current = null;
+      fitView(300);
+    }, 50);
+  }
+
+  function cancelFit() {
+    if (fitTimerRef.current) clearTimeout(fitTimerRef.current);
+    fitTimerRef.current = null;
+  }
 
   // Fit the drawn map to the view, or zoom in on the device a `?host=` link
   // asked for (once; a device the filters leave off the map is reported).
@@ -2572,9 +2599,9 @@ export function Topology() {
                 style={{ width: 80 }}
                 min={1}
                 max={4094}
-                value={stpVlan}
+                value={stpVlanText}
                 disabled={stpAllVlans}
-                onChange={(e) => setStpVlan(Math.max(1, Math.min(4094, parseInt(e.target.value, 10) || 1)))}
+                onChange={(e) => setStpVlanText(e.target.value)}
               />
             </label>
           </div>

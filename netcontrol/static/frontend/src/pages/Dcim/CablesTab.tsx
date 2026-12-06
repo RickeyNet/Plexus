@@ -19,6 +19,7 @@ import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { ENDPOINT_TYPE_LABELS, endpointLabel, traceFromParams, traceLink, traceStatusText } from '@/lib/dcim';
@@ -407,67 +408,69 @@ function CableModal({ onClose, cable }: { onClose: () => void; cable?: Cable }) 
           primaryLabel={cable ? 'Save cable' : 'Add cable'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="cable" message={failure} />
-      <EndpointPicker side="a" value={a} onChange={setA} error={errors.a} />
-      <EndpointPicker side="b" value={b} onChange={setB} error={errors.b} />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-label`}>
-          Label (optional)
-        </label>
-        <input
-          id={`${id}-label`}
-          className="form-input"
-          value={label}
-          maxLength={100}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </div>
-      <div style={{ display: 'flex', gap: '0.5rem' }}>
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="cable" message={failure} />
+        <EndpointPicker side="a" value={a} onChange={setA} error={errors.a} />
+        <EndpointPicker side="b" value={b} onChange={setB} error={errors.b} />
         <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-type`}>
-            Type
-          </label>
-          <select id={`${id}-type`} className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
-            {choices('cable_types').map((t) => (
-              <option key={t} value={t}>
-                {t || 'Unspecified'}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-status`}>
-            Status
-          </label>
-          <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value)}>
-            {choices('cable_statuses').map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-color`}>
-            Color (hex, optional)
+          <label className="form-label" htmlFor={`${id}-label`}>
+            Label (optional)
           </label>
           <input
-            id={`${id}-color`}
+            id={`${id}-label`}
             className="form-input"
-            value={color}
-            maxLength={6}
-            placeholder="00aaff"
-            aria-invalid={!!colorError}
-            aria-describedby={`${id}-color-error`}
-            onChange={(e) => setColor(e.target.value.trim())}
+            value={label}
+            maxLength={100}
+            onChange={(e) => setLabel(e.target.value)}
           />
-          <FieldError id={`${id}-color-error`}>{colorError}</FieldError>
         </div>
-      </div>
+        <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-type`}>
+              Type
+            </label>
+            <select id={`${id}-type`} className="form-select" value={type} onChange={(e) => setType(e.target.value)}>
+              {choices('cable_types').map((t) => (
+                <option key={t} value={t}>
+                  {t || 'Unspecified'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-status`}>
+              Status
+            </label>
+            <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+              {choices('cable_statuses').map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-color`}>
+              Color (hex, optional)
+            </label>
+            <input
+              id={`${id}-color`}
+              className="form-input"
+              value={color}
+              maxLength={6}
+              placeholder="00aaff"
+              aria-invalid={!!colorError}
+              aria-describedby={`${id}-color-error`}
+              onChange={(e) => setColor(e.target.value.trim())}
+            />
+            <FieldError id={`${id}-color-error`}>{colorError}</FieldError>
+          </div>
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

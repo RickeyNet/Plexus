@@ -208,6 +208,30 @@ export function isSourceFormReady(fields: readonly RequiredRule[], values: Sourc
   });
 }
 
+/**
+ * The value a number field holds for the text typed into it: the number, or
+ * '' while the field is empty, so it can be cleared and retyped.
+ */
+export function numberFieldValue(raw: string): number | '' {
+  const n = Number(raw);
+  return raw.trim() !== '' && Number.isFinite(n) ? n : '';
+}
+
+/**
+ * `values` with every number field that was left empty set to the field's
+ * lowest value (0 when it names none), which is what a save sends for it.
+ */
+export function fillEmptyNumbers(
+  fields: readonly { name: string; type?: string; min?: number }[],
+  values: SourceFormValues,
+): SourceFormValues {
+  const filled = { ...values };
+  for (const f of fields) {
+    if (f.type === 'number' && typeof filled[f.name] !== 'number') filled[f.name] = f.min ?? 0;
+  }
+  return filled;
+}
+
 /** The per-provider defaults the `/sources` listing reports. */
 export interface SourceDefaults {
   default_options?: MerakiBuildOptions;

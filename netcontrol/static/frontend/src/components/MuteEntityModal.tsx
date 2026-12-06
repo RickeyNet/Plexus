@@ -4,6 +4,7 @@ import { type TopologyMute, type TopologyMuteTarget, useMuteTopologyEntity } fro
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 import {
   MUTE_REASON_MAX,
@@ -26,6 +27,7 @@ interface MuteEntityModalProps {
  */
 export function MuteEntityModal({ target, onClose }: MuteEntityModalProps) {
   const fid = useId();
+  const formId = `${fid}-form`;
   const [scope, setScope] = useState<TopologyMute['scope']>('entity');
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -49,11 +51,16 @@ export function MuteEntityModal({ target, onClose }: MuteEntityModalProps) {
           primaryDisabled={!isMuteReasonValid(reason)}
           primaryBusy={mute.isPending}
           primaryBusyLabel="Muting…"
-          onPrimary={() => void handleMute()}
+          formId={formId}
         />
       }
     >
-      <div className="stack">
+      <ModalForm
+        id={formId}
+        onSubmit={() => void handleMute()}
+        disabled={!isMuteReasonValid(reason) || mute.isPending}
+        className="stack"
+      >
         {error && <Callout tone="danger">{error}</Callout>}
         <div>
           {entityTypeLabel(target.entity_type)} <strong>{target.name}</strong>{' '}
@@ -100,7 +107,7 @@ export function MuteEntityModal({ target, onClose }: MuteEntityModalProps) {
         <p className="text-muted" style={{ margin: 0, fontSize: 'var(--text-sm)' }}>
           Muted entities are left off the Dashboard and send no notifications until unmuted.
         </p>
-      </div>
+      </ModalForm>
     </Modal>
   );
 }

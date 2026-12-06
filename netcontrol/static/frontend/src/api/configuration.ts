@@ -224,7 +224,7 @@ export function useConfigBackupSummary(enabled = true, refetchInterval: number |
 export function useConfigBackupPolicies() {
   return useQuery<ConfigBackupPolicy[]>({
     queryKey: ['config-backup-policies'],
-    queryFn: ({ signal }) => apiRequest('/config-backups/policies?', { signal }),
+    queryFn: ({ signal }) => apiRequest('/config-backups/policies', { signal }),
   });
 }
 

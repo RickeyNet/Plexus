@@ -8,6 +8,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
 import type { PollRowPoller } from './remotePollers';
+import { readStreamChunks, sseEventData } from './stream';
 
 // ── Types ─────────────────────────────────────────────────────────────────
 
@@ -350,6 +351,8 @@ export interface CapacityRollupRow {
 
 /** The linear trend of one host, projected forward. */
 export interface CapacityHostResult {
+  /** null for rollup rows that name no host. Two hosts can share a hostname. */
+  host_id?: number | null;
   hostname: string;
   trend: { slope: number; intercept: number } | null;
   projection: { date: string; value: number }[];
@@ -856,56 +859,22 @@ export async function streamPollNow(
     throw new Error(message || text || `Poll stream failed: ${res.status}`);
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  const flushEvent = (rawEvent: string) => {
-    // SSE event blocks may contain id:/event:/retry:/data: lines. Multi-line
-    // data: is concatenated with newlines per the spec. We only care about
-    // data: payloads here.
-    const dataLines: string[] = [];
-    for (const line of rawEvent.split('\n')) {
-      if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).replace(/^ /, ''));
-      }
-    }
-    if (!dataLines.length) return;
-    const payload = dataLines.join('\n').trim();
+  await readStreamChunks(res.body, '\n\n', (block) => {
+    const payload = sseEventData(block);
     if (!payload) return;
     try {
       onEvent(JSON.parse(payload) as PollNowEvent);
     } catch {
       // ignore non-JSON heartbeats
     }
-  };
-
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let idx = buffer.indexOf('\n\n');
-      while (idx !== -1) {
-        const rawEvent = buffer.slice(0, idx);
-        buffer = buffer.slice(idx + 2);
-        flushEvent(rawEvent);
-        idx = buffer.indexOf('\n\n');
-      }
-    }
-    if (buffer.trim()) flushEvent(buffer);
-  } finally {
-    try {
-      reader.releaseLock();
-    } catch {
-      /* may already be released */
-    }
-  }
+  });
 }
 
 // ── Syslog Events ──────────────────────────────────────────────────────────
 
 export interface SyslogEvent {
+  /** The stored row's id. */
+  id?: number;
   received_at?: string;
   host_id?: number;
   hostname?: string;

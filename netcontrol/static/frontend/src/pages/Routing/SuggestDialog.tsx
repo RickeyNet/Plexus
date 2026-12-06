@@ -6,6 +6,7 @@ import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { formatAsn, parseAsn } from '@/lib/routing';
@@ -100,9 +101,10 @@ function SuggestForm({ data, onClose }: { data: Suggestions; onClose: () => void
     }
   };
 
+  const formId = `${id}-form`;
   const newAses = data.autonomous_systems.filter((a) => a.autonomous_system_id === null);
   return (
-    <>
+    <ModalForm id={formId} onSubmit={() => void submit()} disabled={accept.isPending}>
       {failure && (
         <Callout tone="danger" title="The suggestions were not recorded">
           {failure} Try again.
@@ -199,9 +201,9 @@ function SuggestForm({ data, onClose }: { data: Suggestions; onClose: () => void
           primaryLabel={`Record ${chosen.length} peering${chosen.length === 1 ? '' : 's'}`}
           primaryBusy={accept.isPending}
           primaryBusyLabel="Recording…"
-          onPrimary={() => void submit()}
+          formId={formId}
         />
       </div>
-    </>
+    </ModalForm>
   );
 }

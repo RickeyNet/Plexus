@@ -1,6 +1,6 @@
 import { BusyButton } from './BusyButton';
 
-export interface ModalActionsProps {
+interface ModalActionsBase {
   onClose: () => void;
   primaryLabel: string;
   primaryDisabled?: boolean;
@@ -8,13 +8,19 @@ export interface ModalActionsProps {
   primaryBusy?: boolean;
   /** Replaces the primary label while busy ("Saving…"). */
   primaryBusyLabel?: string;
-  onPrimary: () => void;
 }
 
 /**
+ * Either `onPrimary` (the button runs the action) or `formId` (the button
+ * submits that form, so Enter in one of its fields does the same; the action
+ * is the form's `onSubmit`, see `ModalForm`).
+ */
+export type ModalActionsProps = ModalActionsBase &
+  ({ onPrimary: () => void; formId?: undefined } | { formId: string; onPrimary?: undefined });
+
+/**
  * The standard two-button modal footer: Cancel, then the primary action.
- * Pass it as a `<Modal>`'s `footer`. A form that submits natively puts its
- * own `type="submit"` button (with `form={id}`) in the footer instead.
+ * Pass it as a `<Modal>`'s `footer`.
  */
 export function ModalActions({
   onClose,
@@ -23,6 +29,7 @@ export function ModalActions({
   primaryBusy = false,
   primaryBusyLabel,
   onPrimary,
+  formId,
 }: ModalActionsProps) {
   return (
     <>
@@ -30,6 +37,8 @@ export function ModalActions({
         Cancel
       </button>
       <BusyButton
+        type={formId ? 'submit' : 'button'}
+        form={formId}
         className="btn btn-primary"
         busy={primaryBusy}
         busyLabel={primaryBusyLabel}

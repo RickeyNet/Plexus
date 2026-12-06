@@ -1,3 +1,5 @@
+import { parseFiniteNumber } from '@/lib/numberInput';
+
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null) return '-';
   const s = Math.max(0, Math.floor(seconds));
@@ -32,6 +34,36 @@ export function partialPeriodNote(partialFrom: string | null | undefined): strin
   if (!partialFrom) return '';
   const at = partialFrom.replace('T', ' ').slice(0, 16);
   return `Samples for this interface begin at ${at} UTC, after the period starts. The figures cover the period from there.`;
+}
+
+/** The billing figures of the circuit form, as the inputs hold them. */
+export interface CircuitAmountText {
+  commit: string;
+  burst: string;
+  cost: string;
+}
+
+export type CircuitAmountErrors = Partial<Record<keyof CircuitAmountText, string>>;
+
+/**
+ * The commit rate, burst limit and cost of the circuit form as numbers, or a
+ * message for each field that is not a number of 0 or more. A typo must not
+ * be saved as 0: the figures are what the circuit is billed on.
+ */
+export function parseCircuitAmounts(text: CircuitAmountText):
+  | { ok: true; values: { commit_rate_bps: number; burst_limit_bps: number; cost_per_mbps: number } }
+  | { ok: false; errors: CircuitAmountErrors } {
+  const commit = parseFiniteNumber(text.commit, 0);
+  const burst = parseFiniteNumber(text.burst, 0);
+  const cost = parseFiniteNumber(text.cost, 0);
+  if (commit === null || burst === null || cost === null) {
+    const errors: CircuitAmountErrors = {};
+    if (commit === null) errors.commit = 'Enter a commit rate of 0 or more';
+    if (burst === null) errors.burst = 'Enter a burst limit of 0 or more';
+    if (cost === null) errors.cost = 'Enter a cost of 0 or more';
+    return { ok: false, errors };
+  }
+  return { ok: true, values: { commit_rate_bps: commit, burst_limit_bps: burst, cost_per_mbps: cost } };
 }
 
 export type ReportType = 'availability' | 'compliance' | 'interface' | 'network_documentation';

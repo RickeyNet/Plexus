@@ -1,4 +1,5 @@
-import type { DashboardGroup, DeviceHealth } from '@/api/dashboard';
+import type { DashboardGroup, DeviceHealth, MetricSample } from '@/api/dashboard';
+import { parseJsonObject } from '@/lib/json';
 
 // Anchor ids the CriticalIssuesBanner rows and the count links
 // (dashboardLinks.ts) scroll to. The Dashboard wraps each target panel in a
@@ -192,6 +193,57 @@ export function sortDevices(devices: DeviceHealth[], sortBy: SortBy): DeviceHeal
     default:
       return copy;
   }
+}
+
+/**
+ * React keys for the health table rows, taken from the device rather than
+ * its position so a re-sort moves rows instead of re-keying them. A device
+ * without a host id falls back to hostname and address; repeats of the same
+ * key get a counter so two such rows stay distinct.
+ */
+export function deviceRowKeys(devices: readonly DeviceHealth[]): string[] {
+  const seen = new Map<string, number>();
+  return devices.map((d) => {
+    const base = d.host_id != null ? `host-${d.host_id}` : `${d.hostname ?? '-'}-${d.ip_address ?? '-'}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return n ? `${base}#${n}` : base;
+  });
+}
+
+/** What a panel charts, as stored in its `metric_query_json`. */
+export interface PanelMetricQuery {
+  metric?: string;
+  host?: string;
+  group?: string;
+}
+
+/** A panel's stored query; empty when the text is missing or holds no JSON object. */
+export function parsePanelQuery(json: string | null | undefined): PanelMetricQuery {
+  return parseJsonObject<PanelMetricQuery>(json);
+}
+
+/** A metric sample's value (the bucket average when there is one), or null when it carries none. */
+export function sampleValue(d: MetricSample): number | null {
+  const v = d.val_avg ?? d.value;
+  return v != null && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Mean of the samples that carry a value. A sample with no value is left
+ * out rather than counted as 0, and null comes back when none has one, so a
+ * gap is not shown as a measured zero.
+ */
+export function meanSampleValue(items: readonly MetricSample[]): number | null {
+  let sum = 0;
+  let n = 0;
+  for (const d of items) {
+    const v = sampleValue(d);
+    if (v == null) continue;
+    sum += v;
+    n += 1;
+  }
+  return n ? sum / n : null;
 }
 
 export function formatUptime(seconds: number | null | undefined): string {

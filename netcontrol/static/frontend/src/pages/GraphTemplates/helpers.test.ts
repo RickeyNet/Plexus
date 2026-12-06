@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { GraphTreeNode } from '@/api/graphTemplates';
 
 import {
+  deviceTypesUnreadable,
   hostGraphLabel,
   linkDiff,
   nodeDescendantIds,
@@ -38,6 +39,22 @@ describe('parseDeviceTypes', () => {
 
   it('drops non-string entries', () => {
     expect(parseDeviceTypes('["cisco_ios", 3, null]')).toEqual(['cisco_ios']);
+  });
+});
+
+describe('deviceTypesUnreadable', () => {
+  it('flags stored text that the form would read as fewer or no device types', () => {
+    expect(deviceTypesUnreadable('not json')).toBe(true);
+    expect(deviceTypesUnreadable('{"a":1}')).toBe(true);
+    expect(deviceTypesUnreadable('"cisco_ios"')).toBe(true);
+    expect(deviceTypesUnreadable('["cisco_ios", 3]')).toBe(true);
+  });
+
+  it('accepts a list of names, an empty list and no value', () => {
+    expect(deviceTypesUnreadable('["cisco_ios","arista_eos"]')).toBe(false);
+    expect(deviceTypesUnreadable('[]')).toBe(false);
+    expect(deviceTypesUnreadable('')).toBe(false);
+    expect(deviceTypesUnreadable(null)).toBe(false);
   });
 });
 

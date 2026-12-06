@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { groupLabel, type InventoryGroupFull, type InventoryHost } from '@/api/inventory';
 import { SETTINGS_SERVICE_CREDENTIAL } from '@/lib/credentialChoice';
 
 import {
   applyGroupOrder,
+  COLLAPSED_KEY,
   componentsNote,
   describeSnmpWithheld,
   describeSshEnrichment,
@@ -19,7 +20,10 @@ import {
   hostSnmpProfileName,
   hostSnmpProfileToSend,
   isAwsInstanceId,
+  loadCollapsedSet,
+  moveIdBefore,
   snmpTestOutcome,
+  snmpTestTargetError,
   sortGroups,
   sortHostsForQuery,
 } from './helpers';
@@ -402,5 +406,72 @@ describe('componentsNote', () => {
     expect(componentsNote(0)).toBe('');
     expect(componentsNote(1)).toBe(' Stored 1 hardware component.');
     expect(componentsNote(12)).toBe(' Stored 12 hardware components.');
+  });
+});
+
+describe('moveIdBefore', () => {
+  it('puts the dragged id just before the target', () => {
+    expect(moveIdBefore([1, 2, 3, 4], 4, 2)).toEqual([1, 4, 2, 3]);
+    expect(moveIdBefore([1, 2, 3, 4], 1, 4)).toEqual([2, 3, 1, 4]);
+  });
+
+  it('adds a dragged id the saved order does not know yet', () => {
+    expect(moveIdBefore([1, 2], 9, 2)).toEqual([1, 9, 2]);
+  });
+
+  it('changes nothing when the target is not in the order', () => {
+    expect(moveIdBefore([1, 2, 3], 3, 7)).toBeNull();
+  });
+});
+
+describe('loadCollapsedSet', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const stored = (value: string | null) =>
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => (key === COLLAPSED_KEY ? value : null),
+    });
+
+  it('reads the saved group ids', () => {
+    stored('[3, "5"]');
+    expect([...loadCollapsedSet()]).toEqual([3, 5]);
+  });
+
+  it('drops entries that are not numbers', () => {
+    stored('[1, "abc", {"id": 2}, 4]');
+    expect([...loadCollapsedSet()]).toEqual([1, 4]);
+  });
+
+  it('is empty for a value that is not a list', () => {
+    stored('{"1": true}');
+    expect(loadCollapsedSet().size).toBe(0);
+    stored('not json');
+    expect(loadCollapsedSet().size).toBe(0);
+    stored(null);
+    expect(loadCollapsedSet().size).toBe(0);
+  });
+});
+
+describe('snmpTestTargetError', () => {
+  it('accepts a single IPv4 address', () => {
+    expect(snmpTestTargetError('192.0.2.10')).toBeNull();
+    expect(snmpTestTargetError(' 203.0.113.255 ')).toBeNull();
+  });
+
+  it('refuses octets above 255', () => {
+    expect(snmpTestTargetError('999.999.999.999')).toMatch(/IPv4 address/);
+    expect(snmpTestTargetError('192.0.2.256')).toMatch(/IPv4 address/);
+  });
+
+  it('refuses a network, an IPv6 address and text', () => {
+    expect(snmpTestTargetError('192.0.2.0/24')).toMatch(/single IPv4/);
+    expect(snmpTestTargetError('2001:db8::1')).toMatch(/single IPv4/);
+    expect(snmpTestTargetError('router.example.com')).toMatch(/single IPv4/);
+  });
+
+  it('asks for an address when empty', () => {
+    expect(snmpTestTargetError('  ')).toMatch(/required/);
   });
 });

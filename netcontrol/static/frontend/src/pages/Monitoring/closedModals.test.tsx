@@ -82,10 +82,10 @@ describe('Monitoring form modals while closed', () => {
     expect(mocks.hostOptions).not.toHaveBeenCalled();
   });
 
-  it('SuppressionsTab keeps the inventory query disabled until the form opens', () => {
+  it('SuppressionsTab does not mount the suppression form or load inventory', () => {
     const html = renderToStaticMarkup(<SuppressionsTab />);
     expect(html).not.toContain('role="dialog"');
-    expect(mocks.inventoryGroupsFull).toHaveBeenCalledWith(true, false);
-    expect(mocks.hostOptions).toHaveBeenCalledWith(false);
+    expect(mocks.inventoryGroupsFull).not.toHaveBeenCalled();
+    expect(mocks.hostOptions).not.toHaveBeenCalled();
   });
 });

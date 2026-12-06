@@ -13,7 +13,7 @@ import {
   useUpdateHostTemplate,
 } from '@/api/graphTemplates';
 
-import { linkDiff, parseDeviceTypes, splitDeviceTypes } from './helpers';
+import { deviceTypesUnreadable, linkDiff, parseDeviceTypes, splitDeviceTypes } from './helpers';
 
 interface Props {
   mode: 'create' | 'edit' | null;
@@ -47,14 +47,17 @@ export function HostTemplateModal({ mode, templateId, onClose }: Props) {
 
   // Seed form fields when the modal opens or the template first loads. A
   // refetch after a save only refreshes the known links, so a selection
-  // whose save failed stays ticked for the retry.
-  const [prevSeed, setPrevSeed] = useState<{ mode: typeof mode; data: typeof query.data }>({
+  // whose save failed stays ticked for the retry. Moving to another template
+  // counts as opening; the snapshot starts without data so a template already
+  // cached at mount still fills the form.
+  const [prevSeed, setPrevSeed] = useState<{ mode: typeof mode; id: number | null; data: typeof query.data }>({
     mode,
-    data: query.data,
+    id: templateId,
+    data: undefined,
   });
-  if (prevSeed.mode !== mode || prevSeed.data !== query.data) {
-    const opened = prevSeed.mode !== mode;
-    setPrevSeed({ mode, data: query.data });
+  if (prevSeed.mode !== mode || prevSeed.id !== templateId || prevSeed.data !== query.data) {
+    const opened = prevSeed.mode !== mode || prevSeed.id !== templateId;
+    setPrevSeed({ mode, id: templateId, data: query.data });
     if (opened) {
       setNameError(null);
       setSaveError(null);
@@ -143,6 +146,7 @@ export function HostTemplateModal({ mode, templateId, onClose }: Props) {
   const loading = mode === 'edit' && query.isPending;
   const loadError = mode === 'edit' ? query.error : null;
   const allGraphTemplates = graphTemplates.data?.graph_templates ?? [];
+  const storedTypesUnreadable = mode === 'edit' && deviceTypesUnreadable(query.data?.device_types);
 
   return (
     <Modal
@@ -187,6 +191,11 @@ export function HostTemplateModal({ mode, templateId, onClose }: Props) {
           <div className="form-group">
             <label className="form-label" htmlFor={`${formId}-device-types`}>Device Types (comma-separated, leave empty for all)</label>
             <input id={`${formId}-device-types`} className="form-input" value={deviceTypes} onChange={(e) => setDeviceTypes(e.target.value)} placeholder="e.g. cisco_ios, cisco_nxos" />
+            {storedTypesUnreadable && (
+              <div className="form-help">
+                The saved device types are not a list of names (<code>{query.data?.device_types}</code>). Saving replaces them with the list above.
+              </div>
+            )}
           </div>
           <div className="form-group">
             <label><input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} /> Auto-apply to matching devices</label>

@@ -24,6 +24,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { idToSelect, selectToId } from '@/lib/deviceModel';
 import { runSave } from '@/lib/recordSave';
@@ -172,22 +173,24 @@ export function CatalogModal({
           primaryLabel={item ? `Save ${what}` : `Add ${what}`}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what={what} message={failure} />
-      <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique, ignoring case." />
-      <FieldError>{server.errors.name}</FieldError>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={server.errors.description}
-        onChange={(v) => {
-          setDescription(v);
-          server.clear('description');
-        }}
-      />
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what={what} message={failure} />
+        <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique, ignoring case." />
+        <FieldError>{server.errors.name}</FieldError>
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={server.errors.description}
+          onChange={(v) => {
+            setDescription(v);
+            server.clear('description');
+          }}
+        />
+      </ModalForm>
     </Modal>
   );
 }
@@ -241,46 +244,48 @@ export function ClusterModal({ cluster, onClose }: { cluster: Cluster | null; on
           primaryLabel={cluster ? 'Save cluster' : 'Add cluster'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="cluster" message={failure} />
-      <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique, ignoring case." />
-      <FieldError>{server.errors.name}</FieldError>
-      <Field id={`${id}-type`} label="Cluster type" error={typeError}>
-        <IdSelect
-          id={`${id}-type`}
-          value={typeId}
-          options={types.data ?? []}
-          invalid={!!typeError}
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="cluster" message={failure} />
+        <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique, ignoring case." />
+        <FieldError>{server.errors.name}</FieldError>
+        <Field id={`${id}-type`} label="Cluster type" error={typeError}>
+          <IdSelect
+            id={`${id}-type`}
+            value={typeId}
+            options={types.data ?? []}
+            invalid={!!typeError}
+            onChange={(v) => {
+              setTypeId(v);
+              server.clear('cluster_type_id');
+            }}
+          />
+        </Field>
+        <Field id={`${id}-group`} label="Cluster group" error={server.errors.cluster_group_id}>
+          <IdSelect id={`${id}-group`} value={groupId} options={groups.data ?? []} noneLabel="No group" onChange={setGroupId} />
+        </Field>
+        <Field id={`${id}-site`} label="Site" error={server.errors.site_id}>
+          <IdSelect id={`${id}-site`} value={siteId} options={sites.data ?? []} noneLabel="No site" onChange={setSiteId} />
+        </Field>
+        <Field id={`${id}-tenant`} label="Tenant" error={server.errors.tenant_id}>
+          <IdSelect id={`${id}-tenant`} value={tenantId} options={tenants.data ?? []} noneLabel="No tenant" onChange={setTenantId} />
+        </Field>
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={server.errors.description}
           onChange={(v) => {
-            setTypeId(v);
-            server.clear('cluster_type_id');
+            setDescription(v);
+            server.clear('description');
           }}
         />
-      </Field>
-      <Field id={`${id}-group`} label="Cluster group" error={server.errors.cluster_group_id}>
-        <IdSelect id={`${id}-group`} value={groupId} options={groups.data ?? []} noneLabel="No group" onChange={setGroupId} />
-      </Field>
-      <Field id={`${id}-site`} label="Site" error={server.errors.site_id}>
-        <IdSelect id={`${id}-site`} value={siteId} options={sites.data ?? []} noneLabel="No site" onChange={setSiteId} />
-      </Field>
-      <Field id={`${id}-tenant`} label="Tenant" error={server.errors.tenant_id}>
-        <IdSelect id={`${id}-tenant`} value={tenantId} options={tenants.data ?? []} noneLabel="No tenant" onChange={setTenantId} />
-      </Field>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={server.errors.description}
-        onChange={(v) => {
-          setDescription(v);
-          server.clear('description');
-        }}
-      />
-      <Field id={`${id}-comments`} label="Comments (optional)" error={server.errors.comments}>
-        <TextArea id={`${id}-comments`} value={comments} onChange={setComments} max={COMMENTS_MAX} />
-      </Field>
+        <Field id={`${id}-comments`} label="Comments (optional)" error={server.errors.comments}>
+          <TextArea id={`${id}-comments`} value={comments} onChange={setComments} max={COMMENTS_MAX} />
+        </Field>
+      </ModalForm>
     </Modal>
   );
 }
@@ -430,118 +435,120 @@ export function VmModal({
           primaryLabel={vm ? 'Save virtual machine' : 'Add virtual machine'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="virtual machine" message={failure} />
-      {vm?.origin === 'discovered' && (
-        <div className="form-help" style={{ marginBottom: '0.75rem' }}>
-          Saving makes this VM manual: the cloud sync keeps your values and no longer updates it.
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="virtual machine" message={failure} />
+        {vm?.origin === 'discovered' && (
+          <div className="form-help" style={{ marginBottom: '0.75rem' }}>
+            Saving makes this VM manual: the cloud sync keeps your values and no longer updates it.
+          </div>
+        )}
+        <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique within its cluster, ignoring case." />
+        <FieldError>{server.errors.name}</FieldError>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0 1rem' }}>
+          <Field id={`${id}-cluster`} label="Cluster" error={clusterError}>
+            <IdSelect
+              id={`${id}-cluster`}
+              value={clusterId}
+              options={clusters.data ?? []}
+              invalid={!!clusterError}
+              onChange={(v) => {
+                setClusterId(v);
+                server.clear('cluster_id');
+              }}
+            />
+          </Field>
+          <Field id={`${id}-status`} label="Status" error={server.errors.status}>
+            <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value)}>
+              {VM_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {vmStatusLabel(s)}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field id={`${id}-role`} label="Role" error={server.errors.role_id}>
+            <IdSelect id={`${id}-role`} value={roleId} options={roles.data ?? []} noneLabel="No role" onChange={setRoleId} />
+          </Field>
+          <Field id={`${id}-tenant`} label="Tenant" error={server.errors.tenant_id}>
+            <IdSelect id={`${id}-tenant`} value={tenantId} options={tenants.data ?? []} noneLabel="No tenant" onChange={setTenantId} />
+          </Field>
+          <Field id={`${id}-platform`} label="Platform (optional)" error={server.errors.platform}>
+            <input
+              id={`${id}-platform`}
+              className="form-input"
+              value={platform}
+              maxLength={PLATFORM_MAX}
+              onChange={(e) => {
+                setPlatform(e.target.value);
+                server.clear('platform');
+              }}
+            />
+          </Field>
+          {COUNT_FIELDS.map((f) => {
+            const error = countError(f.key, f.max);
+            return (
+              <Field key={f.key} id={`${id}-${f.key}`} label={`${f.label} (optional)`} error={error}>
+                <input
+                  id={`${id}-${f.key}`}
+                  className="form-input"
+                  inputMode="numeric"
+                  value={counts[f.key]}
+                  aria-invalid={!!error}
+                  aria-describedby={`${id}-${f.key}-error`}
+                  onChange={(e) => {
+                    setCounts((prev) => ({ ...prev, [f.key]: e.target.value }));
+                    server.clear(f.key);
+                  }}
+                />
+              </Field>
+            );
+          })}
+          <Field id={`${id}-ip4`} label="Primary IPv4 (optional)" error={server.errors.primary_ip4}>
+            <input
+              id={`${id}-ip4`}
+              className="form-input"
+              value={ip4}
+              placeholder="192.0.2.10"
+              spellCheck={false}
+              aria-invalid={!!server.errors.primary_ip4}
+              onChange={(e) => {
+                setIp4(e.target.value);
+                server.clear('primary_ip4');
+              }}
+            />
+          </Field>
+          <Field id={`${id}-ip6`} label="Primary IPv6 (optional)" error={server.errors.primary_ip6}>
+            <input
+              id={`${id}-ip6`}
+              className="form-input"
+              value={ip6}
+              placeholder="2001:db8::10"
+              spellCheck={false}
+              aria-invalid={!!server.errors.primary_ip6}
+              onChange={(e) => {
+                setIp6(e.target.value);
+                server.clear('primary_ip6');
+              }}
+            />
+          </Field>
         </div>
-      )}
-      <NameInput id={id} label="Name" field={name} max={VM_NAME_MAX} help="Unique within its cluster, ignoring case." />
-      <FieldError>{server.errors.name}</FieldError>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0 1rem' }}>
-        <Field id={`${id}-cluster`} label="Cluster" error={clusterError}>
-          <IdSelect
-            id={`${id}-cluster`}
-            value={clusterId}
-            options={clusters.data ?? []}
-            invalid={!!clusterError}
-            onChange={(v) => {
-              setClusterId(v);
-              server.clear('cluster_id');
-            }}
-          />
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={server.errors.description}
+          onChange={(v) => {
+            setDescription(v);
+            server.clear('description');
+          }}
+        />
+        <Field id={`${id}-comments`} label="Comments (optional)" error={server.errors.comments}>
+          <TextArea id={`${id}-comments`} value={comments} onChange={setComments} max={COMMENTS_MAX} />
         </Field>
-        <Field id={`${id}-status`} label="Status" error={server.errors.status}>
-          <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value)}>
-            {VM_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {vmStatusLabel(s)}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field id={`${id}-role`} label="Role" error={server.errors.role_id}>
-          <IdSelect id={`${id}-role`} value={roleId} options={roles.data ?? []} noneLabel="No role" onChange={setRoleId} />
-        </Field>
-        <Field id={`${id}-tenant`} label="Tenant" error={server.errors.tenant_id}>
-          <IdSelect id={`${id}-tenant`} value={tenantId} options={tenants.data ?? []} noneLabel="No tenant" onChange={setTenantId} />
-        </Field>
-        <Field id={`${id}-platform`} label="Platform (optional)" error={server.errors.platform}>
-          <input
-            id={`${id}-platform`}
-            className="form-input"
-            value={platform}
-            maxLength={PLATFORM_MAX}
-            onChange={(e) => {
-              setPlatform(e.target.value);
-              server.clear('platform');
-            }}
-          />
-        </Field>
-        {COUNT_FIELDS.map((f) => {
-          const error = countError(f.key, f.max);
-          return (
-            <Field key={f.key} id={`${id}-${f.key}`} label={`${f.label} (optional)`} error={error}>
-              <input
-                id={`${id}-${f.key}`}
-                className="form-input"
-                inputMode="numeric"
-                value={counts[f.key]}
-                aria-invalid={!!error}
-                aria-describedby={`${id}-${f.key}-error`}
-                onChange={(e) => {
-                  setCounts((prev) => ({ ...prev, [f.key]: e.target.value }));
-                  server.clear(f.key);
-                }}
-              />
-            </Field>
-          );
-        })}
-        <Field id={`${id}-ip4`} label="Primary IPv4 (optional)" error={server.errors.primary_ip4}>
-          <input
-            id={`${id}-ip4`}
-            className="form-input"
-            value={ip4}
-            placeholder="192.0.2.10"
-            spellCheck={false}
-            aria-invalid={!!server.errors.primary_ip4}
-            onChange={(e) => {
-              setIp4(e.target.value);
-              server.clear('primary_ip4');
-            }}
-          />
-        </Field>
-        <Field id={`${id}-ip6`} label="Primary IPv6 (optional)" error={server.errors.primary_ip6}>
-          <input
-            id={`${id}-ip6`}
-            className="form-input"
-            value={ip6}
-            placeholder="2001:db8::10"
-            spellCheck={false}
-            aria-invalid={!!server.errors.primary_ip6}
-            onChange={(e) => {
-              setIp6(e.target.value);
-              server.clear('primary_ip6');
-            }}
-          />
-        </Field>
-      </div>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={server.errors.description}
-        onChange={(v) => {
-          setDescription(v);
-          server.clear('description');
-        }}
-      />
-      <Field id={`${id}-comments`} label="Comments (optional)" error={server.errors.comments}>
-        <TextArea id={`${id}-comments`} value={comments} onChange={setComments} max={COMMENTS_MAX} />
-      </Field>
+      </ModalForm>
     </Modal>
   );
 }
@@ -609,98 +616,100 @@ export function VmInterfaceModal({
           primaryLabel={iface ? 'Save interface' : 'Add interface'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="interface" message={failure} />
-      <NameInput id={id} label="Name" field={name} max={INTERFACE_NAME_MAX} help="Unique on the VM, ignoring case." />
-      <FieldError>{server.errors.name}</FieldError>
-      <div className="form-group">
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
-        </label>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0 1rem' }}>
-        <Field id={`${id}-mac`} label="MAC address (optional)" error={server.errors.mac_address}>
-          <input
-            id={`${id}-mac`}
-            className="form-input"
-            value={mac}
-            placeholder="00:50:56:00:00:01"
-            spellCheck={false}
-            aria-invalid={!!server.errors.mac_address}
-            onChange={(e) => {
-              setMac(e.target.value);
-              server.clear('mac_address');
-            }}
-          />
-        </Field>
-        <Field id={`${id}-mtu`} label="MTU (optional)" error={mtuError}>
-          <input
-            id={`${id}-mtu`}
-            className="form-input"
-            inputMode="numeric"
-            value={mtuText}
-            aria-invalid={!!mtuError}
-            onChange={(e) => {
-              setMtuText(e.target.value);
-              server.clear('mtu');
-            }}
-          />
-        </Field>
-        <Field id={`${id}-mode`} label="802.1Q mode" error={server.errors.mode}>
-          <select id={`${id}-mode`} className="form-select" value={mode} onChange={(e) => setMode(e.target.value)}>
-            <option value="">None</option>
-            <option value="access">Access</option>
-            <option value="tagged">Tagged</option>
-          </select>
-        </Field>
-        <Field id={`${id}-vlan`} label="Untagged VLAN" error={server.errors.untagged_vlan_id}>
-          <IdSelect
-            id={`${id}-vlan`}
-            value={vlanId}
-            options={vlanOptions}
-            noneLabel="No VLAN"
-            invalid={!!server.errors.untagged_vlan_id}
-            onChange={(v) => {
-              setVlanId(v);
-              server.clear('untagged_vlan_id');
-            }}
-          />
-        </Field>
-        <Field id={`${id}-vrf`} label="VRF" error={server.errors.vrf_id}>
-          <IdSelect id={`${id}-vrf`} value={vrfId} options={vrfs.data ?? []} noneLabel="Global" onChange={setVrfId} />
-        </Field>
-      </div>
-      <Field
-        id={`${id}-addresses`}
-        label="Addresses (optional)"
-        help="One per line, in CIDR form: 192.0.2.10/24 or 2001:db8::10/64."
-        error={server.errors.addresses}
-      >
-        <textarea
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="interface" message={failure} />
+        <NameInput id={id} label="Name" field={name} max={INTERFACE_NAME_MAX} help="Unique on the VM, ignoring case." />
+        <FieldError>{server.errors.name}</FieldError>
+        <div className="form-group">
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enabled
+          </label>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0 1rem' }}>
+          <Field id={`${id}-mac`} label="MAC address (optional)" error={server.errors.mac_address}>
+            <input
+              id={`${id}-mac`}
+              className="form-input"
+              value={mac}
+              placeholder="00:50:56:00:00:01"
+              spellCheck={false}
+              aria-invalid={!!server.errors.mac_address}
+              onChange={(e) => {
+                setMac(e.target.value);
+                server.clear('mac_address');
+              }}
+            />
+          </Field>
+          <Field id={`${id}-mtu`} label="MTU (optional)" error={mtuError}>
+            <input
+              id={`${id}-mtu`}
+              className="form-input"
+              inputMode="numeric"
+              value={mtuText}
+              aria-invalid={!!mtuError}
+              onChange={(e) => {
+                setMtuText(e.target.value);
+                server.clear('mtu');
+              }}
+            />
+          </Field>
+          <Field id={`${id}-mode`} label="802.1Q mode" error={server.errors.mode}>
+            <select id={`${id}-mode`} className="form-select" value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="">None</option>
+              <option value="access">Access</option>
+              <option value="tagged">Tagged</option>
+            </select>
+          </Field>
+          <Field id={`${id}-vlan`} label="Untagged VLAN" error={server.errors.untagged_vlan_id}>
+            <IdSelect
+              id={`${id}-vlan`}
+              value={vlanId}
+              options={vlanOptions}
+              noneLabel="No VLAN"
+              invalid={!!server.errors.untagged_vlan_id}
+              onChange={(v) => {
+                setVlanId(v);
+                server.clear('untagged_vlan_id');
+              }}
+            />
+          </Field>
+          <Field id={`${id}-vrf`} label="VRF" error={server.errors.vrf_id}>
+            <IdSelect id={`${id}-vrf`} value={vrfId} options={vrfs.data ?? []} noneLabel="Global" onChange={setVrfId} />
+          </Field>
+        </div>
+        <Field
           id={`${id}-addresses`}
-          className="form-input"
-          rows={3}
-          value={addresses}
-          spellCheck={false}
-          aria-invalid={!!server.errors.addresses}
-          onChange={(e) => {
-            setAddresses(e.target.value);
-            server.clear('addresses');
+          label="Addresses (optional)"
+          help="One per line, in CIDR form: 192.0.2.10/24 or 2001:db8::10/64."
+          error={server.errors.addresses}
+        >
+          <textarea
+            id={`${id}-addresses`}
+            className="form-input"
+            rows={3}
+            value={addresses}
+            spellCheck={false}
+            aria-invalid={!!server.errors.addresses}
+            onChange={(e) => {
+              setAddresses(e.target.value);
+              server.clear('addresses');
+            }}
+          />
+        </Field>
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={server.errors.description}
+          onChange={(v) => {
+            setDescription(v);
+            server.clear('description');
           }}
         />
-      </Field>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={server.errors.description}
-        onChange={(v) => {
-          setDescription(v);
-          server.clear('description');
-        }}
-      />
+      </ModalForm>
     </Modal>
   );
 }

@@ -4,6 +4,7 @@ import { Callout } from '@/components/Callout';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import {
   MerakiCheck,
@@ -38,6 +39,29 @@ export function NewProfileModal({ onClose }: { onClose: () => void }) {
   const [rulesText, setRulesText] = useState('');
   const [error, setError] = useState<string | null>(null);
   const create = useCreateProfile();
+  const formId = useId();
+  const canSubmit = name.trim() !== '' && !create.isPending;
+
+  const handleSubmit = () => {
+    setError(null);
+    const parsed = parseRules(rulesText);
+    if (parsed.error) {
+      setError(parsed.error);
+      return;
+    }
+    create.mutate(
+      {
+        name: name.trim(),
+        description: description.trim(),
+        severity,
+        rules: parsed.rules,
+      } as ProfilePayload,
+      {
+        onSuccess: () => onClose(),
+        onError: (e) => setError((e as Error).message),
+      },
+    );
+  };
 
   return (
     <Modal
@@ -47,42 +71,26 @@ export function NewProfileModal({ onClose }: { onClose: () => void }) {
       footer={
         <ModalActions
           onClose={onClose}
+          formId={formId}
           primaryLabel="Create"
-          primaryDisabled={!name.trim() || create.isPending}
-          onPrimary={() => {
-            setError(null);
-            const parsed = parseRules(rulesText);
-            if (parsed.error) {
-              setError(parsed.error);
-              return;
-            }
-            create.mutate(
-              {
-                name: name.trim(),
-                description: description.trim(),
-                severity,
-                rules: parsed.rules,
-              } as ProfilePayload,
-              {
-                onSuccess: () => onClose(),
-                onError: (e) => setError((e as Error).message),
-              },
-            );
-          }}
+          primaryBusy={create.isPending}
+          primaryDisabled={!canSubmit}
         />
       }
     >
-      <FormBody
-        name={name}
-        setName={setName}
-        description={description}
-        setDescription={setDescription}
-        severity={severity}
-        setSeverity={setSeverity}
-        rulesText={rulesText}
-        setRulesText={setRulesText}
-      />
-      {error && <Callout tone="danger">{error}</Callout>}
+      <ModalForm id={formId} onSubmit={handleSubmit} disabled={!canSubmit}>
+        <FormBody
+          name={name}
+          setName={setName}
+          description={description}
+          setDescription={setDescription}
+          severity={severity}
+          setSeverity={setSeverity}
+          rulesText={rulesText}
+          setRulesText={setRulesText}
+        />
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }
@@ -120,6 +128,33 @@ export function EditProfileModal({
     setRulesText(pretty);
   }
 
+  const formId = useId();
+  const canSubmit = hydrated && name.trim() !== '' && !update.isPending;
+
+  const handleSubmit = () => {
+    setError(null);
+    const parsed = parseRules(rulesText);
+    if (parsed.error) {
+      setError(parsed.error);
+      return;
+    }
+    update.mutate(
+      {
+        id: profileId,
+        data: {
+          name: name.trim(),
+          description: description.trim(),
+          severity,
+          rules: parsed.rules,
+        },
+      },
+      {
+        onSuccess: () => onClose(),
+        onError: (e) => setError((e as Error).message),
+      },
+    );
+  };
+
   return (
     <Modal
       isOpen
@@ -128,51 +163,32 @@ export function EditProfileModal({
       footer={
         <ModalActions
           onClose={onClose}
+          formId={formId}
           primaryLabel="Save"
-          primaryDisabled={!name.trim() || update.isPending || !hydrated}
-          onPrimary={() => {
-            setError(null);
-            const parsed = parseRules(rulesText);
-            if (parsed.error) {
-              setError(parsed.error);
-              return;
-            }
-            update.mutate(
-              {
-                id: profileId,
-                data: {
-                  name: name.trim(),
-                  description: description.trim(),
-                  severity,
-                  rules: parsed.rules,
-                },
-              },
-              {
-                onSuccess: () => onClose(),
-                onError: (e) => setError((e as Error).message),
-              },
-            );
-          }}
+          primaryBusy={update.isPending}
+          primaryDisabled={!canSubmit}
         />
       }
     >
-      {profileQuery.isError && !profile ? (
-        <QueryError what="the compliance profile" query={profileQuery} />
-      ) : isLoading || !hydrated ? (
-        <LoadingState />
-      ) : (
-        <FormBody
-          name={name}
-          setName={setName}
-          description={description}
-          setDescription={setDescription}
-          severity={severity}
-          setSeverity={setSeverity}
-          rulesText={rulesText}
-          setRulesText={setRulesText}
-        />
-      )}
-      {error && <Callout tone="danger">{error}</Callout>}
+      <ModalForm id={formId} onSubmit={handleSubmit} disabled={!canSubmit}>
+        {profileQuery.isError && !profile ? (
+          <QueryError what="the compliance profile" query={profileQuery} />
+        ) : isLoading || !hydrated ? (
+          <LoadingState />
+        ) : (
+          <FormBody
+            name={name}
+            setName={setName}
+            description={description}
+            setDescription={setDescription}
+            severity={severity}
+            setSeverity={setSeverity}
+            rulesText={rulesText}
+            setRulesText={setRulesText}
+          />
+        )}
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }

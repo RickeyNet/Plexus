@@ -9,6 +9,7 @@ import { TabBar } from '@/components/TabBar';
 import { lazyNamed } from '@/lib/lazyNamed';
 import { resolveTab, visibleTabs } from '@/lib/tabGating';
 
+import { tabFromRoutePath } from './helpers';
 import { JobsTab } from './JobsTab';
 
 // Assignments, the tab the sidebar opens, ships with the page; the others
@@ -59,12 +60,13 @@ const LEGACY_PATHS: Record<string, Tab> = {
   '/templates': 'instructions',
 };
 
+const TAB_BY_PATH: ReadonlyMap<string, Tab> = new Map([
+  ...Object.entries(LEGACY_PATHS),
+  ...TABS.map((t): [string, Tab] => [t.path, t.key]),
+]);
+
 function tabFromPath(pathname: string): Tab {
-  const match = TABS.find((t) => t.path === pathname);
-  if (match) return match.key;
-  const legacy = LEGACY_PATHS[pathname];
-  if (legacy) return legacy;
-  return 'assignments';
+  return tabFromRoutePath(pathname, TAB_BY_PATH, 'assignments');
 }
 
 export function Jobs() {

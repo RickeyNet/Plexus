@@ -11,6 +11,8 @@ import {
   useUpdateOidProfile,
 } from '@/api/monitoring';
 
+import { oidMappingsError } from './oidProfiles';
+
 interface Props {
   mode: 'create' | 'edit' | null;
   profileId: number | null;
@@ -36,10 +38,15 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
   const [saveError, setSaveError] = useState('');
   const formId = useId();
 
+  // Re-seed when the dialog opens, moves to another profile or its data
+  // loads. prevData starts empty so a profile already cached at mount still
+  // fills the form.
   const [prevMode, setPrevMode] = useState(mode);
-  const [prevData, setPrevData] = useState(profileQuery.data);
-  if (mode !== prevMode || profileQuery.data !== prevData) {
+  const [prevId, setPrevId] = useState(profileId);
+  const [prevData, setPrevData] = useState<typeof profileQuery.data>(undefined);
+  if (mode !== prevMode || profileId !== prevId || profileQuery.data !== prevData) {
     setPrevMode(mode);
+    setPrevId(profileId);
     setPrevData(profileQuery.data);
     setNameError(''); setJsonError(''); setSaveError('');
     if (mode === 'create') {
@@ -58,12 +65,7 @@ export function OidProfileModal({ mode, profileId, onClose }: Props) {
     e.preventDefault();
     setSaveError('');
     const nameErr = name.trim() ? '' : 'Profile name is required';
-    let jsonErr = '';
-    try {
-      JSON.parse(oidsJson);
-    } catch {
-      jsonErr = 'Invalid OID JSON';
-    }
+    const jsonErr = oidMappingsError(oidsJson);
     setNameError(nameErr);
     setJsonError(jsonErr);
     if (nameErr || jsonErr) return;

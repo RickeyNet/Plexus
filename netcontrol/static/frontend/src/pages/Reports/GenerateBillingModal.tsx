@@ -12,6 +12,12 @@ interface Props {
 }
 
 export function GenerateBillingModal({ isOpen, onClose }: Props) {
+  // Mounted only while open, so each open starts from a blank form.
+  if (!isOpen) return null;
+  return <GenerateBillingForm onClose={onClose} />;
+}
+
+function GenerateBillingForm({ onClose }: { onClose: () => void }) {
   const { alert } = useDialogs();
   const formId = useId();
   const [saveError, setSaveError] = useState('');
@@ -49,7 +55,7 @@ export function GenerateBillingModal({ isOpen, onClose }: Props) {
 
   return (
     <Modal
-      isOpen={isOpen}
+      isOpen
       onClose={onClose}
       title="Generate 95th Percentile Billing"
       footer={

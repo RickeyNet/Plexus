@@ -15,6 +15,8 @@ import {
   type BillingCircuitUpdate,
 } from '@/api/reports';
 
+import { parseCircuitAmounts, type CircuitAmountErrors } from './helpers';
+
 interface Props {
   mode: 'create' | 'edit' | null;
   circuitId: number | null;
@@ -64,14 +66,15 @@ function fieldsFromCircuit(c: BillingCircuit): CircuitFields {
 }
 
 /** The part of the API payload create and edit have in common. */
-function fieldsPayload(f: CircuitFields) {
+function fieldsPayload(
+  f: CircuitFields,
+  amounts: { commit_rate_bps: number; burst_limit_bps: number; cost_per_mbps: number },
+) {
   return {
     name: f.name,
     customer: f.customer,
     if_name: f.ifName,
-    commit_rate_bps: parseFloat(f.commit) || 0,
-    burst_limit_bps: parseFloat(f.burst) || 0,
-    cost_per_mbps: parseFloat(f.cost) || 0,
+    ...amounts,
     currency: f.currency,
     billing_day: parseInt(f.billingDay, 10) || 1,
     billing_cycle: f.billingCycle,
@@ -80,6 +83,17 @@ function fieldsPayload(f: CircuitFields) {
 }
 
 const GRID = { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem' } as const;
+
+/** The form fields with the messages of the billing figures; a field's message goes once it is edited. */
+function useCircuitFields() {
+  const [fields, setFields] = useState<CircuitFields>(EMPTY_FIELDS);
+  const [amountErrors, setAmountErrors] = useState<CircuitAmountErrors>({});
+  function change(patch: Partial<CircuitFields>) {
+    setFields((f) => ({ ...f, ...patch }));
+    setAmountErrors((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !(k in patch))));
+  }
+  return { fields, setFields, amountErrors, setAmountErrors, change };
+}
 
 export function CircuitFormModal({ mode, circuitId, onClose }: Props) {
   const isOpen = mode != null;
@@ -97,6 +111,7 @@ export function CircuitFormModal({ mode, circuitId, onClose }: Props) {
 function CircuitFormBody({
   formId,
   fields,
+  amountErrors,
   onChange,
   onSubmit,
   saveError,
@@ -106,6 +121,7 @@ function CircuitFormBody({
 }: {
   formId: string;
   fields: CircuitFields;
+  amountErrors: CircuitAmountErrors;
   onChange: (patch: Partial<CircuitFields>) => void;
   onSubmit: (e: FormEvent) => void;
   saveError: string;
@@ -130,11 +146,14 @@ function CircuitFormBody({
       </div>
       <div style={GRID}>
         <div className="form-group"><label className="form-label" htmlFor={`${formId}-commit-rate`}>Commit Rate (bps)</label>
-          <input id={`${formId}-commit-rate`} className="form-input" type="number" value={fields.commit} onChange={(e) => onChange({ commit: e.target.value })} /></div>
+          <input id={`${formId}-commit-rate`} className="form-input" type="number" value={fields.commit} onChange={(e) => onChange({ commit: e.target.value })} aria-invalid={!!amountErrors.commit} />
+          <FieldError>{amountErrors.commit}</FieldError></div>
         <div className="form-group"><label className="form-label" htmlFor={`${formId}-burst-limit`}>Burst Limit (bps)</label>
-          <input id={`${formId}-burst-limit`} className="form-input" type="number" value={fields.burst} onChange={(e) => onChange({ burst: e.target.value })} /></div>
+          <input id={`${formId}-burst-limit`} className="form-input" type="number" value={fields.burst} onChange={(e) => onChange({ burst: e.target.value })} aria-invalid={!!amountErrors.burst} />
+          <FieldError>{amountErrors.burst}</FieldError></div>
         <div className="form-group"><label className="form-label" htmlFor={`${formId}-cost-mbps`}>Cost per Mbps</label>
-          <input id={`${formId}-cost-mbps`} className="form-input" type="number" step="0.01" value={fields.cost} onChange={(e) => onChange({ cost: e.target.value })} /></div>
+          <input id={`${formId}-cost-mbps`} className="form-input" type="number" step="0.01" value={fields.cost} onChange={(e) => onChange({ cost: e.target.value })} aria-invalid={!!amountErrors.cost} />
+          <FieldError>{amountErrors.cost}</FieldError></div>
         <div className="form-group"><label className="form-label" htmlFor={`${formId}-currency`}>Currency</label>
           <input id={`${formId}-currency`} className="form-input" value={fields.currency} onChange={(e) => onChange({ currency: e.target.value })} /></div>
         <div className="form-group"><label className="form-label" htmlFor={`${formId}-billing-day`}>Billing Day</label>
@@ -157,7 +176,7 @@ function CreateMode({ onClose }: { onClose: () => void }) {
   const groupsQuery = useInventoryGroupsFull(true);
   const createMut = useCreateBillingCircuit();
 
-  const [fields, setFields] = useState<CircuitFields>(EMPTY_FIELDS);
+  const { fields, amountErrors, setAmountErrors, change } = useCircuitFields();
   const [hostId, setHostId] = useState('');
   const [ifIndex, setIfIndex] = useState('');
   const [hostError, setHostError] = useState('');
@@ -177,10 +196,12 @@ function CreateMode({ onClose }: { onClose: () => void }) {
     setSaveError('');
     const hostErr = hid ? '' : 'Device is required';
     const ifIndexErr = isNaN(idx) ? 'Interface index is required' : '';
+    const amounts = parseCircuitAmounts(fields);
     setHostError(hostErr);
     setIfIndexError(ifIndexErr);
-    if (hostErr || ifIndexErr) return;
-    const payload: BillingCircuitCreate = { ...fieldsPayload(fields), host_id: hid, if_index: idx };
+    setAmountErrors(amounts.ok ? {} : amounts.errors);
+    if (hostErr || ifIndexErr || !amounts.ok) return;
+    const payload: BillingCircuitCreate = { ...fieldsPayload(fields, amounts.values), host_id: hid, if_index: idx };
     createMut.mutate(payload, {
       onSuccess: onClose,
       onError: (err) => {
@@ -207,7 +228,8 @@ function CreateMode({ onClose }: { onClose: () => void }) {
       <CircuitFormBody
         formId={formId}
         fields={fields}
-        onChange={(patch) => setFields((f) => ({ ...f, ...patch }))}
+        amountErrors={amountErrors}
+        onChange={change}
         onSubmit={handleSubmit}
         saveError={saveError}
         device={
@@ -254,15 +276,18 @@ function EditMode({ circuitId, onClose }: { circuitId: number; onClose: () => vo
   const query = useBillingCircuit(circuitId);
   const updateMut = useUpdateBillingCircuit();
 
-  const [fields, setFields] = useState<CircuitFields>(EMPTY_FIELDS);
+  const { fields, setFields, amountErrors, setAmountErrors, change } = useCircuitFields();
   const [enabled, setEnabled] = useState('1');
 
-  const [prevData, setPrevData] = useState(query.data);
+  // Starts empty, not at query.data: a circuit already in the cache when the
+  // dialog mounts must still seed the fields.
+  const [prevData, setPrevData] = useState<BillingCircuit | undefined>(undefined);
   if (query.data !== prevData) {
     setPrevData(query.data);
     const c = query.data;
     if (c) {
       setFields(fieldsFromCircuit(c));
+      setAmountErrors({});
       setEnabled(c.enabled ? '1' : '0');
     }
   }
@@ -270,7 +295,10 @@ function EditMode({ circuitId, onClose }: { circuitId: number; onClose: () => vo
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setSaveError('');
-    const data: BillingCircuitUpdate = { ...fieldsPayload(fields), enabled: parseInt(enabled, 10) };
+    const amounts = parseCircuitAmounts(fields);
+    setAmountErrors(amounts.ok ? {} : amounts.errors);
+    if (!amounts.ok) return;
+    const data: BillingCircuitUpdate = { ...fieldsPayload(fields, amounts.values), enabled: parseInt(enabled, 10) };
     updateMut.mutate({ id: circuitId, data }, {
       onSuccess: onClose,
       onError: (err) => {
@@ -309,7 +337,8 @@ function EditMode({ circuitId, onClose }: { circuitId: number; onClose: () => vo
         <CircuitFormBody
           formId={formId}
           fields={fields}
-          onChange={(patch) => setFields((f) => ({ ...f, ...patch }))}
+          amountErrors={amountErrors}
+          onChange={change}
           onSubmit={handleSubmit}
           saveError={saveError}
           device={

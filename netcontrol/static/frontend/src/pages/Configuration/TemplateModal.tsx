@@ -11,6 +11,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { runSave } from '@/lib/recordSave';
 import { useNameField } from '@/lib/useNameField';
@@ -66,6 +67,9 @@ export function TemplateModal({ template, readOnly = false, onClose }: Props) {
 
   const title = readOnly ? `Template ${template?.name ?? ''}` : template ? `Edit template ${template.name}` : 'Add template';
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -81,94 +85,96 @@ export function TemplateModal({ template, readOnly = false, onClose }: Props) {
           <ModalActions
             onClose={onClose}
             primaryLabel={template ? 'Save template' : 'Add template'}
-            primaryBusy={create.isPending || update.isPending}
+            primaryBusy={saving}
             primaryBusyLabel="Saving…"
-            onPrimary={submit}
+            formId={formId}
           />
         )
       }
     >
-      <SaveFailure what="template" message={failure} />
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: readOnly ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))',
-          gap: 'var(--space-5)',
-          alignItems: 'start',
-        }}
-      >
-        <div>
-          {readOnly ? (
-            <div className="form-group">
-              <div className="form-label">Name</div>
-              <div>{template?.name}</div>
-            </div>
-          ) : (
-            <NameInput id={id} label="Name" field={name} max={INTENDED_NAME_MAX} help={`Up to ${INTENDED_NAME_MAX} characters, unique ignoring case. Other templates include it by this name.`} />
-          )}
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${id}-kind`}>
-              Kind
-            </label>
-            <select
-              id={`${id}-kind`}
-              className="form-select"
-              value={kind}
-              disabled={readOnly}
-              aria-describedby={`${id}-kind-help`}
-              onChange={(e) => setKind(e.target.value as TemplateKind)}
-            >
-              <option value="device">Device: rendered for the devices it applies to</option>
-              <option value="snippet">Snippet: only included by other templates</option>
-            </select>
-            <div className="form-help" id={`${id}-kind-help`}>
-              When several device templates match a device, the most specific wins (group, then site, role, driver).
-            </div>
-          </div>
-          {kind === 'device' && <IntendedScopeFields idPrefix={id} scope={scope} onChange={setScope} disabled={readOnly} />}
-          {readOnly ? (
-            template?.description && (
+      <ModalForm id={formId} onSubmit={submit} disabled={readOnly || saving}>
+        <SaveFailure what="template" message={failure} />
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: readOnly ? 'minmax(0, 1fr)' : 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))',
+            gap: 'var(--space-5)',
+            alignItems: 'start',
+          }}
+        >
+          <div>
+            {readOnly ? (
               <div className="form-group">
-                <div className="form-label">Description</div>
-                <div>{template.description}</div>
+                <div className="form-label">Name</div>
+                <div>{template?.name}</div>
               </div>
-            )
-          ) : (
-            <DescriptionInput id={id} value={description} onChange={setDescription} />
-          )}
-          <EnabledField
-            value={enabled}
-            onChange={setEnabled}
-            disabled={readOnly}
-            help="A disabled template is not rendered for devices; other templates can still include it."
-          />
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${id}-text`}>
-              Template (Jinja2)
-            </label>
-            <textarea
-              id={`${id}-text`}
-              className="form-textarea drift-baseline-textarea"
-              value={text}
-              readOnly={readOnly}
-              rows={20}
-              spellCheck={false}
-              wrap="off"
-              aria-invalid={!!shownTextError}
-              aria-describedby={`${id}-text-help ${id}-text-error`}
-              onChange={(e) => {
-                setText(e.target.value);
-                setTextError(undefined);
-              }}
-            />
-            <div className="form-help" id={`${id}-text-help`}>
-              Uses host, group, site, vlans, vrfs, interfaces and context. Filters: netmask, wildcard, network, prefixlen, nth_host, ip.
+            ) : (
+              <NameInput id={id} label="Name" field={name} max={INTENDED_NAME_MAX} help={`Up to ${INTENDED_NAME_MAX} characters, unique ignoring case. Other templates include it by this name.`} />
+            )}
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${id}-kind`}>
+                Kind
+              </label>
+              <select
+                id={`${id}-kind`}
+                className="form-select"
+                value={kind}
+                disabled={readOnly}
+                aria-describedby={`${id}-kind-help`}
+                onChange={(e) => setKind(e.target.value as TemplateKind)}
+              >
+                <option value="device">Device: rendered for the devices it applies to</option>
+                <option value="snippet">Snippet: only included by other templates</option>
+              </select>
+              <div className="form-help" id={`${id}-kind-help`}>
+                When several device templates match a device, the most specific wins (group, then site, role, driver).
+              </div>
             </div>
-            <FieldError id={`${id}-text-error`}>{shownTextError}</FieldError>
+            {kind === 'device' && <IntendedScopeFields idPrefix={id} scope={scope} onChange={setScope} disabled={readOnly} />}
+            {readOnly ? (
+              template?.description && (
+                <div className="form-group">
+                  <div className="form-label">Description</div>
+                  <div>{template.description}</div>
+                </div>
+              )
+            ) : (
+              <DescriptionInput id={id} value={description} onChange={setDescription} />
+            )}
+            <EnabledField
+              value={enabled}
+              onChange={setEnabled}
+              disabled={readOnly}
+              help="A disabled template is not rendered for devices; other templates can still include it."
+            />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${id}-text`}>
+                Template (Jinja2)
+              </label>
+              <textarea
+                id={`${id}-text`}
+                className="form-textarea drift-baseline-textarea"
+                value={text}
+                readOnly={readOnly}
+                rows={20}
+                spellCheck={false}
+                wrap="off"
+                aria-invalid={!!shownTextError}
+                aria-describedby={`${id}-text-help ${id}-text-error`}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setTextError(undefined);
+                }}
+              />
+              <div className="form-help" id={`${id}-text-help`}>
+                Uses host, group, site, vlans, vrfs, interfaces and context. Filters: netmask, wildcard, network, prefixlen, nth_host, ip.
+              </div>
+              <FieldError id={`${id}-text-error`}>{shownTextError}</FieldError>
+            </div>
           </div>
+          {!readOnly && <TemplatePreviewPane idPrefix={id} templateId={template?.id ?? null} text={text} />}
         </div>
-        {!readOnly && <TemplatePreviewPane idPrefix={id} templateId={template?.id ?? null} text={text} />}
-      </div>
+      </ModalForm>
     </Modal>
   );
 }

@@ -13,22 +13,7 @@ import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
 import { BarChart, GaugeChart, HeatmapChart, TimeSeriesChart } from '@/lib/echart';
 import type { TimeRangePreset } from '@/lib/timeRange-context';
 
-import { MIN_PANEL_ROWS } from './helpers';
-
-interface PanelMetricQuery {
-  metric?: string;
-  host?: string;
-  group?: string;
-}
-
-function parseQuery(json: string | undefined): PanelMetricQuery {
-  if (!json) return {};
-  try {
-    return JSON.parse(json) as PanelMetricQuery;
-  } catch {
-    return {};
-  }
-}
+import { MIN_PANEL_ROWS, meanSampleValue, parsePanelQuery, sampleValue } from './helpers';
 
 function resolveVariables(value: string | undefined, vars: Record<string, string>): string {
   if (!value) return '';
@@ -47,7 +32,7 @@ interface PanelProps {
 }
 
 export function Panel({ panel, variables, range, editing, onEdit, onDelete }: PanelProps) {
-  const raw = parseQuery(panel.metric_query_json);
+  const raw = parsePanelQuery(panel.metric_query_json);
   const metric = resolveVariables(raw.metric ?? 'cpu_percent', variables) || 'cpu_percent';
   const host = resolveVariables(raw.host ?? '*', variables) || '*';
   const group = raw.group ? resolveVariables(raw.group, variables) : null;
@@ -143,18 +128,22 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations }: 
   }
 
   if (chartType === 'gauge') {
-    const avg = items.reduce((s, d) => s + (d.val_avg ?? d.value ?? 0), 0) / items.length;
+    const avg = meanSampleValue(items);
+    if (avg == null) return <NoValuesState />;
     return <GaugeChart value={avg} title={metric} height="100%" />;
   }
 
   if (chartType === 'bar') {
-    const grouped = groupByHost(items);
-    const labels = Object.keys(grouped);
-    const values = labels.map((h) => {
-      const arr = grouped[h];
-      const sum = arr.reduce((s, d) => s + (d.val_avg ?? d.value ?? 0), 0);
-      return arr.length ? Math.round((sum / arr.length) * 10) / 10 : 0;
-    });
+    // A host with no valued sample gets no bar rather than a bar at 0.
+    const labels: string[] = [];
+    const values: number[] = [];
+    for (const [h, arr] of Object.entries(groupByHost(items))) {
+      const avg = meanSampleValue(arr);
+      if (avg == null) continue;
+      labels.push(h);
+      values.push(Math.round(avg * 10) / 10);
+    }
+    if (!labels.length) return <NoValuesState />;
     return <BarChart categories={labels} values={values} rotateLabels={labels.length > 6 ? 30 : 0} height="100%" />;
   }
 
@@ -170,13 +159,21 @@ function PanelBody({ chartType, metric, items, isPending, error, annotations }: 
   const grouped = groupByHost(items);
   const series = Object.entries(grouped).map(([hostname, pts]) => ({
     name: hostname,
-    data: pts.map((d) => ({
-      time: d.sampled_at ?? d.period_start ?? '',
-      value: d.val_avg ?? d.value ?? 0,
-    })),
+    data: pts.flatMap((d) => {
+      const value = sampleValue(d);
+      return value == null ? [] : [{ time: d.sampled_at ?? d.period_start ?? '', value }];
+    }),
   }));
   return (
     <TimeSeriesChart series={series} area annotations={annotations} height="100%" />
+  );
+}
+
+function NoValuesState() {
+  return (
+    <div className="panel-state">
+      <EmptyState compact message="No data" description="No sample in the selected range carries a value." />
+    </div>
   );
 }
 
@@ -194,8 +191,9 @@ function HeatmapPanelBody({ items }: { items: MetricSample[] }) {
     times.forEach((t, ti) => {
       hostNames.forEach((h, hi) => {
         const pt = grouped[h].find((d) => (d.sampled_at ?? d.period_start) === t);
-        const v = pt ? Math.round(((pt.val_avg ?? pt.value ?? 0) as number) * 10) / 10 : 0;
-        cells.push([ti, hi, v]);
+        const v = pt ? sampleValue(pt) : null;
+        // No cell where there is no value, so the gap does not read as a measured 0.
+        if (v != null) cells.push([ti, hi, Math.round(v * 10) / 10]);
       });
     });
     return {
@@ -226,7 +224,7 @@ function TablePanelBody({ items, metric }: { items: MetricSample[]; metric: stri
               <td>
                 {formatBackendDateTime(d.sampled_at ?? d.period_start)}
               </td>
-              <td>{(d.val_avg ?? d.value ?? 0).toFixed(2)}</td>
+              <td>{sampleValue(d)?.toFixed(2) ?? '-'}</td>
             </tr>
           ))}
         </tbody>

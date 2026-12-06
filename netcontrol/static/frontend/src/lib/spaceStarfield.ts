@@ -8,6 +8,8 @@ export interface StarfieldOptions {
 
 interface Star {
   near: boolean;
+  // Position as a fraction of the canvas, so a resize keeps every star where
+  // it was instead of scattering them again.
   x: number;
   y: number;
   size: number;
@@ -39,13 +41,13 @@ function readPalette(): { farRGB: [number, number, number]; nearRGB: [number, nu
   };
 }
 
-function createStars(count: number, width: number, height: number): Star[] {
+function createStars(count: number): Star[] {
   return Array.from({ length: count }, (_, i) => {
     const near = i < Math.floor(count * 0.35);
     return {
       near,
-      x: Math.random() * width,
-      y: Math.random() * height,
+      x: Math.random(),
+      y: Math.random(),
       size: near ? 0.7 + Math.random() * 1.8 : 0.4 + Math.random() * 1.0,
       alpha: near ? 0.3 + Math.random() * 0.55 : 0.15 + Math.random() * 0.35,
       twinkle: Math.random() * Math.PI * 2,
@@ -60,7 +62,8 @@ function drawStars(
   nearRGB: [number, number, number],
 ): void {
   const intensity = getIntensity();
-  ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  const { width, height } = ctx.canvas;
+  ctx.clearRect(0, 0, width, height);
   if (intensity <= 0) return;
 
   const maxStars = Math.max(4, Math.floor(stars.length * intensity));
@@ -70,7 +73,7 @@ function drawStars(
     const rgb = s.near ? nearRGB : farRGB;
 
     ctx.beginPath();
-    ctx.arc(s.x, s.y, s.size * (s.near ? 1 : 0.85), 0, Math.PI * 2);
+    ctx.arc(s.x * width, s.y * height, s.size * (s.near ? 1 : 0.85), 0, Math.PI * 2);
     ctx.fillStyle = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${Math.max(0.02, s.alpha * twinkleAlpha * intensity)})`;
     ctx.fill();
   }
@@ -81,13 +84,12 @@ export function initStaticStarfield(opts: StarfieldOptions): () => void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return () => {};
 
-  let stars: Star[] = [];
+  const stars = createStars(baseCount);
   let palette = readPalette();
 
   const redraw = () => {
     canvas.width = canvas.offsetWidth || window.innerWidth;
     canvas.height = canvas.offsetHeight || window.innerHeight;
-    stars = createStars(baseCount, canvas.width, canvas.height);
     palette = readPalette();
     drawStars(ctx, stars, palette.farRGB, palette.nearRGB);
   };

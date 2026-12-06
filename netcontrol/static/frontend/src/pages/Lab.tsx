@@ -1,10 +1,11 @@
-import { useMemo, useState, ReactNode } from 'react';
+import { useId, useMemo, useState, ReactNode } from 'react';
 
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
+import { ModalForm } from '@/components/ModalForm';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -247,6 +248,7 @@ function CreateEnvironmentModal({ onClose }: { onClose: () => void }) {
   const [description, setDescription] = useState('');
   const [shared, setShared] = useState(false);
   const create = useCreateEnvironment();
+  const formId = useId();
 
   return (
     <Modal
@@ -259,54 +261,64 @@ function CreateEnvironmentModal({ onClose }: { onClose: () => void }) {
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
+            form={formId}
             className="btn btn-primary"
             disabled={!name.trim() || create.isPending}
-            onClick={async () => {
-              await create.mutateAsync({ name: name.trim(), description, shared });
-              onClose();
-            }}
           >
             Create
           </button>
         </>
       }
     >
-      <div className="form-group">
-        <label className="form-label" htmlFor="env-name">
-          Name <span style={{ color: 'var(--danger)' }}>*</span>
-        </label>
-        <input
-          id="env-name"
-          className="form-input"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor="env-description">Description</label>
-        <textarea
-          id="env-description"
-          className="form-input"
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          rows={3}
-        />
-      </div>
-      <div className="form-group">
-        <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+      <ModalForm
+        id={formId}
+        disabled={!name.trim() || create.isPending}
+        onSubmit={async () => {
+          try {
+            await create.mutateAsync({ name: name.trim(), description, shared });
+            onClose();
+          } catch {
+            // Shown in the modal from create.error.
+          }
+        }}
+      >
+        <div className="form-group">
+          <label className="form-label" htmlFor="env-name">
+            Name <span style={{ color: 'var(--danger)' }}>*</span>
+          </label>
           <input
-            id="env-shared"
-            type="checkbox"
-            checked={shared}
-            onChange={(e) => setShared(e.target.checked)}
+            id="env-name"
+            className="form-input"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
           />
-          Shared (visible to all operators)
-        </label>
-      </div>
-      {create.error && (
-        <ErrorBox title="Failed" message={(create.error as Error).message} />
-      )}
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="env-description">Description</label>
+          <textarea
+            id="env-description"
+            className="form-input"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={3}
+          />
+        </div>
+        <div className="form-group">
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <input
+              id="env-shared"
+              type="checkbox"
+              checked={shared}
+              onChange={(e) => setShared(e.target.checked)}
+            />
+            Shared (visible to all operators)
+          </label>
+        </div>
+        {create.error && (
+          <ErrorBox title="Failed" message={(create.error as Error).message} />
+        )}
+      </ModalForm>
     </Modal>
   );
 }
@@ -373,17 +385,27 @@ function EnvironmentDetail({
                 }))
               )
                 return;
-              await deleteEnv.mutateAsync(env.id);
-              onEnvDeleted();
+              try {
+                await deleteEnv.mutateAsync(env.id);
+                onEnvDeleted();
+              } catch {
+                // Shown below from deleteEnv.error.
+              }
             }}
           >
             Delete environment
           </button>
         </div>
+        {deleteEnv.error && (
+          <ErrorBox title="Delete failed" message={(deleteEnv.error as Error).message} />
+        )}
       </div>
 
       <div className="glass-card card">
         <div className="card-title">Devices ({devices.length})</div>
+        {deleteDevice.error && (
+          <ErrorBox title="Delete failed" message={(deleteDevice.error as Error).message} />
+        )}
         {devices.length === 0 ? (
           <EmptyBox
             title="No devices in this environment"
@@ -435,7 +457,11 @@ function EnvironmentDetail({
                           )
                             return;
                           if (selectedDeviceId === d.id) onSelectDevice(null);
-                          await deleteDevice.mutateAsync(d.id);
+                          try {
+                            await deleteDevice.mutateAsync(d.id);
+                          } catch {
+                            // Shown above the table from deleteDevice.error.
+                          }
                         }}
                       />
                     </td>
@@ -499,13 +525,17 @@ function CreateDeviceModal({ envId, onClose }: { envId: number; onClose: () => v
             className="btn btn-primary"
             disabled={!hostname.trim() || create.isPending}
             onClick={async () => {
-              await create.mutateAsync({
-                hostname: hostname.trim(),
-                ip_address: ip,
-                device_type: deviceType || 'cisco_ios',
-                running_config: config,
-              });
-              onClose();
+              try {
+                await create.mutateAsync({
+                  hostname: hostname.trim(),
+                  ip_address: ip,
+                  device_type: deviceType || 'cisco_ios',
+                  running_config: config,
+                });
+                onClose();
+              } catch {
+                // Shown in the modal from create.error.
+              }
             }}
           >
             Create blank
@@ -939,12 +969,19 @@ function RuntimeCard({ deviceId }: { deviceId: number }) {
                 }))
               )
                 return;
-              await destroy.mutateAsync();
+              try {
+                await destroy.mutateAsync();
+              } catch {
+                // Shown below from destroy.error.
+              }
             }}
           >
             Destroy runtime
           </button>
         </div>
+      )}
+      {destroy.error && (
+        <ErrorBox title="Destroy failed" message={(destroy.error as Error).message} />
       )}
 
       {events.data && events.data.length > 0 && (
@@ -1037,11 +1074,15 @@ function TopologiesCard({
           className="btn btn-primary"
           disabled={!name.trim() || create.isPending}
           onClick={async () => {
-            await create.mutateAsync({
-              name: name.trim(),
-              description,
-              mgmt_subnet: mgmt,
-            });
+            try {
+              await create.mutateAsync({
+                name: name.trim(),
+                description,
+                mgmt_subnet: mgmt,
+              });
+            } catch {
+              return; // Shown below from create.error.
+            }
             setName('');
             setDescription('');
             setMgmt('');
@@ -1103,7 +1144,11 @@ function TopologiesCard({
                       )
                         return;
                       if (openId === t.id) setOpenId(null);
-                      await remove.mutateAsync(t.id);
+                      try {
+                        await remove.mutateAsync(t.id);
+                      } catch {
+                        // Shown below the table from remove.error.
+                      }
                     }}
                   />
                 </td>
@@ -1111,6 +1156,9 @@ function TopologiesCard({
             ))}
           </tbody>
         </table>
+      )}
+      {remove.error && (
+        <ErrorBox title="Delete failed" message={(remove.error as Error).message} />
       )}
 
       {openId !== null && (
@@ -1198,7 +1246,11 @@ function TopologyEditor({
               }))
             )
               return;
-            await destroy.mutateAsync();
+            try {
+              await destroy.mutateAsync();
+            } catch {
+              // Shown below from destroy.error.
+            }
           }}
         >
           Destroy topology
@@ -1206,6 +1258,9 @@ function TopologyEditor({
       </div>
       {deploy.error && (
         <ErrorBox title="Deploy failed" message={(deploy.error as Error).message} />
+      )}
+      {destroy.error && (
+        <ErrorBox title="Destroy failed" message={(destroy.error as Error).message} />
       )}
 
       <div style={{ display: 'flex', gap: 4, margin: '8px 0' }}>
@@ -1281,12 +1336,16 @@ function TopologyEditor({
                     className="btn btn-primary"
                     disabled={!proposalA.trim() || !proposalB.trim() || addLink.isPending}
                     onClick={async () => {
-                      await addLink.mutateAsync({
-                        a_device_id: pendingProposal.a_device_id,
-                        a_endpoint: proposalA.trim(),
-                        b_device_id: pendingProposal.b_device_id,
-                        b_endpoint: proposalB.trim(),
-                      });
+                      try {
+                        await addLink.mutateAsync({
+                          a_device_id: pendingProposal.a_device_id,
+                          a_endpoint: proposalA.trim(),
+                          b_device_id: pendingProposal.b_device_id,
+                          b_endpoint: proposalB.trim(),
+                        });
+                      } catch {
+                        return; // Shown below from addLink.error.
+                      }
                       setPendingProposal(null);
                     }}
                   >
@@ -1370,7 +1429,11 @@ function TopologyEditor({
             className="btn btn-secondary"
             disabled={!memberPick || addMember.isPending}
             onClick={async () => {
-              await addMember.mutateAsync({ device_id: Number(memberPick) });
+              try {
+                await addMember.mutateAsync({ device_id: Number(memberPick) });
+              } catch {
+                return; // Shown beside the button from addMember.error.
+              }
               setMemberPick('');
             }}
           >
@@ -1489,12 +1552,16 @@ function TopologyEditor({
               addLink.isPending
             }
             onClick={async () => {
-              await addLink.mutateAsync({
-                a_device_id: Number(linkA),
-                a_endpoint: linkAEp.trim(),
-                b_device_id: Number(linkB),
-                b_endpoint: linkBEp.trim(),
-              });
+              try {
+                await addLink.mutateAsync({
+                  a_device_id: Number(linkA),
+                  a_endpoint: linkAEp.trim(),
+                  b_device_id: Number(linkB),
+                  b_endpoint: linkBEp.trim(),
+                });
+              } catch {
+                return; // Shown below from addLink.error.
+              }
               setLinkAEp('eth1');
               setLinkBEp('eth1');
             }}

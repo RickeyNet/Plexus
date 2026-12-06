@@ -14,6 +14,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { idToSelect, selectToId } from '@/lib/deviceModel';
 import { treeOptions } from '@/lib/organization';
@@ -86,52 +87,54 @@ export function TreeNodeModal({
           primaryLabel={node ? `Save ${what}` : `Add ${what}`}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what={what} message={failure} />
-      <NameInput
-        id={id}
-        label="Name"
-        field={name}
-        max={ORG_NAME_MAX}
-        help={kind === 'region' ? 'Unique among the regions of the same parent, ignoring case.' : 'Names are unique, ignoring case.'}
-      />
-      <FieldError>{serverErrors.name}</FieldError>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-parent`}>
-          Parent {what}
-        </label>
-        <select
-          id={`${id}-parent`}
-          className="form-select"
-          value={idToSelect(parentId)}
-          aria-invalid={!!serverErrors.parent_id}
-          aria-describedby={`${id}-parent-error`}
-          onChange={(e) => {
-            setParentId(selectToId(e.target.value));
-            setServerErrors((prev) => ({ ...prev, parent_id: '' }));
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what={what} message={failure} />
+        <NameInput
+          id={id}
+          label="Name"
+          field={name}
+          max={ORG_NAME_MAX}
+          help={kind === 'region' ? 'Unique among the regions of the same parent, ignoring case.' : 'Names are unique, ignoring case.'}
+        />
+        <FieldError>{serverErrors.name}</FieldError>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-parent`}>
+            Parent {what}
+          </label>
+          <select
+            id={`${id}-parent`}
+            className="form-select"
+            value={idToSelect(parentId)}
+            aria-invalid={!!serverErrors.parent_id}
+            aria-describedby={`${id}-parent-error`}
+            onChange={(e) => {
+              setParentId(selectToId(e.target.value));
+              setServerErrors((prev) => ({ ...prev, parent_id: '' }));
+            }}
+          >
+            <option value="">None (top level)</option>
+            {treeOptions(nodes, node?.id).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <FieldError id={`${id}-parent-error`}>{serverErrors.parent_id}</FieldError>
+        </div>
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={serverErrors.description}
+          onChange={(v) => {
+            setDescription(v);
+            setServerErrors((prev) => ({ ...prev, description: '' }));
           }}
-        >
-          <option value="">None (top level)</option>
-          {treeOptions(nodes, node?.id).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <FieldError id={`${id}-parent-error`}>{serverErrors.parent_id}</FieldError>
-      </div>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={serverErrors.description}
-        onChange={(v) => {
-          setDescription(v);
-          setServerErrors((prev) => ({ ...prev, description: '' }));
-        }}
-      />
+        />
+      </ModalForm>
     </Modal>
   );
 }
@@ -178,64 +181,66 @@ export function TenantModal({ tenant, onClose }: { tenant: Tenant | null; onClos
           primaryLabel={tenant ? 'Save tenant' : 'Add tenant'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="tenant" message={failure} />
-      <NameInput id={id} label="Name" field={name} max={ORG_NAME_MAX} help="Names are unique, ignoring case." />
-      <FieldError>{serverErrors.name}</FieldError>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-group`}>
-          Tenant group
-        </label>
-        <select
-          id={`${id}-group`}
-          className="form-select"
-          value={idToSelect(groupId)}
-          aria-invalid={!!serverErrors.group_id}
-          aria-describedby={`${id}-group-error`}
-          onChange={(e) => {
-            setGroupId(selectToId(e.target.value));
-            setServerErrors((prev) => ({ ...prev, group_id: '' }));
-          }}
-        >
-          <option value="">No group</option>
-          {treeOptions(groupsQ.data ?? []).map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <FieldError id={`${id}-group-error`}>{serverErrors.group_id}</FieldError>
-      </div>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={serverErrors.description}
-        onChange={(v) => {
-          setDescription(v);
-          setServerErrors((prev) => ({ ...prev, description: '' }));
-        }}
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-comments`}>
-          Comments (optional)
-        </label>
-        <textarea
-          id={`${id}-comments`}
-          className="form-input"
-          rows={3}
-          value={comments}
-          maxLength={10000}
-          aria-invalid={!!serverErrors.comments}
-          onChange={(e) => {
-            setComments(e.target.value);
-            setServerErrors((prev) => ({ ...prev, comments: '' }));
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="tenant" message={failure} />
+        <NameInput id={id} label="Name" field={name} max={ORG_NAME_MAX} help="Names are unique, ignoring case." />
+        <FieldError>{serverErrors.name}</FieldError>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-group`}>
+            Tenant group
+          </label>
+          <select
+            id={`${id}-group`}
+            className="form-select"
+            value={idToSelect(groupId)}
+            aria-invalid={!!serverErrors.group_id}
+            aria-describedby={`${id}-group-error`}
+            onChange={(e) => {
+              setGroupId(selectToId(e.target.value));
+              setServerErrors((prev) => ({ ...prev, group_id: '' }));
+            }}
+          >
+            <option value="">No group</option>
+            {treeOptions(groupsQ.data ?? []).map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <FieldError id={`${id}-group-error`}>{serverErrors.group_id}</FieldError>
+        </div>
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={serverErrors.description}
+          onChange={(v) => {
+            setDescription(v);
+            setServerErrors((prev) => ({ ...prev, description: '' }));
           }}
         />
-        <FieldError>{serverErrors.comments}</FieldError>
-      </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-comments`}>
+            Comments (optional)
+          </label>
+          <textarea
+            id={`${id}-comments`}
+            className="form-input"
+            rows={3}
+            value={comments}
+            maxLength={10000}
+            aria-invalid={!!serverErrors.comments}
+            onChange={(e) => {
+              setComments(e.target.value);
+              setServerErrors((prev) => ({ ...prev, comments: '' }));
+            }}
+          />
+          <FieldError>{serverErrors.comments}</FieldError>
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

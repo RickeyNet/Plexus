@@ -121,10 +121,15 @@ export function PlaybookFormModal({ mode, playbookId, onClose }: Props) {
     [type, formId],
   );
 
+  // Re-seed when the dialog opens, moves to another playbook or its data
+  // loads. prevData starts empty so a playbook already cached when the
+  // dialog mounts (the tab mounts it on open) still fills the form.
   const [prevMode, setPrevMode] = useState(mode);
-  const [prevData, setPrevData] = useState(detailQuery.data);
-  if (mode !== prevMode || detailQuery.data !== prevData) {
+  const [prevId, setPrevId] = useState(playbookId);
+  const [prevData, setPrevData] = useState<typeof detailQuery.data>(undefined);
+  if (mode !== prevMode || playbookId !== prevId || detailQuery.data !== prevData) {
     setPrevMode(mode);
+    setPrevId(playbookId);
     setPrevData(detailQuery.data);
     setErrors({});
     setSaveError(null);

@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { EVENT_TYPES, eventHostLabel, trapName } from './events';
+import { EVENT_TYPES, eventHostLabel, eventRowKey, trapName } from './events';
+
+describe('eventRowKey', () => {
+  it('keys a row by its stored id wherever it sits in the list', () => {
+    const e = { id: 42, received_at: '2026-01-01 00:00:00', source_ip: '192.0.2.1' };
+    expect(eventRowKey(e, 0)).toBe(eventRowKey(e, 7));
+    expect(eventRowKey({ id: 43 }, 0)).not.toBe(eventRowKey(e, 0));
+  });
+
+  it('falls back to the position for a row without an id', () => {
+    expect(eventRowKey({ source_ip: '192.0.2.1' }, 3)).toBe('at:3');
+    // An id never collides with a position key.
+    expect(eventRowKey({ id: 3 }, 0)).not.toBe(eventRowKey({}, 3));
+  });
+});
 
 describe('event type filter', () => {
   it('sends the stored event_type values', () => {

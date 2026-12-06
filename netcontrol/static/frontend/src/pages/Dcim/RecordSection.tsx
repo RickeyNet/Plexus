@@ -14,6 +14,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { TenantSelect } from '@/components/TenantSelect';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { type FieldSpec, fieldValue, formatUnits } from '@/lib/dcim';
@@ -107,87 +108,89 @@ export function RecordModal({
           primaryLabel={record ? `Save ${what}` : `Add ${what}`}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what={what} message={failure} />
-      {shown.map((field) => {
-        const inputId = `${id}-${field.key}`;
-        const error = errors[field.key];
-        const describedBy = `${inputId}-error`;
-        if (field.kind === 'tenant') {
-          return (
-            <TenantSelect
-              key={field.key}
-              id={inputId}
-              value={selectToId(String(values[field.key] ?? ''))}
-              error={error}
-              onChange={(v) => set(field.key, idToSelect(v))}
-            />
-          );
-        }
-        if (field.kind === 'checkbox') {
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what={what} message={failure} />
+        {shown.map((field) => {
+          const inputId = `${id}-${field.key}`;
+          const error = errors[field.key];
+          const describedBy = `${inputId}-error`;
+          if (field.kind === 'tenant') {
+            return (
+              <TenantSelect
+                key={field.key}
+                id={inputId}
+                value={selectToId(String(values[field.key] ?? ''))}
+                error={error}
+                onChange={(v) => set(field.key, idToSelect(v))}
+              />
+            );
+          }
+          if (field.kind === 'checkbox') {
+            return (
+              <div className="form-group" key={field.key}>
+                <label className="checkbox-label" htmlFor={inputId}>
+                  <input
+                    id={inputId}
+                    type="checkbox"
+                    checked={Boolean(values[field.key])}
+                    onChange={(e) => set(field.key, e.target.checked)}
+                  />{' '}
+                  {field.label}
+                </label>
+                {field.help && <div className="form-help">{field.help}</div>}
+              </div>
+            );
+          }
+          let control: ReactNode;
+          const common = {
+            id: inputId,
+            'aria-invalid': !!error,
+            'aria-describedby': describedBy,
+            value: String(values[field.key] ?? ''),
+          };
+          if (field.kind === 'select' || field.kind === 'ref') {
+            control = (
+              <select {...common} className="form-select" onChange={(e) => set(field.key, e.target.value)}>
+                {field.kind === 'ref' && <option value="">{field.required ? 'Choose…' : 'None'}</option>}
+                {(field.options ?? []).map(optionOf).map((o) => (
+                  <option key={String(o.value)} value={String(o.value)}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            );
+          } else if (field.kind === 'textarea') {
+            control = <textarea {...common} className="form-input" rows={3} onChange={(e) => set(field.key, e.target.value)} />;
+          } else {
+            control = (
+              <input
+                {...common}
+                className="form-input"
+                type={field.kind === 'number' ? 'number' : 'text'}
+                min={field.min}
+                max={field.max}
+                placeholder={field.kind === 'units' ? '1-3, 7' : undefined}
+                onChange={(e) => set(field.key, e.target.value)}
+              />
+            );
+          }
           return (
             <div className="form-group" key={field.key}>
-              <label className="checkbox-label" htmlFor={inputId}>
-                <input
-                  id={inputId}
-                  type="checkbox"
-                  checked={Boolean(values[field.key])}
-                  onChange={(e) => set(field.key, e.target.checked)}
-                />{' '}
+              <label className="form-label" htmlFor={inputId}>
                 {field.label}
+                {field.required ? '' : ' (optional)'}
               </label>
+              {control}
               {field.help && <div className="form-help">{field.help}</div>}
+              <FieldError id={describedBy}>{error}</FieldError>
             </div>
           );
-        }
-        let control: ReactNode;
-        const common = {
-          id: inputId,
-          'aria-invalid': !!error,
-          'aria-describedby': describedBy,
-          value: String(values[field.key] ?? ''),
-        };
-        if (field.kind === 'select' || field.kind === 'ref') {
-          control = (
-            <select {...common} className="form-select" onChange={(e) => set(field.key, e.target.value)}>
-              {field.kind === 'ref' && <option value="">{field.required ? 'Choose…' : 'None'}</option>}
-              {(field.options ?? []).map(optionOf).map((o) => (
-                <option key={String(o.value)} value={String(o.value)}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          );
-        } else if (field.kind === 'textarea') {
-          control = <textarea {...common} className="form-input" rows={3} onChange={(e) => set(field.key, e.target.value)} />;
-        } else {
-          control = (
-            <input
-              {...common}
-              className="form-input"
-              type={field.kind === 'number' ? 'number' : 'text'}
-              min={field.min}
-              max={field.max}
-              placeholder={field.kind === 'units' ? '1-3, 7' : undefined}
-              onChange={(e) => set(field.key, e.target.value)}
-            />
-          );
-        }
-        return (
-          <div className="form-group" key={field.key}>
-            <label className="form-label" htmlFor={inputId}>
-              {field.label}
-              {field.required ? '' : ' (optional)'}
-            </label>
-            {control}
-            {field.help && <div className="form-help">{field.help}</div>}
-            <FieldError id={describedBy}>{error}</FieldError>
-          </div>
-        );
-      })}
+        })}
+      </ModalForm>
     </Modal>
   );
 }

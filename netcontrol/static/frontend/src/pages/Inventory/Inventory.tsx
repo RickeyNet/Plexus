@@ -64,6 +64,7 @@ import {
   hostSnmpProfileName,
   loadCollapsedSet,
   loadCompactMode,
+  moveIdBefore,
   saveCollapsedSet,
   saveCompactMode,
   sortGroups,
@@ -233,14 +234,8 @@ export function Inventory() {
     const dragId = dragIdRef.current;
     dragIdRef.current = null;
     if (dragId == null || dragId === overId || !areSiblings(dragId, overId)) return;
-    const current = orderOverride ?? orderedGroups.map((g) => g.id);
-    const without = current.filter((id) => id !== dragId);
-    const overIdx = without.indexOf(overId);
-    const next = [
-      ...without.slice(0, overIdx),
-      dragId,
-      ...without.slice(overIdx),
-    ];
+    const next = moveIdBefore(orderOverride ?? orderedGroups.map((g) => g.id), dragId, overId);
+    if (!next) return;
     setOrderOverride(next);
     reorder(next, {
       onError: (err) => {

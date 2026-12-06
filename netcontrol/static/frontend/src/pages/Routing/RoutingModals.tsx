@@ -23,6 +23,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { runSave } from '@/lib/recordSave';
 import {
   ADDRESS_FAMILIES,
@@ -126,6 +127,9 @@ export function AutonomousSystemModal({ record, onClose }: { record: AutonomousS
     );
   };
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -136,45 +140,47 @@ export function AutonomousSystemModal({ record, onClose }: { record: AutonomousS
         <ModalActions
           onClose={onClose}
           primaryLabel={record ? 'Save AS' : 'Add AS'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="autonomous system" message={failure} />
-      {record ? (
-        <div className="form-group">
-          <div className="form-label">ASN</div>
-          <div>{formatAsn(record.asn)}</div>
-          <div className="form-help">The number of an AS cannot change.</div>
-        </div>
-      ) : (
-        <Field id={`${id}-asn`} label="ASN" error={error('asn')} help="For example 65001 or 1.10 (asdot). Each number is recorded once.">
-          <input
-            id={`${id}-asn`}
-            className="form-input"
-            value={asnText}
-            inputMode="numeric"
-            placeholder="65001"
-            autoFocus
-            aria-invalid={!!error('asn')}
-            aria-describedby={`${id}-asn-error`}
-            onChange={(e) => {
-              setAsnText(e.target.value);
-              errs.clear('asn');
-            }}
-            onBlur={() => setTouched(true)}
-          />
+      <ModalForm id={formId} onSubmit={submit} disabled={saving}>
+        <SaveFailure what="autonomous system" message={failure} />
+        {record ? (
+          <div className="form-group">
+            <div className="form-label">ASN</div>
+            <div>{formatAsn(record.asn)}</div>
+            <div className="form-help">The number of an AS cannot change.</div>
+          </div>
+        ) : (
+          <Field id={`${id}-asn`} label="ASN" error={error('asn')} help="For example 65001 or 1.10 (asdot). Each number is recorded once.">
+            <input
+              id={`${id}-asn`}
+              className="form-input"
+              value={asnText}
+              inputMode="numeric"
+              placeholder="65001"
+              autoFocus
+              aria-invalid={!!error('asn')}
+              aria-describedby={`${id}-asn-error`}
+              onChange={(e) => {
+                setAsnText(e.target.value);
+                errs.clear('asn');
+              }}
+              onBlur={() => setTouched(true)}
+            />
+          </Field>
+        )}
+        <DescriptionInput id={id} value={description} error={errs.server.description} onChange={(v) => { setDescription(v); errs.clear('description'); }} />
+        <Field id={`${id}-rir`} label="RIR (optional)" error={error('rir')}>
+          <TextInput id={`${id}-rir`} value={rir} max={64} placeholder="private" onChange={(v) => { setRir(v); errs.clear('rir'); }} invalid={!!error('rir')} />
         </Field>
-      )}
-      <DescriptionInput id={id} value={description} error={errs.server.description} onChange={(v) => { setDescription(v); errs.clear('description'); }} />
-      <Field id={`${id}-rir`} label="RIR (optional)" error={error('rir')}>
-        <TextInput id={`${id}-rir`} value={rir} max={64} placeholder="private" onChange={(v) => { setRir(v); errs.clear('rir'); }} invalid={!!error('rir')} />
-      </Field>
-      <Field id={`${id}-comments`} label="Comments (optional)" error={errs.server.comments}>
-        <textarea id={`${id}-comments`} className="form-input" rows={3} maxLength={2000} value={comments} onChange={(e) => setComments(e.target.value)} />
-      </Field>
+        <Field id={`${id}-comments`} label="Comments (optional)" error={errs.server.comments}>
+          <textarea id={`${id}-comments`} className="form-input" rows={3} maxLength={2000} value={comments} onChange={(e) => setComments(e.target.value)} />
+        </Field>
+      </ModalForm>
     </Modal>
   );
 }
@@ -236,6 +242,9 @@ export function RoutingInstanceModal({
     );
   };
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -245,52 +254,54 @@ export function RoutingInstanceModal({
         <ModalActions
           onClose={onClose}
           primaryLabel={record ? 'Save instance' : 'Add instance'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="routing instance" message={failure} />
-      {record ? (
-        <div className="form-group">
-          <div className="form-label">Device</div>
-          <div>{record.hostname}</div>
-        </div>
-      ) : (
-        <Field id={`${id}-host`} label="Device" error={error('host_id')}>
-          <HostSelect id={`${id}-host`} value={host} onChange={(v) => { setHost(v); errs.clear('host_id'); }} invalid={!!error('host_id')} />
+      <ModalForm id={formId} onSubmit={submit} disabled={saving}>
+        <SaveFailure what="routing instance" message={failure} />
+        {record ? (
+          <div className="form-group">
+            <div className="form-label">Device</div>
+            <div>{record.hostname}</div>
+          </div>
+        ) : (
+          <Field id={`${id}-host`} label="Device" error={error('host_id')}>
+            <HostSelect id={`${id}-host`} value={host} onChange={(v) => { setHost(v); errs.clear('host_id'); }} invalid={!!error('host_id')} />
+          </Field>
+        )}
+        <Field id={`${id}-name`} label="Name" error={error('name')} help={`"default", or the name of a VRF-specific instance. Unique per device, ignoring case.`}>
+          <TextInput id={`${id}-name`} value={name} max={ROUTING_NAME_MAX} autoFocus onChange={(v) => { setName(v); errs.clear('name'); }} invalid={!!error('name')} />
         </Field>
-      )}
-      <Field id={`${id}-name`} label="Name" error={error('name')} help={`"default", or the name of a VRF-specific instance. Unique per device, ignoring case.`}>
-        <TextInput id={`${id}-name`} value={name} max={ROUTING_NAME_MAX} autoFocus onChange={(v) => { setName(v); errs.clear('name'); }} invalid={!!error('name')} />
-      </Field>
-      <Field id={`${id}-as`} label="Local AS" error={error('autonomous_system_id')}>
-        <AsSelect id={`${id}-as`} value={asId} onChange={(v) => { setAsId(v); errs.clear('autonomous_system_id'); }} invalid={!!error('autonomous_system_id')} />
-      </Field>
-      <Field id={`${id}-vrf`} label="VRF (optional)" error={errs.server.vrf_id}>
-        <select id={`${id}-vrf`} className="form-select" value={vrfId ?? ''} onChange={(e) => setVrfId(e.target.value ? Number(e.target.value) : null)}>
-          <option value="">Global</option>
-          {(vrfs.data ?? []).map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <Field id={`${id}-rid`} label="Router ID (optional)" error={error('router_id')}>
-        <TextInput id={`${id}-rid`} value={routerId} max={15} placeholder="192.0.2.1" onChange={(v) => { setRouterId(v); errs.clear('router_id'); }} invalid={!!error('router_id')} />
-      </Field>
-      <Field id={`${id}-status`} label="Status" error={errs.server.status}>
-        <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value as InstanceStatus)}>
-          {INSTANCE_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {statusLabel(s)}
-            </option>
-          ))}
-        </select>
-      </Field>
-      <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+        <Field id={`${id}-as`} label="Local AS" error={error('autonomous_system_id')}>
+          <AsSelect id={`${id}-as`} value={asId} onChange={(v) => { setAsId(v); errs.clear('autonomous_system_id'); }} invalid={!!error('autonomous_system_id')} />
+        </Field>
+        <Field id={`${id}-vrf`} label="VRF (optional)" error={errs.server.vrf_id}>
+          <select id={`${id}-vrf`} className="form-select" value={vrfId ?? ''} onChange={(e) => setVrfId(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Global</option>
+            {(vrfs.data ?? []).map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field id={`${id}-rid`} label="Router ID (optional)" error={error('router_id')}>
+          <TextInput id={`${id}-rid`} value={routerId} max={15} placeholder="192.0.2.1" onChange={(v) => { setRouterId(v); errs.clear('router_id'); }} invalid={!!error('router_id')} />
+        </Field>
+        <Field id={`${id}-status`} label="Status" error={errs.server.status}>
+          <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value as InstanceStatus)}>
+            {INSTANCE_STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {statusLabel(s)}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }
@@ -386,6 +397,9 @@ export function PeerGroupModal({ record, onClose }: { record: BgpPeerGroup | nul
     );
   };
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -395,33 +409,35 @@ export function PeerGroupModal({ record, onClose }: { record: BgpPeerGroup | nul
         <ModalActions
           onClose={onClose}
           primaryLabel={record ? 'Save peer group' : 'Add peer group'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="peer group" message={failure} />
-      {record ? (
-        <div className="form-group">
-          <div className="form-label">Routing instance</div>
-          <div>
-            {record.hostname} · {record.routing_instance_name}
+      <ModalForm id={formId} onSubmit={submit} disabled={saving}>
+        <SaveFailure what="peer group" message={failure} />
+        {record ? (
+          <div className="form-group">
+            <div className="form-label">Routing instance</div>
+            <div>
+              {record.hostname} · {record.routing_instance_name}
+            </div>
           </div>
-        </div>
-      ) : (
-        <Field id={`${id}-instance`} label="Routing instance" error={error('routing_instance_id')}>
-          <InstanceSelect id={`${id}-instance`} value={instance} onChange={setInstance} invalid={!!error('routing_instance_id')} />
+        ) : (
+          <Field id={`${id}-instance`} label="Routing instance" error={error('routing_instance_id')}>
+            <InstanceSelect id={`${id}-instance`} value={instance} onChange={setInstance} invalid={!!error('routing_instance_id')} />
+          </Field>
+        )}
+        <Field id={`${id}-name`} label="Name" error={error('name')} help="Unique per routing instance, ignoring case.">
+          <TextInput id={`${id}-name`} value={name} max={ROUTING_NAME_MAX} autoFocus onChange={(v) => { setName(v); errs.clear('name'); }} invalid={!!error('name')} />
         </Field>
-      )}
-      <Field id={`${id}-name`} label="Name" error={error('name')} help="Unique per routing instance, ignoring case.">
-        <TextInput id={`${id}-name`} value={name} max={ROUTING_NAME_MAX} autoFocus onChange={(v) => { setName(v); errs.clear('name'); }} invalid={!!error('name')} />
-      </Field>
-      <Field id={`${id}-as`} label="Remote AS (optional)" error={errs.server.remote_asn_id}>
-        <AsSelect id={`${id}-as`} value={remoteAs} onChange={setRemoteAs} allowNone />
-      </Field>
-      <PolicyFields id={id} importPolicy={importPolicy} exportPolicy={exportPolicy} setImport={setImport} setExport={setExport} errors={errs.server} />
-      <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+        <Field id={`${id}-as`} label="Remote AS (optional)" error={errs.server.remote_asn_id}>
+          <AsSelect id={`${id}-as`} value={remoteAs} onChange={setRemoteAs} allowNone />
+        </Field>
+        <PolicyFields id={id} importPolicy={importPolicy} exportPolicy={exportPolicy} setImport={setImport} setExport={setExport} errors={errs.server} />
+        <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }
@@ -497,6 +513,9 @@ export function PeeringModal({
   };
   const blur = (k: string) => () => setTouched((prev) => ({ ...prev, [k]: true }));
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -507,88 +526,90 @@ export function PeeringModal({
         <ModalActions
           onClose={onClose}
           primaryLabel={record ? 'Save peering' : 'Add peering'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="peering" message={failure} />
-      {record ? (
-        <div className="form-group">
-          <div className="form-label">Routing instance</div>
-          <div>
-            {record.hostname} · {record.routing_instance_name} ({formatAsn(record.local_asn)})
+      <ModalForm id={formId} onSubmit={submit} disabled={saving}>
+        <SaveFailure what="peering" message={failure} />
+        {record ? (
+          <div className="form-group">
+            <div className="form-label">Routing instance</div>
+            <div>
+              {record.hostname} · {record.routing_instance_name} ({formatAsn(record.local_asn)})
+            </div>
           </div>
+        ) : (
+          <Field id={`${id}-instance`} label="Routing instance" error={error('routing_instance_id')}>
+            <InstanceSelect
+              id={`${id}-instance`}
+              value={instance}
+              onChange={(v) => {
+                setInstance(v);
+                setGroupId(null);
+              }}
+              invalid={!!error('routing_instance_id')}
+            />
+          </Field>
+        )}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
+          <Field id={`${id}-remote`} label="Remote address" error={error('remote_address')}>
+            <span onBlur={blur('remote_address')}>
+              <TextInput id={`${id}-remote`} value={remoteAddress} max={45} placeholder="192.0.2.2" autoFocus onChange={(v) => { setRemote(v); errs.clear('remote_address'); }} invalid={!!error('remote_address')} />
+            </span>
+          </Field>
+          <Field id={`${id}-local`} label="Local address (optional)" error={error('local_address')}>
+            <span onBlur={blur('local_address')}>
+              <TextInput id={`${id}-local`} value={localAddress} max={45} placeholder="192.0.2.1" onChange={(v) => { setLocal(v); errs.clear('local_address'); }} invalid={!!error('local_address')} />
+            </span>
+          </Field>
         </div>
-      ) : (
-        <Field id={`${id}-instance`} label="Routing instance" error={error('routing_instance_id')}>
-          <InstanceSelect
-            id={`${id}-instance`}
-            value={instance}
-            onChange={(v) => {
-              setInstance(v);
-              setGroupId(null);
-            }}
-            invalid={!!error('routing_instance_id')}
-          />
-        </Field>
-      )}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
-        <Field id={`${id}-remote`} label="Remote address" error={error('remote_address')}>
-          <span onBlur={blur('remote_address')}>
-            <TextInput id={`${id}-remote`} value={remoteAddress} max={45} placeholder="192.0.2.2" autoFocus onChange={(v) => { setRemote(v); errs.clear('remote_address'); }} invalid={!!error('remote_address')} />
-          </span>
-        </Field>
-        <Field id={`${id}-local`} label="Local address (optional)" error={error('local_address')}>
-          <span onBlur={blur('local_address')}>
-            <TextInput id={`${id}-local`} value={localAddress} max={45} placeholder="192.0.2.1" onChange={(v) => { setLocal(v); errs.clear('local_address'); }} invalid={!!error('local_address')} />
-          </span>
-        </Field>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
-        <Field id={`${id}-as`} label="Remote AS" error={error('remote_asn_id')}>
-          <AsSelect id={`${id}-as`} value={remoteAs} onChange={(v) => { setRemoteAs(v); errs.clear('remote_asn_id'); }} invalid={!!error('remote_asn_id')} />
-        </Field>
-        <Field id={`${id}-status`} label="Status" error={errs.server.status}>
-          <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value as PeeringStatus)}>
-            {PEERING_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {statusLabel(s)}
-              </option>
-            ))}
-          </select>
-        </Field>
-      </div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
-        <Field id={`${id}-group`} label="Peer group (optional)" error={errs.server.peer_group_id}>
-          <select id={`${id}-group`} className="form-select" value={groupId ?? ''} onChange={(e) => setGroupId(e.target.value ? Number(e.target.value) : null)}>
-            <option value="">None</option>
-            {instanceGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field id={`${id}-peer-host`} label="Peer device (optional)" error={errs.server.remote_host_id} help="When the peer is a Plexus device.">
-          <HostSelect id={`${id}-peer-host`} value={remoteHost} onChange={setRemoteHost} allowNone />
-        </Field>
-      </div>
-      <fieldset className="form-group" style={{ border: 0, padding: 0, margin: 0 }}>
-        <legend className="form-label">Address families</legend>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1) var(--space-3)' }}>
-          {ADDRESS_FAMILIES.map((f) => (
-            <label key={f} style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', fontSize: '0.9em' }}>
-              <input type="checkbox" checked={families.includes(f)} onChange={() => toggleFamily(f)} />
-              {f}
-            </label>
-          ))}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
+          <Field id={`${id}-as`} label="Remote AS" error={error('remote_asn_id')}>
+            <AsSelect id={`${id}-as`} value={remoteAs} onChange={(v) => { setRemoteAs(v); errs.clear('remote_asn_id'); }} invalid={!!error('remote_asn_id')} />
+          </Field>
+          <Field id={`${id}-status`} label="Status" error={errs.server.status}>
+            <select id={`${id}-status`} className="form-select" value={status} onChange={(e) => setStatus(e.target.value as PeeringStatus)}>
+              {PEERING_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {statusLabel(s)}
+                </option>
+              ))}
+            </select>
+          </Field>
         </div>
-        <FieldError>{errs.server.address_families}</FieldError>
-      </fieldset>
-      <PolicyFields id={id} importPolicy={importPolicy} exportPolicy={exportPolicy} setImport={setImport} setExport={setExport} errors={errs.server} />
-      <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0 var(--space-3)' }}>
+          <Field id={`${id}-group`} label="Peer group (optional)" error={errs.server.peer_group_id}>
+            <select id={`${id}-group`} className="form-select" value={groupId ?? ''} onChange={(e) => setGroupId(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">None</option>
+              {instanceGroups.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field id={`${id}-peer-host`} label="Peer device (optional)" error={errs.server.remote_host_id} help="When the peer is a Plexus device.">
+            <HostSelect id={`${id}-peer-host`} value={remoteHost} onChange={setRemoteHost} allowNone />
+          </Field>
+        </div>
+        <fieldset className="form-group" style={{ border: 0, padding: 0, margin: 0 }}>
+          <legend className="form-label">Address families</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-1) var(--space-3)' }}>
+            {ADDRESS_FAMILIES.map((f) => (
+              <label key={f} style={{ display: 'inline-flex', gap: '0.35rem', alignItems: 'center', fontSize: '0.9em' }}>
+                <input type="checkbox" checked={families.includes(f)} onChange={() => toggleFamily(f)} />
+                {f}
+              </label>
+            ))}
+          </div>
+          <FieldError>{errs.server.address_families}</FieldError>
+        </fieldset>
+        <PolicyFields id={id} importPolicy={importPolicy} exportPolicy={exportPolicy} setImport={setImport} setExport={setExport} errors={errs.server} />
+        <DescriptionInput id={id} value={description} error={errs.server.description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }

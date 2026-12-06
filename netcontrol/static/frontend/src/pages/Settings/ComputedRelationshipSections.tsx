@@ -21,6 +21,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { QueryError } from '@/components/QueryError';
 import { CARDINALITY_LABELS, definitionErrors, ID_OBJECT_TYPES, OBJECT_TYPE_LABELS } from '@/lib/customData';
 import { usePendingKeys } from '@/lib/usePendingKeys';
@@ -113,6 +114,7 @@ function TextInput({
 
 function ComputedFieldModal({ field, onClose }: { field: ComputedField | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const save = useSaveComputedField();
   const [key, setKey] = useState(field?.key ?? '');
   const [label, setLabel] = useState(field?.label ?? '');
@@ -160,57 +162,59 @@ function ComputedFieldModal({ field, onClose }: { field: ComputedField | null; o
           primaryLabel={field ? 'Save computed field' : 'Create computed field'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The computed field was not saved">
-          {failure}
-        </Callout>
-      )}
-      <TextInput id={`${id}-label`} label="Label" value={label} onChange={setLabel} error={errors.label} />
-      <TextInput
-        id={`${id}-key`}
-        label="Key"
-        value={key}
-        onChange={setKey}
-        error={errors.key}
-        disabled={field !== null}
-        help="Fixed once created. Lowercase letters, digits and _."
-      />
-      <TypeSelect
-        id={`${id}-type`}
-        label="Object type"
-        value={objectType}
-        onChange={setObjectType}
-        disabled={field !== null}
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-template`}>
-          Template
-        </label>
-        <textarea
-          id={`${id}-template`}
-          className="form-input"
-          rows={4}
-          maxLength={TEMPLATE_MAX}
-          value={template}
-          aria-invalid={errors.template ? true : undefined}
-          onChange={(e) => setTemplate(e.target.value)}
-          style={{ fontFamily: 'var(--font-mono, monospace)' }}
-        />
-        {errors.template ? (
-          <div className="form-error">{errors.template}</div>
-        ) : (
-          <div className="form-help">
-            Jinja2, e.g. <code>{'{{ obj.name | upper }}'}</code>. Use <code>obj</code> (the object&apos;s attributes),{' '}
-            <code>custom_fields</code> and <code>tags</code>. A template that fails shows an empty value.
-          </div>
+      <ModalForm id={formId} onSubmit={submit} disabled={save.isPending}>
+        {failure && (
+          <Callout tone="danger" title="The computed field was not saved">
+            {failure}
+          </Callout>
         )}
-      </div>
-      <TextInput id={`${id}-description`} label="Description (optional)" value={description} onChange={setDescription} />
-      <TextInput id={`${id}-order`} label="Display order" value={sortOrder} onChange={setSortOrder} />
+        <TextInput id={`${id}-label`} label="Label" value={label} onChange={setLabel} error={errors.label} />
+        <TextInput
+          id={`${id}-key`}
+          label="Key"
+          value={key}
+          onChange={setKey}
+          error={errors.key}
+          disabled={field !== null}
+          help="Fixed once created. Lowercase letters, digits and _."
+        />
+        <TypeSelect
+          id={`${id}-type`}
+          label="Object type"
+          value={objectType}
+          onChange={setObjectType}
+          disabled={field !== null}
+        />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-template`}>
+            Template
+          </label>
+          <textarea
+            id={`${id}-template`}
+            className="form-input"
+            rows={4}
+            maxLength={TEMPLATE_MAX}
+            value={template}
+            aria-invalid={errors.template ? true : undefined}
+            onChange={(e) => setTemplate(e.target.value)}
+            style={{ fontFamily: 'var(--font-mono, monospace)' }}
+          />
+          {errors.template ? (
+            <div className="form-error">{errors.template}</div>
+          ) : (
+            <div className="form-help">
+              Jinja2, e.g. <code>{'{{ obj.name | upper }}'}</code>. Use <code>obj</code> (the object&apos;s attributes),{' '}
+              <code>custom_fields</code> and <code>tags</code>. A template that fails shows an empty value.
+            </div>
+          )}
+        </div>
+        <TextInput id={`${id}-description`} label="Description (optional)" value={description} onChange={setDescription} />
+        <TextInput id={`${id}-order`} label="Display order" value={sortOrder} onChange={setSortOrder} />
+      </ModalForm>
     </Modal>
   );
 }
@@ -310,6 +314,7 @@ export function ComputedFieldsSection() {
 
 function RelationshipModal({ relationship, onClose }: { relationship: Relationship | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const save = useSaveRelationship();
   const fixed = relationship !== null;
   const [key, setKey] = useState(relationship?.key ?? '');
@@ -357,55 +362,57 @@ function RelationshipModal({ relationship, onClose }: { relationship: Relationsh
           primaryLabel={relationship ? 'Save relationship' : 'Create relationship'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The relationship was not saved">
-          {failure}
-        </Callout>
-      )}
-      <TextInput id={`${id}-label`} label="Label" value={label} onChange={setLabel} error={errors.label} />
-      <TextInput
-        id={`${id}-key`}
-        label="Key"
-        value={key}
-        onChange={setKey}
-        error={errors.key}
-        disabled={fixed}
-        help="Fixed once created. Lowercase letters, digits and _."
-      />
-      <TypeSelect id={`${id}-source`} label="Source type" value={source} onChange={setSource} disabled={fixed} />
-      <TypeSelect
-        id={`${id}-destination`}
-        label="Destination type"
-        value={destination}
-        onChange={setDestination}
-        disabled={fixed}
-      />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-cardinality`}>
-          Cardinality
-        </label>
-        <select
-          id={`${id}-cardinality`}
-          className="form-select"
-          value={cardinality}
+      <ModalForm id={formId} onSubmit={submit} disabled={save.isPending}>
+        {failure && (
+          <Callout tone="danger" title="The relationship was not saved">
+            {failure}
+          </Callout>
+        )}
+        <TextInput id={`${id}-label`} label="Label" value={label} onChange={setLabel} error={errors.label} />
+        <TextInput
+          id={`${id}-key`}
+          label="Key"
+          value={key}
+          onChange={setKey}
+          error={errors.key}
           disabled={fixed}
-          onChange={(e) => setCardinality(e.target.value as Cardinality)}
-        >
-          {(Object.keys(CARDINALITY_LABELS) as Cardinality[]).map((c) => (
-            <option key={c} value={c}>
-              {CARDINALITY_LABELS[c]}
-            </option>
-          ))}
-        </select>
-        <div className="form-help">
-          One to many: a destination has at most one source. One to one: each side has at most one link.
+          help="Fixed once created. Lowercase letters, digits and _."
+        />
+        <TypeSelect id={`${id}-source`} label="Source type" value={source} onChange={setSource} disabled={fixed} />
+        <TypeSelect
+          id={`${id}-destination`}
+          label="Destination type"
+          value={destination}
+          onChange={setDestination}
+          disabled={fixed}
+        />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-cardinality`}>
+            Cardinality
+          </label>
+          <select
+            id={`${id}-cardinality`}
+            className="form-select"
+            value={cardinality}
+            disabled={fixed}
+            onChange={(e) => setCardinality(e.target.value as Cardinality)}
+          >
+            {(Object.keys(CARDINALITY_LABELS) as Cardinality[]).map((c) => (
+              <option key={c} value={c}>
+                {CARDINALITY_LABELS[c]}
+              </option>
+            ))}
+          </select>
+          <div className="form-help">
+            One to many: a destination has at most one source. One to one: each side has at most one link.
+          </div>
         </div>
-      </div>
-      <TextInput id={`${id}-description`} label="Description (optional)" value={description} onChange={setDescription} />
+        <TextInput id={`${id}-description`} label="Description (optional)" value={description} onChange={setDescription} />
+      </ModalForm>
     </Modal>
   );
 }

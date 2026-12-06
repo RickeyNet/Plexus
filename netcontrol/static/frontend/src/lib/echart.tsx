@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
+import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
 
@@ -276,8 +277,9 @@ export function HeatmapChart({ xLabels, yLabels, data, height = DEFAULT_HEIGHT }
     if (!chart) return;
 
     const values = data.map((d) => d[2]);
-    const dataMin = values.length ? Math.min(...values) : 0;
-    const dataMax = values.length ? Math.max(...values) : 1;
+    // Not Math.min(...values): a wide heatmap has more cells than a call takes arguments.
+    const dataMin = minOf(values, 0);
+    const dataMax = maxOf(values, 1);
 
     chart.setOption(
       resolveThemeVars({

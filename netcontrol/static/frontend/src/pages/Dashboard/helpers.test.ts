@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { DeviceHealth } from '@/api/dashboard';
+import type { DeviceHealth, MetricSample } from '@/api/dashboard';
 
 import {
   HEALTH_COLORS,
@@ -9,8 +9,13 @@ import {
   classifyDeviceHealth,
   countDeviceHealth,
   countPingOnly,
+  deviceRowKeys,
   hasSnmpData,
+  meanSampleValue,
+  parsePanelQuery,
   pingOnlyHint,
+  sampleValue,
+  sortDevices,
 } from './helpers';
 
 const device = (over: Partial<DeviceHealth>): DeviceHealth => over as DeviceHealth;
@@ -103,5 +108,58 @@ describe('SNMP data and the ping-only hint', () => {
   it('words the hint for one device and for several', () => {
     expect(pingOnlyHint(1)).toBe('1 device answers ping only.');
     expect(pingOnlyHint(3)).toBe('3 devices answer ping only.');
+  });
+});
+
+describe('deviceRowKeys', () => {
+  it('keeps each device on the same key when the order changes', () => {
+    const a = device({ host_id: 1, hostname: 'sw-a', ip_address: '192.0.2.1', cpu_percent: 10 });
+    const b = device({ host_id: 2, hostname: 'sw-b', ip_address: '192.0.2.2', cpu_percent: 90 });
+    const byName = sortDevices([b, a], 'name');
+    const byCpu = sortDevices([a, b], 'cpu');
+    const keyOf = (list: DeviceHealth[], d: DeviceHealth) => deviceRowKeys(list)[list.indexOf(d)];
+    expect(keyOf(byName, a)).toBe(keyOf(byCpu, a));
+    expect(keyOf(byName, b)).toBe(keyOf(byCpu, b));
+  });
+
+  it('keeps rows distinct when two devices without an id share name and address', () => {
+    const keys = deviceRowKeys([
+      device({ hostname: 'edge', ip_address: '198.51.100.7' }),
+      device({ hostname: 'edge', ip_address: '198.51.100.7' }),
+      device({}),
+    ]);
+    expect(new Set(keys).size).toBe(3);
+  });
+});
+
+describe('sampleValue / meanSampleValue', () => {
+  const sample = (over: Partial<MetricSample>): MetricSample => over;
+
+  it('prefers the bucket average and gives null for a sample with no value', () => {
+    expect(sampleValue(sample({ val_avg: 4, value: 9 }))).toBe(4);
+    expect(sampleValue(sample({ value: 9 }))).toBe(9);
+    expect(sampleValue(sample({ val_avg: null, value: null }))).toBeNull();
+  });
+
+  it('leaves samples with no value out of the mean', () => {
+    expect(meanSampleValue([sample({ value: 80 }), sample({ value: null }), sample({ val_avg: 60 })])).toBe(70);
+  });
+
+  it('gives null rather than 0 when no sample carries a value', () => {
+    expect(meanSampleValue([sample({}), sample({ value: null })])).toBeNull();
+    expect(meanSampleValue([])).toBeNull();
+  });
+});
+
+describe('parsePanelQuery', () => {
+  it('reads the stored query', () => {
+    expect(parsePanelQuery('{"metric": "cpu_percent", "host": "*"}')).toEqual({ metric: 'cpu_percent', host: '*' });
+  });
+
+  it('is empty for text that holds no object', () => {
+    expect(parsePanelQuery(undefined)).toEqual({});
+    expect(parsePanelQuery('null')).toEqual({});
+    expect(parsePanelQuery('[1]')).toEqual({});
+    expect(parsePanelQuery('{')).toEqual({});
   });
 });

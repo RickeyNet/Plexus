@@ -1,5 +1,6 @@
-import type { Deployment, DeploymentStatus } from '@/api/deployments';
+import type { Deployment, DeploymentCheckpoint, DeploymentStatus } from '@/api/deployments';
 import type { ConfirmOptions } from '@/components/DialogProvider-context';
+import { parseJsonObject } from '@/lib/json';
 
 export function commandCount(commands: string | null | undefined): number {
   if (!commands) return 0;
@@ -70,4 +71,69 @@ export function deploymentIdFromSearch(search: string): number | null {
   if (!raw || !/^\d+$/.test(raw)) return null;
   const id = Number(raw);
   return id > 0 ? id : null;
+}
+
+/** The row actions of the deployment list; a row runs one at a time. */
+export type DeploymentRowAction = 'execute' | 'rollback' | 'delete';
+
+const ROW_ACTIONS: readonly DeploymentRowAction[] = ['execute', 'rollback', 'delete'];
+
+/** The pending-key of one action on one row. */
+export function rowActionKey(action: DeploymentRowAction, id: number): string {
+  return `${action}:${id}`;
+}
+
+/** The action in flight on row `id`, or null when the row is idle. */
+export function pendingRowAction(
+  id: number,
+  isPending: (key: string) => boolean,
+): DeploymentRowAction | null {
+  return ROW_ACTIONS.find((a) => isPending(rowActionKey(a, id))) ?? null;
+}
+
+/**
+ * A verification metric to one decimal, or `fallback`. Checkpoint results are
+ * free-form JSON, so a value can arrive as a numeric string or as junk.
+ */
+export function formatMetricValue(value: unknown, fallback: string, signed = false): string {
+  const n =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim()
+        ? Number(value)
+        : NaN;
+  if (!Number.isFinite(n)) return fallback;
+  const text = n.toFixed(1);
+  return signed && n >= 0 ? `+${text}` : text;
+}
+
+export interface VerificationMetricRow {
+  host: string;
+  metric: string;
+  pre: string;
+  post: string;
+  delta: string;
+  concern: boolean;
+}
+
+/** One row per metric of each `metric_health` checkpoint; unreadable results are skipped. */
+export function verificationMetricRows(checks: DeploymentCheckpoint[]): VerificationMetricRow[] {
+  const rows: VerificationMetricRow[] = [];
+  for (const cp of checks) {
+    if (cp.check_type !== 'metric_health') continue;
+    const { details } = parseJsonObject<{ details?: unknown }>(cp.result);
+    if (!Array.isArray(details)) continue;
+    for (const m of details as Array<Record<string, unknown> | null>) {
+      if (!m || typeof m !== 'object') continue;
+      rows.push({
+        host: cp.hostname || cp.ip_address || '-',
+        metric: String(m.metric ?? ''),
+        pre: formatMetricValue(m.pre, 'N/A'),
+        post: formatMetricValue(m.post, 'N/A'),
+        delta: formatMetricValue(m.delta, '-', true),
+        concern: !!m.concern,
+      });
+    }
+  }
+  return rows;
 }

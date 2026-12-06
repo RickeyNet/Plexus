@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 
 import {
   type CloudProvider,
@@ -11,7 +11,7 @@ import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 
 import { SourceSetupModal } from './SourceSetupModal';
-import { isSourceFormReady, type SourceFormValues } from './sourceForm';
+import { fillEmptyNumbers, isSourceFormReady, numberFieldValue, type SourceFormValues } from './sourceForm';
 import { SOURCE_FORM_CONFIGS, sourceFormFields, type SourceField } from './sourceFormConfigs';
 
 export interface SourceFormModalProps {
@@ -55,11 +55,12 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
   const invalid = config.validate?.(values, isEdit) ?? null;
   const ready = isSourceFormReady(sourceFormFields(config), values, isEdit) && !invalid;
 
+  const formId = useId();
   const setValue = (name: string, value: string | number | boolean) => setValues((prev) => ({ ...prev, [name]: value }));
 
   const submit = async () => {
     setErrMsg(null);
-    const body = config.toPayload(values);
+    const body = config.toPayload(fillEmptyNumbers(sourceFormFields(config), values));
     try {
       if (existing) {
         await update.mutateAsync({ id: existing.id, body });
@@ -75,6 +76,13 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
     } catch (err) {
       setErrMsg(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  // Enter in a field submits too, so hold it to what the button allows.
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ready || pending) return;
+    void submit();
   };
 
   const renderField = (field: SourceField) => {
@@ -134,7 +142,7 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
             onChange={(e) =>
               setValue(
                 field.name,
-                field.type === 'number' ? Number(e.target.value) || (field.min ?? 0) : e.target.value,
+                field.type === 'number' ? numberFieldValue(e.target.value) : e.target.value,
               )
             }
             placeholder={placeholder}
@@ -179,55 +187,57 @@ export function SourceFormModal({ provider, existing, defaultOptions, onClose }:
           <button type="button" className="btn btn-secondary" onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="btn btn-primary" disabled={!ready || pending} onClick={submit}>
+          <button type="submit" form={formId} className="btn btn-primary" disabled={!ready || pending}>
             {existing ? 'Save' : created ? 'Save and check again' : config.addLabel}
           </button>
         </>
       }
     >
-      {config.blocks.map((block, i) => {
-        switch (block.kind) {
-          case 'heading':
-            return (
-              <h4 key={i} style={{ margin: '0.75rem 0 0.5rem' }}>
-                {block.text}
-              </h4>
-            );
-          case 'note':
-            return (
-              <div key={i} className="text-muted" style={{ fontSize: '0.85em', marginBottom: '0.75rem' }}>
-                {block.content}
-              </div>
-            );
-          case 'node':
-            return <div key={i}>{block.content}</div>;
-          case 'fields':
-            if (block.columns === 2) {
+      <form id={formId} onSubmit={handleSubmit}>
+        {config.blocks.map((block, i) => {
+          switch (block.kind) {
+            case 'heading':
               return (
-                <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                <h4 key={i} style={{ margin: '0.75rem 0 0.5rem' }}>
+                  {block.text}
+                </h4>
+              );
+            case 'note':
+              return (
+                <div key={i} className="text-muted" style={{ fontSize: '0.85em', marginBottom: '0.75rem' }}>
+                  {block.content}
+                </div>
+              );
+            case 'node':
+              return <div key={i}>{block.content}</div>;
+            case 'fields':
+              if (block.columns === 2) {
+                return (
+                  <div key={i} style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem' }}>
+                    {block.fields.map(renderField)}
+                  </div>
+                );
+              }
+              return (
+                <div key={i} style={block.maxWidth ? { maxWidth: block.maxWidth } : undefined}>
                   {block.fields.map(renderField)}
                 </div>
               );
-            }
-            return (
-              <div key={i} style={block.maxWidth ? { maxWidth: block.maxWidth } : undefined}>
-                {block.fields.map(renderField)}
-              </div>
-            );
-        }
-      })}
+          }
+        })}
 
-      {invalid && (
-        <div role="alert" style={{ color: 'var(--danger)', fontSize: '0.85em', marginBottom: '0.75rem' }}>
-          {invalid}
-        </div>
-      )}
+        {invalid && (
+          <div role="alert" style={{ color: 'var(--danger)', fontSize: '0.85em', marginBottom: '0.75rem' }}>
+            {invalid}
+          </div>
+        )}
 
-      {errMsg && (
-        <Callout tone="danger">
-          <strong>{isEdit ? 'Update failed' : 'Create failed'}:</strong> {errMsg}
-        </Callout>
-      )}
+        {errMsg && (
+          <Callout tone="danger">
+            <strong>{isEdit ? 'Update failed' : 'Create failed'}:</strong> {errMsg}
+          </Callout>
+        )}
+      </form>
     </Modal>
   );
 }

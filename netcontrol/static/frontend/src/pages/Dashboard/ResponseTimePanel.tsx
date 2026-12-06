@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 
 import { DASHBOARD_REFRESH_MS, useMetricsQuery } from '@/api/dashboard';
 import { TimeSeriesChart } from '@/lib/echart';
+import { maxOf } from '@/lib/extent';
 import { useTimeRange } from '@/lib/timeRange-context';
 
 import { PANEL_BODY_HEIGHT, PANEL_BODY_STYLE } from './helpers';
@@ -33,7 +34,7 @@ export function ResponseTimePanel() {
 
     const values = points.map((p) => p.value);
     const avg = values.reduce((s, v) => s + v, 0) / (values.length || 1);
-    const max = values.length ? Math.max(...values) : 0;
+    const max = maxOf(values, 0);
 
     return {
       series: [{ name: 'Response time (ms)', data: points, color: 'var(--info)' }],

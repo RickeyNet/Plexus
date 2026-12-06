@@ -143,7 +143,8 @@ export function SecretVariablesList() {
         </DataTable>
       ))}
 
-      <CreateSecretModal isOpen={showCreate} onClose={() => setShowCreate(false)} />
+      {/* Mounted only while open, so a value typed and then cancelled is not kept. */}
+      {showCreate && <CreateSecretModal isOpen onClose={() => setShowCreate(false)} />}
       <EditSecretModal secret={editing} onClose={() => setEditing(null)} />
     </SectionCard>
   );

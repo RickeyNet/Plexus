@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { TimeSeriesChart, type TimeSeries } from '@/lib/echart';
+import { maxOf } from '@/lib/extent';
 
 import {
   CAPACITY_METRICS,
@@ -55,7 +56,7 @@ export function CapacityTab() {
     [threshold, metric],
   );
   // Keep the threshold line in view when every value is still below it.
-  const peak = Math.max(...actual.map((p) => p.value), ...projected.map((p) => p.value));
+  const peak = maxOf([...actual, ...projected].map((p) => p.value), -Infinity);
   const yMax = threshold != null && threshold >= peak ? Math.ceil(threshold * 1.05) : undefined;
   const hostCount = perHost?.length ?? 0;
 
@@ -156,7 +157,7 @@ export function CapacityTab() {
                   {estimates.map((e) => {
                     const color = e.daysUntil == null ? 'text-muted' : e.daysUntil <= 30 ? 'danger' : e.daysUntil <= 90 ? 'warning' : 'success';
                     return (
-                      <tr key={e.hostname}>
+                      <tr key={e.key}>
                         <td>{e.hostname}</td>
                         <td style={{ textAlign: 'right' }}>{formatCapacityValue(metric, e.currentValue)}</td>
                         <td style={{ textAlign: 'right', color: `var(--${color})`, fontWeight: 600 }}>

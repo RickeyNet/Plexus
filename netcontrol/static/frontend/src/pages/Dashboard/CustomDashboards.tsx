@@ -104,7 +104,8 @@ export function CustomDashboards() {
         </div>
       )}
 
-      <CreateDashboardModal isOpen={showCreate} onClose={() => setShowCreate(false)} />
+      {/* Mounted only while open, so each opening starts from an empty form. */}
+      {showCreate && <CreateDashboardModal isOpen onClose={() => setShowCreate(false)} />}
     </>
   );
 }

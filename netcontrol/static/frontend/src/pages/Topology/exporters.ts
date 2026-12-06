@@ -1,11 +1,35 @@
 import type { Network } from 'vis-network';
 
 import type { TopologyData } from '@/api/topology';
+import { maxOf, minOf } from '@/lib/extent';
+
 import type { TopoThemeColors } from './helpers';
 import { abbreviateInterface } from './helpers';
 
 function svgEscape(str: string): string {
   return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+interface XY {
+  x: number;
+  y: number;
+}
+
+function hasFinitePosition(p: XY | undefined): p is XY {
+  return p != null && Number.isFinite(p.x) && Number.isFinite(p.y);
+}
+
+/**
+ * Bounding box of the node positions, or null when none is usable. A node
+ * vis has not placed (a NaN coordinate) is left out, so one stray position
+ * does not turn the whole export frame into NaN.
+ */
+export function positionBounds(positions: Iterable<XY>): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  const placed = [...positions].filter(hasFinitePosition);
+  if (!placed.length) return null;
+  const xs = placed.map((p) => p.x);
+  const ys = placed.map((p) => p.y);
+  return { minX: minOf(xs), minY: minOf(ys), maxX: maxOf(xs), maxY: maxOf(ys) };
 }
 
 export function exportPNG(network: Network, groupName: string): void {
@@ -43,21 +67,9 @@ export function exportPNG(network: Network, groupName: string): void {
   if (!hiCtx) throw new Error('Cannot get hi-res context');
   hiCtx.scale(scale, scale);
 
-  const positions = network.getPositions();
-  const posVals = Object.values(positions);
-  let bb: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
-  if (posVals.length > 0) {
-    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    for (const p of posVals) {
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x);
-      maxY = Math.max(maxY, p.y);
-    }
-    bb = { minX, minY, maxX, maxY };
-  }
+  const bb = positionBounds(Object.values(network.getPositions()));
 
-  if (bb && Number.isFinite(bb.minX)) {
+  if (bb) {
     const pad = 80;
     const nw = bb.maxX - bb.minX + pad * 2;
     const nh = bb.maxY - bb.minY + pad * 2;
@@ -97,16 +109,10 @@ export function exportSVG(network: Network, data: TopologyData, groupName: strin
   const nodeMap: Record<string, typeof data.nodes[number]> = {};
   for (const n of data.nodes) nodeMap[String(n.id)] = n;
 
-  const posArray = Object.values(positions);
-  if (!posArray.length) throw new Error('No nodes to export');
+  const bounds = positionBounds(Object.values(positions));
+  if (!bounds) throw new Error('No nodes to export');
   const margin = 80;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  posArray.forEach((p) => {
-    if (p.x < minX) minX = p.x;
-    if (p.y < minY) minY = p.y;
-    if (p.x > maxX) maxX = p.x;
-    if (p.y > maxY) maxY = p.y;
-  });
+  const { minX, minY, maxX, maxY } = bounds;
   const width = maxX - minX + margin * 2;
   const height = maxY - minY + margin * 2;
   const ox = -minX + margin;
@@ -124,7 +130,7 @@ export function exportSVG(network: Network, data: TopologyData, groupName: strin
   for (const e of data.edges) {
     const fp = positions[e.from as never];
     const tp = positions[e.to as never];
-    if (!fp || !tp) continue;
+    if (!hasFinitePosition(fp) || !hasFinitePosition(tp)) continue;
     const proto = (e.protocol || 'cdp').toLowerCase();
     const color = protoColor[proto] || '#888';
     const dash = proto === 'lldp' ? ' stroke-dasharray="8 5"' : proto === 'ospf' ? ' stroke-dasharray="12 4 4 4"' : proto === 'bgp' ? ' stroke-dasharray="4 4"' : proto === 'inferred-fdb' ? ' stroke-dasharray="2 4"' : '';
@@ -140,7 +146,7 @@ export function exportSVG(network: Network, data: TopologyData, groupName: strin
   let nodeSvg = '';
   for (const [idStr, pos] of Object.entries(positions)) {
     const n = nodeMap[idStr];
-    if (!n) continue;
+    if (!n || !hasFinitePosition(pos)) continue;
     const cx = pos.x + ox;
     const cy = pos.y + oy;
     const r = n.in_inventory ? 20 : 14;

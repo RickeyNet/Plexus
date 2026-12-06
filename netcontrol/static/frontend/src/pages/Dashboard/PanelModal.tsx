@@ -8,14 +8,9 @@ import {
 } from '@/api/dashboard';
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
+import { parseBoundedInt } from '@/lib/numberInput';
 
-import { MIN_PANEL_ROWS } from './helpers';
-
-interface PanelMetricQuery {
-  metric?: string;
-  host?: string;
-  group?: string;
-}
+import { MIN_PANEL_ROWS, parsePanelQuery } from './helpers';
 
 interface Props {
   isOpen: boolean;
@@ -36,15 +31,6 @@ const DEFAULTS: PanelPayload = {
   grid_y: 0,
 };
 
-function parseQuery(json: string | undefined): PanelMetricQuery {
-  if (!json) return {};
-  try {
-    return JSON.parse(json) as PanelMetricQuery;
-  } catch {
-    return {};
-  }
-}
-
 export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
   const formId = useId();
   const create = useCreatePanel(dashboardId);
@@ -55,8 +41,9 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
   const [chartType, setChartType] = useState('line');
   const [metric, setMetric] = useState('cpu_percent');
   const [host, setHost] = useState('*');
-  const [gridW, setGridW] = useState(6);
-  const [gridH, setGridH] = useState(4);
+  // Raw field text, so a number field can be cleared and retyped; parsed on submit.
+  const [gridW, setGridW] = useState('6');
+  const [gridH, setGridH] = useState('4');
   const [saveError, setSaveError] = useState('');
 
   // Seed form fields when the modal opens or the edited panel changes.
@@ -69,20 +56,20 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
     setSaveError('');
     if (isOpen) {
       if (panel) {
-        const q = parseQuery(panel.metric_query_json);
+        const q = parsePanelQuery(panel.metric_query_json);
         setTitle(panel.title || '');
         setChartType(panel.chart_type || 'line');
         setMetric(q.metric ?? 'cpu_percent');
         setHost(q.host ?? '*');
-        setGridW(panel.grid_w || 6);
-        setGridH(panel.grid_h || 4);
+        setGridW(String(panel.grid_w || 6));
+        setGridH(String(panel.grid_h || 4));
       } else {
         setTitle('');
         setChartType('line');
         setMetric('cpu_percent');
         setHost('*');
-        setGridW(6);
-        setGridH(4);
+        setGridW('6');
+        setGridH('4');
       }
     }
   }
@@ -98,8 +85,8 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
         metric: metric.trim() || 'cpu_percent',
         host: host.trim() || '*',
       }),
-      grid_w: Math.min(Math.max(gridW, 1), 12),
-      grid_h: Math.min(Math.max(gridH, MIN_PANEL_ROWS), 12),
+      grid_w: parseBoundedInt(gridW, 1, 12, 6),
+      grid_h: parseBoundedInt(gridH, MIN_PANEL_ROWS, 12, 4),
     };
 
     const onError = (err: unknown) => {
@@ -192,7 +179,7 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
               min={1}
               max={12}
               value={gridW}
-              onChange={(e) => setGridW(parseInt(e.target.value, 10) || 6)}
+              onChange={(e) => setGridW(e.target.value)}
             />
           </div>
           <div style={{ flex: 1 }}>
@@ -204,7 +191,7 @@ export function PanelModal({ isOpen, onClose, dashboardId, panel }: Props) {
               min={MIN_PANEL_ROWS}
               max={12}
               value={gridH}
-              onChange={(e) => setGridH(parseInt(e.target.value, 10) || 4)}
+              onChange={(e) => setGridH(e.target.value)}
             />
           </div>
         </div>

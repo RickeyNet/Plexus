@@ -16,6 +16,7 @@ import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { QueryError } from '@/components/QueryError';
 import { runSave } from '@/lib/recordSave';
@@ -63,6 +64,7 @@ export function ExportPreviewView({ result }: { result: NonNullable<ReturnType<t
 /** Creates or edits an export template, with a preview against current data. */
 export function ExportTemplateModal({ template, objectTypes, onClose }: Props) {
   const id = useId();
+  const formId = `${id}-form`;
   const create = useCreateExportTemplate();
   const update = useUpdateExportTemplate();
   const preview = usePreviewExportTemplate();
@@ -129,112 +131,114 @@ export function ExportTemplateModal({ template, objectTypes, onClose }: Props) {
           primaryLabel={template ? 'Save template' : 'Add template'}
           primaryBusy={create.isPending || update.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="template" message={failure} />
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))',
-          gap: 'var(--space-5)',
-          alignItems: 'start',
-        }}
-      >
-        <div>
-          <NameInput id={id} label="Name" field={name} max={EXPORT_NAME_MAX} help={`Up to ${EXPORT_NAME_MAX} characters, unique per object type ignoring case. Also names the file.`} />
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${id}-type`}>
-              Object type
-            </label>
-            <select
-              id={`${id}-type`}
-              className="form-select"
-              value={objectType}
-              onChange={(e) => setObjectType(e.target.value as ExportObjectType)}
-            >
-              {objectTypes.map((t) => (
-                <option key={t.key} value={t.key}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <DescriptionInput id={id} value={description} onChange={setDescription} />
-          <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
-            <div className="form-group" style={{ flex: '2 1 12rem' }}>
-              <label className="form-label" htmlFor={`${id}-mime`}>
-                MIME type
+      <ModalForm id={formId} onSubmit={submit} disabled={create.isPending || update.isPending}>
+        <SaveFailure what="template" message={failure} />
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 420px), 1fr))',
+            gap: 'var(--space-5)',
+            alignItems: 'start',
+          }}
+        >
+          <div>
+            <NameInput id={id} label="Name" field={name} max={EXPORT_NAME_MAX} help={`Up to ${EXPORT_NAME_MAX} characters, unique per object type ignoring case. Also names the file.`} />
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${id}-type`}>
+                Object type
               </label>
-              <input
-                id={`${id}-mime`}
-                className="form-input"
-                value={mimeType}
-                maxLength={100}
-                placeholder="text/csv"
-                onChange={(e) => setMimeType(e.target.value)}
-              />
+              <select
+                id={`${id}-type`}
+                className="form-select"
+                value={objectType}
+                onChange={(e) => setObjectType(e.target.value as ExportObjectType)}
+              >
+                {objectTypes.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.label}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="form-group" style={{ flex: '1 1 6rem' }}>
-              <label className="form-label" htmlFor={`${id}-ext`}>
-                File extension
+            <DescriptionInput id={id} value={description} onChange={setDescription} />
+            <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+              <div className="form-group" style={{ flex: '2 1 12rem' }}>
+                <label className="form-label" htmlFor={`${id}-mime`}>
+                  MIME type
+                </label>
+                <input
+                  id={`${id}-mime`}
+                  className="form-input"
+                  value={mimeType}
+                  maxLength={100}
+                  placeholder="text/csv"
+                  onChange={(e) => setMimeType(e.target.value)}
+                />
+              </div>
+              <div className="form-group" style={{ flex: '1 1 6rem' }}>
+                <label className="form-label" htmlFor={`${id}-ext`}>
+                  File extension
+                </label>
+                <input
+                  id={`${id}-ext`}
+                  className="form-input"
+                  value={extension}
+                  maxLength={17}
+                  placeholder="csv"
+                  onChange={(e) => setExtension(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="form-group">
+              <label className="form-check">
+                <input type="checkbox" checked={asAttachment} onChange={(e) => setAsAttachment(e.target.checked)} />{' '}
+                Download as a file
               </label>
-              <input
-                id={`${id}-ext`}
-                className="form-input"
-                value={extension}
-                maxLength={17}
-                placeholder="csv"
-                onChange={(e) => setExtension(e.target.value)}
+              <div className="form-help">Unchecked, the browser shows the rendered text instead.</div>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor={`${id}-text`}>
+                Template (Jinja2)
+              </label>
+              <textarea
+                id={`${id}-text`}
+                className="form-textarea drift-baseline-textarea"
+                value={text}
+                rows={18}
+                spellCheck={false}
+                wrap="off"
+                aria-invalid={!!shownTextError}
+                aria-describedby={`${id}-text-help ${id}-text-error`}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setTextError(undefined);
+                }}
               />
+              <div className="form-help" id={`${id}-text-help`}>
+                Uses <code>queryset</code> (a list of objects), <code>now</code> (UTC) and <code>object_type</code>.
+                {typeInfo && typeInfo.fields.length > 0 && <> Each object has {typeInfo.fields.join(', ')}.</>}
+              </div>
+              <FieldError id={`${id}-text-error`}>{shownTextError}</FieldError>
             </div>
           </div>
-          <div className="form-group">
-            <label className="form-check">
-              <input type="checkbox" checked={asAttachment} onChange={(e) => setAsAttachment(e.target.checked)} />{' '}
-              Download as a file
-            </label>
-            <div className="form-help">Unchecked, the browser shows the rendered text instead.</div>
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor={`${id}-text`}>
-              Template (Jinja2)
-            </label>
-            <textarea
-              id={`${id}-text`}
-              className="form-textarea drift-baseline-textarea"
-              value={text}
-              rows={18}
-              spellCheck={false}
-              wrap="off"
-              aria-invalid={!!shownTextError}
-              aria-describedby={`${id}-text-help ${id}-text-error`}
-              onChange={(e) => {
-                setText(e.target.value);
-                setTextError(undefined);
-              }}
-            />
-            <div className="form-help" id={`${id}-text-help`}>
-              Uses <code>queryset</code> (a list of objects), <code>now</code> (UTC) and <code>object_type</code>.
-              {typeInfo && typeInfo.fields.length > 0 && <> Each object has {typeInfo.fields.join(', ')}.</>}
+          <section aria-label="Preview" className="card-inset">
+            <h3 style={{ margin: '0 0 var(--space-2)' }}>Preview</h3>
+            <div className="form-help" style={{ marginTop: 0 }}>
+              Renders the text, unsaved, with the first {PREVIEW_LIMIT} objects of the type. Nothing is stored.
             </div>
-            <FieldError id={`${id}-text-error`}>{shownTextError}</FieldError>
-          </div>
+            <div style={{ marginBottom: 'var(--space-3)' }}>
+              <BusyButton className="btn btn-sm btn-primary" busy={preview.isPending} busyLabel="Rendering…" onClick={runPreview}>
+                Preview
+              </BusyButton>
+            </div>
+            {result}
+          </section>
         </div>
-        <section aria-label="Preview" className="card-inset">
-          <h3 style={{ margin: '0 0 var(--space-2)' }}>Preview</h3>
-          <div className="form-help" style={{ marginTop: 0 }}>
-            Renders the text, unsaved, with the first {PREVIEW_LIMIT} objects of the type. Nothing is stored.
-          </div>
-          <div style={{ marginBottom: 'var(--space-3)' }}>
-            <BusyButton className="btn btn-sm btn-primary" busy={preview.isPending} busyLabel="Rendering…" onClick={runPreview}>
-              Preview
-            </BusyButton>
-          </div>
-          {result}
-        </section>
-      </div>
+      </ModalForm>
     </Modal>
   );
 }

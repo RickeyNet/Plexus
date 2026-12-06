@@ -4,6 +4,7 @@ import { CustomDataError, type Tag, useCreateTag, useUpdateTag } from '@/api/cus
 import { Callout } from '@/components/Callout';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { TagChip } from '@/components/TagChips';
 import { TagColorPicker } from '@/components/TagColorPicker';
@@ -13,6 +14,7 @@ import { useNameField } from '@/lib/useNameField';
 /** Creates a tag (`tag` null) or renames, recolors and redescribes one. */
 export function TagModal({ tag, onClose }: { tag: Tag | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const create = useCreateTag();
   const update = useUpdateTag();
   const name = useNameField(tag?.name ?? '', TAG_NAME_MAX, 'Name', (n) => `A tag named "${n}" already exists.`);
@@ -45,45 +47,47 @@ export function TagModal({ tag, onClose }: { tag: Tag | null; onClose: () => voi
           primaryLabel={tag ? 'Save tag' : 'Create tag'}
           primaryBusy={busy}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The tag was not saved">
-          {failure} Check the fields and try again.
-        </Callout>
-      )}
+      <ModalForm id={formId} onSubmit={submit} disabled={busy}>
+        {failure && (
+          <Callout tone="danger" title="The tag was not saved">
+            {failure} Check the fields and try again.
+          </Callout>
+        )}
 
-      <NameInput
-        id={id}
-        label="Name"
-        field={name}
-        max={TAG_NAME_MAX}
-        help={`Up to ${TAG_NAME_MAX} characters. Names are unique, ignoring case.`}
-      />
-
-      <TagColorPicker value={color} onChange={setColor} />
-
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-description`}>
-          Description (optional)
-        </label>
-        <input
-          id={`${id}-description`}
-          className="form-input"
-          value={description}
-          maxLength={500}
-          onChange={(e) => setDescription(e.target.value)}
+        <NameInput
+          id={id}
+          label="Name"
+          field={name}
+          max={TAG_NAME_MAX}
+          help={`Up to ${TAG_NAME_MAX} characters. Names are unique, ignoring case.`}
         />
-      </div>
 
-      <div className="form-group">
-        <span className="form-label">Preview</span>
-        <div>
-          <TagChip color={color}>{name.trimmed || 'Tag name'}</TagChip>
+        <TagColorPicker value={color} onChange={setColor} />
+
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-description`}>
+            Description (optional)
+          </label>
+          <input
+            id={`${id}-description`}
+            className="form-input"
+            value={description}
+            maxLength={500}
+            onChange={(e) => setDescription(e.target.value)}
+          />
         </div>
-      </div>
+
+        <div className="form-group">
+          <span className="form-label">Preview</span>
+          <div>
+            <TagChip color={color}>{name.trimmed || 'Tag name'}</TagChip>
+          </div>
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

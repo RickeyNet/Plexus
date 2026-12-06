@@ -542,10 +542,11 @@ function extractSeries(result: MetricQueryResult | undefined, name: string): Tim
   return [
     {
       name,
-      data: raw.map((d) => ({
-        time: d.sampled_at || d.period_start || d.timestamp || '',
-        value: d.val_avg ?? d.value ?? 0,
-      })),
+      // A sample with no value is left out, not drawn as a measured 0.
+      data: raw.flatMap((d) => {
+        const value = d.val_avg ?? d.value;
+        return value == null ? [] : [{ time: d.sampled_at || d.period_start || d.timestamp || '', value }];
+      }),
     },
   ];
 }

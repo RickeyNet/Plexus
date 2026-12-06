@@ -7,6 +7,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { RecordKindSelect } from '@/components/RecordKindSelect';
 import { TenantSelect } from '@/components/TenantSelect';
@@ -60,6 +61,9 @@ export function VrfModal({ vrf, onClose }: { vrf: Vrf | null; onClose: () => voi
     );
   };
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -70,80 +74,82 @@ export function VrfModal({ vrf, onClose }: { vrf: Vrf | null; onClose: () => voi
         <ModalActions
           onClose={onClose}
           primaryLabel={vrf ? 'Save VRF' : 'Add VRF'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="VRF" message={failure} />
-      {vrf ? (
+      <ModalForm id={formId} onSubmit={submit} disabled={saving}>
+        <SaveFailure what="VRF" message={failure} />
+        {vrf ? (
+          <div className="form-group">
+            <div className="form-label">Name</div>
+            <div>{vrf.name}</div>
+            <div className="form-help">The name of a VRF cannot change.</div>
+          </div>
+        ) : (
+          <NameInput
+            id={id}
+            label="Name"
+            field={name}
+            max={VRF_NAME_MAX}
+            help={`Up to ${VRF_NAME_MAX} characters, as devices name it. Names are unique, ignoring case.`}
+          />
+        )}
+        <FieldError>{serverErrors.name}</FieldError>
         <div className="form-group">
-          <div className="form-label">Name</div>
-          <div>{vrf.name}</div>
-          <div className="form-help">The name of a VRF cannot change.</div>
+          <label className="form-label" htmlFor={`${id}-rd`}>
+            Route distinguisher (optional)
+          </label>
+          <input
+            id={`${id}-rd`}
+            className="form-input"
+            value={rd}
+            maxLength={VRF_RD_MAX + 1}
+            placeholder="65000:100"
+            spellCheck={false}
+            autoFocus={vrf !== null}
+            aria-invalid={!!rdError}
+            aria-describedby={`${id}-rd-error`}
+            onChange={(e) => {
+              setRd(e.target.value);
+              setServerErrors((prev) => ({ ...prev, rd: '' }));
+            }}
+          />
+          <FieldError id={`${id}-rd-error`}>{rdError}</FieldError>
         </div>
-      ) : (
-        <NameInput
+        <DescriptionInput
           id={id}
-          label="Name"
-          field={name}
-          max={VRF_NAME_MAX}
-          help={`Up to ${VRF_NAME_MAX} characters, as devices name it. Names are unique, ignoring case.`}
-        />
-      )}
-      <FieldError>{serverErrors.name}</FieldError>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-rd`}>
-          Route distinguisher (optional)
-        </label>
-        <input
-          id={`${id}-rd`}
-          className="form-input"
-          value={rd}
-          maxLength={VRF_RD_MAX + 1}
-          placeholder="65000:100"
-          spellCheck={false}
-          autoFocus={vrf !== null}
-          aria-invalid={!!rdError}
-          aria-describedby={`${id}-rd-error`}
-          onChange={(e) => {
-            setRd(e.target.value);
-            setServerErrors((prev) => ({ ...prev, rd: '' }));
+          value={description}
+          error={serverErrors.description}
+          onChange={(v) => {
+            setDescription(v);
+            setServerErrors((prev) => ({ ...prev, description: '' }));
           }}
         />
-        <FieldError id={`${id}-rd-error`}>{rdError}</FieldError>
-      </div>
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={serverErrors.description}
-        onChange={(v) => {
-          setDescription(v);
-          setServerErrors((prev) => ({ ...prev, description: '' }));
-        }}
-      />
-      <TenantSelect
-        id={`${id}-tenant`}
-        value={tenantId}
-        error={serverErrors.tenant_id}
-        onChange={(v) => {
-          setTenantId(v);
-          setServerErrors((prev) => ({ ...prev, tenant_id: '' }));
-        }}
-      />
-      <RecordKindSelect
-        id={`${id}-namespace`}
-        kind="namespace"
-        label="Namespace"
-        value={namespaceId}
-        help="The VRF and its prefixes live in this namespace; the same address space may repeat in another."
-        error={serverErrors.namespace_id}
-        onChange={(v) => {
-          setNamespaceId(v);
-          setServerErrors((prev) => ({ ...prev, namespace_id: '' }));
-        }}
-      />
+        <TenantSelect
+          id={`${id}-tenant`}
+          value={tenantId}
+          error={serverErrors.tenant_id}
+          onChange={(v) => {
+            setTenantId(v);
+            setServerErrors((prev) => ({ ...prev, tenant_id: '' }));
+          }}
+        />
+        <RecordKindSelect
+          id={`${id}-namespace`}
+          kind="namespace"
+          label="Namespace"
+          value={namespaceId}
+          help="The VRF and its prefixes live in this namespace; the same address space may repeat in another."
+          error={serverErrors.namespace_id}
+          onChange={(v) => {
+            setNamespaceId(v);
+            setServerErrors((prev) => ({ ...prev, namespace_id: '' }));
+          }}
+        />
+      </ModalForm>
     </Modal>
   );
 }
@@ -203,6 +209,9 @@ export function VlanModal({ vlan, onClose }: { vlan: Vlan | null; onClose: () =>
     }
   };
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -213,120 +222,122 @@ export function VlanModal({ vlan, onClose }: { vlan: Vlan | null; onClose: () =>
         <ModalActions
           onClose={onClose}
           primaryLabel={vlan ? 'Save VLAN' : 'Add VLAN'}
-          primaryBusy={create.isPending || update.isPending}
+          primaryBusy={saving}
           primaryBusyLabel="Saving…"
-          onPrimary={() => void submit()}
+          formId={formId}
         />
       }
     >
-      <SaveFailure what="VLAN" message={failure} />
-      {vlan ? (
+      <ModalForm id={formId} onSubmit={() => void submit()} disabled={saving}>
+        <SaveFailure what="VLAN" message={failure} />
+        {vlan ? (
+          <div className="form-group">
+            <div className="form-label">VLAN ID</div>
+            <div>{vlan.vid}</div>
+            <div className="form-help">The VLAN ID cannot change.</div>
+          </div>
+        ) : (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-vid`}>
+              VLAN ID
+            </label>
+            <input
+              id={`${id}-vid`}
+              className="form-input"
+              inputMode="numeric"
+              value={vidText}
+              autoFocus
+              aria-invalid={vidTouched && !!vidError}
+              aria-describedby={`${id}-vid-error`}
+              onChange={(e) => {
+                setVidText(e.target.value);
+                setServerErrors((prev) => ({ ...prev, vid: '' }));
+              }}
+              onBlur={() => setVidTouched(true)}
+            />
+            <FieldError id={`${id}-vid-error`}>{vidTouched ? vidError : undefined}</FieldError>
+          </div>
+        )}
+        {vlan && <FieldError>{serverErrors.vid}</FieldError>}
         <div className="form-group">
-          <div className="form-label">VLAN ID</div>
-          <div>{vlan.vid}</div>
-          <div className="form-help">The VLAN ID cannot change.</div>
-        </div>
-      ) : (
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-vid`}>
-            VLAN ID
+          <label className="form-label" htmlFor={`${id}-name`}>
+            Name (optional)
           </label>
           <input
-            id={`${id}-vid`}
+            id={`${id}-name`}
             className="form-input"
-            inputMode="numeric"
-            value={vidText}
-            autoFocus
-            aria-invalid={vidTouched && !!vidError}
-            aria-describedby={`${id}-vid-error`}
+            value={name}
+            maxLength={VLAN_NAME_MAX + 1}
+            autoFocus={vlan !== null}
+            aria-invalid={!!nameError}
+            aria-describedby={`${id}-name-error`}
             onChange={(e) => {
-              setVidText(e.target.value);
-              setServerErrors((prev) => ({ ...prev, vid: '' }));
+              setName(e.target.value);
+              setServerErrors((prev) => ({ ...prev, name: '' }));
             }}
-            onBlur={() => setVidTouched(true)}
           />
-          <FieldError id={`${id}-vid-error`}>{vidTouched ? vidError : undefined}</FieldError>
+          <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
         </div>
-      )}
-      {vlan && <FieldError>{serverErrors.vid}</FieldError>}
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-name`}>
-          Name (optional)
-        </label>
-        <input
-          id={`${id}-name`}
-          className="form-input"
-          value={name}
-          maxLength={VLAN_NAME_MAX + 1}
-          autoFocus={vlan !== null}
-          aria-invalid={!!nameError}
-          aria-describedby={`${id}-name-error`}
-          onChange={(e) => {
-            setName(e.target.value);
-            setServerErrors((prev) => ({ ...prev, name: '' }));
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-site`}>
+            Site
+          </label>
+          <select
+            id={`${id}-site`}
+            className="form-select"
+            value={idToSelect(siteId)}
+            aria-invalid={!!siteError}
+            aria-describedby={`${id}-site-help ${id}-site-error`}
+            onChange={(e) => {
+              setSiteId(selectToId(e.target.value));
+              setSiteError(undefined);
+            }}
+          >
+            <option value="">No site (global)</option>
+            {(sitesQ.data ?? []).map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <div className="form-help" id={`${id}-site-help`}>
+            A device&apos;s VLAN belongs to the record of its own site when there is one, otherwise to the global one.
+          </div>
+          <FieldError id={`${id}-site-error`}>{siteError}</FieldError>
+        </div>
+        <RecordKindSelect
+          id={`${id}-group`}
+          kind="vlan_group"
+          label="VLAN group"
+          noneLabel="No group"
+          value={groupId}
+          labelOf={(g) => `${String(g.name)} (${vidRangeLabel(g)})`}
+          help="A VLAN id is unique within its group and must be in the group's range."
+          error={serverErrors.vlan_group_id}
+          onChange={(v) => {
+            setGroupId(v);
+            setServerErrors((prev) => ({ ...prev, vlan_group_id: '' }));
           }}
         />
-        <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-site`}>
-          Site
-        </label>
-        <select
-          id={`${id}-site`}
-          className="form-select"
-          value={idToSelect(siteId)}
-          aria-invalid={!!siteError}
-          aria-describedby={`${id}-site-help ${id}-site-error`}
-          onChange={(e) => {
-            setSiteId(selectToId(e.target.value));
-            setSiteError(undefined);
+        <DescriptionInput
+          id={id}
+          value={description}
+          error={serverErrors.description}
+          onChange={(v) => {
+            setDescription(v);
+            setServerErrors((prev) => ({ ...prev, description: '' }));
           }}
-        >
-          <option value="">No site (global)</option>
-          {(sitesQ.data ?? []).map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-        </select>
-        <div className="form-help" id={`${id}-site-help`}>
-          A device&apos;s VLAN belongs to the record of its own site when there is one, otherwise to the global one.
-        </div>
-        <FieldError id={`${id}-site-error`}>{siteError}</FieldError>
-      </div>
-      <RecordKindSelect
-        id={`${id}-group`}
-        kind="vlan_group"
-        label="VLAN group"
-        noneLabel="No group"
-        value={groupId}
-        labelOf={(g) => `${String(g.name)} (${vidRangeLabel(g)})`}
-        help="A VLAN id is unique within its group and must be in the group's range."
-        error={serverErrors.vlan_group_id}
-        onChange={(v) => {
-          setGroupId(v);
-          setServerErrors((prev) => ({ ...prev, vlan_group_id: '' }));
-        }}
-      />
-      <DescriptionInput
-        id={id}
-        value={description}
-        error={serverErrors.description}
-        onChange={(v) => {
-          setDescription(v);
-          setServerErrors((prev) => ({ ...prev, description: '' }));
-        }}
-      />
-      <TenantSelect
-        id={`${id}-tenant`}
-        value={tenantId}
-        error={serverErrors.tenant_id}
-        onChange={(v) => {
-          setTenantId(v);
-          setServerErrors((prev) => ({ ...prev, tenant_id: '' }));
-        }}
-      />
+        />
+        <TenantSelect
+          id={`${id}-tenant`}
+          value={tenantId}
+          error={serverErrors.tenant_id}
+          onChange={(v) => {
+            setTenantId(v);
+            setServerErrors((prev) => ({ ...prev, tenant_id: '' }));
+          }}
+        />
+      </ModalForm>
     </Modal>
   );
 }

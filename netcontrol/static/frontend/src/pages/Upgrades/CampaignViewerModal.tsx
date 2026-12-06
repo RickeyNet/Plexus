@@ -21,6 +21,7 @@ import { AlertDialog } from '@/components/AlertDialog';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime, formatBackendTimestamp } from '@/lib/datetime';
+import { LOG_BUFFER_CAP, useBufferedLog } from '@/lib/logBuffer';
 
 import { DeviceUpgradeLogModal } from './DeviceUpgradeLogModal';
 import { PhaseConfirmModal } from './PhaseConfirmModal';
@@ -425,7 +426,8 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
     deviceId: number;
     ip: string;
   } | null>(null);
-  const [liveLines, setLiveLines] = useState<string[]>([]);
+  // Capped: a long campaign streams more events than anyone scrolls back through.
+  const { lines: liveLines, dropped: liveDropped, buffer: liveLog } = useBufferedLog<string>();
   const [liveStatuses, setLiveStatuses] = useState<
     Record<number, DeviceStatusUpdate>
   >({});
@@ -529,7 +531,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   if (campaignId !== prevCampaignId) {
     setPrevCampaignId(campaignId);
     setWsState('connecting');
-    setLiveLines([]);
+    liveLog.reset();
     setLiveStatuses({});
     setTransferProgress({});
     setShowAllOutput(false);
@@ -557,15 +559,16 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
       if (!msg || typeof msg !== 'object' || msg.type === 'ping') return;
 
       if (msg.type === 'replay_batch' && Array.isArray(msg.events)) {
-        const lines: string[] = [];
+        // A replay replaces whatever was shown.
+        liveLog.reset();
         for (const ev of msg.events) {
           if (ev.type !== 'upgrade_event') continue;
           if (typeof ev.message !== 'string' || !ev.message) continue;
           const ts = formatBackendTimestamp(ev.timestamp, '');
           const host = ev.host ? `${ev.host}: ` : '';
-          lines.push(`[${ts}] ${host}${ev.message}`);
+          liveLog.push(`[${ts}] ${host}${ev.message}`);
         }
-        setLiveLines(lines);
+        liveLog.flush();
         return;
       }
 
@@ -610,7 +613,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
       if (msg.type === 'upgrade_event' && typeof msg.message === 'string') {
         const ts = formatBackendTimestamp(msg.timestamp, '');
         const host = msg.host ? `${msg.host}: ` : '';
-        setLiveLines((prev) => [...prev, `[${ts}] ${host}${msg.message}`]);
+        liveLog.push(`[${ts}] ${host}${msg.message}`);
       }
     };
 
@@ -627,7 +630,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
         /* ignore */
       }
     };
-  }, [campaignId, qc]);
+  }, [campaignId, qc, liveLog]);
 
   const toggleSelect = (id: number, checked: boolean) => {
     setSelectedIds((prev) => {
@@ -1207,6 +1210,11 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                   </button>
                 )}
               </div>
+              {showAllOutput && liveDropped > 0 && (
+                <div style={{ fontSize: '0.85em', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+                  Showing the last {LOG_BUFFER_CAP.toLocaleString()} lines; {liveDropped.toLocaleString()} earlier lines are not shown.
+                </div>
+              )}
               <pre
                 style={{
                   background: 'var(--bg-secondary)',

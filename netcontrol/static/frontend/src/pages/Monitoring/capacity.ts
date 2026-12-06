@@ -60,6 +60,8 @@ export function fleetProjection(perHost: CapacityHostResult[]): TimeSeriesPoint[
 }
 
 export interface CapacityEstimate {
+  /** Unique per row: the host id, or the name for a row with no host id. */
+  key: string;
   hostname: string;
   currentValue: number;
   /** null when the host reaches the threshold too far out to date. */
@@ -73,6 +75,7 @@ export function thresholdEstimates(perHost: CapacityHostResult[]): CapacityEstim
     .flatMap((h) =>
       h.threshold_eta
         ? [{
+            key: h.host_id != null ? `host-${h.host_id}` : `name-${h.hostname}`,
             hostname: h.hostname,
             currentValue: h.threshold_eta.current_value,
             daysUntil: h.threshold_eta.days_until,

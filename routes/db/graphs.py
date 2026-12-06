@@ -571,6 +571,19 @@ async def delete_host_graph(host_graph_id: int) -> bool:
         await db.close()
 
 
+def _host_template_device_types(raw: object) -> list[str]:
+    """The device types a host template's stored ``device_types`` names,
+    lower-cased. Text that is not a JSON list, and entries that are not
+    text, are left out: an empty result matches every device."""
+    try:
+        parsed = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [d.strip().lower() for d in parsed if isinstance(d, str) and d.strip()]
+
+
 async def apply_graph_templates_to_host(host_id: int) -> list[dict]:
     """Auto-create host_graphs for a device based on matching host templates.
 
@@ -592,12 +605,9 @@ async def apply_graph_templates_to_host(host_id: int) -> list[dict]:
 
         wanted: list[tuple[int, str, str, str]] = []
         for ht in htemplates:
-            try:
-                dt_list = json.loads(ht.get("device_types", "[]"))
-            except json.JSONDecodeError, TypeError:
-                dt_list = []
+            dt_list = _host_template_device_types(ht.get("device_types"))
             # Empty list means "match all devices"
-            if dt_list and device_type not in [d.lower() for d in dt_list]:
+            if dt_list and device_type not in dt_list:
                 continue
 
             cursor3 = await db.execute(

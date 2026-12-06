@@ -75,7 +75,7 @@ export function SetBaselineModal({ onClose }: Props) {
     setConfigError(missingConfig ? 'Paste the intended configuration, or use the latest snapshot' : null);
     if (!hostId || missingConfig) return;
     create.mutate(
-      { host_id: hostId, name, config_text: configText },
+      { host_id: hostId, name: name.trim() || undefined, config_text: configText },
       {
         onSuccess: () => onClose(),
         onError: (err) => setFormError((err as Error).message),

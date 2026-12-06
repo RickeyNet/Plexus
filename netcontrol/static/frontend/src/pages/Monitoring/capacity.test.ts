@@ -60,6 +60,16 @@ describe('thresholdEstimates', () => {
     ];
     expect(thresholdEstimates(perHost).map((e) => e.hostname)).toEqual(['edge-d', 'edge-b', 'edge-a']);
   });
+
+  it('gives two hosts that share a name their own row key', () => {
+    const eta = { date: '2026-03-01', days_until: 28, current_value: 72 };
+    const rows = thresholdEstimates([
+      host('edge-a', { host_id: 4, threshold_eta: eta }),
+      host('edge-a', { host_id: 9, threshold_eta: eta }),
+      host('edge-a', { threshold_eta: eta }),
+    ]);
+    expect(rows.map((e) => e.key)).toEqual(['host-4', 'host-9', 'name-edge-a']);
+  });
 });
 
 describe('formatCapacityValue', () => {

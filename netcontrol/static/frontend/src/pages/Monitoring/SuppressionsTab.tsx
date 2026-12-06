@@ -88,7 +88,8 @@ export function SuppressionsTab() {
         </div>
       ))}
 
-      <CreateSuppressionModal isOpen={showCreate} onClose={() => setShowCreate(false)} />
+      {/* Mounted only while open: an empty form, and start and end times counted from now. */}
+      {showCreate && <CreateSuppressionModal isOpen onClose={() => setShowCreate(false)} />}
     </div>
   );
 }
@@ -128,6 +129,9 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
     setStartsError(startsErr);
     setEndsError(endsErr);
     if (startsErr || endsErr) return;
+    // UTC as "YYYY-MM-DD HH:MM:SS": the server stores the text and compares
+    // it as text with SQL datetime('now'), which has this form; an ISO
+    // "...T...Z" would sort after it on the same day.
     const data: SuppressionCreate = {
       name: name.trim(),
       starts_at: startsDate.toISOString().replace('T', ' ').slice(0, 19),

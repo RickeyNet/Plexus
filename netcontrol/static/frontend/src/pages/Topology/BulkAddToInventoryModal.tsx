@@ -109,6 +109,13 @@ export function BulkAddToInventoryModal({ isOpen, nodes, edges, onClose, onAdded
     });
   }
 
+  // Enter in a field submits too, so hold it to what the button allows.
+  function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (bulkAdd.isPending || progress) return;
+    void handleSubmit();
+  }
+
   async function handleSubmit() {
     if (noGroup || selected.size === 0) return;
     const grouping: BulkAddGrouping =
@@ -165,9 +172,9 @@ export function BulkAddToInventoryModal({ isOpen, nodes, edges, onClose, onAdded
           <>
             <button type="button" className="btn btn-secondary" onClick={onClose}>Cancel</button>
             <button
-              type="button"
+              type="submit"
+              form={`${fid}-form`}
               className="btn btn-primary"
-              onClick={handleSubmit}
               disabled={bulkAdd.isPending || noGroup || selected.size === 0}
             >
               {selected.size ? `Add ${selected.size} to inventory` : 'Add to inventory'}
@@ -199,7 +206,11 @@ export function BulkAddToInventoryModal({ isOpen, nodes, edges, onClose, onAdded
           </button>
         </p>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+        <form
+          id={`${fid}-form`}
+          onSubmit={handleFormSubmit}
+          style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
+        >
           <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
             Devices on the map that are not inventory hosts. Added hosts can be reached over SSH for route
             captures, config backups and path tracing. A device already in inventory (same AWS instance, serial,
@@ -270,6 +281,10 @@ export function BulkAddToInventoryModal({ isOpen, nodes, edges, onClose, onAdded
               onChange={(e) => {
                 setQuery(e.target.value);
                 setRowLimit(ROWS_PER_PAGE);
+              }}
+              // Enter in the filter narrows the list; it must not add the selection.
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault();
               }}
             />
             <button type="button" className="btn btn-sm btn-secondary" onClick={toggleAllShown} disabled={!shown.length}>
@@ -351,7 +366,7 @@ export function BulkAddToInventoryModal({ isOpen, nodes, edges, onClose, onAdded
             </div>
           )}
           {error && <Callout tone="danger">{error}</Callout>}
-        </div>
+        </form>
       )}
     </Modal>
   );

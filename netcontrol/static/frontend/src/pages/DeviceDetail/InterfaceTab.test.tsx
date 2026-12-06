@@ -166,6 +166,21 @@ describe('InterfaceTab', () => {
     expect(html).toContain('1 bps');
   });
 
+  it('reads interfaces from if_details sent as JSON text', () => {
+    const poll: MonitoringPoll = { hostname: 'sw-lab-02.example.com', if_details: JSON.stringify(POLL.if_details) };
+    const html = renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={poll} />);
+    expect(html).toContain('Gi1/0/1');
+    expect(html).toContain('Vlan10');
+  });
+
+  it('shows no interfaces, rather than failing, when if_details is not a list', () => {
+    for (const if_details of ['{"Gi1/0/1": "up"}', 'not json', { name: 'Gi1/0/1' }]) {
+      const poll = { hostname: 'sw-lab-02.example.com', if_details } as unknown as MonitoringPoll;
+      const html = renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={poll} />);
+      expect(html).not.toContain('Gi1/0/1');
+    }
+  });
+
   it('has no critical column without a host', () => {
     expect(render(BUCKETED)).not.toContain('<th>Critical</th>');
   });

@@ -185,11 +185,14 @@ export function JobsTab() {
         </div>
       )}
 
-      <LaunchJobModal
-        isOpen={showLaunch}
-        onClose={() => setShowLaunch(false)}
-        onLaunched={(jobId) => setViewJobId(jobId)}
-      />
+      {/* Mounted only while open, so each opening starts from an empty form. */}
+      {showLaunch && (
+        <LaunchJobModal
+          isOpen
+          onClose={() => setShowLaunch(false)}
+          onLaunched={(jobId) => setViewJobId(jobId)}
+        />
+      )}
       <JobOutputModal
         jobId={viewJobId}
         onClose={() => setViewJobId(null)}

@@ -15,10 +15,12 @@ import {
   appgateForm,
   catoForm,
   defaultOptionsFor,
+  fillEmptyNumbers,
   fmcForm,
   isSourceFormReady,
   joinOpnsenseCredential,
   merakiForm,
+  numberFieldValue,
   OPNSENSE_KEY_FIELD,
   OPNSENSE_SECRET_FIELD,
   opnsenseForm,
@@ -229,5 +231,30 @@ describe('scheduled collection fields', () => {
     expect(catoForm.toPayload(v).options).not.toHaveProperty('status_interval_seconds');
     expect(statusInterval('abc')).toBeNull();
     expect(statusInterval(' 90.4 ')).toBe(90);
+  });
+});
+
+describe('number fields', () => {
+  it('hold the number typed, or nothing while the field is empty', () => {
+    expect(numberFieldValue('7')).toBe(7);
+    expect(numberFieldValue('0')).toBe(0);
+    expect(numberFieldValue('')).toBe('');
+    expect(numberFieldValue('  ')).toBe('');
+  });
+
+  it('are saved as their lowest value when left empty', () => {
+    const fields = [
+      { name: 'requests_per_second', type: 'number', min: 1 },
+      { name: 'collect_interval_minutes', type: 'number' },
+      { name: 'name' },
+    ];
+    expect(
+      fillEmptyNumbers(fields, { requests_per_second: '', collect_interval_minutes: '', name: '' }),
+    ).toEqual({ requests_per_second: 1, collect_interval_minutes: 0, name: '' });
+    expect(fillEmptyNumbers(fields, { requests_per_second: 5, collect_interval_minutes: 0, name: 'Acme' })).toEqual({
+      requests_per_second: 5,
+      collect_interval_minutes: 0,
+      name: 'Acme',
+    });
   });
 });

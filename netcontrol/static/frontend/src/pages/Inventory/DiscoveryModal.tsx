@@ -20,6 +20,7 @@ import {
   groupLabel,
 } from '@/api/inventory';
 import { useObjectScope } from '@/lib/objectScope';
+import { chosenOrFirst } from '@/lib/selection';
 import { useCredentialChoice } from '@/lib/useCredentialChoice';
 
 import {
@@ -28,8 +29,10 @@ import {
   discoveryCredentialOptions,
   discoveredHostFacts,
   discoveredHostSshError,
+  NO_TARGET_GROUP_ERROR,
   type SnmpTestOutcome,
   snmpTestOutcome,
+  snmpTestTargetError,
 } from './helpers';
 import { SnmpTestResultCard } from './SnmpTestResultCard';
 
@@ -84,7 +87,10 @@ export function DiscoveryModal({ mode, group, groups, onClose }: Props) {
   // Discovered devices are onboarded into the target group: a limited
   // account picks from the groups it may change.
   const targetChoices = useObjectScope().writableGroups(groups);
-  const [groupId, setGroupId] = useState<number>(group?.id ?? targetChoices[0]?.id ?? 0);
+  // The first group until another is picked, read on each render so groups
+  // that load after the modal opened are picked up; 0 while there are none.
+  const [pickedGroupId, setGroupId] = useState<number | null>(group?.id ?? null);
+  const groupId = chosenOrFirst(pickedGroupId, targetChoices) ?? 0;
   const targetGroupId = isGlobal ? groupId : (group?.id ?? groupId);
   // The group remembers the credential its last scan or sync was run with:
   // preselected when it is in the user's list.
@@ -172,10 +178,16 @@ export function DiscoveryModal({ mode, group, groups, onClose }: Props) {
     setSshSummary(null);
     setSnmpWithheldNote('');
 
+    if (!targetGroupId) {
+      setError(NO_TARGET_GROUP_ERROR);
+      return;
+    }
+
     if (isGlobal && testOnly) {
       const targetIp = testTargetIp.trim();
-      if (!targetIp) {
-        setError('Target IP is required for SNMP test.');
+      const targetError = snmpTestTargetError(targetIp);
+      if (targetError) {
+        setError(targetError);
         return;
       }
       try {
@@ -327,6 +339,10 @@ export function DiscoveryModal({ mode, group, groups, onClose }: Props) {
   };
 
   const onboardSelected = async () => {
+    if (!targetGroupId) {
+      setError(NO_TARGET_GROUP_ERROR);
+      return;
+    }
     if (selectedSet.size === 0) {
       setError('Select at least one host to onboard.');
       return;
@@ -947,8 +963,6 @@ export function DiscoveryModal({ mode, group, groups, onClose }: Props) {
                   value={testTargetIp}
                   onChange={(e) => setTestTargetIp(e.target.value)}
                   placeholder="e.g. 10.0.0.1"
-                  pattern="^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$"
-                  title="Enter a valid IPv4 address"
                   required
                 />
                 <div className="form-help">

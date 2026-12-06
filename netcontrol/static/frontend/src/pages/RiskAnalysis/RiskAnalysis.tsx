@@ -16,17 +16,14 @@ import { QueryError } from '@/components/QueryError';
 import { SummaryStrip, type SummaryStripItem } from '@/components/SummaryStrip';
 import { changeTypeLabel } from '@/lib/changeTypes';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { parseJsonArray } from '@/lib/json';
 import { severityTone, toneColor } from '@/lib/severity';
+import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { AnalysisDetailModal } from './AnalysisDetailModal';
 import { NewAnalysisModal } from './NewAnalysisModal';
 import { OfflineAnalysisModal } from './OfflineAnalysisModal';
-import {
-  filterAnalyses,
-  parseJsonArray,
-  scorePercent,
-  targetLabel,
-} from './helpers';
+import { filterAnalyses, scorePercent, targetLabel } from './helpers';
 
 const LEVEL_FILTERS = [
   { value: '', label: 'All risk levels' },
@@ -121,16 +118,21 @@ export function RiskAnalysis() {
         </div>
       </div>
 
-      <NewAnalysisModal
-        isOpen={showNew}
-        onClose={() => setShowNew(false)}
-        onAnalyzed={(result) => showRunResult(result, setDetailId, confirm)}
-      />
-      <OfflineAnalysisModal
-        isOpen={showOffline}
-        onClose={() => setShowOffline(false)}
-        onAnalyzed={(result) => setDetailId(result.id)}
-      />
+      {/* Mounted only while open, so each opening starts from an empty form. */}
+      {showNew && (
+        <NewAnalysisModal
+          isOpen
+          onClose={() => setShowNew(false)}
+          onAnalyzed={(result) => showRunResult(result, setDetailId, confirm)}
+        />
+      )}
+      {showOffline && (
+        <OfflineAnalysisModal
+          isOpen
+          onClose={() => setShowOffline(false)}
+          onAnalyzed={(result) => setDetailId(result.id)}
+        />
+      )}
       <AnalysisDetailModal
         isOpen={detailId != null}
         onClose={() => setDetailId(null)}
@@ -197,6 +199,26 @@ function AnalysisList({
   onView: (id: number) => void;
   onNew: () => void;
 }) {
+  const { confirm, alert } = useDialogs();
+  const remove = useDeleteRiskAnalysis();
+  const deleting = usePendingKeys<number>();
+
+  const handleDelete = async (a: RiskAnalysisRow) => {
+    const ok = await confirm({
+      title: 'Delete risk analysis',
+      message: `Delete risk analysis #${a.id} · ${targetLabel(a)}?`,
+      confirmLabel: 'Delete',
+    });
+    if (!ok) return;
+    await deleting.run(a.id, async () => {
+      try {
+        await remove.mutateAsync(a.id);
+      } catch (e) {
+        void alert({ message: (e as Error).message, variant: 'error' });
+      }
+    });
+  };
+
   if (error) {
     return <QueryError what="risk analyses" error={error} onRetry={onRetry} isRetrying={isRetrying} />;
   }
@@ -217,15 +239,29 @@ function AnalysisList({
   return (
     <div className="stack stack-sm">
       {items.map((a) => (
-        <AnalysisRow key={a.id} analysis={a} onView={() => onView(a.id)} />
+        <AnalysisRow
+          key={a.id}
+          analysis={a}
+          deleting={deleting.isPending(a.id)}
+          onView={() => onView(a.id)}
+          onDelete={() => void handleDelete(a)}
+        />
       ))}
     </div>
   );
 }
 
-function AnalysisRow({ analysis, onView }: { analysis: RiskAnalysisRow; onView: () => void }) {
-  const { confirm, alert } = useDialogs();
-  const remove = useDeleteRiskAnalysis();
+function AnalysisRow({
+  analysis,
+  deleting,
+  onView,
+  onDelete,
+}: {
+  analysis: RiskAnalysisRow;
+  deleting: boolean;
+  onView: () => void;
+  onDelete: () => void;
+}) {
   const color = toneColor(severityTone(analysis.risk_level));
   const percent = scorePercent(analysis.risk_score);
   const areas = parseJsonArray<string>(analysis.affected_areas);
@@ -273,22 +309,7 @@ function AnalysisRow({ analysis, onView }: { analysis: RiskAnalysisRow; onView: 
           <button className="btn btn-sm btn-secondary" onClick={onView}>
             Details
           </button>
-          <DeleteButton
-            busy={remove.isPending}
-            onClick={async () => {
-              const ok = await confirm({
-                title: 'Delete risk analysis',
-                message: `Delete risk analysis #${analysis.id} · ${targetLabel(analysis)}?`,
-                confirmLabel: 'Delete',
-              });
-              if (!ok) return;
-              remove.mutate(analysis.id, {
-                onError: (e) => {
-                  void alert({ message: (e as Error).message, variant: 'error' });
-                },
-              });
-            }}
-          />
+          <DeleteButton busy={deleting} onClick={onDelete} />
         </div>
       </div>
       <div style={{ marginTop: '0.5rem', fontSize: '0.85em', color: 'var(--text-muted)' }}>

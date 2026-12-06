@@ -6,6 +6,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { TimeSeriesChart, BarChart } from '@/lib/echart';
+import { parseJsonArray } from '@/lib/json';
 import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { useAuthStatus } from '@/api/auth';
@@ -650,18 +651,10 @@ function mergeInterfaces(
   latest: InterfaceTimeSeriesEntry[],
   latestPoll: MonitoringPoll | null,
 ): MergedInterface[] {
-  let pollInterfaces: PollIfDetail[] = [];
-  if (latestPoll) {
-    try {
-      const raw =
-        typeof latestPoll.if_details === 'string'
-          ? JSON.parse(latestPoll.if_details || '[]')
-          : latestPoll.if_details || [];
-      pollInterfaces = raw as PollIfDetail[];
-    } catch {
-      pollInterfaces = [];
-    }
-  }
+  // Stored as JSON text or sent parsed; anything but a list reads as no interfaces.
+  const details = latestPoll?.if_details;
+  const pollInterfaces: PollIfDetail[] =
+    typeof details === 'string' ? parseJsonArray<PollIfDetail>(details) : Array.isArray(details) ? details : [];
 
   const ifMap = new Map<string, MergedInterface>();
   pollInterfaces.forEach((iface) => {

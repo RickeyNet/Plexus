@@ -15,6 +15,7 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import {
   countObjects,
   FIELD_TYPE_LABELS,
@@ -52,6 +53,7 @@ function removalMessage(removed: ObjectType[], affected: number | null): string 
  */
 export function CustomFieldModal({ field, onClose }: { field: CustomField | null; onClose: () => void }) {
   const id = useId();
+  const formId = `${id}-form`;
   const isCreate = field === null;
   const { confirm } = useDialogs();
   const create = useCreateCustomField();
@@ -162,188 +164,190 @@ export function CustomFieldModal({ field, onClose }: { field: CustomField | null
           primaryLabel={isCreate ? 'Create field' : 'Save field'}
           primaryBusy={busy}
           primaryBusyLabel="Saving…"
-          onPrimary={() => void submit()}
+          formId={formId}
         />
       }
     >
-      {failure && (
-        <Callout tone="danger" title="The field was not saved">
-          {failure} Check the fields and try again.
-        </Callout>
-      )}
+      <ModalForm id={formId} onSubmit={() => void submit()} disabled={busy}>
+        {failure && (
+          <Callout tone="danger" title="The field was not saved">
+            {failure} Check the fields and try again.
+          </Callout>
+        )}
 
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-label`}>
-          Label
-        </label>
-        <input
-          id={`${id}-label`}
-          className="form-input"
-          value={label}
-          maxLength={100}
-          autoFocus
-          aria-invalid={!!shown('label')}
-          aria-describedby={`${id}-label-error`}
-          onChange={(e) => setLabel(e.target.value)}
-          onBlur={() => touch('label')}
-        />
-        <FieldError id={`${id}-label-error`}>{shown('label')}</FieldError>
-      </div>
-
-      <FormRow>
-        <div className="form-group" style={{ flex: '1 1 14rem' }}>
-          <label className="form-label" htmlFor={`${id}-key`}>
-            Key
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-label`}>
+            Label
           </label>
           <input
-            id={`${id}-key`}
+            id={`${id}-label`}
             className="form-input"
-            style={{ fontFamily: 'var(--font-mono)' }}
-            value={effectiveKey}
-            readOnly={!isCreate}
-            spellCheck={false}
-            autoComplete="off"
-            maxLength={50}
-            aria-invalid={!!shown('key')}
-            aria-describedby={`${id}-key-help ${id}-key-error`}
-            onChange={(e) => {
-              setKey(e.target.value);
-              setKeyEdited(true);
-            }}
-            onBlur={() => touch('key')}
+            value={label}
+            maxLength={100}
+            autoFocus
+            aria-invalid={!!shown('label')}
+            aria-describedby={`${id}-label-error`}
+            onChange={(e) => setLabel(e.target.value)}
+            onBlur={() => touch('label')}
           />
-          <div className="form-help" id={`${id}-key-help`}>
-            {isCreate
-              ? 'Used in the API and in filters (cf.<key>). Lowercase letters, digits and _. It cannot change later.'
-              : 'The key cannot change after the field is created.'}
-          </div>
-          <FieldError id={`${id}-key-error`}>{shown('key')}</FieldError>
+          <FieldError id={`${id}-label-error`}>{shown('label')}</FieldError>
         </div>
 
-        <div className="form-group" style={{ flex: '1 1 12rem' }}>
-          <label className="form-label" htmlFor={`${id}-type`}>
-            Type
-          </label>
-          <select
-            id={`${id}-type`}
-            className="form-select"
-            value={fieldType}
-            disabled={!isCreate}
-            aria-describedby={isCreate ? undefined : `${id}-type-help`}
-            onChange={(e) => {
-              setFieldType(e.target.value as FieldType);
-              setDefaultValue('');
-            }}
-          >
-            {FIELD_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {FIELD_TYPE_LABELS[t]}
-              </option>
-            ))}
-          </select>
-          {!isCreate && (
-            <div className="form-help" id={`${id}-type-help`}>
-              The type cannot change after the field is created.
-            </div>
-          )}
-        </div>
-      </FormRow>
-
-      <fieldset className="form-group fieldset-plain" aria-describedby={`${id}-types-error`}>
-        <legend className="form-label">Applies to</legend>
-        <div className="form-check-row" style={{ marginBottom: 0 }}>
-          {OBJECT_TYPES.map((type) => (
-            <label key={type} className="form-check">
-              <input
-                type="checkbox"
-                checked={objectTypes.includes(type)}
-                onChange={(e) => toggleType(type, e.target.checked)}
-              />
-              <span>{OBJECT_TYPE_LABELS[type].title}</span>
+        <FormRow>
+          <div className="form-group" style={{ flex: '1 1 14rem' }}>
+            <label className="form-label" htmlFor={`${id}-key`}>
+              Key
             </label>
-          ))}
-        </div>
-        {!isCreate && (
-          <div className="form-help">Clearing a type deletes the values this field holds on objects of that type.</div>
-        )}
-        <FieldError id={`${id}-types-error`}>{shown('object_types')}</FieldError>
-      </fieldset>
+            <input
+              id={`${id}-key`}
+              className="form-input"
+              style={{ fontFamily: 'var(--font-mono)' }}
+              value={effectiveKey}
+              readOnly={!isCreate}
+              spellCheck={false}
+              autoComplete="off"
+              maxLength={50}
+              aria-invalid={!!shown('key')}
+              aria-describedby={`${id}-key-help ${id}-key-error`}
+              onChange={(e) => {
+                setKey(e.target.value);
+                setKeyEdited(true);
+              }}
+              onBlur={() => touch('key')}
+            />
+            <div className="form-help" id={`${id}-key-help`}>
+              {isCreate
+                ? 'Used in the API and in filters (cf.<key>). Lowercase letters, digits and _. It cannot change later.'
+                : 'The key cannot change after the field is created.'}
+            </div>
+            <FieldError id={`${id}-key-error`}>{shown('key')}</FieldError>
+          </div>
 
-      {fieldType === 'select' && (
+          <div className="form-group" style={{ flex: '1 1 12rem' }}>
+            <label className="form-label" htmlFor={`${id}-type`}>
+              Type
+            </label>
+            <select
+              id={`${id}-type`}
+              className="form-select"
+              value={fieldType}
+              disabled={!isCreate}
+              aria-describedby={isCreate ? undefined : `${id}-type-help`}
+              onChange={(e) => {
+                setFieldType(e.target.value as FieldType);
+                setDefaultValue('');
+              }}
+            >
+              {FIELD_TYPES.map((t) => (
+                <option key={t} value={t}>
+                  {FIELD_TYPE_LABELS[t]}
+                </option>
+              ))}
+            </select>
+            {!isCreate && (
+              <div className="form-help" id={`${id}-type-help`}>
+                The type cannot change after the field is created.
+              </div>
+            )}
+          </div>
+        </FormRow>
+
+        <fieldset className="form-group fieldset-plain" aria-describedby={`${id}-types-error`}>
+          <legend className="form-label">Applies to</legend>
+          <div className="form-check-row" style={{ marginBottom: 0 }}>
+            {OBJECT_TYPES.map((type) => (
+              <label key={type} className="form-check">
+                <input
+                  type="checkbox"
+                  checked={objectTypes.includes(type)}
+                  onChange={(e) => toggleType(type, e.target.checked)}
+                />
+                <span>{OBJECT_TYPE_LABELS[type].title}</span>
+              </label>
+            ))}
+          </div>
+          {!isCreate && (
+            <div className="form-help">Clearing a type deletes the values this field holds on objects of that type.</div>
+          )}
+          <FieldError id={`${id}-types-error`}>{shown('object_types')}</FieldError>
+        </fieldset>
+
+        {fieldType === 'select' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-choices`}>
+              Choices
+            </label>
+            <textarea
+              id={`${id}-choices`}
+              className="form-textarea"
+              rows={4}
+              value={choicesText}
+              aria-invalid={!!shown('choices')}
+              aria-describedby={`${id}-choices-help ${id}-choices-error`}
+              onChange={(e) => setChoicesText(e.target.value)}
+              onBlur={() => touch('choices')}
+            />
+            <div className="form-help" id={`${id}-choices-help`}>
+              One per line. Removing a choice keeps the values already set until that object is next saved.
+            </div>
+            <FieldError id={`${id}-choices-error`}>{shown('choices')}</FieldError>
+          </div>
+        )}
+
+        <div onBlur={() => touch('default_value')}>
+          <CustomFieldInput
+            field={defaultField}
+            value={defaultValue}
+            error={shown('default_value')}
+            onChange={(v) => setDefaultValue(v === '' ? '' : String(v))}
+          />
+        </div>
+
+        <FormRow>
+          <div className="form-group" style={{ flex: '0 1 10rem' }}>
+            <label className="form-label" htmlFor={`${id}-order`}>
+              Order
+            </label>
+            <input
+              id={`${id}-order`}
+              className="form-input"
+              type="number"
+              step={1}
+              value={order}
+              aria-describedby={`${id}-order-help`}
+              onChange={(e) => setOrder(e.target.value)}
+            />
+            <div className="form-help" id={`${id}-order-help`}>
+              Lower numbers show first.
+            </div>
+          </div>
+          <CheckboxField
+            inRow
+            label="Required"
+            checked={required}
+            onChange={setRequired}
+            help={required ? 'Saving an object needs a value or a default. Existing objects stay as they are until then.' : undefined}
+          />
+        </FormRow>
+
         <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-choices`}>
-            Choices
+          <label className="form-label" htmlFor={`${id}-description`}>
+            Help text (optional)
           </label>
           <textarea
-            id={`${id}-choices`}
+            id={`${id}-description`}
             className="form-textarea"
-            rows={4}
-            value={choicesText}
-            aria-invalid={!!shown('choices')}
-            aria-describedby={`${id}-choices-help ${id}-choices-error`}
-            onChange={(e) => setChoicesText(e.target.value)}
-            onBlur={() => touch('choices')}
+            rows={2}
+            value={description}
+            maxLength={500}
+            aria-describedby={`${id}-description-help`}
+            onChange={(e) => setDescription(e.target.value)}
           />
-          <div className="form-help" id={`${id}-choices-help`}>
-            One per line. Removing a choice keeps the values already set until that object is next saved.
-          </div>
-          <FieldError id={`${id}-choices-error`}>{shown('choices')}</FieldError>
-        </div>
-      )}
-
-      <div onBlur={() => touch('default_value')}>
-        <CustomFieldInput
-          field={defaultField}
-          value={defaultValue}
-          error={shown('default_value')}
-          onChange={(v) => setDefaultValue(v === '' ? '' : String(v))}
-        />
-      </div>
-
-      <FormRow>
-        <div className="form-group" style={{ flex: '0 1 10rem' }}>
-          <label className="form-label" htmlFor={`${id}-order`}>
-            Order
-          </label>
-          <input
-            id={`${id}-order`}
-            className="form-input"
-            type="number"
-            step={1}
-            value={order}
-            aria-describedby={`${id}-order-help`}
-            onChange={(e) => setOrder(e.target.value)}
-          />
-          <div className="form-help" id={`${id}-order-help`}>
-            Lower numbers show first.
+          <div className="form-help" id={`${id}-description-help`}>
+            Shown under the input.
           </div>
         </div>
-        <CheckboxField
-          inRow
-          label="Required"
-          checked={required}
-          onChange={setRequired}
-          help={required ? 'Saving an object needs a value or a default. Existing objects stay as they are until then.' : undefined}
-        />
-      </FormRow>
-
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-description`}>
-          Help text (optional)
-        </label>
-        <textarea
-          id={`${id}-description`}
-          className="form-textarea"
-          rows={2}
-          value={description}
-          maxLength={500}
-          aria-describedby={`${id}-description-help`}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-        <div className="form-help" id={`${id}-description-help`}>
-          Shown under the input.
-        </div>
-      </div>
+      </ModalForm>
     </Modal>
   );
 }

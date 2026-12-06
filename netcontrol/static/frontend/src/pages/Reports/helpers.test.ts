@@ -1,6 +1,30 @@
 import { describe, expect, it } from 'vitest';
 
-import { artifactTypeLabel, columnLabel, partialPeriodNote, reportTypeLabel } from './helpers';
+import { artifactTypeLabel, columnLabel, parseCircuitAmounts, partialPeriodNote, reportTypeLabel } from './helpers';
+
+describe('parseCircuitAmounts', () => {
+  it('reads the billing figures, zero included', () => {
+    expect(parseCircuitAmounts({ commit: '100000000', burst: '0', cost: '2.5' })).toEqual({
+      ok: true,
+      values: { commit_rate_bps: 100_000_000, burst_limit_bps: 0, cost_per_mbps: 2.5 },
+    });
+  });
+
+  it('names each field that is blank, not a number or negative instead of saving 0', () => {
+    expect(parseCircuitAmounts({ commit: '', burst: '1e3x', cost: '-1' })).toEqual({
+      ok: false,
+      errors: {
+        commit: 'Enter a commit rate of 0 or more',
+        burst: 'Enter a burst limit of 0 or more',
+        cost: 'Enter a cost of 0 or more',
+      },
+    });
+    expect(parseCircuitAmounts({ commit: '10', burst: '20', cost: 'abc' })).toEqual({
+      ok: false,
+      errors: { cost: 'Enter a cost of 0 or more' },
+    });
+  });
+});
 
 describe('partialPeriodNote', () => {
   it('is empty for a period covered from its start', () => {

@@ -28,13 +28,16 @@ export function GraphTreeFormModal({ mode, treeId, onClose }: Props) {
   const [nameError, setNameError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  // Seed form fields from mode / loaded tree data; re-seed when either changes.
-  const [prevSeed, setPrevSeed] = useState<{ mode: typeof mode; data: typeof query.data }>({
+  // Seed form fields from mode / tree / loaded tree data; re-seed when any
+  // changes. The snapshot starts without data so a tree already cached at
+  // mount still fills the form.
+  const [prevSeed, setPrevSeed] = useState<{ mode: typeof mode; id: number | null; data: typeof query.data }>({
     mode,
-    data: query.data,
+    id: treeId,
+    data: undefined,
   });
-  if (prevSeed.mode !== mode || prevSeed.data !== query.data) {
-    setPrevSeed({ mode, data: query.data });
+  if (prevSeed.mode !== mode || prevSeed.id !== treeId || prevSeed.data !== query.data) {
+    setPrevSeed({ mode, id: treeId, data: query.data });
     setNameError(null);
     setSaveError(null);
     if (mode === 'create') {

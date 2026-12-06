@@ -4,6 +4,7 @@ import type {
   GraphTreeNodeType,
   HostGraph,
 } from '@/api/graphTemplates';
+import { parseJsonArray } from '@/lib/json';
 import { descendantIdsOf, treeOrder, type TreeEntry } from '@/lib/tree';
 
 // ── Data series choices ─────────────────────────────────────────────────────
@@ -74,11 +75,21 @@ export function withCurrentOption(
 
 /** A host template's `device_types` JSON array; empty when missing or malformed. */
 export function parseDeviceTypes(raw?: string | null): string[] {
+  return parseJsonArray(raw).filter((v): v is string => typeof v === 'string');
+}
+
+/**
+ * Whether a stored `device_types` is something other than a JSON list of
+ * names, which `parseDeviceTypes` reads as an empty or shorter list. The
+ * form says so, as a save writes the list it shows in its place.
+ */
+export function deviceTypesUnreadable(raw?: string | null): boolean {
+  if (!raw?.trim()) return false;
   try {
-    const parsed: unknown = JSON.parse(raw || '[]');
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
+    const parsed: unknown = JSON.parse(raw);
+    return !Array.isArray(parsed) || parsed.some((v) => typeof v !== 'string');
   } catch {
-    return [];
+    return true;
   }
 }
 

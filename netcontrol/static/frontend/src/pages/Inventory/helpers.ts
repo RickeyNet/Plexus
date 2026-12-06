@@ -9,6 +9,8 @@ import type {
 import { credentialIdFromChoice, SETTINGS_SERVICE_CREDENTIAL } from '@/lib/credentialChoice';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { isEmptyDeviceFilter, matchesDeviceFilter } from '@/lib/deviceModel';
+import { parseIpNetwork } from '@/lib/ipNetwork';
+import { parseJsonArray } from '@/lib/json';
 import { descendantIdsOf, treeOrder } from '@/lib/tree';
 
 const groupIdOf = (g: InventoryGroupFull) => g.id;
@@ -138,6 +140,18 @@ export function applyGroupOrder(groups: InventoryGroupFull[], orderedIds: number
   return treeSort(groups, (a, b) => rank(a) - rank(b));
 }
 
+/**
+ * `order` with `dragId` moved to just before `overId`, or null when `overId`
+ * is not in `order` (an order saved before the target group existed), so the
+ * drop changes nothing rather than moving the group to the front.
+ */
+export function moveIdBefore(order: number[], dragId: number, overId: number): number[] | null {
+  const without = order.filter((id) => id !== dragId);
+  const overIdx = without.indexOf(overId);
+  if (overIdx < 0) return null;
+  return [...without.slice(0, overIdx), dragId, ...without.slice(overIdx)];
+}
+
 /** The ids of a group's sub-groups at any depth (not the group itself). */
 export function descendantIds(groups: InventoryGroupFull[], groupId: number): Set<number> {
   return descendantIdsOf(groups, groupIdOf, groupParent, groupId);
@@ -207,7 +221,8 @@ export function loadCollapsedSet(): Set<number> {
   try {
     const raw = localStorage.getItem(COLLAPSED_KEY);
     if (!raw) return new Set();
-    return new Set((JSON.parse(raw) as unknown[]).map((v) => Number(v)));
+    // Hand-edited or older values may hold other shapes; keep only real ids.
+    return new Set(parseJsonArray(raw).map((v) => Number(v)).filter(Number.isFinite));
   } catch {
     return new Set();
   }
@@ -354,4 +369,19 @@ export function snmpTestOutcome(response: SnmpTestResponse): SnmpTestOutcome {
 export function componentsNote(count: number): string {
   if (count <= 0) return '';
   return ` Stored ${count} hardware component${count === 1 ? '' : 's'}.`;
+}
+
+/** Shown when a discovery is started with no inventory group to put the devices in. */
+export const NO_TARGET_GROUP_ERROR =
+  'Choose the inventory group for the discovered devices. If the list is empty, create a group first.';
+
+/** Why the SNMP test target is refused, or null when it is a single IPv4 address. */
+export function snmpTestTargetError(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed) return 'Target IP is required for SNMP test.';
+  const net = parseIpNetwork(trimmed);
+  if (!net || net.version !== 4 || trimmed.includes('/')) {
+    return 'Enter a single IPv4 address, for example 192.0.2.10.';
+  }
+  return null;
 }

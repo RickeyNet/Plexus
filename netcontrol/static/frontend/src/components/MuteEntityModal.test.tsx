@@ -54,6 +54,19 @@ describe('MuteEntityModal', () => {
     expect(isMuteReasonValid('x'.repeat(500))).toBe(true);
   });
 
+  it('submits through a form so Enter in the reason mutes', () => {
+    const html = render(DEVICE);
+    const formId = /<form [^>]*id="([^"]+)"/.exec(html)?.[1];
+    expect(formId).toBeTruthy();
+    const mute = muteButton(html);
+    expect(mute).toContain('type="submit"');
+    expect(mute).toContain(`form="${formId}"`);
+    // Every other button in the dialog must not submit the form.
+    const others = [...html.matchAll(/<button ([^>]*)>/g)].map((m) => m[1]).filter((a) => !a.includes('form='));
+    expect(others.length).toBeGreaterThan(0);
+    for (const attrs of others) expect(attrs).toContain('type="button"');
+  });
+
   it('hides the site choice when the target has no site', () => {
     const withSite = render(DEVICE);
     expect(withSite).toContain('This device only');

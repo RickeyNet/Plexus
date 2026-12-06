@@ -53,19 +53,6 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
     [riskAnalyses.data],
   );
 
-  const reset = () => {
-    setName('');
-    setDescription('');
-    setGroupId('');
-    setCredentialId('');
-    setChangeType('template');
-    setTemplateId('');
-    setRiskAnalysisId('');
-    setCommands('');
-    setErrors({});
-    setSaveError(null);
-  };
-
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setSaveError(null);
@@ -94,7 +81,7 @@ export function NewDeploymentModal({ isOpen, onClose, onCreated }: Props) {
       },
       {
         onSuccess: (result) => {
-          reset();
+          // The parent unmounts the modal on close, which clears the form.
           onClose();
           onCreated(result.id);
         },

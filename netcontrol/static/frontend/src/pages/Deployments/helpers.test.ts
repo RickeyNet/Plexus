@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import type { Deployment } from '@/api/deployments';
+import type { Deployment, DeploymentCheckpoint } from '@/api/deployments';
 
 import {
   canDelete,
@@ -8,7 +8,11 @@ import {
   canRollback,
   commandCount,
   filterDeployments,
+  formatMetricValue,
   isApprovalBlocking,
+  pendingRowAction,
+  rowActionKey,
+  verificationMetricRows,
 } from './helpers';
 
 const make = (over: Partial<Deployment>): Deployment =>
@@ -90,5 +94,79 @@ describe('filterDeployments', () => {
   it('status and query compose', () => {
     const r = filterDeployments(items, { query: 'lab', status: 'planning' });
     expect(r.map((d) => d.id)).toEqual([3]);
+  });
+});
+
+describe('pendingRowAction', () => {
+  const pendingOf = (...keys: string[]) => (key: string) => keys.includes(key);
+
+  it('names the action in flight on that row only', () => {
+    const isPending = pendingOf(rowActionKey('rollback', 3));
+    expect(pendingRowAction(3, isPending)).toBe('rollback');
+    expect(pendingRowAction(30, isPending)).toBeNull();
+    expect(pendingRowAction(4, isPending)).toBeNull();
+  });
+
+  it('is null for an idle row', () => {
+    expect(pendingRowAction(1, pendingOf())).toBeNull();
+  });
+});
+
+describe('formatMetricValue', () => {
+  it('formats numbers and numeric strings to one decimal', () => {
+    expect(formatMetricValue(12.34, 'N/A')).toBe('12.3');
+    expect(formatMetricValue('7.25', 'N/A')).toBe('7.3');
+  });
+
+  it('falls back for missing or non-numeric values', () => {
+    for (const v of [null, undefined, '', '  ', 'high', {}, [], true, Number.NaN]) {
+      expect(formatMetricValue(v, 'N/A')).toBe('N/A');
+    }
+  });
+
+  it('signs a delta when asked', () => {
+    expect(formatMetricValue(2, '-', true)).toBe('+2.0');
+    expect(formatMetricValue(0, '-', true)).toBe('+0.0');
+    expect(formatMetricValue('-1.5', '-', true)).toBe('-1.5');
+    expect(formatMetricValue(null, '-', true)).toBe('-');
+  });
+});
+
+describe('verificationMetricRows', () => {
+  const check = (over: Partial<DeploymentCheckpoint>): DeploymentCheckpoint => ({
+    id: 1,
+    deployment_id: 1,
+    phase: 'verify',
+    check_type: 'metric_health',
+    status: 'passed',
+    hostname: 'edge-sw-01',
+    ip_address: '192.0.2.10',
+    ...over,
+  });
+
+  it('renders a metric the server stored as a string', () => {
+    const rows = verificationMetricRows([
+      check({
+        result: JSON.stringify({
+          details: [{ metric: 'cpu', pre: '10.04', post: 12, delta: '1.96', concern: false }],
+        }),
+      }),
+    ]);
+    expect(rows).toEqual([
+      { host: 'edge-sw-01', metric: 'cpu', pre: '10.0', post: '12.0', delta: '+2.0', concern: false },
+    ]);
+  });
+
+  it('skips other checks and results that are not a details list', () => {
+    const rows = verificationMetricRows([
+      check({ check_type: 'reachability', result: JSON.stringify({ details: [{ metric: 'x' }] }) }),
+      check({ result: 'not json' }),
+      check({ result: 'null' }),
+      check({ result: JSON.stringify({ details: 'cpu' }) }),
+      check({ result: JSON.stringify({ details: [null, { metric: 'mem', concern: true }] }), hostname: null }),
+    ]);
+    expect(rows).toEqual([
+      { host: '192.0.2.10', metric: 'mem', pre: 'N/A', post: 'N/A', delta: '-', concern: true },
+    ]);
   });
 });

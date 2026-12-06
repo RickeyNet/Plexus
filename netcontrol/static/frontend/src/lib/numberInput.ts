@@ -16,3 +16,16 @@ export function parseBoundedInt(
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, n));
 }
+
+/**
+ * Parse the text of a decimal field that must hold a number: the number, or
+ * null when the text is blank, not a finite number, or below `min`. Unlike
+ * `parseFloat(text) || 0` it does not turn junk ("12abc", "") into a value,
+ * so the caller can refuse the save and say which field is wrong.
+ */
+export function parseFiniteNumber(text: string, min = -Infinity): number | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= min ? n : null;
+}

@@ -19,6 +19,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import {
@@ -245,155 +246,157 @@ function ConnectionModal({ connection, onClose }: ConnectionModalProps) {
           primaryLabel={connection ? 'Save connection' : 'Add connection'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={submit}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="connection" message={failure} />
-      <div className="form-row">
-        <div style={{ flex: '2 1 14rem' }} onBlur={() => touch('name')}>
-          <TextField
-            id={`${id}-name`}
-            label="Name"
-            value={draft.name}
-            max={SYNC_NAME_MAX}
-            autoFocus
-            error={shown('name')}
-            onChange={(name) => set({ name })}
-          />
-        </div>
-        <div className="form-group" style={{ flex: '1 1 10rem' }}>
-          <label className="form-label" htmlFor={`${id}-kind`}>
-            System
-          </label>
-          <select
-            id={`${id}-kind`}
-            className="form-select"
-            value={draft.kind}
-            disabled={!!connection?.job_count}
-            onChange={(e) => selectKind(e.target.value as SyncKind)}
-          >
-            {(Object.keys(KIND_LABEL) as SyncKind[]).map((k) => (
-              <option key={k} value={k}>
-                {KIND_LABEL[k]}
-              </option>
-            ))}
-          </select>
-          {kindInfo && <div className="form-help">{kindInfo.notes}</div>}
-        </div>
-      </div>
-      <div onBlur={() => touch('base_url')}>
-        <TextField
-          id={`${id}-url`}
-          label="Address"
-          value={draft.base_url}
-          max={500}
-          placeholder="https://netbox.example.com"
-          help="The https address of the instance (a path prefix is allowed). Credentials never go in the address."
-          error={shown('base_url')}
-          onChange={(base_url) => set({ base_url })}
-        />
-      </div>
-      <div className="form-row">
-        <div className="form-group" style={{ flex: '1 1 12rem' }}>
-          <label className="form-label" htmlFor={`${id}-auth`}>
-            Sign-in
-          </label>
-          <select
-            id={`${id}-auth`}
-            className="form-select"
-            value={draft.auth_type}
-            onChange={(e) => set({ auth_type: e.target.value as SyncConnectionInput['auth_type'] })}
-          >
-            {authTypes.map((a) => (
-              <option key={a} value={a}>
-                {AUTH_LABEL[a] ?? a}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="form-group" style={{ flex: '1 1 14rem' }}>
-          <label className="form-label" htmlFor={`${id}-cred`}>
-            Service credential
-          </label>
-          <select
-            id={`${id}-cred`}
-            className="form-select"
-            value={draft.credential_id ?? ''}
-            aria-invalid={!!shown('credential_id')}
-            aria-describedby={`${id}-cred-help ${id}-cred-error`}
-            onChange={(e) => set({ credential_id: e.target.value ? Number(e.target.value) : null })}
-            onBlur={() => touch('credential_id')}
-          >
-            <option value="">Pick a credential</option>
-            {(credentials.data || []).map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-                {c.username ? ` (${c.username})` : ''}
-              </option>
-            ))}
-          </select>
-          <div className="form-help" id={`${id}-cred-help`}>
-            {draft.auth_type === 'token'
-              ? 'The API token is the credential’s password.'
-              : draft.auth_type === 'oauth'
-                ? 'The client id is the credential’s username, the client secret its password.'
-                : 'The credential’s username and password.'}
+      <ModalForm id={`${id}-form`} onSubmit={submit} disabled={save.isPending}>
+        <SaveFailure what="connection" message={failure} />
+        <div className="form-row">
+          <div style={{ flex: '2 1 14rem' }} onBlur={() => touch('name')}>
+            <TextField
+              id={`${id}-name`}
+              label="Name"
+              value={draft.name}
+              max={SYNC_NAME_MAX}
+              autoFocus
+              error={shown('name')}
+              onChange={(name) => set({ name })}
+            />
           </div>
-          <FieldError id={`${id}-cred-error`}>{shown('credential_id')}</FieldError>
+          <div className="form-group" style={{ flex: '1 1 10rem' }}>
+            <label className="form-label" htmlFor={`${id}-kind`}>
+              System
+            </label>
+            <select
+              id={`${id}-kind`}
+              className="form-select"
+              value={draft.kind}
+              disabled={!!connection?.job_count}
+              onChange={(e) => selectKind(e.target.value as SyncKind)}
+            >
+              {(Object.keys(KIND_LABEL) as SyncKind[]).map((k) => (
+                <option key={k} value={k}>
+                  {KIND_LABEL[k]}
+                </option>
+              ))}
+            </select>
+            {kindInfo && <div className="form-help">{kindInfo.notes}</div>}
+          </div>
         </div>
-      </div>
-      <div className="form-row">
-        <div className="form-group" style={{ flex: '0 1 10rem' }}>
-          <label className="form-label" htmlFor={`${id}-timeout`}>
-            Timeout (seconds)
-          </label>
-          <input
-            id={`${id}-timeout`}
-            type="number"
-            className="form-input"
-            min={TIMEOUT_MIN}
-            max={TIMEOUT_MAX}
-            value={draft.timeout_seconds}
-            aria-invalid={!!shown('timeout_seconds')}
-            aria-describedby={`${id}-timeout-error`}
-            onChange={(e) => set({ timeout_seconds: Number(e.target.value) })}
-            onBlur={() => touch('timeout_seconds')}
+        <div onBlur={() => touch('base_url')}>
+          <TextField
+            id={`${id}-url`}
+            label="Address"
+            value={draft.base_url}
+            max={500}
+            placeholder="https://netbox.example.com"
+            help="The https address of the instance (a path prefix is allowed). Credentials never go in the address."
+            error={shown('base_url')}
+            onChange={(base_url) => set({ base_url })}
           />
-          <FieldError id={`${id}-timeout-error`}>{shown('timeout_seconds')}</FieldError>
         </div>
-        <CheckboxField
-          inRow
-          label="Verify the TLS certificate"
-          checked={draft.verify_tls}
-          onChange={(verify_tls) => set({ verify_tls })}
+        <div className="form-row">
+          <div className="form-group" style={{ flex: '1 1 12rem' }}>
+            <label className="form-label" htmlFor={`${id}-auth`}>
+              Sign-in
+            </label>
+            <select
+              id={`${id}-auth`}
+              className="form-select"
+              value={draft.auth_type}
+              onChange={(e) => set({ auth_type: e.target.value as SyncConnectionInput['auth_type'] })}
+            >
+              {authTypes.map((a) => (
+                <option key={a} value={a}>
+                  {AUTH_LABEL[a] ?? a}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="form-group" style={{ flex: '1 1 14rem' }}>
+            <label className="form-label" htmlFor={`${id}-cred`}>
+              Service credential
+            </label>
+            <select
+              id={`${id}-cred`}
+              className="form-select"
+              value={draft.credential_id ?? ''}
+              aria-invalid={!!shown('credential_id')}
+              aria-describedby={`${id}-cred-help ${id}-cred-error`}
+              onChange={(e) => set({ credential_id: e.target.value ? Number(e.target.value) : null })}
+              onBlur={() => touch('credential_id')}
+            >
+              <option value="">Pick a credential</option>
+              {(credentials.data || []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                  {c.username ? ` (${c.username})` : ''}
+                </option>
+              ))}
+            </select>
+            <div className="form-help" id={`${id}-cred-help`}>
+              {draft.auth_type === 'token'
+                ? 'The API token is the credential’s password.'
+                : draft.auth_type === 'oauth'
+                  ? 'The client id is the credential’s username, the client secret its password.'
+                  : 'The credential’s username and password.'}
+            </div>
+            <FieldError id={`${id}-cred-error`}>{shown('credential_id')}</FieldError>
+          </div>
+        </div>
+        <div className="form-row">
+          <div className="form-group" style={{ flex: '0 1 10rem' }}>
+            <label className="form-label" htmlFor={`${id}-timeout`}>
+              Timeout (seconds)
+            </label>
+            <input
+              id={`${id}-timeout`}
+              type="number"
+              className="form-input"
+              min={TIMEOUT_MIN}
+              max={TIMEOUT_MAX}
+              value={draft.timeout_seconds}
+              aria-invalid={!!shown('timeout_seconds')}
+              aria-describedby={`${id}-timeout-error`}
+              onChange={(e) => set({ timeout_seconds: Number(e.target.value) })}
+              onBlur={() => touch('timeout_seconds')}
+            />
+            <FieldError id={`${id}-timeout-error`}>{shown('timeout_seconds')}</FieldError>
+          </div>
+          <CheckboxField
+            inRow
+            label="Verify the TLS certificate"
+            checked={draft.verify_tls}
+            onChange={(verify_tls) => set({ verify_tls })}
+          />
+        </div>
+        <TextField
+          id={`${id}-ca`}
+          label="CA bundle (PEM, optional)"
+          value={draft.ca_pem ?? ''}
+          max={64 * 1024}
+          multiline
+          placeholder={connection?.has_ca_pem ? 'A bundle is stored; paste a new one to replace it.' : '-----BEGIN CERTIFICATE-----'}
+          help="Trust only these certificates for this connection (an internal CA)."
+          error={serverErrors.ca_pem}
+          onChange={(text) => set({ ca_pem: text || null })}
         />
-      </div>
-      <TextField
-        id={`${id}-ca`}
-        label="CA bundle (PEM, optional)"
-        value={draft.ca_pem ?? ''}
-        max={64 * 1024}
-        multiline
-        placeholder={connection?.has_ca_pem ? 'A bundle is stored; paste a new one to replace it.' : '-----BEGIN CERTIFICATE-----'}
-        help="Trust only these certificates for this connection (an internal CA)."
-        error={serverErrors.ca_pem}
-        onChange={(text) => set({ ca_pem: text || null })}
-      />
-      {connection?.has_ca_pem && (
-        <CheckboxField
-          label="Remove the stored CA bundle"
-          checked={draft.ca_pem === ''}
-          onChange={(remove) => set({ ca_pem: remove ? '' : null })}
+        {connection?.has_ca_pem && (
+          <CheckboxField
+            label="Remove the stored CA bundle"
+            checked={draft.ca_pem === ''}
+            onChange={(remove) => set({ ca_pem: remove ? '' : null })}
+          />
+        )}
+        <TextField
+          id={`${id}-desc`}
+          label="Description"
+          value={draft.description}
+          max={1000}
+          onChange={(description) => set({ description })}
         />
-      )}
-      <TextField
-        id={`${id}-desc`}
-        label="Description"
-        value={draft.description}
-        max={1000}
-        onChange={(description) => set({ description })}
-      />
+      </ModalForm>
     </Modal>
   );
 }

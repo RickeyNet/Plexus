@@ -50,10 +50,15 @@ export function TemplateFormModal({ mode, templateId, onClose }: Props) {
   const [errors, setErrors] = useState<{ name?: string; content?: string }>({});
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // Re-seed when the dialog opens, moves to another template or its data
+  // loads. prevData starts empty so a template already cached at mount
+  // still fills the form.
   const [prevMode, setPrevMode] = useState(mode);
-  const [prevData, setPrevData] = useState(detailQuery.data);
-  if (mode !== prevMode || detailQuery.data !== prevData) {
+  const [prevId, setPrevId] = useState(templateId);
+  const [prevData, setPrevData] = useState<typeof detailQuery.data>(undefined);
+  if (mode !== prevMode || templateId !== prevId || detailQuery.data !== prevData) {
     setPrevMode(mode);
+    setPrevId(templateId);
     setPrevData(detailQuery.data);
     setErrors({});
     setSaveError(null);

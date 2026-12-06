@@ -20,6 +20,7 @@ import { SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import {
   CIRCUIT_CID_MAX,
   CIRCUIT_COMMENTS_MAX,
@@ -151,76 +152,78 @@ export function CircuitModal({ circuit, onClose }: { circuit: Circuit | null; on
           primaryLabel={circuit ? 'Save circuit' : 'Add circuit'}
           primaryBusy={save.isPending}
           primaryBusyLabel="Saving…"
-          onPrimary={() => void submit()}
+          formId={`${id}-form`}
         />
       }
     >
-      <SaveFailure what="circuit" message={failure} />
-      <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))', gap: '0 1rem' }}>
-        <TextField
-          id={`${id}-cid`}
-          label="Circuit ID"
-          value={form.cid}
-          onChange={set('cid')}
-          error={errors.cid}
-          max={CIRCUIT_CID_MAX + 1}
-          help="The provider's ID for the circuit; unique per provider."
-          autoFocus
-        />
-        <IdSelect id={`${id}-provider`} label="Provider" value={form.provider_id} onChange={set('provider_id')} options={providerOptions} none="Choose a provider" error={errors.provider_id} />
-        <IdSelect id={`${id}-type`} label="Circuit type" value={form.circuit_type_id} onChange={set('circuit_type_id')} options={typeOptions} none="Choose a type" error={errors.circuit_type_id} />
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${id}-status`}>
-            Status
-          </label>
-          <select id={`${id}-status`} className="form-select" value={form.status} onChange={(e) => set('status')(e.target.value as CircuitStatus)}>
-            {CIRCUIT_STATUSES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
-          <FieldError>{errors.status}</FieldError>
-        </div>
-        <IdSelect id={`${id}-tenant`} label="Tenant (optional)" value={form.tenant_id} onChange={set('tenant_id')} options={tenantOptions} none="No tenant" error={errors.tenant_id} />
-        <TextField
-          id={`${id}-commit`}
-          label="Commit rate, kbps (optional)"
-          value={form.commit_rate}
-          onChange={set('commit_rate', 'commit_rate_kbps')}
-          error={errors.commit_rate_kbps}
-          max={14}
-          placeholder="100000"
-        />
-        <TextField id={`${id}-install`} label="Install date (optional)" value={form.install_date} onChange={set('install_date')} error={errors.install_date} max={10} placeholder="YYYY-MM-DD" />
-        <TextField id={`${id}-term`} label="Termination date (optional)" value={form.termination_date} onChange={set('termination_date')} error={errors.termination_date} max={10} placeholder="YYYY-MM-DD" />
-        {canUseFeature('reports', auth) ? (
-          <BillingPicker id={`${id}-billing`} value={form.billing_circuit_id} onChange={set('billing_circuit_id')} error={errors.billing_circuit_id} />
-        ) : (
-          circuit?.billing_circuit_name && (
-            <div className="form-group">
-              <div className="form-label">Billing circuit</div>
-              <div>{circuit.billing_circuit_name}</div>
-            </div>
-          )
-        )}
-      </div>
-      <TextField id={`${id}-description`} label="Description (optional)" value={form.description} onChange={set('description')} error={errors.description} max={CIRCUIT_DESCRIPTION_MAX} />
-      <TextField id={`${id}-comments`} label="Comments (optional)" value={form.comments} onChange={set('comments')} error={errors.comments} max={CIRCUIT_COMMENTS_MAX} multiline />
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(18rem, 1fr))', gap: '1rem' }}>
-        {TERM_SIDES.map((side) => (
-          <TerminationEditor
-            key={side}
-            id={`${id}-${side}`}
-            side={side}
-            draft={terms[side]}
-            onChange={setTerm(side)}
-            errors={errors}
-            choices={choices.data}
-            networks={networks.data ?? []}
+      <ModalForm id={`${id}-form`} onSubmit={() => void submit()} disabled={save.isPending}>
+        <SaveFailure what="circuit" message={failure} />
+        <div className="form-row" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(14rem, 1fr))', gap: '0 1rem' }}>
+          <TextField
+            id={`${id}-cid`}
+            label="Circuit ID"
+            value={form.cid}
+            onChange={set('cid')}
+            error={errors.cid}
+            max={CIRCUIT_CID_MAX + 1}
+            help="The provider's ID for the circuit; unique per provider."
+            autoFocus
           />
-        ))}
-      </div>
+          <IdSelect id={`${id}-provider`} label="Provider" value={form.provider_id} onChange={set('provider_id')} options={providerOptions} none="Choose a provider" error={errors.provider_id} />
+          <IdSelect id={`${id}-type`} label="Circuit type" value={form.circuit_type_id} onChange={set('circuit_type_id')} options={typeOptions} none="Choose a type" error={errors.circuit_type_id} />
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${id}-status`}>
+              Status
+            </label>
+            <select id={`${id}-status`} className="form-select" value={form.status} onChange={(e) => set('status')(e.target.value as CircuitStatus)}>
+              {CIRCUIT_STATUSES.map((s) => (
+                <option key={s.value} value={s.value}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <FieldError>{errors.status}</FieldError>
+          </div>
+          <IdSelect id={`${id}-tenant`} label="Tenant (optional)" value={form.tenant_id} onChange={set('tenant_id')} options={tenantOptions} none="No tenant" error={errors.tenant_id} />
+          <TextField
+            id={`${id}-commit`}
+            label="Commit rate, kbps (optional)"
+            value={form.commit_rate}
+            onChange={set('commit_rate', 'commit_rate_kbps')}
+            error={errors.commit_rate_kbps}
+            max={14}
+            placeholder="100000"
+          />
+          <TextField id={`${id}-install`} label="Install date (optional)" value={form.install_date} onChange={set('install_date')} error={errors.install_date} max={10} placeholder="YYYY-MM-DD" />
+          <TextField id={`${id}-term`} label="Termination date (optional)" value={form.termination_date} onChange={set('termination_date')} error={errors.termination_date} max={10} placeholder="YYYY-MM-DD" />
+          {canUseFeature('reports', auth) ? (
+            <BillingPicker id={`${id}-billing`} value={form.billing_circuit_id} onChange={set('billing_circuit_id')} error={errors.billing_circuit_id} />
+          ) : (
+            circuit?.billing_circuit_name && (
+              <div className="form-group">
+                <div className="form-label">Billing circuit</div>
+                <div>{circuit.billing_circuit_name}</div>
+              </div>
+            )
+          )}
+        </div>
+        <TextField id={`${id}-description`} label="Description (optional)" value={form.description} onChange={set('description')} error={errors.description} max={CIRCUIT_DESCRIPTION_MAX} />
+        <TextField id={`${id}-comments`} label="Comments (optional)" value={form.comments} onChange={set('comments')} error={errors.comments} max={CIRCUIT_COMMENTS_MAX} multiline />
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(18rem, 1fr))', gap: '1rem' }}>
+          {TERM_SIDES.map((side) => (
+            <TerminationEditor
+              key={side}
+              id={`${id}-${side}`}
+              side={side}
+              draft={terms[side]}
+              onChange={setTerm(side)}
+              errors={errors}
+              choices={choices.data}
+              networks={networks.data ?? []}
+            />
+          ))}
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

@@ -11,15 +11,11 @@ import { SecretsMaskedNote } from '@/components/SecretsMaskedNote';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { changeTypeLabel } from '@/lib/changeTypes';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { parseJsonArray, parseJsonObject } from '@/lib/json';
 import { severityTone, toneColor } from '@/lib/severity';
 import { UnifiedDiff } from '@/pages/Configuration/UnifiedDiff';
 
-import {
-  parseJsonArray,
-  parseJsonObject,
-  scorePercent,
-  targetLabel,
-} from './helpers';
+import { scorePercent, targetLabel } from './helpers';
 
 interface ChangeVolume {
   total_commands?: number;

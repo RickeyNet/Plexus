@@ -45,8 +45,7 @@ export function OfflineAnalysisModal({ isOpen, onClose, onAnalyzed }: Props) {
       },
       {
         onSuccess: (result) => {
-          setConfig('');
-          setCommands('');
+          // The parent unmounts the modal on close, which clears the form.
           onClose();
           onAnalyzed(result);
         },

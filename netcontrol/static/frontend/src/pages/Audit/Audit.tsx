@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 
 import { Badge, SeverityBadge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -30,7 +30,7 @@ import {
 } from '@/api/audit';
 import { useAuthStatus } from '@/api/auth';
 import { clickableProps } from '@/lib/clickable';
-import { formatBackendDateTime } from '@/lib/datetime';
+import { formatBackendDateTime, localInputToIso } from '@/lib/datetime';
 import { isCriticalSeverity, SEVERITY_LEVELS, severityRank, severityTone } from '@/lib/severity';
 import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
@@ -639,7 +639,10 @@ function ScheduleEditor({
   const isNew = schedule === null;
   const pending = create.isPending || update.isPending;
 
-  const submit = async () => {
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    // Enter in a field submits too; one save at a time.
+    if (pending) return;
     setError(null);
     const trimmedName = name.trim();
     if (!trimmedName) {
@@ -686,9 +689,9 @@ function ScheduleEditor({
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
+            form={fid}
             className="btn btn-primary"
-            onClick={submit}
             disabled={pending}
           >
             {pending ? 'Saving…' : isNew ? 'Create' : 'Save'}
@@ -696,7 +699,7 @@ function ScheduleEditor({
         </>
       }
     >
-      <div style={{ display: 'grid', gap: 'var(--space-3)' }}>
+      <form id={fid} onSubmit={submit} style={{ display: 'grid', gap: 'var(--space-3)' }}>
         <label style={{ display: 'grid', gap: '0.25rem' }}>
           <span>Name</span>
           <input
@@ -754,7 +757,7 @@ function ScheduleEditor({
         </label>
 
         {error && <Callout tone="danger">{error}</Callout>}
-      </div>
+      </form>
     </Modal>
   );
 }
@@ -932,13 +935,17 @@ function MuteFindingDialog({
 
   const hostId = finding.host_id ?? null;
 
-  function submit() {
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    // Enter in a field submits too; one save at a time.
+    if (create.isPending) return;
     const payload = {
       rule_id: finding.rule_id,
       host_id: scope === 'host' ? hostId : null,
       mode,
       reason: reason.trim(),
-      expires_at: expiresAt ? expiresAt.replace('T', ' ') + ':00' : null,
+      // The field holds the viewer's local time; the server reads the text as UTC.
+      expires_at: localInputToIso(expiresAt) || null,
     };
     create.mutate(payload, { onSuccess: onClose });
   }
@@ -954,9 +961,9 @@ function MuteFindingDialog({
             Cancel
           </button>
           <button
-            type="button"
+            type="submit"
+            form={fid}
             className="btn btn-primary"
-            onClick={submit}
             disabled={create.isPending}
           >
             {create.isPending ? 'Saving…' : 'Mute'}
@@ -968,7 +975,7 @@ function MuteFindingDialog({
         <code>{finding.rule_id}</code> - {finding.title}
       </p>
 
-      <div style={{ display: 'grid', gap: '0.75rem' }}>
+      <form id={fid} onSubmit={submit} style={{ display: 'grid', gap: '0.75rem' }}>
         <div style={{ display: 'grid', gap: '0.25rem' }}>
           <span id={`${fid}-scope`}>Scope</span>
           <div role="group" aria-labelledby={`${fid}-scope`} style={{ display: 'flex', gap: '0.5rem' }}>
@@ -1043,7 +1050,7 @@ function MuteFindingDialog({
             Leave blank for a permanent override.
           </span>
         </label>
-      </div>
+      </form>
 
       {create.error && (
         <Callout tone="danger">

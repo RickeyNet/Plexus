@@ -13,6 +13,7 @@ import type { HostNetworkFields } from '@/lib/networkObjects';
 import { apiRequest, errorMessage, getCsrfToken } from './client';
 import type { CustomValue, TagRef } from './customData';
 import type { MonitoringMode } from './monitoring';
+import { readStreamChunks } from './stream';
 import { invalidateTopologyMaps } from './topology';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -1064,37 +1065,17 @@ async function streamDiscovery(
     throw new Error(message || text || `Discovery stream failed: ${res.status}`);
   }
 
-  const reader = res.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = '';
-
-  const flushLine = (raw: string) => {
+  await readStreamChunks(res.body, '\n', (raw) => {
     let line = raw.trim();
-    if (!line) return;
     // Tolerate SSE-style "data: {...}" prefixes.
     if (line.startsWith('data:')) line = line.slice(5).trim();
     if (!line) return;
     try {
-      const event = JSON.parse(line) as ScanStreamEvent;
-      onEvent(event);
+      onEvent(JSON.parse(line) as ScanStreamEvent);
     } catch {
       // ignore non-JSON heartbeats
     }
-  };
-
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    let idx = buffer.indexOf('\n');
-    while (idx !== -1) {
-      const raw = buffer.slice(0, idx);
-      buffer = buffer.slice(idx + 1);
-      flushLine(raw);
-      idx = buffer.indexOf('\n');
-    }
-  }
-  if (buffer.trim()) flushLine(buffer);
+  });
 }
 
 /**

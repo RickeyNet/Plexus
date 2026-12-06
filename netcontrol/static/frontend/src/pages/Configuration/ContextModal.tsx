@@ -5,6 +5,7 @@ import { DescriptionInput, SaveFailure } from '@/components/CatalogueParts';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import { NameInput } from '@/components/NameInput';
 import { runSave } from '@/lib/recordSave';
 import { useNameField } from '@/lib/useNameField';
@@ -69,6 +70,9 @@ export function ContextModal({ context, readOnly = false, onClose }: Props) {
 
   const title = readOnly ? `Context ${context?.name ?? ''}` : context ? `Edit context ${context.name}` : 'Add context';
 
+  const formId = `${id}-form`;
+  const saving = create.isPending || update.isPending;
+
   return (
     <Modal
       isOpen
@@ -84,78 +88,80 @@ export function ContextModal({ context, readOnly = false, onClose }: Props) {
           <ModalActions
             onClose={onClose}
             primaryLabel={context ? 'Save context' : 'Add context'}
-            primaryBusy={create.isPending || update.isPending}
+            primaryBusy={saving}
             primaryBusyLabel="Saving…"
-            onPrimary={submit}
+            formId={formId}
           />
         )
       }
     >
-      <SaveFailure what="context" message={failure} />
-      {readOnly ? (
-        <div className="form-group">
-          <div className="form-label">Name</div>
-          <div>{context?.name}</div>
-        </div>
-      ) : (
-        <NameInput id={id} label="Name" field={name} max={INTENDED_NAME_MAX} help={`Up to ${INTENDED_NAME_MAX} characters, unique ignoring case.`} />
-      )}
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-weight`}>
-          Weight
-        </label>
-        <input
-          id={`${id}-weight`}
-          className="form-input"
-          inputMode="numeric"
-          value={weightText}
-          readOnly={readOnly}
-          style={{ maxWidth: 160 }}
-          aria-invalid={weightTouched && !!weightError}
-          aria-describedby={`${id}-weight-help ${id}-weight-error`}
-          onChange={(e) => setWeightText(e.target.value)}
-          onBlur={() => setWeightTouched(true)}
-        />
-        <div className="form-help" id={`${id}-weight-help`}>
-          Contexts merge in weight order, lowest first, so a higher weight overrides a lower one.
-        </div>
-        <FieldError id={`${id}-weight-error`}>{weightTouched ? weightError : undefined}</FieldError>
-      </div>
-      <IntendedScopeFields idPrefix={id} scope={scope} onChange={setScope} host={{ value: hostId, onChange: setHostId }} disabled={readOnly} />
-      {readOnly ? (
-        context?.description && (
+      <ModalForm id={formId} onSubmit={submit} disabled={readOnly || saving}>
+        <SaveFailure what="context" message={failure} />
+        {readOnly ? (
           <div className="form-group">
-            <div className="form-label">Description</div>
-            <div>{context.description}</div>
+            <div className="form-label">Name</div>
+            <div>{context?.name}</div>
           </div>
-        )
-      ) : (
-        <DescriptionInput id={id} value={description} onChange={setDescription} />
-      )}
-      <EnabledField value={enabled} onChange={setEnabled} disabled={readOnly} help="A disabled context is left out of every merge." />
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${id}-data`}>
-          Data (JSON object)
-        </label>
-        <textarea
-          id={`${id}-data`}
-          className="form-textarea drift-baseline-textarea"
-          value={dataText}
-          readOnly={readOnly}
-          rows={14}
-          spellCheck={false}
-          aria-invalid={!!dataError}
-          aria-describedby={`${id}-data-help ${id}-data-error`}
-          onChange={(e) => {
-            setDataText(e.target.value);
-            setDataError(undefined);
-          }}
-        />
-        <div className="form-help" id={`${id}-data-help`}>
-          Templates read the merged data as context. Objects merge key by key; any other value, lists included, replaces.
+        ) : (
+          <NameInput id={id} label="Name" field={name} max={INTENDED_NAME_MAX} help={`Up to ${INTENDED_NAME_MAX} characters, unique ignoring case.`} />
+        )}
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-weight`}>
+            Weight
+          </label>
+          <input
+            id={`${id}-weight`}
+            className="form-input"
+            inputMode="numeric"
+            value={weightText}
+            readOnly={readOnly}
+            style={{ maxWidth: 160 }}
+            aria-invalid={weightTouched && !!weightError}
+            aria-describedby={`${id}-weight-help ${id}-weight-error`}
+            onChange={(e) => setWeightText(e.target.value)}
+            onBlur={() => setWeightTouched(true)}
+          />
+          <div className="form-help" id={`${id}-weight-help`}>
+            Contexts merge in weight order, lowest first, so a higher weight overrides a lower one.
+          </div>
+          <FieldError id={`${id}-weight-error`}>{weightTouched ? weightError : undefined}</FieldError>
         </div>
-        <FieldError id={`${id}-data-error`}>{dataError}</FieldError>
-      </div>
+        <IntendedScopeFields idPrefix={id} scope={scope} onChange={setScope} host={{ value: hostId, onChange: setHostId }} disabled={readOnly} />
+        {readOnly ? (
+          context?.description && (
+            <div className="form-group">
+              <div className="form-label">Description</div>
+              <div>{context.description}</div>
+            </div>
+          )
+        ) : (
+          <DescriptionInput id={id} value={description} onChange={setDescription} />
+        )}
+        <EnabledField value={enabled} onChange={setEnabled} disabled={readOnly} help="A disabled context is left out of every merge." />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${id}-data`}>
+            Data (JSON object)
+          </label>
+          <textarea
+            id={`${id}-data`}
+            className="form-textarea drift-baseline-textarea"
+            value={dataText}
+            readOnly={readOnly}
+            rows={14}
+            spellCheck={false}
+            aria-invalid={!!dataError}
+            aria-describedby={`${id}-data-help ${id}-data-error`}
+            onChange={(e) => {
+              setDataText(e.target.value);
+              setDataError(undefined);
+            }}
+          />
+          <div className="form-help" id={`${id}-data-help`}>
+            Templates read the merged data as context. Objects merge key by key; any other value, lists included, replaces.
+          </div>
+          <FieldError id={`${id}-data-error`}>{dataError}</FieldError>
+        </div>
+      </ModalForm>
     </Modal>
   );
 }

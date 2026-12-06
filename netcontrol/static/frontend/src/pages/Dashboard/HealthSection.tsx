@@ -19,6 +19,7 @@ import {
   ISSUE_ANCHORS,
   classifyDeviceHealth,
   deviceGroupKey,
+  deviceRowKeys,
   formatUptime,
   groupDevices,
   sortDevices,
@@ -129,6 +130,7 @@ function DeviceHealthTable({ devices, emptyMessage }: { devices: DeviceHealth[];
   // A large fleet would render thousands of rows at once: the first 200 in
   // the chosen order, the rest on demand.
   const showMore = useShowMore(devices);
+  const rowKeys = deviceRowKeys(showMore.visible);
   if (!devices.length) {
     return (
       <div className="empty-state">
@@ -162,7 +164,7 @@ function DeviceHealthTable({ devices, emptyMessage }: { devices: DeviceHealth[];
             const dotClass = health === 'healthy' ? 'up' : health;
             const statusClass = health === 'healthy' ? 'up' : health;
             return (
-              <tr key={`${d.hostname ?? '-'}-${d.ip_address ?? '-'}-${i}`}>
+              <tr key={rowKeys[i]}>
                 <td>
                   <div className={`device-health-status status-${statusClass}`}>
                     <span className={`status-dot ${dotClass}`} />

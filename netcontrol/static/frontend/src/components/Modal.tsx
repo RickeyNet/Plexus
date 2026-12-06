@@ -30,7 +30,9 @@ const SIZE_CLASS: Record<ModalSize, string> = {
  * scrolls. Pass action buttons through ``footer`` so they never scroll out of
  * view: Cancel (``btn btn-secondary``) first, the primary action last. A
  * submit button in the footer sits outside the ``<form>``, so give the form
- * an id (``useId()``) and the button ``form={id}``.
+ * an id (``useId()``) and the button ``form={id}``: ``<ModalForm id>``
+ * around the fields and ``<ModalActions formId>`` in the footer do both, and
+ * Enter in a field then runs the primary action.
  *
  * Sizes: ``small`` (480px) for confirms and one- or two-field prompts,
  * ``default`` (700px) for forms, ``medium`` (1000px) for two-column forms and

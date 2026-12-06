@@ -4,6 +4,7 @@ import { Callout } from '@/components/Callout';
 import { FieldError } from '@/components/FieldError';
 import { Modal } from '@/components/Modal';
 import { ModalActions } from '@/components/ModalActions';
+import { ModalForm } from '@/components/ModalForm';
 import {
   AccessGroup,
   AdminUser,
@@ -107,8 +108,8 @@ export function CreateUserModal({
   onClose: () => void;
 }) {
   const create = useCreateAdminUser();
-  const setGroups = useSetAdminUserGroups();
   const fid = useId();
+  const formId = `${fid}-form`;
 
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
@@ -122,12 +123,31 @@ export function CreateUserModal({
   const passwordsMatch = password === confirm;
   const usernameOk = username.trim().length >= MIN_USERNAME;
   const passwordOk = password.length >= MIN_PASSWORD;
-  const saving = create.isPending || setGroups.isPending;
+  const saving = create.isPending;
   const stillNeeded: string[] = [];
   if (!usernameOk) stillNeeded.push(`a username of at least ${MIN_USERNAME} characters`);
   if (!passwordOk) stillNeeded.push(`a password of at least ${MIN_PASSWORD} characters`);
   else if (!passwordsMatch) stillNeeded.push('matching passwords');
   const submitDisabled = stillNeeded.length > 0 || saving;
+
+  const save = () => {
+    setError(null);
+    create.mutate(
+      {
+        username: username.trim(),
+        password,
+        display_name: displayName.trim(),
+        role,
+        // The server assigns these with the account and drops the
+        // account again when a group id is bad.
+        group_ids: groupIds,
+      },
+      {
+        onSuccess: () => onClose(),
+        onError: (e) => setError((e as Error).message),
+      },
+    );
+  };
 
   return (
     <Modal
@@ -141,128 +161,106 @@ export function CreateUserModal({
           primaryBusy={saving}
           primaryBusyLabel="Creating…"
           primaryDisabled={submitDisabled}
-          onPrimary={() => {
-            setError(null);
-            create.mutate(
-              {
-                username: username.trim(),
-                password,
-                display_name: displayName.trim(),
-                role,
-                group_ids: groupIds,
-              },
-              {
-                onSuccess: (created) => {
-                  if (groupIds.length > 0 && created?.id != null) {
-                    setGroups.mutate(
-                      { id: created.id, groupIds },
-                      { onSettled: () => onClose() },
-                    );
-                  } else {
-                    onClose();
-                  }
-                },
-                onError: (e) => setError((e as Error).message),
-              },
-            );
-          }}
+          formId={formId}
         />
       }
     >
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-username`}>Username</label>
-        <input
-          id={`${fid}-username`}
-          className="form-input"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          minLength={MIN_USERNAME}
-          aria-invalid={!!username && !usernameOk}
-          aria-describedby={`${fid}-username-req`}
-        />
-        <Requirement
-          id={`${fid}-username-req`}
-          invalid={!!username && !usernameOk}
-          hint={`At least ${MIN_USERNAME} characters.`}
-          error={`Username must be at least ${MIN_USERNAME} characters`}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-display-name`}>Display Name</label>
-        <input
-          id={`${fid}-display-name`}
-          className="form-input"
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-password`}>Password</label>
-        <input
-          id={`${fid}-password`}
-          type={showPasswords ? 'text' : 'password'}
-          className="form-input"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          minLength={MIN_PASSWORD}
-          aria-invalid={!!password && !passwordOk}
-          aria-describedby={`${fid}-password-req`}
-          autoComplete="new-password"
-        />
-        <Requirement
-          id={`${fid}-password-req`}
-          invalid={!!password && !passwordOk}
-          hint={`At least ${MIN_PASSWORD} characters.`}
-          error={`Password must be at least ${MIN_PASSWORD} characters`}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-confirm-password`}>Confirm Password</label>
-        <input
-          id={`${fid}-confirm-password`}
-          type={showPasswords ? 'text' : 'password'}
-          className="form-input"
-          value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
-          minLength={MIN_PASSWORD}
-          aria-invalid={!!confirm && !passwordsMatch}
-          aria-describedby={`${fid}-confirm-err`}
-          autoComplete="new-password"
-        />
-        <FieldError id={`${fid}-confirm-err`}>
-          {confirm && !passwordsMatch && 'Passwords do not match'}
-        </FieldError>
-      </div>
-      <div className="form-group">
-        <CheckboxField
-          label="Show passwords"
-          checked={showPasswords}
-          onChange={setShowPasswords}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-role`}>Role</label>
-        <select
-          id={`${fid}-role`}
-          className="form-select"
-          value={role}
-          onChange={(e) => setRole(e.target.value as 'admin' | 'user')}
-        >
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </select>
-      </div>
-      <div className="form-group">
-        <span className="form-label" id={`${fid}-groups`}>Access Groups</span>
-        <GroupCheckboxes
-          groups={groups}
-          selected={groupIds}
-          onChange={setGroupIds}
-          labelledBy={`${fid}-groups`}
-        />
-      </div>
-      <StillNeeded items={stillNeeded} />
-      {error && <Callout tone="danger">{error}</Callout>}
+      <ModalForm id={formId} onSubmit={save} disabled={submitDisabled}>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-username`}>Username</label>
+          <input
+            id={`${fid}-username`}
+            className="form-input"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            minLength={MIN_USERNAME}
+            aria-invalid={!!username && !usernameOk}
+            aria-describedby={`${fid}-username-req`}
+          />
+          <Requirement
+            id={`${fid}-username-req`}
+            invalid={!!username && !usernameOk}
+            hint={`At least ${MIN_USERNAME} characters.`}
+            error={`Username must be at least ${MIN_USERNAME} characters`}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-display-name`}>Display Name</label>
+          <input
+            id={`${fid}-display-name`}
+            className="form-input"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-password`}>Password</label>
+          <input
+            id={`${fid}-password`}
+            type={showPasswords ? 'text' : 'password'}
+            className="form-input"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            minLength={MIN_PASSWORD}
+            aria-invalid={!!password && !passwordOk}
+            aria-describedby={`${fid}-password-req`}
+            autoComplete="new-password"
+          />
+          <Requirement
+            id={`${fid}-password-req`}
+            invalid={!!password && !passwordOk}
+            hint={`At least ${MIN_PASSWORD} characters.`}
+            error={`Password must be at least ${MIN_PASSWORD} characters`}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-confirm-password`}>Confirm Password</label>
+          <input
+            id={`${fid}-confirm-password`}
+            type={showPasswords ? 'text' : 'password'}
+            className="form-input"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            minLength={MIN_PASSWORD}
+            aria-invalid={!!confirm && !passwordsMatch}
+            aria-describedby={`${fid}-confirm-err`}
+            autoComplete="new-password"
+          />
+          <FieldError id={`${fid}-confirm-err`}>
+            {confirm && !passwordsMatch && 'Passwords do not match'}
+          </FieldError>
+        </div>
+        <div className="form-group">
+          <CheckboxField
+            label="Show passwords"
+            checked={showPasswords}
+            onChange={setShowPasswords}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-role`}>Role</label>
+          <select
+            id={`${fid}-role`}
+            className="form-select"
+            value={role}
+            onChange={(e) => setRole(e.target.value as 'admin' | 'user')}
+          >
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <span className="form-label" id={`${fid}-groups`}>Access Groups</span>
+          <GroupCheckboxes
+            groups={groups}
+            selected={groupIds}
+            onChange={setGroupIds}
+            labelledBy={`${fid}-groups`}
+          />
+        </div>
+        <StillNeeded items={stillNeeded} />
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }
@@ -286,6 +284,7 @@ export function EditUserModal({
   const update = useUpdateAdminUser();
   const setGroups = useSetAdminUserGroups();
   const fid = useId();
+  const formId = `${fid}-form`;
 
   const [username, setUsername] = useState(user.username);
   const [displayName, setDisplayName] = useState(user.display_name || '');
@@ -302,6 +301,35 @@ export function EditUserModal({
   const saving = update.isPending || setGroups.isPending;
   const submitDisabled = !usernameOk || saving;
 
+  const save = () => {
+    setError(null);
+    update.mutate(
+      {
+        id: user.id,
+        data: {
+          username: username.trim(),
+          display_name: displayName.trim(),
+          role,
+          session_never_expires: neverExpires,
+          disabled,
+          ...(forgetBinding ? { forget_sign_in_binding: true } : {}),
+        },
+      },
+      {
+        onSuccess: () => {
+          setGroups.mutate(
+            { id: user.id, groupIds },
+            {
+              onSuccess: () => onClose(),
+              onError: (e) => setError((e as Error).message),
+            },
+          );
+        },
+        onError: (e) => setError((e as Error).message),
+      },
+    );
+  };
+
   return (
     <Modal
       isOpen
@@ -314,106 +342,81 @@ export function EditUserModal({
           primaryBusy={saving}
           primaryBusyLabel="Saving…"
           primaryDisabled={submitDisabled}
-          onPrimary={() => {
-            setError(null);
-            update.mutate(
-              {
-                id: user.id,
-                data: {
-                  username: username.trim(),
-                  display_name: displayName.trim(),
-                  role,
-                  session_never_expires: neverExpires,
-                  disabled,
-                  ...(forgetBinding ? { forget_sign_in_binding: true } : {}),
-                },
-              },
-              {
-                onSuccess: () => {
-                  setGroups.mutate(
-                    { id: user.id, groupIds },
-                    {
-                      onSuccess: () => onClose(),
-                      onError: (e) => setError((e as Error).message),
-                    },
-                  );
-                },
-                onError: (e) => setError((e as Error).message),
-              },
-            );
-          }}
+          formId={formId}
         />
       }
     >
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-username`}>Username</label>
-        <input
-          id={`${fid}-username`}
-          className="form-input"
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          minLength={MIN_USERNAME}
-          aria-invalid={!usernameOk}
-          aria-describedby={`${fid}-username-req`}
-        />
-        <Requirement
-          id={`${fid}-username-req`}
-          invalid={!usernameOk}
-          hint={`At least ${MIN_USERNAME} characters.`}
-          error={`Username must be at least ${MIN_USERNAME} characters`}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-display-name`}>Display Name</label>
-        <input
-          id={`${fid}-display-name`}
-          className="form-input"
-          value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
-        />
-      </div>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-role`}>Role</label>
-        <select
-          id={`${fid}-role`}
-          className="form-select"
-          value={role}
-          onChange={(e) => setRole(e.target.value as 'admin' | 'user')}
-        >
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </select>
-      </div>
-      <div className="form-group">
-        <span className="form-label" id={`${fid}-groups`}>Access Groups</span>
-        <GroupCheckboxes
-          groups={groups}
-          selected={groupIds}
-          onChange={setGroupIds}
-          labelledBy={`${fid}-groups`}
-        />
-      </div>
-      <CheckboxField
-        label="Session never expires"
-        checked={neverExpires}
-        onChange={setNeverExpires}
-        help="Bypasses the global idle timeout. Use only for read-only kiosk accounts (smart boards, NOC walls)."
-      />
-      <CheckboxField
-        label="Account disabled"
-        checked={disabled}
-        onChange={setDisabled}
-        help="Blocks every sign-in, ends the account's open sessions and stops its AI-access tokens. Nothing is deleted; clear it to let the account sign in again."
-      />
-      {user.sign_in_bound && (
+      <ModalForm id={formId} onSubmit={save} disabled={submitDisabled}>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-username`}>Username</label>
+          <input
+            id={`${fid}-username`}
+            className="form-input"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            minLength={MIN_USERNAME}
+            aria-invalid={!usernameOk}
+            aria-describedby={`${fid}-username-req`}
+          />
+          <Requirement
+            id={`${fid}-username-req`}
+            invalid={!usernameOk}
+            hint={`At least ${MIN_USERNAME} characters.`}
+            error={`Username must be at least ${MIN_USERNAME} characters`}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-display-name`}>Display Name</label>
+          <input
+            id={`${fid}-display-name`}
+            className="form-input"
+            value={displayName}
+            onChange={(e) => setDisplayName(e.target.value)}
+          />
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-role`}>Role</label>
+          <select
+            id={`${fid}-role`}
+            className="form-select"
+            value={role}
+            onChange={(e) => setRole(e.target.value as 'admin' | 'user')}
+          >
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <span className="form-label" id={`${fid}-groups`}>Access Groups</span>
+          <GroupCheckboxes
+            groups={groups}
+            selected={groupIds}
+            onChange={setGroupIds}
+            labelledBy={`${fid}-groups`}
+          />
+        </div>
         <CheckboxField
-          label="Forget sign-in binding"
-          checked={forgetBinding}
-          onChange={setForgetBinding}
-          help={`This account is bound to one ${signInIdentity(user.auth_provider)}, and a sign-in by another one under the same name is refused. Forget the binding when that person's identity was created anew: the next sign-in binds the account again. Ends the account's open sessions.`}
+          label="Session never expires"
+          checked={neverExpires}
+          onChange={setNeverExpires}
+          help="Bypasses the global idle timeout. Use only for read-only kiosk accounts (smart boards, NOC walls)."
         />
-      )}
-      {error && <Callout tone="danger">{error}</Callout>}
+        <CheckboxField
+          label="Account disabled"
+          checked={disabled}
+          onChange={setDisabled}
+          help="Blocks every sign-in, ends the account's open sessions and stops its AI-access tokens. Nothing is deleted; clear it to let the account sign in again."
+        />
+        {user.sign_in_bound && (
+          <CheckboxField
+            label="Forget sign-in binding"
+            checked={forgetBinding}
+            onChange={setForgetBinding}
+            help={`This account is bound to one ${signInIdentity(user.auth_provider)}, and a sign-in by another one under the same name is refused. Forget the binding when that person's identity was created anew: the next sign-in binds the account again. Ends the account's open sessions.`}
+          />
+        )}
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }
@@ -427,11 +430,23 @@ export function ResetPasswordModal({
 }) {
   const reset = useResetAdminUserPassword();
   const fid = useId();
+  const formId = `${fid}-form`;
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   const passwordOk = password.length >= MIN_PASSWORD;
   const submitDisabled = !passwordOk || reset.isPending;
+
+  const save = () => {
+    setError(null);
+    reset.mutate(
+      { id: user.id, newPassword: password },
+      {
+        onSuccess: () => onClose(),
+        onError: (e) => setError((e as Error).message),
+      },
+    );
+  };
 
   return (
     <Modal
@@ -446,43 +461,36 @@ export function ResetPasswordModal({
           primaryBusy={reset.isPending}
           primaryBusyLabel="Resetting…"
           primaryDisabled={submitDisabled}
-          onPrimary={() => {
-            setError(null);
-            reset.mutate(
-              { id: user.id, newPassword: password },
-              {
-                onSuccess: () => onClose(),
-                onError: (e) => setError((e as Error).message),
-              },
-            );
-          }}
+          formId={formId}
         />
       }
     >
-      <p className="card-description" style={{ marginBottom: '0.75rem' }}>
-        Set a new login password for @{user.username}.
-      </p>
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-new-password`}>New Password</label>
-        <input
-          id={`${fid}-new-password`}
-          type="password"
-          className="form-input"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          minLength={MIN_PASSWORD}
-          aria-invalid={!!password && !passwordOk}
-          aria-describedby={`${fid}-new-password-req`}
-          autoComplete="new-password"
-        />
-        <Requirement
-          id={`${fid}-new-password-req`}
-          invalid={!!password && !passwordOk}
-          hint={`At least ${MIN_PASSWORD} characters.`}
-          error={`Password must be at least ${MIN_PASSWORD} characters`}
-        />
-      </div>
-      {error && <Callout tone="danger">{error}</Callout>}
+      <ModalForm id={formId} onSubmit={save} disabled={submitDisabled}>
+        <p className="card-description" style={{ marginBottom: '0.75rem' }}>
+          Set a new login password for @{user.username}.
+        </p>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-new-password`}>New Password</label>
+          <input
+            id={`${fid}-new-password`}
+            type="password"
+            className="form-input"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            minLength={MIN_PASSWORD}
+            aria-invalid={!!password && !passwordOk}
+            aria-describedby={`${fid}-new-password-req`}
+            autoComplete="new-password"
+          />
+          <Requirement
+            id={`${fid}-new-password-req`}
+            invalid={!!password && !passwordOk}
+            hint={`At least ${MIN_PASSWORD} characters.`}
+            error={`Password must be at least ${MIN_PASSWORD} characters`}
+          />
+        </div>
+        {error && <Callout tone="danger">{error}</Callout>}
+      </ModalForm>
     </Modal>
   );
 }

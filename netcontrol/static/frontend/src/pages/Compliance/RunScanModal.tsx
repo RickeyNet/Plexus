@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type FormEvent } from 'react';
 
 import { groupLabel, useHostOptions } from '@/api/inventory';
 import { Callout } from '@/components/Callout';
@@ -100,7 +100,9 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
   const isPending = runScan.isPending || runBulk.isPending || runMeraki.isPending;
   const jobShown = merakiJobId != null || hostJobId != null;
 
-  const onSubmit = async () => {
+  const onSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (isPending || jobShown) return;
     setError(null);
     if (profileId == null) {
       setError('Select a compliance profile');
@@ -198,9 +200,9 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
             {jobStarted ? 'Close' : 'Cancel'}
           </button>
           <button
-            type="button"
+            type="submit"
+            form={fid}
             className="btn btn-primary"
-            onClick={onSubmit}
             disabled={isPending || jobShown}
           >
             {runScan.isPending ? 'Scanning…' : isPending ? 'Starting…' : submitLabel}
@@ -208,161 +210,163 @@ export function RunScanModal({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      {profiles.isError && !profiles.data && (
-        <QueryError what="compliance profiles" query={profiles} />
-      )}
-      {scope !== 'meraki' && groups.isError && !groups.data && (
-        <QueryError what="inventory groups" query={groups} />
-      )}
-      {scope !== 'meraki' && credentials.isError && !credentials.data && (
-        <QueryError what="credentials" query={credentials} />
-      )}
-      {scope === 'meraki' && merakiOrgs.isError && !merakiOrgs.data && (
-        <QueryError what="Meraki organizations" query={merakiOrgs} />
-      )}
-      <div className="form-group">
-        <span className="form-label" id={`${fid}-scope`}>Scope</span>
-        <div role="group" aria-labelledby={`${fid}-scope`} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          {(['all', 'group', 'single', 'meraki'] as Scope[]).map((s) => (
-            <button
-              key={s}
-              type="button"
-              className={`btn btn-sm ${scope === s ? 'btn-primary' : 'btn-secondary'}`}
-              aria-pressed={scope === s}
-              onClick={() => {
-                setScope(s);
-                setProfileId(null);
-                setError(null);
-              }}
+      <form id={fid} onSubmit={onSubmit}>
+        {profiles.isError && !profiles.data && (
+          <QueryError what="compliance profiles" query={profiles} />
+        )}
+        {scope !== 'meraki' && groups.isError && !groups.data && (
+          <QueryError what="inventory groups" query={groups} />
+        )}
+        {scope !== 'meraki' && credentials.isError && !credentials.data && (
+          <QueryError what="credentials" query={credentials} />
+        )}
+        {scope === 'meraki' && merakiOrgs.isError && !merakiOrgs.data && (
+          <QueryError what="Meraki organizations" query={merakiOrgs} />
+        )}
+        <div className="form-group">
+          <span className="form-label" id={`${fid}-scope`}>Scope</span>
+          <div role="group" aria-labelledby={`${fid}-scope`} style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            {(['all', 'group', 'single', 'meraki'] as Scope[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                className={`btn btn-sm ${scope === s ? 'btn-primary' : 'btn-secondary'}`}
+                aria-pressed={scope === s}
+                onClick={() => {
+                  setScope(s);
+                  setProfileId(null);
+                  setError(null);
+                }}
+              >
+                {s === 'all'
+                  ? 'All Hosts'
+                  : s === 'group'
+                    ? 'By Group'
+                    : s === 'single'
+                      ? 'Single Host'
+                      : 'Meraki Organization'}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {scope === 'meraki' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-org`}>Meraki Organization</label>
+            <select
+              id={`${fid}-org`}
+              className="form-select"
+              value={orgRef ?? ''}
+              onChange={(e) => setOrgRef(e.target.value ? parseInt(e.target.value, 10) : null)}
             >
-              {s === 'all'
-                ? 'All Hosts'
-                : s === 'group'
-                  ? 'By Group'
-                  : s === 'single'
-                    ? 'Single Host'
-                    : 'Meraki Organization'}
-            </button>
-          ))}
-        </div>
-      </div>
+              {orgList.length === 0 && (
+                <option value="">No Meraki organization with an API key (Topology → Sources)</option>
+              )}
+              {orgList.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.name}
+                  {o.is_sample ? ' (demo data)' : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
-      {scope === 'meraki' && (
+        {scope === 'group' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-group`}>Group</label>
+            <select
+              id={`${fid}-group`}
+              className="form-select"
+              value={groupId ?? ''}
+              onChange={(e) =>
+                setGroupId(e.target.value ? parseInt(e.target.value, 10) : null)
+              }
+            >
+              {groupList.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {groupLabel(g)} ({(g.hosts || []).length} hosts)
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {scope === 'single' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-host`}>Host</label>
+            <select
+              id={`${fid}-host`}
+              className="form-select"
+              value={hostId ?? ''}
+              onChange={(e) =>
+                setHostId(e.target.value ? parseInt(e.target.value, 10) : null)
+              }
+            >
+              <option value="">Select a host…</option>
+              {allHosts.map((h) => (
+                <option key={h.id} value={h.id}>
+                  {h.hostname} ({h.ip_address}) - {h.group_name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-org`}>Meraki Organization</label>
+          <label className="form-label" htmlFor={`${fid}-profile`}>Compliance Profile</label>
           <select
-            id={`${fid}-org`}
+            id={`${fid}-profile`}
             className="form-select"
-            value={orgRef ?? ''}
-            onChange={(e) => setOrgRef(e.target.value ? parseInt(e.target.value, 10) : null)}
+            value={profileId ?? ''}
+            onChange={(e) =>
+              setProfileId(e.target.value ? parseInt(e.target.value, 10) : null)
+            }
           >
-            {orgList.length === 0 && (
-              <option value="">No Meraki organization with an API key (Topology → Sources)</option>
+            {profileList.length === 0 && (
+              <option value="">
+                {scope === 'meraki' ? 'No profiles with Meraki rules - load the built-in profiles' : 'No profiles available'}
+              </option>
             )}
-            {orgList.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.name}
-                {o.is_sample ? ' (demo data)' : ''}
+            {profileList.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
               </option>
             ))}
           </select>
         </div>
-      )}
 
-      {scope === 'group' && (
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-group`}>Group</label>
-          <select
-            id={`${fid}-group`}
-            className="form-select"
-            value={groupId ?? ''}
-            onChange={(e) =>
-              setGroupId(e.target.value ? parseInt(e.target.value, 10) : null)
-            }
-          >
-            {groupList.map((g) => (
-              <option key={g.id} value={g.id}>
-                {groupLabel(g)} ({(g.hosts || []).length} hosts)
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+        {scope !== 'meraki' && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${fid}-credential`}>Credential</label>
+            <select
+              id={`${fid}-credential`}
+              className="form-select"
+              value={credentialId ?? ''}
+              onChange={(e) =>
+                setCredentialId(e.target.value ? parseInt(e.target.value, 10) : null)
+              }
+            >
+              <option value="">Select a credential…</option>
+              {credList.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
-      {scope === 'single' && (
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-host`}>Host</label>
-          <select
-            id={`${fid}-host`}
-            className="form-select"
-            value={hostId ?? ''}
-            onChange={(e) =>
-              setHostId(e.target.value ? parseInt(e.target.value, 10) : null)
-            }
-          >
-            <option value="">Select a host…</option>
-            {allHosts.map((h) => (
-              <option key={h.id} value={h.id}>
-                {h.hostname} ({h.ip_address}) - {h.group_name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
+        {merakiJobId && <MerakiScanProgress jobId={merakiJobId} onDismiss={() => setMerakiJobId(null)} />}
+        {hostJobId && <HostScanProgress jobId={hostJobId} onDismiss={() => setHostJobId(null)} />}
 
-      <div className="form-group">
-        <label className="form-label" htmlFor={`${fid}-profile`}>Compliance Profile</label>
-        <select
-          id={`${fid}-profile`}
-          className="form-select"
-          value={profileId ?? ''}
-          onChange={(e) =>
-            setProfileId(e.target.value ? parseInt(e.target.value, 10) : null)
-          }
-        >
-          {profileList.length === 0 && (
-            <option value="">
-              {scope === 'meraki' ? 'No profiles with Meraki rules - load the built-in profiles' : 'No profiles available'}
-            </option>
-          )}
-          {profileList.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {scope !== 'meraki' && (
-        <div className="form-group">
-          <label className="form-label" htmlFor={`${fid}-credential`}>Credential</label>
-          <select
-            id={`${fid}-credential`}
-            className="form-select"
-            value={credentialId ?? ''}
-            onChange={(e) =>
-              setCredentialId(e.target.value ? parseInt(e.target.value, 10) : null)
-            }
-          >
-            <option value="">Select a credential…</option>
-            {credList.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      {merakiJobId && <MerakiScanProgress jobId={merakiJobId} onDismiss={() => setMerakiJobId(null)} />}
-      {hostJobId && <HostScanProgress jobId={hostJobId} onDismiss={() => setHostJobId(null)} />}
-
-      {hint && (
-        <div style={{ fontSize: '0.85em', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
-          {hint}
-        </div>
-      )}
-      {error && <Callout tone="danger">{error}</Callout>}
+        {hint && (
+          <div style={{ fontSize: '0.85em', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+            {hint}
+          </div>
+        )}
+        {error && <Callout tone="danger">{error}</Callout>}
+      </form>
     </Modal>
   );
 }
