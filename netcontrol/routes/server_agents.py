@@ -20,7 +20,15 @@ from netcontrol.integrations.traffic import parse_time
 from netcontrol.mcp.auth import extract_bearer, generate_token, hash_token
 from netcontrol.object_scope import scope_exempt, scoped
 from netcontrol.routes import host_monitor as posture
-from netcontrol.routes.host_monitor import Check, CveCheck, DockerCheck, PackagesCheck, UnattendedCheck, UpdateCheck
+from netcontrol.routes.host_monitor import (
+    Check,
+    CveCheck,
+    DockerCheck,
+    PackagesCheck,
+    Tally,
+    UnattendedCheck,
+    UpdateCheck,
+)
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, read_bounded_body
 from netcontrol.telemetry import configure_logging
 
@@ -123,13 +131,13 @@ class Firewall(Check):
 
 
 class ServerCves(CveCheck):
-    advisory_total: int | None = None
+    advisory_total: Tally | None = None
     advisories: list[Text] | None = Field(default=None, max_length=100)
     image: Text | None = None
 
 
 class ImagesCheck(Check):
-    total: int | None = None
+    total: Tally | None = None
     images: dict[Text, ServerCves] | None = Field(default=None, max_length=12)
 
 
@@ -361,43 +369,52 @@ def _storage(storage: dict | None, smart: dict | None) -> tuple[str | None, floa
     return (None, None) if known else None
 
 
+async def _evaluate_agent(row: dict, opened: set[str]) -> None:
+    host = row["host_id"]
+    now = datetime.now(UTC)
+    report = row.get("posture") if fresh_posture(row, now) else None
+    if report is not None:
+        row["cves"] = await agent_cves(host, row["posture_at"], report)
+    found = {
+        metric: condition
+        for metric, condition in conditions(row, now).items()
+        if condition[0] is not None or _alert_key(host, metric) in opened
+    }
+    if found:
+        async with _evaluating:
+            if not await store.is_enrolled(host, row["enrolled_at"]):
+                return
+            await posture.apply_conditions(
+                row,
+                "server_agent",
+                functools.partial(_alert_key, host),
+                found,
+                opened,
+                {"server_disk_percent": protocol.DISK_WARNING},
+            )
+    if report is not None:
+        samples = posture.posture_samples(
+            "agent",
+            cves=row.get("cves"),
+            updates=report.get("updates"),
+            firewall=report.get("firewall"),
+            docker=(row.get("health") or {}).get("docker"),
+        )
+        await store.record_posture_history(host, str(row["posture_at"]), samples)
+
+
 async def evaluate_agents() -> None:
     open_keys = await db.list_open_monitoring_alert_keys(None, alert_type="server_agent", include_held=True)
     opened = set(open_keys)
     after = 0
     while rows := await store.evaluation_rows(after):
         for row in rows:
-            host = row["host_id"]
-            now = datetime.now(UTC)
-            report = row.get("posture") if fresh_posture(row, now) else None
-            if report is not None:
-                row["cves"] = await agent_cves(host, row["posture_at"], report)
-            found = {
-                metric: condition
-                for metric, condition in conditions(row, now).items()
-                if condition[0] is not None or _alert_key(host, metric) in opened
-            }
-            if found:
-                async with _evaluating:
-                    if not await store.is_enrolled(host, row["enrolled_at"]):
-                        continue
-                    await posture.apply_conditions(
-                        row,
-                        "server_agent",
-                        functools.partial(_alert_key, host),
-                        found,
-                        opened,
-                        {"server_disk_percent": protocol.DISK_WARNING},
-                    )
-            if report is not None:
-                samples = posture.posture_samples(
-                    "agent",
-                    cves=row.get("cves"),
-                    updates=report.get("updates"),
-                    firewall=report.get("firewall"),
-                    docker=(row.get("health") or {}).get("docker"),
+            try:
+                await _evaluate_agent(row, opened)
+            except Exception as exc:  # noqa: BLE001 - one agent's report must not end the pass for the others
+                LOGGER.warning(
+                    "Server agent evaluation failed for host %s (%s)", row.get("host_id"), type(exc).__name__
                 )
-                await store.record_posture_history(host, str(row["posture_at"]), samples)
         after = rows[-1]["host_id"]
 
 

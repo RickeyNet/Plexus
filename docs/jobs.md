@@ -92,6 +92,11 @@ passes to the run. Choose **Add field** under **Run inputs** and fill in:
 | Inventory group | List of inventory groups | `{id, name}` |
 | Secret variable | List of secret variables (admins), or the name typed | The secret's value, at run time only |
 
+Only **Text (multi-line)** takes a line break. Every other value, and every
+item of a list, is refused when it holds a line break, a tab or another
+control character: tasks put these values into single command lines, and
+a device would read the rest of the value as a command of its own.
+
 Use **Move up**, **Move down** and **Remove field** to arrange the fields.
 A field is checked when you leave it, and again by the server when you
 launch; a bad value gives a message under the field and the job is not

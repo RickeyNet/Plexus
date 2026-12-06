@@ -19,6 +19,7 @@ import pytest
 from netcontrol.drivers import (
     Driver,
     DriverCapabilityError,
+    DriverInputError,
     GenericDriver,
     NetflowConfig,
     get_driver,
@@ -1782,3 +1783,34 @@ def test_non_xe_drivers_have_no_transfer_window_check() -> None:
             drv.upgrade_transfer_window_show_command()
         with pytest.raises(DriverCapabilityError):
             drv.parse_transfer_window("")
+
+
+# ── Interface names in commands ─────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["GigabitEthernet0/1", "Gi1/0/1.100", "Ethernet 1/1", "Port-channel10", "TenGigE0/0/0/1", "range Gi1/0/1 - 4"],
+)
+def test_netflow_config_takes_interface_names(name: str) -> None:
+    assert f"interface {name}" in get_driver("cisco_ios").build_netflow_config(_cfg(interfaces=[name]))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "GigabitEthernet0/1\nusername invented privilege 15",
+        "GigabitEthernet0/1\r\nend",
+        "Gi0/1 | include x",
+        "Gi0/1 ?",
+        "Gi0/1\t",
+        "",
+        " Gi0/1",
+        "G" * 101,
+    ],
+)
+def test_netflow_config_refuses_what_is_not_an_interface_name(name: str) -> None:
+    """Every driver builds ``interface <name>``: a line break in a name
+    would be a second command on the device."""
+    with pytest.raises(DriverInputError):
+        _cfg(interfaces=[name])

@@ -236,6 +236,35 @@ def test_coerce_rejects_bad_values(field, raw):
         job_inputs.coerce_value(normalized, raw)
 
 
+
+@pytest.mark.parametrize("ftype", ["string", "choice", "ip", "cidr", "secret"])
+@pytest.mark.parametrize("separator", ["\n", "\r", "\r\n", "\x00", "\u2028"])
+def test_only_a_text_input_takes_a_line_break(ftype, separator):
+    """A playbook puts these values into one command line: a line break in
+    one would reach the device as a command of its own."""
+    field = {"name": "value", "type": ftype, "label": "Value", "choices": ["a"]}
+    schema = job_inputs.normalize_schema([field])
+    with pytest.raises(JobInputError):
+        job_inputs.validate_inputs(schema, {"value": f"a{separator}username invented privilege 15"})
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r", "\r\n", "\t"])
+def test_a_list_item_with_a_line_break_is_refused(separator):
+    schema = job_inputs.normalize_schema([{"name": "interfaces", "type": "list", "label": "Interfaces"}])
+    with pytest.raises(JobInputError) as exc:
+        job_inputs.validate_inputs(schema, {"interfaces": [f"GigabitEthernet0/1{separator}username invented"]})
+    assert "interfaces" in exc.value.fields
+    # The ends are trimmed as before, and plain items pass.
+    assert job_inputs.validate_inputs(schema, {"interfaces": ["GigabitEthernet0/1\n", " Gi0/2 "]}) == {
+        "interfaces": ["GigabitEthernet0/1", "Gi0/2"]
+    }
+
+
+def test_a_text_input_keeps_its_line_breaks():
+    schema = job_inputs.normalize_schema([{"name": "banner", "type": "text", "label": "Banner"}])
+    assert job_inputs.validate_inputs(schema, {"banner": "line one\nline two"}) == {"banner": "line one\nline two"}
+
+
 # ── Permission rules ─────────────────────────────────────────────────────────
 
 

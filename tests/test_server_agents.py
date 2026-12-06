@@ -544,6 +544,57 @@ def posture_report(**overrides):
     }
 
 
+HUGE = int("9" * 400)  # an integer JSON and PostgreSQL keep and float() refuses
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"cves": {"status": "ok", "counts": {"critical": HUGE}}},
+        {"cves": {"status": "ok", "counts": {"critical": -1}}},
+        {"cves": {"status": "ok", "total": HUGE}},
+        {"cves": {"status": "ok", "incomplete": HUGE}},
+        {"cves": {"status": "ok", "advisory_total": HUGE}},
+        {"cves": {"status": "ok", "counts": {f"level{n}": 1 for n in range(17)}}},
+        {"updates": {"status": "ok", "total": HUGE}},
+        {"image_cves": {"status": "ok", "total": HUGE}},
+    ],
+)
+def test_reported_counts_are_bounded(changes):
+    with pytest.raises(ValueError):
+        endpoints._BODY.validate_json(json.dumps(posture_report(**changes)))
+
+
+def test_container_counts_are_bounded():
+    docker = health()["docker"]
+    for patch in ({**docker, "total": HUGE}, {**docker, "containers": [{**docker["containers"][0], "restarts": HUGE}]}):
+        with pytest.raises(ValueError):
+            endpoints._BODY.validate_json(json.dumps(health(docker=patch)))
+
+
+@pytest.mark.asyncio
+async def test_one_agents_report_does_not_stop_the_pass_for_the_next_agent():
+    """The pass walks the agents by host id: a stored report it cannot
+    evaluate (here one from before the counts were bounded) is skipped."""
+    group = await db.create_group("Linux fleet")
+    first = await db.add_host(group, "srv-a", "192.0.2.41")
+    second = await db.add_host(group, "srv-b", "192.0.2.42")
+    assert first < second
+    a, b = hash_token("agent-a"), hash_token("agent-b")
+    assert await store.enroll(first, a)
+    assert await store.enroll(second, b)
+    assert await store.ingest(a, health(), [])
+    assert await store.ingest(b, health(), [])
+    stored = posture_report(cves={"status": "ok", "counts": {"critical": HUGE}})
+    stored.pop("packages")  # an earlier agent: its own CVE check is the one evaluated
+    assert await store.ingest(a, stored, [])
+
+    await endpoints.evaluate_agents()
+
+    assert await db.list_open_monitoring_alert_keys(first, alert_type="server_agent") == []
+    assert len(await db.list_open_monitoring_alert_keys(second, alert_type="server_agent")) == 3
+
+
 class Feed:
     """Stands in for netcontrol.integrations.os_cves (the feed worker's module)."""
 

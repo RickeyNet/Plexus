@@ -341,6 +341,69 @@ def test_updater_git_ref_cannot_start_with_a_dash():
         assert not pattern.fullmatch(ref), ref
 
 
+def _updater_branch(mode: str) -> str:
+    """The request handling of one upgrade mode, up to its ``ARGS=`` line."""
+    flag = "image" if mode == "image" else "ref"
+    match = re.search(rf"^\s*{mode}\)\n(.*?^\s*ARGS=\(--{flag} [^\n]*)", _read(UPDATER), re.S | re.M)
+    assert match, f"the {mode} branch of the request handling was not found in plexus-updater.sh"
+    return match.group(1)
+
+
+def test_updater_never_moves_the_checkout_back_on_a_request():
+    """The deploy scripts of the checkout run as root at the next request,
+    and the request comes from the container: a target behind the checkout
+    would put an earlier updater in place. The rule that only the version
+    of the last check is installed lives in the app, which the updater does
+    not trust."""
+    git = _updater_branch("git")
+    assert 'TARGET="$(resolve_git_target "${REF}")"' in git
+    assert 'git merge-base --is-ancestor HEAD "${TARGET}"' in git
+    # upgrade.sh gets the commit that was compared, not the name.
+    assert 'ARGS=(--ref "${TARGET}" --forward-only)' in git
+    assert '"${REF}" --forward-only' not in git
+
+    image = _updater_branch("image")
+    assert "ALLOWED_REPO" in image
+    assert 'TARGET="$(image_target "${IMAGE}")"' in image
+    assert 'git merge-base --is-ancestor HEAD "${TARGET}"' in image
+    assert 'ARGS=(--image "${IMAGE}" --forward-only)' in image
+
+    script = _read(UPDATER)
+    # The image's commit is the one its build recorded, as upgrade.sh reads it.
+    assert "s/^PLEXUS_GIT_SHA=//p" in script
+    # The target is resolved after a fetch, to one commit.
+    resolve = script.split("resolve_git_target() {", 1)[1].split("\n}\n", 1)[0]
+    assert "git fetch" in resolve and "^{commit}" in resolve
+    assert resolve.index("git fetch") < resolve.index("rev-parse")
+
+
+def test_updater_refuses_a_rollback_to_an_updater_without_the_status_dir():
+    script = _read(UPDATER)
+    rollback = re.search(r"^\s*rollback\)\n(.*?)^\s*ARGS=\(--rollback\)", script, re.S | re.M)
+    assert rollback and "rollback_keeps_status_dir" in rollback.group(1)
+    check = script.split("rollback_keeps_status_dir() {", 1)[1].split("\n}\n", 1)[0]
+    # The recorded commit's own updater is read (parsed record, never sourced).
+    assert 'git show "${commit}:deploy/plexus-updater.sh"' in check
+    assert "PREV_REF" in check and "PREV_HOST_REF" in check
+    assert "source " not in check
+    # The marker it looks for is this script's own function.
+    assert "\nprepare_status_dir() {" in script
+
+
+def test_upgrade_script_forward_only_compares_before_the_checkout_moves():
+    script = _read(DEPLOY / "upgrade.sh")
+    assert "--forward-only) FORWARD_ONLY=true; shift ;;" in script
+    apply_git = script.split("apply_git() {", 1)[1].split("\n}\n", 1)[0]
+    forward = apply_git.split("elif $FORWARD_ONLY; then", 1)[1].split("\n    else\n", 1)[0]
+    compare = forward.index('git merge-base --is-ancestor HEAD "${target}"')
+    assert compare < forward.index("git merge --ff-only") and compare < forward.index("git checkout --detach")
+    assert "git checkout '${REF}'" not in forward and 'run "git pull' not in forward
+    # Image mode: the host files do not move to a commit behind the checkout.
+    sync = script.split("sync_host_files() {", 1)[1].split("\n}\n", 1)[0]
+    guard = sync.index('$FORWARD_ONLY && ! git merge-base --is-ancestor HEAD "${sha}"')
+    assert guard < sync.index("git merge --quiet --ff-only") and guard < sync.index("git checkout --quiet --detach")
+
+
 def test_upgrade_script_refuses_a_ref_that_reads_as_an_option_or_shell():
     """``upgrade.sh`` is also run by hand, without the updater's check: the
     ref goes to ``git checkout`` through ``eval``."""

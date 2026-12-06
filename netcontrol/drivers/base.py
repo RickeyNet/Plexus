@@ -30,6 +30,18 @@ class DriverCapabilityError(NotImplementedError):
     """
 
 
+class DriverInputError(ValueError):
+    """Raised when a value handed to a driver cannot go into a command line."""
+
+
+# An interface name as a driver puts it into a command: letters, digits and
+# ``/ . : _ , -`` in words with one space between them (``GigabitEthernet 0/1``,
+# ``range Gi1/0/1 - 4``). Nothing a device reads as a second line, a help
+# request or a pipe.
+_INTERFACE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9/.:_,-]*(?: [A-Za-z0-9/.:_,-]+)*")
+_INTERFACE_NAME_MAX = 100
+
+
 def _normalise_mac(raw: str) -> str:
     """Convert any common MAC representation to lower-case colon-separated hex.
 
@@ -144,6 +156,12 @@ class NetflowConfig:
     monitor_name: str = "PLEXUS-MON"
     record_name: str = "PLEXUS-RECORD"
     sampler_name: str = "PLEXUS-SAMPLER"
+
+    def __post_init__(self) -> None:
+        # Every driver builds ``interface <name>`` from these, whoever supplied them.
+        for name in self.interfaces:
+            if not isinstance(name, str) or len(name) > _INTERFACE_NAME_MAX or not _INTERFACE_NAME.fullmatch(name):
+                raise DriverInputError(f"{str(name)[:80]!r} is not an interface name")
 
 
 @dataclass(frozen=True, slots=True)

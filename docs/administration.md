@@ -836,7 +836,10 @@ Install needs the host updater. Without it the tab says "Host updater not
 installed". Only the version the last check reported can be installed, and
 the check must be less than an hour old: after that the tab shows no result
 and **Install** answers "The last update check is too old; check again"
-(`409`), so choose **Check now** first. How
+(`409`), so choose **Check now** first. The host updater also refuses
+a version that is not ahead of the one the host runs, and a **Roll back
+to previous** to a version whose updater is too old to be put back from
+the web UI; the result says so and names the command to run on the host. How
 the updater works and how to roll back by hand: [deploy/DEPLOYMENT.md](../deploy/DEPLOYMENT.md),
 section "Update from the web UI". Which containers an update restarts, and
 how the update methods (web UI, `upgrade.sh`, by hand, air-gapped) differ:

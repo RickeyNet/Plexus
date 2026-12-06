@@ -8,7 +8,7 @@ stored schema wins over the code one.
 ==============  ===================================  =========================
 Type            Value passed to the run              Accepted input
 ==============  ===================================  =========================
-string          text, trimmed                        at most ``STRING_MAX``
+string          one line of text, trimmed            at most ``STRING_MAX``
 text            multi-line text                      at most ``TEXT_MAX``
 integer         ``int``                              a whole number
 boolean         ``bool``                             bool, true/false, yes/no
@@ -21,6 +21,10 @@ host            ``{id, hostname, ip_address, ...}``  an inventory host id
 group           ``{id, name}``                       an inventory group id
 secret          the decrypted value (run time only)  a secret variable name
 ==============  ===================================  =========================
+
+Only ``text`` takes a line break: every other value, and every item of a
+list, is refused when it holds a line break or another control character,
+because playbooks put these values into single command lines.
 
 ``min``/``max`` bound an integer's value, a string's or text's length, and a
 multichoice's or list's item count. ``regex`` (string and text) must match
@@ -56,6 +60,7 @@ from routes.user_regex import compile_whole_value_regex as _whole_value_regex
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.custom_fields import CustomFieldError, canonical_value
 from netcontrol.routes.host_identity import host_ip_problem
+from netcontrol.sso import CONTROL_CHARS
 
 FieldType = Literal[
     "string",
@@ -143,6 +148,8 @@ def _items(raw: object, label: str) -> list[str]:
         if not isinstance(part, (str, int, float)) or isinstance(part, bool):
             raise _Invalid(f"{label} must be a list of text values.")
         text = str(part).strip()
+        if CONTROL_CHARS.search(text):
+            raise _Invalid(f"{label}: an item must not contain a line break or another control character.")
         if text and text not in items:
             items.append(text)
     return items
@@ -200,6 +207,8 @@ def coerce_value(field: dict, raw: object) -> Any:
     if isinstance(raw, bool) or not isinstance(raw, (str, int, float)):
         raise _Invalid(f"{label} must be text.")
     text = str(raw) if ftype == "text" else str(raw).strip()
+    if ftype != "text" and CONTROL_CHARS.search(text):
+        raise _Invalid(f"{label} must be one line, without control characters.")
 
     if ftype in ("string", "text"):
         limit = STRING_MAX if ftype == "string" else TEXT_MAX

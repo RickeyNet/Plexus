@@ -34,6 +34,10 @@
 #     and the image's commit is on the remote's default branch or a tag.
 #     Otherwise they stay, a WARN line says why, and only the app image is
 #     updated. --no-host-files never moves them.
+#   • --forward-only (what plexus-updater.sh passes for a request from the
+#     web UI) never moves the checkout to a commit behind the one it is
+#     on: a --ref that is not ahead is refused before anything changes,
+#     and an older image leaves the host files as they are.
 #   • After a healthy upgrade, older untagged app images are removed; the
 #     running one and the one --rollback goes back to stay.
 #   • --dry-run prints the plan without touching anything.
@@ -51,6 +55,7 @@
 #   bash deploy/upgrade.sh --skip-backup             # skip the db snapshot
 #   bash deploy/upgrade.sh --image <ref> --no-host-files   # app image only
 #   bash deploy/upgrade.sh --no-auto-rollback        # leave a failed upgrade as it is
+#   bash deploy/upgrade.sh --ref <ref> --forward-only      # refuse a ref behind this checkout
 #   bash deploy/upgrade.sh --bundle /path/to/plexus-airgap-bundle   # offline
 #   --project-dir <dir> runs against the install in <dir> instead of the
 #   checkout this script is in. --install (bundle mode only) is a first
@@ -89,6 +94,8 @@ KEPT_DB=""
 SKIP_BACKUP=false
 SYNC_HOST_FILES=true
 AUTO_ROLLBACK=true
+# Never move the checkout to a commit behind the one it is on.
+FORWARD_ONLY=false
 # Set once containers may have been replaced: a failure from then on puts
 # the previous version back.
 CUTOVER_STARTED=false
@@ -118,6 +125,7 @@ while [[ $# -gt 0 ]]; do
         --skip-backup) SKIP_BACKUP=true; shift ;;
         --no-host-files) SYNC_HOST_FILES=false; shift ;;
         --no-auto-rollback) AUTO_ROLLBACK=false; shift ;;
+        --forward-only) FORWARD_ONLY=true; shift ;;
         -h|--help)
             sed -n '3,/^# ═/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'
             exit 0
@@ -574,6 +582,23 @@ apply_git() {
         fi
         log "No --ref given - fast-forwarding ${branch} to origin/${branch}"
         run "git merge --ff-only 'origin/${branch}'"
+    elif $FORWARD_ONLY; then
+        # The deploy scripts of this checkout run as root at the updater's
+        # next request: the target is compared before the checkout moves,
+        # and the checkout moves to that commit and no other (a branch of
+        # the remote by its fetched tip, else a tag or a commit id).
+        local target=""
+        if ! $DRY_RUN; then
+            target="$(git rev-parse -q --verify "refs/remotes/origin/${REF}^{commit}" 2>/dev/null                 || git rev-parse -q --verify "${REF}^{commit}" 2>/dev/null || true)"
+            [[ -n "${target}" ]] || die "--ref '${REF}' names no commit of this repository"
+            git merge-base --is-ancestor HEAD "${target}" 2>/dev/null                 || die "--forward-only: ${REF} is not ahead of the commit this checkout is on"
+        fi
+        # On a branch: move it forward, so `git pull` keeps working there.
+        if git symbolic-ref -q HEAD >/dev/null 2>&1; then
+            run "git merge --ff-only '${target:-${REF}}'"
+        else
+            run "git checkout --detach '${target:-${REF}}'"
+        fi
     else
         run "git checkout '${REF}'"
         # If --ref named a branch, also ff to its tip. A tag/SHA checkout is
@@ -681,6 +706,10 @@ sync_host_files() {
     if ! git merge-base --is-ancestor "${sha}" "origin/${branch}" 2>/dev/null \
         && [[ -z "$(git tag --points-at "${sha}" 2>/dev/null || true)" ]]; then
         warn "commit ${sha:0:12} of ${IMAGE} is not on origin/${branch} or a tag - docker-compose.yml and deploy/ stay as they are"
+        return 0
+    fi
+    if $FORWARD_ONLY && ! git merge-base --is-ancestor HEAD "${sha}" 2>/dev/null; then
+        warn "commit ${sha:0:12} of ${IMAGE} is behind this checkout, and --forward-only never moves it back - docker-compose.yml and deploy/ stay as they are"
         return 0
     fi
     log "Moving host files (docker-compose.yml, deploy/) to ${sha:0:12}"

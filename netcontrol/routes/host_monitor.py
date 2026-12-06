@@ -34,6 +34,9 @@ _STALE_AFTER = timedelta(hours=2)
 _FILENAME = "report.json"
 _SETTING = "host_monitor"
 ALERT_TYPE = "host_monitor"
+# A count a collector or an agent reports. Bounded: the alert pass and the
+# posture history turn it into a float, and one report must not stop either.
+Tally = Annotated[int, Field(ge=0, le=10_000_000)]
 
 
 class PackageUpdate(BaseModel):
@@ -57,7 +60,7 @@ class Container(BaseModel):
     image_id: str
     state: str
     health: str | None
-    restarts: int
+    restarts: Tally
 
 
 class Check(BaseModel):
@@ -66,7 +69,7 @@ class Check(BaseModel):
 
 
 class UpdateCheck(Check):
-    total: int | None = None
+    total: Tally | None = None
     packages: list[PackageUpdate] | None = Field(default=None, max_length=200)
     reboot_required: bool | None = None
     indexes_refreshed_at: AwareDatetime | None = None
@@ -82,11 +85,11 @@ class UnattendedCheck(Check):
 
 
 class CveCheck(Check):
-    total: int | None = None
-    counts: dict[str, int] | None = None
+    total: Tally | None = None
+    counts: dict[str, Tally] | None = Field(default=None, max_length=16)
     findings: list[Finding] | None = Field(default=None, max_length=100)
     feed_fetched_at: AwareDatetime | None = None
-    incomplete: int | None = None
+    incomplete: Tally | None = None
 
 
 PackageField = Annotated[str, StringConstraints(pattern=protocol.PACKAGE_FIELD)]
@@ -103,7 +106,7 @@ class PackagesCheck(Check):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     manager: Literal["dpkg", "pacman"] | None = None
-    total: Annotated[int, Field(ge=0, le=10_000_000)] | None = None
+    total: Tally | None = None
     rows: list[Annotated[list[PackageField], Field(min_length=2, max_length=4)]] | None = Field(
         default=None, max_length=protocol.MAX_PACKAGES
     )
@@ -123,12 +126,12 @@ class PackagesCheck(Check):
 
 
 class DockerCheck(Check):
-    total: int | None = None
+    total: Tally | None = None
     containers: list[Container] | None = Field(default=None, max_length=200)
 
 
 class ImageCheck(Check):
-    total: int | None = None
+    total: Tally | None = None
     images: dict[str, CveCheck] | None = None
 
 

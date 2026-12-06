@@ -21,6 +21,7 @@ from collections.abc import AsyncGenerator
 
 from netcontrol.drivers import (
     DriverCapabilityError,
+    DriverInputError,
     NetflowConfig,
     get_driver,
 )
@@ -161,10 +162,11 @@ class NetflowEnabler(BasePlaybook):
                         sampling_rate=sampling_rate,
                     )
                 )
-            except DriverCapabilityError as exc:
-                # No driver for this device_type, or the driver doesn't
-                # support NetFlow.  Skip this host with a clear message
-                # rather than guessing at Cisco syntax.
+            except (DriverCapabilityError, DriverInputError) as exc:
+                # No driver for this device_type, the driver doesn't support
+                # NetFlow, or an interface name cannot go into a command.
+                # Skip this host with a clear message rather than guessing
+                # at Cisco syntax.
                 yield self.log_error(
                     f"Skipping {hostname}: {exc}",
                     host=hostname,

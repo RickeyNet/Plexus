@@ -31,6 +31,14 @@
 # here. Image refs must live under PLEXUS_UPDATE_IMAGE_REPO from .env
 # (default ghcr.io/rickeynet/plexus).
 #
+# Forward only: the deploy scripts of this checkout run as root at the next
+# request, so a request never moves the checkout to a commit behind the one
+# it is on. A git target is compared with HEAD after a fetch and handed to
+# upgrade.sh as a commit id; an image is compared by the commit it was built
+# from. A rollback request is refused when the recorded previous version
+# has an updater from before the status directory. An older version is
+# installed by hand, with deploy/upgrade.sh on the host.
+#
 # Usage:
 #   bash deploy/plexus-updater.sh                 # process a queued request
 #   bash deploy/plexus-updater.sh --sync-rollback # only refresh rollback.json
@@ -281,6 +289,71 @@ run_as_owner() {
     fi
 }
 
+# The commit a git request names, after a fetch: the remote's branch of that
+# name, else a tag or a commit id. Prints the commit id, or prints why there
+# is none and returns 1.
+resolve_git_target() {
+    local ref="$1" sha
+    if [[ ! -d .git ]]; then
+        echo "this install is not a git checkout"
+        return 1
+    fi
+    if ! run_as_owner git fetch --quiet --tags --prune origin >> "${LOG_FILE}" 2>&1 < /dev/null; then
+        echo "origin could not be fetched (see upgrade.log)"
+        return 1
+    fi
+    sha="$(run_as_owner git rev-parse --quiet --verify "refs/remotes/origin/${ref}^{commit}" 2>/dev/null \
+        || run_as_owner git rev-parse --quiet --verify "${ref}^{commit}" 2>/dev/null || true)"
+    if [[ ! "${sha}" =~ ^[0-9a-f]{40,64}$ ]]; then
+        echo "origin has no branch, tag or commit of that name"
+        return 1
+    fi
+    printf '%s\n' "${sha}"
+}
+
+# The commit an image was built from, when this checkout knows it: pulls the
+# image, reads the commit id its build recorded (as image_commit in
+# upgrade.sh) and fetches. Prints nothing for an install that is not a git
+# checkout, an image without the id and a commit that is not in the
+# repository: upgrade.sh leaves the host files as they are for all three.
+# Returns 1 when the image cannot be pulled.
+image_target() {
+    local image="$1" sha
+    [[ -d .git ]] || return 0
+    run_as_owner docker pull "${image}" >> "${LOG_FILE}" 2>&1 < /dev/null || return 1
+    sha="$(run_as_owner docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${image}" 2>/dev/null \
+        | sed -n 's/^PLEXUS_GIT_SHA=//p' | head -n1 || true)"
+    [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || return 0
+    run_as_owner git fetch --quiet --tags --prune origin >> "${LOG_FILE}" 2>&1 < /dev/null || true
+    if run_as_owner git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+        printf '%s\n' "${sha}"
+    fi
+}
+
+# A value of state/.upgrade-previous (KEY=VALUE lines), or nothing.
+previous_get() {
+    [[ -f "${UPGRADE_PREVIOUS}" ]] || return 0
+    { grep -E "^$1=" "${UPGRADE_PREVIOUS}" || true; } | head -n1 | cut -d= -f2-
+}
+
+# Whether the version --rollback goes back to has an updater that keeps its
+# status files in the root-owned directory. The ones before it wrote them,
+# as root, into the directory the container writes to. True when the
+# rollback does not move the checkout (no git checkout, no commit on record).
+rollback_keeps_status_dir() {
+    local commit text
+    [[ -d .git ]] || return 0
+    if [[ "$(previous_get PREV_MODE)" == "git" ]]; then
+        commit="$(previous_get PREV_REF)"
+    else
+        commit="$(previous_get PREV_HOST_REF)"
+    fi
+    [[ -n "${commit}" ]] || return 0
+    [[ "${commit}" =~ ^[0-9a-f]{7,64}$ ]] || return 1
+    text="$(run_as_owner git show "${commit}:deploy/plexus-updater.sh" 2>/dev/null || true)"
+    [[ "${text}" == *$'\n''prepare_status_dir() {'* ]]
+}
+
 # The systemd units of this checkout, as bootstrap.sh installs them,
 # against the installed ones. Prints a WARN line into the log when they
 # differ (an upgrade moved deploy/systemd to a newer version).
@@ -382,6 +455,10 @@ REF="${FIELDS[3]:-}"; REF="${REF%$'\r'}"
 ARGS=()
 case "${ACTION}" in
     rollback)
+        if ! rollback_keeps_status_dir; then
+            finish failed 2 "Rejected rollback: the previous version is from before the updater kept its files out of the application's reach, and it is not put back on a request from the web UI. To go back to it, run 'bash deploy/upgrade.sh --rollback' on the host."
+            exit 0
+        fi
         ARGS=(--rollback)
         ;;
     upgrade)
@@ -394,7 +471,17 @@ case "${ACTION}" in
                     finish failed 2 "Rejected image '${IMAGE}': must be ${ALLOWED_REPO}:<tag> (set PLEXUS_UPDATE_IMAGE_REPO in .env to allow another repository)."
                     exit 0
                 fi
-                ARGS=(--image "${IMAGE}")
+                # Forward only: upgrade.sh moves this checkout to the commit
+                # the image was built from (its PLEXUS_GIT_SHA).
+                if ! TARGET="$(image_target "${IMAGE}")"; then
+                    finish failed 2 "Rejected image '${IMAGE}': it could not be pulled (see upgrade.log)."
+                    exit 0
+                fi
+                if [[ -n "${TARGET}" ]] && ! run_as_owner git merge-base --is-ancestor HEAD "${TARGET}"; then
+                    finish failed 2 "Rejected image '${IMAGE}': it was built from a commit that is not ahead of the version this host runs. To install an older version, run deploy/upgrade.sh on the host."
+                    exit 0
+                fi
+                ARGS=(--image "${IMAGE}" --forward-only)
                 ;;
             git)
                 # No leading "-": the ref is passed to git as an argument and
@@ -403,7 +490,17 @@ case "${ACTION}" in
                     finish failed 2 "Rejected git ref '${REF}': invalid characters."
                     exit 0
                 fi
-                ARGS=(--ref "${REF}")
+                # Forward only. upgrade.sh gets the commit id, so what it
+                # checks out is what was compared here.
+                if ! TARGET="$(resolve_git_target "${REF}")"; then
+                    finish failed 2 "Rejected git ref '${REF}': ${TARGET:-it could not be compared with this checkout}."
+                    exit 0
+                fi
+                if ! run_as_owner git merge-base --is-ancestor HEAD "${TARGET}"; then
+                    finish failed 2 "Rejected git ref '${REF}': it is not ahead of the version this host runs. To install an older version, run deploy/upgrade.sh on the host."
+                    exit 0
+                fi
+                ARGS=(--ref "${TARGET}" --forward-only)
                 ;;
             *)
                 finish failed 2 "Rejected request: mode must be 'image' or 'git'."

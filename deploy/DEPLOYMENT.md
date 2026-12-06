@@ -557,6 +557,7 @@ bash deploy/upgrade.sh --ref v1.2.3                 # pin to a tag, branch, or c
 bash deploy/upgrade.sh --image ghcr.io/org/plexus:v1.2.3  # run a registry image (no local build)
 bash deploy/upgrade.sh --image <image> --no-host-files  # the app image only, host files untouched
 bash deploy/upgrade.sh --no-auto-rollback           # leave a failed upgrade as it is
+bash deploy/upgrade.sh --ref <ref> --forward-only   # refuse a ref that is behind this checkout
 bash deploy/upgrade.sh --dry-run                    # print the plan only
 bash deploy/upgrade.sh --rollback                   # return to the previous commit / image
 bash deploy/upgrade.sh --rollback --restore-db      # ...and to the database from before the upgrade
@@ -845,6 +846,17 @@ How it works:
    `state/update-status/request.inprogress.json`, validated, and
    `deploy/upgrade.sh` runs as the owner of the install directory (the
    account `bootstrap.sh` set up, in the `docker` group).
+   A request only moves the install forward. The deploy scripts of the
+   checkout run as root at the next request, so the updater compares
+   the target with the commit the checkout is on, after a `git fetch`:
+   a branch, tag or commit that is not ahead of it is refused, and so
+   is an image built from such a commit (the updater pulls the image
+   to read the commit its build recorded). `upgrade.sh` is then run
+   with the commit id and `--forward-only`. **Roll back to previous**
+   is refused when the previous version's updater is one from before
+   the root-owned status directory (step 4). To install an older
+   version, or to go back to such a previous version, run
+   `deploy/upgrade.sh` on the host.
 4. Everything the updater writes goes to `state/update-status/`, a
    root-owned (0755) directory the container mounts read-only at
    `/app/state/update-status`: output to `upgrade.log`, the outcome to
