@@ -55,6 +55,7 @@ from netcontrol.routes.shared import (
     _get_session,
     _push_config_to_device,
     caller_is_admin,
+    credential_session,
     limit_websocket,
     require_credential_access,
     supervise_task,
@@ -211,7 +212,7 @@ async def _capture_credential(request: Request, credential_id: int | None) -> di
     """The credential a capture uses, or None when none was chosen."""
     if credential_id is None:
         return None
-    return await require_credential_access(credential_id, session=_get_session(request))
+    return await require_credential_access(credential_id, session=credential_session(request))
 
 
 async def _capture_for_drift(host: dict, credentials: dict | None, *, max_age_seconds: int = 0) -> str:
@@ -1494,7 +1495,7 @@ async def revert_drift_event(body: ConfigDriftRevertRequest, request: Request):
         raise HTTPException(status_code=400, detail="No baseline config found for this host")
 
     session = _get_session(request)
-    credentials = await require_credential_access(body.credential_id, session=session)
+    credentials = await require_credential_access(body.credential_id, session=credential_session(request))
     user = session["user"] if session else ""
 
     job_id = str(uuid.uuid4())

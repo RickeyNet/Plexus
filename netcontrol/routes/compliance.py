@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.integrations.meraki.compliance import is_meraki_rule
 from netcontrol.object_scope import (
     group_filter,
@@ -45,6 +46,7 @@ from netcontrol.routes.shared import (
     _corr_id,
     _get_session,
     _push_config_to_device,
+    credential_session,
     require_credential_access,
     supervise_task,
 )
@@ -687,7 +689,7 @@ async def create_compliance_assignment(body: ComplianceAssignmentCreate, request
     await require_group(request, body.group_id, write=True, not_found="Inventory group not found")
     await require_credential_access(
         body.credential_id,
-        session=_get_session(request),
+        session=credential_session(request),
         allow_service=True,
     )
     # Prevent duplicate (profile_id, group_id) - DB has UNIQUE constraint but give a clean error
@@ -703,7 +705,8 @@ async def create_compliance_assignment(body: ComplianceAssignmentCreate, request
         group_id=body.group_id,
         credential_id=body.credential_id,
         interval_seconds=interval,
-        assigned_by=session["user"] if session else "",
+        # The scheduled scan checks the credential against this name.
+        assigned_by=session["user"] if session else API_TOKEN_USER,
     )
     await _audit(
         "compliance",
@@ -731,7 +734,7 @@ async def bulk_create_compliance_assignments(body: ComplianceBulkAssignmentCreat
     for group_id in group_ids:
         await require_group(request, group_id, write=True, not_found="Inventory group not found")
     session = _get_session(request)
-    await require_credential_access(body.credential_id, session=session, allow_service=True)
+    await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
     interval = max(
         state.COMPLIANCE_ASSIGNMENT_MIN_INTERVAL, min(state.COMPLIANCE_ASSIGNMENT_MAX_INTERVAL, body.interval_seconds)
     )
@@ -749,7 +752,7 @@ async def bulk_create_compliance_assignments(body: ComplianceBulkAssignmentCreat
                 group_id=group_id,
                 credential_id=body.credential_id,
                 interval_seconds=interval,
-                assigned_by=user,
+                assigned_by=user or API_TOKEN_USER,
             )
             created.append({"id": assignment_id, "profile_id": profile_id, "group_id": group_id})
     await _audit(
@@ -775,7 +778,7 @@ async def update_compliance_assignment(assignment_id: int, body: ComplianceAssig
     if body.credential_id is not None:
         await require_credential_access(
             body.credential_id,
-            session=_get_session(request),
+            session=credential_session(request),
             allow_service=True,
         )
         updates["credential_id"] = body.credential_id
@@ -1080,7 +1083,7 @@ async def scan_assignment_now(assignment_id: int, request: Request):
 
     cred = await require_credential_access(
         assignment["credential_id"],
-        session=_get_session(request),
+        session=credential_session(request),
         allow_service=True,
     )
 
@@ -1107,7 +1110,7 @@ async def run_compliance_scan(body: ComplianceScanRequest, request: Request):
     profile = await db.get_compliance_profile(body.profile_id)
     if not profile:
         raise HTTPException(status_code=404, detail="Compliance profile not found")
-    cred = await require_credential_access(body.credential_id, session=_get_session(request))
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
 
     result = await _evaluate_host_compliance(host, profile, cred)
     result_id = await db.create_compliance_scan_result(
@@ -1143,7 +1146,7 @@ async def run_compliance_scan_bulk(body: ComplianceBulkScanRequest, request: Req
     profile = await db.get_compliance_profile(body.profile_id)
     if not profile:
         raise HTTPException(status_code=404, detail="Compliance profile not found")
-    cred = await require_credential_access(body.credential_id, session=_get_session(request))
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
 
     scope = await request_scope(request)
     if body.host_ids:
@@ -1242,7 +1245,7 @@ async def remediate_compliance_finding(body: ComplianceRemediateRequest, request
     # Load credential - ownership enforced so a user cannot remediate with
     # another user's credential (this was the last unvalidated IDOR path).
     session = _get_session(request)
-    cred = await require_credential_access(body.credential_id, session=session)
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
 
     if body.dry_run:
         # Dry-run: just return what would be pushed

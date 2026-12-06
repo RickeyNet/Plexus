@@ -199,6 +199,8 @@ async def test_compliance_remediate_validates_credential(monkeypatch):
     monkeypatch.setattr(compliance.db, "get_host", fake_host)
     monkeypatch.setattr(compliance.db, "get_compliance_profile", fake_profile)
     monkeypatch.setattr(compliance, "_get_session", lambda _r: dict(ALICE_SESSION))
+    # The session the handler gives the credential rule.
+    monkeypatch.setattr(compliance, "credential_session", lambda _r: dict(ALICE_SESSION))
 
     captured: dict = {}
 

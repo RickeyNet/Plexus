@@ -59,7 +59,13 @@ from netcontrol.routes.inventory import (
     _check_snmp_profile_id,
     assign_group_snmp_profile,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, require_credential_access
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    _get_session,
+    credential_session,
+    require_credential_access,
+)
 
 router = APIRouter()
 
@@ -161,7 +167,9 @@ async def import_devices_api(org_ref: int, body: ImportDevicesRequest, request: 
     if body.backup_credential_id is not None:
         if not any(d["capabilities"]["config_backup"] for d in selected):
             raise HTTPException(400, "None of the selected devices is of a platform Config Backups can read")
-        await require_credential_access(body.backup_credential_id, session=session, allow_service=True)
+        await require_credential_access(
+            body.backup_credential_id, session=credential_session(request), allow_service=True
+        )
 
     # ── Group ────────────────────────────────────────────────────────────
     group_created = False

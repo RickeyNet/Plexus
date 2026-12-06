@@ -30,6 +30,7 @@ from pydantic import BaseModel
 from routes.db.topology import _compile_config_backup_regex
 
 import netcontrol.routes.state as state
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.drivers import get_driver
 from netcontrol.mcp.redact import redact_config_text
 from netcontrol.object_scope import (
@@ -54,6 +55,7 @@ from netcontrol.routes.shared import (
     _corr_id,
     _get_session,
     compute_config_diff_async,
+    credential_session,
     opnsense_drift_form_async,
     opnsense_mask_record_async,
     opnsense_revision_of_async,
@@ -154,7 +156,7 @@ async def create_backup_policy(body: ConfigBackupPolicyCreate, request: Request)
     await require_group(request, body.group_id, write=True, not_found="Inventory group not found")
     session = _get_session(request)
     if body.credential_id is not None:
-        await require_credential_access(body.credential_id, session=session, allow_service=True)
+        await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
     interval = max(
         state.CONFIG_BACKUP_POLICY_MIN_INTERVAL, min(state.CONFIG_BACKUP_POLICY_MAX_INTERVAL, body.interval_seconds)
     )
@@ -167,7 +169,8 @@ async def create_backup_policy(body: ConfigBackupPolicyCreate, request: Request)
         credential_id=body.credential_id,
         interval_seconds=interval,
         retention_days=retention,
-        created_by=session["user"] if session else "",
+        # A scheduled run checks the credential against this name.
+        created_by=session["user"] if session else API_TOKEN_USER,
     )
     await _audit(
         "config-backups",
@@ -203,7 +206,7 @@ async def update_config_backup_policy(policy_id: int, body: ConfigBackupPolicyUp
     if body.credential_id is not None:
         await require_credential_access(
             body.credential_id,
-            session=_get_session(request),
+            session=credential_session(request),
             allow_service=True,
         )
         updates["credential_id"] = body.credential_id
@@ -667,7 +670,7 @@ async def run_config_backup_policy_now(policy_id: int, request: Request):
         if policy.get("credential_id") is not None:
             cred = await require_credential_access(
                 policy["credential_id"],
-                session=_get_session(request),
+                session=credential_session(request),
                 allow_service=True,
             )
 
@@ -765,7 +768,7 @@ async def restore_config_from_backup(body: ConfigBackupRestoreRequest, request: 
         raise HTTPException(status_code=400, detail=opnsense_masking.RESTORE_REFUSED_MESSAGE)
     if not get_driver(host.get("device_type")).cli:
         raise HTTPException(status_code=400, detail="This device type has no command line: nothing can be pushed to it")
-    cred = await require_credential_access(body.credential_id, session=_get_session(request))
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
 
     try:
         await asyncio.to_thread(_push_backup_config, host, cred, backup["config_text"])

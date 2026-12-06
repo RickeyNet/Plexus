@@ -465,6 +465,15 @@ def request_session(request) -> dict | None:
     return _get_session(request)
 
 
+def credential_session(request) -> dict | None:
+    """The session ``require_credential_access`` is given for a request: the
+    cookie's, so a signed-in caller is checked as that user (the one a
+    handler records as creator or launcher), else the server API token's.
+    A handler that passed the cookie session alone gave the rule nobody for
+    a token caller, and the request was refused with 401."""
+    return _get_session(request) or request_session(request)
+
+
 async def admin_session(request: Request) -> dict:
     """The session of an admin caller (an admin user or the server API
     token): 401 without a session, 403 for anyone else. Called by a handler

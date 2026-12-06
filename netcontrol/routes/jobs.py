@@ -73,9 +73,9 @@ from netcontrol.routes.shared import (
     _get_session,
     caller_features,
     caller_is_admin,
+    credential_session,
     device_login,
     limit_websocket,
-    request_session,
     require_credential_access,
     require_owner_or_admin,
     supervise_task,
@@ -1812,9 +1812,8 @@ async def launch_job(body: JobLaunch, request: Request):
             400, "No credential configured - set a default credential in Settings or select one when launching the job"
         )
     # ``session`` is the cookie's, so None for the server API token: the
-    # credential rule is then given the token's session, or it sees nobody.
-    # A caller with a cookie is that user here, as for ``launched_by`` below.
-    cred = await require_credential_access(cred_id, session=session or request_session(request))
+    # credential rule gets the token's session then (``credential_session``).
+    cred = await require_credential_access(cred_id, session=credential_session(request))
     try:
         credentials = device_login(cred)
     except RuntimeError as exc:

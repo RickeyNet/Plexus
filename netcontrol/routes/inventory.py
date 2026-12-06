@@ -86,6 +86,7 @@ from netcontrol.routes.shared import (
     _run_show_commands,
     _session_user_id,
     caller_is_admin,
+    credential_session,
     fan_out,
     require_credential_access,
     service_credential,
@@ -2407,7 +2408,7 @@ async def fetch_host_serial(host_id: int, body: FetchSerialRequest, request: Req
     a host it does not (``hardware_components.collect_over_ssh``).
     """
     host = await require_host(request, host_id, write=True)
-    cred = await require_credential_access(body.credential_id, session=_get_session(request))
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
 
     driver = get_driver(host.get("device_type"))
     if isinstance(driver, GenericDriver):
@@ -2452,7 +2453,7 @@ async def bulk_fetch_group_serials(group_id: int, body: FetchSerialRequest, requ
     from ``show inventory`` (Cisco), 0 for another driver, a failure, or a
     host with a recent complete SNMP hardware read (SNMP is its source)."""
     await require_group(request, group_id, write=True)
-    cred = await require_credential_access(body.credential_id, session=_get_session(request))
+    cred = await require_credential_access(body.credential_id, session=credential_session(request))
     hosts = await db.get_hosts_for_group(group_id)
     if not hosts:
         return {"results": []}
@@ -2648,7 +2649,12 @@ async def discovery_scan(group_id: int, body: DiscoveryScanRequest, request: Req
         except ValueError as exc:
             raise HTTPException(400, str(exc))
         credential, ssh_base = await _resolve_discovery_ssh(
-            body, _get_session(request), group=group, correlation_id=_corr_id(request), request=request, targets=targets
+            body,
+            credential_session(request),
+            group=group,
+            correlation_id=_corr_id(request),
+            request=request,
+            targets=targets,
         )
         snmp_withheld, snmp_summary = await _snmp_withheld_targets(request, body, targets)
 
@@ -2755,7 +2761,12 @@ async def discovery_scan_stream(group_id: int, body: DiscoveryScanRequest, reque
         semaphore = asyncio.Semaphore(max(1, state.DISCOVERY_MAX_CONCURRENT_PROBES))
         snmp_cfg = state._resolve_snmp_discovery_config(group_id)
         credential, ssh_base = await _resolve_discovery_ssh(
-            body, _get_session(request), group=group, correlation_id=_corr_id(request), request=request, targets=targets
+            body,
+            credential_session(request),
+            group=group,
+            correlation_id=_corr_id(request),
+            request=request,
+            targets=targets,
         )
         snmp_withheld, snmp_summary = await _snmp_withheld_targets(request, body, targets)
 
@@ -2925,7 +2936,12 @@ async def discovery_sync(group_id: int, body: DiscoverySyncRequest, request: Req
             raise HTTPException(400, str(exc))
         session = _get_session(request)
         credential, ssh_base = await _resolve_discovery_ssh(
-            body, session, group=group, correlation_id=_corr_id(request), request=request, targets=targets
+            body,
+            credential_session(request),
+            group=group,
+            correlation_id=_corr_id(request),
+            request=request,
+            targets=targets,
         )
         snmp_withheld, snmp_summary = await _snmp_withheld_targets(request, body, targets)
         scanned_count, discovered = await _discover_hosts(
@@ -2990,7 +3006,12 @@ async def discovery_sync_stream(group_id: int, body: DiscoverySyncRequest, reque
         snmp_cfg = state._resolve_snmp_discovery_config(group_id)
         session = _get_session(request)
         credential, ssh_base = await _resolve_discovery_ssh(
-            body, session, group=group, correlation_id=_corr_id(request), request=request, targets=targets
+            body,
+            credential_session(request),
+            group=group,
+            correlation_id=_corr_id(request),
+            request=request,
+            targets=targets,
         )
         snmp_withheld, snmp_summary = await _snmp_withheld_targets(request, body, targets)
         # Decided here, where the request is at hand, not in the generator.

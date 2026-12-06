@@ -368,7 +368,12 @@ a user. A job or config capture it starts is stored as launched by
 `api-token`, a name no account can take: at the queue the job counts as the
 token, and only an admin or the token reads or controls it. The token
 cannot approve or deny such a job (four-eyes); a signed-in holder of
-`jobs.approve` decides it. Consequences:
+`jobs.approve` decides it. A compliance assignment, a backup policy and a
+deployment it creates are stored under `api-token` too: their scheduled or
+later runs check the credential against that name, and the token cannot
+approve its own deployment. An upgrade campaign it creates is recorded as
+`unknown` and a phase it schedules runs as the token's. A lab environment
+it creates has no owner (admins and the token only). Consequences:
 
 - Treat the API token like a root credential: store it in a secrets
   manager, rotate it, and never send it over plaintext HTTP (federation

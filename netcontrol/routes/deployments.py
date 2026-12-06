@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
+from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.approvals import ApprovalDecision, decision_audit_detail, require_different_approver
 from netcontrol.managed_targets import (
     ADDRESS_AWAITING_CONFIRMATION,
@@ -62,6 +63,7 @@ from netcontrol.routes.shared import (
     _get_session,
     _push_config_to_device,
     compute_config_diff_async,
+    credential_session,
     is_owner_or_admin,
     limit_websocket,
     require_credential_access,
@@ -990,7 +992,7 @@ async def create_deployment(body: DeploymentCreate, request: Request):
 
     # Bind-time IDOR gate: the creator must own (or, for a service credential,
     # be an admin able to use) the credential they're attaching to this plan.
-    await require_credential_access(body.credential_id, session=session, allow_service=True)
+    await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
 
     return await plan_deployment(
         request,
@@ -1025,7 +1027,10 @@ async def plan_deployment(
     when its group or the group of any target host is a production group, or
     its risk analysis is high or critical, and audit it. The caller has
     checked the credential. Every route that creates a deployment (the
-    deployments API, intended-config remediation, lab promote) goes here."""
+    deployments API, intended-config remediation, lab promote) goes here.
+    Without a ``user`` the caller is the server API token: the plan is
+    stored under the token's name, which execute and rollback check the
+    credential against and the approval rule compares the approver with."""
     deployment_id = await db.create_deployment(
         name=name,
         description=description,
@@ -1036,7 +1041,7 @@ async def plan_deployment(
         template_id=template_id,
         risk_analysis_id=risk_analysis_id,
         host_ids=json.dumps(host_ids),
-        created_by=user,
+        created_by=user or API_TOKEN_USER,
     )
 
     # Auto-flag approval when (a) target group is marked production, or
@@ -1161,7 +1166,7 @@ async def create_intended_remediation_deployments(body: IntendedRemediationDeplo
     session = _get_session(request)
     user = session["user"] if session else ""
     hosts = await resolve_remediation_targets(request, body, write=True)
-    await require_credential_access(body.credential_id, session=session, allow_service=True)
+    await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
     rows = await remediation_for_hosts(hosts, request)
     created: list[dict] = []
     skipped: list[dict] = []
@@ -1348,7 +1353,7 @@ async def execute_deployment(deployment_id: int, request: Request):
 
     # Resolve credentials against the deployment's creator (see helper). The
     # stored row goes to the SSH helpers, which decrypt it themselves.
-    cred = await _resolve_deployment_credential(dep, session)
+    cred = await _resolve_deployment_credential(dep, credential_session(request))
     # Run by anyone but the credential's owner: deferred use (managed_targets).
     deferred = not session_owns_credential(session, cred)
 
@@ -1542,7 +1547,7 @@ async def rollback_deployment(deployment_id: int, request: Request):
     user = session["user"] if session else ""
 
     # The stored row goes to the SSH helpers, which decrypt it themselves.
-    cred = await _resolve_deployment_credential(dep, session)
+    cred = await _resolve_deployment_credential(dep, credential_session(request))
     deferred = not session_owns_credential(session, cred)
 
     host_ids = json.loads(dep.get("host_ids", "[]") or "[]")

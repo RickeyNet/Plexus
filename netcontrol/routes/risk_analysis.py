@@ -37,6 +37,7 @@ from netcontrol.routes.shared import (
     _corr_id,
     _get_session,
     compute_config_diff_async,
+    credential_session,
     require_credential_access,
 )
 from netcontrol.telemetry import configure_logging
@@ -519,7 +520,7 @@ async def run_risk_analysis(body: RiskAnalysisRequest, request: Request):
             await require_host(request, body.host_id, write=True)
 
     # Resolve credentials: the stored row, which the SSH helpers decrypt.
-    credentials = await require_credential_access(body.credential_id, session=session)
+    credentials = await require_credential_access(body.credential_id, session=credential_session(request))
 
     # Resolve proposed commands - from body or from template
     commands = list(body.proposed_commands)

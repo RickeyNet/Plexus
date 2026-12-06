@@ -79,6 +79,7 @@ from netcontrol.routes.shared import (
     _get_session,
     _open_netmiko_session,
     _send_parsed,
+    credential_session,
     require_credential_access,
     service_credential,
     supervise_task,
@@ -658,7 +659,9 @@ async def collect_inventory_api(request: Request, body: InventoryCollectRequest 
     session = _get_session(request)
     credential: dict | None
     if body.credential_id is not None:
-        credential = await require_credential_access(body.credential_id, session=session, allow_service=True)
+        credential = await require_credential_access(
+            body.credential_id, session=credential_session(request), allow_service=True
+        )
     else:
         # Safe for a non-admin: the run reads only inventory hosts the caller
         # may change (``_hosts_in_scope``), never an address from the request.

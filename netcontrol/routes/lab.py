@@ -76,8 +76,8 @@ from netcontrol.routes.risk_analysis import (
 from netcontrol.routes.shared import (
     _audit,
     _corr_id,
-    _get_session,
     compute_config_diff_async,
+    request_session,
     require_any_feature,
     require_credential_access,
 )
@@ -171,7 +171,7 @@ def _user_can_access_env(env: dict, session: dict | None, user_role: str | None)
 
 async def _resolve_session_user(request: Request) -> tuple[dict | None, dict | None, str]:
     """Return (session, user_row, role). Tokens get role='admin'."""
-    session = _get_session(request)
+    session = request_session(request)
     if session is None:
         return None, None, ""
     if session.get("auth_mode") == "token":
@@ -326,7 +326,9 @@ async def create_environment(body: EnvironmentCreate, request: Request):
     session, _, _ = await _resolve_session_user(request)
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
-    owner_id = session.get("user_id") if session else None
+    # The server API token is no account: its environment has no owner,
+    # which makes it an admin-only one.
+    owner_id = session.get("user_id") if session and session.get("auth_mode") != "token" else None
     try:
         env_id = await db.create_lab_environment(
             name=body.name.strip(),

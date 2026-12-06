@@ -34,7 +34,7 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 import netcontrol.routes.state as state
-from netcontrol.account_rules import UNKNOWN_USER, former_user_name
+from netcontrol.account_rules import API_TOKEN_USER, UNKNOWN_USER, former_user_name
 from netcontrol.drivers import DriverCapabilityError, get_driver
 from netcontrol.drivers.show_version import classify_show_version_os, parse_show_version
 from netcontrol.integrations.apc import upgrade as apc_upgrade
@@ -67,6 +67,7 @@ from netcontrol.routes.shared import (
     _get_session,
     _read_device_configs,
     caller_is_admin,
+    credential_session,
     device_login,
     limit_websocket,
     require_credential_access,
@@ -1306,7 +1307,7 @@ async def create_campaign(body: CampaignCreate, request: Request):
     # runs with the configured service credential at execution time, if its
     # creator is an admin (_resolve_campaign_credential).
     if body.credential_id is not None:
-        await require_credential_access(body.credential_id, session=session, allow_service=True)
+        await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
 
     campaign_id = await db.create_upgrade_campaign(
         name=body.name,
@@ -1428,7 +1429,7 @@ async def update_campaign(campaign_id: int, body: CampaignUpdate, request: Reque
     # Bind-time IDOR gate (see create_campaign). Omitting the credential keeps
     # the campaign on the configured service-credential default (admins only).
     if body.credential_id is not None:
-        await require_credential_access(body.credential_id, session=session, allow_service=True)
+        await require_credential_access(body.credential_id, session=credential_session(request), allow_service=True)
 
     # Update campaign metadata
     await db.update_upgrade_campaign(
@@ -1666,7 +1667,7 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
     cred = await _resolve_campaign_credential(
         options.get("credential_id"),
         campaign.get("created_by"),
-        session=session,
+        session=credential_session(request),
     )
 
     # A run started by anyone but the credential's owner is deferred use: a
@@ -1751,7 +1752,9 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
                     options,
                     operation_id,
                     created_by=campaign.get("created_by"),
-                    scheduled_by=user,
+                    # The token's own name, not ``unknown``: its campaign
+                    # then runs as the token's when the time comes.
+                    scheduled_by=user if session else API_TOKEN_USER,
                     scheduled_by_id=session.get("user_id") if session else None,
                     started_message=f"Starting scheduled {body.phase} phase now",
                 )
