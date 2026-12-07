@@ -744,6 +744,8 @@ def receiver(monkeypatch):
     """A trap receiver protocol with a recording transport, its queue
     drained by nobody, every source admitted by the listener guard."""
     monkeypatch.setattr(me, "_trap_event_writer_task", _BusyWriter())
+    monkeypatch.setattr(me, "_replies_waiting", 0)
+    monkeypatch.setattr(me, "_held_informs", 0)
     monkeypatch.setitem(ls.CONFIG, "policy", "any")
     ls.guard("trap").reset()
     me._trap_event_buffer.clear()
@@ -755,18 +757,76 @@ def receiver(monkeypatch):
     ls.guard("trap").reset()
 
 
-def test_the_receiver_answers_an_inform_and_queues_it_named(receiver):
+async def _screened() -> list[tuple]:
+    """What the batch writer keeps of the queued events when no source is an
+    inventory host (the queue is left as it is). It answers the informs it
+    keeps."""
+    kept, _apc, _believed = await me._screen_traps(list(me._trap_event_buffer), {})
+    return kept
+
+
+async def test_the_receiver_queues_an_inform_named_and_the_writer_answers_it(receiver):
     protocol, transport = receiver
     data = v2c("1.3.6.1.6.3.1.1.5.3", [(f"{IF}.1.12", 12), (f"{IF}.7.12", 1), (f"{IF}.8.12", 2)], inform=True)
     protocol.datagram_received(data, ("192.0.2.40", 40162))
-    assert len(transport.sent) == 1 and transport.sent[0][1] == ("192.0.2.40", 40162)
+    # Not answered on arrival: the Response waits in the queue with it.
+    assert transport.sent == [] and me._replies_waiting == 1
     ((source, event_type, _fac, severity, oid, message, raw, trap, _transport),) = me._trap_event_buffer
     assert (source, event_type, severity, oid) == ("192.0.2.40", "trap", "warning", "1.3.6.1.6.3.1.1.5.3")
     assert message == "linkDown: ifIndex 12, ifAdminStatus up, ifOperStatus down"
-    assert raw == data.hex() and trap["pdu"] == "inform"
+    assert raw == data.hex() and trap["pdu"] == "inform" and trap == decode_snmp_trap(data)
     # A plain trap gets no answer.
     protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
-    assert len(transport.sent) == 1
+    assert len(await _screened()) == 2
+    assert transport.sent == [(snmp_inform_response(data), ("192.0.2.40", 40162))]
+
+
+async def test_an_inform_is_answered_only_with_the_hosts_community(receiver, engine):
+    """The Response tells the sender its inform was delivered. One with a
+    community that is not the source host's is dropped, so it gets none: a
+    sender that does not know the community learns nothing from the
+    receiver, and a device does not take a dropped inform for a stored one."""
+    protocol, transport = receiver
+    host_id = await _host("trap-inform", "192.0.2.61")
+    varbinds = [(f"{IF}.1.12", 12), (f"{IF}.7.12", 1)]
+    wrong = v2c("1.3.6.1.6.3.1.1.5.3", varbinds, inform=True, community="guessed", request_id=11)
+    right = v2c("1.3.6.1.6.3.1.1.5.3", varbinds, inform=True, request_id=12)
+    stranger = v2c("1.3.6.1.6.3.1.1.5.3", varbinds, inform=True, community="guessed", request_id=13)
+
+    protocol.datagram_received(wrong, ("192.0.2.61", 40162))
+    await me._flush_trap_syslog_batch(me._take_trap_event_batch())
+    assert transport.sent == [] and ls.guard("trap").stats()["dropped_community"] == 1
+    assert [e for e in await db.get_trap_syslog_events("trap") if e["source_ip"] == "192.0.2.61"] == []
+
+    protocol.datagram_received(right, ("192.0.2.61", 40162))
+    assert transport.sent == []
+    await me._flush_trap_syslog_batch(me._take_trap_event_batch())
+    assert transport.sent == [(snmp_inform_response(right), ("192.0.2.61", 40162))]
+    assert len([e for e in await db.get_trap_syslog_events("trap") if e["source_ip"] == "192.0.2.61"]) == 1
+    assert list(await _open(host_id))
+
+    # No inventory host, so no community to compare: stored and answered.
+    protocol.datagram_received(stranger, ("203.0.113.61", 40162))
+    await me._flush_trap_syslog_batch(me._take_trap_event_batch())
+    assert transport.sent[1:] == [(snmp_inform_response(stranger), ("203.0.113.61", 40162))]
+    assert me._replies_waiting == 0 and me._held_informs == 0
+
+
+async def test_informs_past_the_held_limit_are_dropped_unanswered(receiver, monkeypatch):
+    protocol, transport = receiver
+    monkeypatch.setattr(me, "_HELD_INFORMS_MAX", 2)
+    # Restored after the test: the drops below are counted in both.
+    monkeypatch.setattr(me, "_trap_events_dropped", me._trap_events_dropped)
+    monkeypatch.setattr(me, "_trap_events_dropped_total", me._trap_events_dropped_total)
+    dropped = me._trap_events_dropped_total
+    informs = [v2c("1.3.6.1.6.3.1.1.5.1", inform=True, request_id=n) for n in range(4)]
+    for data in informs:
+        protocol.datagram_received(data, ("192.0.2.40", 40162))
+    # A plain trap is not held: it is still queued.
+    protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
+    assert len(me._trap_event_buffer) == 3 and me._trap_events_dropped_total == dropped + 2
+    await _screened()
+    assert transport.sent == [(snmp_inform_response(data), ("192.0.2.40", 40162)) for data in informs[:2]]
 
 
 def test_an_inform_the_listener_guard_refuses_gets_no_answer(receiver, monkeypatch):
@@ -831,8 +891,9 @@ async def test_under_the_decode_budget_a_trap_is_decoded_inline_as_before(budget
     inform = v2c("1.3.6.1.6.3.1.1.5.1", inform=True)
     protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))
     protocol.datagram_received(inform, ("192.0.2.40", 40162))
-    # Queued at once, the inform answered at once: nothing deferred.
+    # Queued at once, the inform with its Response: nothing deferred.
     assert me._trap_decode_task is None and not me._trap_decode_backlog
+    assert transport.sent == [] and len(await _screened()) == 2
     assert transport.sent == [(snmp_inform_response(inform), ("192.0.2.40", 40162))]
     ((_s, severity, oid, message, raw, trap), _inform) = _queued()
     assert (severity, oid, raw) == ("warning", "1.3.6.1.6.3.1.1.5.3", LINK_DOWN.hex())
@@ -875,6 +936,8 @@ async def test_an_inform_over_the_budget_is_answered_when_it_is_decoded(budget, 
     protocol.datagram_received(inform, ("192.0.2.40", 40162))
     assert transport.sent == [] and me._trap_event_buffer == []
     await me._trap_decode_task
+    # Queued with the Response the decode process built; the writer sends it.
+    assert transport.sent == [] and len(await _screened()) == 1
     assert transport.sent == [(snmp_inform_response(inform), ("192.0.2.40", 40162))]
     ((_s, _sev, _oid, _msg, _raw, trap),) = _queued()
     assert (trap["pdu"], trap["request_id"]) == ("inform", 4242)
@@ -895,7 +958,7 @@ async def test_a_full_decode_backlog_drops_and_counts(budget, monkeypatch, caplo
     assert len([r for r in caplog.records if "decode budget" in r.getMessage()]) == 1
     await me._trap_decode_task
     # The two that fit are stored and answered; the dropped ones get no answer.
-    assert len(me._trap_event_buffer) == 2 and len(transport.sent) == 2
+    assert len(me._trap_event_buffer) == 2 and len(await _screened()) == 2 and len(transport.sent) == 2
     # The byte bound too.
     monkeypatch.setattr(me, "_TRAP_DECODE_BACKLOG_MAX_BYTES", len(LINK_DOWN) - 1)
     protocol.datagram_received(LINK_DOWN, ("192.0.2.40", 40162))

@@ -22,7 +22,7 @@ All API endpoints and their required authentication/authorization levels.
 |--------|------|-------|
 | GET | `/` | Frontend SPA |
 | POST | `/api/auth/login` | Rate-limited (brute-force protection) |
-| POST | `/api/auth/register` | Gated by `APP_ALLOW_SELF_REGISTER` env flag |
+| POST | `/api/auth/register` | Gated by `APP_ALLOW_SELF_REGISTER` env flag. The "Username already taken" answer is limited per client address (Login Rules: **Max attempts** within the **Lockout time**, then `429`) and audited (`auth` / `register.name_taken`) |
 | GET | `/api/auth/status` | Returns current session info; signed out it also carries `sso.oidc` and `sso.saml` (`enabled`, `label`, `primary`) for the login page |
 | GET | `/api/auth/oidc/login` | Starts an OIDC sign-in (`?next=<same-site path>`): sets the signed `oidc_tx` cookie and redirects to the identity provider. Under the anonymous API rate limit. See `docs/sso-oidc.md` |
 | GET | `/api/auth/oidc/callback` | OIDC redirect target: checks state, exchanges the code, validates the ID token, provisions the account and sets the session cookie; on failure redirects to `/login?sso_error=<code>`. Failures after the state check count toward the login lockout; requests any site can cause (no transaction cookie, OIDC off, a wrong state) do not |
@@ -372,7 +372,9 @@ cannot approve or deny such a job (four-eyes); a signed-in holder of
 deployment it creates are stored under `api-token` too: their scheduled or
 later runs check the credential against that name, and the token cannot
 approve its own deployment. An upgrade campaign it creates is recorded as
-`unknown` and a phase it schedules runs as the token's. A lab environment
+`unknown`; a phase it runs or schedules is recorded as requested by
+`api-token`, and the scheduled phase runs as the token's, also after a
+restart of the server. A lab environment
 it creates has no owner (admins and the token only). Consequences:
 
 - Treat the API token like a root credential: store it in a secrets

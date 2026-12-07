@@ -172,3 +172,43 @@ def test_self_registration_counts_against_the_anonymous_rate_limit(admin, monkey
         assert _sign_in("yves", "password123").status_code == 200
     finally:
         state.API_RATE_LIMIT_TRACKER.clear()
+
+
+def test_the_name_taken_answer_is_limited_per_address(admin, monkeypatch):
+    """The form has to tell a person that a name is taken, which also tells
+    anyone which names exist. One address gets that answer at most Max
+    attempts times per lockout time; then it gets no answer about a name."""
+    monkeypatch.setenv("APP_ALLOW_SELF_REGISTER", "true")
+    monkeypatch.setattr(state, "REGISTER_NAME_TAKEN", {})
+    monkeypatch.setitem(state.LOGIN_RULES, "max_attempts", 3)
+    create_user(admin, "zelda")
+    browser = TestClient(app_module.app, raise_server_exceptions=False)
+
+    def register(username: str):
+        return browser.post(REGISTER, json={"username": username, "password": "password123"})
+
+    def exists(username: str) -> bool:
+        return admin.raw.portal.call(db_module.get_user_by_username, username) is not None
+
+    # A name that is free does not count.
+    assert register("zane").status_code == 200 and state.REGISTER_NAME_TAKEN == {}
+    for name in ("zelda", "Zelda", "zane"):
+        refused = register(name)
+        assert (refused.status_code, _message(refused)) == (400, "Username already taken")
+    # Past the limit: the same answer for a name that exists and one that
+    # does not, and no account is created.
+    for name in ("zelda", "zora"):
+        locked = register(name)
+        assert (locked.status_code, _message(locked)) == (429, auth._REGISTER_LOCKED)
+    assert not exists("zora")
+    events = admin.raw.portal.call(db_module.get_audit_events, 100)
+    assert [e["user"] for e in events if e["action"] == "register.name_taken"].count("zelda") == 1
+    assert len([e for e in events if e["action"] == "register.name_taken"]) == 3
+    # Sign-in from the address is not locked by it.
+    assert _sign_in("zane", "password123").status_code == 200
+
+    # The answers leave the window after the lockout time.
+    (address,) = state.REGISTER_NAME_TAKEN
+    age = state.LOGIN_RULES["lockout_time"] + 1
+    state.REGISTER_NAME_TAKEN[address] = [t - age for t in state.REGISTER_NAME_TAKEN[address]]
+    assert register("zora").status_code == 200 and exists("zora")

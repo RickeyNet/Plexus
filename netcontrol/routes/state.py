@@ -793,6 +793,12 @@ def sso_failure_audits_expired(_ip: str, stamps: list[float], now: float) -> boo
 # the password form can write before it locks.
 SSO_FAILURE_AUDITS: dict = BoundedDict(TRACKER_MAX_ENTRIES, sso_failure_audits_expired)
 
+# "Username already taken" answers of self-registration. Keyed by client IP,
+# value the times of those answers: an address gets at most ``max_attempts``
+# of them per ``lockout_time``, so the form cannot be used to list the
+# account names. Entries expire like the single sign-on audit times above.
+REGISTER_NAME_TAKEN: dict = BoundedDict(TRACKER_MAX_ENTRIES, sso_failure_audits_expired)
+
 # Global API rate-limit state - keyed by client IP (and by MCP auth-failure
 # keys). Each value is a list of ``time.time()`` timestamps of recent requests.
 API_RATE_LIMIT_TRACKER: dict[str, list[float]] = BoundedDict(TRACKER_MAX_ENTRIES, rate_limit_entry_expired)

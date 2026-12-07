@@ -1876,6 +1876,26 @@ async def _checked_login(
     return response
 
 
+_REGISTER_LOCKED = "Too many registration attempts from this address. Try again later."
+
+
+async def _refuse_taken_name(ip: str, username: str, request: Request | None) -> HTTPException:
+    """The answer to a registration under a name that exists. It tells the
+    caller the name exists, which a person choosing a name has to learn, so
+    it is counted per client address (``state.REGISTER_NAME_TAKEN``) and
+    audited: past ``max_attempts`` of them in ``lockout_time`` the address
+    gets ``_REGISTER_LOCKED`` and no further answer about a name."""
+    if ip:
+        _address_allowance(state.REGISTER_NAME_TAKEN, ip, time.time())
+    await _audit(
+        "auth",
+        "register.name_taken",
+        user=username,
+        correlation_id=_corr_id(request) if request else "",
+    )
+    return HTTPException(status_code=400, detail="Username already taken")
+
+
 @router.post("/api/auth/register")
 async def register(body: RegisterRequest, request: Request = None):
     _app = _app_module()
@@ -1883,19 +1903,22 @@ async def register(body: RegisterRequest, request: Request = None):
 
     if not _env_flag("APP_ALLOW_SELF_REGISTER", False):
         raise HTTPException(status_code=403, detail="Self-registration is disabled")
+    ip = request.client.host if request is not None and request.client else ""
+    if ip and not _address_allowance(state.REGISTER_NAME_TAKEN, ip, time.time(), count=False):
+        raise HTTPException(status_code=429, detail=_REGISTER_LOCKED)
     username = body.username.strip()
     problem = account_rules.username_problem(username) or account_rules.password_problem(body.password, username)
     if problem:
         raise HTTPException(status_code=400, detail=problem)
     if await username_taken(username):
-        raise HTTPException(status_code=400, detail="Username already taken")
+        raise await _refuse_taken_name(ip, username, request)
     salt = secrets.token_hex(16)
     pw_hash = await asyncio.to_thread(_hash_password_fn, body.password, salt)
     display = clean_display_name(body.display_name) or username.title()
     try:
         user_id = await db.create_user(username, pw_hash, salt, display_name=display, role="user")
     except ValueError:  # taken by a request that arrived together
-        raise HTTPException(status_code=400, detail="Username already taken")
+        raise await _refuse_taken_name(ip, username, request)
     user = await db.get_user_by_id(user_id)
     await _audit("auth", "register", user=username, correlation_id=_corr_id(request) if request else "")
     token = await _new_session_token(user)
@@ -2229,18 +2252,25 @@ def _sso_unavailable_code(protocol: str, provider_ready: bool, missing: str) -> 
     return "disabled"
 
 
-def _sso_audit_allowed(ip: str, now: float) -> bool:
-    """Whether a callback failure that does not count toward the lockout may
-    still write an audit row (see ``state.SSO_FAILURE_AUDITS``). Runs without
-    an await, so the read-modify-write is atomic on the event loop."""
+def _address_allowance(tracker: dict, ip: str, now: float, *, count: bool = True) -> bool:
+    """Whether ``ip`` has fewer than ``max_attempts`` entries in ``tracker``
+    within ``lockout_time`` (Login Rules); ``count`` adds one when it has.
+    ``tracker`` maps a client address to times. Runs without an await, so
+    the read-modify-write is atomic on the event loop."""
     rules = state.LOGIN_RULES
-    tracker = state.SSO_FAILURE_AUDITS
     stamps = [t for t in tracker.get(ip, []) if now - t < rules["lockout_time"]]
     if len(stamps) >= rules["max_attempts"]:
         return False
-    stamps.append(now)
-    tracker[ip] = stamps
+    if count:
+        stamps.append(now)
+        tracker[ip] = stamps
     return True
+
+
+def _sso_audit_allowed(ip: str, now: float) -> bool:
+    """Whether a callback failure that does not count toward the lockout may
+    still write an audit row (see ``state.SSO_FAILURE_AUDITS``)."""
+    return _address_allowance(state.SSO_FAILURE_AUDITS, ip, now)
 
 
 class _SsoAttempt:

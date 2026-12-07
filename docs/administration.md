@@ -232,7 +232,13 @@ to present it.
   either gets `429` "Too many sign-in attempts at once" and counts as
   neither a failure nor an audit entry. Self-registration, when it is on,
   counts against the anonymous API write limit
-  (`APP_API_RATE_LIMIT_MAX_WRITE`). The shipped nginx config adds a
+  (`APP_API_RATE_LIMIT_MAX_WRITE`). Its "Username already taken" answer
+  tells the caller that a name exists, so one client address gets it at
+  most **Max attempts** times within the **Lockout time**; after that
+  every registration from the address is refused (`429`) until the oldest
+  of those answers is that old. Each such answer is audited (`auth` /
+  `register.name_taken`). Sign-in from the address is not affected. The
+  shipped nginx config adds a
   request rate per address in front of both (see `deploy/DEPLOYMENT.md`).
 - **Per-username delay** (fixed, not on the tab). Failed password sign-ins
   also count against the username, from any address and whether or not

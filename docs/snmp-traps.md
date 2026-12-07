@@ -39,8 +39,13 @@ the **SNMP trap rules** section below the syslog rules.
    per-source rate limit ([administration.md](administration.md#listener-sources)).
    A refused datagram is not parsed, stored or answered.
 2. **Decode**: a v1 trap, a v2c trap or a v2c inform is decoded. An
-   inform is answered at once with the Response its sender waits for (the
-   same request id and varbinds, to the address and port it came from).
+   inform is answered with the Response its sender waits for (the same
+   request id and varbinds, to the address and port it came from) once its
+   community has been checked (step 5, in the batch writer, usually within
+   about 0.1 second). An inform from an
+   inventory host with another community than the host's is dropped and
+   gets no Response; one from a source that is no inventory host has no
+   community to compare and is answered.
    An SNMPv3 datagram from an inventory host is held whole for the batch
    writer, which decodes it with that host's SNMPv3 user (see
    [SNMPv3](#snmpv3)); one from any other source, and anything that does
@@ -76,15 +81,14 @@ varbinds and 4 ms for 30 (an inform about 2.5 times that, for its
 Response), and the loop also serves the web interface, the API and the
 pollers. The receiver spends at most 0.2 seconds of each second on it:
 
-- **Within the budget** a trap is decoded and an inform answered at once,
-  as described above. A normal network's traps never leave it (about 200
-  small traps a second).
+- **Within the budget** a trap is decoded at once, as described above. A
+  normal network's traps never leave it (about 200 small traps a second).
 - **Past the budget**, during a burst, traps wait in a backlog (up to 2,000
   datagrams or 16 MiB) and are decoded in batches by a separate decode
   process, started the first time it is needed and stopped with the trap
   receiver. They are stored, named and acted on exactly as above, in the
-  order they arrived; an inform is answered when its batch is decoded
-  (within about a second), not at once. Until the backlog is empty, every
+  order they arrived; an inform is answered after its batch is decoded
+  (within about a second). Until the backlog is empty, every
   new v1 / v2c trap joins it, so order is kept. SNMPv3 datagrams do not
   take this path.
 - **A full backlog** drops the datagram (not stored, an inform not
@@ -623,6 +627,9 @@ receiver with its community.
   the MIB definitions and checked against invented samples built from
   them (`tests/test_snmp_traps.py`). Monitoring > Events shows what your
   devices send: an unknown trap is stored under its OID.
+- **SNMPv2c informs**: at most 1,000 wait for their Response at a time;
+  one past that is dropped unanswered (counted with the events dropped at
+  the full buffer), so its sender sends it again.
 - **SNMPv3 informs** are answered only for inventory hosts; a retransmitted
   inform (a new message with the same request id, sent when the Response
   was lost or late) is stored and acted on again. Informs, discovery and

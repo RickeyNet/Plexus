@@ -75,7 +75,7 @@ def v3_receiver(monkeypatch):
     monkeypatch.setattr(apc_traps, "REPOLL_DELAY_SECONDS", 0.0)
     monkeypatch.setattr(me, "_V3_REPLAY_GUARD", v3.ReplayGuard())
     monkeypatch.setattr(me, "_v3_pending", 0)
-    monkeypatch.setattr(me, "_v3_replies_waiting", 0)
+    monkeypatch.setattr(me, "_replies_waiting", 0)
     monkeypatch.setattr(me, "_trap_event_writer_task", _BusyWriter())
     se.reset()
     repoll._repoll_waiting.clear()
@@ -442,9 +442,9 @@ async def test_informs_past_the_pending_limit_are_stored_undecoded(engine, monke
     for _ in range(2):
         protocol._handle_trap(inform_to_local(), "192.0.2.176", ("192.0.2.176", 50162))
     assert [isinstance(row[7], v3.PendingV3Trap) for row in me._trap_event_buffer] == [True, False]
-    assert me._v3_replies_waiting == 1
+    assert me._replies_waiting == 1
     me._take_trap_event_batch()
-    assert me._v3_replies_waiting == 0
+    assert me._replies_waiting == 0
 
 
 async def test_the_writer_flushes_early_for_an_inform(engine, monkeypatch):

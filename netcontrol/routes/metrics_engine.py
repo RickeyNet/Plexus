@@ -1169,16 +1169,13 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
             stats.errors += 1
             LOGGER.debug("metrics: %s parse error from %s: %s", self.event_type, source_ip, exc)
 
-    def _acknowledge_inform(self, data: bytes, addr: tuple, response: bytes | None = None) -> None:
-        """Send the Response an SNMPv2c InformRequest's sender waits for, to
-        the address and port it came from (the datagram passed the listener
-        guard). Its community is checked later, in the batch writer: the
-        answer only says the inform arrived, and is no larger than it.
-        ``response`` is one the decode process already built."""
+    def _acknowledge_inform(self, response: bytes, addr: tuple) -> None:
+        """Send the Response an SNMPv2c InformRequest's sender waits for
+        (``snmp_inform_response``), to the address and port it came from.
+        Called by the batch writer, after it compared the inform's community
+        with the source host's (``_answer_held_inform``)."""
         transport = getattr(self, "transport", None)
-        if response is None:
-            response = snmp_inform_response(data)
-        if transport is not None and response is not None:
+        if transport is not None:
             transport.sendto(response, addr)
 
     def _handle_trap(self, data: bytes, source_ip: str, addr: tuple | None = None):
@@ -1199,7 +1196,8 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
         # and runs the trap rules on it, or, for an APC UPS trap
         # (PowerNet-MIB, stored with its name and severity), the APC
         # handler. Nothing that needs the database runs outside the bounded
-        # queue.
+        # queue: an inform's Response is built here and waits in the queue
+        # with it, sent by the writer once the community is the host's.
         if len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
             # Its event would be dropped at the full buffer: not decoded
             # (nor an inform answered, so its sender sends it again).
@@ -1209,13 +1207,14 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
             self._defer_trap(data, source_ip, raw_hex, addr)
             return
         started = _trap_decode_clock()
+        response = None
         try:
             trap = decode_snmp_trap(data)
             if trap is not None and trap.get("pdu") == "inform" and addr is not None:
-                self._acknowledge_inform(data, addr)
+                response = snmp_inform_response(data)
         finally:
             _TRAP_DECODE_BUDGET.spent += _trap_decode_clock() - started
-        _queue_decoded_trap(data, source_ip, raw_hex, trap)
+        _queue_decoded_trap(data, source_ip, raw_hex, trap, _held_ack(response, addr, self))
 
     def _defer_trap(self, data: bytes, source_ip: str, raw_hex: str, addr: tuple | None) -> None:
         """Put a v1 / v2c datagram over the decode budget in the decode
@@ -1250,7 +1249,7 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
         (``_decode_v3_row``), within ``_V3_PENDING_MAX``. Anything else
         (no engine, not reportable, not an inventory source, the pending
         limit reached) is False: stored undecoded as before."""
-        global _v3_pending, _v3_replies_waiting
+        global _v3_pending, _replies_waiting
         engine = snmpv3_engine.LOCAL
         if engine is None or not header.reportable or addr is None:
             return False
@@ -1267,7 +1266,7 @@ class _TrapSyslogProtocol(asyncio.DatagramProtocol):
         if _v3_pending >= _V3_PENDING_MAX:
             return False
         _v3_pending += 1
-        _v3_replies_waiting += 1
+        _replies_waiting += 1
         oid, message = _undecoded_trap_fields(data, source_ip)
         _queue_trap_syslog_event(
             source_ip, "trap", "", "info", oid, message, raw_hex, PendingV3Trap(bytes(data), header, tuple(addr))
@@ -1306,9 +1305,22 @@ def _undecoded_trap_fields(data: bytes, source_ip: str) -> tuple[str, str]:
     return oid, message
 
 
-def _queue_decoded_trap(data: bytes, source_ip: str, raw_hex: str, trap: dict | None) -> None:
+def _queue_decoded_trap(data: bytes, source_ip: str, raw_hex: str, trap: dict | None, ack: tuple | None = None) -> None:
     """Queue a v1 / v2c datagram with its decoded form (``decode_snmp_trap``,
-    None when it did not decode), decoded inline or by the decode process."""
+    None when it did not decode), decoded inline or by the decode process.
+    ``ack`` (``_held_ack``) is the Response of an inform: it is queued with
+    the inform (``HeldInform``), within ``_HELD_INFORMS_MAX``; past that the
+    inform is dropped like one at a full buffer, so its sender sends it
+    again."""
+    global _held_informs, _replies_waiting
+    if ack is not None and trap is not None:
+        if _held_informs >= _HELD_INFORMS_MAX or len(_trap_event_buffer) >= _TRAP_EVENT_BUFFER_MAX:
+            _note_event_dropped()
+            return
+        trap = HeldInform(trap)
+        trap.ack = ack
+        _held_informs += 1
+        _replies_waiting += 1
     apc_trap = parse_apc_trap(trap)
     if apc_trap is not None:
         _queue_trap_syslog_event(
@@ -1402,8 +1414,13 @@ _trap_event_buffer: list[tuple] = []
 # _V3_PENDING_MAX (16 KiB each); reset when the writer takes the buffer.
 _V3_PENDING_MAX = 1000
 _v3_pending = 0
-# Of those, the informs waiting for their Response (the writer flushes early).
-_v3_replies_waiting = 0
+# Of those, the informs waiting for their Response, and the SNMPv2c informs
+# whose Response waits in the buffer (the writer flushes early).
+_replies_waiting = 0
+# SNMPv2c informs held in the buffer with their Response (``HeldInform``),
+# at most _HELD_INFORMS_MAX: a Response is about the size of its inform.
+_HELD_INFORMS_MAX = 1000
+_held_informs = 0
 # The SNMPv3 timeliness / replay state of the trap receiver (RFC 3414
 # 3.2.7 b), per (source, engine ID): loaded when the trap receiver starts
 # and written back at most once a minute and at shutdown (snmpv3_engine).
@@ -1421,6 +1438,37 @@ def _host_ip_entry_expired(_ip: str, entry: tuple[int | None, float], now: float
 
 # source_ip -> (host_id or None, expiry). Bounded: forged sources cannot grow it.
 _host_ip_cache: BoundedDict = BoundedDict(_HOST_IP_CACHE_MAX, _host_ip_entry_expired, clock=time.monotonic)
+
+
+class HeldInform(dict):
+    """A decoded SNMPv2c inform (the dict of ``decode_snmp_trap``) queued
+    with its Response: ``ack`` is ``(Response, address, protocol)``. The
+    Response is sent by the batch writer, and only when the inform's
+    community is the one stored for its source host, or when the source is
+    no inventory host and there is none to compare (``_screen_traps``). An
+    inform with another community gets no answer: its sender learns
+    nothing, and does not take the dropped inform for a delivered one."""
+
+    __slots__ = ("ack",)
+    ack: tuple
+
+
+def _held_ack(response: bytes | None, addr: tuple | None, protocol: Any) -> tuple | None:
+    """The ``ack`` of a ``HeldInform``, or None without a Response to send."""
+    if response is None or addr is None:
+        return None
+    return (response, tuple(addr), protocol)
+
+
+def _answer_held_inform(trap: Any) -> None:
+    """Send the Response a queued SNMPv2c inform waits for, if it holds one."""
+    if not isinstance(trap, HeldInform):
+        return
+    response, addr, protocol = trap.ack
+    try:
+        protocol._acknowledge_inform(response, addr)
+    except Exception as exc:  # noqa: BLE001 - a failed answer is the sender's retry
+        LOGGER.debug("metrics: inform Response to %s not sent: %s", addr[0], type(exc).__name__)
 
 
 def _queue_trap_syslog_event(
@@ -1458,12 +1506,13 @@ def _note_event_dropped() -> None:
 # for 5 varbinds and 4 ms for 30, an inform about 2.5 times that (its
 # Response decodes and encodes it again): a burst of 1,000 traps a second
 # held the loop. A thread does not help (the decode holds the GIL). Within a
-# budget of loop time per window a datagram is decoded inline as before (an
-# inform answered at once); past it, and until the backlog this starts is
+# budget of loop time per window a datagram is decoded inline as before;
+# past it, and until the backlog this starts is
 # empty (so events keep their arrival order), datagrams wait in a bounded
 # backlog and are decoded in batches by a worker process
-# (``executors.run_in_process("trap_decode")``, started on first use),
-# their informs answered when the batch returns. A datagram that does not
+# (``executors.run_in_process("trap_decode")``, started on first use). An
+# inform's Response is built with the decode and sent by the batch writer
+# (``HeldInform``). A datagram that does not
 # fit in the backlog is dropped and counted (``decode_dropped``).
 
 # 20% of the loop: about 200 small traps a second decoded inline, far above
@@ -1572,8 +1621,8 @@ async def _decode_on_loop(datagrams: list[bytes]) -> list[tuple[dict | None, byt
 
 async def _trap_decode_loop() -> None:
     """Hand the decode backlog to the decode process a batch at a time and
-    queue each result as an inline decode would be (an inform answered
-    first), until the backlog is empty."""
+    queue each result as an inline decode would be (an inform with its
+    Response), until the backlog is empty."""
     global _trap_decode_backlog_bytes, _trap_decode_in_flight, _trap_decode_failed_at
     while _trap_decode_backlog:
         batch = [_trap_decode_backlog.popleft() for _ in range(min(_TRAP_DECODE_BATCH_MAX, len(_trap_decode_backlog)))]
@@ -1602,9 +1651,7 @@ async def _trap_decode_loop() -> None:
                 if n % _TRAP_DECODE_YIELD_EVERY == 0:
                     await asyncio.sleep(0)
                 try:
-                    if response is not None and addr is not None:
-                        protocol._acknowledge_inform(data, addr, response)
-                    _queue_decoded_trap(data, source_ip, raw_hex, trap)
+                    _queue_decoded_trap(data, source_ip, raw_hex, trap, _held_ack(response, addr, protocol))
                 except Exception as exc:  # noqa: BLE001 - as datagram_received: one trap must not stop the rest
                     protocol._stats.errors += 1
                     LOGGER.debug("metrics: trap parse error from %s: %s", source_ip, exc)
@@ -1659,18 +1706,19 @@ async def _resolve_host_id_cached(source_ip: str) -> int | None:
 
 def _take_trap_event_batch() -> list[tuple]:
     """Everything queued, the queue emptied (the overflow count logged)."""
-    global _trap_events_dropped, _v3_pending, _v3_replies_waiting
+    global _trap_events_dropped, _v3_pending, _replies_waiting, _held_informs
     batch = _trap_event_buffer[:]
     _trap_event_buffer.clear()
     _v3_pending = 0
-    _v3_replies_waiting = 0
+    _replies_waiting = 0
+    _held_informs = 0
     if _trap_events_dropped:
         LOGGER.warning("metrics: trap/syslog buffer overflow - dropped %d events", _trap_events_dropped)
         _trap_events_dropped = 0
     return batch
 
 
-# An SNMPv3 inform waits for its Response: while one is queued the writer
+# An inform waits for its Response: while one is queued the writer
 # looks every _TRAP_EVENT_REPLY_SECONDS instead of once a second.
 _TRAP_EVENT_REPLY_SECONDS = 0.1
 
@@ -1681,7 +1729,7 @@ async def _trap_event_writer_loop() -> None:
         while waited < _TRAP_EVENT_FLUSH_SECONDS:
             await asyncio.sleep(_TRAP_EVENT_REPLY_SECONDS)
             waited += _TRAP_EVENT_REPLY_SECONDS
-            if _v3_replies_waiting:
+            if _replies_waiting:
                 break
         if not _trap_event_buffer:
             continue
@@ -1766,7 +1814,8 @@ async def _screen_traps(
     only. A trap from a source admitted only by an extra network or the
     ``any`` policy has no host whose community could be checked: it is
     stored, never acted on. An undecodable trap (malformed) is stored and
-    never acted on.
+    never acted on. An SNMPv2c inform that is kept is answered here
+    (``HeldInform``); one dropped for its community is not.
 
     An SNMPv3 datagram (``PendingV3Trap``) from an inventory host is
     decoded here with that host's SNMPv3 poll user (``_decode_v3_row``):
@@ -1819,6 +1868,7 @@ async def _screen_traps(
                     apc.append((row[0], apc_trap, None))
                 else:
                     believed.append((int(host_id), trap))
+            _answer_held_inform(trap)
         kept.append(row)
     return kept, apc, believed
 

@@ -424,6 +424,16 @@ def init_upgrades(verify_session_token=None, get_user_features_fn=None):
         )
 
 
+def _token_requester(operation: dict | None) -> str | None:
+    """The server API token's name when the token asked for ``operation``
+    (a stored scheduled phase), else None. The row holds a name, not an
+    account: only the token's reserved name cannot have passed to another
+    account since, so a user's name is never taken from it."""
+    if operation and operation.get("requested_by") == API_TOKEN_USER:
+        return API_TOKEN_USER
+    return None
+
+
 async def rehydrate_scheduled_upgrades():
     """Re-create asyncio tasks for scheduled campaigns after a server restart.
 
@@ -493,8 +503,12 @@ async def rehydrate_scheduled_upgrades():
             # against the campaign creator (no live session here), falling
             # back to the configured service credential when the campaign has
             # none set. The credential the run signs in with is resolved again
-            # when the time comes (_start_scheduled_phase).
-            await _scheduled_run_credential(options, campaign.get("created_by"))
+            # when the time comes (_start_scheduled_phase). A phase the API
+            # token scheduled runs as the token's, as before the restart.
+            scheduled_by = _token_requester(
+                await db.get_latest_upgrade_operation(campaign_id, phase="activate", statuses=("scheduled", "running"))
+            )
+            await _scheduled_run_credential(options, campaign.get("created_by"), scheduled_by)
             devices = await db.get_upgrade_devices(campaign_id)
             image_map_raw = (
                 json.loads(campaign["image_map"]) if isinstance(campaign["image_map"], str) else campaign["image_map"]
@@ -583,6 +597,7 @@ async def rehydrate_scheduled_upgrades():
             _opts=options,
             _opid=operation_id,
             _created_by=campaign.get("created_by"),
+            _scheduled_by=scheduled_by,
         ):
             try:
                 delay_seconds = (_sat - datetime.now(UTC)).total_seconds()
@@ -602,6 +617,7 @@ async def rehydrate_scheduled_upgrades():
                     _opts,
                     _opid,
                     created_by=_created_by,
+                    scheduled_by=_scheduled_by,
                     started_message="Starting activate phase now",
                 )
             except asyncio.CancelledError:
@@ -1637,6 +1653,11 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
     """Execute a specific phase for a campaign."""
     session = _get_session(request)
     user = session.get("user", UNKNOWN_USER) if session else UNKNOWN_USER
+    # Who asked for the run, as the operation records it: the token under
+    # its own name, not ``unknown``. A scheduled phase of the token's
+    # campaign then runs as the token's when its time comes, also after a
+    # restart (``_token_requester``).
+    requester = user if session else API_TOKEN_USER
 
     if not NETMIKO_AVAILABLE:
         raise HTTPException(500, "netmiko is not installed")
@@ -1711,7 +1732,7 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
         campaign_id,
         body.phase,
         "scheduled" if scheduled_at_utc is not None else "running",
-        requested_by=user,
+        requested_by=requester,
         device_count=len(devices),
         scheduled_at=(scheduled_at_utc.isoformat() if scheduled_at_utc is not None else None),
         started_at=None if scheduled_at_utc is not None else _utc_now_iso(),
@@ -1752,9 +1773,7 @@ async def execute_phase(campaign_id: int, body: CampaignPhaseRequest, request: R
                     options,
                     operation_id,
                     created_by=campaign.get("created_by"),
-                    # The token's own name, not ``unknown``: its campaign
-                    # then runs as the token's when the time comes.
-                    scheduled_by=user if session else API_TOKEN_USER,
+                    scheduled_by=requester,
                     scheduled_by_id=session.get("user_id") if session else None,
                     started_message=f"Starting scheduled {body.phase} phase now",
                 )

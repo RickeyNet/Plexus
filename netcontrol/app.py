@@ -2251,6 +2251,7 @@ async def _rate_limit_cleanup_loop() -> None:
             prune_expired(state.LOGIN_ATTEMPTS, state.login_attempts_expired, now)
             prune_expired(state.LOGIN_USERNAME_FAILURES, state.username_failures_expired, now)
             prune_expired(state.SSO_FAILURE_AUDITS, state.sso_failure_audits_expired, now)
+            prune_expired(state.REGISTER_NAME_TAKEN, state.sso_failure_audits_expired, now)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

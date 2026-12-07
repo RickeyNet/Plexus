@@ -244,6 +244,32 @@ async def test_activate_resumed_after_a_restart_is_refused_when_the_owner_was_di
     _assert_refused(*await _state(env.cid), "disabled")
 
 
+@pytest.mark.parametrize(("requested_by", "ran"), [("api-token", True), ("unknown", False), (OWNER, False)])
+async def test_activate_of_a_token_campaign_resumed_after_a_restart(runs, monkeypatch, requested_by, ran):
+    """A campaign the server API token created names no account, so its
+    scheduled phase runs for whoever scheduled it. After a restart that is
+    read from the stored operation, and only the token's reserved name is
+    taken from it: a user's name there is a name, not an account."""
+    monkeypatch.setattr(state, "AUTH_CONFIG", {})
+    await db.init_db()
+    env = await _seed()
+    cid = await db.create_upgrade_campaign("c-token-sched", "", IMAGE_MAP, env.options, "unknown")
+    await db.add_upgrade_device(cid, None, AD_HOC_IP, "")
+    await db.create_upgrade_operation(cid, "activate", "scheduled", requested_by=requested_by, device_count=1)
+    soon = (datetime.now(UTC) + timedelta(milliseconds=300)).isoformat()
+    await db.update_upgrade_campaign(cid, status="scheduled_activate", scheduled_at=soon)
+
+    await upgrades.rehydrate_scheduled_upgrades()
+    task = upgrades._running_campaigns.get(cid)
+    if task is not None:
+        await task
+
+    assert [run.row["id"] for run in runs] == ([env.cred_id] if ran else [])
+    campaign, operation = await _state(cid)
+    assert (campaign["status"] == "activate_failed") is not ran
+    assert (operation["status"] == "activate_failed") is not ran
+
+
 @pytest.fixture
 def api(monkeypatch, request):
     return admin_client(monkeypatch, request)
