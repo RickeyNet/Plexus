@@ -3,9 +3,10 @@ import { parseAddressList } from '@/lib/virtualization';
 // The limits of netcontrol/lab_images.py.
 export const MAX_LAB_IMAGE_ENTRIES = 200;
 
-// lab_images._ENTRY_RE: the image characters the lab runtime accepts, an
-// optional tag, and an optional trailing "/" for a registry or namespace prefix.
-const ENTRY_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,255}(:[a-zA-Z0-9._-]+)?\/?$/;
+// lab_images._ENTRY_RE: optional node kinds and "=", the image characters the
+// lab runtime accepts, an optional tag, and an optional trailing "/" for a
+// registry or namespace prefix. The server also checks that each kind exists.
+const ENTRY_RE = /^(?:[a-z0-9_-]+(?:,[a-z0-9_-]+)*=)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0,255}(:[a-zA-Z0-9._-]+)?\/?$/;
 
 /** The entries typed one per line: trimmed, blanks and repeats dropped. */
 export function labImageEntries(lines: string[]): string[] {

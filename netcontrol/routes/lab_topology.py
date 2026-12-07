@@ -33,6 +33,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from netcontrol.lab_images import check_image_allowed
+from netcontrol.lab_mgmt_subnet import mgmt_subnet_refusal
 from netcontrol.object_scope import request_scope, scoped
 from netcontrol.routes import lab_runtime
 from netcontrol.routes.lab import (
@@ -159,9 +160,10 @@ def build_topology_yaml(topology: dict, devices: list[dict], links: list[dict]) 
         # before mgmt_subnet validation existed can't inject YAML.
         mgmt_subnet = _normalize_mgmt_subnet(str(topology["mgmt_subnet"]))
         if mgmt_subnet:
+            family = "ipv6" if ":" in mgmt_subnet else "ipv4"
             lines.append("  mgmt:")
             lines.append("    network: clab-mgmt")
-            lines.append(f"    ipv4-subnet: {mgmt_subnet}")
+            lines.append(f"    {family}-subnet: {mgmt_subnet}")
 
     lines.append("  nodes:")
     for d in devices:
@@ -227,16 +229,32 @@ async def _run_containerlab_step(action: str, args: list[str], workdir: Path) ->
         return -1, "", f"containerlab {action} could not be run (see server logs)"
 
 
+async def _refuse_mgmt_subnet(subnet: str, *, is_admin: bool) -> None:
+    """Refuse (403) a management subnet the caller may not use
+    (``netcontrol.lab_mgmt_subnet``)."""
+    refusal = await mgmt_subnet_refusal(subnet, is_admin=is_admin)
+    if refusal:
+        raise HTTPException(status_code=403, detail=refusal)
+
+
 async def deploy_topology(topology: dict, *, actor: str = "", is_admin: bool = False) -> dict:
     """Deploy every member of ``topology``. A caller that is not an admin
-    may deploy only members whose image is in the lab image allowlist."""
+    may deploy only members whose image is in the lab image allowlist, as
+    a node kind the entry allows, and only with a management subnet it may
+    use (checked again here: a topology created earlier, or the host's
+    routes changed since)."""
     devices = await db.list_topology_devices(topology["id"])
     if not devices:
         raise HTTPException(status_code=400, detail="Topology has no member devices")
+    try:
+        subnet = _normalize_mgmt_subnet(str(topology.get("mgmt_subnet") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await _refuse_mgmt_subnet(subnet, is_admin=is_admin)
     for d in devices:
         _validate_member_for_deploy(d)
         refusal = await check_image_allowed(
-            d["runtime_image"], is_admin=is_admin, what=f"Device '{d.get('hostname')}' image"
+            d["runtime_image"], d["runtime_node_kind"], is_admin=is_admin, what=f"Device '{d.get('hostname')}' image"
         )
         if refusal:
             raise HTTPException(status_code=403, detail=refusal)
@@ -514,6 +532,7 @@ async def create_topology_endpoint(env_id: int, body: TopologyCreate, request: R
         raise HTTPException(status_code=403, detail="Not allowed")
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="name is required")
+    await _refuse_mgmt_subnet(body.mgmt_subnet, is_admin=role == "admin")
     topo_id = await db.create_lab_topology(
         environment_id=env_id,
         name=body.name.strip(),

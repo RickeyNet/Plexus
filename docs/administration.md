@@ -845,9 +845,11 @@ date gets one 90 days from the day of the upgrade. See
 ### Lab Images
 
 The lab image allowlist: the container images users who are not admins
-may deploy as live Lab devices and topologies, one entry per line. Choose
-**Save Allowlist** to store it. See
-[lab-mode.md](lab-mode.md#lab-image-allowlist) for what an entry matches.
+may deploy as live Lab devices and topologies, one entry per line. An entry
+for a privileged node kind (`ceos`, `arista_ceos`, `vr-*`) must name it:
+`ceos=registry.example.com/arista/ceos`. Choose **Save Allowlist** to store
+it. See [lab-mode.md](lab-mode.md#lab-image-allowlist) for what an entry
+matches.
 
 ### System
 

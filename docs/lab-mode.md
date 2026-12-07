@@ -92,8 +92,9 @@ Plexus host" and only offline mode works.
 2. **Container image:** the image to run, for example `frrouting/frr:latest`.
    You must have the image (and any vendor licence) yourself. A user who is
    not an admin may deploy only an image on the lab image allowlist (see
-   below; the field's help says so too); any other image is refused with a
-   message naming it.
+   below; the field's help says so too), and as `ceos`, `arista_ceos` or a
+   `vr-*` kind only when the entry names that kind; any other image is
+   refused with a message naming it.
 3. **SSH credential ID (for live push):** the numeric ID of one of your
    credentials. It is needed only for live simulation.
 4. Choose **Deploy live**. When the container is up, the card shows the node
@@ -114,7 +115,9 @@ The **Topologies (multi-device)** card links twins into one containerlab
 lab, for testing routing or switching between devices.
 
 1. Enter **New topology name**, an optional **Description** and an optional
-   **Mgmt subnet (optional)** in CIDR form, and choose **Create**.
+   **Mgmt subnet (optional)** in CIDR form, and choose **Create**. See
+   [Management subnet](#management-subnet) for the subnets a user who is
+   not an admin may choose.
 2. Click the topology row to open it.
 3. Pick a twin under **- select a device to add -** and choose **Add
    member**. Each member needs a node kind and image. The UI sets them when
@@ -129,6 +132,28 @@ lab, for testing routing or switching between devices.
 
 Members and links cannot change while the topology runs, and a running
 topology cannot be deleted.
+
+### Management subnet
+
+containerlab creates a Docker network for the subnet on the Plexus host,
+and the host sends traffic for those addresses into the lab. A subnet that
+covers a network the host reaches, or a managed device's address, would
+take Plexus's own connections there (SSH with a device credential, SNMP,
+the database) to the lab containers. So for a user who is not an admin
+the subnet must:
+
+- lie inside `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`;
+- be between `/16` and `/29` (IPv4) or `/48` and `/124` (IPv6);
+- overlap no network the Plexus host routes, other than its default route
+  and Docker's own bridges (read from the Linux route tables; where they
+  cannot be read, this part is not checked);
+- hold no inventory host's primary address.
+
+Otherwise creating the topology is refused (`403`) with a message that does
+not say which network or host the subnet meets, and so is deploying a
+topology stored with such a subnet earlier. An admin may use any CIDR. A
+topology without a subnet uses containerlab's default management network.
+An IPv6 subnet is written to the topology as `ipv6-subnet`.
 
 ## Lab image allowlist
 
@@ -147,6 +172,13 @@ before it saves, and an empty list says that only admins can deploy.
 - An entry is made of letters, digits, `.`, `_`, `-` and `/`, with an
   optional `:tag` and an optional trailing `/`. A registry with a port
   (`registry.example.com:5000/...`) cannot be entered.
+- An entry may start with the node kinds it is for and `=`:
+  `ceos,arista_ceos=registry.example.com/arista/ceos` allows that image as
+  `ceos` and `arista_ceos` only. An entry without kinds allows its images as
+  any kind except `ceos`, `arista_ceos` and the `vr-*` kinds, which
+  containerlab starts privileged, so an image allowed for a plain container
+  is not run privileged unless an entry names the kind. Each kind must be
+  one of the node kinds above (`422` otherwise).
 - An entry with a tag (`ghcr.io/nokia/srlinux:23.10.1`) allows that image
   only. An entry without a tag (`frrouting/frr`, `registry.example.com/team`)
   allows that repository with any tag and every repository below it, by

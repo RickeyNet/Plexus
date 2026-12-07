@@ -46,7 +46,31 @@ ALLOWLIST = "/api/admin/lab-image-allowlist"
     ],
 )
 def test_image_allowed(image, entries, allowed):
-    assert lab_images.image_allowed(image, entries) is allowed
+    assert lab_images.image_allowed(image, entries, "linux") is allowed
+
+
+@pytest.mark.parametrize(
+    ("kind", "entries", "allowed"),
+    [
+        # An entry without kinds: any kind but the privileged ones.
+        ("frr", ["registry.example.com/team/"], True),
+        ("linux", ["registry.example.com/team/"], True),
+        ("ceos", ["registry.example.com/team/"], False),
+        ("arista_ceos", ["registry.example.com/team/"], False),
+        ("vr-csr", ["registry.example.com/team/"], False),
+        # An entry with kinds: those kinds only.
+        ("ceos", ["ceos=registry.example.com/team/"], True),
+        ("arista_ceos", ["ceos=registry.example.com/team/"], False),
+        ("frr", ["ceos=registry.example.com/team/"], False),
+        ("vr-csr", ["vr-csr,vr-vmx=registry.example.com/team/x"], True),
+        ("vr-vmx", ["frr", "vr-csr,vr-vmx=registry.example.com/team/x"], True),
+        ("vr-sros", ["vr-csr,vr-vmx=registry.example.com/team/x"], False),
+        # The kind does not widen the image part.
+        ("ceos", ["ceos=registry.example.com/other/"], False),
+    ],
+)
+def test_privileged_kinds_need_an_entry_that_names_them(kind, entries, allowed):
+    assert lab_images.image_allowed("registry.example.com/team/x:1", entries, kind) is allowed
 
 
 def test_entries_are_validated():
@@ -54,7 +78,21 @@ def test_entries_are_validated():
         "ceos",
         "registry.example.com/team/",
     ]
-    for bad in (["a b"], ["x;rm"], ["reg.example.com/../x"], "ceos", [1]):
+    assert lab_images.validate_entries(["ceos,arista_ceos=registry.example.com/arista/ceos"]) == [
+        "ceos,arista_ceos=registry.example.com/arista/ceos"
+    ]
+    for bad in (
+        ["a b"],
+        ["x;rm"],
+        ["reg.example.com/../x"],
+        "ceos",
+        [1],
+        ["nosuchkind=registry.example.com/x"],
+        ["=registry.example.com/x"],
+        ["ceos,=registry.example.com/x"],
+        ["ceos=vr-csr=registry.example.com/x"],
+        ["CEOS=registry.example.com/x"],
+    ):
         with pytest.raises(ValueError):
             lab_images.validate_entries(bad)
 
@@ -110,8 +148,8 @@ def _own_device(client: _LabClient, hostname: str = "rtr1") -> tuple[int, int]:
     return env_id, dev.json()["id"]
 
 
-def _deploy(client: _LabClient, dev_id: int, image: str):
-    return client.post(f"/api/lab/devices/{dev_id}/runtime/deploy", json={"node_kind": "vr-csr", "image": image})
+def _deploy(client: _LabClient, dev_id: int, image: str, kind: str = "frr"):
+    return client.post(f"/api/lab/devices/{dev_id}/runtime/deploy", json={"node_kind": kind, "image": image})
 
 
 def test_allowlist_admin_api(lab):
@@ -144,6 +182,22 @@ def test_non_admin_deploy_needs_an_allowlisted_image(lab):
     assert resp.status_code != 403, resp.text
 
 
+def test_non_admin_privileged_kind_needs_an_entry_naming_it(lab):
+    admin, user = lab
+    _, dev_id = _own_device(user, "rtr-priv")
+    assert _put(admin, ["registry.example.com/team"]).status_code == 200
+    resp = _deploy(user, dev_id, "registry.example.com/team/x:1", kind="vr-csr")
+    assert resp.status_code == 403, resp.text
+    assert "vr-csr=" in resp.text
+
+    assert _put(admin, ["registry.example.com/team", "vr-csr=registry.example.com/team/x"]).status_code == 200
+    assert _deploy(user, dev_id, "registry.example.com/team/x:1", kind="vr-csr").status_code != 403
+    assert _deploy(user, dev_id, "registry.example.com/team/x:1", kind="vr-vmx").status_code == 403
+    # An admin's deploy is not checked for its kind.
+    _, admin_dev = _own_device(admin, "rtr-priv-admin")
+    assert _deploy(admin, admin_dev, "registry.example.com/other/y:1", kind="vr-csr").status_code != 403
+
+
 def test_admin_deploys_any_safe_image(lab):
     admin, _ = lab
     _, dev_id = _own_device(admin, "rtr-admin")
@@ -163,10 +217,16 @@ def test_non_admin_topology_deploy_checks_member_images(lab):
     for dev in (a, b):
         assert user.post(f"/api/lab/topologies/{topo_id}/devices", json={"device_id": dev}).status_code in (200, 201)
 
-    assert _put(admin, ["ceos"]).status_code == 200
+    # ceos runs privileged: an entry without the kind does not allow it.
+    assert _put(admin, ["ceos", "registry.example.com/x/payload:1"]).status_code == 200
+    resp = user.post(f"/api/lab/topologies/{topo_id}/deploy")
+    assert resp.status_code == 403, resp.text
+    assert "rtr-a" in resp.text
+
+    assert _put(admin, ["ceos=ceos"]).status_code == 200
     resp = user.post(f"/api/lab/topologies/{topo_id}/deploy")
     assert resp.status_code == 403, resp.text
     assert "rtr-b" in resp.text
 
-    assert _put(admin, ["ceos", "registry.example.com/x/payload:1"]).status_code == 200
+    assert _put(admin, ["ceos=ceos", "registry.example.com/x/payload:1"]).status_code == 200
     assert user.post(f"/api/lab/topologies/{topo_id}/deploy").status_code != 403

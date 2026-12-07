@@ -26,6 +26,8 @@ describe('lab image allowlist helpers', () => {
       'frrouting/frr:9.1.0',
       'registry.example.com/lab/frr',
       'registry.example.com/',
+      'ceos=registry.example.com/arista/ceos:4.30',
+      'vr-csr,vr-vmx=registry.example.com/vrnetlab/',
     ]) {
       expect(isLabImageEntry(entry), entry).toBe(true);
     }
@@ -33,7 +35,20 @@ describe('lab image allowlist helpers', () => {
 
   it('refuses what the server refuses', () => {
     // The server's entry pattern has no room for a registry port.
-    for (const entry of ['registry.example.com:5000/lab/frr', '-frr', 'registry.example.com//lab', 'lab/../frr', 'frr:', 'frr:1:2', 'frr@sha256:abc', 'a b']) {
+    for (const entry of [
+      'registry.example.com:5000/lab/frr',
+      '-frr',
+      'registry.example.com//lab',
+      'lab/../frr',
+      'frr:',
+      'frr:1:2',
+      'frr@sha256:abc',
+      'a b',
+      '=frr',
+      'ceos,=frr',
+      'CEOS=frr',
+      'ceos=vr-csr=frr',
+    ]) {
       expect(isLabImageEntry(entry), entry).toBe(false);
     }
   });

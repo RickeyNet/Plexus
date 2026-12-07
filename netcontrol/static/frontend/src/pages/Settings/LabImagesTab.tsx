@@ -73,7 +73,7 @@ export function LabImagesTab() {
               label="Images and prefixes"
               lines={draft.entries}
               rows={8}
-              placeholder={'registry.example.com/lab/frr:9.1\nregistry.example.com/lab/\nfrrouting/frr'}
+              placeholder={'registry.example.com/lab/frr:9.1\nregistry.example.com/lab/\nceos=registry.example.com/arista/ceos'}
               error={error ?? undefined}
               help={
                 <>
@@ -83,14 +83,18 @@ export function LabImagesTab() {
                   below it, by whole path segments. A registry with a trailing slash (
                   <code>registry.example.com/</code>) allows all of its images. An image without a registry is on
                   docker.io, and a one-part name such as <code>ceos</code> is <code>docker.io/library/ceos</code>.
+                  Node kinds and <code>=</code> before the image (
+                  <code>ceos,arista_ceos=registry.example.com/arista/ceos</code>) allow it as those kinds only; an
+                  entry without kinds allows any kind except ceos, arista_ceos and the vr-* kinds.
                 </>
               }
               onChange={(lines) => setDraft({ entries: lines })}
             />
           </SettingList>
           <Callout tone="warning" role="note">
-            containerlab runs some node kinds (ceos and the vr-* kinds) as privileged containers, so an allowed
-            image runs with root rights on the lab host. Prefer entries with a tag or a registry you control.
+            containerlab runs some node kinds (ceos and the vr-* kinds) as privileged containers, so an image
+            allowed as one of them runs with root rights on the lab host: such an entry must name the kind. Prefer
+            entries with a tag or a registry you control.
           </Callout>
         </div>
       </SectionCard>

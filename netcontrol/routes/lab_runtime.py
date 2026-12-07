@@ -46,7 +46,7 @@ import routes.database as db
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from netcontrol.lab_images import check_image_allowed
+from netcontrol.lab_images import ALLOWED_NODE_KINDS, check_image_allowed
 from netcontrol.object_scope import scope_exempt, scoped
 from netcontrol.routes.lab import (
     _evaluate_compliance_impact,
@@ -74,27 +74,8 @@ LOGGER = configure_logging("plexus.lab_runtime")
 
 # ── Allowlists / validation ──────────────────────────────────────────────────
 
-# containerlab `kind` field - restricted to popular OSS/free images we expect
-# operators to use. Extending this list is intentional: every entry must be a
-# known containerlab kind so the generated topology validates without shelling
-# out additional syntax.
-ALLOWED_NODE_KINDS = frozenset(
-    {
-        "linux",
-        "ceos",  # Arista cEOS-Lab (free with Arista account)
-        "srl",  # Nokia SR Linux
-        "nokia_srlinux",  # alias accepted by containerlab
-        "arista_ceos",  # alias accepted by containerlab
-        "cvx",  # Cumulus VX
-        "frr",  # FRRouting
-        "sonic-vs",  # SONiC virtual switch
-        "vr-veos",  # vrnetlab Arista vEOS
-        "vr-csr",  # vrnetlab Cisco CSR
-        "vr-xrv9k",  # vrnetlab Cisco XRv9k
-        "vr-vmx",  # vrnetlab Juniper vMX
-        "vr-sros",  # vrnetlab Nokia SR OS
-    }
-)
+# The containerlab node kinds (ALLOWED_NODE_KINDS) live in
+# netcontrol.lab_images, beside the allowlist entries that may name them.
 
 # Container image references: registry/path[:tag][@digest] limited to a safe
 # subset (no spaces, shell metacharacters, or relative path tricks).
@@ -259,7 +240,7 @@ async def deploy_lab_device(
         raise HTTPException(status_code=400, detail=f"Unsupported node kind '{node_kind}'")
     if not _IMAGE_RE.match(image or ""):
         raise HTTPException(status_code=400, detail="Image reference contains unsafe characters")
-    refusal = await check_image_allowed(image, is_admin=is_admin)
+    refusal = await check_image_allowed(image, node_kind, is_admin=is_admin)
     if refusal:
         raise HTTPException(status_code=403, detail=refusal)
 

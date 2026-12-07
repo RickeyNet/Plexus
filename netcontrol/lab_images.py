@@ -11,7 +11,12 @@ non-admins deploy nothing until an admin adds entries.
 
 An entry is an image reference, matched after Docker's normalisation (no
 registry is ``docker.io``, a one-part name is ``library/<name>``, no tag is
-``latest``):
+``latest``), optionally after the node kinds it is for and ``=``
+(``ceos,arista_ceos=registry.example.com/arista/ceos``). An entry with kinds
+allows its images as those kinds only. An entry without kinds allows them as
+any kind except the privileged ones (``PRIVILEGED_NODE_KINDS``): an image an
+admin allowed for a plain container is not started privileged unless an
+entry names that kind. The image part matches:
 
 * with a tag (``ghcr.io/nokia/srlinux:23.10.1``): that image only;
 * without one (``ghcr.io/nokia/srlinux``, ``registry.example.com/team/``):
@@ -37,9 +42,37 @@ import routes.database as db
 SETTING_KEY = "lab_image_allowlist"
 MAX_ENTRIES = 200
 
+# containerlab ``kind`` field - restricted to popular OSS/free images we expect
+# operators to use. Extending this list is intentional: every entry must be a
+# known containerlab kind so the generated topology validates without shelling
+# out additional syntax.
+ALLOWED_NODE_KINDS = frozenset(
+    {
+        "linux",
+        "ceos",  # Arista cEOS-Lab (free with Arista account)
+        "srl",  # Nokia SR Linux
+        "nokia_srlinux",  # alias accepted by containerlab
+        "arista_ceos",  # alias accepted by containerlab
+        "cvx",  # Cumulus VX
+        "frr",  # FRRouting
+        "sonic-vs",  # SONiC virtual switch
+        "vr-veos",  # vrnetlab Arista vEOS
+        "vr-csr",  # vrnetlab Cisco CSR
+        "vr-xrv9k",  # vrnetlab Cisco XRv9k
+        "vr-vmx",  # vrnetlab Juniper vMX
+        "vr-sros",  # vrnetlab Nokia SR OS
+    }
+)
+# The kinds containerlab starts as privileged containers (cEOS, and vrnetlab,
+# which needs /dev/kvm): a non-admin may deploy an image as one of them only
+# through an allowlist entry that names the kind.
+PRIVILEGED_NODE_KINDS = frozenset({"ceos", "arista_ceos"} | {k for k in ALLOWED_NODE_KINDS if k.startswith("vr-")})
+
 # The same character set lab_runtime._IMAGE_RE accepts for an image, with an
-# optional trailing "/" (a registry or namespace prefix).
-_ENTRY_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,255}(:[a-zA-Z0-9._-]+)?/?$")
+# optional trailing "/" (a registry or namespace prefix), optionally after a
+# comma-separated list of node kinds and "=".
+_KINDS_RE = r"[a-z0-9_-]+(?:,[a-z0-9_-]+)*"
+_ENTRY_RE = re.compile(rf"^(?:{_KINDS_RE}=)?[a-zA-Z0-9][a-zA-Z0-9._/-]{{0,255}}(:[a-zA-Z0-9._-]+)?/?$")
 _DEFAULT_REGISTRY = "docker.io"
 _REGISTRY_ALIASES = {"index.docker.io": _DEFAULT_REGISTRY, "registry-1.docker.io": _DEFAULT_REGISTRY}
 
@@ -74,13 +107,26 @@ def parse_reference(ref: str, *, entry: bool = False) -> ImageRef:
     return ImageRef(registry, tuple(parts), tag)
 
 
-def image_allowed(image: str, entries: list[str]) -> bool:
-    """Whether ``image`` matches an allowlist entry (see the module doc)."""
+def split_entry(raw: str) -> tuple[frozenset[str] | None, str]:
+    """An entry's node kinds (None when it names none) and its image part."""
+    text = raw.strip()
+    kinds, sep, image = text.partition("=")
+    if not sep:
+        return None, text
+    return frozenset(k for k in kinds.split(",") if k), image
+
+
+def image_allowed(image: str, entries: list[str], kind: str) -> bool:
+    """Whether ``image`` may run as node ``kind`` by an allowlist entry
+    (see the module doc)."""
     if ".." in image or "//" in image or image.strip().endswith("/"):
         return False  # not a valid reference; never let it match a prefix
     ref = parse_reference(image)
     tag = ref.tag or "latest"
-    for raw in entries:
+    for entry in entries:
+        kinds, raw = split_entry(entry)
+        if kind not in (kinds if kinds is not None else ALLOWED_NODE_KINDS - PRIVILEGED_NODE_KINDS):
+            continue
         allowed = parse_reference(raw, entry=True)
         if allowed.registry != ref.registry:
             continue
@@ -107,6 +153,10 @@ def validate_entries(entries: object) -> list[str]:
         text = value.strip()
         if not _ENTRY_RE.match(text) or ".." in text or "//" in text:
             raise ValueError(f"Invalid image reference or prefix: {value!r}")
+        kinds, _ = split_entry(text)
+        unknown = sorted((kinds or frozenset()) - ALLOWED_NODE_KINDS)
+        if unknown:
+            raise ValueError(f"Unknown node kind {unknown[0]!r} in {value!r}")
         if text not in out:
             out.append(text)
     return out
@@ -132,12 +182,19 @@ async def save_allowlist(entries: object) -> list[str]:
     return clean
 
 
-async def check_image_allowed(image: str, *, is_admin: bool, what: str = "Image") -> str | None:
-    """None when the caller may deploy ``image``, else the refusal message."""
+async def check_image_allowed(image: str, kind: str, *, is_admin: bool, what: str = "Image") -> str | None:
+    """None when the caller may deploy ``image`` as node ``kind``, else the
+    refusal message."""
     if is_admin:
         return None
-    if image_allowed(image, await load_allowlist()):
+    if image_allowed(image, await load_allowlist(), kind):
         return None
+    if kind in PRIVILEGED_NODE_KINDS:
+        return (
+            f"{what} '{image}' is not allowed as node kind '{kind}', which runs privileged: an admin must add "
+            f"an allowlist entry that names the kind ({kind}=<image>) under Settings > Lab Images "
+            "(or /api/admin/lab-image-allowlist)."
+        )
     return (
         f"{what} '{image}' is not in the lab image allowlist. Ask an admin to add it "
         "(Settings > Lab Images, or /api/admin/lab-image-allowlist)."
