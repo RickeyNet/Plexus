@@ -28,6 +28,7 @@ device detail page and Network Tools, Traffic Analysis.
 | Panel | What it shows | Data source |
 |---|---|---|
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it | Device polls, open alerts, latest backups, topology sources, integration entities |
+| **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
 | **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), hosts breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
@@ -39,12 +40,10 @@ device detail page and Network Tools, Traffic Analysis.
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
 | **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out). Shown once a polled device has SNMP data | Interface counters from SNMP polls |
 | **Top Talkers** | The 10 IP addresses with the most bytes, by **Source** or **Destination**. With the [optional ASN database](../deploy/DEPLOYMENT.md#netflow-network-labels-optional), public IPs can show their network operator; hover for the full label and ASN. | NetFlow / sFlow collector |
-| **Devices** | One tile per polled device, worst first, coloured by health. A tile opens the device detail page. The first 500 tiles show; **Show more** adds the rest | Latest poll of each device |
+| **Devices** | Every polled device, filtered by health bucket and group, as **Tiles** (worst first, coloured by health; the first 500 show) or as a **Table** (status, name, address, group, model, CPU, memory, interfaces, response, uptime, last poll; the first 200 rows show). Click a column header to sort, again to reverse. A tile or a device name opens the device detail page. **Show more** adds the rest. The view you pick is remembered in your browser | Latest poll of each device |
 | **Backup Status** | Hosts per backup state and a list of problem hosts | Configuration backups |
 | **Recent Events** | Up to 50 deployments, configuration changes and alerts, filtered by **Deploy**, **Config** or **Alert** | Event annotations |
 | Stat rings | **Total Hosts**, **Playbooks**, **Total Jobs**, and **Sources Healthy** (or **Entities Up** when there are no sources) | Inventory, jobs, topology sources |
-| **Network Health Overview** | A table of polled devices with filters for group and status, and sort. The first 200 rows show; **Show more** adds the rest | Latest poll of each device |
-| **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
 | **Not set up yet** | The panels left out because what they need is not set up, with a link to set it up | Setup state |
 
 A panel whose prerequisite is missing is not drawn. It is listed on the
@@ -52,7 +51,7 @@ A panel whose prerequisite is missing is not drawn. It is listed on the
 
 | Panels | Need |
 |---|---|
-| Overall Health, Group Health, Availability, Average Response Time, Busiest Interfaces, Devices, Device Health | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
+| Overall Health, Group Health, Availability, Average Response Time, Busiest Interfaces, Devices | Inventory devices, with polling switched on. The first poll runs within one poll interval (5 minutes by default) |
 | Busiest Interfaces, when devices are polled but none has SNMP data | An SNMP profile assigned to an inventory group |
 | Top Talkers | The NetFlow / sFlow collector switched on |
 | Backup Status | A configuration backup policy |
@@ -96,8 +95,8 @@ offers a button for the next longer range.
    the alert off the list at once. It stays in **Monitoring > Alerts**
    under **Acknowledged**. See [Monitoring](monitoring.md).
 4. **Follow the counts.** Every count is a link to exactly what it counted:
-   a donut slice or a group tile opens **Devices** or **Network Health
-   Overview** with that filter selected, a backup count lists those hosts,
+   a donut slice or a group tile opens **Devices** with that filter
+   selected, a backup count lists those hosts,
    and an integration count opens **Monitoring > Availability** filtered to
    its source, type and state.
 5. **Mute an integration entity.** In **Active Alerts**, **Mute** on a down
@@ -265,7 +264,11 @@ There is no drag-and-drop layout: each panel has a width and height on a
 - **Refresh.** The page refreshes itself every 60 seconds while its browser
   tab is visible: the summary, the topology sources and the panels. A
   refresh keeps your filters, open rows and scroll position. In a hidden tab
-  it waits. The server caches the summary for 10 seconds for all users.
+  it waits. The header shows when the data was last updated; **Refresh**
+  reloads every panel now. When the last refresh failed, or the data is
+  older than two refreshes and a few seconds, the text becomes a warning,
+  **Refresh failed** or **Out of date**, with the age of the data: the page
+  keeps what it had, so a warning there means its counts may be old. The server caches the summary for 10 seconds for all users.
 - **Polled devices only.** The device panels and the backup **never** state
   count only devices that have a poll. They cover every polled device (or,
   for an account limited to inventory groups, every one in those groups).

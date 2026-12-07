@@ -1,21 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
 import type { DeviceHealth, MetricSample } from '@/api/dashboard';
+import { sortRows } from '@/lib/useTableSort';
 
 import {
+  DEVICE_COLUMN_COMPARATORS,
+  DEVICE_COLUMN_FIRST_DIR,
   HEALTH_COLORS,
   HEALTH_LABELS,
   SEVERITY_ORDER,
   classifyDeviceHealth,
   countDeviceHealth,
   countPingOnly,
+  dashboardFreshness,
   deviceRowKeys,
+  deviceTieBreak,
   hasSnmpData,
   meanSampleValue,
   parsePanelQuery,
   pingOnlyHint,
   sampleValue,
-  sortDevices,
 } from './helpers';
 
 const device = (over: Partial<DeviceHealth>): DeviceHealth => over as DeviceHealth;
@@ -115,8 +119,8 @@ describe('deviceRowKeys', () => {
   it('keeps each device on the same key when the order changes', () => {
     const a = device({ host_id: 1, hostname: 'sw-a', ip_address: '192.0.2.1', cpu_percent: 10 });
     const b = device({ host_id: 2, hostname: 'sw-b', ip_address: '192.0.2.2', cpu_percent: 90 });
-    const byName = sortDevices([b, a], 'name');
-    const byCpu = sortDevices([a, b], 'cpu');
+    const byName = sortRows([b, a], DEVICE_COLUMN_COMPARATORS, { key: 'hostname', dir: 'asc' });
+    const byCpu = sortRows([a, b], DEVICE_COLUMN_COMPARATORS, { key: 'cpu', dir: 'desc' });
     const keyOf = (list: DeviceHealth[], d: DeviceHealth) => deviceRowKeys(list)[list.indexOf(d)];
     expect(keyOf(byName, a)).toBe(keyOf(byCpu, a));
     expect(keyOf(byName, b)).toBe(keyOf(byCpu, b));
@@ -129,6 +133,56 @@ describe('deviceRowKeys', () => {
       device({}),
     ]);
     expect(new Set(keys).size).toBe(3);
+  });
+});
+
+describe('Devices table sorting', () => {
+  const down = device({ host_id: 1, hostname: 'sw-b', poll_status: 'error' });
+  const warn = device({ host_id: 2, hostname: 'sw-10', poll_status: 'ok', cpu_percent: 80, if_down_count: 2 });
+  const ok = device({ host_id: 3, hostname: 'sw-2', poll_status: 'ok', cpu_percent: 10, if_down_count: 0 });
+  const noCpu = device({ host_id: 4, hostname: 'sw-a', poll_status: 'ok', icmp_alive: true });
+  const all = [ok, noCpu, warn, down];
+  const order = (key: keyof typeof DEVICE_COLUMN_COMPARATORS, dir: 'asc' | 'desc') =>
+    sortRows(all, DEVICE_COLUMN_COMPARATORS, { key, dir }, deviceTieBreak).map((d) => d.host_id);
+
+  it('puts the worst status first when ascending', () => {
+    expect(order('status', 'asc')).toEqual([1, 2, 4, 3]);
+  });
+
+  it('sorts host names naturally (sw-2 before sw-10)', () => {
+    expect(order('hostname', 'asc')).toEqual([3, 2, 4, 1]);
+  });
+
+  it('ranks the highest CPU and the most interfaces down first, with no value last by name', () => {
+    expect(order('cpu', DEVICE_COLUMN_FIRST_DIR.cpu!)).toEqual([2, 3, 4, 1]);
+    expect(order('interfaces', DEVICE_COLUMN_FIRST_DIR.interfaces!)).toEqual([2, 3, 4, 1]);
+  });
+
+  it('starts the date and load columns at the top, the text columns ascending', () => {
+    expect(DEVICE_COLUMN_FIRST_DIR.polled).toBe('desc');
+    expect(DEVICE_COLUMN_FIRST_DIR.hostname).toBeUndefined();
+  });
+});
+
+describe('dashboardFreshness', () => {
+  const REFRESH = 60_000;
+  const NOW = 1_000_000_000;
+
+  it('is fresh within two refreshes', () => {
+    expect(dashboardFreshness(NOW - 30_000, NOW, false, REFRESH)).toBe('fresh');
+    expect(dashboardFreshness(NOW - 2 * REFRESH, NOW, false, REFRESH)).toBe('fresh');
+  });
+
+  it('is stale once two refreshes and the slack have passed', () => {
+    expect(dashboardFreshness(NOW - 2 * REFRESH - 16_000, NOW, false, REFRESH)).toBe('stale');
+  });
+
+  it('says a failed refresh first, whatever the age', () => {
+    expect(dashboardFreshness(NOW - 1_000, NOW, true, REFRESH)).toBe('failed');
+  });
+
+  it('is never stale before the first fetch', () => {
+    expect(dashboardFreshness(0, NOW, false, REFRESH)).toBe('fresh');
   });
 });
 

@@ -16,12 +16,10 @@ export { countNoun } from './helpers';
 // Monitoring -> Availability (topologyAvailabilityLink in sourceHealth.ts).
 // Pure, so it is unit tested (dashboardLinks.test.ts).
 
-/** Devices panel filter (the tile grid): `?devices=<bucket>`. */
+/** Devices panel health filter (tiles and table): `?devices=<bucket>`. */
 export const DEVICES_FILTER_PARAM = 'devices';
-/** Health table group filter: `?group=<group key>` (deviceGroupKey). */
-export const HEALTH_GROUP_PARAM = 'group';
-/** Health table status filter: `?health=<bucket>`. */
-export const HEALTH_STATUS_PARAM = 'health';
+/** Devices panel group filter: `?group=<group key>` (deviceGroupKey). */
+export const DEVICES_GROUP_PARAM = 'group';
 /** Backup Status panel filter: `?backups=<state>`. */
 export const BACKUP_STATE_PARAM = 'backups';
 
@@ -66,7 +64,7 @@ export function parseBackupState(value: string | null | undefined): BackupState 
   return BACKUP_STATES.find((s) => s === value) ?? null;
 }
 
-/** Reads the `?group=` value; null when absent or blank (the table also ignores a group it does not have). */
+/** Reads the `?group=` value; null when absent or blank (the panel also ignores a group it does not have). */
 export function parseGroupKey(value: string | null | undefined): string | null {
   const v = (value ?? '').trim();
   return v && v.length <= 64 ? v : null;
@@ -79,14 +77,9 @@ function dashboardLink(params: Record<string, string | null | undefined>, anchor
   return `/${query ? `?${query}` : ''}#${anchor}`;
 }
 
-/** The Devices panel, filtered to `filter` (every device when absent). */
-export function devicesPanelLink(filter?: DeviceHealthFilter | null): string {
-  return dashboardLink({ [DEVICES_FILTER_PARAM]: filter }, ISSUE_ANCHORS.devices);
-}
-
-/** The health table, filtered to a group and / or a bucket. */
-export function healthTableLink({ group, health }: { group?: string | null; health?: DeviceHealthFilter | null }): string {
-  return dashboardLink({ [HEALTH_GROUP_PARAM]: group, [HEALTH_STATUS_PARAM]: health }, ISSUE_ANCHORS.health);
+/** The Devices panel, filtered to a bucket and / or a group (every device when both are absent). */
+export function devicesPanelLink(filter?: DeviceHealthFilter | null, group?: string | null): string {
+  return dashboardLink({ [DEVICES_FILTER_PARAM]: filter, [DEVICES_GROUP_PARAM]: group }, ISSUE_ANCHORS.devices);
 }
 
 /** The Backup Status panel, listing the hosts in `state` (the problem hosts when absent). */

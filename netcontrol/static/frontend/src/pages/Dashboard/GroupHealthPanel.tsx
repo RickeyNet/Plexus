@@ -3,13 +3,13 @@ import { useMemo } from 'react';
 import type { DashboardGroup, DeviceHealth } from '@/api/dashboard';
 
 import { CountLink } from './CountLink';
-import { type DeviceHealthFilter, countDeviceHealthFilters, countNoun, healthTableLink } from './dashboardLinks';
+import { type DeviceHealthFilter, countDeviceHealthFilters, countNoun, devicesPanelLink } from './dashboardLinks';
 import { CRITICAL_DOWN_LABEL, HEALTH_COLORS, HEALTH_LABELS, PANEL_BODY_STYLE, groupDevices } from './helpers';
 
 const TILE_COLORS = HEALTH_COLORS;
 
 interface GroupRollup {
-  /** deviceGroupKey of its devices, the health table's group filter value. */
+  /** deviceGroupKey of its devices, the Devices panel's group filter value. */
   key: string;
   name: string;
   total: number;
@@ -89,8 +89,8 @@ export function GroupHealthPanel({ groups, devices }: GroupHealthPanelProps) {
 
 function GroupTile({ rollup }: { rollup: GroupRollup }) {
   const okPct = rollup.total > 0 ? (rollup.healthy / rollup.total) * 100 : 0;
-  // Each count opens the health table filtered to this group (and its bucket).
-  const link = (health: DeviceHealthFilter | null, n: number) => (n > 0 ? healthTableLink({ group: rollup.key, health }) : null);
+  // Each count opens the Devices panel filtered to this group (and its bucket).
+  const link = (health: DeviceHealthFilter | null, n: number) => (n > 0 ? devicesPanelLink(health, rollup.key) : null);
   const linkLabel = (n: number, what: string) => `Show ${countNoun(n, `${what}device`, `${what}devices`)} in ${rollup.name}`;
   const accent =
     rollup.bad > 0 ? TILE_COLORS.critical : rollup.warning > 0 ? TILE_COLORS.warning : TILE_COLORS.healthy;

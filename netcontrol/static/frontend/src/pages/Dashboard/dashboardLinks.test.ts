@@ -6,16 +6,14 @@ import type { DeviceHealth } from '@/api/dashboard';
 import {
   BACKUP_STATE_PARAM,
   DEVICES_FILTER_PARAM,
+  DEVICES_GROUP_PARAM,
   DEVICE_HEALTH_FILTERS,
-  HEALTH_GROUP_PARAM,
-  HEALTH_STATUS_PARAM,
   backupsPanelLink,
   countDeviceHealthFilters,
   countNoun,
   dashboardLinkAccess,
   deviceHealthFilterOf,
   devicesPanelLink,
-  healthTableLink,
   parseBackupState,
   parseDeviceHealthFilter,
   parseGroupKey,
@@ -105,17 +103,17 @@ describe('Dashboard panel links', () => {
     expect(devicesPanelLink(null)).toBe(`/#${ISSUE_ANCHORS.devices}`);
   });
 
-  it('opens the health table with a group and a bucket', () => {
-    const link = healthTableLink({ group: '7', health: 'warning' });
-    expect(link).toBe(`/?${HEALTH_GROUP_PARAM}=7&${HEALTH_STATUS_PARAM}=warning#${ISSUE_ANCHORS.health}`);
+  it('opens the Devices panel with a bucket and a group it reads back', () => {
+    const link = devicesPanelLink('warning', '7');
+    expect(link).toBe(`/?${DEVICES_FILTER_PARAM}=warning&${DEVICES_GROUP_PARAM}=7#${ISSUE_ANCHORS.devices}`);
     const params = paramsOf(link);
-    expect(parseGroupKey(params.get(HEALTH_GROUP_PARAM))).toBe('7');
-    expect(parseDeviceHealthFilter(params.get(HEALTH_STATUS_PARAM))).toBe('warning');
+    expect(parseGroupKey(params.get(DEVICES_GROUP_PARAM))).toBe('7');
+    expect(parseDeviceHealthFilter(params.get(DEVICES_FILTER_PARAM))).toBe('warning');
   });
 
-  it('opens the health table with only a group', () => {
-    expect(healthTableLink({ group: UNGROUPED_GROUP_KEY })).toBe(
-      `/?${HEALTH_GROUP_PARAM}=${UNGROUPED_GROUP_KEY}#${ISSUE_ANCHORS.health}`,
+  it('opens the Devices panel with only a group', () => {
+    expect(devicesPanelLink(null, UNGROUPED_GROUP_KEY)).toBe(
+      `/?${DEVICES_GROUP_PARAM}=${UNGROUPED_GROUP_KEY}#${ISSUE_ANCHORS.devices}`,
     );
   });
 

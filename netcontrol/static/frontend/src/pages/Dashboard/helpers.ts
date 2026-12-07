@@ -1,15 +1,15 @@
 import type { DashboardGroup, DeviceHealth, MetricSample } from '@/api/dashboard';
 import { parseJsonObject } from '@/lib/json';
+import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
 
 // Anchor ids the CriticalIssuesBanner rows and the count links
 // (dashboardLinks.ts) scroll to. The Dashboard wraps each target panel in a
-// div carrying the matching id (the health table carries its own). Kept out
-// of the component file so it stays component-only for Vite fast refresh.
+// div carrying the matching id. Kept out of the component file so it stays
+// component-only for Vite fast refresh.
 export const ISSUE_ANCHORS = {
   devices: 'dashboard-devices',
   backups: 'dashboard-backups',
   alerts: 'dashboard-alerts',
-  health: 'network-health-section',
 } as const;
 
 /** Group key of the devices that belong to no group. */
@@ -30,7 +30,7 @@ export interface DeviceGroupMembers {
 /**
  * The devices of each group: every group listed (empty ones too, in list
  * order), then the groups only devices name, then Ungrouped. Shared by the
- * Group Health tiles and the health table's group filter, so a tile's link
+ * Group Health tiles and the Devices panel's group filter, so a tile's link
  * always has a filter option to select.
  */
 export function groupDevices(groups: readonly DashboardGroup[], devices: readonly DeviceHealth[]): DeviceGroupMembers[] {
@@ -160,8 +160,6 @@ export function pingOnlyHint(n: number): string {
   return `${countNoun(n, 'device answers', 'devices answer')} ping only.`;
 }
 
-export type SortBy = 'severity' | 'name' | 'cpu' | 'memory';
-
 /** Worst first: lower sorts earlier. */
 export const SEVERITY_ORDER: Record<HealthStatus, number> = {
   down: 0,
@@ -179,24 +177,52 @@ export function countDeviceHealth(devices: readonly DeviceHealth[]): Record<Heal
   return counts;
 }
 
-export function sortDevices(devices: DeviceHealth[], sortBy: SortBy): DeviceHealth[] {
-  const copy = [...devices];
-  switch (sortBy) {
-    case 'severity':
-      return copy.sort((a, b) => SEVERITY_ORDER[classifyDeviceHealth(a)] - SEVERITY_ORDER[classifyDeviceHealth(b)]);
-    case 'name':
-      return copy.sort((a, b) => (a.hostname ?? '').localeCompare(b.hostname ?? ''));
-    case 'cpu':
-      return copy.sort((a, b) => (b.cpu_percent ?? -1) - (a.cpu_percent ?? -1));
-    case 'memory':
-      return copy.sort((a, b) => (b.memory_percent ?? -1) - (a.memory_percent ?? -1));
-    default:
-      return copy;
-  }
-}
+/** A sortable column of the Devices panel table. */
+export type DeviceColumn =
+  | 'status'
+  | 'hostname'
+  | 'ip'
+  | 'group'
+  | 'model'
+  | 'cpu'
+  | 'memory'
+  | 'interfaces'
+  | 'response'
+  | 'uptime'
+  | 'polled';
 
 /**
- * React keys for the health table rows, taken from the device rather than
+ * Ascending comparator of each Devices table column (useTableSort). Status
+ * ascending is worst first; interfaces rank by how many are down.
+ */
+export const DEVICE_COLUMN_COMPARATORS: Record<DeviceColumn, Comparator<DeviceHealth>> = {
+  status: (a, b) => SEVERITY_ORDER[classifyDeviceHealth(a)] - SEVERITY_ORDER[classifyDeviceHealth(b)],
+  hostname: (a, b) => compareText(a.hostname, b.hostname),
+  ip: (a, b) => compareText(a.ip_address, b.ip_address),
+  group: (a, b) => compareText(a.group_name, b.group_name),
+  model: (a, b) => compareText(a.model ?? a.device_type, b.model ?? b.device_type),
+  cpu: (a, b) => compareNumber(a.cpu_percent, b.cpu_percent),
+  memory: (a, b) => compareNumber(a.memory_percent, b.memory_percent),
+  interfaces: (a, b) => compareNumber(a.if_down_count, b.if_down_count),
+  response: (a, b) => compareNumber(a.response_time_ms, b.response_time_ms),
+  uptime: (a, b) => compareNumber(a.uptime_seconds, b.uptime_seconds),
+  polled: (a, b) => compareDate(a.polled_at, b.polled_at),
+};
+
+/** The columns whose first click sorts highest (or newest) first. */
+export const DEVICE_COLUMN_FIRST_DIR: Partial<Record<DeviceColumn, SortDir>> = {
+  cpu: 'desc',
+  memory: 'desc',
+  interfaces: 'desc',
+  response: 'desc',
+  polled: 'desc',
+};
+
+/** Rows a column ranks equal keep a readable order: by hostname. */
+export const deviceTieBreak: Comparator<DeviceHealth> = DEVICE_COLUMN_COMPARATORS.hostname;
+
+/**
+ * React keys for the Devices table rows, taken from the device rather than
  * its position so a re-sort moves rows instead of re-keying them. A device
  * without a host id falls back to hostname and address; repeats of the same
  * key get a counter so two such rows stay distinct.
@@ -244,6 +270,27 @@ export function meanSampleValue(items: readonly MetricSample[]): number | null {
     n += 1;
   }
   return n ? sum / n : null;
+}
+
+/** Slack on top of two missed refreshes before the data counts as out of date (a slow server). */
+const STALE_SLACK_MS = 15_000;
+
+/** How current the page's data is: `failed` when the last refresh failed, `stale` when too old. */
+export type DashboardFreshness = 'fresh' | 'stale' | 'failed';
+
+/**
+ * `updatedAt` is when the data was last fetched (0 for never) and
+ * `refreshMs` how often the page refreshes: data older than two refreshes
+ * (plus slack) is stale, e.g. after the tab slept or the refresh stalled.
+ */
+export function dashboardFreshness(
+  updatedAt: number,
+  now: number,
+  refreshFailed: boolean,
+  refreshMs: number,
+): DashboardFreshness {
+  if (refreshFailed) return 'failed';
+  return updatedAt > 0 && now - updatedAt > 2 * refreshMs + STALE_SLACK_MS ? 'stale' : 'fresh';
 }
 
 export function formatUptime(seconds: number | null | undefined): string {

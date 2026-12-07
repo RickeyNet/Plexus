@@ -13,12 +13,12 @@ import { PageHelp } from '@/components/PageHelp';
 import { AlertsSection } from './AlertsSection';
 import { AvailabilityPanel } from './AvailabilityPanel';
 import { ChecksPanel } from './ChecksPanel';
+import { DataFreshness } from './DataFreshness';
 import { CriticalIssuesBanner } from './CriticalIssuesBanner';
 import { dashboardLinkAccess } from './dashboardLinks';
 import { ISSUE_ANCHORS, PANEL_BODY_HEIGHT, PANEL_CHROME_HEIGHT, RESPONSE_SUMMARY_HEIGHT } from './helpers';
-import { DevicesGridPanel } from './DevicesGridPanel';
+import { DevicesPanel } from './DevicesPanel';
 import { GroupHealthPanel } from './GroupHealthPanel';
-import { HealthSection } from './HealthSection';
 import { IntegrationsSection } from './IntegrationsSection';
 import { withoutAcknowledged } from './openAlerts';
 import { NotSetUpCard, SetupGuideCard } from './SetupGuideCard';
@@ -60,7 +60,7 @@ function PanelSkeleton({ height = CHART_CARD_HEIGHT }: { height?: number }) {
 }
 
 export function Dashboard() {
-  const { data, isPending, error } = useDashboard();
+  const { data, isPending, error, isRefetchError, dataUpdatedAt } = useDashboard();
   // Topology sources are behind the topology feature: users without it never
   // request them, and the banner and ring just leave them out.
   const { data: auth } = useAuthStatus();
@@ -139,6 +139,7 @@ export function Dashboard() {
   return (
     <>
       <PageHeader title="Dashboard">
+        <DataFreshness updatedAt={dataUpdatedAt} refreshFailed={isRefetchError} />
         {setupOpen && setupHidden && (
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => showSetupGuide(true)}>
             Setup guide
@@ -160,7 +161,7 @@ export function Dashboard() {
         guide="Dashboard"
         pageKey="dashboard"
         title="Your Network at a Glance"
-        text="View device status, recent alerts, backup summaries, and quick stats. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, and topology sources whose last collection failed, was partial, is overdue or has warnings; each row names what is affected and opens the panel or page with the detail, and All clear takes its place when nothing is wrong. For devices that are down it names the cause first, with the number of devices behind it. A panel with nothing in the selected time range says so and offers the next longer range. Every inventory device is pinged at each monitoring poll; SNMP adds CPU, memory and interfaces, and SSH adds VPN tunnels and routes. A device that answers the ping but gave no SNMP health shows as Reachable, and a line under Overall Health counts the devices that answer ping only. The Availability panel shows the average uptime of the inventory hosts over the last 24 hours and 7 days and lists the devices that are down now: for how long, and behind which down device when the cause is another device. When none is down it lists the hosts with the least uptime in the last 7 days. The Checks row counts the services down or degraded, probes down, path tests failing, hosts breaching their SLA and devices with open software advisories; a tile shows once you have that kind of check. Top CPU, Top Memory and Top Interface Errors list the 5 worst devices and interfaces of the devices polled over SNMP. In Active Alerts, Acknowledge takes an alert off the list without leaving the page. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, turn on polling, SNMP polling, a service credential, a backup policy, a notification channel) with a button for each; Turn on polling switches polling on in place. Hide the card and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel or the health table with that filter selected, a backup count lists those hosts, and an integration count opens Monitoring > Availability filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. The page refreshes itself every 60 seconds while its browser tab is visible. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
+        text="View device status, recent alerts, backup summaries, and quick stats. The header says when the data was last updated, with Refresh to reload every panel now; it turns into a warning when the last refresh failed or the data is out of date, since the page keeps showing what it had. The Needs attention banner gathers unreachable or critical devices, interfaces down, failed backups, critical alerts, down or degraded sites, uplinks, tunnels and cloud connections reported by the integrations, and topology sources whose last collection failed, was partial, is overdue or has warnings; each row names what is affected and opens the panel or page with the detail, and All clear takes its place when nothing is wrong. For devices that are down it names the cause first, with the number of devices behind it. A panel with nothing in the selected time range says so and offers the next longer range. Every inventory device is pinged at each monitoring poll; SNMP adds CPU, memory and interfaces, and SSH adds VPN tunnels and routes. A device that answers the ping but gave no SNMP health shows as Reachable, and a line under Overall Health counts the devices that answer ping only. The Availability panel shows the average uptime of the inventory hosts over the last 24 hours and 7 days and lists the devices that are down now: for how long, and behind which down device when the cause is another device. When none is down it lists the hosts with the least uptime in the last 7 days. The Checks row counts the services down or degraded, probes down, path tests failing, hosts breaching their SLA and devices with open software advisories; a tile shows once you have that kind of check. Top CPU, Top Memory and Top Interface Errors list the 5 worst devices and interfaces of the devices polled over SNMP. Active Alerts sits right under Needs attention; Acknowledge takes an alert off the list without leaving the page. The Devices panel lists every polled device as tiles or as a table (your choice is remembered), filtered by health and group; click a column header to sort the table, and a device name or tile to open the device. Until setup is done, the Get started card lists what to set up next (connect a source, add devices, turn on polling, SNMP polling, a service credential, a backup policy, a notification channel) with a button for each; Turn on polling switches polling on in place. Hide the card and bring it back with Setup guide in the header. Administrators can connect a new source with Add source in the header or the sidebar, from any page. The Integrations section has a card for each connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source with how its last collection went and how many of its sites, devices, uplinks, tunnels and other links are up, degraded or down, with links to its map and its availability. Every count is a link to exactly what it counted: a health bucket of the donut or a group tile opens the Devices panel with that filter selected, a backup count lists those hosts, and an integration count opens Monitoring > Availability filtered to its source, type and state. Panels whose data is not set up yet are folded into one Not set up yet card at the bottom. The page refreshes itself every 60 seconds while its browser tab is visible. Use the dashboard switcher above to open or manage custom dashboards with your own metric panels."
       />
       <div className="stack">
         <CriticalIssuesBanner
@@ -170,6 +171,16 @@ export function Dashboard() {
           sources={sources}
           topology={topology}
         />
+        {/* What can be acted on now comes first, right under what is wrong. */}
+        <div id={ISSUE_ANCHORS.alerts}>
+          <AlertsSection
+            alerts={alerts}
+            topologyProblems={topology?.problems}
+            topologyProblemCount={topology?.problem_count}
+            canAcknowledge={canWriteFeature('monitoring', auth)}
+            onAcknowledged={(id) => setAcknowledged((seen) => new Set(seen).add(id))}
+          />
+        </div>
         {setupOpen && !setupHidden && (
           <SetupGuideCard steps={setup.steps} onDismiss={() => showSetupGuide(false)} />
         )}
@@ -214,7 +225,7 @@ export function Dashboard() {
         )}
         {showDevicePanels && (
           <div id={ISSUE_ANCHORS.devices}>
-            <DevicesGridPanel devices={devices} />
+            <DevicesPanel devices={devices} groups={groups} />
           </div>
         )}
         {panels.backups === 'pending' && <PanelSkeleton />}
@@ -236,16 +247,6 @@ export function Dashboard() {
           entities={topology?.entity_counts}
           access={dashboardLinkAccess(auth)}
         />
-        {showDevicePanels && <HealthSection devices={devices} groups={groups} />}
-        <div id={ISSUE_ANCHORS.alerts}>
-          <AlertsSection
-            alerts={alerts}
-            topologyProblems={topology?.problems}
-            topologyProblemCount={topology?.problem_count}
-            canAcknowledge={canWriteFeature('monitoring', auth)}
-            onAcknowledged={(id) => setAcknowledged((seen) => new Set(seen).add(id))}
-          />
-        </div>
         {setup.notSetUp.length > 0 && <NotSetUpCard entries={setup.notSetUp} />}
       </div>
     </>
