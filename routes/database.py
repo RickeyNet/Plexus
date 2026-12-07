@@ -484,7 +484,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 );
 
 CREATE TABLE IF NOT EXISTS job_events (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
     job_id      INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
     timestamp   TEXT    NOT NULL DEFAULT (datetime('now')),
     level       TEXT    NOT NULL DEFAULT 'info',
@@ -493,7 +493,7 @@ CREATE TABLE IF NOT EXISTS job_events (
 );
 
 CREATE TABLE IF NOT EXISTS audit_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     timestamp       TEXT    NOT NULL DEFAULT (datetime('now')),
     category        TEXT    NOT NULL,
     action          TEXT    NOT NULL,
@@ -521,7 +521,7 @@ CREATE TABLE IF NOT EXISTS topology_links (
 );
 
 CREATE TABLE IF NOT EXISTS interface_stats (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     if_index            INTEGER NOT NULL,
     if_name             TEXT    NOT NULL DEFAULT '',
@@ -539,7 +539,7 @@ CREATE TABLE IF NOT EXISTS interface_stats (
 );
 
 CREATE TABLE IF NOT EXISTS topology_changes (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     change_type         TEXT    NOT NULL,
     source_host_id      INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
     source_hostname     TEXT    DEFAULT '',
@@ -577,7 +577,7 @@ CREATE INDEX IF NOT EXISTS idx_stp_port_states_state
 ON stp_port_states(vlan_id, port_state);
 
 CREATE TABLE IF NOT EXISTS stp_topology_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     vlan_id         INTEGER NOT NULL DEFAULT 1,
     event_type      TEXT    NOT NULL DEFAULT '',
@@ -654,7 +654,7 @@ CREATE TABLE IF NOT EXISTS config_drift_events (
 );
 
 CREATE TABLE IF NOT EXISTS config_drift_event_history (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     event_id         INTEGER NOT NULL REFERENCES config_drift_events(id) ON DELETE CASCADE,
     host_id          INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     action           TEXT    NOT NULL DEFAULT '',
@@ -745,7 +745,7 @@ CREATE TABLE IF NOT EXISTS compliance_profile_assignments (
 );
 
 CREATE TABLE IF NOT EXISTS compliance_scan_results (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     assignment_id   INTEGER REFERENCES compliance_profile_assignments(id) ON DELETE SET NULL,
     profile_id      INTEGER NOT NULL REFERENCES compliance_profiles(id) ON DELETE CASCADE,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -847,7 +847,7 @@ CREATE TABLE IF NOT EXISTS deployment_snapshots (
 );
 
 CREATE TABLE IF NOT EXISTS monitoring_polls (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     cpu_percent     REAL    DEFAULT NULL,
     memory_percent  REAL    DEFAULT NULL,
@@ -877,9 +877,9 @@ CREATE TABLE IF NOT EXISTS monitoring_polls (
 );
 
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
-    poll_id         INTEGER REFERENCES monitoring_polls(id) ON DELETE SET NULL,
+    poll_id         BIGINT REFERENCES monitoring_polls(id) ON DELETE SET NULL,
     rule_id         INTEGER REFERENCES alert_rules(id) ON DELETE SET NULL,
     alert_type      TEXT    NOT NULL DEFAULT 'threshold',
     metric          TEXT    NOT NULL DEFAULT '',
@@ -919,7 +919,7 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     route_count     INTEGER NOT NULL DEFAULT 0,
     routes_text     TEXT    NOT NULL DEFAULT '',
@@ -1020,7 +1020,7 @@ CREATE TABLE IF NOT EXISTS sla_targets (
 );
 
 CREATE TABLE IF NOT EXISTS sla_metrics (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     metric          TEXT    NOT NULL DEFAULT 'uptime',
     time_window     TEXT    NOT NULL DEFAULT 'hourly',
@@ -1044,7 +1044,7 @@ CREATE TABLE IF NOT EXISTS metric_samples (
 );
 
 CREATE TABLE IF NOT EXISTS metric_rollups (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     metric_name     TEXT    NOT NULL,
     labels_json     TEXT    NOT NULL DEFAULT '{}',
@@ -1478,7 +1478,7 @@ CREATE INDEX IF NOT EXISTS idx_service_members_host ON service_members (host_id)
 CREATE INDEX IF NOT EXISTS idx_service_members_probe ON service_members (probe_id);
 
 CREATE TABLE IF NOT EXISTS service_status_history (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
     service_id  INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
     status      TEXT    NOT NULL,
     started_at  TIMESTAMPTZ NOT NULL,
@@ -1624,7 +1624,7 @@ CREATE TABLE IF NOT EXISTS vendor_oid_registry (
 );
 
 CREATE TABLE IF NOT EXISTS trap_syslog_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     source_ip       TEXT    NOT NULL DEFAULT '',
     host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
     event_type      TEXT    NOT NULL DEFAULT 'trap',
@@ -1707,14 +1707,14 @@ CREATE INDEX IF NOT EXISTS idx_dashboard_panels_dashboard
     ON dashboard_panels (dashboard_id);
 
 CREATE TABLE IF NOT EXISTS availability_transitions (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     entity_type     TEXT    NOT NULL DEFAULT 'host',
     entity_id       TEXT    NOT NULL DEFAULT '',
     old_state       TEXT    NOT NULL DEFAULT 'unknown',
     new_state       TEXT    NOT NULL DEFAULT 'unknown',
     transition_at   TEXT    NOT NULL DEFAULT (datetime('now')),
-    poll_id         INTEGER REFERENCES monitoring_polls(id) ON DELETE SET NULL
+    poll_id         BIGINT REFERENCES monitoring_polls(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_host
@@ -1935,7 +1935,7 @@ CREATE TABLE IF NOT EXISTS cdef_definitions (
 -- ── MAC/ARP Tracking ─────────────────────────────────────────────────────
 
 CREATE TABLE IF NOT EXISTS mac_address_table (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     mac_address     TEXT    NOT NULL,
     vlan            INTEGER DEFAULT 0,
@@ -1952,7 +1952,7 @@ CREATE INDEX IF NOT EXISTS idx_mac_table_port ON mac_address_table(host_id, port
 CREATE INDEX IF NOT EXISTS idx_mac_table_ip ON mac_address_table(ip_address);
 
 CREATE TABLE IF NOT EXISTS arp_table (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     ip_address      TEXT    NOT NULL,
     mac_address     TEXT    NOT NULL,
@@ -1966,7 +1966,7 @@ CREATE INDEX IF NOT EXISTS idx_arp_table_ip ON arp_table(ip_address);
 CREATE INDEX IF NOT EXISTS idx_arp_table_mac ON arp_table(mac_address);
 
 CREATE TABLE IF NOT EXISTS mac_tracking_history (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     mac_address     TEXT    NOT NULL,
     ip_address      TEXT    DEFAULT '',
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -1985,7 +1985,7 @@ CREATE INDEX IF NOT EXISTS idx_mac_history_seen_at ON mac_tracking_history(seen_
 -- timeline lives in mac_move_event_history.
 
 CREATE TABLE IF NOT EXISTS mac_move_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     mac_address     TEXT    NOT NULL,
     status          TEXT    NOT NULL DEFAULT 'open',
     change_kind     TEXT    NOT NULL DEFAULT '',
@@ -2005,8 +2005,8 @@ CREATE INDEX IF NOT EXISTS idx_mac_move_events_mac ON mac_move_events(mac_addres
 CREATE INDEX IF NOT EXISTS idx_mac_move_events_status ON mac_move_events(status, detected_at);
 
 CREATE TABLE IF NOT EXISTS mac_move_event_history (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    event_id        INTEGER NOT NULL REFERENCES mac_move_events(id) ON DELETE CASCADE,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    event_id        BIGINT NOT NULL REFERENCES mac_move_events(id) ON DELETE CASCADE,
     mac_address     TEXT    NOT NULL,
     action          TEXT    NOT NULL DEFAULT '',
     from_status     TEXT    NOT NULL DEFAULT '',
@@ -2051,7 +2051,7 @@ CREATE INDEX IF NOT EXISTS idx_flow_records_flow_type_received ON flow_records(f
 CREATE INDEX IF NOT EXISTS idx_flow_host_received ON flow_records(host_id, received_at);
 
 CREATE TABLE IF NOT EXISTS flow_summaries (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
     summary_type    TEXT    NOT NULL DEFAULT 'top_talkers',
     time_window     TEXT    NOT NULL DEFAULT 'hourly',
@@ -2170,7 +2170,7 @@ CREATE TABLE IF NOT EXISTS upgrade_devices (
 );
 
 CREATE TABLE IF NOT EXISTS upgrade_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     campaign_id     INTEGER NOT NULL REFERENCES upgrade_campaigns(id) ON DELETE CASCADE,
     device_id       INTEGER REFERENCES upgrade_devices(id) ON DELETE CASCADE,
     level           TEXT    NOT NULL DEFAULT 'info',
@@ -2229,7 +2229,7 @@ CREATE INDEX IF NOT EXISTS idx_access_group_features_group
 
 -- 0008: interface error tracking
 CREATE TABLE IF NOT EXISTS interface_error_stats (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     if_index            INTEGER NOT NULL,
     if_name             TEXT    NOT NULL DEFAULT '',
@@ -2249,7 +2249,7 @@ CREATE INDEX IF NOT EXISTS idx_interface_error_stats_host
     ON interface_error_stats (host_id, if_index);
 
 CREATE TABLE IF NOT EXISTS interface_error_events (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     if_index            INTEGER NOT NULL,
     if_name             TEXT    NOT NULL DEFAULT '',
@@ -2431,7 +2431,7 @@ CREATE TABLE IF NOT EXISTS federation_snapshots (
 
 -- 0015: cloud traffic metrics
 CREATE TABLE IF NOT EXISTS cloud_traffic_metrics (
-    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     account_id          INTEGER NOT NULL REFERENCES cloud_accounts(id) ON DELETE CASCADE,
     provider            TEXT    NOT NULL,
     metric_name         TEXT    NOT NULL,
@@ -2723,7 +2723,7 @@ CREATE INDEX IF NOT EXISTS idx_ipam_pending_vrf_address
 
 -- 0027: ipam history + utilization
 CREATE TABLE IF NOT EXISTS ipam_ip_history (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    id          BIGINT PRIMARY KEY AUTOINCREMENT,
     address     TEXT    NOT NULL,
     vrf_name    TEXT    NOT NULL DEFAULT '',
     hostname    TEXT    NOT NULL DEFAULT '',
@@ -2742,7 +2742,7 @@ CREATE INDEX IF NOT EXISTS idx_ipam_history_open
     ON ipam_ip_history (address, vrf_name) WHERE ended_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS ipam_subnet_utilization (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     subnet          TEXT    NOT NULL,
     vrf_name        TEXT    NOT NULL DEFAULT '',
     -- BIGINT: a /64's counts are clamped to int64, which overflows int4 on Postgres.
@@ -2848,7 +2848,7 @@ CREATE INDEX IF NOT EXISTS idx_lab_runs_device
 
 -- 0030: lab runtime events
 CREATE TABLE IF NOT EXISTS lab_runtime_events (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
     lab_device_id   INTEGER NOT NULL REFERENCES lab_devices(id) ON DELETE CASCADE,
     action          TEXT    NOT NULL,
     status          TEXT    NOT NULL DEFAULT 'ok',

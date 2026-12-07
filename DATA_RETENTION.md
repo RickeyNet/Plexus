@@ -121,6 +121,14 @@ fast to range-scan:
 - All three, with **`flow_records`**, use a 64-bit `id`; the flow byte,
   packet, AS and interface columns are 64-bit too. Flow times stay text.
 
+The other tables that take a row per poll or per event (trap and syslog
+events, monitoring polls and alerts, the audit log, job events, MAC, ARP and
+interface history and the rest listed in `netcontrol/key_widening.py`) use a
+64-bit `id` too, since migration 0177: a 32-bit key runs out after about
+2.1 billion inserts in a table's life, whatever retention deletes. See
+[DEPLOYMENT.md](deploy/DEPLOYMENT.md), "Upgrading to the release with
+migration 0177".
+
 Retention deletes on these tables run in chunks through the time index
 (`idx_metric_samples_sampled_at`, `idx_interface_ts_sampled_at`,
 `idx_flow_received`).

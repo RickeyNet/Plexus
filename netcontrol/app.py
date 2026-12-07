@@ -49,6 +49,7 @@ from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_poo
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
+from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
 from netcontrol.object_scope import request_scope
@@ -2066,6 +2067,7 @@ async def lifespan(app: FastAPI):
             _interface_addresses_backfill,
             _opnsense_backup_encryption_backfill,
             sample_history_move_loop,
+            key_widening_loop,
             intended_config_loop,
             git_sources_loop,
             _lifecycle_check_loop,

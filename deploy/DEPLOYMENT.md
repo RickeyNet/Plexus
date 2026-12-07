@@ -768,6 +768,30 @@ the next restore; drop it once the app works:
 - Disk use peaks near the old plus the new size of these tables until each
   old table is dropped. A restart during the move is safe; it carries on.
 
+**Upgrading to the release with migration 0177 (64-bit event keys):**
+
+- 28 more tables that take a row per poll or per event (trap and syslog
+  events, monitoring polls and alerts, route snapshots, MAC and ARP tables and history,
+  interface and error stats, rollups, the audit log, job events and
+  others) move from 32-bit to 64-bit keys. A 32-bit key stops after about
+  2.1 billion inserts in a table's life, however much retention deletes,
+  and every insert fails from then on.
+- Changing a key rewrites the table and holds it locked while it does. The
+  migration does the tables up to 64 MB each and 256 MB in all, smallest
+  first, so startup stays within the health check; the log says which
+  tables it left (`key widening: ... left for after startup`).
+- After startup the rest are done one at a time, smallest first. While a
+  table is rewritten, pages that read it wait and its writers queue (the
+  trap and syslog receiver keeps buffering, and counts what it has to drop
+  if the buffer fills). Look for `key widening: rewriting <table> (about N
+  MB)` and `key widening: <table> done in ... s`. A table that is in use
+  for more than 5 seconds is tried again 5 minutes later.
+- To choose the time yourself, set `PLEXUS_WIDEN_KEYS_IN_BACKGROUND=false`
+  in `.env` before the upgrade. Startup then logs the tables left, and
+  `docker compose exec plexus python -m netcontrol.key_widening` widens them
+  in a maintenance window (it prints `All key columns are 64-bit.` when
+  done).
+
 ### Server API token
 
 New installs leave `APP_API_TOKEN` empty: the static token is off. It is an
