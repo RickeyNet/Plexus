@@ -44,5 +44,6 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 - `coverage_gate.py`: Fail CI when critical module coverage drops below defined thresholds.
 - `migrate_sqlite_to_postgres.py`: Migrate Plexus data from SQLite to PostgreSQL.
 - `outline.py`: Print an outline of source files with line ranges, to read only the part you need.
+- `stage.py`: Stage a pile of unstaged work as one commit batch at a time, safely (stdlib only).
 - `upgrade_check.py`: Start the current code on a database that an earlier commit made.
 - `verify.py`: Check that a change is done: run the CI steps that cover only the files it touched.

@@ -37,6 +37,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_seed.py`: The demo seed runs once per database (``routes.seed``).
 - `test_serving_performance.py`: How the app serves: compression level, cache headers of static files, unbuffered event streams behind nginx, and a startup that does not wa…
 - `test_spa_cache.py`: The SPA's unhashed files are revalidated on every load.
+- `test_stage_tool.py`: tools/stage.py: batch staging on throwaway git repos (never the real one).
 - `test_task_supervision.py`: Fire-and-forget tasks (``netcontrol.task_supervision.supervise_task``).
 - `test_tool_history.py`: Tool history: each user's last Path Mode traces, reachability sweeps and summaries (``netcontrol.routes.tool_history``, ``routes.db.tool_hi…
 - `test_week2_app.py`: defines DummyRequest, test_validate_startup_config_requires_token, test_extract_api_token_prefers_x_api_token_header, test_extract_api_token_uses_bearer_fallback

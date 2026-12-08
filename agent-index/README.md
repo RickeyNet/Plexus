@@ -97,6 +97,7 @@ read the range you need.
 | `python tools/outline.py <file>` | Classes, functions, components and hooks of a source file, or a Markdown file's headings, with line ranges |
 | `python tools/check_rules.py` | Repo rules as code, `doc-name` and `doc-size` for these docs included (also run by CI and `verify.py`) |
 | `python tools/build_agent_index.py` | Rewrites `generated/` (maps and section maps) and deletes files it no longer makes; `--check` is what CI runs |
+| `python tools/stage.py` | Stages one commit batch (whole files, chosen hunks, chosen `CHANGELOG.md` bullets), rebuilds `generated/` from the staged tree and verifies it standalone; used by the commit-staging skill |
 
 ## Keeping the index true
 

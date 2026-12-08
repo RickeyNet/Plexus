@@ -106,6 +106,7 @@ other (DEVSETUP.md, "One database, two key files"). Never read, print or commit 
 | `scripts/reset_admin_password.py` | Reset/create a local admin account |
 | `scripts/plexus_ansible_inventory.py` | Ansible dynamic inventory from the Plexus API |
 | `tools/build_agent_index.py` | Writes `agent-index/generated/` (maps split per area, guide section maps); `--check` in CI |
+| `tools/stage.py` | Index-only batch staging for the commit-staging skill: `survey`, `add`, `hunks`/`add-hunks`, `changelog`, `index-sync` (rebuilds `agent-index/generated/` from an export of the index), `verify`, `batch` |
 | `tools/build_wiki.py` | Builds the GitHub wiki from docs (`--out DIR`), `--check` in CI; page list in `netcontrol/docs_catalog.py` |
 | `tools/coverage_gate.py` | Per-module coverage minimums over `coverage.json` |
 | `tools/upgrade_check.py` | Start the working tree on a DB made by an older ref (`--from-ref`) |
