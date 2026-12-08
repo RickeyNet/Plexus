@@ -21,7 +21,7 @@ from routes.runner import BasePlaybook, LogEvent, register_playbook
 
 # Servers every device is expected to use.  In a real deployment this
 # would come from config / a settings table rather than being hard-coded.
-EXPECTED_NTP_SERVERS = ["10.0.0.50", "10.0.0.51"]
+EXPECTED_NTP_SERVERS = ["192.0.2.50", "192.0.2.51"]
 
 
 @register_playbook
@@ -90,9 +90,9 @@ class NtpAudit(BasePlaybook):
                 )
                 compliant += 1
             else:
-                # Generate a random RFC1918 address to play the role of
-                # an unauthorized NTP source the audit found.
-                rogue = f"192.168.{random.randint(1, 254)}.{random.randint(1, 254)}"
+                # Generate a random documentation-range address to play the
+                # role of an unauthorized NTP source the audit found.
+                rogue = f"198.51.100.{random.randint(1, 254)}"
                 yield self.log_warn(
                     f"NON-COMPLIANT - Found unauthorized NTP server: {rogue}",
                     host=ip,

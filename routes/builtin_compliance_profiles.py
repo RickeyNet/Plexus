@@ -153,7 +153,7 @@ BUILTIN_PROFILES = [
                 "name": "NTP server configured",
                 "type": "regex_match",
                 "pattern": r"ntp server\s+\S+",
-                "remediation": ["ntp server 10.0.0.50 prefer"],
+                "remediation": ["ntp server 192.0.2.50 prefer"],
             },
             {
                 "name": "Logging buffered configured",
@@ -165,7 +165,7 @@ BUILTIN_PROFILES = [
                 "name": "Logging to syslog server",
                 "type": "regex_match",
                 "pattern": r"logging\s+(host\s+)?\d+\.\d+\.\d+\.\d+",
-                "remediation": ["logging host 10.0.0.50"],
+                "remediation": ["logging host 192.0.2.50"],
             },
             {
                 "name": "Logging console level",
@@ -517,7 +517,7 @@ BUILTIN_PROFILES = [
                 "name": "SNMP trap host configured",
                 "type": "regex_match",
                 "pattern": r"snmp-server host\s+\S+",
-                "remediation": ["snmp-server host 10.0.0.50 version 3 priv PLEXUS-RO"],
+                "remediation": ["snmp-server host 192.0.2.50 version 3 priv PLEXUS-RO"],
             },
             {
                 "name": "SNMP contact set",
@@ -557,7 +557,7 @@ BUILTIN_PROFILES = [
                 "name": "DNS server configured",
                 "type": "regex_match",
                 "pattern": r"ip name-server\s+\d+\.\d+\.\d+\.\d+",
-                "remediation": ["ip name-server 10.0.0.50"],
+                "remediation": ["ip name-server 192.0.2.50"],
             },
             {
                 "name": "Clock timezone configured",

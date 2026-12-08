@@ -195,7 +195,7 @@ async def seed():
         (
             "NTP Config",
             "Standard NTP configuration",
-            "ntp server 10.0.0.50 prefer\nntp server 10.0.0.51\nclock timezone EST -5\nclock summer-time EDT recurring",
+            "ntp server 192.0.2.50 prefer\nntp server 192.0.2.51\nclock timezone EST -5\nclock summer-time EDT recurring",
         ),
         (
             "Login Banner",
