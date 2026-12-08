@@ -1,4 +1,4 @@
-"""SNMP communities and v3 keys stay with admins (internal security review finding 7).
+"""SNMP communities and v3 keys stay with admins.
 
 * ``GET /api/admin/snmp-profiles``: the stored profiles for an admin, the
   public view (id, name, version, port, ``has_*``) for an inventory user.

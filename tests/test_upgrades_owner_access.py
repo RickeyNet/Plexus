@@ -1,5 +1,5 @@
-"""Only its creator or an admin changes or runs an upgrade campaign
-(internal security review finding 6); the team follows it read-only.
+"""Only its creator or an admin changes or runs an upgrade campaign;
+the team follows it read-only.
 
 A campaign runs with its creator's credential, so another ``upgrades`` user
 may not change, run, cancel or delete it, nor fetch its prestage backups.

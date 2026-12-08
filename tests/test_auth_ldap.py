@@ -1,7 +1,7 @@
 """LDAP provider tests: fallback matrix, role re-sync, and bind-flow guards.
 
 Mirrors the RADIUS matrix in test_auth_radius.py, plus regression coverage for
-the deep-review findings: directory role changes now re-sync on every login
+these fixes: directory role changes now re-sync on every login
 (promotion AND demotion), ambiguous user searches fail closed, an empty
 service-account password is refused (RFC 4513 unauthenticated bind), and the
 custom group search merges with memberOf instead of being skipped by it.

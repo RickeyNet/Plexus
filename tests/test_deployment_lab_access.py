@@ -1,5 +1,5 @@
 """Deployment approval by the hosts targeted, lab promote and lab clone
-access (security audit findings 19 and 20).
+access.
 
 - A deployment needs approval when its group or the group of any target
   host is a production group, at planning and again at execute (a host
@@ -113,7 +113,7 @@ def _plan(ctx, headers, *, cred, group, hosts):
     )
 
 
-# ── Finding 19: approval follows the hosts targeted ─────────────────────────
+# ── approval follows the hosts targeted ─────────────────────────────────────
 
 
 def test_production_host_listed_under_another_group_requires_approval(env):
@@ -256,7 +256,7 @@ def test_promote_needs_the_deployments_write_feature(env):
     assert "deployments" in _msg(r)
 
 
-# ── Finding 20: clone-host needs a config feature ───────────────────────────
+# ── clone-host needs a config feature ───────────────────────────────────────
 
 
 def test_clone_host_needs_a_config_feature(env):

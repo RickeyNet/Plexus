@@ -938,7 +938,7 @@ def test_unavailable_stand_in_and_materialize_passthrough():
     assert asyncio.run(service.materialize_credential(None)) is None
 
 
-# ── Re-targeting a provider needs its secrets again (internal security review finding 8) ──
+# ── Re-targeting a provider needs its secrets again ──
 
 
 def test_destination_change_refuses_the_stored_secret():

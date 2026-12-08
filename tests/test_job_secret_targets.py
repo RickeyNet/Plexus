@@ -1,4 +1,4 @@
-"""Secret variables and ad-hoc job targets (security audit finding 17).
+"""Secret variables and ad-hoc job targets.
 
 A job whose template or inputs use secret variables may target an ad-hoc
 address only for an admin, unless the address is an inventory host the

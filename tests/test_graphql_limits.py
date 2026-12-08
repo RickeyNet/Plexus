@@ -1,5 +1,5 @@
-"""GraphQL cost estimate and result-size limits (internal security review finding 12 /
-INB-3): nested lists without a limit are priced at what the resolver
+"""GraphQL cost estimate and result-size limits:
+nested lists without a limit are priced at what the resolver
 returns (``max_limit``), variable defaults are seen, the resolvers cap
 those lists at ``max_limit``, a hard cap on resolved list items backs the
 estimate, and the documented example queries still fit the budget."""

@@ -1,4 +1,4 @@
-"""Lab image allowlist (internal security review finding 13 / INJ-2): a user who is
+"""Lab image allowlist: a user who is
 not an admin may deploy only container images an admin allowed; prefix
 entries match whole path segments and the exact registry host; admins may
 deploy any image that passes the character check."""

@@ -1,4 +1,4 @@
-"""Discovery and the Plexus service credential (security audit finding 18).
+"""Discovery and the Plexus service credential.
 
 A discovery scan or sync with no credential of the caller's own signs in
 with the Plexus service credential. Its addresses come from the request, so

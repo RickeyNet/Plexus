@@ -308,7 +308,7 @@ def test_registry_has_no_write_imports():
     assert offenders == []
 
 
-# Every MCP tool is read-only (internal security review INB-12). Tool results carry
+# Every MCP tool is read-only. Tool results carry
 # device-sourced text (syslog-derived alert messages, interface descriptions,
 # config text) verbatim, which an attacker who controls a device can shape into
 # instructions for the model. That is tolerable only while no tool can change
@@ -347,7 +347,7 @@ READ_ONLY_TOOLS = frozenset(
 def test_registry_holds_only_the_reviewed_read_only_tools():
     registry.load_tools()
     names = {tool.name for tool in registry.all_tools()}
-    assert names - READ_ONLY_TOOLS == set(), "new MCP tool: review it against INB-12, then add it to READ_ONLY_TOOLS"
+    assert names - READ_ONLY_TOOLS == set(), "new MCP tool: check it is read-only, then add it to READ_ONLY_TOOLS"
     assert READ_ONLY_TOOLS - names == set(), "a reviewed MCP tool is gone: drop it from READ_ONLY_TOOLS"
 
 

@@ -1,4 +1,4 @@
-"""The feature-permission model (internal security review findings 1, 5 and 9).
+"""The feature-permission model.
 
 - Playbook code (content, type, filename) is written by admins only; a
   write never replaces another playbook's module or a built-in one.
@@ -64,7 +64,7 @@ def _ok(resp, status: int = 200) -> dict:
     return resp.json()
 
 
-# ── Finding 1: playbook code is admin only ──────────────────────────────────
+# ── playbook code is admin only ─────────────────────────────────────────────
 
 
 def test_non_admin_cannot_create_or_delete_playbooks(admin, pb_dir):
@@ -155,7 +155,7 @@ def test_builtin_playbook_list_matches_the_shipped_modules():
         assert os.path.isfile(os.path.join(shipped, name)), name
 
 
-# ── Finding 5: Ansible jobs are admin only on retry, rerun and in the queue ─
+# ── Ansible jobs are admin only on retry, rerun and in the queue ────────────
 
 
 @pytest.fixture
@@ -254,7 +254,7 @@ def test_launcher_may_run_checks_the_launchers_role(job_env):
     assert asyncio.run(may(ansible, None)) is False
 
 
-# ── Finding 9: <feature>.write on the feature routers ───────────────────────
+# ── <feature>.write on the feature routers ──────────────────────────────────
 
 # (feature, method, path, body): a mutating route of each converted router.
 WRITES = [

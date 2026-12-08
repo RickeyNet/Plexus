@@ -1,5 +1,5 @@
 """Hard limits on the NetFlow v9/IPFIX template cache and decoder, and on the
-sFlow sampling-rate map (internal security review finding 11 / INB-1).
+sFlow sampling-rate map.
 
 A hostile exporter (UDP sources are unauthenticated and spoofable) must not
 be able to make one datagram cost more than its own size in decode work, nor
