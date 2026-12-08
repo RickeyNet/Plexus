@@ -26,12 +26,14 @@ high-risk folder (`routes/migrations/`, `routes/db/`, `netcontrol/routes/`,
 skills in `.claude/skills/` hold the step-by-step recipes for common changes
 (add an API endpoint, a table or query, a vendor integration, a playbook or
 driver, a metric or alert, a frontend page, a compliance rule, a syslog or trap
-rule, a dashboard panel, an MCP tool or ChatOps command; extend topology or
-path trace; change an existing page) and for fixes and upkeep (a security
-finding, a CI failure, a dependency bump, deploy and release, a changelog entry
-and commit message, user docs, a performance fix, an upgrade campaign change, a
-local test run, the next TODO item, splitting unstaged work into commits with
-"commit staging"). Other agents can read those files directly.
+rule, a dashboard panel, an MCP tool or ChatOps command, a cloud or source
+feature, IPAM, sign-in and permissions; extend topology or path trace; change
+an existing page) and for fixes and upkeep (a security finding, a CI failure, a
+dependency bump, deploy and release, a changelog entry and commit message, user
+docs, a performance fix, an upgrade campaign change, a local test run, the next
+TODO item, a bug report from a deployment, briefing and reviewing workers,
+splitting unstaged work into commits with "commit staging"). Other agents can
+read those files directly.
 
 ## Plexus in one paragraph
 

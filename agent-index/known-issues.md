@@ -16,6 +16,9 @@ privately.
 | Software/CVE | `AGENTS.md` names native cloud findings feeds (AWS Inspector, Security Hub, Azure Defender for Cloud) as advisory sources; none is implemented. The coverage matrix lists the gap. | `docs/vendor-monitoring-coverage.md` |
 | IPAM | Cato's account-wide default remote-user range (outside the dynamic IP allocation rules) is not read, so IPAM does not list it as a VPN pool. | `netcontrol/integrations/cato/normalize.py` `_vpn_pool_rows` |
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |
+| Logging | A 500 logs only `Unhandled error on <path>: <message>`; the traceback is a DEBUG line of `plexus.app`, which `configure_logging` sets to INFO with no setting to raise it, so a deployed install never shows the stack. | `unhandled_exception_handler` in `netcontrol/app.py`, `netcontrol/telemetry.py` |
+| Cloud | Cloud account credentials that cannot be decrypted (database moved without its key file) are logged and treated as empty, so discovery fails with no reason shown; sources name this case (`missing_source_api_key_reason`). | `_cloud_auth_decrypt` in `routes/db/cloud.py` |
+| IPAM | Two lists of topology subnet kinds disagree: IPAM lists `IPAM_SUBNET_KINDS`, overlap detection pairs `_TOPOLOGY_OWNED_KINDS` (no `connected`, adds `subnet`). A new kind must go in both. | `netcontrol/routes/meraki_topology.py`, `routes/db/ipam.py` |
 
 ## CI gaps
 

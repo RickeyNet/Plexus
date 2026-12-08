@@ -6,7 +6,7 @@ One map per hand-written guide: every heading with its first line, length and si
 
 | Guide | KB | Map |
 |-------|----|-----|
-| `agent-index/README.md` | 8.1 | [agent-index-readme](agent-index-readme.md) |
+| `agent-index/README.md` | 8.2 | [agent-index-readme](agent-index-readme.md) |
 | `agent-index/agent-workflow.md` | 7.3 | [agent-workflow](agent-workflow.md) |
 | `agent-index/backend/app-and-auth.md` | 12.5 | [backend-app-and-auth](backend-app-and-auth.md) |
 | `agent-index/backend/database.md` | 9.6 | [backend-database](backend-database.md) |
@@ -17,7 +17,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/conventions.md` | 6.8 | [conventions](conventions.md) |
 | `agent-index/frontend/overview.md` | 16.2 | [frontend-overview](frontend-overview.md) |
 | `agent-index/frontend/shared-ui.md` | 15.3 | [frontend-shared-ui](frontend-shared-ui.md) |
-| `agent-index/known-issues.md` | 2.0 | [known-issues](known-issues.md) |
+| `agent-index/known-issues.md` | 2.8 | [known-issues](known-issues.md) |
 | `agent-index/operations.md` | 13.8 | [operations](operations.md) |
 | `agent-index/testing-and-ci.md` | 18.0 | [testing-and-ci](testing-and-ci.md) |
 | `AGENTS.md` | 9.0 | [agents](agents.md) |
