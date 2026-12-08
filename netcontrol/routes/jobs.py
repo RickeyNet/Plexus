@@ -346,6 +346,7 @@ _PRIORITY_LABELS = {0: "low", 1: "below-normal", 2: "normal", 3: "high", 4: "cri
 _JOB_EVENT_BATCH_SIZE = max(1, int(os.getenv("APP_JOB_EVENT_BATCH_SIZE", "50")))
 _JOB_EVENT_FLUSH_SECONDS = max(0.01, float(os.getenv("APP_JOB_EVENT_FLUSH_SECONDS", "0.1")))
 
+
 def _validate_ad_hoc_ip(ip_str: str) -> str:
     """Validate that an ad-hoc IP is a valid unicast address not in reserved ranges."""
     problem = host_ip_problem(ip_str)
@@ -582,6 +583,19 @@ async def _launcher_may_run(playbook: dict, launched_by: str | None) -> bool:
 # One message for a secret that does not exist and one the job may not use,
 # so names cannot be probed.
 SECRET_UNAVAILABLE = "The job references a secret variable that does not exist or that it may not use"
+# A secret the job may use whose stored value the server's key cannot
+# decrypt (saved under another key): saying so tells no more than the
+# secret being usable, which the launcher knows already.
+SECRET_UNREADABLE = (
+    "A secret variable the job uses cannot be decrypted: the server's encryption key changed since it "
+    "was saved. Re-enter its value under Credentials → Secret Variables"
+)
+
+
+def _secret_failure(exc: SecretResolutionError, unavailable: str) -> str:
+    """The job log line for ``exc``: ``unavailable`` unless every secret it
+    names is only undecryptable."""
+    return f"{SECRET_UNREADABLE}." if exc.unreadable and exc.unreadable == exc.missing else unavailable
 
 
 def _secrets_need_inventory(addresses: list[str]) -> str:
@@ -1325,7 +1339,9 @@ async def _start_queued_job(next_job: dict) -> bool:
             LOGGER.warning("job %s: unresolved secret variable(s): %s", job_id, ", ".join(exc.missing))
             await _fail_queued_job(
                 job_id,
-                f"{SECRET_UNAVAILABLE}. Check the template against Credentials → Secret Variables.",
+                _secret_failure(
+                    exc, f"{SECRET_UNAVAILABLE}. Check the template against Credentials → Secret Variables."
+                ),
             )
             return True
 
@@ -1355,7 +1371,7 @@ async def _start_queued_job(next_job: dict) -> bool:
         job_parameters, input_redact = await job_inputs.resolve_secret_inputs(stored_inputs, user=launcher)
     except SecretResolutionError as exc:
         LOGGER.warning("job %s: unresolved secret input(s): %s", job_id, ", ".join(exc.missing))
-        await _fail_queued_job(job_id, f"{SECRET_UNAVAILABLE} (a job input).")
+        await _fail_queued_job(job_id, _secret_failure(exc, f"{SECRET_UNAVAILABLE} (a job input)."))
         return True
     _secret_redact_values |= input_redact
     # The device credential's password and enable secret are scrubbed from

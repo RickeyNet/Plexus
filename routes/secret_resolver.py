@@ -10,6 +10,7 @@ events, or logs.
 
 import base64
 import json
+import logging
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -29,25 +30,40 @@ _SECRET_ANY_RE = re.compile(r"\{\{ {0,8}secret\.[^}\s]{1,128} {0,8}\}\}")
 # Inputs longer than this are not scanned (defense in depth against ReDoS).
 _MAX_SCAN_LEN = 1_000_000
 
+LOGGER = logging.getLogger(__name__)
+
 
 class SecretResolutionError(Exception):
-    """Raised when one or more secret references cannot be resolved."""
+    """Raised when one or more secret references cannot be resolved.
 
-    def __init__(self, missing: list[str]):
+    ``unreadable`` names those of ``missing`` whose stored value exists but
+    cannot be decrypted with the server's key (it was saved under another
+    one): re-entering the value fixes them."""
+
+    def __init__(self, missing: list[str], *, unreadable: Iterable[str] = ()):
         self.missing = missing
+        self.unreadable = sorted(unreadable)
         super().__init__(f"Unresolved secret variable(s): {', '.join(missing)}")
+
+
+class _Undecryptable(Exception):
+    """A secret variable's stored value cannot be decrypted."""
 
 
 async def _plaintext(row: dict) -> str | None:
     """The value of a secret variable row, or None when its external
     reference cannot be resolved (the failure is audited by the provider
-    service)."""
+    service). Raises ``_Undecryptable`` when its stored value cannot be
+    decrypted with the server's key."""
     from netcontrol.secrets_providers.service import SecretsProviderError, secret_variable_plaintext
 
     try:
         return await secret_variable_plaintext(row)
     except SecretsProviderError:
         return None
+    except RuntimeError as exc:  # routes.crypto.decrypt; its message holds no secret
+        LOGGER.warning("secret variable %r cannot be decrypted: %s", row.get("name"), exc)
+        raise _Undecryptable from exc
 
 
 # Role and access group ids of the user a secret is resolved for; ``None``
@@ -241,6 +257,7 @@ async def _usable_values(names: set[str], user: SecretUser, *, redact: bool = Fa
     fetched once. Raises ``SecretResolutionError`` naming those that do not
     exist, that ``user`` may not use, or whose external reference failed."""
     secrets_map: dict[str, str] = {}
+    unreadable: list[str] = []
     rows = await db.get_secret_variables_by_names(names)
     for name in names:
         row = rows.get(name)
@@ -249,12 +266,16 @@ async def _usable_values(names: set[str], user: SecretUser, *, redact: bool = Fa
         if redact:
             secrets_map[name] = "********"
             continue
-        value = await _plaintext(row)
+        try:
+            value = await _plaintext(row)
+        except _Undecryptable:
+            unreadable.append(name)
+            continue
         if value is not None:
             secrets_map[name] = value
     missing = sorted(names - set(secrets_map.keys()))
     if missing:
-        raise SecretResolutionError(missing)
+        raise SecretResolutionError(missing, unreadable=unreadable)
     return secrets_map
 
 
@@ -305,17 +326,22 @@ async def build_redaction_set(template_commands: list[str], *, user: SecretUser 
         return set()
     values: set[str] = set()
     failed: list[str] = []
+    unreadable: list[str] = []
     rows = await db.get_secret_variables_by_names(names)
     for name in names:
         row = rows.get(name)
         if row and may_use_secret(row, user):
-            val = await _plaintext(row)
+            try:
+                val = await _plaintext(row)
+            except _Undecryptable:
+                unreadable.append(name)
+                continue
             if val is None:
                 failed.append(name)
             elif val:  # don't add empty strings to the redaction set
                 values.add(val)
-    if failed:
-        raise SecretResolutionError(sorted(failed))
+    if failed or unreadable:
+        raise SecretResolutionError(sorted(failed + unreadable), unreadable=unreadable)
     return values
 
 

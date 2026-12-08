@@ -97,7 +97,14 @@ async def queue(monkeypatch):
     playbook = await db.create_playbook("qs-recorder", _QueueStreamRecorder.filename)
     blocker = await db.create_playbook("qs-blocker", _QueueStreamBlocker.filename)
 
-    async def make_job(*, credential: bool | int = True, priority: int = 2, blocking: bool = False, **extra) -> int:
+    async def make_job(
+        *,
+        credential: bool | int = True,
+        priority: int = 2,
+        blocking: bool = False,
+        template_id: int | None = None,
+        **extra,
+    ) -> int:
         """``credential``: the launcher's own (True), none (False) or the id of another one."""
         # bool first: True == 1, so an id must not be looked up as a flag.
         own = cred if credential else None
@@ -105,7 +112,7 @@ async def queue(monkeypatch):
             blocker if blocking else playbook,
             gid,
             own if isinstance(credential, bool) else credential,
-            None,
+            template_id,
             True,
             launched_by="qs-alice",
             priority=priority,
@@ -319,12 +326,18 @@ async def test_cancelling_a_running_job_sends_the_cancellation_line_then_job_com
     assert [e["message"] for e in await db.get_job_events(job_id)].count(CANCELLED) == 1
 
 
+def _foreign_ciphertext(plaintext: bytes) -> str:
+    """``plaintext`` encrypted under another key than the server's, in the
+    server's format: what a database moved without its key file holds."""
+    nonce = os.urandom(12)
+    other_key = AESGCM(AESGCM.generate_key(bit_length=256))
+    return base64.urlsafe_b64encode(b"\x02" + nonce + other_key.encrypt(nonce, plaintext, None)).decode()
+
+
 async def test_a_credential_stored_under_another_key_fails_the_job_and_not_the_queue(queue):
     """A database moved to an install with a new key file: the stored
     password cannot be read. The job says so and the jobs behind it start."""
-    nonce = os.urandom(12)
-    other_key = AESGCM(AESGCM.generate_key(bit_length=256))
-    foreign = base64.urlsafe_b64encode(b"" + nonce + other_key.encrypt(nonce, b"Qs-Pw-2", None)).decode()
+    foreign = _foreign_ciphertext(b"Qs-Pw-2")
     unreadable = await db.create_credential("qs-old-key", "qs-login", foreign, owner_id=queue.owner_id)
     stuck = await queue.job(credential=unreadable, priority=4)
     behind = await queue.job()
@@ -338,5 +351,24 @@ async def test_a_credential_stored_under_another_key_fails_the_job_and_not_the_q
     )
     assert await _status(stuck) == "failed"
     assert [e["message"] for e in await db.get_job_events(stuck)] == [message]
+    assert viewer.sent[-1] == {"type": "job_complete", "job_id": stuck, "status": "failed"}
+    assert queue.started == [behind]
+
+
+async def test_a_secret_variable_stored_under_another_key_says_to_re_enter_it(queue):
+    """A template's secret variable saved under another key: the job says the
+    value cannot be decrypted and how to fix it (not the generic "could not
+    be started"), names no secret, and the jobs behind it start."""
+    await db.create_secret_variable("qs_old_key_secret", _foreign_ciphertext(b"Qs-Snmp-Key-1"))
+    template = await db.create_template("qs-snmp", "snmp-server user qs-user {{secret.qs_old_key_secret}}")
+    stuck = await queue.job(template_id=template, priority=4)
+    behind = await queue.job()
+    viewer = _subscribe(stuck)
+
+    await jobs_module._process_job_queue()
+
+    assert await _status(stuck) == "failed"
+    assert [e["message"] for e in await db.get_job_events(stuck)] == [f"{jobs_module.SECRET_UNREADABLE}."]
+    assert "qs_old_key_secret" not in json.dumps(viewer.sent)
     assert viewer.sent[-1] == {"type": "job_complete", "job_id": stuck, "status": "failed"}
     assert queue.started == [behind]
