@@ -6,7 +6,7 @@ import { countLabel } from './formatCount';
 export const CREDENTIAL_USAGE_ROUTES: Record<string, string> = {
   active_jobs: '/jobs',
   finished_jobs: '/jobs',
-  backup_policies: '/configuration/backups',
+  backup_policies: '/configuration/backups/policies',
   compliance_assignments: '/compliance/assignments',
   deployments: '/change-management/deployments',
   git_sources: '/settings/git-sources',

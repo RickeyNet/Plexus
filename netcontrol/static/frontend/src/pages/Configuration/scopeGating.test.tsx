@@ -56,6 +56,8 @@ vi.mock('@/api/configuration', async (importOriginal) => ({
   useConfigBackupPolicies: () => query(POLICIES),
   useConfigBackupSummary: () => query({ total_policies: 2 }),
   useConfigBackups: () => query(BACKUPS),
+  useLatestConfigBackupsPerHost: () => query([]),
+  useConfigBackupSearch: () => query(undefined),
   useConfigDriftSummary: () => query({}),
   useConfigDriftEvents: () => query(EVENTS),
   useConfigBackupDetail: () => query(undefined),
@@ -100,9 +102,11 @@ vi.mock('@/components/Modal', () => ({
     ),
 }));
 
-function render(node: ReactNode): string {
-  return renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
+function render(node: ReactNode, path = '/'): string {
+  return renderToStaticMarkup(<MemoryRouter initialEntries={[path]}>{node}</MemoryRouter>);
 }
+
+const POLICIES_PATH = '/configuration/backups/policies';
 
 /** The opening tag of the first button whose text is ``label``. */
 function button(html: string, label: string, from = 0): string {
@@ -137,7 +141,7 @@ describe('Raw backup download', () => {
 
 describe('Backups tab', () => {
   it('disables Run Now on a policy of a read-only group', () => {
-    const html = render(<BackupsTab />);
+    const html = render(<BackupsTab />, POLICIES_PATH);
     const readOnly = button(html, 'Run Now', html.indexOf('read-only-site'));
     const writable = button(html, 'Run Now', html.indexOf('writable-site'));
     expect(readOnly).toContain('disabled');
@@ -148,7 +152,7 @@ describe('Backups tab', () => {
 
   it('leaves everything enabled for an unrestricted account and fetches no host map', () => {
     state.scope = { restricted: false, write_group_ids: [] };
-    const html = render(<BackupsTab />);
+    const html = render(<BackupsTab />, POLICIES_PATH);
     expect(button(html, 'Run Now', html.indexOf('read-only-site'))).not.toContain('disabled');
     expect(html).not.toContain(READ_ONLY_GROUP_REASON);
   });

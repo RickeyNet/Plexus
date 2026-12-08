@@ -20,6 +20,7 @@ import asyncio
 import io
 import re as _re
 import zipfile
+from collections.abc import Callable
 from datetime import UTC, datetime, timezone
 from typing import Literal
 
@@ -284,6 +285,8 @@ async def search_config_backup_records(
     mode: str = Query(default="fulltext"),
     limit: int = Query(default=50, ge=1, le=200),
     context_lines: int = Query(default=1, ge=0, le=5),
+    latest_only: bool = Query(default=False),
+    max_matches: int = Query(default=1, ge=1, le=50),
     request: Request = None,
 ):
     try:
@@ -292,6 +295,8 @@ async def search_config_backup_records(
             mode=mode,
             limit=limit,
             context_lines=context_lines,
+            latest_only=latest_only,
+            max_matches=max_matches,
             **await group_filter(request),
         )
         masked_ids = await _search_rows_to_mask(request, found)
@@ -347,9 +352,24 @@ async def _search_rows_to_mask(request: Request | None, found: dict) -> frozense
 def _search_text_size(found: dict) -> int:
     """Characters of matched and context text in the search hits."""
     return sum(
-        text_size(row) + sum(len(str(line)) for field in _SEARCH_LIST_FIELDS for line in row.get(field) or [])
+        text_size(row)
+        + sum(len(str(line)) for field in _SEARCH_LIST_FIELDS for line in row.get(field) or [])
+        + sum(len(str(match.get("line") or "")) for match in row.get("matches") or [])
         for row in found.get("results") or []
     )
+
+
+def _masked_matches(matches: list, mask: Callable[[str], str], query: str, mode: str) -> list[dict]:
+    """The matching lines of a hit, masked, without those that matched only
+    a secret."""
+    kept = []
+    for match in matches:
+        line = str(match.get("line") or "")
+        masked = mask(line)
+        if masked != line and not _still_matches(masked, query, mode):
+            continue
+        kept.append({**match, "line": masked})
+    return kept
 
 
 def _mask_search_results(found: dict, query: str, mode: str, masked_ids: frozenset = frozenset()) -> dict:
@@ -372,6 +392,10 @@ def _mask_search_results(found: dict, query: str, mode: str, masked_ids: frozens
         masked_line = mask(str(row.get("match_line") or ""))
         if masked_line != row.get("match_line") and not _still_matches(masked_line, query, mode):
             continue
+        if isinstance(row.get("matches"), list):
+            row["matches"] = _masked_matches(row["matches"], mask, query, mode)
+            # The count would tell how many lines matched only a secret.
+            row["match_count"] = len(row["matches"])
         for field in _SEARCH_LINE_FIELDS:
             if isinstance(row.get(field), str):
                 row[field] = mask(row[field])

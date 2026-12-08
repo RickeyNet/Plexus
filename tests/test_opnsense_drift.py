@@ -524,11 +524,17 @@ async def test_backup_view_diff_search_and_restore(fw_db, monkeypatch):
 
     # A search for a secret value cannot confirm it; other hits are masked.
     hit_on_secret = await backups_routes.search_config_backup_records(
-        q=SECRETS["ipsec psk"], mode="substring", limit=50, context_lines=2, request=req
+        q=SECRETS["ipsec psk"],
+        mode="substring",
+        limit=50,
+        context_lines=2,
+        latest_only=False,
+        max_matches=1,
+        request=req,
     )
     assert hit_on_secret["results"] == []
     hits = await backups_routes.search_config_backup_records(
-        q="rocommunity", mode="substring", limit=50, context_lines=2, request=req
+        q="rocommunity", mode="substring", limit=50, context_lines=2, latest_only=False, max_matches=1, request=req
     )
     assert hits["results"] and all(r["secrets_masked"] for r in hits["results"])
     _assert_no_secret(hits)

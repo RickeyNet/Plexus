@@ -80,10 +80,15 @@ export interface ConfigBackup {
   status: 'success' | 'failed' | string;
   config_length?: number;
   error_message?: string | null;
+  /** Latest-per-host rows: the host's newest successful backup (the config it has). */
+  last_success_id?: number | null;
+  last_success_at?: string | null;
 }
 
 export interface ConfigBackupDetail extends ConfigBackup {
   config_text?: string;
+  /** The configuration with defaults included (searched by config search); '' when not captured. */
+  config_text_full?: string;
   /** Secrets in the text are masked (no config-backups write access, or OPNsense). */
   secrets_masked?: boolean;
 }
@@ -100,8 +105,14 @@ export interface ConfigBackupDiff {
   secrets_masked?: boolean;
 }
 
+export interface ConfigBackupSearchMatch {
+  line_number: number;
+  line: string;
+}
+
 export interface ConfigBackupSearchResult {
   backup_id: number;
+  host_id?: number | null;
   hostname?: string | null;
   ip_address?: string | null;
   captured_at?: string | null;
@@ -111,6 +122,13 @@ export interface ConfigBackupSearchResult {
   match_line_number?: number;
   context_before_lines?: string[];
   context_after_lines?: string[];
+  /** Matching lines, up to the search's max_matches. */
+  matches?: ConfigBackupSearchMatch[];
+  /** All matching lines (masked hits: those listed). */
+  match_count?: number;
+  /** Where the lines matched: the running config, or only the config with defaults. */
+  matched_in?: 'running' | 'full';
+  secrets_masked?: boolean;
 }
 
 export interface ConfigBackupSearchPayload {
@@ -461,27 +479,33 @@ export function useRestoreBackup() {
   });
 }
 
-export function useSearchConfigBackups() {
-  return useMutation({
-    mutationFn: ({
-      query,
-      mode,
-      limit,
-      contextLines,
-    }: {
-      query: string;
-      mode: string;
-      limit: number;
-      contextLines: number;
-    }) => {
+export interface ConfigBackupSearchParams {
+  query: string;
+  mode: string;
+  limit: number;
+  /** Lines of context around each hit's first match. */
+  contextLines: number;
+  /** Only each device's newest successful backup. */
+  latestOnly?: boolean;
+  /** How many matching lines each hit lists. */
+  maxMatches?: number;
+}
+
+/** A config backup search; nothing is fetched while `search` is null. */
+export function useConfigBackupSearch(search: ConfigBackupSearchParams | null) {
+  return useQuery<ConfigBackupSearchPayload>({
+    queryKey: ['config-backups', 'search', search],
+    enabled: search != null,
+    queryFn: ({ signal }) => {
+      const s = search as ConfigBackupSearchParams;
       const params = new URLSearchParams();
-      params.set('q', query);
-      params.set('mode', mode);
-      params.set('limit', String(limit));
-      params.set('context_lines', String(contextLines));
-      return apiRequest<ConfigBackupSearchPayload>(
-        `/config-backups/search?${params}`,
-      );
+      params.set('q', s.query);
+      params.set('mode', s.mode);
+      params.set('limit', String(s.limit));
+      params.set('context_lines', String(s.contextLines));
+      if (s.latestOnly) params.set('latest_only', 'true');
+      params.set('max_matches', String(s.maxMatches ?? 1));
+      return apiRequest<ConfigBackupSearchPayload>(`/config-backups/search?${params}`, { signal });
     },
   });
 }

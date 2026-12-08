@@ -312,8 +312,8 @@ const NAV: TopItem[] = [
       // Lands on the Assignments tab by default. Credentials live in
       // Settings > Authentication.
       { label: 'Delegator', icon: ic.playbooks, to: '/assignments', feature: ['playbooks', 'jobs', 'templates'] },
-      // Configuration - Drift tab (`config-drift`) and Backups / Config Search
-      // tabs (`config-backups`); the page gates each tab itself.
+      // Configuration - Drift and Intended tabs (`config-drift`) and the Backups
+      // tab with config search (`config-backups`); the page gates each tab itself.
       { label: 'Configuration', icon: ic.config, to: '/configuration', feature: ['config-drift', 'config-backups'], visKey: 'configuration' },
       // Compliance - profile tabs (`compliance`) and the CIS Audit tab, whose
       // audit API is gated on `reports`; the page gates each tab itself.

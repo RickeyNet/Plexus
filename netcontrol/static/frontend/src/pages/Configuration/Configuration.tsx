@@ -16,9 +16,8 @@ import { ConfigJobStreamModal } from './ConfigJobStreamModal';
 // chunks, fetched when first opened.
 const IntendedTab = lazyNamed(() => import('./IntendedTab'), 'IntendedTab');
 const BackupsTab = lazyNamed(() => import('./BackupsTab'), 'BackupsTab');
-const SearchTab = lazyNamed(() => import('./SearchTab'), 'SearchTab');
 
-type Tab = 'drift' | 'intended' | 'backups' | 'search';
+type Tab = 'drift' | 'intended' | 'backups';
 
 // Each tab is gated on the feature its API needs: drift and intended
 // configuration on `config-drift`, backups and config search (served by the
@@ -28,9 +27,10 @@ const TABS: { key: Tab; label: string; feature: string }[] = [
   { key: 'drift', label: 'Config Drift', feature: 'config-drift' },
   { key: 'intended', label: 'Intended', feature: 'config-drift' },
   { key: 'backups', label: 'Backups', feature: 'config-backups' },
-  { key: 'search', label: 'Config Search', feature: 'config-backups' },
 ];
 const TAB_KEYS = TABS.map((t) => t.key);
+// Backups resolves /configuration/backups/<sub> with its own usePathTab.
+const NESTED: readonly Tab[] = ['backups'];
 
 const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   drift: {
@@ -43,11 +43,7 @@ const TAB_HELP: Record<Tab, { title: string; text: string }> = {
   },
   backups: {
     title: 'Config Backups',
-    text: 'Policies define which devices get backed up, how often, and how long backups are retained. History lets you browse captured configs, diff any two versions, and restore a device to a prior state.',
-  },
-  search: {
-    title: 'Search Across All Configs',
-    text: 'Full-text search the latest configs of every device - find which switches use a deprecated SNMP community, who still has Telnet enabled, etc.',
+    text: 'Devices lists each device’s newest config: search them all (which switches use a deprecated SNMP community, which still allow Telnet), then open a config with the matching lines highlighted. History holds every captured config, to diff or restore. Policies set which devices are backed up, how often, and for how long.',
   },
 };
 
@@ -59,6 +55,7 @@ export function Configuration() {
     TAB_KEYS,
     'drift',
     auth ? shownTabs.map((t) => t.key) : undefined,
+    NESTED,
   );
   const [captureJob, setCaptureJob] = useState<string | null>(null);
   const [revertJob, setRevertJob] = useState<string | null>(null);
@@ -92,7 +89,6 @@ export function Configuration() {
           )}
           {shownTab === 'intended' && <IntendedTab />}
           {shownTab === 'backups' && <BackupsTab />}
-          {shownTab === 'search' && <SearchTab />}
         </Suspense>
       </div>
 

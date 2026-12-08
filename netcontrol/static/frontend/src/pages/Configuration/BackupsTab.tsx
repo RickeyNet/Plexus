@@ -18,32 +18,44 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { QueryError } from '@/components/QueryError';
-import { SegmentedControl } from '@/components/SegmentedControl';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { SummaryStrip } from '@/components/SummaryStrip';
+import { TabBar } from '@/components/TabBar';
 import { formatBackendDateTime, formatInterval, formatRelativeTime } from '@/lib/datetime';
 import { useObjectScope } from '@/lib/objectScope';
 import { useLinkedParam } from '@/lib/useLinkedParam';
+import { usePathTab } from '@/lib/usePathTab';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { useShowMore } from '@/lib/useShowMore';
 
 import { BackupModal } from './BackupModal';
 import { BackupPolicyModal } from './BackupPolicyModal';
+import type { ConfigSearch } from './configMatch';
+import { DevicesView } from './DevicesView';
 import { RestoreBackupModal } from './RestoreBackupModal';
 import { type BackupView, policyCredentialNote, runBackupPolicyMessage } from './helpers';
 import { RAW_BACKUP_REASON, useCanDownloadBackups, useCanWriteHost, writeControl } from './scopeGating';
 
-type SubTab = 'policies' | 'history';
+type SubTab = 'devices' | 'history' | 'policies';
 
 const SUB_TABS: { key: SubTab; label: string }[] = [
-  { key: 'policies', label: 'Policies' },
+  { key: 'devices', label: 'Devices' },
   { key: 'history', label: 'History' },
+  { key: 'policies', label: 'Policies' },
 ];
+const SUB_TAB_KEYS = SUB_TABS.map((t) => t.key);
 
-// The Policies / History switch is local to this tab; the page shows a single
-// "Backups" tab for both.
+const FILTER_LABELS: Record<SubTab, string> = {
+  devices: 'Filter devices',
+  history: 'Filter backups',
+  policies: 'Filter policies',
+};
+
+// The Backups tab's own tabs, in the URL (/configuration/backups/<sub>):
+// Devices (each device's newest config, and config search), History (every
+// backup) and Policies.
 export function BackupsTab() {
-  const [subTab, setSubTab] = useState<SubTab>('policies');
+  const [subTab, setSubTab] = usePathTab('/configuration/backups', SUB_TAB_KEYS, 'devices');
   const summary = useConfigBackupSummary();
   const policies = useConfigBackupPolicies();
   const backups = useConfigBackups();
@@ -55,7 +67,7 @@ export function BackupsTab() {
   const [linkedAdd, clearLinkedAdd] = useLinkedParam('add');
   const creatingPolicy = createPolicy || linkedAdd === 'policy';
   const [editPolicy, setEditPolicy] = useState<ConfigBackupPolicy | null>(null);
-  const [viewing, setViewing] = useState<{ id: number; view: BackupView } | null>(null);
+  const [viewing, setViewing] = useState<{ id: number; view: BackupView; search?: ConfigSearch } | null>(null);
   const [restoreId, setRestoreId] = useState<number | null>(null);
   const canDownload = useCanDownloadBackups();
 
@@ -63,12 +75,14 @@ export function BackupsTab() {
     <>
       <BackupSummaryStrip summary={summary.data} />
 
+      <TabBar tabs={SUB_TABS} active={subTab} onChange={setSubTab} size="sm" aria-label="Backups sections" />
+
       <div className="toolbar">
-        <SegmentedControl options={SUB_TABS} value={subTab} onChange={setSubTab} aria-label="Backups view" />
         <input
           className="form-input form-input-sm"
-          placeholder="Search…"
-          aria-label="Search backups"
+          type="search"
+          placeholder={`${FILTER_LABELS[subTab]}…`}
+          aria-label={FILTER_LABELS[subTab]}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           style={{ maxWidth: 240 }}
@@ -98,7 +112,9 @@ export function BackupsTab() {
         </div>
       </div>
 
-      {subTab === 'policies' ? (
+      {subTab === 'devices' ? (
+        <DevicesView filter={query} onView={(id, search) => setViewing({ id, view: 'config', search })} />
+      ) : subTab === 'policies' ? (
         policies.isError && !policies.data ? (
           <QueryError what="backup policies" query={policies} />
         ) : (
@@ -135,6 +151,7 @@ export function BackupsTab() {
       <BackupModal
         backupId={viewing?.id ?? null}
         view={viewing?.view ?? 'config'}
+        search={viewing?.search}
         onViewChange={(view) => setViewing((v) => (v ? { ...v, view } : v))}
         onClose={() => setViewing(null)}
       />

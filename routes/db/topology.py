@@ -32,6 +32,10 @@ from routes.user_regex import UserRegex, compile_user_regex
 
 # Each host's newest backup as ``b``, joined after ``FROM hosts h``.
 _LATEST_BACKUP_JOIN = latest_row_lateral("config_backups", "host_id = h.id", "b")
+# Each host's newest successful backup as ``ok`` (NULL when it has none).
+_LATEST_SUCCESSFUL_BACKUP_JOIN = latest_row_lateral(
+    "config_backups", "host_id = h.id AND status = 'success'", "ok", outer=True
+)
 # Each (host, profile) pair's newest scan result as ``r``, joined after
 # ``FROM hosts h CROSS JOIN compliance_profiles cp`` (probes the
 # (host_id, profile_id, id) index of migration 0058).
@@ -2091,6 +2095,10 @@ def _regex_required_literal(pattern: str) -> str:
     return max(runs, key=len, default="")
 
 
+# The most matching lines a search hit lists (``max_matches``).
+_CONFIG_BACKUP_SEARCH_MAX_MATCHES = 50
+
+
 def _extract_config_backup_match_context(
     config_text: str,
     search_query: str,
@@ -2098,33 +2106,35 @@ def _extract_config_backup_match_context(
     mode: str,
     context_lines: int = 1,
     compiled_regex: UserRegex | None = None,
+    max_matches: int = 1,
 ) -> dict | None:
+    """The first line of ``config_text`` that matches the search, with
+    ``context_lines`` around it; ``matches`` lists up to ``max_matches``
+    matching lines (``line_number``, ``line``) and ``match_count`` counts
+    them all. None when no line matches."""
     lines = (config_text or "").splitlines()
     if not lines:
         return None
 
     mode = _normalize_config_backup_search_mode(mode)
-    match_idx: int | None = None
 
     if mode == "regex":
-        regex = compiled_regex
-        if regex is None:
-            try:
-                regex = _compile_config_backup_regex(search_query)
-            except ValueError:
-                return None
-        for idx, line in enumerate(lines):
-            if regex.search(line):
-                match_idx = idx
-                break
+        try:
+            regex = compiled_regex or _compile_config_backup_regex(search_query)
+        except ValueError:
+            return None
+
+        def line_matches(line: str) -> bool:
+            return regex.search(line) is not None
+
     elif mode == "substring":
         needle = (search_query or "").lower()
         if not needle:
             return None
-        for idx, line in enumerate(lines):
-            if needle in line.lower():
-                match_idx = idx
-                break
+
+        def line_matches(line: str) -> bool:
+            return needle in line.lower()
+
     else:  # fulltext
         tokens = [tok.lower() for tok in re.findall(r"[A-Za-z0-9_.:/-]+", search_query or "") if tok]
         if not tokens:
@@ -2132,14 +2142,15 @@ def _extract_config_backup_match_context(
         tokens = [tok for tok in tokens if tok]
         if not tokens:
             return None
-        for idx, line in enumerate(lines):
-            lowered = line.lower()
-            if any(tok in lowered for tok in tokens):
-                match_idx = idx
-                break
 
-    if match_idx is None:
+        def line_matches(line: str) -> bool:
+            lowered = line.lower()
+            return any(tok in lowered for tok in tokens)
+
+    match_indexes = [idx for idx, line in enumerate(lines) if line_matches(line)]
+    if not match_indexes:
         return None
+    match_idx = match_indexes[0]
 
     radius = max(0, min(int(context_lines), 5))
     start = max(0, match_idx - radius)
@@ -2154,6 +2165,8 @@ def _extract_config_backup_match_context(
         "before_lines": before_lines,
         "after_lines": after_lines,
         "context_text": context_text,
+        "match_count": len(match_indexes),
+        "matches": [{"line_number": idx + 1, "line": lines[idx]} for idx in match_indexes[: max(1, max_matches)]],
     }
 
 
@@ -2293,8 +2306,10 @@ async def get_config_backups(
 
 
 async def get_latest_config_backups_per_host(group_ids: Iterable[int] | None = None) -> list[dict]:
-    """Return the most recent backup row for each host (dashboard rollup);
-    ``group_ids``: only hosts in those inventory groups."""
+    """Return the most recent backup row for each host (dashboard rollup),
+    with the ``last_success_id`` and ``last_success_at`` of the host's newest
+    successful backup (None when it has none); ``group_ids``: only hosts in
+    those inventory groups."""
     scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
     where = f"WHERE {scope_sql}" if scope_sql else ""
     db = await _dbcore.get_db(read_only=True)
@@ -2302,9 +2317,11 @@ async def get_latest_config_backups_per_host(group_ids: Iterable[int] | None = N
         cursor = await db.execute(
             f"""SELECT b.id, b.policy_id, b.host_id, b.capture_method, b.status,
                       b.error_message, b.captured_at, LENGTH(b.config_text) as config_length,
-                      h.hostname, h.ip_address, h.device_type
+                      h.hostname, h.ip_address, h.device_type,
+                      ok.id AS last_success_id, ok.captured_at AS last_success_at
                FROM hosts h
                {_LATEST_BACKUP_JOIN}
+               {_LATEST_SUCCESSFUL_BACKUP_JOIN}
                {where}
                ORDER BY h.hostname""",  # nosec B608 - placeholders only
             scope_params,
@@ -2524,12 +2541,21 @@ async def search_config_backups(
     limit: int = 50,
     context_lines: int = 1,
     group_ids: Iterable[int] | None = None,
+    latest_only: bool = False,
+    max_matches: int = 1,
 ) -> dict:
     """Search backed-up configurations and return contextual matches;
-    ``group_ids``: only hosts in those inventory groups."""
+    ``group_ids``: only hosts in those inventory groups; ``latest_only``:
+    only each host's newest successful backup; ``max_matches``: how many
+    matching lines each hit lists in ``matches`` (``match_count`` counts
+    them all). Lines are matched in the running config first, so their
+    numbers are those of the config the backup view shows, and in the
+    config with defaults only when the running config has none
+    (``matched_in``: ``running`` or ``full``)."""
     query = (search_query or "").strip()
     requested_mode = _normalize_config_backup_search_mode(mode)
     row_limit = max(1, min(int(limit), 200))
+    match_cap = max(1, min(int(max_matches), _CONFIG_BACKUP_SEARCH_MAX_MATCHES))
 
     if not query:
         return {
@@ -2556,6 +2582,7 @@ async def search_config_backups(
     base_select = f"""
         SELECT b.id, b.policy_id, b.host_id, b.capture_method, b.status,
                b.error_message, b.captured_at, {searched} AS config_text,
+               COALESCE(b.config_text, '') AS running_text,
                h.hostname, h.ip_address, h.device_type
         FROM config_backups b
         LEFT JOIN hosts h ON h.id = b.host_id
@@ -2564,6 +2591,26 @@ async def search_config_backups(
     # parameters (the condition comes first in each WHERE).
     scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
     success = f"b.status = 'success' AND {scope_sql}" if scope_sql else "b.status = 'success'"
+    if latest_only:
+        success += (
+            " AND b.id IN (SELECT MAX(id) FROM config_backups"
+            " WHERE status = 'success' AND host_id IS NOT NULL GROUP BY host_id)"
+        )
+
+    def match_context(rec: dict) -> tuple[dict | None, str]:
+        for text, where in ((rec.get("running_text") or "", "running"), (rec.get("config_text") or "", "full")):
+            found = _extract_config_backup_match_context(
+                text,
+                query,
+                mode=effective_mode,
+                context_lines=context_radius,
+                compiled_regex=compiled_regex,
+                max_matches=match_cap,
+            )
+            if found is not None:
+                return found, where
+        return None, ""
+
     cursor = None
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -2614,13 +2661,7 @@ async def search_config_backups(
             if row is None:
                 break
             rec = dict(row)
-            context = _extract_config_backup_match_context(
-                rec.get("config_text") or "",
-                query,
-                mode=effective_mode,
-                context_lines=context_radius,
-                compiled_regex=compiled_regex,
-            )
+            context, matched_in = match_context(rec)
             if context is None:
                 continue
 
@@ -2641,7 +2682,10 @@ async def search_config_backups(
                     "context_after": "\n".join(context["after_lines"]),
                     "context_after_lines": context["after_lines"],
                     "match_context": context["context_text"],
-                    "config_length": len(rec.get("config_text") or ""),
+                    "match_count": context["match_count"],
+                    "matches": context["matches"],
+                    "matched_in": matched_in,
+                    "config_length": len(rec.get("running_text") or rec.get("config_text") or ""),
                     "diff_view_path": f"/api/config-backups/{rec['id']}/diff",
                 }
             )
@@ -2651,14 +2695,7 @@ async def search_config_backups(
                     peek = await cursor.fetchone()
                     if peek is None:
                         break
-                    peek_rec = dict(peek)
-                    peek_context = _extract_config_backup_match_context(
-                        peek_rec.get("config_text") or "",
-                        query,
-                        mode=effective_mode,
-                        context_lines=context_radius,
-                        compiled_regex=compiled_regex,
-                    )
+                    peek_context, _ = match_context(dict(peek))
                     if peek_context is not None:
                         has_more = True
                         break

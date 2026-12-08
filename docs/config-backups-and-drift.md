@@ -16,14 +16,13 @@ separate tool: see [Intended configuration](intended-config.md).
 
 ## Where it is and what you need
 
-Open **Configuration** in the sidebar. The page has four tabs:
+Open **Configuration** in the sidebar. The page has three tabs:
 
 | Tab | What it does | Feature needed |
 |---|---|---|
 | **Config Drift** | Baselines, snapshots and drift events | `config-drift` |
 | **Intended** | [Intended configuration](intended-config.md) | `config-drift` |
-| **Backups** | Backup policies and backup history | `config-backups` |
-| **Config Search** | Search the text of stored backups | `config-backups` |
+| **Backups** | Each device's newest config and config search (**Devices**), every backup (**History**), and backup policies (**Policies**) | `config-backups` |
 
 You only see the tabs your features allow.
 
@@ -48,7 +47,8 @@ backup. Plexus marks the newest backup as checked again instead.
 
 Where the platform supports it, Plexus also reads the configuration with
 default settings included (`show running-config all`). That form is used
-by **Config Search**; views, diffs and restores use the plain form.
+by the config search, which also offers it in the config view as **With
+defaults**; diffs and restores use the plain form.
 
 ## Backups
 
@@ -106,7 +106,7 @@ keys. Who sees them:
 
 - With `config-backups.write` (or as an admin), and write access to the
   device's group when your account is limited to groups, **Config**,
-  **Diff vs previous** and **Config Search** show the text as captured, and
+  **Diff vs previous** and the config search show the text as captured, and
   **Download** and **Download All** are available.
 - With `config-backups` only, the same views show every secret masked as
   `********` (the masking the AI access tools use, see
@@ -136,22 +136,36 @@ shown masked and is not turned into a deployment for such a user. The
 compliance scan snippet and the audit drift evidence are stored masked for
 everyone; checks and drift detection still run on the text as captured.
 
-### Search all configurations
+### Devices and config search
 
-Open **Configuration > Config Search**, type the text and choose a
-**Mode**:
+**Configuration > Backups > Devices** lists every device you can see that
+has a backup, with the age of its newest successful backup and whether the
+last attempt failed. **View config** opens that backup from the top. The
+box above the list filters the devices by name or address.
 
-| Mode | How it matches |
+To search every device's configuration, type in **Search configs**, choose
+how to **Match** and click **Search** (or press Enter):
+
+| Match | How it matches |
 |---|---|
-| **Full-text** | Word search. Every word must appear in the configuration. |
+| **Full-text** | Word search. Every word must appear in the configuration; the lines holding any of them are listed. |
 | **Substring** | The exact text, ignoring upper and lower case. |
 | **Regex** | A regular expression, ignoring case. It must contain at least 3 literal characters. Lookarounds and backreferences are not supported. |
 
-**Limit** sets the number of results (1 to 200, default 50). Each result is
-one backup and shows its first matching line with one line before and
-after it. **View Backup** and **View Diff** open the backup. The search
-covers every successful backup you can see, not only the newest one per
-device, so the same device can appear more than once.
+The search reads each device's newest successful backup. The list then
+shows only the devices that match (up to 200), each with its matching lines
+and their line numbers (up to 8; the count says how many there are).
+**View config** opens the whole configuration with every matching line
+highlighted and the first one in view; **Previous** and **Next** (or Enter
+and Shift+Enter in the find box) move between them, and the find box
+searches the open configuration again. A setting found only in the
+configuration with defaults opens on **With defaults**. **Clear search**
+shows every device again. The search is kept in the address (`?q=` and
+`?mode=`), so a link to it opens the same results.
+
+**History** lists every backup, and **View** on one opens the same viewer,
+where the find box searches that backup. The old **Config Search** address
+(`/configuration/search`) opens **Devices**.
 
 ### Restore a backup
 
@@ -373,9 +387,19 @@ GET    /api/config-backups/{id}
 GET    /api/config-backups/{id}/diff
 GET    /api/config-backups/{id}/download
 GET    /api/config-backups/download?host_id=&policy_id=&limit=
-GET    /api/config-backups/search?q=&mode=&limit=&context_lines=
+GET    /api/config-backups/latest-per-host
+GET    /api/config-backups/search?q=&mode=&limit=&context_lines=&latest_only=&max_matches=
 POST   /api/config-backups/restore
 ```
+
+A search hit lists its first `max_matches` matching lines (1 to 50,
+default 1) in `matches` (`line_number`, `line`) and counts them all in
+`match_count`; for a masked hit both leave out the lines that matched only a
+secret. Lines are numbered in the running configuration when it holds a
+match (`matched_in`: `running`), otherwise in the configuration with
+defaults (`full`). `latest_only=true` searches only each host's newest
+successful backup. `latest-per-host` gives each host's newest backup with
+`last_success_id` and `last_success_at`, its newest successful one.
 
 `interval_seconds` is kept between 3600 and 604800 and `retention_days`
 between 1 and 365; a value outside is moved to the nearest bound.

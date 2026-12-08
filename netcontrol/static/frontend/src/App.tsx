@@ -231,7 +231,8 @@ export function App() {
           <Route path="/upgrades" element={<Navigate to="/software/upgrades" replace />} />
           {/* Tabbed pages: /page is the default tab, /page/<tab> the others. */}
           <Route path="/compliance/:tab?" element={<Compliance />} />
-          <Route path="/configuration/:tab?" element={<Configuration />} />
+          {/* Configuration: /configuration/backups/<sub> for the Backups tab's own tabs. */}
+          <Route path="/configuration/:tab?/:sub?" element={<Configuration />} />
           <Route path="/change-management/:tab?" element={<ChangeManagement />} />
           <Route path="/reports/:tab?" element={<Reports />} />
           {/* Retired standalone pages, now tabs of the pages above. */}
@@ -240,6 +241,8 @@ export function App() {
           <Route path="/deployments" element={<Navigate to="/change-management/deployments" replace />} />
           <Route path="/maintenance-windows" element={<Navigate to="/change-management/maintenance" replace />} />
           <Route path="/graph-templates" element={<Navigate to="/monitoring/configure/graph-templates" replace />} />
+          {/* Config Search is the Backups tab's Devices view now. */}
+          <Route path="/configuration/search" element={<Navigate to="/configuration/backups" replace />} />
           {/* Delegator: one page renders all its tabs. The legacy paths
               (/jobs, /playbooks, /templates) point at Jobs too so old deep
               links keep working - Jobs.tsx maps them to the right tab. */}

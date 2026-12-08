@@ -19,7 +19,7 @@ export const SETUP_LINKS = {
   monitoring: '/settings/monitoring',
   /** Settings > Authentication, where the service credential is chosen. */
   authentication: '/settings/auth',
-  backupPolicy: '/configuration/backups?add=policy',
+  backupPolicy: '/configuration/backups/policies?add=policy',
   notifications: '/settings/notifications',
   netflow: '/settings/netflow',
 } as const;

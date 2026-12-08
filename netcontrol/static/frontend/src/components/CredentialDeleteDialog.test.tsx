@@ -104,7 +104,7 @@ describe('CredentialDeleteDialog', () => {
     ]);
     const html = render();
     expect(html).toContain('Deleted with it');
-    expect(html).toContain('href="/configuration/backups"');
+    expect(html).toContain('href="/configuration/backups/policies"');
     expect(html).toContain('nightly, weekly');
     expect(html).toContain('Kept, without this credential');
     expect(html).toContain('3 finished jobs keep their history.');

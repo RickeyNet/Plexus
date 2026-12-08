@@ -21,6 +21,8 @@ async def test_search_config_backup_records_success(monkeypatch):
         mode="fulltext",
         limit=25,
         context_lines=2,
+        latest_only=False,
+        max_matches=1,
     )
     assert result == expected
     search_mock.assert_awaited_once_with(
@@ -28,6 +30,8 @@ async def test_search_config_backup_records_success(monkeypatch):
         mode="fulltext",
         limit=25,
         context_lines=2,
+        latest_only=False,
+        max_matches=1,
     )
 
 

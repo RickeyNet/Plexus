@@ -4842,6 +4842,45 @@ code {
     color: var(--text-muted);
 }
 
+/* Backup config viewer: numbered lines; the lines a search matches are
+   tinted, the matched text marked, and the current match outlined. */
+.config-viewer-find {
+    margin-bottom: var(--space-2);
+}
+
+.config-viewer .config-line {
+    display: block;
+    padding-left: 4.5em;
+    text-indent: -4.5em;
+}
+
+.config-viewer .config-line-no {
+    display: inline-block;
+    width: 3.75em;
+    margin-right: 0.75em;
+    text-indent: 0;
+    text-align: right;
+    color: var(--text-muted);
+    opacity: 0.6;
+    user-select: none;
+}
+
+.config-viewer .config-line-hit {
+    background: rgba(from var(--warning) r g b / 0.12);
+}
+
+.config-viewer .config-line-current {
+    box-shadow: inset 3px 0 0 var(--warning);
+    background: rgba(from var(--warning) r g b / 0.22);
+}
+
+.config-viewer mark,
+.config-match-lines mark {
+    background: rgba(from var(--warning) r g b / 0.35);
+    color: inherit;
+    border-radius: 2px;
+}
+
 /* Baseline editor */
 .drift-baseline-textarea {
     font-family: 'JetBrains Mono', 'Fira Code', monospace;

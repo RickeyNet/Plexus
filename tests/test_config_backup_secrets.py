@@ -160,3 +160,26 @@ async def test_search_masking_error_fails_the_request_instead_of_unmasking(setup
     found = reader.get("/api/config-backups/search", params={"q": "community", "mode": "substring", "context_lines": 5})
     assert found.status_code == 500
     _no_secret(found.text)
+
+
+@pytest.mark.asyncio
+async def test_search_lists_masked_match_lines_without_those_that_matched_only_a_secret(setup):
+    """Every matching line of a hit is masked for a read-only user, and a
+    line that matched only in a secret is left out of ``matches`` and its
+    count; the writer sees every line as captured."""
+    _admin, reader, writer, host_id = setup
+    text = "hostname edge-sw1\ninterface Gi1/0/1\n description uplink NewPass\nusername netops secret 0 NewPass-456\n"
+    await db.create_config_backup(None, host_id, text, capture_method="manual")
+    params = {"q": "NewPass", "mode": "substring", "max_matches": 10, "latest_only": True}
+
+    masked = reader.get("/api/config-backups/search", params=params)
+    assert masked.status_code == 200, masked.text
+    [hit] = masked.json()["results"]
+    assert hit["secrets_masked"] is True
+    assert hit["matches"] == [{"line_number": 3, "line": " description uplink NewPass"}]
+    assert hit["match_count"] == 1
+    _no_secret(masked.text)
+
+    [raw] = writer.get("/api/config-backups/search", params=params).json()["results"]
+    assert [m["line_number"] for m in raw["matches"]] == [3, 4]
+    assert raw["match_count"] == 2

@@ -222,3 +222,61 @@ async def test_retention_keeps_each_hosts_newest_backup(backup_search_db):
     assert (await db_module.get_newest_host_config_backup(100))["id"] == backup_search_db["third_id"]
     assert (await db_module.get_newest_host_config_backup(200))["id"] == backup_search_db["second_id"]
     assert await db_module.get_config_backup(backup_search_db["first_id"]) is None
+
+
+@pytest.mark.asyncio
+async def test_latest_only_searches_each_hosts_newest_backup_and_lists_every_match(backup_search_db):
+    """``latest_only`` returns one hit per host (its newest successful
+    backup); ``matches`` lists the matching lines up to ``max_matches`` and
+    ``match_count`` counts them all."""
+    result = await db_module.search_config_backups(
+        "snmp-server", mode="substring", limit=10, latest_only=True, max_matches=1
+    )
+    [hit] = result["results"]
+    assert hit["backup_id"] == backup_search_db["third_id"]
+    assert hit["match_count"] == 2
+    assert hit["matches"] == [{"line_number": 2, "line": "snmp-server community public RO"}]
+
+    every = await db_module.search_config_backups(
+        "snmp-server", mode="substring", limit=10, latest_only=True, max_matches=10
+    )
+    assert [m["line_number"] for m in every["results"][0]["matches"]] == [2, 3]
+
+    history = await db_module.search_config_backups("snmp-server", mode="substring", limit=10)
+    assert {row["backup_id"] for row in history["results"]} == {
+        backup_search_db["first_id"],
+        backup_search_db["third_id"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_matches_are_numbered_in_the_running_config_when_it_has_them(backup_search_db):
+    """A line in the running config is numbered as the backup view shows it
+    (``matched_in`` running), even when the config with defaults puts it
+    elsewhere; a line only in the config with defaults is numbered there."""
+    backup_id = await db_module.create_config_backup(
+        policy_id=None,
+        host_id=200,
+        config_text="hostname r-edge-01\nsnmp-server location lab\n",
+        config_text_full="hostname r-edge-01\nip ssh window-size 8192\nno ip domain lookup\nsnmp-server location lab\n",
+    )
+    running = await db_module.search_config_backups("snmp-server location", mode="substring", latest_only=True)
+    hit = next(row for row in running["results"] if row["backup_id"] == backup_id)
+    assert (hit["matched_in"], hit["match_line_number"]) == ("running", 2)
+
+    defaults = await db_module.search_config_backups("window-size", mode="substring", latest_only=True)
+    [hit] = defaults["results"]
+    assert (hit["matched_in"], hit["match_line_number"]) == ("full", 2)
+
+
+@pytest.mark.asyncio
+async def test_latest_per_host_names_the_newest_successful_backup(backup_search_db):
+    """A failed attempt is the host's newest row; ``last_success_id`` still
+    names the configuration the host has, for the Devices view to open."""
+    failed_id = await db_module.create_config_backup(
+        policy_id=None, host_id=100, config_text="", status="error", error_message="timed out"
+    )
+    rows = {r["host_id"]: r for r in await db_module.get_latest_config_backups_per_host()}
+    assert (rows[100]["id"], rows[100]["status"]) == (failed_id, "error")
+    assert rows[100]["last_success_id"] == backup_search_db["third_id"]
+    assert rows[200]["last_success_id"] == rows[200]["id"] == backup_search_db["second_id"]
