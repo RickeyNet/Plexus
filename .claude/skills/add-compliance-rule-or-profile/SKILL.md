@@ -34,8 +34,8 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
 3. Host scans read the config through `get_device_config` (a fresh Config
    Backups record, else the device); `_evaluate_host_compliance` returns an
    `error` result whose reason `scan_error_reason` reads. Bulk and scan-now
-   run as background jobs; storage is the compliance functions in
-   `routes/db/topology.py`.
+   run as background jobs; storage: `routes/db/topology.py`. Export:
+   `netcontrol/compliance_report.py`, shared with Meraki's.
 4. Meraki: a check is an evaluator registered with `@_check` in `CHECKS`,
    reading payloads named in `ENDPOINTS`; add sample data to
    `build_sample_compliance_raw`. Rules have type `meraki` and are skipped by
@@ -49,4 +49,4 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
    (catalog, sample org, API, export). Invented names only.
 7. Docs: `docs/compliance.md` or `docs/meraki-compliance.md` (check tables, API).
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

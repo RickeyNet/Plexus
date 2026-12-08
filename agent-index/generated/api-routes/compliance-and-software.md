@@ -11,6 +11,7 @@ Compliance, software versions, end of life, CVE feeds. Each line: method, path, 
 - `DELETE /api/compliance/results/{result_id}` → `delete_compliance_scan_result` · gate: require_auth, require_feature_method(compliance'
 - `GET /api/admin/compliance` → `admin_get_compliance_config` (admin_router) · gate: require_admin
 - `GET /api/compliance/assignments` → `list_compliance_assignments` · gate: require_auth, require_feature_method(compliance'
+- `GET /api/compliance/export` → `export_compliance_api` · gate: require_auth, require_feature_method(compliance'
 - `GET /api/compliance/profiles/{profile_id}` → `get_compliance_profile` · gate: require_auth, require_feature_method(compliance'
 - `GET /api/compliance/profiles` → `list_compliance_profiles` · gate: require_auth, require_feature_method(compliance'
 - `GET /api/compliance/results/{result_id}` → `get_compliance_scan_result` · gate: require_auth, require_feature_method(compliance'

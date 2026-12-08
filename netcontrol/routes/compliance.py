@@ -16,15 +16,24 @@ import asyncio
 import functools
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.compliance_guidance import parse_rules, rules_with_guidance, validate_remediation_fields
+from netcontrol.compliance_report import (
+    build_report as build_compliance_report,
+    export_filename,
+    export_media_type,
+    report_csv as compliance_report_csv,
+    report_workbook as compliance_report_workbook,
+)
 from netcontrol.integrations.meraki.compliance import is_meraki_rule
 from netcontrol.object_scope import (
     group_filter,
@@ -918,6 +927,53 @@ async def get_compliance_host_status(request: Request, profile_id: int | None = 
 async def get_compliance_summary(request: Request):
     """Return compliance summary stats (a scoped caller: over its groups)."""
     return await db.get_compliance_summary(**await group_filter(request))
+
+
+@router.get("/api/compliance/export")
+@scoped("list")
+async def export_compliance_api(
+    request: Request,
+    format: str = Query(default="xlsx", pattern="^(xlsx|csv)$"),
+    profile_id: int | None = Query(default=None),
+    group_id: int | None = Query(default=None),
+    include_passed: bool = Query(default=False),
+) -> Response:
+    """The latest result per host and profile with its findings, as a
+    workbook (Summary, By profile, By host, Remediation plan, one tab of
+    findings per profile) or, for ``format=csv``, the findings as one CSV.
+    ``profile_id`` and ``group_id`` (an inventory group) narrow it;
+    ``include_passed`` lists passing rules as well as the ones to fix. A
+    scoped caller gets the hosts of its readable groups only."""
+    scope = await group_filter(request)
+    if group_id is not None:
+        allowed = scope.get("group_ids")
+        scope = {"group_ids": frozenset({group_id}) if allowed is None else frozenset({group_id}) & allowed}
+    results = await db.get_compliance_host_findings(profile_id, **scope)
+    for row in results:
+        _with_error(row)
+    group_name = None
+    if group_id is not None:
+        group_name = next((r.get("group_name") for r in results if r.get("group_name")), None) or f"group-{group_id}"
+    now = datetime.now(UTC)
+    report = build_compliance_report(
+        results,
+        await db.get_compliance_profiles(),
+        generated_at=now.strftime("%Y-%m-%d %H:%M:%S"),
+        include_passed=include_passed,
+        group_label=group_name or "",
+    )
+    parts = ["compliance"]
+    if profile_id is not None:
+        profile_name = next((r.get("profile_name") for r in results if r.get("profile_name")), None)
+        parts.append(str(profile_name or f"profile-{profile_id}"))
+    if group_name:
+        parts.append(group_name)
+    payload = compliance_report_csv(report) if format == "csv" else compliance_report_workbook(report)
+    return Response(
+        content=payload,
+        media_type=export_media_type(format),
+        headers={"Content-Disposition": f'attachment; filename="{export_filename(parts, now, format)}"'},
+    )
 
 
 # ── On-demand Compliance Scan ────────────────────────────────────────────────

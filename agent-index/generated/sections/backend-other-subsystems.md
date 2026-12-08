@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Other subsystems: lookup table: line 1, 65 lines, 11.3 KB
-- Key files: line 10, 23 lines, 5.7 KB
+- Other subsystems: lookup table: line 1, 65 lines, 11.4 KB
+- Key files: line 10, 23 lines, 5.8 KB
 - Gotchas, one per subsystem: line 33, 23 lines, 4.3 KB
 - Reuse, don't rewrite: line 56, 10 lines, 0.7 KB

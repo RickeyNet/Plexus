@@ -252,6 +252,35 @@ After each push Plexus scans the host again against the same profile and
 reports whether the rule now passes and the new score. Every push, failure
 and skip is written to the audit log.
 
+## Export
+
+**Export Report** on the **Scan Results** and **Host Status** tabs (or `GET
+/api/compliance/export`) downloads the latest result of each host per
+profile, the same rows as **Host Status**, with their findings. Scan first
+for current results; the Summary tab gives the oldest and newest scan the
+file covers. The file has the same layout and styling as the
+[Meraki compliance export](meraki-compliance.md#export).
+
+The Excel workbook has these tabs:
+
+| Tab | Content |
+|---|---|
+| Summary | the profiles and group covered; hosts compliant, non-compliant and whose scan failed; rules evaluated, passed and failed; the compliance % (passed of evaluated rules); the distinct rules failing, the hosts needing changes, the changes needed (rule x host) and how many of those have no fix commands |
+| By profile | the same counts per profile, with its severity and its scan errors |
+| By host | one row per host and profile with its group, status, counts and compliance %; an `error` row gives why the scan failed |
+| Remediation plan | one row per failing rule, the most widespread first: its requirement (`Must contain: ntp server`), how many hosts fail it, the groups, the affected hosts, an example finding, the fix commands, what they change, their impact and risk, whether they hold example values to edit before pushing, and the profile severity |
+| One tab per profile | each finding to fix: the host, IP address and group, the rule, the result, the finding, the requirement, the fix commands and their risk |
+
+The CSV holds the finding rows of every profile in one file, with the
+profile in the first column; text cells that a spreadsheet would read as a
+formula are prefixed with an apostrophe. With **Also list the rules that
+pass** (`include_passed=true`) the profile tabs and the CSV list passing
+rules as well; the counts always include them. A profile (`profile_id`) or
+an inventory group (`group_id`) narrows the file. An account limited to
+selected inventory groups gets the hosts of its groups only. The file holds
+no configuration text: only rule names, patterns, finding details and the
+profiles' fix commands.
+
 ## Rules worth knowing
 
 - **The scheduler is off by default.** Assignments are only scanned on
@@ -327,6 +356,7 @@ GET    /api/compliance/results?host_id=&profile_id=&assignment_id=&status=&limit
 GET    /api/compliance/results/{id}
 GET    /api/compliance/status[?profile_id=]
 GET    /api/compliance/summary
+GET    /api/compliance/export?format=xlsx|csv&profile_id=&group_id=&include_passed=
 POST   /api/compliance/remediate
 GET    /api/compliance/remediation/rules?profile_id=
 GET    /api/compliance/remediation/hosts?profile_id=&rule_name=

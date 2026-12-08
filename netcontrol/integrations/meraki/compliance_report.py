@@ -23,29 +23,29 @@ The CSV holds the finding rows of every topic, with a Topic column first.
 
 from __future__ import annotations
 
-import csv
-import io
-import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from netcontrol import xlsx
-from netcontrol.csv_cells import csv_text_cell
+from netcontrol.compliance_report import (
+    MAX_TARGETS_LISTED,
+    RESULT_FAIL,
+    RESULT_PASS,
+    RESULT_UNREADABLE,
+    SUMMARY_COLUMNS,
+    Tally,
+    grouped_csv,
+    parse_findings,
+    percent,
+)
 from netcontrol.integrations.meraki.compliance import CATEGORIES, CHECKS
 
-# Affected targets named in one Remediation plan cell; the count says the rest.
-_MAX_TARGETS_LISTED = 25
 # Evidence lines (ports, admins, rules...) in one finding cell.
 _MAX_EVIDENCE_LINES = 50
 
 TARGET_KIND_LABELS = {"org": "Organization", "network": "Network", "device": "Device", "ssid": "SSID"}
 
-RESULT_FAIL = "Fail"
-RESULT_UNREADABLE = "Could not read"
-RESULT_PASS = "Pass"
-
-SUMMARY_COLUMNS = ("Metric", "Value")
 TOPIC_COLUMNS = (
     "Topic",
     "Checks evaluated",
@@ -109,23 +109,6 @@ def topic_label(category: str) -> str:
     return CATEGORIES.get(category, category or "Other")
 
 
-def _percent(passed: int, failed: int) -> float | None:
-    """The share of readable checks that passed, rounded to 0.1; ``None``
-    when no check could be read."""
-    readable = passed + failed
-    return round(100.0 * passed / readable, 1) if readable else None
-
-
-def _findings(result: dict[str, Any]) -> list[dict[str, Any]]:
-    raw = result.get("findings")
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw or "[]")
-        except json.JSONDecodeError:
-            return []
-    return [f for f in raw or [] if isinstance(f, dict)]
-
-
 def _outcome(finding: dict[str, Any]) -> str:
     if finding.get("unreadable"):
         return RESULT_UNREADABLE
@@ -138,27 +121,6 @@ def _target_label(result: dict[str, Any]) -> str:
     if result.get("target_kind") in ("device", "ssid") and network:
         return f"{network} / {name}"
     return name
-
-
-@dataclass
-class _Tally:
-    evaluated: int = 0
-    passed: int = 0
-    failed: int = 0
-    unreadable: int = 0
-    targets: set[tuple[Any, ...]] = field(default_factory=set)
-    checks: set[str] = field(default_factory=set)
-
-    def add(self, outcome: str, target: tuple[Any, ...], check: str) -> None:
-        self.evaluated += 1
-        if outcome == RESULT_PASS:
-            self.passed += 1
-        elif outcome == RESULT_UNREADABLE:
-            self.unreadable += 1
-        else:
-            self.failed += 1
-            self.targets.add(target)
-            self.checks.add(check)
 
 
 @dataclass
@@ -195,8 +157,8 @@ def build_report(
     with its ``findings``). ``category`` keeps the findings of one topic;
     ``include_passed`` lists passing checks on the topic tabs too (the counts
     always include them)."""
-    overall = _Tally()
-    by_topic: dict[str, _Tally] = {}
+    overall = Tally()
+    by_topic: dict[str, Tally] = {}
     plan: dict[str, _PlanItem] = {}
     finding_rows: dict[str, list[list[Any]]] = {}
     target_rows: list[list[Any]] = []
@@ -206,7 +168,7 @@ def build_report(
     scanned: list[str] = []
 
     for result in results:
-        findings = _findings(result)
+        findings = parse_findings(result.get("findings"))
         if category:
             findings = [f for f in findings if f.get("category") == category]
             if not findings:
@@ -223,14 +185,14 @@ def build_report(
         if scanned_at:
             scanned.append(scanned_at)
 
-        tally = _Tally()
+        tally = Tally()
         for finding in findings:
             outcome = _outcome(finding)
             check_id = str(finding.get("check") or "")
             topic = str(finding.get("category") or "")
             tally.add(outcome, target_key, check_id)
             overall.add(outcome, target_key, check_id)
-            by_topic.setdefault(topic, _Tally()).add(outcome, target_key, check_id)
+            by_topic.setdefault(topic, Tally()).add(outcome, target_key, check_id)
             check = CHECKS.get(check_id)
             detail = str(finding.get("detail") or "")
             if outcome == RESULT_FAIL:
@@ -287,7 +249,7 @@ def build_report(
                 tally.passed,
                 tally.failed,
                 tally.unreadable,
-                _percent(tally.passed, tally.failed),
+                percent(tally.passed, tally.failed),
                 scanned_at,
             ]
         )
@@ -305,7 +267,7 @@ def build_report(
             t.passed,
             t.failed,
             t.unreadable,
-            _percent(t.passed, t.failed),
+            percent(t.passed, t.failed),
             len(t.targets),
             len(t.checks),
         ]
@@ -316,7 +278,7 @@ def build_report(
         plan.items(), key=lambda pair: (-len(pair[1].targets), topic_order(pair[1].category), pair[1].name)
     ):
         names = sorted(item.targets.values())
-        listed = xlsx.capped(names, _MAX_TARGETS_LISTED)
+        listed = xlsx.capped(names, MAX_TARGETS_LISTED)
         check = CHECKS.get(check_id)
         plan_rows.append(
             [
@@ -348,7 +310,7 @@ def build_report(
         ["Checks passed", overall.passed],
         ["Checks failed", overall.failed],
         ["Checks that could not be read", overall.unreadable],
-        ["Compliance % (passed of readable checks)", _percent(overall.passed, overall.failed)],
+        ["Compliance % (passed of readable checks)", percent(overall.passed, overall.failed)],
         ["Distinct checks failing", len(overall.checks)],
         ["Targets needing configuration changes", len(overall.targets)],
         ["Configuration changes needed (check x target)", sum(len(item.targets) for item in plan.values())],
@@ -378,10 +340,4 @@ def report_workbook(report: Report) -> bytes:
 def report_csv(report: Report) -> bytes:
     """The finding rows of every topic as one CSV, the topic first; text
     cells are guarded so a spreadsheet does not run them as formulas."""
-    output = io.StringIO()
-    writer = csv.writer(output)
-    writer.writerow(CSV_COLUMNS)
-    for topic, rows in report.findings.items():
-        for row in rows:
-            writer.writerow([csv_text_cell(v) if isinstance(v, str) else v for v in (topic, *row)])
-    return output.getvalue().encode("utf-8")
+    return grouped_csv(CSV_COLUMNS, report.findings)

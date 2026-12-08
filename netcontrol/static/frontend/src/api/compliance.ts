@@ -701,7 +701,31 @@ export interface MerakiSummary {
   scans_running: number;
 }
 
-export type MerakiExportFormat = 'xlsx' | 'csv';
+export type ComplianceExportFormat = 'xlsx' | 'csv';
+export type MerakiExportFormat = ComplianceExportFormat;
+
+/** What a host compliance export holds; an omitted filter keeps everything. */
+export interface HostExportQuery {
+  format?: ComplianceExportFormat;
+  profileId?: number | null;
+  /** An inventory group. */
+  groupId?: number | null;
+  /** List passing rules on the profile tabs too, not only the ones to fix. */
+  includePassed?: boolean;
+}
+
+/**
+ * URL of the host compliance export of the latest scan of each host and
+ * profile: a workbook (summary, counts per profile and host, remediation
+ * plan, one tab of findings per profile) or the findings as CSV.
+ */
+export function hostExportUrl(query: HostExportQuery = {}): string {
+  const params = new URLSearchParams({ format: query.format ?? 'xlsx' });
+  if (query.profileId != null) params.set('profile_id', String(query.profileId));
+  if (query.groupId != null) params.set('group_id', String(query.groupId));
+  if (query.includePassed) params.set('include_passed', 'true');
+  return `/api/compliance/export?${params.toString()}`;
+}
 
 /** What a Meraki compliance export holds; an omitted filter keeps everything. */
 export interface MerakiExportQuery {

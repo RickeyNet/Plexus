@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from './client';
-import { merakiExportUrl, scanJobPollInterval, scanJobPollIsFinal } from './compliance';
+import { hostExportUrl, merakiExportUrl, scanJobPollInterval, scanJobPollIsFinal } from './compliance';
 
 describe('scanJobPollIsFinal', () => {
   it('is final when the job record is gone or the request is refused', () => {
@@ -56,6 +56,21 @@ describe('scanJobPollInterval', () => {
         error: new ApiError(404, null, '404 Scan job not found'),
       }),
     ).toBe(false);
+  });
+});
+
+describe('hostExportUrl', () => {
+  it('asks for a workbook of everything by default', () => {
+    expect(hostExportUrl()).toBe('/api/compliance/export?format=xlsx');
+  });
+
+  it('carries the chosen profile, group and format', () => {
+    expect(hostExportUrl({ format: 'csv', profileId: 4, groupId: 9, includePassed: true })).toBe(
+      '/api/compliance/export?format=csv&profile_id=4&group_id=9&include_passed=true',
+    );
+    expect(hostExportUrl({ profileId: null, groupId: null, includePassed: false })).toBe(
+      '/api/compliance/export?format=xlsx',
+    );
   });
 });
 

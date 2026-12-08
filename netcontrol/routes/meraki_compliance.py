@@ -48,7 +48,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
-from netcontrol import xlsx
+from netcontrol.compliance_report import export_filename, export_media_type
 from netcontrol.integrations.meraki import payload_cache
 from netcontrol.integrations.meraki.client import DEFAULT_BASE_URL, MerakiApiError, MerakiClient, pacer_for_org
 from netcontrol.integrations.meraki.collector import sanitize_options
@@ -1105,14 +1105,9 @@ async def export_meraki_compliance_api(
         parts.append(str(org_name or f"org-{org_ref}"))
     if category:
         parts.append(category)
-    parts.append(now.strftime("%Y%m%d-%H%M"))
-    stem = re.sub(r"[^A-Za-z0-9._-]+", "_", "-".join(parts)).strip("_")
-    if format == "csv":
-        payload, media_type = report_csv(report), "text/csv; charset=utf-8"
-    else:
-        payload, media_type = report_workbook(report), xlsx.XLSX_MEDIA_TYPE
+    payload = report_csv(report) if format == "csv" else report_workbook(report)
     return Response(
         content=payload,
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{stem}.{format}"'},
+        media_type=export_media_type(format),
+        headers={"Content-Disposition": f'attachment; filename="{export_filename(parts, now, format)}"'},
     )

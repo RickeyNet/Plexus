@@ -3216,10 +3216,13 @@ async def get_compliance_host_status(
     return await _compliance_host_status(profile_id, group_ids, with_findings=False)
 
 
-async def get_compliance_host_findings(profile_id: int, *, group_ids: Iterable[int] | None = None) -> list[dict]:
-    """``get_compliance_host_status`` of one profile with every row's
-    ``findings``, its ``result_id`` and the host's ``group_id``: which hosts
-    fail a rule in their latest scan (fixing findings)."""
+async def get_compliance_host_findings(
+    profile_id: int | None = None, *, group_ids: Iterable[int] | None = None
+) -> list[dict]:
+    """``get_compliance_host_status`` of one profile (``None``: every
+    profile) with every row's ``findings``, its ``result_id`` and the host's
+    ``group_id`` and ``group_name``: which hosts fail a rule in their latest
+    scan (fixing findings, the compliance export)."""
     return await _compliance_host_status(profile_id, group_ids, with_findings=True)
 
 
@@ -3237,7 +3240,8 @@ async def _compliance_host_status(
         where_clause = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         # Trusted constants only.
         findings_sql = (
-            "r.findings, r.id AS result_id, h.group_id"
+            "r.findings, r.id AS result_id, h.group_id,"
+            " (SELECT g.name FROM inventory_groups g WHERE g.id = h.group_id) AS group_name"
             if with_findings
             else "CASE WHEN r.status = 'error' THEN r.findings END as findings"
         )

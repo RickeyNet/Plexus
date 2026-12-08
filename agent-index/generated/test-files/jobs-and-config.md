@@ -10,6 +10,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_ansible_run_dirs.py`: Ansible run directories.
 - `test_builtin_templates.py`: Tests for the config templates that ship with Plexus.
 - `test_compliance_bulk_assign.py`: Bulk compliance assignments of host profiles to inventory groups.
+- `test_compliance_export.py`: The host compliance export (netcontrol.compliance_report and ``GET /api/compliance/export``): the latest result per host and profile as a w…
 - `test_compliance_remediation.py`: Fixing failed host compliance rules (netcontrol.routes.compliance_remediation).
 - `test_compliance_rules.py`: Unit tests for compliance rule evaluation (netcontrol.routes.compliance).
 - `test_compliance_scan_jobs.py`: Host compliance scans run as background jobs.

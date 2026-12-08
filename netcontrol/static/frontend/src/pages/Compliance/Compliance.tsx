@@ -57,6 +57,7 @@ import { EditProfileModal, NewProfileModal } from './ProfileModals';
 import { FindingsModal } from './FindingsModal';
 import { FixAcrossDevicesModal } from './FixAcrossDevices';
 import { HostAssignModal } from './HostAssignModal';
+import { HostExportModal } from './HostExportModal';
 import { HostScanProgress } from './HostScanProgress';
 import { MerakiAssignModal } from './MerakiAssignModal';
 import { profileHasHostRules, profileHasMerakiRules } from './merakiHelpers';
@@ -142,6 +143,7 @@ export function Compliance() {
   const [showRunScan, setShowRunScan] = useState(false);
   const [findingsResultId, setFindingsResultId] = useState<number | null>(null);
   const [showFixAcross, setShowFixAcross] = useState(false);
+  const [showExport, setShowExport] = useState(false);
 
   const summary = useComplianceSummary();
   const profiles = useComplianceProfiles();
@@ -264,6 +266,15 @@ export function Compliance() {
             <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowFixAcross(true)}>
               Fix a finding across devices…
             </button>
+            <span className="toolbar-spacer" />
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              title="Download the latest results as an Excel workbook or CSV: overall numbers, a remediation plan and the findings to fix per profile"
+              onClick={() => setShowExport(true)}
+            >
+              Export Report
+            </button>
           </div>
         )}
         {shownTab === 'results' &&
@@ -301,6 +312,7 @@ export function Compliance() {
           <HostAssignModal profileId={assignProfileId} onClose={() => setAssignProfileId(null)} />
         ))}
       {showFixAcross && <FixAcrossDevicesModal onClose={() => setShowFixAcross(false)} />}
+      {showExport && <HostExportModal onClose={() => setShowExport(false)} />}
       {showRunScan && <RunScanModal onClose={() => setShowRunScan(false)} />}
       {findingsResultId != null && (
         <FindingsModal
