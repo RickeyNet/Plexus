@@ -3,19 +3,21 @@
 What runs what:
 
 * :func:`refresh_software` gathers the software version of every device
-  Plexus knows - inventory hosts (what SNMP or SSH stored on the host) and
-  the devices of the latest topology collection of every Meraki
-  organization, Cato account and Cisco FMC (firmware, Socket version,
-  FTD software, FMC version), and the applications of application probes
-  (Home Assistant, Jellyfin: ``netcontrol.integrations.apps``) - stores them as the tracked set, records
-  version changes, then matches every device against the advisories and
-  opens, reopens or resolves alerts. It runs on a schedule, after each
+  Plexus knows - inventory hosts (what SNMP or SSH stored on the host), the
+  UPS behind an APC card (firmware from the monitoring poll), the devices
+  of the latest topology collection of every Meraki, Cato, Cisco FMC,
+  Panorama, Appgate and OPNsense source (``snapshot_devices``), and the
+  applications of application probes (``netcontrol.integrations.apps``) -
+  stores them as the tracked set, records version changes, then matches
+  every device against the advisories and opens, reopens or resolves
+  alerts. It runs on a schedule, after each
   topology collection, and on **Refresh**.
-* Advisories come from four places: entered by hand, imported as JSON,
+* Advisories come from five places: entered by hand, imported as JSON,
   synced from Cisco PSIRT (openVuln), which asks Cisco about every distinct
-  version of every Cisco platform in the tracked set, or synced from the
+  version of every Cisco platform in the tracked set, synced from the
   GitHub repository security advisories of the monitored applications
-  (:mod:`software_ghsa`).
+  (:mod:`software_ghsa`), or generated for release series that are ending
+  or end of life (:mod:`software_eol`, source ``lifecycle``).
 * When turned on, the advisories' CVE ids are enriched from NVD (CVSS) and
   the CISA KEV catalogue (known exploited); see :mod:`software_cve`.
 * A new or reopened alert at or above the configured severity floor is

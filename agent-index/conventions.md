@@ -1,0 +1,105 @@
+# Conventions and gotchas
+
+Read this before your first edit in a session. These are the repository's
+rules (from `CLAUDE.md` and `AGENTS.md`) and the mistakes that cost agents
+the most time. `CLAUDE.md` wins on any conflict.
+
+## Rules
+
+| Rule | What it means in practice |
+|------|---------------------------|
+| Never commit | No `git commit` / `git push`. End your report with a ready commit message in a code block. |
+| No live environment data | Code, tests, fixtures, docs, comments and commit messages hold no real hostnames, IPs, company, user, account or resource names. Use invented names, `example.com` and `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`. Grep your changed files for live identifiers you saw before reporting. |
+| Reuse before writing | Grep `netcontrol/`, `routes/`, `templates/` and frontend `src/` (or `generated/*-files/`) for an existing helper first. Shared logic lives in one module and is imported. |
+| Verify the way CI does | `python tools/verify.py` runs the CI commands that cover the changed files, with CI's flags (details: [testing-and-ci.md](testing-and-ci.md)). The full suite is CI's job. |
+| New things update CI | A new dependency, service, tool or code area updates `.github/workflows/ci.yml`, the requirements/lock files and `tools/coverage_gate.py` in the same change. |
+| Vendor parity | Monitoring, SLA, software and integration changes meet the bar in `AGENTS.md` and keep `docs/vendor-monitoring-coverage.md` true. See [backend/integrations.md](backend/integrations.md). |
+| Changelog | A user-visible change adds an entry under Unreleased in `CHANGELOG.md`. Feature docs in `docs/` change with the feature. |
+
+## Security rules
+
+Marked (checked) where a tool fails on a break: `tools/check_rules.py`
+(backend, run by CI and `verify.py`) or ESLint (frontend). A sanctioned
+exception carries `# rules: allow <rule-id> -- reason` or an
+`eslint-disable-next-line` comment with a reason.
+
+
+- No exception text from a broad `except` in an HTTP response: return a generic message and log the details (checked).
+- No `dangerouslySetInnerHTML` with user or API data (checked); no `console.*`, no raw `fetch` outside `src/api/` (checked).
+- File paths: `os.path.basename()` plus a `os.path.realpath()` confinement check.
+- Credential changes need the owner check (`_can_modify()`: owner or API token, not admin); service credentials and secret variables are admin only.
+- WebSocket handlers call `verify_ws_session` before `websocket.accept()` (checked).
+- All SQL is parameterized (`?` placeholders).
+- Details: [backend/app-and-auth.md](backend/app-and-auth.md).
+
+## Agent docs (checked)
+
+The docs are `agent-index/` (not `generated/`), every `CLAUDE.md`, the skills
+and `AGENTS.md`; `tools/check_rules.py` checks them.
+
+- **`doc-name`:** a backticked path (a `/` or a file extension) must exist
+  from the repo root, the doc's folder or the frontend folder; git-ignored
+  paths pass. A camelCase or PascalCase name, a call written with `()`, a
+  private `_` name or a dotted name must appear in the Python or TypeScript
+  code (comments and docstrings do not count). Plain snake_case words (tables,
+  settings), ALL_CAPS words, commands, flags, URLs and runtime file names such
+  as `auth.json` are not checked. Write placeholders as `<name>`; strike a name
+  gone on purpose (~~`old`~~); a real exception takes
+  `<!-- rules: allow doc-name -- reason -->` on its line or the line above.
+- **`doc-size`** (bytes, LF endings): root `CLAUDE.md` 4096, any other
+  `CLAUDE.md` 2048, a `SKILL.md` 3072, an `agent-index` guide 20480. Over it:
+  tighten or split the text without dropping a rule.
+- **Section maps:** `generated/sections/<guide>.md` lists each heading of a
+  guide with its first line, length and size; read one section with
+  offset/limit. `python tools/outline.py <file>.md` prints the same live.
+- **Split maps:** `generated/api-routes/`, `backend-files/`, `frontend-files/`
+  and `test-files/` hold a file per area under ~16 KB (an area that outgrows
+  it is written as numbered parts); grep the folder.
+- **Affected docs:** `python tools/verify.py` lists the doc lines that name a
+  changed source file (changed `.md` files are left out: `doc-name` checks
+  links); check each is still true.
+
+## Working tree gotchas
+
+- **The tree holds the user's uncommitted work.** Format and fix only the files
+  you changed: `ruff format path/to/file.py`, never `ruff format .` or
+  `ruff check --fix .`. Check `git status` before touching a file you did not
+  create.
+- **Line endings are mixed (CRLF and LF).** Keep each file's existing ending:
+  edit with the Edit tool or a script that preserves newlines, not `sed -i`.
+  `git diff` warnings about LF/CRLF are noise; send them to `/dev/null`.
+- **Windows dev machine, Linux deployment.** The Bash tool is Git Bash; the
+  PowerShell tool is pwsh 7. Python tools are in `.venv/Scripts/` (for example
+  `.venv/Scripts/ruff.exe`) when not on `PATH`.
+- **Shell heredocs mangle escapes.** A Python snippet in a heredoc that writes
+  `\n`, `\r` or regex backslashes into a file often writes the wrong bytes.
+  Write the script to the scratchpad first, or use the Edit tool.
+- **Large files.** `routes/database.py` and the other files flagged
+  **[large]** in `generated/*-files/`: run `python tools/outline.py <file>`,
+  then read only the range you need.
+- **Split big files gradually.** When a change already touches a large file,
+  move the part you change into its own module (a page's tab or section into a
+  sibling file, a route group into its own router, queries into
+  `routes/db/<domain>.py`), re-exported where callers import it. Never as a
+  standalone sweep over the user's uncommitted work.
+- **Generated files.** `agent-index/generated/` and the frontend build output
+  are generated; rerun the tool instead of editing them.
+
+## Code gotchas
+
+- A route handler whose return shape changes may be called in-process by
+  other modules or tests: grep for the handler's name and run those tests too.
+- Calling a FastAPI handler directly in a test passes `Query(...)` objects as
+  defaults; pass every parameter explicitly.
+- A new column goes into the base schema and into a migration; an index or
+  constraint on it goes into the migration only (see
+  [backend/database.md](backend/database.md); checked from migration 0177 on,
+  0033-0176 predate the check and add many columns in the migration only).
+- Postgres tests: the test database is dropped and recreated per run, so two
+  concurrent pytest runs need different database names in
+  `PLEXUS_TEST_PG_URL`.
+- Frontend ESLint forbids `setState` inside `useEffect` for derived state
+  (`react-hooks/set-state-in-effect`): reset state during render with a key
+  instead (see [frontend/overview.md](frontend/overview.md)).
+- Read-only users get masked secrets in responses; a new endpoint that returns
+  config or credential text must apply the same masking.

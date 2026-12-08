@@ -173,6 +173,7 @@ function ArticleBody({ page }: { page: HelpPage }) {
       )}
       {/* The server renders the guide with HTML in the source escaped and
           unsafe link schemes dropped (netcontrol/routes/help_docs.py). */}
+      {/* eslint-disable-next-line no-restricted-syntax -- server-sanitized help HTML, see comment above */}
       <div className="help-body" dangerouslySetInnerHTML={{ __html: page.html }} />
     </article>
   );

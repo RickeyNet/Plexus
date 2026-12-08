@@ -138,6 +138,7 @@ function extractFilename(disposition: string, fallback: string): string {
 }
 
 export async function downloadReportExport(url: string, fallbackName = 'report.bin'): Promise<void> {
+  // eslint-disable-next-line no-restricted-globals -- binary download: apiRequest parses JSON, this needs the raw blob
   const res = await fetch(url, {
     method: 'GET',
     credentials: 'same-origin',

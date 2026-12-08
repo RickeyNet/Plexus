@@ -330,7 +330,8 @@ async def deploy_lab_device(
             actor=actor,
             detail=msg,
         )
-        raise HTTPException(status_code=500, detail=msg) from exc
+        # The details are in the device's runtime_error and event log above.
+        raise HTTPException(status_code=500, detail="Deploy failed; see the device's runtime error") from exc
     await db.add_lab_runtime_event(
         device["id"],
         action="deploy",

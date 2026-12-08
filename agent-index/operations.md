@@ -1,0 +1,149 @@
+# Operations: build, deploy, configure, release
+
+Read this when a change touches the image, compose stack, deploy scripts, environment variables, key files,
+versioning/changelog or the in-app updater, or when you need to know how Plexus runs outside `pytest`.
+Lookup reference; the operator docs are `deploy/DEPLOYMENT.md`, `deploy/airgap/README.md`, `DEVSETUP.md`.
+Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `agent-index/backend/` and `agent-index/frontend/`.
+
+## Image (`Dockerfile`)
+
+| Stage | What it does |
+|---|---|
+| 1 `frontend-build` (`node:26-alpine`, digest-pinned) | `npm ci --no-audit --no-fund`, copies `netcontrol/static/{css,fonts,img}` and the SPA, `npm run build` |
+| 2 runtime (`python:3.14-slim`, digest-pinned) | apt upgrade + `libldap2-dev libsasl2-dev libssl-dev gcc gosu git openssh-client`; `pip install --require-hashes -r requirements-pip.txt`, then `-r requirements-lock.txt` (or `requirements-cloud-lock.txt` when `INSTALL_CLOUD_SDKS=true`), then **uninstalls pip**; `COPY . .`; `python scripts/fetch_pyodide.py` when `INCLUDE_PYODIDE=true`; deletes everything in `netcontrol/static/frontend` except `dist/` and copies the built `dist/`; user `plexus` (uid 1000) |
+
+- Build args: `INSTALL_CLOUD_SDKS` (default `false` in the Dockerfile, `true` in compose and published images),
+  `INCLUDE_PYODIDE` (default `true`), `PLEXUS_VERSION`, `PLEXUS_GIT_SHA` (baked into env for `/api/version`).
+- `deploy/build-ca/*.crt`: extra PEM CAs trusted by apt/pip/npm during the build (TLS-inspecting proxies); empty by default.
+- Entrypoint `deploy/docker-entrypoint.sh` runs as root, creates/chowns `/app/state/software_images` and
+  `/app/state/updates`, then drops to `plexus`. CMD `python templates/run.py --host 0.0.0.0 --port 8080`.
+- Healthcheck: `GET http://127.0.0.1:8080/api/health`. `.dockerignore` excludes `.env`, `*.key`, `*.pem`, `certs/`, `*.db`, venvs, caches.
+
+## Compose
+
+| File | Services / purpose |
+|---|---|
+| `docker-compose.yml` | `plexus` (container `plexus-app`, image `${PLEXUS_IMAGE:-plexus-app:local}`, `env_file: .env`, 3g limit); `postgres` (`postgres:16-alpine`, container `plexus-postgres`, tuning via `POSTGRES_*` vars, 2g limit); `nginx` (container `plexus-nginx`, fixed IP on the `plexus` network, ports 80/443, `deploy/nginx.conf`, `./certs`); `geoipupdate` (profile `geoip`, GeoLite2-ASN into `plexus-geoip`) |
+| `docker-compose.dev.yml` | Never auto-loaded. Publishes Postgres on `127.0.0.1:5432` and bind-mounts the repo `netcontrol.key` read-only over `/app/state/netcontrol.key` (`create_host_path: false`). Dev only |
+| `deploy/ubuntu-host-monitor.compose.yml` | Opt-in override: mounts the host monitor report dir read-only, sets `APP_HOST_MONITOR_DIR` (`docs/ubuntu-host-monitoring.md`) |
+
+App ports: `127.0.0.1:8080` (behind nginx), `2055/udp` NetFlow, `6343/udp` sFlow, host `162/udp` → container
+`10162` SNMP traps, `1514/udp+tcp` syslog, `6514/tcp` syslog TLS. Volumes: `plexus-db` → `/app/state` (keys,
+floor plans, software images), `plexus-postgres`, `plexus-geoip`; bind mounts `./certs`, `./software_images`,
+`./state/updates` (rw), `./state/update-status` (ro). Compose sets `APP_DB_ENGINE`, `APP_DATABASE_URL` (host
+`postgres`), `APP_SESSION_KEY_FILE`, `APP_ENCRYPTION_KEY_FILE`, `PLEXUS_SOFTWARE_IMAGES_DIR`, `PLEXUS_UPDATES_DIR`,
+`PLEXUS_UPDATE_STATUS_DIR`, `APP_FLOW_ASN_DB`, `GEO_FLOOR_PLAN_DIR`, `FORWARDED_ALLOW_IPS` (= nginx's address).
+`deploy/nginx.conf` overwrites `X-Forwarded-For` with `$remote_addr`; the app trusts it only from nginx.
+
+## `deploy/`
+
+| Path | Purpose |
+|---|---|
+| `DEPLOYMENT.md` | Operator guide: Docker install, `.env` reference, start, verify, TLS, firewall, day-to-day ops |
+| `FIREWALL.md` | UFW reference ruleset and flow-packet verification |
+| `setup.sh` | Run once: creates `.env` (random `POSTGRES_PASSWORD`) and `certs/`; `--with-api-token` / `PLEXUS_ENABLE_API_TOKEN=true` also generates `APP_API_TOKEN`. Idempotent |
+| `bootstrap.sh` | Fresh Ubuntu 24.04/26.04 → running stack (install dir `PLEXUS_INSTALL_DIR`, default `/opt/plexus`), installs updater units |
+| `upgrade.sh` | Upgrade a running install: git mode (`--ref`, build locally), `--image <ref>` (pull), `--bundle <dir>` (offline); `--rollback [--restore-db]`, `--forward-only`, `--no-host-files`. DB snapshot under `state/backups/upgrades/`, health gate, rollback record |
+| `plexus-updater.sh` | Root host agent for in-app updates (see below) |
+| `backup.sh` + `plexus.cron` | `pg_dump` + `/app/state` archive (keys!) to `BACKUP_DEST`; cron file for `/etc/cron.d/plexus` |
+| `docker-entrypoint.sh` | Image entrypoint (above) |
+| `nginx.conf` | TLS termination, WebSocket upgrade map, client-address and body-size/connection limits |
+| `systemd/plexus-updater.{path,service}` | Path unit watches `@INSTALL_DIR@/state/updates/request.json`, runs `plexus-updater.sh` |
+| `systemd/plexus-server-agent@.service`, `plexus-server-health.timer` (minutely), `plexus-server-posture.timer` (30 min) | Linux server agent on monitored hosts (`netcontrol/server_health_agent.py` installed to `/usr/local/lib/plexus/`) |
+| `systemd/plexus-host-monitor.{service,timer}` | Local Ubuntu host posture report every 30 min (`netcontrol/ubuntu_host_monitor.py`) |
+| `airgap/bundle.sh`, `airgap/install.sh` | Build offline bundle (images, Docker debs, repo) online; install/update/roll back on the offline VM (`--docker-only`, `--skip-backup`) |
+| `airgap/README.md`, `VM_SETUP.md`, `RELEASE_NOTES_v1.0.0.md` | Air-gap procedure, VM prep, bundle release notes |
+| `build-ca/README.txt` | Extra build CAs (above) |
+
+## In-app updates (`netcontrol/routes/admin_updates.py`)
+
+Routes `GET/PUT /api/admin/updates/config`, `GET .../status`, `POST .../check`, `POST .../apply`,
+`POST .../rollback`, `GET .../progress`. Channels: `release` (GitHub Releases, pulls `<image>:<tag>`), `edge`
+(newest main commit whose CI passed, pulls `:sha-<12>` published by `ci.yml` `publish-edge`), `git` (fetch + local
+build), `disabled` (air-gap installs). Default from `PLEXUS_UPDATE_CHANNEL` until an admin saves one.
+The app has no Docker socket: apply writes `request.json` into `PLEXUS_UPDATES_DIR`; the host path unit runs
+`deploy/plexus-updater.sh` as root, which validates (forward-only) and runs `deploy/upgrade.sh`, writing
+`request.inprogress.json`, `result.json`, `upgrade.log`, `rollback.json` into the root-owned
+`PLEXUS_UPDATE_STATUS_DIR` (mounted read-only in the app). Version comparison drops SemVer `+build` metadata.
+
+## Environment variables (`.env.example`; names and purpose only)
+
+| Group | Variables |
+|---|---|
+| Listener / TLS | `APP_HOST`, `APP_PORT`, `APP_RELOAD`, `APP_EXPOSE`, `APP_HTTPS`, `APP_HSTS`, `APP_HSTS_MAX_AGE`, `APP_HTTPS_REDIRECT`, `APP_CORS_ORIGINS` (also the allowed `/ws/*` origins) |
+| API protection | `APP_API_RATE_LIMIT_ENABLED`, `APP_API_RATE_LIMIT_WINDOW`, `APP_API_RATE_LIMIT_MAX_READ`, `APP_API_RATE_LIMIT_MAX_WRITE`, `APP_REQUIRE_API_TOKEN`, `APP_API_TOKEN` (static admin-equivalent token, empty by default), `APP_ALLOW_SELF_REGISTER` |
+| Database | `APP_DB_ENGINE` (only `postgres`), `APP_DATABASE_URL`, `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`; tuning `POSTGRES_SHARED_BUFFERS`, `POSTGRES_EFFECTIVE_CACHE_SIZE`, `POSTGRES_WORK_MEM`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_MAX_WAL_SIZE`, `POSTGRES_RANDOM_PAGE_COST`; pool `APP_DB_POOL_MAX`, `APP_DB_POOL_MIN`, `APP_DB_POOL_ACQUIRE_TIMEOUT`, `APP_DB_STATEMENT_CACHE_SIZE`; `APP_AUTHZ_CACHE_TTL` |
+| Jobs | `APP_MAX_CONCURRENT_JOBS`, `APP_SHUTDOWN_JOB_GRACE_SECONDS`, `APP_PLAYBOOK_HOST_CONCURRENCY`, `APP_DEVICE_OP_CONCURRENCY`, `APP_JOB_EVENT_BATCH_SIZE`, `APP_JOB_EVENT_FLUSH_SECONDS` |
+| Flows | `APP_NETFLOW_ENABLED`, `APP_NETFLOW_PORT`, `APP_SFLOW_PORT`, `APP_FLOW_RETENTION_HOURS`, `APP_FLOW_AGGREGATION_INTERVAL_SECONDS`, `APP_FLOW_ASN_DB`, `COMPOSE_PROFILES` (`geoip`) |
+| Security toggles | `APP_ENABLE_DOCS` (OpenAPI UI), `APP_SSRF_ALLOW` (outbound allowlist; empty = enforce guard), `PLEXUS_FEDERATION_ALLOW_HTTP`, `PLEXUS_MAX_IMAGE_UPLOAD_MB`, `APP_MAX_REQUEST_BODY_MB` |
+| Compose network | `PLEXUS_NETWORK_SUBNET`, `PLEXUS_NGINX_IP` (change together) |
+| Storage / updates | `GEO_FLOOR_PLAN_DIR`, `PLEXUS_UPDATE_CHANNEL` (`release`/`edge`/`git`/`disabled`) |
+| First boot | `PLEXUS_INITIAL_ADMIN_USERNAME`, `PLEXUS_INITIAL_ADMIN_PASSWORD`, `PLEXUS_DEV_BOOTSTRAP` (skip forced password change; never in prod), `PLEXUS_FORCE_ADMIN_PASSWORD_RESET`, `PLEXUS_BREAKGLASS_LOCAL_ADMIN` |
+
+Set outside `.env.example`: `APP_ENV` (`dev` from `scripts/dev-env.*`), `APP_SESSION_KEY_FILE`,
+`APP_ENCRYPTION_KEY_FILE`, `PLEXUS_VERSION`, `PLEXUS_GIT_SHA`, `PLEXUS_UPDATES_DIR`, `PLEXUS_UPDATE_STATUS_DIR`,
+`PLEXUS_SOFTWARE_IMAGES_DIR`, `FORWARDED_ALLOW_IPS`, `APP_HOST_MONITOR_DIR`, `PLEXUS_TEST_PG_URL` (tests),
+`PLEXUS_BACKEND_URL` (Vite proxy target). Grep `os.getenv("NAME"` for the authoritative default of any variable.
+
+## Key files
+
+| File | Read by | Default path | Env override | Notes |
+|---|---|---|---|---|
+| `netcontrol.key` | `routes/crypto.py` (`KEY_FILE`) | repo root | `APP_ENCRYPTION_KEY_FILE` (compose: `/app/state/netcontrol.key`) | Encrypts stored secrets (credentials, API keys, SNMP/notification secrets). Losing it = secrets unrecoverable; `backup.sh` saves it. Legacy `routes/netcontrol.key` auto-migrates |
+| `session.key` | `netcontrol/app.py` (`SECRET_KEY_FILE`) | repo root | `APP_SESSION_KEY_FILE` (compose: `/app/state/session.key`) | Session signing; loss logs everyone out. Legacy `routes/session.key` auto-migrates |
+
+Source runs and the container use different keys by default, so a secret saved in one cannot be decrypted in the
+other (DEVSETUP.md, "One database, two key files"). Never read, print or commit these files or `.env`.
+
+## `scripts/` and `tools/`
+
+| Path | One line |
+|---|---|
+| `scripts/dev-up.ps1` | Windows one-command loop: dev Postgres, `dev-env.ps1`, backend `--reload` + Vite windows |
+| `scripts/dev-env.ps1`, `scripts/dev-env.sh` | Export `APP_DB_ENGINE`, `APP_ENV=dev`, `APP_DATABASE_URL` (127.0.0.1) from `.env`; activate `.venv` (dot-source / `source`) |
+| `scripts/check.ps1` | Local CI mirror: ruff, mypy, eslint, tsc, vitest; `-Tests`, `-Build`, `-SkipFrontend`, `-SkipPython` |
+| `scripts/fetch_pyodide.py` | Download pinned Pyodide (SHA-256 checked) into `netcontrol/static/vendor/pyodide` for the Topology HTML export |
+| `scripts/reset_admin_password.py` | Reset/create a local admin account |
+| `scripts/plexus_ansible_inventory.py` | Ansible dynamic inventory from the Plexus API |
+| `tools/build_agent_index.py` | Writes `agent-index/generated/` (maps split per area, guide section maps); `--check` in CI |
+| `tools/build_wiki.py` | Builds the GitHub wiki from docs (`--out DIR`), `--check` in CI; page list in `netcontrol/docs_catalog.py` |
+| `tools/coverage_gate.py` | Per-module coverage minimums over `coverage.json` |
+| `tools/upgrade_check.py` | Start the working tree on a DB made by an older ref (`--from-ref`) |
+| `tools/check_requirements_lock.py` | Locks cover `requirements.txt` / `requirements-cloud.txt` |
+| `tools/check_release_consistency.py` | `_FALLBACK_VERSION` == newest `## X.Y.Z` in CHANGELOG.md (== tag if given) |
+| `tools/migrate_sqlite_to_postgres.py` | Move a legacy SQLite `netcontrol.db` into Postgres (`--dry-run`, `--with-checksums`) |
+| `tools/retry_on_network_error.sh` | Retry a command up to 3x only on network errors (wraps pip-audit in CI) |
+
+Requirements: `requirements.txt` (runtime), `requirements-dev.txt` (test/lint tools; CI installs this),
+`requirements-cloud.txt` (AWS/Azure/GCP SDKs), hashed `requirements-lock.txt` / `requirements-cloud-lock.txt`
+(what the image installs), `requirements-pip.txt` (hashed pip pin). Dependabot (`.github/dependabot.yml`) covers
+pip, github-actions, npm (frontend), docker and docker-compose.
+
+## Versioning and release notes
+
+- Runtime version (`netcontrol/version.py`): `PLEXUS_VERSION` env → `VERSION` file at repo root →
+  `_FALLBACK_VERSION`. Git SHA from `PLEXUS_GIT_SHA`. Edge builds report `<fallback>+edge.<sha12>`.
+- Release = push tag `vX.Y.Z` on a commit CI passed; `release.yml` requires `_FALLBACK_VERSION` to equal the tag and
+  the first `## X.Y.Z` heading in `CHANGELOG.md`. Bump `VERSION` and `_FALLBACK_VERSION` together.
+- `CHANGELOG.md` format: `# Changelog`, then `## Unreleased`, then `## X.Y.Z - YYYY-MM-DD` sections, newest first.
+  Entries are single-line bullets: `- Area: ...` (e.g. `Configuration:`, `Dashboard:`, `IPAM:`), `- Fixed: ...`,
+  `- Security: ...`, `- Docs: ...`. Written for operators: what changed, what it was before, the API/env names
+  involved, and links to docs. New entries go under `## Unreleased`. No commit ids, no real environment data.
+- `## 1.0.0` is the first published release; the lower sections (0.1.0 to 1.1.0) are unpublished dev builds that
+  keep their old numbers, so headings are not in numeric order.
+- `RELEASE_NOTES.md` is an older free-form summary ("Unreleased changes after 1.0.2", `###` topic sections);
+  nothing checks it. `deploy/airgap/RELEASE_NOTES_v1.0.0.md` belongs to the air-gap bundle.
+
+## Gotchas
+
+- Docker Desktop creates a directory named `netcontrol.key` if the file is missing when the dev override mounts it;
+  the app then stops with "is a directory, not a key file".
+- `templates/run.py` does not read `.env`; source runs need `scripts/dev-env.*`. `.env` uses host `postgres`,
+  source runs use `127.0.0.1`.
+- A dependency added to `requirements.txt` without regenerating the locks passes tests but is missing from the image
+  (the update's new container fails to start).
+- The image removes pip and the SPA sources; nothing at runtime may shell out to pip or read `netcontrol/static/frontend/src`.
+- Changing `deploy/**`, `Dockerfile`, compose, `.env.example`, `requirements*.txt` or `netcontrol/version.py` runs
+  the long `airgap.yml` install test.
+- The CI Postgres service and the compose `postgres` image are pinned by separate digests; keep them in step.
+- Examples in docs/code use invented values only (`plexus.example.com`, `192.0.2.0/24`).

@@ -17,13 +17,15 @@ concurrency:
 jobs:
   # Decides which jobs a change needs. backend: any file outside the frontend
   # that is not Markdown. frontend: any file under netcontrol/static/frontend.
-  # Both are true when the workflow itself changes or when there is no base
-  # commit available to compare with.
+  # docs: an agent doc the repo rule check reads (agent-index/, a CLAUDE.md,
+  # a skill, AGENTS.md). All are true when the workflow itself changes or
+  # when there is no base commit available to compare with.
   changes:
     runs-on: ubuntu-latest
     outputs:
       backend: ${{ steps.diff.outputs.backend }}
       frontend: ${{ steps.diff.outputs.frontend }}
+      docs: ${{ steps.diff.outputs.docs }}
     steps:
       - name: Checkout (full history)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,15 +41,21 @@ jobs:
             echo "No base commit to compare with; running everything."
             echo "backend=true" >> "$GITHUB_OUTPUT"
             echo "frontend=true" >> "$GITHUB_OUTPUT"
+            echo "docs=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           files="$(git diff --name-only "$BASE" HEAD)"
           echo "$files"
           backend=false
           frontend=false
+          docs=false
           if printf '%s\n' "$files" | grep -qx '.github/workflows/ci.yml'; then
             backend=true
             frontend=true
+            docs=true
+          fi
+          if printf '%s\n' "$files" | grep -qE '^agent-index/|(^|/)CLAUDE\.md$|^\.claude/skills/|^AGENTS\.md$'; then
+            docs=true
           fi
           if printf '%s\n' "$files" | grep -q '^netcontrol/static/frontend/'; then
             frontend=true
@@ -55,9 +63,10 @@ jobs:
           if printf '%s\n' "$files" | grep -v '^netcontrol/static/frontend/' | grep -v '\.md$' | grep -q .; then
             backend=true
           fi
-          echo "backend=$backend frontend=$frontend"
+          echo "backend=$backend frontend=$frontend docs=$docs"
           echo "backend=$backend" >> "$GITHUB_OUTPUT"
           echo "frontend=$frontend" >> "$GITHUB_OUTPUT"
+          echo "docs=$docs" >> "$GITHUB_OUTPUT"
 
   secret-scan:
     runs-on: ubuntu-latest
@@ -85,7 +94,8 @@ jobs:
           ./gitleaks git --no-banner --redact .
 
   # On a change with no backend files (Markdown or frontend only) this job
-  # runs only the wiki check and the tests that read docs/ and the frontend
+  # runs only the wiki and agent index checks, the repo rule check when an
+  # agent doc changed, and the tests that read docs/ and the frontend
   # sources; everything else is skipped.
   build-test:
     needs: changes
@@ -219,6 +229,23 @@ jobs:
       # published) and no page links to a file that does not exist.
       - name: Wiki build check
         run: python tools/build_wiki.py --check
+
+      # agent-index/generated (the route, table and file maps and the guide
+      # section maps coding agents read) matches the code and the guides:
+      # rerun python tools/build_agent_index.py after adding or removing a
+      # file, route or table, or editing a guide. Runs on every change.
+      - name: Agent index check
+        run: python tools/build_agent_index.py --check
+
+      # Written repo rules checked by machine (tools/check_rules.py): no
+      # exception text from a broad except in a response, WebSocket session
+      # check before accept(), migration columns also in the base SCHEMA,
+      # unique migration numbers, agent docs naming only paths and code names
+      # that exist (doc-name) and staying under their size limits (doc-size).
+      # Stdlib only, under 20 seconds. Also runs on a docs-only change.
+      - name: Repo rule check
+        if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.docs == 'true'
+        run: python tools/check_rules.py
 
       # pip-audit queries pypi.org per package; a slow or dropped response is
       # retried (tools/retry_on_network_error.sh), a reported vulnerability is not.

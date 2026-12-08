@@ -314,6 +314,7 @@ async def evaluate_cdef(body: CdefEvaluateRequest):
     except Exception as exc:
         # Truncate to prevent leaking internal state on unexpected errors
         err_msg = str(exc)[:200]
+        # rules: allow exc-in-response -- pure arithmetic on the request body, no I/O
         raise HTTPException(400, f"Expression evaluation error: {err_msg}")
 
 

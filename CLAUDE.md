@@ -1,128 +1,69 @@
 # Claude Code Project Rules
 
-## Git workflow
+Short forms. The full text and reasons: `agent-index/agent-workflow.md`.
 
-- **Never commit changes.** Do not run `git commit` (or `git push`) under any
-  circumstances, even if asked to "finish up" or "ship it". All commits are made
-  by the user after they review the changes.
-- **Always provide a commit message.** After completing any change to the
-  repository, end your final summary with a ready-to-use commit message in a
-  code block so the user can review and commit without asking for one.
+## Agent index
 
-## Worker / reviewer model split
+- **Start at `agent-index/README.md`.** It routes each task to one guide and
+  to generated maps (routes with auth gates, tables, files, tests). Grep
+  `agent-index/generated/` instead of opening files; read guides and big files
+  by section (`agent-index/generated/sections/`, `python tools/outline.py <file>`).
+- **Check what is known** before "fixing": `agent-index/known-issues.md` and
+  `agent-index/generated/decisions.md`.
+- Folder `CLAUDE.md` files (rules) and `.claude/skills/` (change recipes) load
+  on their own.
+- **Verify** with `python tools/verify.py`: the CI checks for the changed
+  files, an index rebuild, and the docs that name them.
+- **Keep it true.** After adding, renaming or removing a file, route or table,
+  or editing a guide, rebuild the index (`verify.py` does it). A change that makes a guide, folder
+  rule or skill wrong fixes it in the same change. A user's correction on a repo
+  matter goes into the doc that caused it, not only memory. A bug left unfixed
+  goes in `agent-index/known-issues.md`.
 
-- **Fable 5.1 does small fixes directly.** The main session (Fable 5.1)
-  implements a task itself when it is small and well understood: a bug fix or
-  change touching roughly one to three files with a clear cause, a test
-  addition, a doc or config edit, a lint/type fix, or a follow-up correction to
-  a worker's output. Read the code, make the edit, run the targeted tests, and
-  report. Do not spin up a worker for work that takes a few minutes by hand;
-  the dispatch-and-review round trip costs more than it saves.
-- **Opus 5.5 does the large work.** Delegate to a subagent via the `Agent`
-  tool with `model: "opus"` when a task is big enough to justify the overhead:
-  a new feature, a multi-file refactor, a broad audit or research sweep, or
-  anything where the exploration itself is the bulk of the work. Use a
-  non-fork agent type (`general-purpose` or a task-specific type) — `fork`
-  ignores the `model` override and must not be used for worker tasks. Give
-  the worker a complete, self-contained prompt: the goal, relevant file
-  paths, constraints from this file, and the expected deliverable. Keep each
-  worker's scope narrow and tell it which test files to run; do not ask a
-  worker to run the whole suite.
-- **Fable 5.1 reviews worker output.** For every delegated task, read the
-  changed files, run the relevant tests/build, and check correctness, style
-  consistency, and scope creep. Fix issues directly when they are small, or
-  send the worker a follow-up with precise instructions for larger ones. Do
-  not hand work back to the user until the review is clean.
-- **Independent tasks run in parallel.** When a request splits into unrelated
-  large pieces, launch one Opus worker per piece in a single turn, then review
-  each result as it arrives. Do not serialize phases that can overlap.
-- **Keep verification proportionate.** Run the test files that cover the
-  change, not the full suite, unless the change is cross-cutting (the database
-  facade, migrations, conftest). Run a full suite at most once per task, and
-  never twice in one command.
+## Git
 
-## CI compliance
+- **Never `git commit` or `git push`**, even when asked to "finish up" or "ship
+  it"; the user commits. End every report of a repo change with a commit
+  message in a code block.
 
-- **Read the workflow before you change code.** `.github/workflows/ci.yml`
-  is the contract every change must pass. Before starting a task, read the
-  jobs that cover the files in scope (secret-scan, build-test, frontend) and
-  note the exact commands and flags they run: the `pytest` console script
-  (not `python -m pytest`), `ruff check`, `mypy netcontrol templates`,
-  `pip-audit`, `bandit`, the coverage gates, `npm audit`, `npm run lint`,
-  `npm run typecheck`, `npm test`, `npm run build`.
-- **Verify the way CI verifies.** Run the CI commands that cover the change
-  with the same flags and invocation CI uses, not a local variant that
-  happens to pass. A change is not done until those steps pass locally.
-  When a job cannot be reproduced (no Postgres, no gh auth), say so and use
-  the unauthenticated GitHub REST API for run, job, step, and annotation data.
-- **New features update CI.** When a change adds a dependency, a test
-  requirement (service, env var, system package, cloud SDK), a new package or
-  directory that lint/type/coverage steps should cover, or a new tool, update
-  `ci.yml` (and `requirements*.txt`, `tools/coverage_gate.py`, lock files)
-  in the same change. Tests that need something CI does not install must
-  `importorskip` it or the dependency must be added to CI; never leave a
-  test that can only pass on the dev box.
-- **Fix CI failures at the root.** On a reported Actions failure, identify
-  the exact failing step first (jobs API or annotations), reproduce it
-  locally, and assume several steps may be broken at once since the job
-  stops at the first failure. Do not loosen a gate, ignore a rule, or skip a
-  check to make a job green unless the user asks for that.
-- **Workers inherit this rule.** Every delegated worker prompt names the CI
-  steps that cover its scope and the exact commands to run before reporting.
+## Workers
+
+- The main session makes small, well-understood changes (about 1-3 files)
+  itself. Large work (a feature, a multi-file refactor, an audit) goes to an
+  Opus worker through the Agent tool, never a fork; independent pieces run in
+  parallel. Review every worker's diff and run its tests before reporting.
+- A worker prompt is self-contained: goal, files, the area guide, the CI
+  commands to run, the reuse rule with the shared modules, the no-live-data
+  rule, and the vendor parity standard where it applies.
+
+## CI
+
+- `.github/workflows/ci.yml` is the contract. Run the CI steps covering the
+  change as CI runs them (the `pytest` console script, `ruff check`,
+  `mypy netcontrol templates`, the frontend lint, typecheck, test and build
+  scripts), on the covering test files only. Say which jobs could not run here.
+- A new dependency, service, env var, directory or tool updates `ci.yml` (and
+  requirements, `tools/coverage_gate.py`, lock files) in the same change. Fix
+  failures at the root; never loosen a gate unless the user asks.
 
 ## Code reuse
 
-- **Search before you write.** Before adding a helper, parser, validator,
-  formatter, or client wrapper, grep the codebase for an existing one that
-  does the same job (`netcontrol/`, `routes/`, `templates/`, and the
-  frontend `src/`). If one exists, import and reuse it, or extend it with a
-  parameter; do not write a second copy. Prefer reusing an existing helper
-  over duplication, even when the new copy would be shorter.
-- **Share, don't copy.** When the same logic is needed in two or more
-  modules, put it in one shared place (an existing utility module, a common
-  base class, or a new small module under the nearest shared package) and
-  import it from both. The same applies to the frontend: shared hooks,
-  components, and utilities live in one place and are imported, not pasted.
-- **Fix duplication you touch.** When a change lands in code that already
-  duplicates logic found elsewhere, consolidate the copies as part of the
-  change if it is small and safe. If consolidation is too large for the
-  task, leave the code as is and call out the duplication in the summary.
-- **Workers inherit this rule.** Every delegated worker prompt must include
-  the reuse rule and name the shared modules relevant to its scope, and the
-  reviewer checks worker output for duplicated code before accepting it.
+- Grep `netcontrol/`, `routes/`, `templates/` and the frontend `src/` for a
+  helper before writing one; extend it rather than copy it. Logic needed twice
+  lives in one shared module. Consolidate duplication you touch when small;
+  otherwise name it in the report.
 
 ## No real environment data in the repo
 
-- **Never write live data into repository files.** Code, tests, samples,
-  fixtures, docs, comments and commit messages must not contain anything
-  read from the user's real environment: public or private IPs, hostnames,
-  FQDNs, server/instance/site/user names, emails, account, tenant or
-  resource IDs (AWS `i-`/`sg-`/`vpc-`, Azure, Cato, Meraki), rule or policy
-  names, or company names. This applies even when quoting a live trace or
-  query result as a "real example".
-- **Use invented data instead.** Samples and examples use made-up names and
-  the documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`,
-  `203.0.113.0/24`, `2001:db8::/32`, `example.com`). Live data may be read
-  to diagnose an issue, but it stays in the conversation and the scratchpad.
-- **Check before reporting.** After a change, grep the changed and new
-  files for the live identifiers seen in the session and replace any hits.
-- **Workers inherit this rule.** Every delegated worker prompt that shares
-  live data for context must say that none of it may appear in the repo.
+- Code, tests, fixtures, docs, comments and commit messages never hold
+  anything from the user's real environment: IPs, hostnames, FQDNs, site, user,
+  rule or company names, emails, account, tenant or resource IDs. Use invented
+  names and `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`,
+  `example.com`. Live data stays in the conversation and the scratchpad; grep
+  the changed files for it before reporting.
 
 ## Vendor monitoring parity
 
-- **One bar for every vendor.** Availability/SLA and software/CVE monitoring
-  must cover every supported vendor the same way, with Cisco, Cato, AWS and
-  Azure as the priority set. The full standard is the "Vendor Monitoring
-  Parity Standard" section of `AGENTS.md`; the per-vendor state of coverage
-  is `docs/vendor-monitoring-coverage.md`.
-- **Server-side, persisted, alerting.** SLA targets are evaluated on the
-  server into `monitoring_alerts` and notification channels, never only in
-  the browser; availability state and rollups are persisted beyond raw-poll
-  retention; every platform with a version has an advisory source or a
-  documented gap.
-- **Same-change updates.** A change that adds or alters a vendor integration
-  updates its status extractor, version classifier, advisory source, sample
-  based tests, per-vendor doc and the coverage matrix in the same change.
-  Worker prompts that touch monitoring, SLA, software or an integration name
-  this rule and the matrix.
+- Monitoring, SLA, software and integration work meets the "Vendor Monitoring
+  Parity Standard" in `AGENTS.md`: rules in `netcontrol/integrations/CLAUDE.md`,
+  per-vendor state in `docs/vendor-monitoring-coverage.md`.

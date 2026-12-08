@@ -42,6 +42,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   override componentDidCatch(error: Error, info: ErrorInfo) {
+    // eslint-disable-next-line no-console -- the one place a render crash is reported; it has no other sink
     console.error('Unhandled UI error:', error, info.componentStack);
   }
 

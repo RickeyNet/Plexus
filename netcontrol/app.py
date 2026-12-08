@@ -2341,8 +2341,8 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("credentials"))],
 )
 # Secret Variables - encrypted key-value store for template substitution
-# List/names endpoints need auth only (template editor autocomplete);
-# create/update/delete enforce admin inside the route handlers.
+# Every handler (list, names, get, create, update, delete) is admin only;
+# admin_session() is checked inside each handler, the mount adds sign-in.
 app.include_router(
     secret_variables_router,
     dependencies=[Depends(require_auth)],

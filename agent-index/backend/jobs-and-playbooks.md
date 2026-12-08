@@ -1,0 +1,91 @@
+# Jobs, playbooks, secrets, credentials and device drivers
+
+Read this when you touch the job queue, job output/streaming, `{{secret.NAME}}` resolution or
+redaction, credentials/encryption, a playbook in `templates/playbooks/`, the Ansible backend, or a
+Netmiko driver in `netcontrol/drivers/`. User docs: `docs/jobs.md`, `docs/writing-playbooks.md`,
+`docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Routes: grep
+[../generated/api-routes/](../generated/api-routes/README.md) for `/api/jobs`.
+
+## Key files
+
+| File | What it owns |
+|---|---|
+| `netcontrol/routes/jobs.py` | Launch/cancel/retry/rerun/priority/approve routes, the queue (`_process_job_queue`), job start (`_start_queued_job`), runners (`_run_job`, `_run_ansible_job`), event writer, output scrubber, WebSocket `/ws/jobs/{job_id}` |
+| `routes/db/jobs.py` | `create_job`, `start_job`, `finish_job`, `cancel_job`, `add_job_event(s)`, `get_queued_jobs`, `reap_orphaned_running_jobs`, `delete_expired_jobs`, scope conditions |
+| `routes/runner.py` | `BasePlaybook`, `LogEvent`, `@register_playbook`, `execute_playbook`, `HostOutcomes`, `STATUS_*` |
+| `templates/playbooks/` | Built-in Python playbooks; `__init__.py` imports every non-`_` module; `_common.py` device-session plumbing |
+| `routes/ansible_runner_backend.py` | `execute_ansible_playbook`, inventory build, `_DEVICE_TYPE_MAP` (Netmiko type → Ansible network_os), temp run dirs |
+| `routes/secret_resolver.py` | `{{secret.NAME}}` resolution, `usable_by` rules, `SecretScrubber` |
+| `netcontrol/job_inputs.py` | Typed playbook inputs (`parameters_schema` types), secret inputs, launcher permissions |
+| `routes/crypto.py` | AES-256-GCM `encrypt`/`decrypt` (legacy Fernet decrypt), `derive_key`, key file |
+| `netcontrol/routes/credentials.py`, `netcontrol/routes/secret_variables.py` | Credential and secret-variable CRUD |
+| `netcontrol/drivers/` | Per-vendor `Driver` classes + registry |
+| `netcontrol/routes/playbooks.py` | Playbook CRUD, `write_playbook_file`, `sync_playbooks_from_registry`, `effective_input_schema` |
+
+## Job lifecycle
+
+1. `POST /api/jobs/launch` (`launch_job`): checks feature/playbook permission, object scope (all targets writable), credential access, secret-use rights; `db.create_job(...)` stores status `queued` (or `pending_approval` when the playbook needs approval; `approve`/`deny` need `jobs.approve`, a different approver). A template's text digest is pinned in `template_sha256`.
+2. `_process_job_queue()` (serialised by `_queue_dispatch_lock`) starts jobs while `db.get_running_job_count() < APP_MAX_CONCURRENT_JOBS` (default 4), in queue order, skipping jobs waiting on `depends_on`, failing jobs whose dependency did not succeed.
+3. `_start_queued_job`: re-validates everything against the **stored launcher** (`launched_by`): playbook still allowed, credential via `shared.require_credential_access(submitter_username=...)` then `device_login(cred)` (decrypts), managed-target address confirmation, template unchanged, secrets resolved (`resolve_secret_bodies(..., user=launcher)`), secret inputs (`job_inputs.resolve_secret_inputs`). Any failure → `_fail_queued_job` with a message that names no secret.
+4. Python playbook → `_run_job` → `execute_playbook(pb_class, hosts, credentials, template_commands, dry_run, on_event, parameters=..., template_by_device_type=...)`; Ansible (`playbook["type"] == "ansible"`) → `_run_ansible_job` → `execute_ansible_playbook` (runs on the `ansible` executor pool).
+5. Each event: `_JobOutputScrubber.scrub` → `_JobEventWriter.enqueue` (batched `db.add_job_events`, `APP_JOB_EVENT_BATCH_SIZE`/`APP_JOB_EVENT_FLUSH_SECONDS`) → `_broadcast_to_job_sockets`.
+6. End: `db.finish_job(status, hosts_ok, hosts_failed, ...)`, `job_complete` frame, SNMP re-probe of changed hosts; the task's done-callback kicks the queue again.
+7. Boot: `reap_and_resume_jobs()` fails orphaned `running` jobs and drains `queued`. Shutdown: `drain_running_jobs()` waits `APP_SHUTDOWN_JOB_GRACE_SECONDS` (15), never cancels. Retention: `delete_expired_jobs` from `_job_retention_cleanup_loop`.
+
+Status values: `queued`, `pending_approval`, `running`, `success`, `partial`, `failed`, `cancelled`. `HostOutcomes` decides success/partial/failed from events: a host failed if any `error` event names it; finished if a `success` event contains `Finished processing`.
+
+## Output streaming and redaction (two layers)
+
+| Layer | Where | What |
+|---|---|---|
+| Secret values | `_JobOutputScrubber` (one `SecretScrubber` per job) | Masks every resolved `{{secret.*}}` value, secret input, and the credential password/enable secret, plus their encodings (`redaction_forms`: base64, URL, hex, JSON-escaped, per line), case-insensitive, also across event boundaries (`feed`/`flush`). Applied **before storing**, so stored output never holds them. Values shorter than `MIN_REDACT_LENGTH` (4) are not masked |
+| Device-config secrets | `StreamRedactor` / `redact_log_events` (`netcontrol/mcp/redact.py`) | Applied **on read** for viewers without raw-config rights (`_reads_raw_output`, rule of `config_visibility`) |
+
+- WebSocket `websocket_job`: session check (`verify_ws_session`), `jobs` feature, scope (`job_visible`), owner-or-admin, all before `accept()`; replays the last `_WS_HISTORY_REPLAY_LIMIT` (2000) lines, then live frames, then `{"type": "job_complete"}`. Full log: `GET /api/jobs/{id}/events`. Limited by `shared.LIVE_STREAMS`.
+- `redact_secrets_in_text` only hides `{{secret.*}}` tokens (for logging templates), not values.
+
+## Secrets and credentials
+
+- `{{secret.NAME}}` (`_SECRET_RE`) resolves from `secret_variables` (encrypted value or an external secrets-provider reference). `usable_by` rule (`secret_rule`, `may_use_secret`): a secret the user may not use reads as missing. Saving text that references secrets: `require_usable_secret_references(request, texts)`.
+- Entry points: `resolve_secrets(lines, redact=..., user=...)`, `resolve_secret_bodies(bodies, user=...)` (values to scrub = values substituted), `build_redaction_set`, `has_secret_references`, `extract_secret_names`, `redact_values`.
+- Credentials: `password`/`secret` stored as `routes.crypto.encrypt(...)` output; read only via `shared.require_credential_access` (personal credentials strictly per owner, admin does not override; service credentials with `allow_service=True`) and `shared.device_login(cred)`. Never return decrypted values; `decrypt` raises `RuntimeError` with a user-safe message on key mismatch.
+- Key: `netcontrol.key` at repo root (`APP_ENCRYPTION_KEY_FILE`). `derive_key(purpose)` for keyed hashes; never use the raw key elsewhere.
+
+## Playbooks
+
+- A Python playbook = `@register_playbook class X(BasePlaybook)` with `filename` (must equal the module file name), `display_name`, `description`, `tags`, `requires_template`, `parameters_schema` (types in `netcontrol/job_inputs.py`), `supports_dry_run`, optional `host_concurrency`; `async def run(self, hosts, credentials, template_commands=None, dry_run=True)` is an async generator of `LogEvent`s.
+- Inside `run`: `self.run_hosts_concurrently(hosts, worker)` (bounded by `APP_PLAYBOOK_HOST_CONCURRENCY`, default 5; a raising worker fails only its host); per device `run_device_session(self, ip, hostname, device_type, credentials, work)` from `_common.py` (connect, enable, heartbeat, opt-in session log via `SESSION_INPUTS`); `session.configure(lines)`, `session.save()`; `self.commands_for_host(host, template_commands)` picks the per-device-type template variant; `get_driver(device_type)` for vendor commands. Log with `self.log_info/success/warn/error(msg, host=hostname)`; end each host with `log_success("Finished processing ...", host=...)`.
+- Registration: `netcontrol/app.py` and `routes/seed.py` import `templates.playbooks`; `GET /api/playbooks` runs `sync_playbooks_from_registry()` to add DB rows for new registry entries. `BUILTIN_PLAYBOOK_FILES` can never be overwritten via the API; API-written playbooks (admin only) go through `write_playbook_file`.
+
+Steps to add a playbook: the `add-playbook-or-driver` skill (`.claude/skills/add-playbook-or-driver/SKILL.md`).
+
+## Device drivers (`netcontrol/drivers/`)
+
+- `Driver` (`base.py`) is stateless: methods return commands/parse output; I/O stays in callers. Unimplemented capabilities raise `DriverCapabilityError`; unknown types get `GenericDriver` (everything raises).
+- Class attrs: `device_types` (Plexus/Netmiko `hosts.device_type` strings), `vendor`, `display_name`, `cli`, `session_type` (Netmiko platform when different), `template_platform` (ntc-templates platform).
+- Capabilities: NetFlow (`build_netflow_config`), config capture (`capture_running_config_command`, `capture_full_config_command`, `save_config_commands`), routes, MAC/VLAN/interfaces/neighbors parsing, SNMPv3, `show_version_command`, serial/inventory, upgrade steps. Mixins: `CiscoStyleTables`, `CiscoShowInventory`.
+- Registry helpers: `get_driver`, `register_driver` (duplicate device_type raises), `supports_config_capture`, `supports_cli`, `session_platform`, `registered_device_types`.
+- Registered types: `cisco_ios`, `cisco_xe`, `cisco_xr`, `cisco_nxos(_ssh)`, `cisco_ftd`+`cisco_asa`, `arista_eos`, `juniper_junos`, `fortinet`, `paloalto_panos`, `aruba_aoscx`, `aruba_osswitch`/`aruba_procurve`/`hp_procurve`, `aruba_instant_on`, `netgear_prosafe`/`netgear_smart`/`netgear_ap`, `apc_ups`, `synology_dsm`.
+
+Steps to add a driver: the `add-playbook-or-driver` skill (`.claude/skills/add-playbook-or-driver/SKILL.md`).
+
+## Example consumer: config backups and drift
+
+- `netcontrol/routes/device_config.py::get_device_config` is the one capture path (one SSH session, plain + full config via the driver's commands, dedupe against the newest backup, one capture per host at a time, `max_age_seconds` reuse). Everything (backup policies, drift, compliance, deployments, upgrades) reads `config_backups` through it.
+- `netcontrol/routes/config_backups.py`: `_config_backup_loop` → `_run_config_backups_once` → `backup_host_outcome` (OPNsense via API, else SSH with the policy credential re-validated against `created_by` by `_policy_credential`). Read paths mask per `config_visibility`.
+- `netcontrol/routes/config_drift.py`: `_config_drift_check_loop` compares snapshots with baselines on stored text.
+
+## Reuse, don't rewrite
+
+`execute_playbook`, `BasePlaybook.run_hosts_concurrently`, `_common.run_device_session`/`DeviceSession`, `shared._open_netmiko_session`, `shared._run_show_command(s)`, `shared._capture_running_config`, `shared._push_config_to_device`, `device_config.get_device_config`, `shared.require_credential_access` + `device_login`, `secret_resolver.*`, `SecretScrubber`, `routes.crypto.encrypt/decrypt`, `job_inputs`, `queue_job_from_spec` (queue a job from code), `netcontrol.executors.run_long_blocking("ssh", fn, ...)`, `netcontrol/routes/background_jobs.py` (in-memory poll-style tasks that are not queue jobs).
+
+## Gotchas
+
+- Job-start failures are user-visible: never include secret names/values or `str(exc)` of a resolver error; use `_secret_failure`.
+- Everything is re-checked at start time against the launcher as they are now; a launch-time check alone is not enough.
+- Secret values shorter than 4 characters are not scrubbed; output a device transforms (hashing, wrapping) is not recognised.
+- `HostOutcomes` counts only events with `host=` set: un-named `error` events do not fail a host.
+- A playbook `filename` that differs from its module name breaks the DB ↔ registry link.
+- `_run_job` swallows exceptions into a `failed` status; a playbook should yield `error` events rather than raise.
+- Ad-hoc IP targets run as `device_type = "cisco_ios"`.
+- Driver methods must not do I/O; device-type strings must match `hosts.device_type` exactly.

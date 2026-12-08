@@ -1,0 +1,127 @@
+# Vendor integrations (`netcontrol/integrations/`)
+
+Read this when you touch a vendor API integration (Meraki, Cato, Cisco FDM/FMC,
+Panorama, Appgate, OPNsense, AWS, Azure, GCP), topology snapshots, the topology
+availability tracker, software/CVE tracking, vendor alert feeds, or when a change
+must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
+[../generated/backend-files/](../generated/backend-files/README.md); routes and gates in
+[../generated/api-routes/](../generated/api-routes/README.md); tables in
+[../generated/db-tables.md](../generated/db-tables.md).
+
+## Key files
+
+| Concern | File / symbol |
+|---|---|
+| Source CRUD, build job, scheduled collection, snapshot store, sample data, `/api/sources/*`, `/api/topology/path` | `netcontrol/routes/meraki_topology.py` (`_run_build`, `_store_snapshot`, `_SNAPSHOT_BUILDERS`, `CLOUDS`, `_availability_changed`, `cloud_availability_changed`, `run_scheduled_collections`) |
+| Merge snapshots into the one `/api/topology` graph | `netcontrol/integrations/meraki/unified.py` (`merge_meraki_into_graph`), `netcontrol/routes/topology.py` |
+| Shared snapshot format (reference normaliser) | `netcontrol/integrations/meraki/normalize.py` (`build_snapshot`, `status_snapshot`, `_STATUS_RANK`, `_UPLINK_STATUS`) |
+| Status vocabulary -> up/degraded/down/unknown | `netcontrol/integrations/availability.py` (`extract_entity_states`, `NODE_STATES`, `EDGE_STATES`, `METRIC_KEYS`, `_SITE_PROVIDERS`, `_edge_type`) |
+| Availability tracker (transitions, alerts, mutes) | `netcontrol/routes/topology_availability.py` (`record_snapshot_states`, `deliver_alert`), `routes/db/topology_availability.py` |
+| Topology SLA targets | `netcontrol/routes/topology_sla.py` (`evaluate_topology_sla_targets`) |
+| Down root cause of API entities | `netcontrol/routes/entity_root_cause.py`, `netcontrol/integrations/entity_dependencies.py` |
+| Status-only reads between collections | `netcontrol/routes/source_status.py`, `netcontrol/routes/cloud_status.py`, `routes/db/source_status.py` |
+| Cloud discovery (SDK calls) | `netcontrol/routes/cloud_collectors.py`, `netcontrol/routes/cloud_visibility.py`, `netcontrol/cloud_sdk.py` |
+| Software tracker | `netcontrol/integrations/software/versions.py`, `netcontrol/routes/software.py`, `routes/db/software.py` |
+| Advisory sources | `software/psirt.py` (Cisco openVuln), `netcontrol/routes/software_ghsa.py` (GitHub), `netcontrol/routes/opnsense_collection.py` (OPNsense audit), `software/cve_enrichment.py` + `netcontrol/routes/software_cve.py` (NVD/KEV), `integrations/os_cves/` (Linux packages), `software/lifecycle.py` + `netcontrol/routes/software_eol.py` (EoL) |
+| Vendor alert feeds | `netcontrol/routes/vendor_alerts.py` (`FeedProvider`, `register`), `cato_alerts.py`, `aws_alerts.py`, `azure_alerts.py`, `cloud_alert_feeds.py`; Meraki is separate: `netcontrol/routes/meraki_alerts.py` |
+| Device import from a source | `netcontrol/integrations/inventory_import.py`, `netcontrol/routes/source_import.py` |
+| Snapshot + source storage | `routes/db/meraki.py` (`meraki_orgs`, `meraki_topology_snapshots`; every provider, not only Meraki) |
+
+## Package shape (verified)
+
+| Package | client | collector | normalize | sample | Other |
+|---|---|---|---|---|---|
+| `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py` |
+| `cato/` | GraphQL `client.py` | yes (`read_sites`) | yes (+`status_snapshot`) | yes (`build_sample_raw`, feed events) | `events_feed.py`, `egress_check.py`, `shared_host_check.py`, `link_metrics.py` |
+| `fmc/`, `panorama/`, `appgate/` | yes | yes | yes | yes | `forwarding.py` |
+| `opnsense/` | yes | yes | yes | yes | `health.py` (poll metrics), `rules.py`, `filterlog.py`, `ids.py`, `certificates.py`, `ha.py` |
+| `aws/`, `azure/`, `gcp/` | none (SDK calls live in `netcontrol/routes/cloud_collectors.py`) | `collect.py` reshapes SDK output | yes | yes (`build_sample` etc.) | `reachability.py` (path trace), `alerts.py` (AWS/Azure), `link_metrics.py` |
+| `cisco_fdm/` | `FdmClient` | feeds the **inventory poll** (`monitoring._process_poll_result`), not a snapshot | yes | no | the odd one out |
+| `apc/`, `synology/` | SNMP readers used by the poll | - | - | - | see [monitoring.md](monitoring.md) |
+| `apps/` | `base.AppMonitor` per app, `APPS` registry | - | - | yes | app probes (Home Assistant, Jellyfin) |
+| `pathtrace/`, `software/`, `os_cves/` | engines, not vendors | | | | `anyconnect/` is an empty leftover (legacy key `anyconnect` -> `fmc`) |
+
+Top-level shared helpers: `http_common.py`, `availability.py`, `traffic.py`,
+`link_metrics.py`, `remote_users.py`, `cloud_services.py`, `cloud_alerts.py`,
+`inventory_import.py`, `entity_dependencies.py`, `dhcp_pools.py`, `safe_xml.py`.
+
+## Data flow: one collection
+
+```
+POST /api/sources/{id}/build | run_scheduled_collections (_source_collection_sync_loop)
+  -> _run_build: decrypt key (db.get_meraki_org_api_key) -> _collect_<vendor>(client) -> raw dict
+  -> builder = _SNAPSHOT_BUILDERS[provider]; snapshot = to_thread(builder, raw, inventory)
+  -> enrich_snapshot (inventory match) ; OPNsense: opnsense_collection.after_collection
+  -> _store_snapshot: apply_user_directory, record_collection_traffic,
+       db.create_meraki_snapshot, prune (10 kept), invalidate topology cache,
+       software.refresh_after_collection, _availability_changed:
+         topology_availability.record_snapshot_states -> transitions, metrics, alerts, root cause
+         dhcp_pools.record_snapshot_pools, wireless (Meraki), Cato egress / shared-host checks
+Cloud: cloud discovery stored -> cloud_availability_changed(provider) -> builds the snapshot
+  from stored cloud resources (CLOUDS entry, org_ref -1/-2/-3) -> same _availability_changed.
+Between collections: source_status loop -> vendor status_snapshot(base, fresh) ->
+  record_snapshot_states(..., status_read) (never stores a snapshot). Meraki, Cato, AWS, Azure only.
+```
+
+Snapshot contract (all providers): `schema`, `generated_at`, `org`, `summary`,
+`collection.errors` (warnings -> build status `partial`), `sites[]`, `nodes[]`
+(`id`, `kind`, `label`, `status` in the node vocabulary, `site`, `model`, `serial`,
+`ip`, `sections` kv tables, `inventory.host_id`, `forwarding`, `metrics`,
+`metric_samples`, `traffic`), `edges[]` (`a`, `b`, `kind`, `status`, `label`),
+optional `services[]`, `certificates`. An edge with no `status` is structural
+and is not tracked.
+
+## Software tracking
+
+- `PLATFORMS` in `versions.py`: one key per OS; `"psirt"` is the openVuln OSType or `None`.
+- Inventory hosts: `classify_host(device_type, model, raw_version)` via `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
+- Snapshots: `snapshot_platform(provider, node)` + `snapshot_devices(snapshot, provider)`; version is read from a node kv row named in `VERSION_ROW_KEYS` (`Firmware`, `Software`, `Socket version`, `Version`). Device key `snapshot_device_key` = `<provider>:<org_ref>:<serial|node id>`.
+- `refresh_software` (schedule, after each collection, Refresh button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> notification channels (not `monitoring_alerts`).
+- Advisory specs use `version_matches` grammar (`<17.6.5`, `17.9.*`); validate with `validate_version_spec`.
+
+## Vendor Monitoring Parity Standard: checklist
+
+Source: `AGENTS.md` "Vendor Monitoring Parity Standard"; per-vendor state:
+`docs/vendor-monitoring-coverage.md` (never claim coverage the code lacks).
+
+| Requirement | Where it is satisfied |
+|---|---|
+| Status vocabulary -> up/degraded/down/unknown | Normaliser emits node `status` in `_STATUS_RANK` words and edge status in `EDGE_STATES` words; extra entity kinds via `availability._edge_type`, `ha_entity_states`, `certificate_entity_states`, `services[]` |
+| Persisted state, transitions, outages, uptime % | Automatic once the snapshot reaches `record_snapshot_states` (`topology_entity_state`, `topology_availability_transitions`, `topology_uptime`) |
+| Latency/jitter/loss/traffic | Put `metrics` (`latency_ms`, `jitter_ms`, `loss_pct`, `in_bps`, `out_bps`), bucketed `metric_samples` (`link_metrics.edge_samples`) or a `traffic` block (`traffic.traffic_block`) on the node/edge |
+| Server-side SLA into `monitoring_alerts` / channels | Automatic: SLA targets with `provider` -> `topology_sla`; add the provider to `_TOPOLOGY_PROVIDER_RE` in `netcontrol/routes/monitoring.py` and `PROVIDER_LABELS` in `topology_availability.py` |
+| Faster-than-collection state | Optional: a `status_snapshot` + reader registered in `netcontrol/routes/source_status.py` |
+| Version classifier | `PLATFORMS`, `snapshot_platform`, `snapshot_devices` provider allow-list in `versions.py` |
+| Advisory source or documented gap | PSIRT key in `PLATFORMS`, a sync like `software_ghsa`, or a "Manual" row with reason in the coverage matrix |
+| Vendor alert feed (optional) | `FeedProvider` registered with `vendor_alerts.register` (see `cato_alerts.py`) |
+| Tests from `sample.py` | e.g. `tests/test_cato_topology.py` imports `cato.sample.build_sample_raw`; no SDK, no network |
+| Docs | `docs/<vendor>-topology.md`, register in `netcontrol/docs_catalog.py`, coverage matrix row |
+
+## Recipes: add a vendor, or a field to one
+
+Steps: the `add-vendor-integration` skill (`.claude/skills/add-vendor-integration/SKILL.md`).
+
+## Reuse, don't rewrite
+
+- HTTP client plumbing: `integrations/http_common.py`; XML: `safe_xml.parse_xml`; outbound guard: `netcontrol/routes/net_guard.py`.
+- Remote-user directories: `remote_users.apply_user_directory`; managed cloud services: `cloud_services.service_metadata` / `endpoint` / `service_sections`.
+- Tunnel traffic: `traffic.traffic_block`; bucketed vendor history: `link_metrics`.
+- Cloud alert keys and entity matching: `cloud_alerts.py`; feed sources: `cloud_alert_feeds.ScopeRun`.
+- boto3 sessions: `netcontrol/cloud_sdk.build_boto3_session` / `aws_account` (cached).
+- Alert delivery for non-host entities: `topology_availability.deliver_alert` (host alert or straight to channels).
+
+## Gotchas
+
+- Everything is "meraki"-named (`meraki_orgs`, `create_meraki_snapshot`, `MerakiOrgCreate`) but holds every provider; routes are `/api/sources/*`.
+- `routes/db/topology.py` is NOT API snapshots: it holds SNMP neighbor links, interfaces, STP, config baselines/backups/drift, compliance, risk and deployments.
+- Cloud snapshots are not stored per account: fixed `org_ref` `AWS_ORG_REF=-1`, `AZURE_ORG_REF=-2`, `GCP_ORG_REF=-3`, rebuilt from Cloud Visibility rows.
+- A first-seen entity is a baseline (no alert). An entity down behind another down entity raises none (root cause).
+- `record_snapshot_states` and the post-store hooks are best-effort: they log and never fail the build. Check logs, not job status.
+- Topology availability transitions are purged with the raw `retention_days` (`purge_topology_availability`), unlike host transitions (`sla_retention_days`); daily metric rollups do live `sla_retention_days`.
+- `snapshot_devices` returns nothing for AWS/Azure/GCP: clouds have no software tracking yet (documented gap).
+- Status reads exist only for Meraki, Cato, AWS, Azure (`source_status.py`); GCP, FMC, Panorama, Appgate, OPNsense change state per collection only.
+- `cisco_fdm` hosts are inventory hosts polled by `fdm_poll_loop`, not topology sources.
+- Legacy provider key `anyconnect` is read as `fmc` (`LEGACY_PROVIDERS`).
+
+Related: [monitoring.md](monitoring.md), [other-subsystems.md](other-subsystems.md) (path trace),
+[database.md](database.md), [../testing-and-ci.md](../testing-and-ci.md).

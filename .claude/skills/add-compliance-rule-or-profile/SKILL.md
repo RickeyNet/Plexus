@@ -1,0 +1,47 @@
+---
+name: add-compliance-rule-or-profile
+description: Use when adding a Plexus compliance rule type, a built-in compliance profile or rule, or a Meraki compliance check, or changing compliance scans, assignments, results or export.
+---
+
+# Add a compliance rule, profile or check
+
+## Inputs
+
+- `agent-index/backend/other-subsystems.md`: "Key files", "Gotchas, one per
+  subsystem" (`agent-index/generated/sections/backend-other-subsystems.md`).
+- Folder rules: `netcontrol/routes/CLAUDE.md`, `routes/db/CLAUDE.md`,
+  `routes/migrations/CLAUDE.md`, `netcontrol/integrations/CLAUDE.md`.
+- Code: `netcontrol/routes/compliance.py`, `routes/builtin_compliance_profiles.py`,
+  `netcontrol/integrations/meraki/compliance.py`, `netcontrol/routes/meraki_compliance.py`.
+
+## Steps
+
+1. Host rules: `_evaluate_rule` knows `must_contain`, `must_not_contain`
+   (line-anchored, a `no ...` line is not a match) and `regex_match` (RE2 via
+   `routes/user_regex.py`: no lookarounds or backreferences). A new type goes
+   there and in `validate_regex_rules` if it takes a pattern.
+2. Built-ins are tuples in `BUILTIN_PROFILES`. `routes/seed.py` creates them on
+   first install only; existing installs get them from
+   `load_builtin_compliance_profiles`, which updates by name. A fix to a
+   pattern users already hold needs a migration (see
+   `0080_compliance_builtin_patterns_re2.py`). Remediation commands and
+   examples use documentation ranges (192.0.2.0/24, example.com) only.
+3. Host scans read the config through `get_device_config` (a fresh Config
+   Backups record, else the device); `_evaluate_host_compliance` returns an
+   `error` result whose reason `scan_error_reason` reads. Bulk and scan-now
+   run as background jobs; storage is the compliance functions in
+   `routes/db/topology.py`.
+4. Meraki: a check is an evaluator registered with `@_check` in `CHECKS`,
+   reading payloads named in `ENDPOINTS`; add sample data to
+   `build_sample_compliance_raw`. Rules have type `meraki` and are skipped by
+   host scans. No remediation: the finding says what to change. Storage:
+   `routes/db/meraki_compliance.py`; export: `meraki/compliance_report.py`.
+5. Frontend: `src/pages/Compliance/` (`Compliance.tsx`, `MerakiTab.tsx`, modals)
+   and `src/api/compliance.ts`.
+6. Tests: `tests/test_compliance_rules.py` (evaluator, every built-in compiles),
+   `tests/test_compliance_scan_jobs.py` (patch `_evaluate_host_compliance`),
+   `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`
+   (catalog, sample org, API, export). Invented names only.
+7. Docs: `docs/compliance.md` or `docs/meraki-compliance.md` (check tables, API).
+
+Finish: `python tools/verify.py` (it rebuilds the agent index).

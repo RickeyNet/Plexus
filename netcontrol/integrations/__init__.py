@@ -6,6 +6,10 @@ auth tokens, and sessions - they talk to off-box / on-box management
 APIs and normalise the results into Plexus's existing tables so the
 monitoring, drift, topology, and compliance engines work unchanged.
 
-First integration: ``cisco_fdm`` (Cisco FTD managed on-box by Firepower
-Device Manager).
+One subpackage per vendor or cloud (``meraki``, ``cato``, ``cisco_fdm``,
+``fmc``, ``panorama``, ``appgate``, ``opnsense``, ``aws``, ``azure``,
+``gcp``; ``apc`` and ``synology`` read SNMP; ``apps`` checks applications
+over their HTTP APIs), plus shared parts: software and CVE tracking (``software``, ``os_cves``), path trace
+(``pathtrace``) and cross-vendor modules such as ``availability`` and
+``http_common``.
 """

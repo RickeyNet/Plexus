@@ -30,6 +30,40 @@ export default tseslint.config(
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
+      // Repo rules (CLAUDE.md / AGENTS.md "Security Rules",
+      // agent-index/conventions.md) enforced here so a break fails `npm run lint`.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+          message:
+            'Security rule: no dangerouslySetInnerHTML with user or API data (AGENTS.md "Security Rules"). ' +
+            'Render text through React; only server-sanitized HTML may use it, with a disable comment saying why.',
+        },
+      ],
+      'no-console': 'error',
+      // Requests go through src/api (apiRequest adds CSRF, session expiry and
+      // error parsing); pages and components call an api/ function instead.
+      'no-restricted-globals': [
+        'error',
+        {
+          name: 'fetch',
+          message: 'Call the server through src/api (apiRequest in src/api/client.ts), not raw fetch().',
+        },
+      ],
+    },
+  },
+  {
+    // The api layer owns fetch; tests stub fetch and may log.
+    files: ['src/api/**/*.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-restricted-globals': 'off',
+    },
+  },
+  {
+    files: ['src/**/*.test.{ts,tsx}'],
+    rules: {
+      'no-console': 'off',
     },
   },
 );

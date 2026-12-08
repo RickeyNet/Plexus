@@ -151,8 +151,9 @@ dmypy.json
 # IDE / Editors
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# Claude Code
-.claude/
+# Claude Code: local settings stay private; project skills are shared
+.claude/*
+!.claude/skills/
 
 # VSCode / Cursor
 .vscode/

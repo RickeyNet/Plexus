@@ -24,7 +24,7 @@ decision log in `docs/FRONTEND_MIGRATION.md` (archived migration plan).
 | Framework | React 19 |
 | Language | TypeScript (strict) |
 | Build | Vite 8 |
-| Routing | react-router-dom v7, mounted at the site root (no basename) |
+| Routing | react-router 8 (imports from `react-router`), mounted at the site root (no basename) |
 | Server state | TanStack Query v5 |
 | Charts | ECharts (wrapped in `src/lib/echart.tsx`) |
 | Styling | Legacy stylesheet `netcontrol/static/css/style.css` - no PatternFly, no Tailwind, no CSS-in-JS framework |
@@ -32,13 +32,13 @@ decision log in `docs/FRONTEND_MIGRATION.md` (archived migration plan).
 | Forms | Plain `useState` + native HTML `<input>/<select>/<textarea>` |
 | Confirm dialogs | `confirm()` / `alert()` from `useDialogs()` (`src/components/DialogProvider-context.ts`) |
 
-### Installed but currently unused
+### Not installed on purpose
 
-`zustand`, `react-hook-form`, `zod` are in `package.json` but **no file
-imports them.** Don't reach for them on a whim - if you need one,
-discuss it first and add a decision-log entry. The migration has so far
-not needed cross-page client state or schema validation; if you find
-yourself needing them, that's a real signal.
+There is no client state store, form library or schema validator
+(`zustand`, `react-hook-form`, `zod` were removed). Don't add one on a
+whim - if you need one, discuss it first and add a decision-log entry.
+The app has so far not needed cross-page client state or schema
+validation; if you find yourself needing them, that's a real signal.
 
 ---
 
@@ -97,7 +97,7 @@ Example from `App.tsx`:
 
 ```tsx
 import { useState } from 'react';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { Route, Routes, useLocation } from 'react-router';
 
 import { useAuthStatus } from '@/api/auth';
 import { Sidebar } from '@/components/Sidebar';
@@ -474,8 +474,10 @@ adding `react-hook-form` - but not before.
 
 ## Routing
 
-- Routes live in `App.tsx`'s `<Routes>` block. Add the page import at the
-  top, the route in the block, and a label entry to `BREADCRUMBS`.
+- Routes live in `App.tsx`'s `<Routes>` block. Add the page loader to
+  `src/lib/pageLoaders.ts`, its `lazy()` import at the top of `App.tsx`,
+  the route in the block, and a label entry to `LABELS` in
+  `src/lib/breadcrumbs.ts`.
 - Sidebar entries live in `components/Sidebar.tsx`. Each nav item has:
   - `to` - the route path
   - `feature` - backend feature key for per-user gating
@@ -509,7 +511,7 @@ keep page tabs in `useState` or in a `?tab=` query.
 - Route: one optional-segment route per page in `App.tsx`,
   `<Route path="/compliance/:tab?" element={<Compliance />} />`. Breadcrumbs
   for `/page/<tab>` fall back to the `/page` label; add an explicit
-  `BREADCRUMBS` entry only when the tab deserves its own.
+  `LABELS` entry in `src/lib/breadcrumbs.ts` only when the tab deserves its own.
 - State: `const [tab, selectTab] = usePathTab(base, TAB_KEYS, defaultTab, allowed)`
   from `@/lib/usePathTab`. It derives the tab from the path (pure helpers in
   `@/lib/tabPath`), navigates on select, and rewrites the URL with `replace`
@@ -584,21 +586,17 @@ log is for that.
 | Boolean prop / var | `isX`, `hasX`, `canX` | `isOpen`, `hasErrors`, `canExecute` |
 | Event handler prop | `onX` | `onClose`, `onExecuted`, `onShowCorrelation` |
 | Internal handler | `handleX` | `handleSubmit`, `handleExecute` |
-| Constant | `SCREAMING_SNAKE_CASE` | `MUTATION_METHODS`, `BREADCRUMBS` |
+| Constant | `SCREAMING_SNAKE_CASE` | `MUTATION_METHODS`, `PAGE_HOME` |
 
 ---
 
-## Testing (status: in progress)
+## Testing
 
-E2E tests with **Playwright** live at `tests/e2e/` (repo root, not
-under `frontend/`). They run against a real backend so they cover both
-React and any remaining legacy pages. See `tests/e2e/README.md` for how
-to run them locally and add a new spec.
-
-Component-level Vitest tests are *not* required on new ports yet, but
-write them when you're touching tricky pure logic (status maps, filter
-predicates, time formatters in `helpers.ts`). Co-locate as
-`<thing>.test.ts` next to the source.
+Frontend tests are **Vitest** only (`npm run test`); there is no browser
+end-to-end suite. Write them for tricky pure logic (status maps, filter
+predicates, time formatters in `helpers.ts`) and for component behavior
+worth pinning. Co-locate as `<thing>.test.ts` / `<Thing>.test.tsx` next
+to the source.
 
 ---
 

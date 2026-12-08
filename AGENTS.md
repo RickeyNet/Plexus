@@ -39,15 +39,17 @@ and IOS-XE upgrades via SNMP, Netmiko, and Ansible.
 - Never put `str(exc)` in HTTP error responses - use generic messages, log details server-side
 - Never use `dangerouslySetInnerHTML` with user/API data; let JSX escape it
 - Path operations must use `os.path.basename()` + `os.path.realpath()` confinement checks
-- Credential mutations require owner-or-admin check via `_can_modify()`
+- Credential mutations require the owner check via `_can_modify()` (owner or API token; admins do not get other users' personal credentials; service credentials have their own admin-only routes)
 - Secret variable mutations require admin role
 - WebSocket endpoints must validate session cookie before `websocket.accept()`
 
 ## Vendor Monitoring Parity Standard
 Every vendor Plexus supports must meet the same monitoring bar. "Supported" means an
-SSH/SNMP driver (`netcontrol/drivers/`: Cisco IOS/IOS XE/IOS XR/NX-OS/ASA/FTD, Juniper,
-Arista, Fortinet, PAN-OS), an API integration (`netcontrol/integrations/`: Meraki, Cato,
-Cisco FDM, Cisco FMC, Panorama, Appgate, OPNsense, AWS, Azure, GCP), or a cloud collector. Priority
+SSH/SNMP driver (`netcontrol/drivers/`: Cisco IOS/IOS XE/IOS XR/NX-OS, Cisco FTD (also
+serves ASA), Juniper, Arista, Fortinet, PAN-OS, Aruba, Netgear, APC, Synology), an API
+integration (`netcontrol/integrations/`: Meraki, Cato, Cisco FDM, Cisco FMC, Panorama,
+Appgate, OPNsense, AWS, Azure, GCP; APC and Synology add SNMP collection, and `apps`
+checks applications over their own HTTP APIs), or a cloud collector. Priority
 vendors are Cisco, Cato, AWS and Azure; a gap there is a bug, not a backlog item.
 
 - **Availability and SLA.** Every device, site, link, tunnel or cloud connection the
@@ -78,11 +80,19 @@ vendors are Cisco, Cato, AWS and Azure; a gap there is a bug, not a backlog item
 
 ## Development
 - Windows dev machine, Linux deployment target
-- No bash available - use `cmd` or PowerShell for shell commands
-- Tests: `pytest` with `pytest-asyncio`, coverage gate at 30%
-- Full suite is slow serially (~18 min); use `pytest -n auto` (pytest-xdist) for ~4 min runs
-- Linting: `ruff`, type checking: `mypy`, security: `bandit` + `pip-audit`
-- CI: GitHub Actions with CodeQL scanning
+- Shells: PowerShell 7 and Git Bash
+- Tests: `pytest` with `pytest-asyncio` on Postgres; coverage gate of 30% overall plus per-file minimums in `tools/coverage_gate.py`
+- Full suite is slow; run only the test files that cover a change locally (CI runs `pytest -n auto`)
+- Linting: `ruff`, type checking: `mypy`, security: `bandit` + `pip-audit`, secret scan: gitleaks
+- CI: GitHub Actions (`.github/workflows/ci.yml`)
+
+## Agent Index
+- Start with `agent-index/README.md`: a short map that routes each kind of task to one area guide, plus generated maps of every API route (with its auth gate), table, source file and test file under `agent-index/generated/`, and each guide's headings with line ranges under `agent-index/generated/sections/`
+- Grep the generated maps instead of reading them whole
+- Check `agent-index/known-issues.md` (tracked bugs and stale docs) and `agent-index/generated/decisions.md` (deliberate choices) before reporting or "fixing" something
+- Folder rules live in a `CLAUDE.md` in each high-risk folder (`routes/migrations/`, `routes/db/`, `netcontrol/routes/`, `netcontrol/integrations/`, `netcontrol/drivers/`, `templates/playbooks/`, `netcontrol/static/frontend/`); step-by-step recipes are in `.claude/skills/*/SKILL.md`. Read the ones for the folder you change
+- `python tools/outline.py <file>` outlines a large file with line ranges; `python tools/verify.py` runs the CI checks covering the changed files
+- After adding, renaming or removing a file, route or table, run `python tools/build_agent_index.py` (CI runs `--check`); fix a hand-written guide in the same change when the change makes it wrong
 
 ## File Size Warning
-- `routes/database.py` is ~8,700 lines - use offset/limit when reading
+- `routes/database.py` is ~4,000 lines (most of it the base `SCHEMA`; queries live in `routes/db/*.py`) - use offset/limit when reading; `agent-index/generated/backend-files/` flags the other large files

@@ -248,11 +248,15 @@ SAMPLE_AZURE_NAME = "Sample Azure Subscription (demo data)"
 SAMPLE_GCP_NAME = "Sample GCP Project (demo data)"
 # Marks the demo AWS, Azure and GCP accounts, which scheduled discovery leaves alone.
 SAMPLE_AWS_AUTH_TYPE = "sample"
-# The demo FMC address: a documentation range, never contacted.
+# The demo manager addresses are never contacted. They are private on purpose:
+# they belong to the invented internal addressing of the demo data set (the
+# FMC is a VM in the sample AWS VPC, ``aws/sample.py``, at this address; the
+# Panorama and Appgate samples and their tests use the same addresses).
+# The demo FMC address.
 SAMPLE_FMC_URL = "https://10.210.2.20"
-# The demo Panorama address: never contacted.
+# The demo Panorama address.
 SAMPLE_PANORAMA_URL = "https://10.210.2.30"
-# The demo Appgate Controller's admin address (its own interface): never contacted.
+# The demo Appgate Controller's admin address (its own interface).
 SAMPLE_APPGATE_URL = "https://10.160.1.10:8443"
 
 PROVIDER_MERAKI = "meraki"
