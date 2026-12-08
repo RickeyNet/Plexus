@@ -243,6 +243,51 @@ def test_module_problems_provisioned_in_chassis_standby_is_healthy() -> None:
     assert upgrades._module_problems(state, _TARGET) == []
 
 
+_ONE_SUP = (
+    "Only one supervisor detected (slot 3); a C9407R needs two for redundancy - "
+    "the second supervisor slot is empty or not recognised"
+)
+
+
+def test_module_problems_single_supervisor_modular_chassis() -> None:
+    assert upgrades._module_problems(_parsed(_single_sup())) == [_ONE_SUP]
+    # Two supervisors with a standby are the normal design.
+    assert upgrades._module_problems(_parsed(_chassis())) == []
+    # Without a Chassis Type line the wording stays generic.
+    state = _parsed(_single_sup())
+    state["chassis_type"] = None
+    assert upgrades._module_problems(state) == [_ONE_SUP.replace("a C9407R", "a modular chassis")]
+
+
+def test_module_problems_single_supervisor_svl_and_stack_not_flagged() -> None:
+    # StackWise Virtual: one supervisor per chassis is the normal design.
+    svl = {
+        "modular": True,
+        "modules": [
+            {"chassis": 1, "slot": 3, "status": "ok", "supervisor": True, "role": "active"},
+            {"chassis": 2, "slot": 3, "status": "ok", "supervisor": True, "role": "standby"},
+        ],
+    }
+    assert upgrades._module_problems(svl) == []
+    stack = _parsed(
+        "Switch  Ports    Model                Serial No.   MAC address     Hw Ver.       Sw Ver.\n"
+        "------  -----   ---------             -----------  --------------  -------       --------\n"
+        " 1       41     C9300-48P             FOC0000X001  0000.5e00.5344  V02           17.15.04\n"
+    )
+    assert stack["modular"] is False
+    assert upgrades._module_problems(stack) == []
+
+
+def test_module_problems_baseline_single_supervisor_is_exempt() -> None:
+    # Activated knowingly with one supervisor: not failed for it after the reload.
+    baseline = _parsed(_single_sup())
+    assert upgrades._module_problems(_parsed(_single_sup(_TARGET)), _TARGET, baseline) == []
+    # A second supervisor that was there before and is gone now is reported.
+    problems = upgrades._module_problems(_parsed(_single_sup(_TARGET)), _TARGET, _parsed(_chassis(with_lc2=False)))
+    assert _ONE_SUP in problems
+    assert "Slot 4 (C9400-SUP-1) was present before the reload and is missing now" in problems
+
+
 # ── Pre-activate module gate ────────────────────────────────────────────────
 
 
@@ -265,6 +310,29 @@ async def test_module_gate_dead_second_supervisor_blocks_simplex_chassis(_patche
     assert _activate_cmds(conn) == []
     _, err = _final_verify_state(_patched["db"])
     assert "2 supervisors installed but none is in the standby role" in err
+
+
+@pytest.mark.asyncio
+async def test_module_gate_single_supervisor_blocks_activate(_patched) -> None:
+    # One supervisor pulled: show redundancy says Simplex, so only the
+    # module table shows the chassis is short a supervisor.
+    conn = _ChassisConn(["17.15.04"], [_SIMPLEX], {"show module": [_single_sup()]})
+    await _activate(_patched, conn)
+    assert _activate_cmds(conn) == []
+    _, err = _final_verify_state(_patched["db"])
+    assert err.startswith(f"Module check failed: {_ONE_SUP}")
+
+
+@pytest.mark.asyncio
+async def test_allow_degraded_chassis_single_supervisor_warns_and_commits(_patched) -> None:
+    conn = _ChassisConn(
+        ["17.15.04", _TARGET, _TARGET], [_SIMPLEX], {"show module": [_single_sup(), _single_sup(_TARGET)]}
+    )
+    await _activate(_patched, conn, {"allow_degraded_chassis": True})
+    assert _activate_cmds(conn) == ["install activate prompt-level none"]
+    assert any(m.startswith(f"Proceeding despite: {_ONE_SUP}") for m in _messages(_patched, "warn"))
+    assert "install commit" in conn.commands
+    assert _final_status(_patched["db"], "verify_status") == "completed"
 
 
 @pytest.mark.asyncio
@@ -428,7 +496,8 @@ async def test_single_sup_modular_chassis_gets_wide_windows(monkeypatch: pytest.
     conn = _ChassisConn(
         ["17.15.04", _TARGET, _TARGET], [_SIMPLEX], {"show module": [_single_sup(), _single_sup(_TARGET)]}
     )
-    await _activate(_patched, conn)
+    # One supervisor blocks the activate unless the operator allows it.
+    await _activate(_patched, conn, {"allow_degraded_chassis": True})
     assert seen["max_wait"] == upgrades.REDUNDANT_VERIFY_WAIT
     infos = _messages(_patched, "info")
     assert (
@@ -488,6 +557,15 @@ async def test_verify_logs_chassis_summary(_patched) -> None:
     assert "Modules: 4 ok, all on 17.15.05; standby supervisor STANDBY HOT" in _messages(_patched, "info")
 
 
+@pytest.mark.asyncio
+async def test_verify_single_supervisor_only_warns(_patched) -> None:
+    conn = _ChassisConn([_TARGET], [_SIMPLEX], {"show module": [_single_sup(_TARGET)]})
+    _patched["holder"]["conn"] = conn
+    await upgrades._device_verify(campaign_id=1, dev=_DEV, credentials={}, image_map={}, options={})
+    assert _final_status(_patched["db"], "verify_status") == "completed"
+    assert f"Module check: {_ONE_SUP}" in _messages(_patched, "warn")
+
+
 # ── Health check (Prestage) ─────────────────────────────────────────────────
 
 
@@ -513,6 +591,15 @@ async def test_health_check_passes_healthy_chassis() -> None:
     conn = _ChassisConn(["17.15.04"], [_DUPLEX_HOT], {"show module": [_chassis()]})
     passed, warnings = await upgrades._health_check(conn, "192.0.2.10", device_type="cisco_xe")
     assert passed is True and warnings == []
+
+
+@pytest.mark.asyncio
+async def test_health_check_single_supervisor_warns_without_failing() -> None:
+    # Prestage shows it before the window; the Activate gate decides.
+    conn = _ChassisConn(["17.15.04"], [_SIMPLEX], {"show module": [_single_sup()]})
+    passed, warnings = await upgrades._health_check(conn, "192.0.2.10", device_type="cisco_xe")
+    assert passed is True
+    assert warnings == [_ONE_SUP]
 
 
 # ── Flash space ─────────────────────────────────────────────────────────────

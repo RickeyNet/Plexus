@@ -2569,6 +2569,36 @@ def _supervisors_without_standby(modules: list[dict]) -> int:
     return 0
 
 
+def _single_supervisor_problem(state: dict | None, baseline: dict | None = None) -> str | None:
+    """The problem text when a modular chassis shows only one supervisor.
+
+    A 9400/9600 chassis is deployed with two supervisors; with one,
+    ``show redundancy`` reports Simplex and the chassis would otherwise
+    pass as a healthy standalone.  A StackWise Virtual pair (modules
+    carry a chassis number) normally has one supervisor per chassis and
+    is not flagged.  With ``baseline``: a chassis that already had one
+    supervisor then is not flagged again.
+    """
+
+    def _lone_supervisor(st: dict | None) -> dict | None:
+        if not st or not st.get("modular"):
+            return None
+        modules = st.get("modules") or []
+        if any(m.get("chassis") is not None for m in modules):
+            return None
+        supervisors = [m for m in modules if m.get("supervisor")]
+        return supervisors[0] if len(supervisors) == 1 else None
+
+    sup = _lone_supervisor(state)
+    if sup is None or _lone_supervisor(baseline) is not None:
+        return None
+    chassis = (state or {}).get("chassis_type") or "modular chassis"
+    return (
+        f"Only one supervisor detected (slot {sup.get('slot')}); a {chassis} needs two for redundancy - "
+        "the second supervisor slot is empty or not recognised"
+    )
+
+
 def _module_problems(
     state: dict | None, expected_version: str | None = None, baseline: dict | None = None
 ) -> list[str]:
@@ -2578,6 +2608,8 @@ def _module_problems(
     - two or more supervisors but none in the standby role (a dead second
       supervisor makes ``show redundancy`` report Simplex, so the chassis
       would otherwise pass as standalone);
+    - a modular chassis (not a StackWise Virtual pair) with only one
+      supervisor (``_single_supervisor_problem``);
     - with ``expected_version``: a module on another release;
     - with ``baseline`` (the state before the reload): a module present
       then and missing now.  A module already unhealthy in the baseline
@@ -2606,6 +2638,9 @@ def _module_problems(
     supervisors = _supervisors_without_standby(modules)
     if supervisors and not _supervisors_without_standby(base_modules):
         problems.append(f"{supervisors} supervisors installed but none is in the standby role")
+    single = _single_supervisor_problem(state, baseline)
+    if single:
+        problems.append(single)
     present = {_module_key(m) for m in modules}
     for mod in base_modules:
         if _module_key(mod) not in present:
@@ -4953,6 +4988,12 @@ async def _device_verify(campaign_id, dev, credentials, image_map, options):
             problems, modules, red = await _chassis_outstanding(
                 conn, device_type, expected_version=expected_version, standby="if_redundant"
             )
+            # A lone supervisor is a deployment gap, not an upgrade fault:
+            # the Activate gate already decided on it, so only warn here.
+            single = _single_supervisor_problem(modules)
+            if single and single in problems:
+                problems.remove(single)
+                await _emit(campaign_id, dev_id, "warn", f"Module check: {single}", host=ip)
             if problems:
                 await _fail_upgrade_device(
                     campaign_id,
@@ -5368,13 +5409,17 @@ async def _health_check(conn, hostname, device_type="cisco_xe", issu=False):
 
     # Line cards and supervisors: ``show redundancy`` cannot see a second
     # supervisor that never booted, and a line card that is not ``ok`` now
-    # will not be after the reload either.
+    # will not be after the reload either.  A lone supervisor is only a
+    # warning here: the Activate gate blocks it (``allow_degraded_chassis``
+    # lets it through), and prestage should not stop on it.
     modules, note = await _read_upgrade_show(conn, device_type, "upgrade_module_show_command", "parse_module_state")
     if note:
         LOGGER.debug("Module check skipped on %s: %s", hostname, note)
+    single = _single_supervisor_problem(modules)
     for problem in _module_problems(modules):
         warnings.append(problem)
-        critical = True
+        if problem != single:
+            critical = True
 
     # Power supplies and fans.
     for problem in await _environment_problems(conn, device_type):

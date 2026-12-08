@@ -149,7 +149,7 @@ Risk mitigations built into this procedure:
 - The unpacked packages are verified on flash after `install add`, and can be re-verified any time before the reload window.
 - On redundant chassis, the standby supervisor must be STANDBY HOT before both Transfer and Activate. A cold or absent standby blocks the operation. "Skip health check" does not lift this; only the explicit **Allow a degraded chassis** option does.
 - The boot variables are read with `show boot` in Prestage, in Check status and again in Activate, for every supervisor and stack member. The switch is not reloaded when the BOOT variable does not point at a `.conf` provisioning file, when manual boot is on, or when the configuration register would stop it at ROMMON or skip the startup-config.
-- Every module is read with `show module` before the reload. A line card or supervisor that is not `ok`, or a second supervisor that is installed but not acting as standby, blocks Activate.
+- Every module is read with `show module` before the reload. A line card or supervisor that is not `ok`, a second supervisor that is installed but not acting as standby, or a 9400 / 9600 chassis with only one supervisor blocks Activate. A StackWise Virtual pair, with one supervisor in each chassis, is not counted as short of one.
 - After the reload the tool does not commit until the chassis is whole again: the standby supervisor is back to STANDBY HOT, every module that was there before is back and `ok`, and every module runs the target version. If that does not happen in time, the commit is withheld and the device is marked failed with what is missing.
 - Power supplies and fans are read in the pre-flight health check. A failed one fails the check.
 - Free space is checked on the standby supervisor's flash as well as the active's, for the image plus its unpacked packages.
@@ -219,7 +219,7 @@ Check each item off as it is completed. All items must be done before the mainte
 - ☐ Confirmed SSH (port 22) and SCP are enabled on every switch (see Appendix B).
 - ☐ Confirmed there is enough free space on `flash:` for the image plus its unpacked packages (about 2.2 times the image size), on the standby supervisor too.
 - ☐ Confirmed with `show boot` that the BOOT variable is `packages.conf` and manual boot is `no` on every supervisor and stack member. Prestage and Check status report this.
-- ☐ For a 9400 / 9600 chassis: confirmed with `show module` that every module is `ok`.
+- ☐ For a 9400 / 9600 chassis: confirmed with `show module` that every module is `ok` and both supervisors are listed.
 - ☐ Created the campaign with only the in-scope devices, the correct image map, and reviewed options (see Appendix C).
 - ☐ For dual-sup / StackWise Virtual: confirmed the standby is STANDBY HOT with `show redundancy`.
 - ☐ Ran the Prestage phase during business hours and confirmed every device shows success.
@@ -298,7 +298,7 @@ Click **Run prestage**. On each device the tool:
 1. Connects and detects the model and running version, then resolves the target image from the image map.
 2. Reads the boot mode and shows it in the **Mode** column. A BUNDLE-mode switch fails Prestage here, because install-mode upgrades and ISSU cannot run on it.
 3. Reads the boot variables (`show boot`) for every supervisor and stack member. Prestage fails when the BOOT variable is empty or points at a `.bin`, when manual boot is on, or when the configuration register would stop the switch at ROMMON or skip the startup-config. This check cannot be skipped.
-4. Runs a pre-flight health check (skippable): CPU, memory, stack members, standby supervisor, module status (`show module`), power supplies and fans. A failed check fails the device and stops it there.
+4. Runs a pre-flight health check (skippable): CPU, memory, stack members, standby supervisor, module status (`show module`), power supplies and fans. A failed check fails the device and stops it there. A 9400 / 9600 chassis that shows only one supervisor is listed as a warning and does not fail the check; Activate blocks on it unless **Allow a degraded chassis** is on.
 5. Backs up `show running-config` (downloadable later from the **Backups** tab, and stored in **Config Backups** for an inventory switch).
 6. Saves the config (`write memory`).
 7. Frees flash space with `install remove inactive`.
@@ -335,7 +335,7 @@ Click **Run transfer**. On each device the tool:
 | Image on flash but MD5 mismatch (partial/corrupt copy) | Transfer is marked failed. **Retry failed** re-copies it |
 | Image not on flash | Transfer is left pending |
 | Boot variables would not boot the new release (`show boot`) | Transfer is marked failed with the reason (see Appendix E). Fix the boot variables on the switch, save, and check again |
-| A module is not `ok`, or two supervisors are installed and none is standby (`show module`) | A "Module check" warning in the device log. Check status does not fail on it; Activate will |
+| A module is not `ok`, two supervisors are installed and none is standby, or a chassis shows only one supervisor (`show module`) | A "Module check" warning in the device log. Check status does not fail on it; Activate will |
 | Switch unreachable, or the check errors | The previous checkmark is kept and the error is shown |
 
 ### Step 3. Activate (OUTAGE - maintenance window only)
@@ -349,7 +349,7 @@ Two ways to start it:
 
 On each device the tool will:
 
-1. Re-verify the image on flash, then check the boot-mode gate, the boot variables (`show boot`), the redundancy gate (on redundant chassis) and the modules (`show module`). A non-HOT standby, a module that is not `ok`, or a second supervisor that is installed but not acting as standby blocks activation. The module list read here is what the tool compares against after the reload.
+1. Re-verify the image on flash, then check the boot-mode gate, the boot variables (`show boot`), the redundancy gate (on redundant chassis) and the modules (`show module`). A non-HOT standby, a module that is not `ok`, a second supervisor that is installed but not acting as standby, or a 9400 / 9600 chassis with only one supervisor blocks activation (**Allow a degraded chassis** turns these into a warning, except with ISSU). The module list read here is what the tool compares against after the reload.
 2. Read `show install summary` (IOS-XE install mode). Activate is refused, before any command is sent, when:
    - an earlier install is still open: a version is "Activated & Uncommitted" (U) or a package is "Deactivated & Uncommitted" (D). The message names the version, the auto-abort timer state and, when the timer runs, the time before rollback. With the **Commit a pending install before activating** option on, and when the uncommitted version is the one the switch is running, the tool runs `install commit` first (no reload), re-reads the state and goes on only when nothing is left uncommitted.
    - the target version is not listed at all, so `install add` never ran for it. Run Transfer again.
@@ -391,6 +391,8 @@ Click **Verify upgrade** any time after the reload. The tool reconnects to each 
 - a module runs a different version from the target;
 - two supervisors are installed but none is acting as standby;
 - the chassis is redundant and the standby is not STANDBY HOT.
+
+A 9400 / 9600 chassis with only one supervisor is reported as a warning here, not a failure: the Activate gate already decided on it.
 
 On success the log shows a one-line summary of the modules and the standby state. Use it as the final sign-off, or to re-check devices later.
 
@@ -602,7 +604,7 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | Transfer refused: standby not STANDBY HOT | The standby supervisor is cold, absent, or not synced | Fix the standby sup (reseat, boot, sync) before transferring. Do not bypass unless you accept an unsynced standby. The bypass is **Allow a degraded chassis**, not "Skip health check" |
 | "Boot variables would not boot the new release: ..." (Prestage, Check status, Activate) | `show boot` shows a BOOT variable that is empty or points at a `.bin`, manual boot enabled, or a configuration register that stops at ROMMON (boot field 0) or skips the startup-config (0x40). The message names the supervisor or stack member | On the switch: `no boot system`, `boot system flash:packages.conf` (`bootflash:` on a chassis), `no boot manual`, `config-register 0x2102` as needed, then `write memory` and confirm with `show boot`. Re-run the step. No option skips this check |
 | "Boot variable check skipped: ... - continuing" (warning) | `show boot` failed or its reply was not recognised | The step went on without the check. Read `show boot` on the switch by hand |
-| "Module check failed: ..." (Activate), or the same problems in a failed health check | `show module` lists a line card or supervisor that is not `ok`, or two supervisors are installed and none has the standby role | Fix the module first (`show module`, reseat, console of the failed supervisor). To activate with a known fault, turn on **Allow a degraded chassis** |
+| "Module check failed: ..." (Activate), or the same problems in a failed health check | `show module` lists a line card or supervisor that is not `ok`, two supervisors are installed and none has the standby role, or a 9400 / 9600 chassis shows only one supervisor ("Only one supervisor detected": the second slot is empty or the card is not recognised) | Fix the module first (`show module`, reseat, console of the failed supervisor). To activate with a known fault, turn on **Allow a degraded chassis** |
 | "Chassis not healthy N min after the reload: ... install commit was NOT sent" | After the reload the standby supervisor did not return to STANDBY HOT, a module did not come back `ok` or on the target version, or a stack member is not Ready. The active supervisor runs the new version, uncommitted | See Roll Back / Backout, Scenario 2. Check `show module` and `show redundancy`, and the console of whatever is missing. Then `install commit` to keep the new version, or `install abort` to go back. Do not power cycle |
 | "Running ..., but the chassis is not healthy: ..." (Verify upgrade) | The version is right but a module is not `ok` or runs another version, or the standby is not STANDBY HOT | Same checks as above. Run **Verify upgrade** again once the chassis is whole |
 | "Switch unreachable after reboot: no SSH within N minutes. Do not power cycle it ..." | The switch did not answer SSH in the wait window. It may still be booting or upgrading firmware | Do not power cycle. Check the console (Roll Back / Backout, Scenario 3). When it is back, run **Verify upgrade**, then `install commit` if the tool did not get to it |
