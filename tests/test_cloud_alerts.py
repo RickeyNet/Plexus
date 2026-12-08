@@ -298,6 +298,11 @@ async def test_a_complete_region_resolves_what_it_no_longer_reports(monkeypatch,
     assert {r["org_ref"] for r in stored.values()} == {AWS_ORG_REF}
     assert {r["org_name"] for r in stored.values()} == {"Example AWS"}
     assert len(notifications) == 2 and "Example AWS" in notifications[0]["message"]
+    # The shared list searches an AWS feed like the others and names its account.
+    found = await feeds.list_vendor_alerts_api(provider="aws", include_resolved=False, org_ref=None, limit=500, q="API-ERR")
+    assert [a["alert_key"] for a in found["alerts"]] == [f"aws:{account['id']}:cloudwatch:{R2}:api-errors"]
+    assert found["total"] == 1
+    assert found["sources"] == [{"provider": "aws", "org_ref": AWS_ORG_REF, "org_name": "Example AWS", "count": 2}]
     row = await _feed_row("aws", account["id"])
     assert row["feed_status"] == "ok" and row["last_error"] == ""
 

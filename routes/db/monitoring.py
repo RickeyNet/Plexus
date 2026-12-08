@@ -25,7 +25,7 @@ from routes.database import (
 )
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
-from routes.db.like import search_clause as _search_clause
+from routes.db.like import like_prefix, search_clause as _search_clause
 from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
@@ -757,9 +757,14 @@ def _alerts_where(
     metric: str | None,
     seen_since: datetime | None = None,
     seen_until: datetime | None = None,
+    source: str | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
+
+    ``source`` keeps the alerts an integration raised: their metric starts
+    with it and a space (``meraki``, ``cato``, ``aws``, ``azure`` and
+    ``topology`` for integration availability).
 
     ``seen_since`` / ``seen_until`` (aware or UTC datetimes) keep the alerts
     last seen in that window: ``last_seen_at``, or ``created_at`` when it is
@@ -786,6 +791,9 @@ def _alerts_where(
     if metric:
         clauses.append("a.metric = ?")
         params.append(metric)
+    if source:
+        clauses.append("a.metric LIKE ? ESCAPE '\\'")
+        params.append(like_prefix(f"{source} "))
     seen_at = "COALESCE(NULLIF(a.last_seen_at, ''), a.created_at)"
     if seen_since is not None:
         clauses.append(f"{seen_at} >= ?")
@@ -811,17 +819,19 @@ async def get_monitoring_alerts(
     offset: int = 0,
     seen_since: datetime | None = None,
     seen_until: datetime | None = None,
+    source: str = "",
 ) -> list[dict]:
     """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
-    metric, ``search`` those whose hostname, message or metric contains
-    it (case-insensitive, wildcards literal), and ``seen_since`` /
+    metric, ``source`` those an integration raised (``_alerts_where``),
+    ``search`` those whose hostname, message or metric contains it
+    (case-insensitive, wildcards literal), and ``seen_since`` /
     ``seen_until`` those last seen in that window, to the whole second.
     ``count_monitoring_alerts`` counts them."""
     db = await _dbcore.get_db(read_only=True)
     try:
         where, params = _alerts_where(
-            host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until
+            host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until, source
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -847,10 +857,13 @@ async def count_monitoring_alerts(
     metric: str | None = None,
     seen_since: datetime | None = None,
     seen_until: datetime | None = None,
+    source: str = "",
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
-    where, params = _alerts_where(host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until)
+    where, params = _alerts_where(
+        host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until, source
+    )
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(

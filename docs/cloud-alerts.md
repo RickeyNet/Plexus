@@ -206,7 +206,7 @@ The vendor alert feed API with `provider` `aws` or `azure`:
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/monitoring/vendor-alerts?provider=aws` | Monitoring access. The alerts, each with `muted`. Object scope: a scoped caller sees only the alerts raised on hosts it may read |
+| GET | `/api/monitoring/vendor-alerts?provider=aws` | Monitoring access. The alerts (`include_resolved`, `org_ref`, `q` search, `severity`, `limit`), each with `muted`, the `total` matching past `limit` and the `sources` (accounts or subscriptions) with alerts. Object scope: a scoped caller sees only the alerts raised on hosts it may read |
 | GET | `/api/monitoring/vendor-alerts/aws/settings` | Admin. `config`, `parts`, `current_state`, the interval bounds, `status` and `sources` (per account: last poll, last success, last error, `feed_status`) |
 | PUT | `/api/monitoring/vendor-alerts/aws/settings` | Admin, audited. Any of the settings above |
 | POST | `/api/monitoring/vendor-alerts/aws/poll` | Admin, audited. Read every account now, ignoring back-off and the poll switch |

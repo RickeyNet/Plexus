@@ -2839,18 +2839,22 @@ async def monitoring_alerts(
     limit: int = Query(default=200, ge=1, le=10000),
     q: str = Query(default="", max_length=200),
     metric: str | None = Query(default=None, max_length=200),
+    source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
     offset: int = Query(default=0, ge=0),
     with_total: bool = Query(default=False),
 ):
-    # ``q`` matches hostname, message or metric; ``with_total`` wraps the
-    # page with the number of matching alerts (same scope and filters).
+    # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
+    # an integration raised (meraki, cato, aws, azure, topology); with_total
+    # wraps the page with the number of matching alerts (same scope and filters).
     scope = await group_filter(request)
     alerts = await db.get_monitoring_alerts(
-        host_id, acknowledged, severity, limit, search=q, metric=metric, offset=offset, **scope
+        host_id, acknowledged, severity, limit, search=q, metric=metric, source=source, offset=offset, **scope
     )
     if not with_total:
         return alerts
-    total = await db.count_monitoring_alerts(host_id, acknowledged, severity, search=q, metric=metric, **scope)
+    total = await db.count_monitoring_alerts(
+        host_id, acknowledged, severity, search=q, metric=metric, source=source, **scope
+    )
     return {"alerts": alerts, "total": total}
 
 

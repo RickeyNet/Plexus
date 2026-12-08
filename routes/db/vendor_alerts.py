@@ -31,14 +31,17 @@ from typing import Any
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
+from routes.db.like import search_clause
 
 __all__ = [
     "SEVERITY_RANK",
     "apply_vendor_alert_events",
     "claim_vendor_alert_feed",
+    "count_vendor_alerts",
     "expire_vendor_alerts",
     "list_open_vendor_alert_keys",
     "list_vendor_alert_feeds",
+    "list_vendor_alert_sources",
     "list_vendor_alerts",
     "merge_alert_events",
     "purge_vendor_alerts",
@@ -77,6 +80,17 @@ SEVERITY_RANK = {"": 0, "info": 1, "warning": 2, "critical": 3}
 LINK_ENTITY_TYPES = ("uplink", "tunnel", "link")
 # Bound on the detail kept per row (JSON characters).
 MAX_DETAIL_CHARS = 4000
+# The columns the list's search looks in (fixed identifiers).
+_SEARCH_COLUMNS = (
+    "title",
+    "message",
+    "entity_name",
+    "entity_id",
+    "site",
+    "org_name",
+    "event_type",
+    "event_sub_type",
+)
 
 
 def _now() -> str:
@@ -125,17 +139,17 @@ def _row(row: dict) -> dict:
     return item
 
 
-async def list_vendor_alerts(
+def _list_where(
     *,
-    provider: str | None = None,
-    include_resolved: bool = False,
-    org_ref: int | None = None,
-    limit: int = 500,
-    host_ids: Iterable[int] | None = None,
-) -> list[dict]:
-    """The alerts, open first, then the worst and the most recent first.
-    ``host_ids`` keeps the alerts raised on those inventory hosts (object
-    scope: an alert with no inventory host is left out)."""
+    provider: str | None,
+    include_resolved: bool,
+    org_ref: int | None,
+    host_ids: Iterable[int] | None,
+    search: str = "",
+    severity: str = "",
+) -> tuple[str, list[Any]]:
+    """The ``WHERE`` clause (or ``""``) and its parameters shared by the
+    list, its count and its sources."""
     clauses: list[str] = []
     params: list[Any] = []
     if provider:
@@ -146,11 +160,42 @@ async def list_vendor_alerts(
     if org_ref is not None:
         clauses.append("org_ref = ?")
         params.append(int(org_ref))
+    if severity:
+        clauses.append("severity = ?")
+        params.append(str(severity))
+    match = search_clause(_SEARCH_COLUMNS, search, params)
+    if match:
+        clauses.append(match)
     scope_sql, scope_params = group_ids_condition("host_id", host_ids)
     if scope_sql:
         clauses.append(scope_sql)
         params.extend(scope_params)
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
+async def list_vendor_alerts(
+    *,
+    provider: str | None = None,
+    include_resolved: bool = False,
+    org_ref: int | None = None,
+    limit: int = 500,
+    host_ids: Iterable[int] | None = None,
+    search: str = "",
+    severity: str = "",
+) -> list[dict]:
+    """The alerts, open first, then the worst and the most recent first.
+    ``host_ids`` keeps the alerts raised on those inventory hosts (object
+    scope: an alert with no inventory host is left out). ``search`` is a
+    case-insensitive substring of the name, message, entity, site, source
+    or event type; ``severity`` one severity."""
+    where, params = _list_where(
+        provider=provider,
+        include_resolved=include_resolved,
+        org_ref=org_ref,
+        host_ids=host_ids,
+        search=search,
+        severity=severity,
+    )
     params.append(max(1, int(limit)))
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -163,6 +208,69 @@ async def list_vendor_alerts(
             tuple(params),
         )
         return [_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def count_vendor_alerts(
+    *,
+    provider: str | None = None,
+    include_resolved: bool = False,
+    org_ref: int | None = None,
+    host_ids: Iterable[int] | None = None,
+    search: str = "",
+    severity: str = "",
+) -> int:
+    """How many alerts ``list_vendor_alerts`` matches with the same filters,
+    before its limit."""
+    where, params = _list_where(
+        provider=provider,
+        include_resolved=include_resolved,
+        org_ref=org_ref,
+        host_ids=host_ids,
+        search=search,
+        severity=severity,
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT COUNT(*) FROM vendor_alerts {where}",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        await db.close()
+
+
+async def list_vendor_alert_sources(
+    *,
+    provider: str | None = None,
+    include_resolved: bool = False,
+    host_ids: Iterable[int] | None = None,
+) -> list[dict]:
+    """The sources (organizations, accounts) that have alerts under the same
+    provider, status and object scope (any search, severity or source filter
+    aside), by name: ``[{"provider", "org_ref", "org_name", "count"}]``."""
+    where, params = _list_where(provider=provider, include_resolved=include_resolved, org_ref=None, host_ids=host_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT provider, org_ref, MAX(org_name) AS org_name, COUNT(*) AS n
+                FROM vendor_alerts {where}
+                GROUP BY provider, org_ref
+                ORDER BY LOWER(MAX(org_name)), provider, org_ref""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return [
+            {
+                "provider": str(r["provider"]),
+                "org_ref": int(r["org_ref"]),
+                "org_name": str(r["org_name"] or ""),
+                "count": int(r["n"]),
+            }
+            for r in rows_to_list(await cursor.fetchall())
+        ]
     finally:
         await db.close()
 

@@ -387,6 +387,134 @@ async def test_unmuted_open_alert_does_not_notify_until_worse(notifications):
     assert worse["alerted"] == 1 and len(notifications) == 1
 
 
+# ── List search, filters and sources ─────────────────────────────────────────
+
+ORG_A, ORG_B = 7, 3  # Example Org A sorts first by name, not by id
+
+
+def _listed(key: str, org_ref: int, **fields) -> dict:
+    """An invented open alert event with every searched column set."""
+    return {
+        "key": key,
+        "state": "open",
+        "source": "poll",
+        "org_ref": org_ref,
+        "org_name": "Example Org A" if org_ref == ORG_A else "Example Org B",
+        "network_name": "Warehouse",
+        "device_serial": "",
+        "device_name": "",
+        "alert_type": "crc_errors",
+        "category": "switching",
+        "title": "CRC errors",
+        "message": "",
+        "severity": "warning",
+        "started_at": T0,
+        **fields,
+    }
+
+
+async def _seed_listed() -> None:
+    await db_module.apply_meraki_alert_events(
+        [
+            _listed(
+                "m1",
+                ORG_A,
+                title="APs went down",
+                device_name="ap-lobby-01",
+                device_serial="Q2AA-0000-0001",
+                network_name="Lobby",
+                alert_type="unreachable",
+                category="connectivity",
+                severity="critical",
+            ),
+            _listed(
+                "m2",
+                ORG_A,
+                title="Uplink down",
+                message="WAN 2 lost carrier",
+                device_name="mx-branch",
+                device_serial="Q2BB-0000-0002",
+                network_name="Branch-West",
+                alert_type="uplink_down",
+                category="connectivity",
+            ),
+            _listed("m3", ORG_B, title="High channel use", alert_type="high_channel_utilization", category="wireless", severity="info"),
+            _listed("m4", ORG_B, title="CRC errors at 50%", device_name="sw_core", device_serial="Q2CC-0000-0003"),
+            _listed("m5", ORG_B, title="CRC errors at 500 ports", device_name="swxcore", device_serial="Q2DD-0000-0004"),
+        ],
+        now=T0,
+    )
+
+
+async def _keys(**filters) -> set[str]:
+    return {r["alert_key"] for r in await db_module.list_meraki_alerts(**filters)}
+
+
+async def test_the_list_searches_each_column_with_literal_wildcards():
+    await _seed_listed()
+    expected = {
+        "aps WENT": {"m1"},  # title, any case
+        "lost carrier": {"m2"},  # message
+        "mx-branch": {"m2"},  # device name
+        "q2bb": {"m2"},  # serial
+        "branch-west": {"m2"},  # network
+        "org b": {"m3", "m4", "m5"},  # organization
+        "channel_util": {"m3"},  # alert type
+        "wireless": {"m3"},  # category
+        "50%": {"m4"},  # % and _ match themselves only
+        "sw_core": {"m4"},
+        "  ": {"m1", "m2", "m3", "m4", "m5"},
+        "nothing like it": set(),
+    }
+    for search, keys in expected.items():
+        assert await _keys(search=search) == keys, search
+        assert await db_module.count_meraki_alerts(search=search) == len(keys), search
+
+
+async def test_the_list_filters_severity_and_counts_past_its_limit():
+    await _seed_listed()
+    assert await _keys(severity="critical") == {"m1"}
+    assert await _keys(severity="warning", org_ref=ORG_B) == {"m4", "m5"}
+    assert await _keys(search="crc", severity="info") == set()
+    assert len(await db_module.list_meraki_alerts(limit=2)) == 2
+    assert await db_module.count_meraki_alerts() == 5
+    assert await db_module.count_meraki_alerts(org_ref=ORG_A, severity="warning") == 1
+
+    page = await routes.list_meraki_alerts_api(include_resolved=False, org_ref=None, limit=1, q="org b")
+    assert len(page["alerts"]) == 1 and page["total"] == 3
+    # The organizations ignore the search, severity and organization filters.
+    assert page["sources"] == [
+        {"org_ref": ORG_A, "org_name": "Example Org A", "count": 2},
+        {"org_ref": ORG_B, "org_name": "Example Org B", "count": 3},
+    ]
+    narrow = await routes.list_meraki_alerts_api(include_resolved=False, org_ref=ORG_B, limit=500, severity="info")
+    assert [a["alert_key"] for a in narrow["alerts"]] == ["m3"] and narrow["total"] == 1
+    assert len(narrow["sources"]) == 2
+
+    # A resolved alert leaves the open list, its count and its organization's count.
+    await db_module.apply_meraki_alert_events([dict(_listed("m5", ORG_B), state="resolved", resolved_at=T1)], now=T1)
+    assert await db_module.count_meraki_alerts(search="crc") == 1
+    assert await db_module.count_meraki_alerts(search="crc", include_resolved=True) == 2
+    assert [s["count"] for s in await db_module.list_meraki_alert_sources()] == [2, 2]
+    assert [s["count"] for s in await db_module.list_meraki_alert_sources(include_resolved=True)] == [2, 3]
+
+
+async def test_object_scope_narrows_the_list_its_count_and_its_organizations():
+    await _seed_listed()
+    await db_module.set_meraki_alert_raised("m1", "critical", "monitoring", 9711)
+    await db_module.set_meraki_alert_raised("m4", "warning", "monitoring", 9712)
+    assert await _keys(host_ids={9711}) == {"m1"}
+    assert await db_module.count_meraki_alerts(host_ids={9711}) == 1
+    assert await db_module.list_meraki_alert_sources(host_ids={9711}) == [
+        {"org_ref": ORG_A, "org_name": "Example Org A", "count": 1}
+    ]
+    assert await _keys(host_ids={9711, 9712}, search="crc") == {"m4"}
+    assert await db_module.count_meraki_alerts(host_ids={9711, 9712}, search="crc") == 1
+    assert await _keys(host_ids=set()) == set()
+    assert await db_module.count_meraki_alerts(host_ids=set()) == 0
+    assert await db_module.list_meraki_alert_sources(host_ids=set()) == []
+
+
 # ── Poll ─────────────────────────────────────────────────────────────────────
 
 
@@ -675,7 +803,7 @@ def test_a_webhook_from_an_unknown_organization_is_counted_and_ignored(api):  # 
     assert resp.status_code == 200 and resp.json() == {"ok": True}
     assert routes._STATUS["unknown_org_events"] == 1 and routes._STATUS["last_webhook_at"]
     api._c.post("/api/auth/login", json={"username": "admin", "password": "netcontrol"})
-    assert api.get("/api/monitoring/meraki-alerts").json() == {"alerts": []}
+    assert api.get("/api/monitoring/meraki-alerts").json() == {"alerts": [], "total": 0, "sources": []}
 
 
 def test_the_test_webhook_is_recorded_for_the_admin(api):  # noqa: F811
@@ -685,7 +813,7 @@ def test_the_test_webhook_is_recorded_for_the_admin(api):  # noqa: F811
     api._c.post("/api/auth/login", json={"username": "admin", "password": "netcontrol"})
     status = api.get(SETTINGS).json()["status"]
     assert status["last_test_at"] and status["last_webhook_at"]
-    assert api.get("/api/monitoring/meraki-alerts").json() == {"alerts": []}
+    assert api.get("/api/monitoring/meraki-alerts").json() == {"alerts": [], "total": 0, "sources": []}
 
 
 def test_a_webhook_alert_is_stored_listed_and_cleared(api, notifications):  # noqa: F811
@@ -694,9 +822,20 @@ def test_a_webhook_alert_is_stored_listed_and_cleared(api, notifications):  # no
     _enable(api)
     assert _post(api, sample.webhook_payload()).status_code == 200
     api._c.post("/api/auth/login", json={"username": "admin", "password": "netcontrol"})
-    listed = api.get("/api/monitoring/meraki-alerts").json()["alerts"]
+    body = api.get("/api/monitoring/meraki-alerts").json()
+    listed = body["alerts"]
     assert len(listed) == 1 and listed[0]["seen_via"] == ["webhook"] and listed[0]["severity"] == "critical"
+    org_ref = created.json()["org"]["id"]
+    assert body["total"] == 1 and [s["org_ref"] for s in body["sources"]] == [org_ref]
     assert len(notifications) == 1
+    # The search and the severity filter run on the server; the organizations stay listed.
+    found = api.get("/api/monitoring/meraki-alerts", params={"q": sample.AP_NAME.upper(), "severity": "critical"})
+    assert found.status_code == 200 and found.json()["total"] == 1
+    missed = api.get("/api/monitoring/meraki-alerts", params={"q": "no such alert"}).json()
+    assert missed["alerts"] == [] and missed["total"] == 0 and [s["org_ref"] for s in missed["sources"]] == [org_ref]
+    assert api.get("/api/monitoring/meraki-alerts?severity=info").json()["alerts"] == []
+    assert api.get("/api/monitoring/meraki-alerts?severity=urgent").status_code == 422
+    assert api.get("/api/monitoring/meraki-alerts", params={"q": "x" * 201}).status_code == 422
     assert _post(api, sample.webhook_recovery()).status_code == 200
     api._c.post("/api/auth/login", json={"username": "admin", "password": "netcontrol"})
     assert api.get("/api/monitoring/meraki-alerts").json()["alerts"] == []

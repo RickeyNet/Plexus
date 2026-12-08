@@ -25,11 +25,14 @@ from typing import Any
 import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.inventory import group_ids_condition
+from routes.db.like import search_clause
 from routes.db.vendor_alerts import SEVERITY_RANK as _RANK, merge_alert_events as _merge_events
 
 __all__ = [
     "apply_meraki_alert_events",
+    "count_meraki_alerts",
     "expire_meraki_webhook_alerts",
+    "list_meraki_alert_sources",
     "list_meraki_alerts",
     "meraki_device_down_alerted",
     "purge_meraki_alerts",
@@ -58,6 +61,17 @@ _FIELDS = (
     "meraki_alert_id",
 )
 _ALERTING = ("warning", "critical")
+# The columns the list's search looks in (fixed identifiers).
+_SEARCH_COLUMNS = (
+    "title",
+    "message",
+    "device_name",
+    "device_serial",
+    "network_name",
+    "org_name",
+    "alert_type",
+    "category",
+)
 
 
 def _now() -> str:
@@ -85,16 +99,16 @@ def _merge_via(stored: str, source: str) -> str:
     return ",".join(sorted(vias))
 
 
-async def list_meraki_alerts(
+def _list_where(
     *,
-    include_resolved: bool = False,
-    org_ref: int | None = None,
-    limit: int = 500,
-    host_ids: Iterable[int] | None = None,
-) -> list[dict]:
-    """The alerts, open first, then the worst and the most recent first.
-    ``host_ids`` keeps the alerts raised on those inventory hosts (object
-    scope: an alert of a device with no inventory host is left out)."""
+    include_resolved: bool,
+    org_ref: int | None,
+    host_ids: Iterable[int] | None,
+    search: str = "",
+    severity: str = "",
+) -> tuple[str, list[Any]]:
+    """The ``WHERE`` clause (or ``""``) and its parameters shared by the
+    list, its count and its organizations."""
     clauses: list[str] = []
     params: list[Any] = []
     if not include_resolved:
@@ -102,11 +116,36 @@ async def list_meraki_alerts(
     if org_ref is not None:
         clauses.append("org_ref = ?")
         params.append(int(org_ref))
+    if severity:
+        clauses.append("severity = ?")
+        params.append(str(severity))
+    match = search_clause(_SEARCH_COLUMNS, search, params)
+    if match:
+        clauses.append(match)
     scope_sql, scope_params = group_ids_condition("host_id", host_ids)
     if scope_sql:
         clauses.append(scope_sql)
         params.extend(scope_params)
-    where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+    return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
+async def list_meraki_alerts(
+    *,
+    include_resolved: bool = False,
+    org_ref: int | None = None,
+    limit: int = 500,
+    host_ids: Iterable[int] | None = None,
+    search: str = "",
+    severity: str = "",
+) -> list[dict]:
+    """The alerts, open first, then the worst and the most recent first.
+    ``host_ids`` keeps the alerts raised on those inventory hosts (object
+    scope: an alert of a device with no inventory host is left out).
+    ``search`` is a case-insensitive substring of the name, message, device,
+    network, organization or alert type; ``severity`` one severity."""
+    where, params = _list_where(
+        include_resolved=include_resolved, org_ref=org_ref, host_ids=host_ids, search=search, severity=severity
+    )
     params.append(max(1, int(limit)))
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -115,10 +154,59 @@ async def list_meraki_alerts(
                 ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,
                          CASE severity WHEN 'critical' THEN 0 WHEN 'warning' THEN 1 ELSE 2 END,
                          last_seen DESC, alert_key
-                LIMIT ?""",
+                LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
             tuple(params),
         )
         return [_row(r) for r in rows_to_list(await cursor.fetchall())]
+    finally:
+        await db.close()
+
+
+async def count_meraki_alerts(
+    *,
+    include_resolved: bool = False,
+    org_ref: int | None = None,
+    host_ids: Iterable[int] | None = None,
+    search: str = "",
+    severity: str = "",
+) -> int:
+    """How many alerts ``list_meraki_alerts`` matches with the same filters,
+    before its limit."""
+    where, params = _list_where(
+        include_resolved=include_resolved, org_ref=org_ref, host_ids=host_ids, search=search, severity=severity
+    )
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT COUNT(*) FROM meraki_alerts {where}",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        row = await cursor.fetchone()
+        return int(row[0]) if row else 0
+    finally:
+        await db.close()
+
+
+async def list_meraki_alert_sources(
+    *, include_resolved: bool = False, host_ids: Iterable[int] | None = None
+) -> list[dict]:
+    """The organizations that have alerts under the same status and object
+    scope (any search, severity or organization filter aside), by name:
+    ``[{"org_ref", "org_name", "count"}]``."""
+    where, params = _list_where(include_resolved=include_resolved, org_ref=None, host_ids=host_ids)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT org_ref, MAX(org_name) AS org_name, COUNT(*) AS n
+                FROM meraki_alerts {where}
+                GROUP BY org_ref
+                ORDER BY LOWER(MAX(org_name)), org_ref""",  # nosec B608 - fixed clauses, placeholders only
+            tuple(params),
+        )
+        return [
+            {"org_ref": int(r["org_ref"]), "org_name": str(r["org_name"] or ""), "count": int(r["n"])}
+            for r in rows_to_list(await cursor.fetchall())
+        ]
     finally:
         await db.close()
 

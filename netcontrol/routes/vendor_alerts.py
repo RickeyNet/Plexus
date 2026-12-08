@@ -99,7 +99,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -127,6 +127,9 @@ LEASE_SECONDS = 300
 # anything else (unreachable, rate limited) every ten minutes.
 MAX_BACKOFF_AUTH = 3600
 MAX_BACKOFF_OTHER = 600
+# The ``severity`` filter of the alert lists (this feed's and Meraki's): one
+# severity, or empty for all.
+SEVERITY_FILTER_RE = r"^(critical|warning|info)?$"
 DEFAULTS: dict[str, Any] = {
     "poll_enabled": True,
     "interval_seconds": 60,
@@ -863,15 +866,36 @@ async def list_vendor_alerts_api(
     include_resolved: bool = Query(default=False),
     org_ref: int | None = Query(default=None, ge=1),
     limit: int = Query(default=500, ge=1, le=5000),
+    q: Annotated[str, Query(max_length=200)] = "",
+    severity: Annotated[str, Query(pattern=SEVERITY_FILTER_RE)] = "",
 ) -> dict:
     """The alerts of the vendor alert feeds; ``muted`` marks the alerts of a
-    muted entity or site."""
+    muted entity or site. ``q`` searches the name, message, entity, site,
+    source and event type; ``total`` is how many match before ``limit``;
+    ``sources`` the sources with alerts (any ``org_ref``, ``q`` or
+    ``severity`` aside)."""
+    host_ids = await readable_host_ids(request)
     rows = await db.list_vendor_alerts(
         provider=provider,
         include_resolved=include_resolved,
         org_ref=org_ref,
         limit=limit,
-        host_ids=await readable_host_ids(request),
+        host_ids=host_ids,
+        search=q,
+        severity=severity,
+    )
+    # Fewer rows than the limit: they are all that match.
+    total = (
+        len(rows)
+        if len(rows) < limit
+        else await db.count_vendor_alerts(
+            provider=provider,
+            include_resolved=include_resolved,
+            org_ref=org_ref,
+            host_ids=host_ids,
+            search=q,
+            severity=severity,
+        )
     )
     indexes: dict[str, Any] = {}
     for row in rows:
@@ -879,7 +903,10 @@ async def list_vendor_alerts_api(
         if name not in indexes:
             indexes[name] = await _mute_index(name, org_ref)
         row["muted"] = bool(muted(row, indexes[name]))
-    return {"alerts": rows}
+    sources = await db.list_vendor_alert_sources(
+        provider=provider, include_resolved=include_resolved, host_ids=host_ids
+    )
+    return {"alerts": rows, "total": total, "sources": sources}
 
 
 @admin_router.get("/api/monitoring/vendor-alerts/{provider}/settings", dependencies=[Depends(admin_session)])

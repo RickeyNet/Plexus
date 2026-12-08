@@ -4,6 +4,7 @@ import { useMerakiAlerts, usePollMerakiAlerts } from '@/api/merakiAlerts';
 
 import { AlertFeedPanel } from './AlertFeedPanel';
 import { merakiAlertRow } from './alertFeed';
+import { useAlertFeedFilter } from './useAlertFeedFilter';
 
 /**
  * Meraki alerts from the assurance-alert poll and the webhook receiver,
@@ -12,7 +13,8 @@ import { merakiAlertRow } from './alertFeed';
  */
 export function MerakiAlertsPanel() {
   const [includeResolved, setIncludeResolved] = useState(false);
-  const alerts = useMerakiAlerts(includeResolved);
+  const { filter, setFilter, params } = useAlertFeedFilter();
+  const alerts = useMerakiAlerts(includeResolved, params);
   const poll = usePollMerakiAlerts();
 
   return (
@@ -26,6 +28,11 @@ export function MerakiAlertsPanel() {
       sourceNoun="organization"
       emptyText="No Meraki alerts - add a Meraki organization with an API key under Topology."
       rows={alerts.data?.alerts.map(merakiAlertRow)}
+      total={alerts.data?.total}
+      sources={alerts.data?.sources}
+      filter={filter}
+      onFilterChange={setFilter}
+      alertsSource="meraki"
       query={alerts}
       includeResolved={includeResolved}
       onIncludeResolved={setIncludeResolved}

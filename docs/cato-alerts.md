@@ -189,7 +189,7 @@ Resolved alerts are deleted with the monitoring retention.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/monitoring/vendor-alerts?provider=cato` | Monitoring access. The alerts (`include_resolved`, `org_ref`, `limit`), each with `muted`. Object scope: a scoped caller sees only the alerts raised on hosts it may read |
+| GET | `/api/monitoring/vendor-alerts?provider=cato` | Monitoring access. The alerts (`include_resolved`, `org_ref`, `q` search, `severity`, `limit`), each with `muted`, the `total` matching past `limit` and the `sources` (accounts) with alerts. Object scope: a scoped caller sees only the alerts raised on hosts it may read |
 | GET | `/api/monitoring/vendor-alerts/cato/settings` | Admin. `config`, the interval bounds, `status` and `sources` (per account: last poll, last success, last error, `feed_status`, whether a marker is stored, last event time, events read, next poll) |
 | PUT | `/api/monitoring/vendor-alerts/cato/settings` | Admin, audited. Any of the settings above; returns the same body as GET |
 | POST | `/api/monitoring/vendor-alerts/cato/poll` | Admin, audited. Read every account now, ignoring back-off and the poll switch; an account another worker is reading is skipped |

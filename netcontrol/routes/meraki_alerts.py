@@ -45,7 +45,7 @@ import json
 import re
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 
 import httpx
 import routes.database as db
@@ -70,7 +70,7 @@ from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.meraki_topology import PROVIDER_MERAKI, _is_demo
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, read_bounded_body
 from netcontrol.routes.topology_availability import _mute_index, deliver_alert, finish_removal
-from netcontrol.routes.vendor_alerts import backoff_delay, clear_monitoring_alerts
+from netcontrol.routes.vendor_alerts import SEVERITY_FILTER_RE, backoff_delay, clear_monitoring_alerts
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -700,16 +700,31 @@ async def list_meraki_alerts_api(
     include_resolved: bool = Query(default=False),
     org_ref: int | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
+    q: Annotated[str, Query(max_length=200)] = "",
+    severity: Annotated[str, Query(pattern=SEVERITY_FILTER_RE)] = "",
 ):
     """The Meraki alerts from the poll and the webhook receiver; ``muted``
-    marks the alerts of a muted device or network."""
+    marks the alerts of a muted device or network. ``q`` searches the name,
+    message, device, network, organization and alert type; ``total`` is how
+    many match before ``limit``; ``sources`` the organizations with alerts
+    (any ``org_ref``, ``q`` or ``severity`` aside)."""
+    host_ids = await readable_host_ids(request)
     rows = await db.list_meraki_alerts(
-        include_resolved=include_resolved, org_ref=org_ref, limit=limit, host_ids=await readable_host_ids(request)
+        include_resolved=include_resolved, org_ref=org_ref, limit=limit, host_ids=host_ids, search=q, severity=severity
+    )
+    # Fewer rows than the limit: they are all that match.
+    total = (
+        len(rows)
+        if len(rows) < limit
+        else await db.count_meraki_alerts(
+            include_resolved=include_resolved, org_ref=org_ref, host_ids=host_ids, search=q, severity=severity
+        )
     )
     mutes = await _mute_index(PROVIDER_MERAKI, org_ref) if rows else None
     for row in rows:
         row["muted"] = bool(mutes and _muted(row, mutes))
-    return {"alerts": rows}
+    sources = await db.list_meraki_alert_sources(include_resolved=include_resolved, host_ids=host_ids)
+    return {"alerts": rows, "total": total, "sources": sources}
 
 
 @admin_router.get("/api/monitoring/meraki-alerts/settings", dependencies=[Depends(admin_session)])

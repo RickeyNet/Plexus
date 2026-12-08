@@ -461,6 +461,8 @@ export interface MonitoringAlertsQuery {
   q?: string;
   /** Only alerts of this metric, e.g. `route_churn`. */
   metric?: string;
+  /** Only the alerts an integration raised (`meraki`, `cato`, `aws`, `azure`, `topology`). */
+  source?: string;
   limit?: number;
   offset?: number;
 }
@@ -484,6 +486,7 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
     severity: params.severity ?? '',
     q: params.q ?? '',
     metric: params.metric ?? '',
+    source: params.source ?? '',
     limit: params.limit ?? MONITORING_PAGE_SIZE,
     offset: params.offset ?? 0,
   };

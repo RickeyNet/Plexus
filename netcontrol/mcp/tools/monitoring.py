@@ -27,6 +27,10 @@ _MAX_EVALUATIONS = 200
 _METRICS = ("cpu_percent", "memory_percent", "response_time_ms", "icmp_rtt_ms", "packet_loss_pct")
 # Bulky per-poll JSON that is not returned.
 _POLL_DETAIL_COLUMNS = ("if_details", "vpn_details", "route_snapshot")
+# The integrations whose alerts ``list_alerts`` can keep alone: the metric of
+# each alert they raise starts with the key and a space (``topology`` is the
+# availability of what the integrations collect), as the Alerts tab's Source.
+_ALERT_SOURCES = ("meraki", "cato", "aws", "azure", "topology")
 
 
 def _inventory_alert(alert: dict[str, Any]) -> dict[str, Any]:
@@ -71,21 +75,31 @@ async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
     bounded = bool(args.get("since") or args.get("until")) or not active_only
     since, until = time_window(args) if bounded else (None, datetime.now(UTC))
     severity = str(args.get("severity") or "").strip().lower() or None
+    source = str(args.get("source") or "").strip().lower()
+    search = str(args.get("search") or "").strip()
     host_id = int((await resolve_host(args["host"]))["id"]) if args.get("host") else None
 
     # The inventory alerts are filtered, windowed (to the whole second) and
     # capped in SQL, so alerts outside the window cannot crowd out the ones
-    # inside it.
+    # inside it. ``source`` keeps those one integration raised.
     filters: dict[str, Any] = {
         "host_id": host_id,
         "acknowledged": False if active_only else None,
         "severity": severity,
+        "source": source,
+        "search": search,
     }
     inventory = await db.get_monitoring_alerts(
         **filters, limit=_ROWS, seen_since=since if bounded else None, seen_until=until if bounded else None
     )
     rows = [_inventory_alert(alert) for alert in inventory]
-    for alert in await db.list_meraki_alerts(include_resolved=not active_only, limit=_ROWS):
+    # The Meraki alert records, unless another source was asked for; the
+    # search looks in their name, message, device, network, organization
+    # and alert type.
+    meraki = []
+    if source in ("", "meraki"):
+        meraki = await db.list_meraki_alerts(include_resolved=not active_only, limit=_ROWS, search=search)
+    for alert in meraki:
         if severity and str(alert.get("severity") or "").lower() != severity:
             continue
         if host_id is not None and alert.get("host_id") != host_id:
@@ -210,7 +224,9 @@ register(
             "Lists monitoring alerts: threshold and anomaly alerts on inventory devices, and Meraki "
             "dashboard alerts; each row names its source. By default only active alerts (unacknowledged "
             "or open) of any age. state 'all' adds acknowledged and resolved alerts, limited to the time "
-            "range (default: the last 24 hours). Filter by device and severity."
+            "range (default: the last 24 hours). Filter by device and severity; 'source' keeps the alerts "
+            "one integration raised (meraki, cato, aws, azure, or topology for the availability of what "
+            "the integrations collect), and 'search' matches the device name, message or alert type."
         ),
         category="monitoring",
         input_schema=schema(
@@ -218,6 +234,8 @@ register(
                 "host": HOST_ARG,
                 "severity": {"type": "string", "enum": ["critical", "warning", "info"]},
                 "state": {"type": "string", "enum": ["active", "all"]},
+                "source": {"type": "string", "enum": list(_ALERT_SOURCES)},
+                "search": {"type": "string", "maxLength": 200},
                 **TIME_RANGE,
                 **PAGING,
             }

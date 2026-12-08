@@ -16,21 +16,48 @@ import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
-import { useParamFilter } from '@/lib/useLinkedParam';
+import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { severityTone, toneColor } from '@/lib/severity';
-import { ALERTS_HOST_PARAM, ROUTE_CHURN, alertsFilter, parseAlertsHost } from './helpers';
+import {
+  ALERTS_ACK_PARAM,
+  ALERTS_CHURN_PARAM,
+  ALERTS_HOST_PARAM,
+  ALERTS_SEARCH_MAX,
+  ALERTS_SEARCH_PARAM,
+  ALERTS_SEVERITY_PARAM,
+  ALERTS_SOURCE_PARAM,
+  ALERT_SOURCES,
+  ROUTE_CHURN,
+  alertsAckParam,
+  alertsFilter,
+  defaultAlertsAck,
+  parseAlertsAck,
+  parseAlertsChurn,
+  parseAlertsHost,
+  parseAlertsSeverity,
+  parseAlertsSource,
+  type AlertsAck,
+} from './helpers';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 
 export function AlertsTab() {
   const { alert, confirm } = useDialogs();
-  // A link from another page (the topology map) may open the list on one host.
-  const [hostId, setHostParam] = useParamFilter(ALERTS_HOST_PARAM, parseAlertsHost);
-  const [severity, setSeverity] = useState('');
+  // Every filter is a query parameter, so a filtered view can be bookmarked
+  // and linked to (the topology map links to one host's alerts, a feed
+  // panel to the alerts its integration raised).
+  const [hostId] = useParamFilter(ALERTS_HOST_PARAM, parseAlertsHost);
+  const [query, setQuery] = useParamText(ALERTS_SEARCH_PARAM, ALERTS_SEARCH_MAX);
+  const [sourceParam, setSource] = useParamFilter(ALERTS_SOURCE_PARAM, parseAlertsSource);
+  const [severityParam, setSeverity] = useParamFilter(ALERTS_SEVERITY_PARAM, parseAlertsSeverity);
+  const [ackParam, setAckParam] = useParamFilter(ALERTS_ACK_PARAM, parseAlertsAck);
+  const [churnParam, setChurn] = useParamFilter(ALERTS_CHURN_PARAM, parseAlertsChurn);
+  const setParams = useSetParams();
+  const source = sourceParam ?? '';
+  const severity = severityParam ?? '';
+  const routeChurnOnly = churnParam === true;
   // A host's alerts open with the acknowledged ones still active in view too.
-  const [ackFilter, setAckFilter] = useState<'all' | 'open' | 'ack'>(() => (hostId != null ? 'all' : 'open'));
-  const [query, setQuery] = useState('');
-  const [routeChurnOnly, setRouteChurnOnly] = useState(false);
+  const ackFilter = ackParam ?? defaultAlertsAck(hostId != null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [historyHost, setHistoryHost] = useState<{ id: number; hostname: string } | null>(null);
 
@@ -38,7 +65,7 @@ export function AlertsTab() {
   // newest first. A new filter starts again on the newest page.
   const search = useDebouncedValue(query.trim());
   const filter = {
-    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly }),
+    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly, source }),
     ...(hostId != null ? { host_id: hostId } : {}),
   };
   const [offset, setOffset] = useFilterOffset(filter);
@@ -111,20 +138,33 @@ export function AlertsTab() {
       <div className="toolbar">
         <input
           className="form-input form-input-sm"
-          placeholder="Search alerts…"
+          placeholder="Search host, message or alert type…"
           aria-label="Search alerts"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          maxLength={200}
+          maxLength={ALERTS_SEARCH_MAX}
           style={{ flex: 1, minWidth: 200 }}
         />
-        <select className="form-select form-select-sm" aria-label="Filter by severity" value={severity} onChange={(e) => setSeverity(e.target.value)}>
+        <select className="form-select form-select-sm" aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value || null)}>
+          <option value="">All sources</option>
+          {ALERT_SOURCES.map((s) => (
+            <option key={s.key} value={s.key}>
+              {s.label}
+            </option>
+          ))}
+        </select>
+        <select className="form-select form-select-sm" aria-label="Filter by severity" value={severity} onChange={(e) => setSeverity(e.target.value || null)}>
           <option value="">All severities</option>
           <option value="critical">Critical</option>
           <option value="warning">Warning</option>
           <option value="info">Info</option>
         </select>
-        <select className="form-select form-select-sm" aria-label="Filter by acknowledgement" value={ackFilter} onChange={(e) => setAckFilter(e.target.value as 'all' | 'open' | 'ack')}>
+        <select
+          className="form-select form-select-sm"
+          aria-label="Filter by acknowledgement"
+          value={ackFilter}
+          onChange={(e) => setAckParam(alertsAckParam(e.target.value as AlertsAck, hostId != null))}
+        >
           <option value="open">Unacknowledged</option>
           <option value="ack">Acknowledged</option>
           <option value="all">All</option>
@@ -133,12 +173,17 @@ export function AlertsTab() {
           type="button"
           className={`btn btn-sm ${routeChurnOnly ? 'btn-primary' : 'btn-ghost'}`}
           aria-pressed={routeChurnOnly}
-          onClick={() => setRouteChurnOnly((v) => !v)}
+          onClick={() => setChurn(routeChurnOnly ? null : '1')}
         >
           Route churn
         </button>
         {hostId != null && (
-          <Badge tone="info" onClick={() => setHostParam(null)} title="Show the alerts of every host">
+          <Badge
+            tone="info"
+            // Every host's alerts, with the acknowledgement filter shown kept.
+            onClick={() => setParams({ [ALERTS_HOST_PARAM]: null, [ALERTS_ACK_PARAM]: alertsAckParam(ackFilter, false) })}
+            title="Show the alerts of every host"
+          >
             Host: {rows.find((a) => a.host_id === hostId)?.hostname || `#${hostId}`} ×
           </Badge>
         )}
@@ -151,10 +196,10 @@ export function AlertsTab() {
       )}
       {alerts.data && rows.length === 0 && (
         <div className="empty-state">
-          {routeChurnOnly && !search
+          {routeChurnOnly && !search && !source
             ? 'No route churn alerts. They are generated when a route table changes between polling cycles.'
-            : search
-              ? 'No alert matches the search.'
+            : search || source
+              ? 'No alert matches the search and filters.'
               : 'No alerts'}
         </div>
       )}

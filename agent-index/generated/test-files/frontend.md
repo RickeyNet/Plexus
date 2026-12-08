@@ -200,6 +200,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest 
 
 ## netcontrol/static/frontend/src/pages/Monitoring/
 
+- `AlertFeedPanel.test.tsx`
 - `AlertsTab.test.tsx`
 - `DevicesTab.test.tsx`
 - `Monitoring.test.tsx`

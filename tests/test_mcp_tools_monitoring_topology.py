@@ -74,6 +74,41 @@ async def test_alerts_default_to_active():
     assert data["items"] == []
 
 
+async def test_alerts_by_source_and_search():
+    ids = await _hosts()
+    await _seed_alerts(ids)
+    # Alerts the integrations raised on the inventory hosts.
+    for host, metric, message, key in (
+        ("rtr", "meraki appliance", "Uplink down at Branch-West", "m1"),
+        ("sw", "cato connectivity", "Site Example-HQ disconnected", "c1"),
+    ):
+        await db.create_monitoring_alert(ids[host], None, "meraki", metric, message, "warning", 0, 0, dedup_key=key)
+    ctx = await db_ctx()
+
+    data, is_error = await call(ctx, "list_alerts", {"source": "cato"})
+    assert is_error is False
+    # Only the alert Cato raised: no Meraki records, no device alerts.
+    assert [(r["source"], r["metric"]) for r in data["items"]] == [("inventory", "cato connectivity")]
+
+    data, _ = await call(ctx, "list_alerts", {"source": "meraki"})
+    assert [r["metric"] for r in data["items"] if r["source"] == "inventory"] == ["meraki appliance"]
+    assert [r["source"] for r in data["items"] if r["source"] != "inventory"] == ["meraki"]
+
+    # The search looks in the device name, message and metric, and in the
+    # Meraki records' name, device, network and organization.
+    data, _ = await call(ctx, "list_alerts", {"search": "branch-west"})
+    assert [r["message"] for r in data["items"]] == ["Uplink down at Branch-West"]
+    data, _ = await call(ctx, "list_alerts", {"search": "Example Retail"})
+    assert [r["source"] for r in data["items"]] == ["meraki"]
+    data, _ = await call(ctx, "list_alerts", {"search": "core-sw-01", "state": "all"})
+    assert {r["message"] for r in data["items"]} == {"Memory above 80%", "Site Example-HQ disconnected"}
+    data, _ = await call(ctx, "list_alerts", {"source": "aws"})
+    assert data["items"] == []
+
+    _, is_error = await call(ctx, "list_alerts", {"source": "snmp"})
+    assert is_error is True
+
+
 async def test_alert_window_is_read_in_sql(monkeypatch):
     import netcontrol.mcp.tools.monitoring as monitoring_tools
 

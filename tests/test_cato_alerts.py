@@ -297,6 +297,149 @@ async def test_muting_acknowledges_the_open_alert(notifications):
     assert row["alert_via"] == "muted"
 
 
+# ── List search, filters and sources ─────────────────────────────────────────
+
+ORG_A, ORG_B = 7, 3  # Example Org A sorts first by name, not by id
+
+
+def _listed(key: str, org_ref: int, **fields) -> dict:
+    """An invented open alert event with every searched column set."""
+    return {
+        "key": key,
+        "state": "open",
+        "org_ref": org_ref,
+        "org_name": "Example Org A" if org_ref == ORG_A else "Example Org B",
+        "entity_type": "uplink",
+        "entity_id": "",
+        "entity_name": "",
+        "site": "Branch-Austin",
+        "event_type": "Connectivity",
+        "event_sub_type": "Quality",
+        "title": "Packet loss",
+        "message": "",
+        "severity": "warning",
+        "started_at": T0,
+        **fields,
+    }
+
+
+async def _seed_listed() -> None:
+    await db_module.apply_vendor_alert_events(
+        "cato",
+        [
+            _listed(
+                "v1",
+                ORG_A,
+                title="Site disconnected",
+                entity_type="site",
+                entity_id="1003",
+                entity_name="Branch-Denver",
+                site="Branch-Denver",
+                event_sub_type="Disconnected",
+                severity="critical",
+            ),
+            _listed(
+                "v2",
+                ORG_A,
+                title="Uplink down",
+                message="ISP circuit lost",
+                entity_id="1002:WAN 02",
+                entity_name="Branch-Madison WAN 02",
+                site="Branch-Madison",
+                event_sub_type="Link down",
+            ),
+            _listed(
+                "v3",
+                ORG_B,
+                title="HA role changed",
+                entity_type="site",
+                entity_id="1004",
+                entity_name="ha-pair-austin",
+                event_type="Socket",
+                event_sub_type="Fail-Over",
+                severity="info",
+            ),
+            _listed("v4", ORG_B, title="Packet loss at 50%", entity_id="1005:WAN 01", entity_name="wan_primary"),
+            _listed("v5", ORG_B, title="Packet loss at 500 ms", entity_id="1006:WAN 01", entity_name="wanxprimary"),
+        ],
+        now=T0,
+    )
+    # Another feed's alert: never in the Cato list, count or sources.
+    await db_module.apply_vendor_alert_events(
+        "aws", [_listed("a1", ORG_A, org_name="Example Account", title="Packet loss at 50%")], now=T0
+    )
+
+
+async def _keys(**filters) -> set[str]:
+    return {r["alert_key"] for r in await db_module.list_vendor_alerts(provider="cato", **filters)}
+
+
+async def test_the_list_searches_each_column_with_literal_wildcards():
+    await _seed_listed()
+    expected = {
+        "SITE DISC": {"v1"},  # title, any case
+        "isp circuit": {"v2"},  # message
+        "madison wan": {"v2"},  # entity name
+        "1004": {"v3"},  # entity id
+        "branch-austin": {"v3", "v4", "v5"},  # site
+        "org a": {"v1", "v2"},  # source
+        "socket": {"v3"},  # event type
+        "fail-over": {"v3"},  # event sub-type
+        "50%": {"v4"},  # % and _ match themselves only
+        "wan_primary": {"v4"},
+        "  ": {"v1", "v2", "v3", "v4", "v5"},
+        "nothing like it": set(),
+    }
+    for search, keys in expected.items():
+        assert await _keys(search=search) == keys, search
+        assert await db_module.count_vendor_alerts(provider="cato", search=search) == len(keys), search
+
+
+async def test_the_list_filters_severity_and_counts_past_its_limit():
+    await _seed_listed()
+    assert await _keys(severity="critical") == {"v1"}
+    assert await _keys(severity="warning", org_ref=ORG_B) == {"v4", "v5"}
+    assert len(await db_module.list_vendor_alerts(provider="cato", limit=2)) == 2
+    assert await db_module.count_vendor_alerts(provider="cato") == 5
+    assert await db_module.count_vendor_alerts() == 6  # every feed
+
+    page = await feeds.list_vendor_alerts_api(provider="cato", include_resolved=False, org_ref=None, limit=1, q="austin")
+    assert len(page["alerts"]) == 1 and page["total"] == 3
+    # The sources ignore the search, severity and source filters, per feed.
+    assert page["sources"] == [
+        {"provider": "cato", "org_ref": ORG_A, "org_name": "Example Org A", "count": 2},
+        {"provider": "cato", "org_ref": ORG_B, "org_name": "Example Org B", "count": 3},
+    ]
+    narrow = await feeds.list_vendor_alerts_api(
+        provider="cato", include_resolved=False, org_ref=ORG_B, limit=500, severity="info"
+    )
+    assert [a["alert_key"] for a in narrow["alerts"]] == ["v3"] and narrow["total"] == 1
+    aws = await feeds.list_vendor_alerts_api(provider="aws", include_resolved=False, org_ref=None, limit=500)
+    assert aws["total"] == 1
+    assert aws["sources"] == [{"provider": "aws", "org_ref": ORG_A, "org_name": "Example Account", "count": 1}]
+
+    # A resolved alert leaves the open list, its count and its source's count.
+    await db_module.apply_vendor_alert_events("cato", [dict(_listed("v5", ORG_B), state="resolved", resolved_at=T1)], now=T1)
+    assert await db_module.count_vendor_alerts(provider="cato", search="500") == 0
+    assert await db_module.count_vendor_alerts(provider="cato", search="500", include_resolved=True) == 1
+    assert [s["count"] for s in await db_module.list_vendor_alert_sources(provider="cato")] == [2, 2]
+
+
+async def test_object_scope_narrows_the_list_its_count_and_its_sources():
+    await _seed_listed()
+    await db_module.set_vendor_alert_raised("cato", "v1", "critical", "monitoring", 9711)
+    await db_module.set_vendor_alert_raised("cato", "v4", "warning", "monitoring", 9712)
+    assert await _keys(host_ids={9711}) == {"v1"}
+    assert await db_module.count_vendor_alerts(provider="cato", host_ids={9711}) == 1
+    assert await db_module.list_vendor_alert_sources(provider="cato", host_ids={9711}) == [
+        {"provider": "cato", "org_ref": ORG_A, "org_name": "Example Org A", "count": 1}
+    ]
+    assert await _keys(host_ids={9711, 9712}, search="packet") == {"v4"}
+    assert await _keys(host_ids=set()) == set()
+    assert await db_module.count_vendor_alerts(provider="cato", host_ids=set()) == 0
+    assert await db_module.list_vendor_alert_sources(provider="cato", host_ids=set()) == []
+
+
 def _snapshot(site_status: str, uplink_status: str = "active") -> dict:
     return {
         "nodes": [
@@ -527,8 +670,20 @@ def test_poll_now_is_audited_and_the_alerts_are_listed(api, monkeypatch, notific
         resp = api.post("/api/monitoring/vendor-alerts/cato/poll")
         assert resp.status_code == 200, resp.text
     assert resp.json()["new"] == 1
-    listed = api.get("/api/monitoring/vendor-alerts?provider=cato").json()["alerts"]
+    body = api.get("/api/monitoring/vendor-alerts?provider=cato").json()
+    listed = body["alerts"]
     assert len(listed) == 1 and listed[0]["entity_name"] == "Branch-Denver" and listed[0]["muted"] is False
+    org_ref = created.json()["org"]["id"]
+    assert body["total"] == 1
+    assert body["sources"] == [{"provider": "cato", "org_ref": org_ref, "org_name": "Example Cato", "count": 1}]
     source = api.get(SETTINGS).json()["sources"][0]
     assert source["name"] == "Example Cato" and source["cursor_set"] and source["feed_status"] == "ok"
     assert api.get("/api/monitoring/vendor-alerts?provider=BAD!").status_code == 422
+    # The search and the severity filter run on the server; the sources stay listed.
+    found = api.get("/api/monitoring/vendor-alerts", params={"provider": "cato", "q": "DENVER", "severity": "critical"})
+    assert found.status_code == 200 and found.json()["total"] == 1
+    missed = api.get("/api/monitoring/vendor-alerts", params={"provider": "cato", "q": "no such alert"}).json()
+    assert missed["alerts"] == [] and missed["total"] == 0 and len(missed["sources"]) == 1
+    assert api.get("/api/monitoring/vendor-alerts?provider=cato&severity=info").json()["alerts"] == []
+    assert api.get("/api/monitoring/vendor-alerts?severity=urgent").status_code == 422
+    assert api.get("/api/monitoring/vendor-alerts", params={"q": "x" * 201}).status_code == 422

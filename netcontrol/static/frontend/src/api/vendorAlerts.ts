@@ -3,9 +3,9 @@
  * (monitoring access) and the admin-only settings and Poll Now of each feed.
  * Backend endpoints under /api/monitoring/vendor-alerts.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { apiRequest, queryString } from './client';
 
 export interface VendorAlert {
   id: number;
@@ -103,14 +103,53 @@ export interface VendorAlertPollResult {
   error?: string;
 }
 
-export function useVendorAlerts(provider: string, includeResolved = false) {
-  return useQuery<{ alerts: VendorAlert[] }>({
-    queryKey: ['vendor-alerts', provider, includeResolved],
-    queryFn: ({ signal }) =>
-      apiRequest(
-        `/monitoring/vendor-alerts?provider=${encodeURIComponent(provider)}&include_resolved=${includeResolved}`,
-        { signal },
-      ),
+/**
+ * The search and filters of an alert feed's list (the vendor feeds and the
+ * Meraki alerts), run on the server over every stored alert.
+ */
+export interface AlertFeedParams {
+  /** Case-insensitive text in the name, message, device or entity, site or network, source and type. */
+  q?: string;
+  /** ``critical``, ``warning``, ``info``, or empty for every severity. */
+  severity?: string;
+  /** One organization or account, or null for all. */
+  org_ref?: number | null;
+}
+
+/** An organization or account with alerts in a feed (the search and filters aside). */
+export interface AlertFeedSource {
+  org_ref: number;
+  org_name: string;
+  /** How many alerts it has under the Show resolved choice; absent from older servers. */
+  count?: number;
+}
+
+/** One answer of an alert feed's list. */
+export interface AlertFeedPage<T> {
+  /** At most the list's limit (500), open first, then the worst and the latest. */
+  alerts: T[];
+  /** How many alerts match, past the limit; absent from older servers. */
+  total?: number;
+  /** Every organization or account with alerts, by name; absent from older servers. */
+  sources?: AlertFeedSource[];
+}
+
+/** The parameters of an alert feed list, blanks included, for its path and query key. */
+export function alertFeedParams(filter: AlertFeedParams = {}): Required<AlertFeedParams> {
+  return { q: filter.q ?? '', severity: filter.severity ?? '', org_ref: filter.org_ref ?? null };
+}
+
+export function vendorAlertsPath(provider: string, includeResolved: boolean, filter?: AlertFeedParams): string {
+  return `/monitoring/vendor-alerts${queryString({ provider, include_resolved: includeResolved, ...alertFeedParams(filter) })}`;
+}
+
+export function useVendorAlerts(provider: string, includeResolved = false, filter?: AlertFeedParams) {
+  const params = alertFeedParams(filter);
+  return useQuery<AlertFeedPage<VendorAlert>>({
+    queryKey: ['vendor-alerts', provider, includeResolved, params],
+    queryFn: ({ signal }) => apiRequest(vendorAlertsPath(provider, includeResolved, params), { signal }),
+    // Keep the list on screen while a new search or filter loads.
+    placeholderData: keepPreviousData,
   });
 }
 

@@ -1,10 +1,14 @@
 /**
  * Shared by the alert feed panels (Meraki alerts, the vendor alert feeds such
- * as the Cato events feed): one row shape for the table, the labels of how
- * Plexus alerted, the poll status of a feed and the Poll Now summary.
+ * as the Cato events feed): one row shape for the table, its search, filters
+ * (sent to the server too) and column sorts, the labels of how Plexus alerted, the poll status of a
+ * feed and the Poll Now summary.
  */
 import type { MerakiAlert } from '@/api/merakiAlerts';
-import type { VendorAlert } from '@/api/vendorAlerts';
+import type { AlertFeedParams, AlertFeedSource, VendorAlert } from '@/api/vendorAlerts';
+import { formatCount } from '@/lib/formatCount';
+import { severityRank } from '@/lib/severity';
+import { compareDate, compareNumber, compareText, type Comparator, type SortDir } from '@/lib/useTableSort';
 
 export interface AlertFeedRow {
   key: string;
@@ -18,6 +22,8 @@ export interface AlertFeedRow {
   where: string;
   /** The source (organization, account). */
   source: string;
+  /** Its id: what the source filter sends to the server. */
+  orgRef: number;
   startedAt: string;
   /** The last event, or when it resolved. */
   lastAt: string;
@@ -25,6 +31,16 @@ export interface AlertFeedRow {
   via: string;
   alertVia: string;
   muted: boolean;
+  /**
+   * The lowered text of the columns the server's search looks in, so the
+   * search narrows the rows loaded at once exactly as the server will.
+   */
+  searchText: string;
+}
+
+/** The searched texts as one lowered haystack (a newline cannot be typed in the search). */
+function haystack(values: readonly (string | null | undefined)[]): string {
+  return values.map((v) => (v ?? '').toLowerCase()).join('\n');
 }
 
 export const ALERT_VIA_LABELS: Record<string, string> = {
@@ -64,11 +80,23 @@ export function merakiAlertRow(a: MerakiAlert): AlertFeedRow {
     subject: a.device_name || a.device_serial || '-',
     where: a.network_name,
     source: a.org_name || String(a.org_ref),
+    orgRef: a.org_ref,
     startedAt: a.started_at,
     lastAt: a.status === 'resolved' ? a.resolved_at : a.last_seen,
     via: a.seen_via.join(', '),
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
+    // The columns GET /api/monitoring/meraki-alerts searches (``q``).
+    searchText: haystack([
+      a.title,
+      a.message,
+      a.device_name,
+      a.device_serial,
+      a.network_name,
+      a.org_name,
+      a.alert_type,
+      a.category,
+    ]),
   };
 }
 
@@ -82,13 +110,142 @@ export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
     subject: a.entity_name || a.entity_id || '-',
     where: a.site && a.site !== a.entity_name ? a.site : '',
     source: a.org_name || String(a.org_ref),
+    orgRef: a.org_ref,
     startedAt: a.started_at,
     lastAt: a.status === 'resolved' ? a.resolved_at : a.last_seen,
     via: a.event_sub_type || a.event_type,
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
+    // The columns GET /api/monitoring/vendor-alerts searches (``q``).
+    searchText: haystack([
+      a.title,
+      a.message,
+      a.entity_name,
+      a.entity_id,
+      a.site,
+      a.org_name,
+      a.event_type,
+      a.event_sub_type,
+    ]),
   };
 }
+
+/**
+ * The toolbar of a feed panel. The search, severity and source run on the
+ * server over every stored alert (``feedServerParams``) and narrow the rows
+ * loaded at once while that answer is on its way; Show muted narrows the
+ * rows loaded only.
+ */
+export interface AlertFeedFilter {
+  /** Matched in the alert's name and message, its device / entity, site / network, source and type. */
+  search: string;
+  /** ``critical``, ``warning``, ``info``, or empty for every severity. */
+  severity: string;
+  /** One organization or account (the row's ``orgRef``), or null for all. */
+  orgRef: number | null;
+  showMuted: boolean;
+}
+
+export const EMPTY_FEED_FILTER: AlertFeedFilter = { search: '', severity: '', orgRef: null, showMuted: false };
+
+/** Whether the search, severity or source narrows the list (Show muted aside). */
+export function feedFilterActive(f: AlertFeedFilter): boolean {
+  return Boolean(f.search.trim() || f.severity || f.orgRef != null);
+}
+
+/** What the server is asked for: ``search`` is the (debounced) text of the search box. */
+export function feedServerParams(f: AlertFeedFilter, search: string): AlertFeedParams {
+  return { q: search.trim(), severity: f.severity, org_ref: f.orgRef };
+}
+
+/** The rows the toolbar keeps, in their order. */
+export function filterFeedRows(rows: readonly AlertFeedRow[], f: AlertFeedFilter): AlertFeedRow[] {
+  const needle = f.search.trim().toLowerCase();
+  return rows.filter(
+    (r) =>
+      (f.showMuted || !r.muted) &&
+      (!f.severity || r.severity.toLowerCase() === f.severity) &&
+      (f.orgRef == null || r.orgRef === f.orgRef) &&
+      (!needle || r.searchText.includes(needle)),
+  );
+}
+
+/** The organizations or accounts of the rows, by name (for a server that does not list them). */
+export function feedSources(rows: readonly AlertFeedRow[]): AlertFeedSource[] {
+  const names = new Map<number, string>();
+  for (const r of rows) if (!names.has(r.orgRef)) names.set(r.orgRef, r.source);
+  return [...names]
+    .map(([org_ref, org_name]) => ({ org_ref, org_name }))
+    .sort((a, b) => compareText(a.org_name, b.org_name) || compareNumber(a.org_ref, b.org_ref));
+}
+
+/**
+ * The source filter's choices: the sources the server lists (every one with
+ * alerts, the search and filters aside), else those of the rows, and the
+ * chosen one even when it no longer has alerts.
+ */
+export function feedSourceOptions(
+  sources: readonly AlertFeedSource[] | undefined,
+  rows: readonly AlertFeedRow[],
+  chosen: number | null,
+): { value: number; label: string }[] {
+  const options = (sources ?? feedSources(rows)).map((s) => ({ value: s.org_ref, label: s.org_name || String(s.org_ref) }));
+  if (chosen != null && !options.some((o) => o.value === chosen)) {
+    options.push({ value: chosen, label: rows.find((r) => r.orgRef === chosen)?.source ?? String(chosen) });
+  }
+  return options;
+}
+
+/** Every alert of the feed (the search and filters aside), from the server's sources; undefined when unknown. */
+export function feedTotal(sources: readonly AlertFeedSource[] | undefined): number | undefined {
+  if (!sources || sources.some((s) => typeof s.count !== 'number')) return undefined;
+  return sources.reduce((sum, s) => sum + (s.count ?? 0), 0);
+}
+
+/**
+ * The line above a feed's table: a list cut off at the server's limit says
+ * so, a narrowed one how many of the feed's alerts it shows; empty otherwise.
+ */
+export function feedCountText(c: {
+  /** Rows in the table. */
+  shown: number;
+  /** Rows the server sent. */
+  returned: number;
+  /** Alerts matching on the server, past its limit (absent from older servers). */
+  total: number | undefined;
+  /** Every alert of the feed, the search and filters aside. */
+  feedTotal: number;
+  narrowed: boolean;
+}): string {
+  if (c.total != null && c.total > c.returned) {
+    return `Showing the first ${formatCount(c.returned)} of ${formatCount(c.total)} matching alerts - narrow the search.`;
+  }
+  return c.narrowed ? `Showing ${formatCount(c.shown)} of ${formatCount(c.feedTotal)} alerts.` : '';
+}
+
+export type FeedSortKey = 'severity' | 'title' | 'subject' | 'source' | 'started' | 'last';
+
+const statusRank = (r: AlertFeedRow) => (r.status === 'open' ? 0 : 1);
+
+/**
+ * Ascending comparators of the sortable columns. Severity keeps the server's
+ * order: open before resolved, then most severe first.
+ */
+export const FEED_COMPARATORS: Record<FeedSortKey, Comparator<AlertFeedRow>> = {
+  severity: (a, b) =>
+    compareNumber(statusRank(a), statusRank(b)) || compareNumber(severityRank(a.severity), severityRank(b.severity)),
+  title: (a, b) => compareText(a.title, b.title),
+  subject: (a, b) => compareText(a.subject, b.subject) || compareText(a.where, b.where),
+  source: (a, b) => compareText(a.source, b.source),
+  started: (a, b) => compareDate(a.startedAt, b.startedAt),
+  last: (a, b) => compareDate(a.lastAt, b.lastAt),
+};
+
+/** Times sort newest first on the first click. */
+export const FEED_FIRST_DIR: Partial<Record<FeedSortKey, SortDir>> = { started: 'desc', last: 'desc' };
+
+/** Rows a column ranks equal: the latest event first. */
+export const feedTieBreak: Comparator<AlertFeedRow> = (a, b) => compareDate(b.lastAt, a.lastAt);
 
 export interface PollOutcome {
   ok: boolean;

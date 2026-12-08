@@ -149,6 +149,40 @@ async def test_alerts_filters_page_and_total():
     assert ids == [a["id"] for a in open_alerts]
 
 
+async def _integration_alerts(w: dict) -> None:
+    """Alerts raised by integrations on two hosts (dev-000 east, dev-001
+    west), plus device alerts whose metric merely starts with a source's
+    letters, one with an underscore where the space would be."""
+    east, west = w["polled"][0], w["polled"][1]
+    await _sql_many(
+        """INSERT INTO monitoring_alerts (host_id, metric, message, severity, acknowledged, dedup_key)
+           VALUES (?, ?, ?, ?, 0, ?)""",
+        [
+            (east, "meraki wireless", "APs went down in Lobby", "warning", "m1"),
+            (west, "meraki appliance", "Uplink down at Branch-West", "critical", "m2"),
+            (west, "cato connectivity", "Site disconnected", "warning", "c1"),
+            (east, "merakix", "Not from Meraki", "info", "x1"),
+            (east, "meraki_tag", "Not from Meraki either", "info", "x2"),
+        ],
+    )
+
+
+async def test_alerts_source_keeps_one_integration():
+    w = await _world()
+    await _integration_alerts(w)
+    meraki = await db.get_monitoring_alerts(source="meraki", limit=None)
+    assert {a["metric"] for a in meraki} == {"meraki wireless", "meraki appliance"}
+    assert await db.count_monitoring_alerts(source="meraki") == 2
+    assert await db.count_monitoring_alerts(source="cato") == 1
+    assert await db.count_monitoring_alerts(source="aws") == 0
+    # The other filters, and the object scope, narrow it further.
+    assert await db.count_monitoring_alerts(source="meraki", search="lobby") == 1
+    assert await db.count_monitoring_alerts(source="meraki", severity="critical") == 1
+    assert await db.count_monitoring_alerts(source="meraki", group_ids=[w["east"]]) == 1
+    # A blank source keeps every alert.
+    assert await db.count_monitoring_alerts(source="") == await db.count_monitoring_alerts()
+
+
 async def test_alerts_scope_narrows_list_search_and_total():
     w = await _world()
     east = [w["east"]]
@@ -209,6 +243,17 @@ def test_alerts_endpoint_bare_array_and_with_total(admin):
         "/api/monitoring/alerts", params={"acknowledged": "false", "offset": 200, "with_total": "true"}
     ).json()
     assert older["total"] == HOSTS and len(older["alerts"]) == HOSTS - 200
+
+
+def test_alerts_endpoint_source_filter(admin):
+    w = _world_sync(admin)
+    asyncio.run(_integration_alerts(w))
+    page = admin.get("/api/monitoring/alerts", params={"source": "meraki", "with_total": "true"}).json()
+    assert page["total"] == 2 and {a["metric"] for a in page["alerts"]} == {"meraki wireless", "meraki appliance"}
+    cato = admin.get("/api/monitoring/alerts", params={"source": "cato", "q": "disconnected"}).json()
+    assert [a["metric"] for a in cato] == ["cato connectivity"]
+    assert admin.get("/api/monitoring/alerts", params={"source": "Meraki!"}).status_code == 422
+    assert admin.get("/api/monitoring/alerts", params={"source": "x" * 33}).status_code == 422
 
 
 def test_scoped_caller_sees_and_counts_only_their_groups(admin):

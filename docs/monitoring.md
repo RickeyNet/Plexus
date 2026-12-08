@@ -1519,16 +1519,27 @@ shows the progress per host. The tab refreshes every 60 seconds.
 
 ### Alerts
 
-1. Filter by **Search alerts…** (hostname, message or metric), severity
-   (**Critical**, **Warning**, **Info**) and **Unacknowledged** /
-   **Acknowledged** / **All**. **Route churn** shows only route table change
+1. Filter by **Search host, message or alert type…** (hostname, message or
+   metric), source, severity (**Critical**, **Warning**, **Info**) and
+   **Unacknowledged** / **Acknowledged** / **All**. The source list keeps
+   the alerts one integration raised: **Meraki**, **Cato**, **AWS**,
+   **Azure**, or **Integration availability** (a device, site or link that
+   an integration collects went down; see
+   [Availability](#availability)). **Route churn** shows only route table change
    alerts; their **Route history** button lists the stored route snapshots.
    Every filter runs on the server over all alerts. The list shows 200
    alerts a page, newest first; **Newer** and **Older** move between pages.
-   A link with `?host=<id>` (`/monitoring/alerts?host=12`, from the
-   topology map's [Status overlay](meraki-topology.md#status-overlay))
-   lists that host's alerts only, acknowledged ones included; click the
-   **Host:** chip to list every host again.
+   Every filter is kept in the page address, so a filtered list can be
+   bookmarked or shared: `q` (the search), `source` (`meraki`, `cato`,
+   `aws`, `azure`, `topology`), `severity` (`critical`, `warning`, `info`),
+   `ack` (`open`, `ack`, `all`), `churn=1` (route churn) and `host`; a value
+   the page does not know is ignored. A link with `?host=<id>`
+   (`/monitoring/alerts?host=12`, from the topology map's
+   [Status overlay](meraki-topology.md#status-overlay)) lists that host's
+   alerts only, acknowledged ones included unless `ack` says otherwise;
+   click the **Host:** chip to list every host again. **Open in Alerts** on
+   an alert feed panel under [Availability](#availability) opens
+   `?source=<feed>&ack=all`.
 2. Click **Acknowledge** on an alert, or tick alerts and use **Acknowledge
    Selected** or **Acknowledge All** (the unacknowledged alerts on the page
    shown; with more pages, the confirmation says the alerts on the other
@@ -1862,6 +1873,25 @@ firewall in the inventory, else its collections). The
 [**Cato shared hosts vs Azure**](cato-topology.md#shared-hosts-check-azure)
 panels follow.
 
+Each alert feed panel (**Meraki alerts**, **Cato alerts**, **AWS alerts**,
+**Azure alerts**) has a search box that matches the alert's name and
+message, its device, site or resource, the network, the organization or
+account and the event type, a severity filter, and, when the feed has
+alerts from more than one organization, account or subscription, a filter
+by one. The search and filters run on the server over every stored alert
+of the feed, not only the alerts listed: a panel lists up to 500, open ones
+first (tick **Show resolved** to add the resolved ones). When more match,
+it says **Showing the first 500 of N matching alerts - narrow the
+search.**; otherwise, while a filter is on, **Showing N of M alerts**
+counts what the filters keep of the feed's alerts. **Clear filters** drops
+them. Click a column heading (**Severity**, **Alert**, the device or
+resource, the organization or account, **Started**, **Last seen**) to sort
+the alerts listed by it, and again to reverse it; the list starts with the
+open alerts, most severe first. **Open in Alerts** opens the
+[Alerts](#alerts) tab on the alerts the feed raised on inventory hosts,
+acknowledged ones too (an alert on a device that is not in the inventory
+goes to the notification channels and is listed in the panel only).
+
 ### Capacity
 
 Choose a **Metric** (CPU %, Memory %, Route Count, Interfaces Up, VPN
@@ -2050,7 +2080,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/summary` | Tiles |
 | `GET /api/monitoring/polls?group_id=&q=&limit=&offset=&with_total=` | The latest poll per host, by hostname. `q` (up to 200 characters) matches hostname or IP address; `limit` defaults to 200. The answer is a JSON array; with `with_total=true` it is `{"polls": [...], "total": n}`, `total` counting every matching host |
 | `GET /api/monitoring/polls/{host_id}/history?limit=` | Poll history of one host |
-| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null) and `still_active` (1: acknowledged, but the condition is still there) |
+| `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null) and `still_active` (1: acknowledged, but the condition is still there) |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |

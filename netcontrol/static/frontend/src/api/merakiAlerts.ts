@@ -3,9 +3,10 @@
  * admin-only settings of the assurance-alert poll and the webhook receiver.
  * Backend endpoints under /api/monitoring/meraki-alerts.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { apiRequest, queryString } from './client';
+import { alertFeedParams, type AlertFeedPage, type AlertFeedParams } from './vendorAlerts';
 
 export type MerakiAlertSeverity = 'critical' | 'warning' | 'info';
 
@@ -104,10 +105,18 @@ export interface MerakiAlertPollResult {
   error?: string;
 }
 
-export function useMerakiAlerts(includeResolved = false) {
-  return useQuery<{ alerts: MerakiAlert[] }>({
-    queryKey: ['meraki-alerts', includeResolved],
-    queryFn: ({ signal }) => apiRequest(`/monitoring/meraki-alerts?include_resolved=${includeResolved}`, { signal }),
+export function merakiAlertsPath(includeResolved: boolean, filter?: AlertFeedParams): string {
+  return `/monitoring/meraki-alerts${queryString({ include_resolved: includeResolved, ...alertFeedParams(filter) })}`;
+}
+
+/** The Meraki alerts, searched and filtered on the server like the vendor feeds. */
+export function useMerakiAlerts(includeResolved = false, filter?: AlertFeedParams) {
+  const params = alertFeedParams(filter);
+  return useQuery<AlertFeedPage<MerakiAlert>>({
+    queryKey: ['meraki-alerts', includeResolved, params],
+    queryFn: ({ signal }) => apiRequest(merakiAlertsPath(includeResolved, params), { signal }),
+    // Keep the list on screen while a new search or filter loads.
+    placeholderData: keepPreviousData,
   });
 }
 

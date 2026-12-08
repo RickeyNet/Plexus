@@ -64,7 +64,14 @@ mapped from Meraki's `alertLevel` (webhooks) or `severity` (assurance alerts):
 | anything else | warning |
 
 Records are stored in the `meraki_alerts` table and listed under
-**Monitoring > Availability > Meraki alerts**.
+**Monitoring > Availability > Meraki alerts**, with a search (alert name and
+message, device name or serial, network, organization, alert type and
+category), a severity filter, an organization filter when there is more
+than one, and sortable columns (see [Availability](monitoring.md#availability)).
+The search and filters run on the server over every stored alert; the
+panel lists up to 500 and says so when more match. The monitoring alerts
+they raise are under **Monitoring > Alerts**: **Open in Alerts** on the
+panel opens that list with **Meraki** chosen in its source list.
 
 ### Deduplication
 
