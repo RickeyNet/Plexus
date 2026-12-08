@@ -148,6 +148,7 @@ from netcontrol.routes.compliance import (
     init_compliance,
     router as compliance_router,
 )
+from netcontrol.routes.compliance_remediation import router as compliance_remediation_router
 from netcontrol.routes.config_backups import (
     _config_backup_loop,
     _run_config_backups_once,
@@ -3094,6 +3095,12 @@ app.include_router(
 app.include_router(
     compliance_admin_router,
     dependencies=[Depends(require_admin)],
+)
+# Fixing failed host compliance rules on devices (pushes need compliance.write;
+# edited commands need deployments.write, checked in the handlers).
+app.include_router(
+    compliance_remediation_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("compliance"))],
 )
 # Meraki organizations scanned against profiles with "meraki" rules
 app.include_router(

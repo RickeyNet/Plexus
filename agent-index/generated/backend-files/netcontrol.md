@@ -20,6 +20,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `circuits.py`: Circuits: the limits and rules, with no I/O.
 - `client_cache.py`: Bounded caches of long-lived API clients, transports and SDK sessions.
 - `cloud_sdk.py`: Cloud SDK sessions and clients for the scheduled cloud pullers.
+- `compliance_guidance.py`: compliance_guidance.py -- what a compliance rule's fix does and how risky it is.
 - `component_templates.py`: Device type component templates: the limits and rules, with no I/O.
 - `csp.py`: Content-Security-Policy helpers shared by the pages that set their own CSP.
 - `csv_cells.py`: CSV cells that are safe to open in a spreadsheet.

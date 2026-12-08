@@ -20,16 +20,24 @@ Compliance, software versions, end of life, CVE feeds. Each line: method, path, 
 - `GET /api/compliance/summary` → `get_compliance_summary` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/admin/compliance/run-now` → `admin_run_compliance_check_now` (admin_router) · gate: require_admin
 - `POST /api/compliance/assignments/bulk` → `bulk_create_compliance_assignments` · gate: require_auth, require_feature_method(compliance'
+- `POST /api/compliance/assignments/scan-bulk` → `scan_assignments_bulk` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/assignments/{assignment_id}/scan-now` → `scan_assignment_now` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/assignments` → `create_compliance_assignment` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/profiles/load-builtin` → `load_builtin_compliance_profiles` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/profiles` → `create_compliance_profile` · gate: require_auth, require_feature_method(compliance'
-- `POST /api/compliance/remediate` → `remediate_compliance_finding` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/scan-bulk` → `run_compliance_scan_bulk` · gate: require_auth, require_feature_method(compliance'
 - `POST /api/compliance/scan` → `run_compliance_scan` · gate: require_auth, require_feature_method(compliance'
 - `PUT /api/admin/compliance` → `admin_update_compliance_config` (admin_router) · gate: require_admin
 - `PUT /api/compliance/assignments/{assignment_id}` → `update_compliance_assignment` · gate: require_auth, require_feature_method(compliance'
 - `PUT /api/compliance/profiles/{profile_id}` → `update_compliance_profile` · gate: require_auth, require_feature_method(compliance'
+
+## netcontrol/routes/compliance_remediation.py
+
+- `GET /api/compliance/remediation-jobs/{job_id}` → `get_remediation_job` · gate: require_auth, require_feature_method(compliance'
+- `GET /api/compliance/remediation/hosts` → `list_remediation_hosts` · gate: require_auth, require_feature_method(compliance'
+- `GET /api/compliance/remediation/rules` → `list_remediation_rules` · gate: require_auth, require_feature_method(compliance'
+- `POST /api/compliance/remediate-bulk` → `remediate_bulk` · gate: require_auth, require_feature_method(compliance'
+- `POST /api/compliance/remediate` → `remediate_compliance_finding` · gate: require_auth, require_feature_method(compliance'
 
 ## netcontrol/routes/meraki_compliance.py
 

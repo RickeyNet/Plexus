@@ -150,6 +150,7 @@ __all__ = [
     "delete_old_compliance_scan_results",
     "get_compliance_summary",
     "get_compliance_host_status",
+    "get_compliance_host_findings",
     "create_risk_analysis",
     "get_risk_analyses",
     "get_risk_analysis",
@@ -3212,6 +3213,19 @@ async def get_compliance_host_status(
     """Get latest compliance status per host (optionally filtered by
     profile). ``group_ids`` (object scope): only hosts in those groups.
     ``findings`` is set on ``error`` rows only: it holds why the scan failed."""
+    return await _compliance_host_status(profile_id, group_ids, with_findings=False)
+
+
+async def get_compliance_host_findings(profile_id: int, *, group_ids: Iterable[int] | None = None) -> list[dict]:
+    """``get_compliance_host_status`` of one profile with every row's
+    ``findings``, its ``result_id`` and the host's ``group_id``: which hosts
+    fail a rule in their latest scan (fixing findings)."""
+    return await _compliance_host_status(profile_id, group_ids, with_findings=True)
+
+
+async def _compliance_host_status(
+    profile_id: int | None, group_ids: Iterable[int] | None, *, with_findings: bool
+) -> list[dict]:
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses = ["cp.id = ?"] if profile_id is not None else []
@@ -3221,11 +3235,17 @@ async def get_compliance_host_status(
             clauses.append(scope_sql)
             params = (*params, *scope_params)
         where_clause = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        # Trusted constants only.
+        findings_sql = (
+            "r.findings, r.id AS result_id, h.group_id"
+            if with_findings
+            else "CASE WHEN r.status = 'error' THEN r.findings END as findings"
+        )
         cursor = await db.execute(
             f"""SELECT r.host_id, h.hostname, h.ip_address, r.profile_id,
                        cp.name as profile_name, r.status, r.total_rules,
                        r.passed_rules, r.failed_rules, r.scanned_at,
-                       CASE WHEN r.status = 'error' THEN r.findings END as findings
+                       {findings_sql}
                 FROM hosts h
                 CROSS JOIN compliance_profiles cp
                 {_LATEST_SCAN_JOIN}

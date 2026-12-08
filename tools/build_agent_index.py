@@ -492,7 +492,7 @@ API_AREAS: dict[str, tuple[str, list[str]]] = {
     ),
     "compliance-and-software": (
         "Compliance, software versions, end of life, CVE feeds",
-        "compliance meraki_compliance software software_eol os_cve_feeds".split(),
+        "compliance compliance_remediation meraki_compliance software software_eol os_cve_feeds".split(),
     ),
     "inventory-and-ipam": (
         "Inventory, device models, hardware, IPAM, DHCP, geolocation",

@@ -15,6 +15,8 @@ import {
   useUpdateProfile,
 } from '@/api/compliance';
 
+import { validateRuleFixFields } from './remediationHelpers';
+
 const SEVERITIES = ['low', 'medium', 'high', 'critical'] as const;
 
 const RULES_PLACEHOLDER =
@@ -29,6 +31,12 @@ const RULES_HELP = (
     <br />
     Meraki rule: <code>{'{"name": "...", "type": "meraki", "check": "<id>", "params": {...}}'}</code>{' '}
     - pick one below to insert it. Host scans skip Meraki rules; Meraki scans skip config rules.
+    <br />
+    Fix (config rules, optional): <code>"remediation"</code> (list of commands),{' '}
+    <code>"remediation_description"</code> (what they change), <code>"remediation_impact"</code> (effect
+    on the device and traffic), <code>"remediation_risk"</code> (<code>low</code>, <code>medium</code>,{' '}
+    <code>high</code>: high can cut management access or traffic), <code>"remediation_needs_edit"</code>{' '}
+    (true when the commands hold example values to change before a push).
   </>
 );
 
@@ -404,6 +412,8 @@ function parseRules(rulesText: string): { rules: unknown[]; error?: string } {
     if (!Array.isArray(parsed)) {
       return { rules: [], error: 'Rules must be a JSON array' };
     }
+    const fixError = validateRuleFixFields(parsed);
+    if (fixError) return { rules: [], error: fixError };
     return { rules: parsed };
   } catch {
     return { rules: [], error: 'Invalid JSON for rules' };

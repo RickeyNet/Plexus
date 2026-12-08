@@ -26,6 +26,11 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
    pattern users already hold needs a migration (see
    `0080_compliance_builtin_patterns_re2.py`). Remediation commands and
    examples use documentation ranges (192.0.2.0/24, example.com) only.
+   A built-in rule with `remediation` needs an entry (description, impact,
+   risk, `remediation_needs_edit` for example values) in
+   `routes/builtin_compliance_guidance.py` (a test checks it); stored
+   copies get it at read time through `netcontrol/compliance_guidance.py`.
+   Fixes are pushed by `netcontrol/routes/compliance_remediation.py`.
 3. Host scans read the config through `get_device_config` (a fresh Config
    Backups record, else the device); `_evaluate_host_compliance` returns an
    `error` result whose reason `scan_error_reason` reads. Bulk and scan-now

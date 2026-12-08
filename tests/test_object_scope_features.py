@@ -388,6 +388,50 @@ def test_bulk_compliance_assign_checks_every_group(admin, estate, writer, reader
     assert [a["group_id"] for a in admin.get("/api/compliance/assignments").json()] == [estate["A"]]
 
 
+def test_grouped_compliance_scan_runs_writable_assignments_only(admin, estate, writer, reader, monkeypatch):
+    import netcontrol.routes.compliance as compliance_module
+
+    # The scoped clients are not entered TestClients, so a task started by
+    # their request would not outlive it: record what the job would scan.
+    runs: list[list[int]] = []
+
+    async def record(job_id, items, skipped, **_kw):
+        runs.append([item[0]["id"] for item in items])
+        for item in items:
+            compliance_module._running_assignment_scans.pop(item[0]["id"], None)
+
+    monkeypatch.setattr(compliance_module, "_run_assignment_scan_bulk_job", record)
+    compliance_module._running_assignment_scans.clear()
+    profile = admin.post("/api/compliance/profiles", json={"name": "scope-group-scan", "rules": []}).json()["id"]
+    east_cred = writer.post("/api/credentials", json={"name": "east-scan", "username": "svc", "password": "x"})
+    west_cred = admin.post("/api/credentials", json={"name": "west-scan", "username": "svc", "password": "x"})
+    assign = "/api/compliance/assignments/bulk"
+    made = writer.post(
+        assign, json={"profile_ids": [profile], "group_ids": [estate["A"]], "credential_id": east_cred.json()["id"]}
+    )
+    assert made.status_code == 201, made.text
+    made = admin.post(
+        assign, json={"profile_ids": [profile], "group_ids": [estate["B"]], "credential_id": west_cred.json()["id"]}
+    )
+    assert made.status_code == 201, made.text
+    ids = {a["group_id"]: a["id"] for a in admin.get("/api/compliance/assignments").json()}
+
+    url = "/api/compliance/assignments/scan-bulk"
+    # A hidden assignment refuses the whole request; a read-only one is 403.
+    assert writer.post(url, json={"assignment_ids": [ids[estate["A"]], ids[estate["B"]]]}).status_code == 404
+    assert reader.post(url, json={"assignment_ids": [ids[estate["A"]]]}).status_code == 403
+    # Empty list: the writable enabled assignments only; the other group is never named.
+    started = writer.post(url, json={"assignment_ids": []})
+    assert started.status_code == 202, started.text
+    assert started.json()["assignments_total"] == 1 and started.json()["skipped"] == []
+    assert runs == [[ids[estate["A"]]]]
+    # The job is readable by the caller: it scans only hosts the caller may read.
+    assert writer.get(f"/api/compliance/scans/{started.json()['job_id']}").status_code == 200
+    # A read-only caller has nothing it may scan.
+    assert reader.post(url, json={"assignment_ids": []}).status_code == 400
+    assert runs == [[ids[estate["A"]]]]
+
+
 def test_shared_catalogues_are_read_only(writer):
     assert writer.get("/api/templates").status_code == 200
     assert writer.post("/api/templates", json={"name": "t", "content": "x"}).status_code == 403

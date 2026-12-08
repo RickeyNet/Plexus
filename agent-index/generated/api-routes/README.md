@@ -8,7 +8,7 @@ Each line: method, path, handler (router variable when not `router`), and the de
 |------|------|----|
 | [admin-and-auth.md](admin-and-auth.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing | 12.1 |
 | [config-and-jobs.md](config-and-jobs.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows | 14.9 |
-| [compliance-and-software.md](compliance-and-software.md) | Compliance, software versions, end of life, CVE feeds | 8.6 |
+| [compliance-and-software.md](compliance-and-software.md) | Compliance, software versions, end of life, CVE feeds | 9.3 |
 | [inventory-and-ipam.md](inventory-and-ipam.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation | 15.0 |
 | [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.0 |
 | [monitoring.md](monitoring.md) | Polling, alerts, flows, routes, probes, certificates, services | 14.8 |

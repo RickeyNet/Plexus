@@ -75,6 +75,15 @@ Each rule is one JSON object:
 | `type` | `must_contain`, `must_not_contain`, `regex_match` or `meraki`. Default `must_contain`. |
 | `pattern` | The text or regular expression to look for. |
 | `remediation` | Optional. A list of configuration commands that fix a failure. |
+| `remediation_description` | Optional. What the commands change, in plain words. Shown before a fix is applied. |
+| `remediation_impact` | Optional. What the change does to the device and its traffic: sessions dropped, access that can be lost, ports or processes affected, values to edit. |
+| `remediation_risk` | Optional. `low` (no effect on traffic or access), `medium` (changes behaviour other systems may rely on) or `high` (can cut management access or traffic). A high-risk fix asks you to type a confirmation. |
+| `remediation_needs_edit` | Optional, `true` or `false`. The commands hold example values or need an interface name, so they must be checked or edited for each device. Commands that hold a documentation address (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`), an `example.com` name or a `<placeholder>` are flagged on their own and cannot be pushed until edited. |
+
+The built-in rules carry all four. A profile loaded before they existed
+gets them from the built-in catalogue when it is read (matched by profile
+and rule name), so nothing has to be reloaded; **Load Built-in** stores
+them.
 
 How each type matches:
 
@@ -154,6 +163,28 @@ count, **Enabled** or **Disabled**, the interval and the last scan time.
 - **Disable** / **Enable** pauses or restarts the schedule.
 - The delete button removes the assignment.
 
+To scan several assignments at once, tick their boxes (or **Select all**)
+and click **Scan Selected**. With nothing ticked the button is **Scan All
+Enabled** (every enabled assignment), or **Scan Enabled Shown** while a
+search narrows the list. It runs as one background job: each assignment
+scans its own group with its own profile and stored credential, as its
+**Scan Now** does, up to four assignments at a time. The progress above the
+list counts assignments and hosts and names the assignments being scanned.
+When it ends it lists every assignment with its outcome (hosts scanned,
+non-compliant, errors and the most common error reason) and every assignment
+it skipped, with the reason:
+
+- the assignment is disabled (only when you ticked it);
+- a scan of it is already running (its **Scan Now**, or another grouped
+  scan);
+- its profile no longer exists, or holds only Meraki rules;
+- you may not use its credential (for example another user's personal
+  credential);
+- its group has no hosts.
+
+While a grouped scan runs, **Scan Now** on one of its assignments gives an
+error until that assignment is done.
+
 Scheduled scans only run when an admin has turned on the compliance
 scheduler (see "Rules worth knowing"). **Scan Now** works either way.
 
@@ -178,19 +209,48 @@ found: transport input telnet`.
 
 ## Fix a failed rule
 
-A failed rule that has `remediation` commands shows **Fix** and **Preview**
-in the findings. Other failed rules show "Manual fix required".
+A failed rule that has `remediation` commands shows its risk, **Fix…** and
+**Fix across devices…** in the findings. Other failed rules show "Manual
+fix required".
 
-1. Choose the **Credential for remediation:**.
-2. Click **Preview** to see the commands that will be sent in
-   configuration mode.
-3. Click **Fix** for one rule, or **Fix All** for every fixable rule.
-   Confirm the dialog.
+Before anything is sent, the fix view shows:
 
-Plexus sends the commands, saves the configuration on the device, then
-scans the host again against the same profile. The message tells you
-whether the rule now passes and gives the new score. The findings window
-then shows the new scan.
+- **What it changes** and **Impact on the device** (from the rule).
+- The **risk**: low, medium or high. High means the fix can cut management
+  access or traffic, for example `transport input ssh` on the VTY lines
+  (Telnet stops; you are locked out if SSH does not work), `aaa new-model`
+  (logins on every line change at once), BPDU guard, Dynamic ARP
+  Inspection, `no cdp run` (IP phones lose their voice VLAN) or making OSPF
+  interfaces passive.
+- The exact commands, sent in configuration mode. With `deployments.write`
+  (the permission that pushes any configuration through Deployments) you
+  can edit them first; others see them read only.
+- The related lines of the host's latest config backup, secrets masked.
+- **Save to startup-config**, on by default. Turn it off to change the
+  running config only, so a reload of the device reverts the fix.
+
+Commands that still hold example values (a documentation address,
+`example.com`, `<placeholder>`) cannot be applied until edited. A rule
+marked as needing edits asks you to tick that you checked the commands. A
+high-risk fix asks you to type the hostname (or `APPLY <count>` for several
+hosts).
+
+**One host.** Pick the credential and click **Apply fix**. **Fix all on
+this host…** lists every fixable rule with its risk and applies them one by
+one; rules whose commands hold example values are left out.
+
+**Several hosts.** **Fix across devices…** in the findings, or **Fix a
+finding across devices…** on the **Results** and **Status** tabs (pick the
+profile and rule), lists every host whose latest scan for the profile fails
+the rule. Tick the hosts to fix (hosts you may only read cannot be ticked),
+click **Preview fix**, check the commands and each host's config lines,
+then apply. The fix runs in the background on a few hosts at a time and
+ends with one outcome per host: **Fixed**, **Still failing**, **Push
+failed** or **Skipped** (the latest scan no longer fails the rule).
+
+After each push Plexus scans the host again against the same profile and
+reports whether the rule now passes and the new score. Every push, failure
+and skip is written to the audit log.
 
 ## Rules worth knowing
 
@@ -208,7 +268,8 @@ then shows the new scan.
 - **One profile per group once.** Assigning the same profile to the same
   group again gives an error.
 - **One scan per assignment.** **Scan Now** on an assignment that is still
-  scanning gives an error.
+  scanning (by its own **Scan Now** or a grouped scan) gives an error; a
+  grouped scan skips it.
 - **Scheduled credentials.** A scheduled scan checks that the person who
   made the assignment may still use the credential. If not, that
   assignment is skipped.
@@ -219,8 +280,10 @@ then shows the new scan.
   Copy a built-in profile under a new name before you change it.
 - **Deleting a profile** deletes its assignments and all its scan results.
   Deleting an assignment keeps its scan results.
-- **Object scope.** Compliance is not available to users limited to
-  selected inventory groups. See [Object permissions](object-permissions.md).
+- **Object scope.** A user limited to selected inventory groups sees the
+  results, status and assignments of those groups only, and scans or fixes
+  only the hosts of groups they may change. Meraki compliance is hidden from
+  them. See [Object permissions](object-permissions.md).
 
 ## Who can do what
 
@@ -229,7 +292,8 @@ then shows the new scan.
 | See profiles, assignments, results and status | `compliance` |
 | Create, change or delete profiles and assignments; load built-in profiles | `compliance` |
 | Run a scan or **Scan Now** | `compliance`, and a credential you may use |
-| Push a fix | `compliance`, and a credential you may use |
+| Push a fix | `compliance.write`, write access to the host, and a credential you may use |
+| Edit a fix's commands before pushing | also `deployments.write` |
 | Turn the scheduler on or off, change its interval and retention, run it now | Admin |
 | **CIS Audit** tab | `reports` |
 | **CIS Audit**: run the audit, add, change, run or delete a schedule, mute a finding, remove an override | `reports.write` (**Modify** on Reports in the access group). Without it the buttons are not shown. A schedule and an override record the user who created them |
@@ -255,6 +319,7 @@ POST   /api/compliance/assignments/bulk
 PUT    /api/compliance/assignments/{id}
 DELETE /api/compliance/assignments/{id}
 POST   /api/compliance/assignments/{id}/scan-now
+POST   /api/compliance/assignments/scan-bulk
 POST   /api/compliance/scan
 POST   /api/compliance/scan-bulk
 GET    /api/compliance/scans/{job_id}
@@ -263,6 +328,10 @@ GET    /api/compliance/results/{id}
 GET    /api/compliance/status[?profile_id=]
 GET    /api/compliance/summary
 POST   /api/compliance/remediate
+GET    /api/compliance/remediation/rules?profile_id=
+GET    /api/compliance/remediation/hosts?profile_id=&rule_name=
+POST   /api/compliance/remediate-bulk
+GET    /api/compliance/remediation-jobs/{job_id}
 GET    /api/admin/compliance
 PUT    /api/admin/compliance
 POST   /api/admin/compliance/run-now
@@ -280,6 +349,31 @@ POST /api/compliance/scan-bulk
 ```
 
 Poll `GET /api/compliance/scans/{job_id}` until `status` is `completed`.
+
+Scan several assignments as one job, each with its own profile, credential
+and group (an empty `assignment_ids` scans every enabled assignment you may
+change; a named assignment you may not change refuses the whole request):
+
+```json
+POST /api/compliance/assignments/scan-bulk
+{ "assignment_ids": [15, 16, 17] }
+```
+
+```json
+{ "job_id": "5f0c1d2e-0000-4000-8000-000000000002", "status": "running", "assignments_total": 2,
+  "skipped": [{ "assignment_id": 17, "profile_id": 4, "profile_name": "Access baseline", "group_id": 8,
+                "group_name": "branch-switches", "reason": "No hosts in the assigned group" }] }
+```
+
+Its job (same poll route) has `progress.bulk: true` with
+`assignments_total` / `assignments_done`, `hosts_total` / `hosts_done`,
+`non_compliant`, `errors`, `failed` and `running_assignments`. The settled
+`result` holds the totals, a `results` row per assignment (`status`
+`compliant`, `non-compliant`, `error` or `failed`, host counts and the
+per-host rows) and the `skipped` list. `status` is `partial` when some
+assignment scans failed, `failed` when all did. Nothing to scan answers
+`400` with the first skip reason (`409` when every one is already being
+scanned).
 
 Assign several profiles to several groups (every pair; existing pairs are
 skipped, the interval is clamped to 1 hour .. 7 days):
@@ -304,8 +398,50 @@ POST /api/compliance/remediate
 
 ```json
 { "dry_run": true, "host": "access-sw-01", "ip_address": "192.0.2.10", "rule": "Password encryption",
-  "commands": ["service password-encryption"], "message": "Would push 1 command(s) to access-sw-01" }
+  "commands": ["service password-encryption"], "edited": false, "save_config": true,
+  "guidance": { "name": "Password encryption", "remediation_risk": "low", "remediation_description": "...",
+                "remediation_impact": "...", "remediation_needs_edit": false, "remediation_placeholders": [] },
+  "message": "Would push 1 command(s) to access-sw-01" }
 ```
+
+`commands` (optional) replaces the rule's commands and needs
+`deployments.write` (else `403`); `save_config: false` changes the running
+config only. Commands holding example values answer `400`.
+
+List the hosts whose latest scan fails a rule (`writable`: you may fix it;
+`config_lines`: the related lines of its latest config backup, masked;
+`null` with no backup):
+
+```json
+GET /api/compliance/remediation/hosts?profile_id=3&rule_name=HTTP%20server%20disabled
+```
+
+```json
+{ "profile_id": 3, "profile_name": "CIS IOS Hardening - Management Plane", "can_edit_commands": false,
+  "rule": { "name": "HTTP server disabled", "remediation": ["no ip http server"], "remediation_risk": "medium", "...": "..." },
+  "hosts": [{ "host_id": 41, "hostname": "access-sw-01", "ip_address": "192.0.2.10", "group_id": 7,
+              "result_id": 812, "scanned_at": "2026-12-01 08:00:00", "detail": "Missing: no ip http server",
+              "writable": true, "config_lines": ["ip http server"], "config_captured_at": "2026-12-01 07:55:00" }] }
+```
+
+Fix it on chosen hosts in the background (every host must be writable;
+a high-risk fix needs `"acknowledge_risk": true`):
+
+```json
+POST /api/compliance/remediate-bulk
+{ "profile_id": 3, "rule_name": "HTTP server disabled", "host_ids": [41, 42], "credential_id": 2,
+  "save_config": true, "acknowledge_risk": false }
+```
+
+```json
+{ "job_id": "5f0c1d2e-0000-4000-8000-000000000003", "status": "running", "hosts_total": 2 }
+```
+
+Poll `GET /api/compliance/remediation-jobs/{job_id}`. `progress` counts
+`hosts_done`, `applied`, `still_failing`, `failed` and `skipped`; the
+settled `result` has those totals and a `results` row per host (`outcome`,
+`error` for a failure or skip, and the re-scan's `rescan_id`,
+`rescan_passed`, `rescan_total`). `status` is `partial` when a push failed.
 
 Turn on the scheduler:
 

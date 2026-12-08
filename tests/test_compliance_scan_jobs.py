@@ -42,9 +42,7 @@ async def _seed() -> dict:
     unowned_cred = await db_module.create_credential("unowned-cred", "nobody", "x")
     group_id = await db_module.create_group("scan-group")
     empty_group_id = await db_module.create_group("scan-empty-group")
-    host_ids = [
-        await db_module.add_host(group_id, f"scan-sw{i}", f"192.0.2.{10 + i}") for i in range(1, 4)
-    ]
+    host_ids = [await db_module.add_host(group_id, f"scan-sw{i}", f"192.0.2.{10 + i}") for i in range(1, 4)]
     profile_id = await db_module.create_compliance_profile("scan-profile", rules="[]")
     assignment_id = await db_module.create_compliance_assignment(profile_id, group_id, cred)
     empty_assignment_id = await db_module.create_compliance_assignment(profile_id, empty_group_id, cred)
@@ -130,7 +128,11 @@ def test_bulk_scan_returns_job_and_completes_with_results(scan_env, monkeypatch)
     api = scan_env["api"]
     started = api.post(
         "/api/compliance/scan-bulk",
-        json={"profile_id": scan_env["profile_id"], "credential_id": scan_env["cred"], "host_ids": scan_env["host_ids"]},
+        json={
+            "profile_id": scan_env["profile_id"],
+            "credential_id": scan_env["cred"],
+            "host_ids": scan_env["host_ids"],
+        },
     )
     assert started.status_code == 202, started.text
     body = started.json()
@@ -344,3 +346,170 @@ def test_validation_errors_are_returned_synchronously(scan_env, monkeypatch):
     assert denied_now.status_code == 403
     # A rejected scan-now leaves no overlap guard behind.
     assert scan_env["unowned_assignment_id"] not in compliance_module._running_assignment_scans
+
+
+# ── Grouped assignment scan (POST /api/compliance/assignments/scan-bulk) ─────
+
+_GROUP_SCAN = "/api/compliance/assignments/scan-bulk"
+
+
+async def _seed_grouped(ctx: dict) -> dict:
+    """A second scannable assignment (one host), a disabled one and one whose
+    profile holds only Meraki rules."""
+    group_id = await db_module.create_group("scan-second-group")
+    await db_module.add_host(group_id, "scan-sw9", "198.51.100.9")
+    second = await db_module.create_compliance_assignment(ctx["profile_id"], group_id, ctx["cred"])
+    disabled_group_id = await db_module.create_group("scan-disabled-group")
+    await db_module.add_host(disabled_group_id, "scan-sw8", "198.51.100.8")
+    disabled = await db_module.create_compliance_assignment(ctx["profile_id"], disabled_group_id, ctx["cred"])
+    await db_module.update_compliance_assignment(disabled, enabled=0)
+    meraki_profile = await db_module.create_compliance_profile(
+        "scan-meraki-only", rules='[{"name": "dhcp guard", "type": "meraki", "check": "dhcp_server_policy"}]'
+    )
+    meraki_only = await db_module.create_compliance_assignment(meraki_profile, group_id, ctx["cred"])
+    return {"second": second, "disabled": disabled, "meraki_only": meraki_only}
+
+
+def test_grouped_scan_runs_selected_assignments_as_one_job(scan_env, monkeypatch):
+    _fake_evaluator(monkeypatch)
+    api = scan_env["api"]
+    extra = asyncio.run(_seed_grouped(scan_env))
+    ids = [scan_env["assignment_id"], extra["second"], extra["disabled"], extra["meraki_only"]]
+
+    started = api.post(_GROUP_SCAN, json={"assignment_ids": ids})
+    assert started.status_code == 202, started.text
+    body = started.json()
+    assert body["status"] == "running" and body["assignments_total"] == 2
+    reasons = {s["assignment_id"]: s["reason"] for s in body["skipped"]}
+    assert reasons == {
+        extra["disabled"]: "The assignment is disabled",
+        extra["meraki_only"]: "The profile has only Meraki rules; scan it from the Meraki tab",
+    }
+
+    job = _wait_for_job(api, body["job_id"])
+    assert job["status"] == "completed", job
+    assert job["kind"] == "compliance-scan"
+    progress = job["progress"]
+    assert progress["bulk"] is True and progress["assignments_done"] == 2 and progress["assignments_total"] == 2
+    assert progress["hosts_total"] == 4 and progress["hosts_done"] == 4
+    assert progress["non_compliant"] == 3 and progress["errors"] == 0 and progress["running_assignments"] == []
+
+    result = job["result"]
+    assert result["bulk"] is True and result["assignments_scanned"] == 2 and result["assignments_failed"] == 0
+    assert result["hosts_scanned"] == 4 and result["non_compliant"] == 3
+    assert {s["assignment_id"] for s in result["skipped"]} == {extra["disabled"], extra["meraki_only"]}
+    rows = {r["assignment_id"]: r for r in result["results"]}
+    assert rows[scan_env["assignment_id"]]["status"] == "non-compliant"
+    assert rows[scan_env["assignment_id"]]["hosts_scanned"] == 3
+    assert rows[scan_env["assignment_id"]]["non_compliant"] == 2
+    assert rows[scan_env["assignment_id"]]["profile_name"] == "scan-profile"
+    assert rows[extra["second"]]["group_name"] == "scan-second-group"
+    assert len(rows[extra["second"]]["results"]) == 1
+    assert all(isinstance(h["result_id"], int) for h in rows[scan_env["assignment_id"]]["results"])
+
+    for assignment_id in (scan_env["assignment_id"], extra["second"]):
+        assert asyncio.run(db_module.get_compliance_assignment(assignment_id))["last_scan_at"]
+    assert asyncio.run(db_module.get_compliance_assignment(extra["disabled"]))["last_scan_at"] is None
+    assert compliance_module._running_assignment_scans == {}
+
+    audit = [e for e in _audit_actions() if e["action"] == "assignment.scan_bulk"]
+    assert audit and "scope=selected" in audit[0]["detail"] and "assignments=2 skipped=2" in audit[0]["detail"]
+
+
+def test_grouped_scan_empty_list_runs_enabled_assignments_and_reports_skips(scan_env, monkeypatch):
+    _fake_evaluator(monkeypatch)
+    api = scan_env["api"]
+    extra = asyncio.run(_seed_grouped(scan_env))
+
+    started = api.post(_GROUP_SCAN, json={"assignment_ids": []})
+    assert started.status_code == 202, started.text
+    body = started.json()
+    assert body["assignments_total"] == 2
+    reasons = {s["assignment_id"]: s["reason"] for s in body["skipped"]}
+    # Disabled assignments are not candidates at all with an empty list.
+    assert extra["disabled"] not in reasons
+    assert reasons[scan_env["empty_assignment_id"]] == "No hosts in the assigned group"
+    assert reasons[scan_env["unowned_assignment_id"]] == "You can only use your own credentials"
+    assert extra["meraki_only"] in reasons
+
+    job = _wait_for_job(api, body["job_id"])
+    assert job["status"] == "completed", job
+    assert {r["assignment_id"] for r in job["result"]["results"]} == {scan_env["assignment_id"], extra["second"]}
+    audit = [e for e in _audit_actions() if e["action"] == "assignment.scan_bulk"]
+    assert audit and "scope=all" in audit[0]["detail"]
+
+
+def test_grouped_scan_and_scan_now_never_overlap(scan_env, monkeypatch):
+    gate = threading.Event()
+    _fake_evaluator(monkeypatch, gate=gate)
+    api = scan_env["api"]
+    extra = asyncio.run(_seed_grouped(scan_env))
+    assignment_id = scan_env["assignment_id"]
+
+    first = api.post(f"/api/compliance/assignments/{assignment_id}/scan-now")
+    assert first.status_code == 202, first.text
+    try:
+        # The running assignment is skipped; the other one still runs.
+        grouped = api.post(_GROUP_SCAN, json={"assignment_ids": [assignment_id, extra["second"]]})
+        assert grouped.status_code == 202, grouped.text
+        assert grouped.json()["assignments_total"] == 1
+        assert grouped.json()["skipped"][0]["reason"] == compliance_module._ASSIGNMENT_SCAN_RUNNING
+        # Only running assignments named: 409.
+        only_running = api.post(_GROUP_SCAN, json={"assignment_ids": [assignment_id]})
+        assert only_running.status_code == 409, only_running.text
+        # A grouped scan holds its assignments until each is done.
+        assert compliance_module._running_assignment_scans.get(extra["second"]) in (
+            grouped.json()["job_id"],
+            None,
+        )
+    finally:
+        gate.set()
+    assert _wait_for_job(api, first.json()["job_id"])["status"] == "completed"
+    assert _wait_for_job(api, grouped.json()["job_id"])["status"] == "completed"
+    assert compliance_module._running_assignment_scans == {}
+
+    # While a grouped scan runs, scan-now of one of its assignments is refused.
+    gate.clear()
+    try:
+        grouped = api.post(_GROUP_SCAN, json={"assignment_ids": [assignment_id]})
+        assert grouped.status_code == 202, grouped.text
+        again = api.post(f"/api/compliance/assignments/{assignment_id}/scan-now")
+        assert again.status_code == 409, again.text
+    finally:
+        gate.set()
+    assert _wait_for_job(api, grouped.json()["job_id"])["status"] == "completed"
+    assert compliance_module._running_assignment_scans == {}
+
+
+def test_grouped_scan_validation(scan_env, monkeypatch):
+    _fake_evaluator(monkeypatch)
+    api = scan_env["api"]
+    assert api.post(_GROUP_SCAN, json={"assignment_ids": [999999]}).status_code == 404
+    # Nothing runnable: 400 with the first reason, no guard left behind.
+    nothing = api.post(_GROUP_SCAN, json={"assignment_ids": [scan_env["empty_assignment_id"]]})
+    assert nothing.status_code == 400 and _err_message(nothing) == "No hosts in the assigned group"
+    assert compliance_module._running_assignment_scans == {}
+
+
+def test_grouped_scan_reports_a_crashed_assignment_as_failed(scan_env, monkeypatch):
+    _fake_evaluator(monkeypatch)
+    api = scan_env["api"]
+    extra = asyncio.run(_seed_grouped(scan_env))
+    real_update = db_module.update_compliance_assignment_last_scan
+
+    async def flaky(assignment_id):
+        if assignment_id == extra["second"]:
+            raise RuntimeError("simulated database failure")
+        await real_update(assignment_id)
+
+    monkeypatch.setattr(db_module, "update_compliance_assignment_last_scan", flaky)
+    started = api.post(_GROUP_SCAN, json={"assignment_ids": [scan_env["assignment_id"], extra["second"]]})
+    assert started.status_code == 202, started.text
+    job = _wait_for_job(api, started.json()["job_id"])
+    assert job["status"] == "partial", job
+    rows = {r["assignment_id"]: r for r in job["result"]["results"]}
+    assert rows[extra["second"]]["status"] == "failed"
+    assert "simulated" not in (rows[extra["second"]]["error"] or "")
+    assert rows[scan_env["assignment_id"]]["status"] == "non-compliant"
+    assert job["result"]["assignments_failed"] == 1
+    assert compliance_module._running_assignment_scans == {}

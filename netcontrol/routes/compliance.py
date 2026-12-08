@@ -1,6 +1,7 @@
 """
 compliance.py -- Compliance profile CRUD, assignment management, scan execution,
-admin scheduling, and background compliance check loop.
+admin scheduling, and background compliance check loop. Fixing failed rules
+on devices (remediation) lives in ``netcontrol.routes.compliance_remediation``.
 
 Object scope: profiles are a shared catalogue (read by everyone, changed by
 unrestricted callers only); an assignment follows its inventory group and a
@@ -14,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
+from collections.abc import Callable
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -22,6 +24,7 @@ from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.compliance_guidance import parse_rules, rules_with_guidance, validate_remediation_fields
 from netcontrol.integrations.meraki.compliance import is_meraki_rule
 from netcontrol.object_scope import (
     group_filter,
@@ -45,7 +48,6 @@ from netcontrol.routes.shared import (
     _audit,
     _corr_id,
     _get_session,
-    _push_config_to_device,
     credential_session,
     require_credential_access,
     supervise_task,
@@ -58,8 +60,12 @@ LOGGER = configure_logging("plexus.compliance")
 
 # background_jobs kind of the multi-host scans (distinct from the Meraki one).
 _SCAN_JOB_KIND = "compliance-scan"
-# assignment_id -> job_id of its running scan-now (overlap guard).
+# assignment_id -> job_id of its running scan-now or grouped scan (overlap guard).
 _running_assignment_scans: dict[int, str] = {}
+_ASSIGNMENT_SCAN_RUNNING = "A compliance scan is already running for this assignment"
+# Assignments a grouped scan runs at once; their device operations share
+# the global device semaphore on top of this.
+_BULK_ASSIGNMENT_CONCURRENCY = 4
 
 # ── Late-binding auth dependencies (injected by app.py) ──────────────────────
 
@@ -132,11 +138,9 @@ class ComplianceBulkScanRequest(BaseModel):
     host_ids: list[int] = []  # empty = scan all hosts
 
 
-class ComplianceRemediateRequest(BaseModel):
-    result_id: int
-    rule_name: str
-    credential_id: int
-    dry_run: bool = True
+class ComplianceAssignmentScanBulkRequest(BaseModel):
+    # Empty = every enabled assignment (a scoped caller: every one it may change).
+    assignment_ids: list[int] = Field(default=[], max_length=1000)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -320,6 +324,19 @@ def _with_error(result: dict) -> dict:
     return result
 
 
+def _profile_rule_list(profile: dict) -> list[dict]:
+    """A profile's rules as a list (``rules``, or ``profile_rules`` on an
+    assignment join row; stored as JSON text); [] when unreadable."""
+    return parse_rules(profile.get("rules") or profile.get("profile_rules"))
+
+
+def _has_only_meraki_rules(profile: dict) -> bool:
+    """True when every rule of ``profile`` is a Meraki check (and it has one):
+    a host scan would evaluate nothing."""
+    rules = _profile_rule_list(profile)
+    return bool(rules) and all(is_meraki_rule(r) for r in rules)
+
+
 async def _evaluate_host_compliance(
     host: dict,
     profile: dict,
@@ -356,19 +373,10 @@ async def _evaluate_host_compliance(
     except Exception as exc:
         return _capture_error_result(_exception_text(exc))
 
-    rules_json = profile.get("rules") or profile.get("profile_rules") or "[]"
-    if isinstance(rules_json, str):
-        try:
-            rules = json.loads(rules_json)
-        except json.JSONDecodeError:
-            rules = []
-    else:
-        rules = rules_json
-
     # Rules of type "meraki" are evaluated by a Meraki compliance scan of an
     # organization (netcontrol.routes.meraki_compliance), never against a
     # host's running config; a mixed profile simply skips them here.
-    rules = [r for r in rules if not is_meraki_rule(r)]
+    rules = [r for r in _profile_rule_list(profile) if not is_meraki_rule(r)]
 
     findings = []
     passed = 0
@@ -460,9 +468,7 @@ async def _run_compliance_check_once(*, force: bool = False) -> dict:
             async def _scan_host(h, prof, cred_data, asgn_id, prof_id):
                 async with sem:
                     try:
-                        result = await _evaluate_host_compliance(
-                            h, prof, cred_data, max_age_seconds=0, deferred=True
-                        )
+                        result = await _evaluate_host_compliance(h, prof, cred_data, max_age_seconds=0, deferred=True)
                         await db.create_compliance_scan_result(
                             assignment_id=asgn_id,
                             profile_id=prof_id,
@@ -571,7 +577,9 @@ async def create_compliance_profile(body: ComplianceProfileCreate, request: Requ
     await require_model_write(request)
     if body.severity not in ("low", "medium", "high", "critical"):
         raise HTTPException(status_code=400, detail="Severity must be low, medium, high, or critical")
-    rule_error = validate_meraki_rules(body.rules) or validate_regex_rules(body.rules)
+    rule_error = (
+        validate_meraki_rules(body.rules) or validate_regex_rules(body.rules) or validate_remediation_fields(body.rules)
+    )
     if rule_error:
         raise HTTPException(status_code=400, detail=rule_error)
     session = _get_session(request)
@@ -595,9 +603,13 @@ async def create_compliance_profile(body: ComplianceProfileCreate, request: Requ
 @router.get("/api/compliance/profiles/{profile_id}")
 @scope_exempt("shared compliance profile catalogue: no host or inventory group data")
 async def get_compliance_profile(profile_id: int):
+    """A profile; a stored copy of a built-in rule that lacks fix guidance
+    (description, impact, risk) gets it from the built-in catalogue."""
     profile = await db.get_compliance_profile(profile_id)
     if not profile:
         raise HTTPException(status_code=404, detail="Compliance profile not found")
+    if parse_rules(profile.get("rules")):
+        profile["rules"] = json.dumps(rules_with_guidance(profile["rules"], profile.get("name") or "", computed=False))
     return profile
 
 
@@ -614,7 +626,11 @@ async def update_compliance_profile(profile_id: int, body: ComplianceProfileUpda
     if body.description is not None:
         updates["description"] = body.description
     if body.rules is not None:
-        rule_error = validate_meraki_rules(body.rules) or validate_regex_rules(body.rules)
+        rule_error = (
+            validate_meraki_rules(body.rules)
+            or validate_regex_rules(body.rules)
+            or validate_remediation_fields(body.rules)
+        )
         if rule_error:
             raise HTTPException(status_code=400, detail=rule_error)
         updates["rules"] = json.dumps(body.rules)
@@ -924,6 +940,45 @@ def _host_scan_row(
     }
 
 
+async def _scan_hosts(
+    hosts: list[dict],
+    profile: dict,
+    cred: dict,
+    *,
+    assignment_id: int | None,
+    log_action: str,
+    on_row: Callable[[dict], None],
+) -> list[dict]:
+    """Scan ``hosts`` against ``profile`` (device operations bounded by the
+    shared device semaphore), store a result per host and return their
+    ``_host_scan_row`` rows; ``on_row`` sees each row as it lands. A host
+    that fails becomes an ``error`` row. An assignment's last scan time is
+    updated once all are done."""
+    sem = state.device_op_semaphore()
+
+    async def _scan_host(h: dict) -> dict:
+        async with sem:
+            try:
+                result = await _evaluate_host_compliance(h, profile, cred)
+                result_id = await db.create_compliance_scan_result(
+                    assignment_id=assignment_id,
+                    profile_id=profile["id"],
+                    host_id=h["id"],
+                    **result,
+                )
+                row = _host_scan_row(h, result, result_id)
+            except Exception as exc:
+                LOGGER.warning("compliance: %s failed host_id=%s: %s", log_action, h["id"], exc)
+                row = _host_scan_row(h, error=_exception_text(exc))
+        on_row(row)
+        return row
+
+    rows = list(await asyncio.gather(*[_scan_host(h) for h in hosts]))
+    if assignment_id is not None:
+        await db.update_compliance_assignment_last_scan(assignment_id)
+    return rows
+
+
 async def _run_host_scan_job(
     job_id: str,
     *,
@@ -943,35 +998,20 @@ async def _run_host_scan_job(
     before this runs. A host that fails is counted in ``errors``; the job
     only fails if the runner itself crashes.
     """
-    sem = state.device_op_semaphore()
     counts = {"hosts_done": 0, "violations": 0, "errors": 0}
 
-    async def _scan_host(h: dict) -> dict:
-        async with sem:
-            try:
-                result = await _evaluate_host_compliance(h, profile, cred)
-                result_id = await db.create_compliance_scan_result(
-                    assignment_id=assignment_id,
-                    profile_id=profile["id"],
-                    host_id=h["id"],
-                    **result,
-                )
-                row = _host_scan_row(h, result, result_id)
-            except Exception as exc:
-                LOGGER.warning("compliance: %s failed host_id=%s: %s", audit_action, h["id"], exc)
-                row = _host_scan_row(h, error=_exception_text(exc))
+    def _on_row(row: dict) -> None:
         counts["hosts_done"] += 1
         if row["status"] == "non-compliant":
             counts["violations"] += 1
         elif row["status"] == "error":
             counts["errors"] += 1
         background_jobs.update_progress(job_id, **counts)
-        return row
 
     try:
-        host_results = await asyncio.gather(*[_scan_host(h) for h in hosts])
-        if assignment_id is not None:
-            await db.update_compliance_assignment_last_scan(assignment_id)
+        host_results = await _scan_hosts(
+            hosts, profile, cred, assignment_id=assignment_id, log_action=audit_action, on_row=_on_row
+        )
         summary = {
             "hosts_scanned": len(host_results),
             "violations": counts["violations"],
@@ -1012,7 +1052,7 @@ def _start_host_scan(
     """Register a host scan job and launch it; the caller has validated everything."""
     # Check-then-set with no await in between: atomic under asyncio.
     if assignment_id is not None and assignment_id in _running_assignment_scans:
-        raise HTTPException(status_code=409, detail="A compliance scan is already running for this assignment")
+        raise HTTPException(status_code=409, detail=_ASSIGNMENT_SCAN_RUNNING)
     job = background_jobs.create_job(
         _SCAN_JOB_KIND,
         {
@@ -1029,7 +1069,7 @@ def _start_host_scan(
         _running_assignment_scans[assignment_id] = job["job_id"]
     # Object scope: the scan's results are visible to callers who may read
     # every host it scans (``get_compliance_scan_job``).
-    job["group_ids"] = sorted({h.get("group_id") for h in hosts}, key=lambda g: (g is None, g or 0))
+    job["group_ids"] = host_job_group_ids(hosts)
     session = _get_session(request)
     supervise_task(
         asyncio.create_task(
@@ -1055,7 +1095,19 @@ def _start_host_scan(
 async def get_compliance_scan_job(job_id: str, request: Request):
     """Poll a bulk or scan-now host compliance scan job (not found for a
     scoped caller who may not read every host it scans)."""
-    job = background_jobs.get_job(job_id, kind=_SCAN_JOB_KIND)
+    return await require_readable_host_job(request, job_id, _SCAN_JOB_KIND, "Scan job not found (it may have expired)")
+
+
+def host_job_group_ids(hosts: list[dict]) -> list:
+    """The inventory groups of a host job's hosts (``job["group_ids"]``), the
+    groups a caller must read to see the job (``require_readable_host_job``)."""
+    return sorted({h.get("group_id") for h in hosts}, key=lambda g: (g is None, g or 0))
+
+
+async def require_readable_host_job(request: Request, job_id: str, kind: str, not_found: str) -> dict:
+    """The background job ``job_id`` of ``kind``; 404 ``not_found`` when it is
+    gone or (scoped caller) it touches a group the caller may not read."""
+    job = background_jobs.get_job(job_id, kind=kind)
     scope = await request_scope(request)
     if (
         job is not None
@@ -1064,22 +1116,25 @@ async def get_compliance_scan_job(job_id: str, request: Request):
     ):
         job = None
     if job is None:
-        raise HTTPException(status_code=404, detail="Scan job not found (it may have expired)")
+        raise HTTPException(status_code=404, detail=not_found)
     return job
 
 
-@router.post("/api/compliance/assignments/{assignment_id}/scan-now", status_code=202)
-@scoped("assignment")
-async def scan_assignment_now(assignment_id: int, request: Request):
-    """Start a compliance scan of every host in an assignment's group.
+async def _assignment_scan_inputs(
+    request: Request, assignment: dict, *, host_rules_only: bool = False
+) -> tuple[dict, dict, list[dict]]:
+    """The profile, credential and hosts an assignment's scan runs with.
 
-    Returns ``{job_id, status}``; poll ``/api/compliance/scans/{job_id}``.
+    Raises HTTPException when one is unusable: the profile is gone (or, with
+    ``host_rules_only``, holds only Meraki rules), the caller may not use the
+    stored credential, or the group has no hosts. Shared by scan-now and the
+    grouped assignment scan.
     """
-    assignment = await _require_assignment(request, assignment_id, write=True)
-
     profile = await db.get_compliance_profile(assignment["profile_id"])
     if not profile:
         raise HTTPException(status_code=404, detail="Compliance profile not found")
+    if host_rules_only and _has_only_meraki_rules(profile):
+        raise HTTPException(status_code=400, detail="The profile has only Meraki rules; scan it from the Meraki tab")
 
     cred = await require_credential_access(
         assignment["credential_id"],
@@ -1090,7 +1145,18 @@ async def scan_assignment_now(assignment_id: int, request: Request):
     hosts = await db.get_hosts_for_group(assignment["group_id"])
     if not hosts:
         raise HTTPException(status_code=400, detail="No hosts in the assigned group")
+    return profile, cred, hosts
 
+
+@router.post("/api/compliance/assignments/{assignment_id}/scan-now", status_code=202)
+@scoped("assignment")
+async def scan_assignment_now(assignment_id: int, request: Request):
+    """Start a compliance scan of every host in an assignment's group.
+
+    Returns ``{job_id, status}``; poll ``/api/compliance/scans/{job_id}``.
+    """
+    assignment = await _require_assignment(request, assignment_id, write=True)
+    profile, cred, hosts = await _assignment_scan_inputs(request, assignment)
     return _start_host_scan(
         request,
         hosts=hosts,
@@ -1100,6 +1166,225 @@ async def scan_assignment_now(assignment_id: int, request: Request):
         audit_action="assignment.scan_now",
         audit_scope=f"assignment_id={assignment_id}",
     )
+
+
+# ── Grouped assignment scan ──────────────────────────────────────────────────
+
+
+def _assignment_scan_label(assignment: dict, profile: dict | None = None) -> dict:
+    """The identifying fields shared by a grouped scan's skip and result rows."""
+    return {
+        "assignment_id": assignment["id"],
+        "profile_id": assignment["profile_id"],
+        "profile_name": (profile or {}).get("name") or assignment.get("profile_name") or "",
+        "group_id": assignment["group_id"],
+        "group_name": assignment.get("group_name") or "",
+    }
+
+
+async def _run_assignment_scan_bulk_job(
+    job_id: str,
+    items: list[tuple[dict, dict, dict, list[dict]]],
+    skipped: list[dict],
+    *,
+    audit_scope: str,
+    user: str,
+    correlation_id: str,
+) -> None:
+    """Scan each (assignment, profile, credential, hosts) of ``items`` as
+    background job ``job_id``, up to ``_BULK_ASSIGNMENT_CONCURRENCY``
+    assignments at a time. Each assignment's overlap guard is released as
+    soon as it is done; any left are released when the job ends."""
+    progress = {"assignments_done": 0, "hosts_done": 0, "non_compliant": 0, "errors": 0, "failed": 0}
+    running: dict[int, str] = {}
+    gate = asyncio.Semaphore(_BULK_ASSIGNMENT_CONCURRENCY)
+
+    def _publish() -> None:
+        background_jobs.update_progress(job_id, **progress, running_assignments=list(running.values()))
+
+    async def _scan_one(assignment: dict, profile: dict, cred: dict, hosts: list[dict]) -> dict:
+        row = _assignment_scan_label(assignment, profile)
+        counts = {"hosts_scanned": 0, "non_compliant": 0, "errors": 0}
+
+        def _on_row(host_row: dict) -> None:
+            counts["hosts_scanned"] += 1
+            progress["hosts_done"] += 1
+            if host_row["status"] == "non-compliant":
+                counts["non_compliant"] += 1
+                progress["non_compliant"] += 1
+            elif host_row["status"] == "error":
+                counts["errors"] += 1
+                progress["errors"] += 1
+            _publish()
+
+        async with gate:
+            running[assignment["id"]] = f"{row['profile_name'] or '?'} → {row['group_name'] or '?'}"
+            _publish()
+            try:
+                host_rows = await _scan_hosts(
+                    hosts,
+                    profile,
+                    cred,
+                    assignment_id=assignment["id"],
+                    log_action="assignment.scan_bulk",
+                    on_row=_on_row,
+                )
+                status = "non-compliant" if counts["non_compliant"] else "error" if counts["errors"] else "compliant"
+                row.update(status=status, **counts, error=None, results=host_rows)
+            except Exception as exc:  # noqa: BLE001 - one assignment must not end the others
+                LOGGER.exception(
+                    "compliance: grouped scan of assignment %s crashed: %s", assignment["id"], type(exc).__name__
+                )
+                progress["failed"] += 1
+                row.update(
+                    status="failed",
+                    **counts,
+                    error="The scan of this assignment failed; see the server log for details",
+                    results=[],
+                )
+            finally:
+                running.pop(assignment["id"], None)
+                _running_assignment_scans.pop(assignment["id"], None)
+                progress["assignments_done"] += 1
+                _publish()
+        return row
+
+    try:
+        rows = list(await asyncio.gather(*[_scan_one(*item) for item in items]))
+        failed = progress["failed"]
+        result = {
+            "bulk": True,
+            "assignments_total": len(items),
+            "assignments_scanned": len(items) - failed,
+            "assignments_failed": failed,
+            "hosts_scanned": progress["hosts_done"],
+            "non_compliant": progress["non_compliant"],
+            "errors": progress["errors"],
+            "results": rows,
+            "skipped": skipped,
+        }
+        await _audit(
+            "compliance",
+            "assignment.scan_bulk",
+            user=user,
+            detail=(
+                f"{audit_scope} assignments={len(items)} skipped={len(skipped)} failed={failed} "
+                f"hosts_scanned={result['hosts_scanned']} violations={result['non_compliant']} "
+                f"errors={result['errors']}"
+            ),
+            correlation_id=correlation_id,
+        )
+        if failed and failed == len(items):
+            background_jobs.finish_job(
+                job_id, "failed", result=result, error="Every assignment scan failed; see the server log for details"
+            )
+        elif failed:
+            background_jobs.finish_job(
+                job_id, "partial", result=result, error=f"{failed} assignment scan(s) failed; see the server log"
+            )
+        else:
+            background_jobs.finish_job(job_id, "completed", result=result)
+    except Exception as exc:  # noqa: BLE001 - job must always reach a terminal state
+        LOGGER.exception("compliance: grouped assignment scan job %s crashed: %s", job_id, type(exc).__name__)
+        background_jobs.finish_job(job_id, "failed", error="Compliance scan failed; see the server log for details")
+    finally:
+        for item in items:
+            if _running_assignment_scans.get(item[0]["id"]) == job_id:
+                _running_assignment_scans.pop(item[0]["id"], None)
+
+
+@router.post("/api/compliance/assignments/scan-bulk", status_code=202)
+@scoped("assignments")
+async def scan_assignments_bulk(body: ComplianceAssignmentScanBulkRequest, request: Request):
+    """Scan several host compliance assignments (empty list: every enabled
+    one) as one background job; each scans its group's hosts with its own
+    profile and stored credential, as its Scan Now does.
+
+    Named assignments must each be writable by the caller (else 404/403 for
+    the whole request); with an empty list a scoped caller gets the enabled
+    assignments of the groups it may change. An assignment that cannot run
+    now is reported in ``skipped`` with its reason (disabled, already being
+    scanned, profile gone or Meraki-only, credential unusable, no hosts).
+    Returns ``{job_id, status, assignments_total, skipped}``; poll
+    ``/api/compliance/scans/{job_id}``.
+    """
+    if body.assignment_ids:
+        candidates = [
+            await _require_assignment(request, assignment_id, write=True)
+            for assignment_id in dict.fromkeys(body.assignment_ids)
+        ]
+    else:
+        scope = await request_scope(request)
+        candidates = [
+            a
+            for a in await db.get_compliance_assignments()
+            if a.get("enabled") and scope.can_write_group(a.get("group_id"))
+        ]
+    if not candidates:
+        raise HTTPException(status_code=400, detail="No compliance assignments to scan")
+
+    skipped: list[dict] = []
+    ready: list[tuple[dict, dict, dict, list[dict]]] = []
+    for assignment in candidates:
+        label = _assignment_scan_label(assignment)
+        if not assignment.get("enabled"):
+            skipped.append({**label, "reason": "The assignment is disabled"})
+            continue
+        if assignment["id"] in _running_assignment_scans:
+            skipped.append({**label, "reason": _ASSIGNMENT_SCAN_RUNNING})
+            continue
+        try:
+            profile, cred, hosts = await _assignment_scan_inputs(request, assignment, host_rules_only=True)
+        except HTTPException as exc:
+            skipped.append({**label, "reason": str(exc.detail)})
+            continue
+        ready.append((assignment, profile, cred, hosts))
+
+    # From here to the reservation there is no await: check-then-set is
+    # atomic under asyncio (a scan-now may have started during the lookups).
+    items: list[tuple[dict, dict, dict, list[dict]]] = []
+    for item in ready:
+        if item[0]["id"] in _running_assignment_scans:
+            skipped.append({**_assignment_scan_label(item[0], item[1]), "reason": _ASSIGNMENT_SCAN_RUNNING})
+        else:
+            items.append(item)
+    if not items:
+        status_code = 409 if all(s["reason"] == _ASSIGNMENT_SCAN_RUNNING for s in skipped) else 400
+        raise HTTPException(status_code=status_code, detail=skipped[0]["reason"])
+
+    job = background_jobs.create_job(
+        _SCAN_JOB_KIND,
+        {
+            "bulk": True,
+            "assignments_total": len(items),
+            "assignments_done": 0,
+            "hosts_total": sum(len(hosts) for *_rest, hosts in items),
+            "hosts_done": 0,
+            "non_compliant": 0,
+            "errors": 0,
+            "failed": 0,
+            "running_assignments": [],
+        },
+    )
+    for item in items:
+        _running_assignment_scans[item[0]["id"]] = job["job_id"]
+    # Object scope: visible to callers who may read every host it scans.
+    job["group_ids"] = host_job_group_ids([h for *_rest, hosts in items for h in hosts])
+    session = _get_session(request)
+    supervise_task(
+        asyncio.create_task(
+            _run_assignment_scan_bulk_job(
+                job["job_id"],
+                items,
+                skipped,
+                audit_scope=f"scope={'selected' if body.assignment_ids else 'all'}",
+                user=session["user"] if session else "",
+                correlation_id=_corr_id(request),
+            )
+        ),
+        "compliance-assignment-bulk-scan",
+    )
+    return {"job_id": job["job_id"], "status": "running", "assignments_total": len(items), "skipped": skipped}
 
 
 @router.post("/api/compliance/scan")
@@ -1171,187 +1456,18 @@ async def run_compliance_scan_bulk(body: ComplianceBulkScanRequest, request: Req
     )
 
 
-# ── Compliance Remediation ─────────────────────────────────────────────────
-
-
-@router.post("/api/compliance/remediate")
-@scoped("host_record")
-async def remediate_compliance_finding(body: ComplianceRemediateRequest, request: Request):
-    """Push remediation config for a specific failed compliance rule.
-
-    Looks up the scan result, finds the matching failed rule and its
-    remediation commands, then SSHes into the device and applies them.
-    Supports dry-run mode to preview commands before pushing.
-    After a live push, automatically re-scans the host against the same
-    profile and returns updated results.
-    """
-    # Load scan result (a scoped caller: its host readable; writable to push)
-    scan_result = await _require_scan_result(request, body.result_id, write=not body.dry_run)
-
-    # Find the host
-    host = await db.get_host(scan_result["host_id"])
-    if not host:
-        raise HTTPException(404, "Host not found")
-
-    # Find the profile and its rules
-    profile = await db.get_compliance_profile(scan_result["profile_id"])
-    if not profile:
-        raise HTTPException(404, "Compliance profile not found")
-
-    rules_json = profile.get("rules") or "[]"
-    if isinstance(rules_json, str):
-        try:
-            rules = json.loads(rules_json)
-        except json.JSONDecodeError:
-            rules = []
-    else:
-        rules = rules_json
-
-    # Find the specific rule by name
-    target_rule = None
-    for rule in rules:
-        if rule.get("name") == body.rule_name:
-            target_rule = rule
-            break
-
-    if not target_rule:
-        raise HTTPException(404, f"Rule '{body.rule_name}' not found in profile")
-
-    remediation_cmds = target_rule.get("remediation")
-    if not remediation_cmds:
-        raise HTTPException(
-            400,
-            f"Rule '{body.rule_name}' has no remediation commands defined - this issue requires manual intervention",
-        )
-
-    # Verify the rule actually failed in this scan
-    findings = []
-    try:
-        findings = json.loads(scan_result.get("findings", "[]"))
-    except json.JSONDecodeError as exc:
-        LOGGER.warning(
-            "compliance: failed to parse findings for scan %s (host %s): %s", body.result_id, host["id"], exc
-        )
-
-    rule_finding = None
-    for f in findings:
-        if f.get("name") == body.rule_name:
-            rule_finding = f
-            break
-
-    if rule_finding and rule_finding.get("passed"):
-        raise HTTPException(400, f"Rule '{body.rule_name}' already passes - no remediation needed")
-
-    # Load credential - ownership enforced so a user cannot remediate with
-    # another user's credential (this was the last unvalidated IDOR path).
-    session = _get_session(request)
-    cred = await require_credential_access(body.credential_id, session=credential_session(request))
-
-    if body.dry_run:
-        # Dry-run: just return what would be pushed
-        await _audit(
-            "compliance",
-            "remediate.dryrun",
-            user=session["user"] if session else "",
-            detail=f"host_id={host['id']} rule={body.rule_name} commands={len(remediation_cmds)}",
-            correlation_id=_corr_id(request),
-        )
-        return {
-            "dry_run": True,
-            "host": host["hostname"],
-            "ip_address": host["ip_address"],
-            "rule": body.rule_name,
-            "commands": remediation_cmds,
-            "message": f"Would push {len(remediation_cmds)} command(s) to {host['hostname']}",
-        }
-
-    # Live push (with timeout to prevent indefinite hangs)
-    import asyncio as _aio
-
-    try:
-        output = await _aio.wait_for(
-            _push_config_to_device(host, cred, remediation_cmds),
-            timeout=_SCAN_TIMEOUT_SECONDS,
-        )
-    except TimeoutError as exc:
-        await _audit(
-            "compliance",
-            "remediate.failed",
-            user=session["user"] if session else "",
-            detail=f"host_id={host['id']} rule={body.rule_name} error=timeout after {_SCAN_TIMEOUT_SECONDS}s",
-            correlation_id=_corr_id(request),
-        )
-        LOGGER.error("Remediation timed out for host %s rule %s", host["ip_address"], body.rule_name)
-        raise HTTPException(
-            500, f"Remediation timed out after {_SCAN_TIMEOUT_SECONDS}s - the device may not have responded"
-        )
-    except Exception as exc:
-        await _audit(
-            "compliance",
-            "remediate.failed",
-            user=session["user"] if session else "",
-            detail=f"host_id={host['id']} rule={body.rule_name} error={str(exc)[:200]}",
-            correlation_id=_corr_id(request),
-        )
-        LOGGER.error("Remediation failed for host %s rule %s: %s", host["ip_address"], body.rule_name, exc)
-        raise HTTPException(500, "Remediation failed - see server logs for details")
-
-    await _audit(
-        "compliance",
-        "remediate.applied",
-        user=session["user"] if session else "",
-        detail=f"host_id={host['id']} rule={body.rule_name} commands={len(remediation_cmds)}",
-        correlation_id=_corr_id(request),
-    )
-
-    # Re-scan the host to check if the fix worked
-    rescan = await _evaluate_host_compliance(host, profile, cred, max_age_seconds=0)
-    rescan_id = await db.create_compliance_scan_result(
-        assignment_id=None,
-        profile_id=scan_result["profile_id"],
-        host_id=host["id"],
-        **rescan,
-    )
-
-    # Find the specific rule in the new findings
-    new_findings = []
-    try:
-        new_findings = json.loads(rescan.get("findings", "[]"))
-    except json.JSONDecodeError as exc:
-        LOGGER.warning(
-            "compliance: failed to parse rescan findings for scan %s (host %s): %s", rescan_id, host["id"], exc
-        )
-    rule_now_passes = False
-    for f in new_findings:
-        if f.get("name") == body.rule_name and f.get("passed"):
-            rule_now_passes = True
-            break
-
-    return {
-        "dry_run": False,
-        "host": host["hostname"],
-        "ip_address": host["ip_address"],
-        "rule": body.rule_name,
-        "commands": remediation_cmds,
-        "output": output,
-        "rule_now_passes": rule_now_passes,
-        "rescan_id": rescan_id,
-        "rescan_status": rescan["status"],
-        "rescan_passed": rescan["passed_rules"],
-        "rescan_total": rescan["total_rules"],
-        "message": f"Remediation applied to {host['hostname']}. "
-        f"{'Rule now PASSES.' if rule_now_passes else 'Rule still failing - review output.'} "
-        f"New score: {rescan['passed_rules']}/{rescan['total_rules']}",
-    }
-
-
 # ── Load Built-in Compliance Profiles ────────────────────────────────────────
 
 
 @router.post("/api/compliance/profiles/load-builtin")
 @scoped("catalog")
 async def load_builtin_compliance_profiles(request: Request):
-    """Load all built-in compliance profiles, creating new ones and updating existing ones."""
+    """Load all built-in compliance profiles, creating new ones and updating existing ones.
+
+    An existing profile of a built-in name gets the built-in rules whole, so
+    their fix guidance (description, impact, risk, needs-edit) is refreshed
+    too; until then the API supplies it at read time
+    (``netcontrol.compliance_guidance``)."""
     await require_model_write(request)
     from routes.builtin_compliance_profiles import BUILTIN_PROFILES
 

@@ -184,7 +184,7 @@ async def test_compliance_remediate_validates_credential(monkeypatch):
     """/api/compliance/remediate must route the user-supplied credential_id
     through require_credential_access before touching any device (this
     endpoint was the last unvalidated IDOR path found in pass 3)."""
-    import netcontrol.routes.compliance as compliance
+    import netcontrol.routes.compliance_remediation as compliance
 
     async def fake_scan(_rid):
         return {"host_id": 1, "profile_id": 2, "findings": "[]"}

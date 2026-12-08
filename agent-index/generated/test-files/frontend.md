@@ -111,6 +111,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest 
 - `ProfileModals.test.tsx`
 - `assignPlan.test.ts`
 - `merakiHelpers.test.ts`
+- `remediationHelpers.test.ts`
 - `scanHelpers.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Configuration/

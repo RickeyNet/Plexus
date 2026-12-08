@@ -30,7 +30,8 @@
 - `cloud_metric_pullers.py`: cloud_metric_pullers.py -- Scheduled traffic-metric pullers for each cloud provider.
 - `cloud_status.py`: Status-only reads of the AWS and Azure accounts of Cloud Visibility.
 - `cloud_visibility.py` **[large: ~2k lines]**: cloud_visibility.py -- Cloud network visibility APIs (AWS/Azure/GCP).
-- `compliance.py`: compliance.py -- Compliance profile CRUD, assignment management, scan execution, admin scheduling, and background compliance check loop.
+- `compliance.py` **[large: ~1k lines]**: compliance.py -- Compliance profile CRUD, assignment management, scan execution, admin scheduling, and background compliance check loop.
+- `compliance_remediation.py`: compliance_remediation.py -- fix failed host compliance rules on devices.
 - `config_backups.py`: config_backups.py -- Config backup routes: policies, backup records, restore, admin schedule.
 - `config_drift.py` **[large: ~1k lines]**: config_drift.py -- Config drift detection routes: baselines, snapshots, drift events, revert, analysis.
 - `config_visibility.py`: config_visibility.py -- who may read device configuration as captured.

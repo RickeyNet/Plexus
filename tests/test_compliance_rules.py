@@ -196,3 +196,134 @@ def test_console_login_rule_ignores_login_in_later_sections():
     rule = _console_login_rule()
     cfg = "line con 0\n exec-timeout 5 0\nline vty 0 4\n login local\n"
     assert _evaluate_rule(rule, cfg)["passed"] is False
+
+
+# ── Fix guidance (netcontrol.compliance_guidance) ────────────────────────────
+
+
+def _builtin_fixable_rules() -> list[tuple[str, dict]]:
+    from routes.builtin_compliance_profiles import BUILTIN_PROFILES
+
+    return [(name, rule) for name, _d, _s, rules in BUILTIN_PROFILES for rule in rules if rule.get("remediation")]
+
+
+def test_every_builtin_fix_has_description_impact_and_risk():
+    from routes.builtin_compliance_guidance import REMEDIATION_GUIDANCE, RISK_LEVELS
+
+    fixable = _builtin_fixable_rules()
+    assert fixable
+    for profile_name, rule in fixable:
+        where = f"{profile_name} / {rule['name']}"
+        assert len(rule.get("remediation_description") or "") > 20, where
+        assert len(rule.get("remediation_impact") or "") > 20, where
+        assert rule.get("remediation_risk") in RISK_LEVELS, where
+    # No guidance entry is left without a rule to describe.
+    assert set(REMEDIATION_GUIDANCE) == {rule["name"] for _p, rule in fixable}
+
+
+def test_builtin_fixes_that_can_cut_access_are_high_risk():
+    risk = {rule["name"]: rule["remediation_risk"] for _p, rule in _builtin_fixable_rules()}
+    for name in (
+        "VTY requires SSH",
+        "No Telnet on VTY lines",
+        "AAA new-model enabled",
+        "AAA authentication login defined",
+        "BPDU guard enabled",
+        "Dynamic ARP inspection enabled",
+        "No default OSPF passive interface",
+        "CDP disabled globally (or per-interface)",
+    ):
+        assert risk[name] == "high", name
+    assert risk["SSH timeout configured"] == "low"
+
+
+def test_builtin_fixes_with_example_addresses_need_editing():
+    from netcontrol.compliance_guidance import remediation_placeholders, with_guidance
+
+    for _p, rule in _builtin_fixable_rules():
+        if remediation_placeholders(rule["remediation"]):
+            assert rule.get("remediation_needs_edit") is True, rule["name"]
+            assert with_guidance(rule)["remediation_needs_edit"] is True
+
+
+def test_guidance_fallback_fills_a_stored_copy_of_a_builtin_rule():
+    from netcontrol.compliance_guidance import with_guidance
+
+    stored = {
+        "name": "NTP server configured",
+        "type": "regex_match",
+        "pattern": r"ntp server\s+\S+",
+        "remediation": ["ntp server 192.0.2.50 prefer"],
+    }
+    out = with_guidance(stored, "CIS IOS Hardening - Control Plane")
+    assert out["remediation_risk"] == "low"
+    assert "example address" in out["remediation_impact"]
+    assert out["remediation_needs_edit"] is True
+    assert out["remediation_placeholders"] == ["192.0.2.50"]
+    # The stored rule is not changed in place.
+    assert "remediation_risk" not in stored
+
+
+def test_guidance_fallback_keeps_the_rules_own_fields_and_edited_commands():
+    from netcontrol.compliance_guidance import with_guidance
+
+    stored = {
+        "name": "SNMP contact set",
+        "remediation": ["snmp-server contact noc-team"],
+        "remediation_risk": "medium",
+    }
+    out = with_guidance(stored, "Some custom profile")
+    assert out["remediation_risk"] == "medium"
+    assert out["remediation_description"]  # filled by rule name
+    # Edited commands no longer hold the built-in example value.
+    assert out["remediation_needs_edit"] is False
+    # computed=False fills stored fields only (what the rule editor saves).
+    plain = with_guidance(stored, "Some custom profile", computed=False)
+    assert "remediation_placeholders" not in plain and "remediation_needs_edit" not in plain
+
+
+def test_custom_rule_without_guidance_gets_placeholder_detection_only():
+    from netcontrol.compliance_guidance import with_guidance
+
+    out = with_guidance({"name": "custom-dns", "remediation": ["ip name-server <dns-server>", "ip host a 203.0.113.9"]})
+    assert "remediation_risk" not in out and "remediation_description" not in out
+    assert out["remediation_placeholders"] == ["<dns-server>", "203.0.113.9"]
+    assert out["remediation_needs_edit"] is True
+    assert with_guidance({"name": "no-fix"}) == {"name": "no-fix"}
+
+
+def test_validate_remediation_fields():
+    from netcontrol.compliance_guidance import validate_remediation_fields
+
+    ok = [
+        {"name": "a", "remediation": ["no ip http server"], "remediation_risk": "low", "remediation_needs_edit": False}
+    ]
+    assert validate_remediation_fields(ok) is None
+    assert "remediation_risk" in validate_remediation_fields([{"name": "a", "remediation_risk": "severe"}])
+    assert "line break" in validate_remediation_fields([{"name": "a", "remediation": ["a\nb"]}])
+    assert "true or false" in validate_remediation_fields([{"name": "a", "remediation_needs_edit": "yes"}])
+    assert "at most" in validate_remediation_fields([{"name": "a", "remediation_impact": "x" * 5000}])
+
+
+def test_related_config_lines_returns_section_headers_and_matching_lines():
+    from netcontrol.compliance_guidance import related_config_lines
+
+    cfg = (
+        "hostname sw1\n!\nline con 0\n exec-timeout 0 0\nline vty 0 4\n exec-timeout 5 0\n"
+        " transport input telnet\nline vty 5 15\n transport input all\n"
+        "snmp-server community public RO\n"
+    )
+    rule = {"remediation": ["line vty 0 4", "transport input ssh", "line vty 5 15", "transport input ssh"]}
+    assert related_config_lines(rule, cfg) == [
+        "line vty 0 4",
+        " transport input telnet",
+        "line vty 5 15",
+        " transport input all",
+    ]
+    snmp = {
+        "type": "must_not_contain",
+        "pattern": "snmp-server community public",
+        "remediation": ["no snmp-server community public"],
+    }
+    assert related_config_lines(snmp, cfg) == ["snmp-server community public RO"]
+    assert related_config_lines(rule, cfg, limit=1) == ["line vty 0 4"]

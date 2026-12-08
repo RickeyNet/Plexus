@@ -8,6 +8,7 @@
 
 - `__init__.py`
 - `ansible_runner_backend.py`: ansible_runner_backend.py - Ansible execution backend for Plexus.
+- `builtin_compliance_guidance.py`: builtin_compliance_guidance.py - what each built-in remediation does and what it may do to the device, by rule name.
 - `builtin_compliance_profiles.py`: builtin_compliance_profiles.py - Preloaded compliance rule sets.
 - `builtin_templates.py`: builtin_templates.py - Config templates (Delegator > Instructions) that ship with Plexus.
 - `crypto.py`: crypto.py - AES-256-GCM encryption for stored credentials.

@@ -1,25 +1,27 @@
-import { useId, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 
-import { BusyButton } from '@/components/BusyButton';
+import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DataTable } from '@/components/DataTable';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { ProgressBar } from '@/components/ProgressBar';
 import { QueryError } from '@/components/QueryError';
-import { useDialogs } from '@/components/DialogProvider-context';
+import { ComplianceFinding, useComplianceScanResult, useCredentials } from '@/api/compliance';
 import {
-  ComplianceFinding,
-  useComplianceScanResult,
-  useCredentials,
   useRemediateFinding,
-} from '@/api/compliance';
+  useRemediationHosts,
+  useRemediationRules,
+  type RemediationRule,
+} from '@/api/complianceRemediation';
 import { parseJsonArray } from '@/lib/json';
 import { chosenOrFirst } from '@/lib/selection';
 import { useMountedRef } from '@/lib/useMountedRef';
-import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { FindingResultCell } from './FindingResultCell';
+import { FixAcrossDevices } from './FixAcrossDevices';
+import { ConfigLines, RemediationCredentialSelect, RemediationPlan, RiskBadge } from './RemediationPlan';
+import { findPlaceholders } from './remediationHelpers';
 
 /** Where a running Fix All is: the rule being fixed (index of total) and the tally so far. */
 interface FixAllProgress {
@@ -30,6 +32,13 @@ interface FixAllProgress {
   failed: number;
 }
 
+type View = { kind: 'list' } | { kind: 'fix'; rule: string } | { kind: 'fix-all' } | { kind: 'across'; rule: string };
+
+interface Notice {
+  tone: 'success' | 'warning' | 'danger';
+  text: string;
+}
+
 interface Props {
   resultId: number;
   onClose: () => void;
@@ -37,122 +46,119 @@ interface Props {
   onRescan: (newId: number) => void;
 }
 
+/** This host's related config lines for one rule (from the failing-hosts listing). */
+function HostConfigLines({ profileId, rule, hostId }: { profileId: number; rule: string; hostId: number | undefined }) {
+  const hosts = useRemediationHosts(profileId, rule);
+  if (hosts.isLoading) return <LoadingState text="Loading config lines…" />;
+  const host = hosts.data?.hosts.find((h) => h.host_id === hostId);
+  return (
+    <div>
+      <strong>Related lines in the latest config backup</strong>
+      <ConfigLines lines={host?.config_lines ?? null} capturedAt={host?.config_captured_at} />
+    </div>
+  );
+}
+
 export function FindingsModal({ resultId, onClose, onRescan }: Props) {
-  const { confirm, alert } = useDialogs();
   const result = useComplianceScanResult(resultId);
   const credentials = useCredentials();
   const remediate = useRemediateFinding();
-  const fid = useId();
+  const profileId = (result.data as { profile_id?: number } | undefined)?.profile_id ?? null;
+  const hostId = (result.data as { host_id?: number } | undefined)?.host_id;
+  const guidance = useRemediationRules(profileId);
 
   const [pickedCredentialId, setCredentialId] = useState<number | null>(null);
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null);
-  // A rescan swaps in a new result whose findings may be ordered differently;
-  // an open preview would otherwise show another rule's remediation.
-  const [previewResultId, setPreviewResultId] = useState(resultId);
-  if (previewResultId !== resultId) {
-    setPreviewResultId(resultId);
-    setPreviewIndex(null);
+  const [view, setView] = useState<View>({ kind: 'list' });
+  // A rescan swaps in a new result whose findings may differ; an open fix
+  // view would otherwise act on the old one.
+  const [viewResultId, setViewResultId] = useState(resultId);
+  if (viewResultId !== resultId) {
+    setViewResultId(resultId);
+    if (view.kind === 'fix') setView({ kind: 'list' });
   }
-  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [fixAll, setFixAll] = useState<FixAllProgress | null>(null);
-  // Single Fix buttons are busy per rule; Fix All has its own progress.
-  const fixing = usePendingKeys<string>();
-  const busy = fixAll != null || fixing.anyPending;
 
   // A fix keeps running if the modal is closed, but must not reopen it with
-  // its rescan id or pop result dialogs over another page afterwards.
+  // its rescan id afterwards.
   const mounted = useMountedRef();
 
   const findings = useMemo<ComplianceFinding[]>(() => {
     if (!result.data) return [];
     return parseJsonArray<ComplianceFinding>(result.data.findings);
   }, [result.data]);
-
-  const credList = useMemo(() => credentials.data || [], [credentials.data]);
-  // The first credential until another is picked.
-  const credentialId = chosenOrFirst(pickedCredentialId, credList);
-
-  const fixable = findings.filter(
-    (f) => !f.passed && f.remediation && f.remediation.length > 0,
+  const rulesByName = useMemo(
+    () => new Map((guidance.data?.rules ?? []).map((r) => [r.name, r] as const)),
+    [guidance.data],
   );
 
-  const remediateOne = async (rule: string) => {
-    setError(null);
+  const credentialId = chosenOrFirst(pickedCredentialId, credentials.data);
+  const hostname = result.data?.hostname || '?';
+
+  /** The guidance of a failed finding's rule (the profile's current rule; else the finding's own commands). */
+  const ruleOf = (f: ComplianceFinding): RemediationRule | null => {
+    const rule = rulesByName.get(f.name);
+    if (rule) return rule;
+    return f.remediation?.length ? { name: f.name, remediation: f.remediation } : null;
+  };
+  const fixable = findings.filter((f) => !f.passed && ruleOf(f)?.remediation?.length);
+  // Fix All pushes each rule's own commands: one with example values must be fixed on its own.
+  const fixAllRules = fixable
+    .map((f) => ruleOf(f) as RemediationRule)
+    .filter((r) => findPlaceholders(r.remediation ?? []).length === 0);
+  const needsOwnFix = fixable.length - fixAllRules.length;
+
+  const applyOne = async (rule: string, commands: string[] | null, saveConfig: boolean) => {
     if (credentialId == null) {
-      setError('Select a credential before applying a fix.');
+      setNotice({ tone: 'danger', text: 'Select a credential before applying a fix.' });
       return;
     }
-    if (
-      !(await confirm({
-        title: 'Apply remediation fix',
-        message: `Push fix commands to the device for rule “${rule}”?\n\nThis will modify the running config and save it.`,
-        confirmLabel: 'Apply fix',
-      }))
-    ) {
-      return;
+    try {
+      const res = await remediate.mutateAsync({
+        result_id: resultId,
+        rule_name: rule,
+        credential_id: credentialId,
+        dry_run: false,
+        ...(commands ? { commands } : {}),
+        save_config: saveConfig,
+      });
+      if (!mounted.current) return;
+      setNotice(
+        res.rule_now_passes
+          ? { tone: 'success', text: `${rule}: fixed. New score ${res.rescan_passed}/${res.rescan_total}.` }
+          : {
+              tone: 'warning',
+              text: `${rule}: applied but the rule still fails. New score ${res.rescan_passed}/${res.rescan_total}.`,
+            },
+      );
+      setView({ kind: 'list' });
+      if (res.rescan_id != null) onRescan(res.rescan_id);
+    } catch (e) {
+      if (mounted.current) setNotice({ tone: 'danger', text: `Remediation failed: ${(e as Error).message}` });
     }
-    await fixing.run(rule, async () => {
-      try {
-        const res = await remediate.mutateAsync({
-          result_id: resultId,
-          rule_name: rule,
-          credential_id: credentialId,
-          dry_run: false,
-        });
-        if (!mounted.current) return;
-        if (res.rule_now_passes) {
-          void alert({
-            title: 'Remediation applied',
-            message: `${res.rule} - FIXED. New score: ${res.rescan_passed}/${res.rescan_total}`,
-          });
-        } else {
-          void alert({
-            title: 'Remediation applied',
-            message: `Rule still failing. Review device output. New score: ${res.rescan_passed}/${res.rescan_total}`,
-            variant: 'error',
-          });
-        }
-        onRescan(res.rescan_id);
-      } catch (e) {
-        setError(`Remediation failed: ${(e as Error).message}`);
-      }
-    });
   };
 
-  const remediateAll = async () => {
-    setError(null);
+  const applyAll = async (saveConfig: boolean) => {
     if (credentialId == null) {
-      setError('Select a credential before applying fixes.');
+      setNotice({ tone: 'danger', text: 'Select a credential before applying fixes.' });
       return;
     }
-    if (fixable.length === 0) {
-      setError('No auto-fixable rules found.');
-      return;
-    }
-    if (
-      !(await confirm({
-        title: 'Apply all remediation fixes',
-        message: `Apply remediation for ${fixable.length} failed rule(s) on ${result.data?.hostname || '?'}?\n\nThis will push config changes and save.`,
-        confirmLabel: 'Apply fixes',
-      }))
-    ) {
-      return;
-    }
-
+    setView({ kind: 'list' });
     let lastRescanId = resultId;
     let fixed = 0;
     let failed = 0;
-    const total = fixable.length;
-    for (const [index, f] of fixable.entries()) {
-      setFixAll({ index, total, rule: f.name, fixed, failed });
+    const total = fixAllRules.length;
+    for (const [index, rule] of fixAllRules.entries()) {
+      setFixAll({ index, total, rule: rule.name, fixed, failed });
       try {
         const res = await remediate.mutateAsync({
           result_id: lastRescanId,
-          rule_name: f.name,
+          rule_name: rule.name,
           credential_id: credentialId,
           dry_run: false,
+          save_config: saveConfig,
         });
-        lastRescanId = res.rescan_id;
+        if (res.rescan_id != null) lastRescanId = res.rescan_id;
         if (res.rule_now_passes) fixed++;
         else failed++;
       } catch {
@@ -161,81 +167,93 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
     }
     setFixAll(null);
     if (!mounted.current) return;
-    if (failed === 0) {
-      void alert({
-        title: 'Remediation complete',
-        message: `All ${fixed} rule(s) remediated successfully.`,
-      });
-    } else {
-      void alert({
-        title: 'Remediation complete',
-        message: `${fixed} rule(s) fixed, ${failed} still failing - review manually.`,
-        variant: 'error',
-      });
-    }
+    setNotice(
+      failed === 0
+        ? { tone: 'success', text: `All ${fixed} rule(s) fixed.` }
+        : { tone: 'warning', text: `${fixed} rule(s) fixed, ${failed} still failing or failed - review them.` },
+    );
     onRescan(lastRescanId);
   };
 
-  const title = result.data
-    ? `Compliance Findings - ${result.data.hostname || '?'}`
-    : 'Compliance Findings';
+  const title = result.data ? `Compliance Findings - ${hostname}` : 'Compliance Findings';
+  const fixRule =
+    view.kind === 'fix' ? ruleOf(findings.find((f) => f.name === view.rule) ?? { name: view.rule, passed: false }) : null;
 
   return (
     <Modal
       isOpen
       onClose={onClose}
       title={title}
-      size="medium"
+      size="large"
       footer={
         <button type="button" className="btn btn-secondary" onClick={onClose}>
           Close
         </button>
       }
     >
-      {result.isError && !result.data && (
-        <QueryError what="scan findings" query={result} />
-      )}
+      {result.isError && !result.data && <QueryError what="scan findings" query={result} />}
       {result.isLoading && <LoadingState text="Loading findings…" />}
-      {result.data && (
+      {result.data && view.kind === 'fix' && fixRule && (
+        <RemediationPlan
+          key={`${resultId}|${fixRule.name}`}
+          rules={[fixRule]}
+          hostnames={[hostname]}
+          canEditCommands={guidance.data?.can_edit_commands ?? false}
+          busy={remediate.isPending}
+          applyLabel={`Apply fix to ${hostname}`}
+          onCancel={() => setView({ kind: 'list' })}
+          onApply={({ commands, saveConfig }) => void applyOne(fixRule.name, commands, saveConfig)}
+        >
+          <RemediationCredentialSelect value={credentialId} onChange={setCredentialId} />
+          {profileId != null && <HostConfigLines profileId={profileId} rule={fixRule.name} hostId={hostId} />}
+        </RemediationPlan>
+      )}
+      {result.data && view.kind === 'fix-all' && (
+        <RemediationPlan
+          rules={fixAllRules}
+          hostnames={[hostname]}
+          canEditCommands={false}
+          busy={fixAll != null}
+          applyLabel={`Apply ${fixAllRules.length} fix(es) to ${hostname}`}
+          onCancel={() => setView({ kind: 'list' })}
+          onApply={({ saveConfig }) => void applyAll(saveConfig)}
+        >
+          {needsOwnFix > 0 && (
+            <Callout tone="info">
+              {needsOwnFix} more rule(s) hold example values and are left out: fix each on its own after editing.
+            </Callout>
+          )}
+          <RemediationCredentialSelect value={credentialId} onChange={setCredentialId} />
+        </RemediationPlan>
+      )}
+      {result.data && view.kind === 'across' && profileId != null && (
+        <FixAcrossDevices
+          profileId={profileId}
+          ruleName={view.rule}
+          preselectHostId={hostId}
+          onDone={() => setView({ kind: 'list' })}
+        />
+      )}
+      {result.data && view.kind === 'list' && (
         <>
           <div style={{ marginBottom: '1rem', fontSize: '0.9em' }}>
-            <strong>Profile:</strong> {result.data.profile_name || '?'} ·{' '}
-            <strong>Status:</strong> {result.data.status} · <strong>Score:</strong>{' '}
-            {result.data.passed_rules}/{result.data.total_rules} passed
+            <strong>Profile:</strong> {result.data.profile_name || '?'} · <strong>Status:</strong>{' '}
+            {result.data.status} · <strong>Score:</strong> {result.data.passed_rules}/{result.data.total_rules}{' '}
+            passed
           </div>
-          {fixable.length > 0 && credentials.isError && !credentials.data && (
-            <QueryError what="credentials" query={credentials} />
-          )}
           {fixable.length > 0 && (
             <div className="toolbar">
-              <label htmlFor={`${fid}-credential`} style={{ fontWeight: 600, fontSize: '0.9em' }}>
-                Credential for remediation:
-              </label>
-              <select
-                id={`${fid}-credential`}
-                className="form-select form-select-sm"
-                style={{ maxWidth: 300 }}
-                value={credentialId ?? ''}
-                onChange={(e) =>
-                  setCredentialId(e.target.value ? parseInt(e.target.value, 10) : null)
-                }
-              >
-                <option value="">Select credential…</option>
-                {credList.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              <BusyButton
+              <button
+                type="button"
                 className="btn btn-sm btn-primary"
-                onClick={() => void remediateAll()}
-                busy={fixAll != null}
-                busyLabel="Fixing…"
-                disabled={busy}
+                onClick={() => {
+                  setNotice(null);
+                  setView({ kind: 'fix-all' });
+                }}
+                disabled={fixAll != null || remediate.isPending || fixAllRules.length === 0}
               >
-                Fix All
-              </BusyButton>
+                Fix all on this host…
+              </button>
             </div>
           )}
           {fixAll && (
@@ -253,7 +271,7 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
               </div>
             </Callout>
           )}
-          {error && <Callout tone="danger">{error}</Callout>}
+          {notice && <Callout tone={notice.tone}>{notice.text}</Callout>}
           <DataTable compact aria-label="Findings">
             <thead>
               <tr>
@@ -265,7 +283,8 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
             </thead>
             <tbody>
               {findings.map((f, idx) => {
-                const hasFix = !f.passed && f.remediation && f.remediation.length > 0;
+                const rule = !f.passed ? ruleOf(f) : null;
+                const hasFix = !!rule?.remediation?.length;
                 return (
                   <tr key={idx}>
                     <FindingResultCell passed={f.passed} />
@@ -276,31 +295,45 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
                           <code>{f.type}</code>
                         </div>
                       )}
+                      {hasFix && rule && (
+                        <div style={{ marginTop: '0.2rem' }}>
+                          <RiskBadge rule={rule} />
+                          {rule.remediation_needs_edit && (
+                            <Badge tone="warning" size="sm" style={{ marginLeft: '0.3rem' }}>
+                              Needs edits
+                            </Badge>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td style={{ fontSize: '0.9em' }}>{f.detail || '-'}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>
                       {hasFix ? (
                         <>
-                          <BusyButton
-                            className="btn btn-sm btn-primary"
-                            onClick={() => void remediateOne(f.name)}
-                            busy={fixing.isPending(f.name) || fixAll?.rule === f.name}
-                            busyLabel="Fixing…"
-                            disabled={busy}
-                          >
-                            Fix
-                          </BusyButton>{' '}
                           <button
-                            className="btn btn-sm btn-secondary"
-                            onClick={() => setPreviewIndex(idx)}
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={fixAll != null || remediate.isPending}
+                            onClick={() => {
+                              setNotice(null);
+                              setView({ kind: 'fix', rule: f.name });
+                            }}
                           >
-                            Preview
-                          </button>
+                            Fix…
+                          </button>{' '}
+                          {profileId != null && (
+                            <button
+                              type="button"
+                              className="btn btn-sm btn-secondary"
+                              disabled={fixAll != null}
+                              onClick={() => setView({ kind: 'across', rule: f.name })}
+                            >
+                              Fix across devices…
+                            </button>
+                          )}
                         </>
                       ) : !f.passed ? (
-                        <span style={{ fontSize: '0.85em', color: 'var(--text-muted)' }}>
-                          Manual fix required
-                        </span>
+                        <span style={{ fontSize: '0.85em', color: 'var(--text-muted)' }}>Manual fix required</span>
                       ) : null}
                     </td>
                   </tr>
@@ -309,34 +342,6 @@ export function FindingsModal({ resultId, onClose, onRescan }: Props) {
             </tbody>
           </DataTable>
         </>
-      )}
-
-      {previewIndex != null && findings[previewIndex] && (
-        <Modal
-          isOpen
-          onClose={() => setPreviewIndex(null)}
-          title={`Remediation Preview - ${findings[previewIndex].name}`}
-          footer={
-            <button type="button" className="btn btn-secondary" onClick={() => setPreviewIndex(null)}>
-              Close
-            </button>
-          }
-        >
-          <p style={{ marginBottom: '0.75rem' }}>
-            The following commands will be pushed in config mode:
-          </p>
-          <pre
-            style={{
-              background: 'var(--bg-secondary)',
-              padding: '1rem',
-              borderRadius: '0.5rem',
-              overflowX: 'auto',
-              fontSize: '0.9em',
-            }}
-          >
-            {(findings[previewIndex].remediation || []).join('\n')}
-          </pre>
-        </Modal>
       )}
     </Modal>
   );

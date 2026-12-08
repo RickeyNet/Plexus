@@ -469,3 +469,20 @@ def test_push_config_runs_config_set_and_save(fake_netmiko):
     assert "config output" in output
     assert "saved" in output
     assert conn.disconnect_called == 1
+
+
+def test_push_config_without_save_leaves_startup_config(fake_netmiko):
+    """``save=False`` changes the running config only: a reload reverts it."""
+    from netcontrol.routes.shared import _push_config_to_device
+
+    host = {"ip_address": "192.0.2.1", "device_type": "cisco_xe"}
+    creds = {"username": "u", "password": "p", "secret": ""}
+    cmds = ["no ip http server"]
+
+    output = asyncio.run(_push_config_to_device(host, creds, cmds, save=False))
+
+    conn = fake_netmiko["conn"]
+    assert conn.config_sets == [cmds]
+    assert conn.save_calls == 0
+    assert "config output" in output and "saved" not in output
+    assert conn.disconnect_called == 1

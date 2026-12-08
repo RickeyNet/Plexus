@@ -1280,13 +1280,16 @@ async def _collect_mac_table_via_cli(host: dict, credentials: dict) -> list[dict
     return await asyncio.to_thread(_do_collect)
 
 
-async def _push_config_to_device(host: dict, credentials: dict, config_lines: list[str]) -> str:
-    """SSH to a device and push config lines via Netmiko, then save."""
+async def _push_config_to_device(host: dict, credentials: dict, config_lines: list[str], *, save: bool = True) -> str:
+    """SSH to a device and push config lines via Netmiko, then save
+    (``save`` False: running config only, so a reload reverts the change)."""
 
     def _do_push():
         conn, _ = _open_netmiko_session(host, credentials)
         try:
             output = conn.send_config_set(config_lines)
+            if not save:
+                return output
             # save_config() is Netmiko's vendor-aware persist call - it
             # already knows ``write memory`` vs ``copy running-config
             # startup-config`` per platform, so the driver's

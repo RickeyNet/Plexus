@@ -135,12 +135,80 @@ export interface ComplianceScanJob {
   error: string | null;
 }
 
-export interface RemediationResult {
-  rule: string;
-  rule_now_passes: boolean;
-  rescan_id: number;
-  rescan_passed: number;
-  rescan_total: number;
+/** The assignment a grouped assignment scan row or skip row is about. */
+export interface AssignmentScanLabel {
+  assignment_id: number;
+  profile_id: number;
+  profile_name: string;
+  group_id: number;
+  group_name: string;
+}
+
+/** An assignment a grouped scan left out, and why (disabled, already running, no hosts…). */
+export interface AssignmentBulkScanSkip extends AssignmentScanLabel {
+  reason: string;
+}
+
+/** One assignment of a grouped scan and how it ended (`failed`: the run itself crashed). */
+export interface AssignmentBulkScanRow extends AssignmentScanLabel {
+  status: 'compliant' | 'non-compliant' | 'error' | 'failed' | string;
+  hosts_scanned: number;
+  non_compliant: number;
+  errors: number;
+  error: string | null;
+  results: RunScanBulkHostResult[];
+}
+
+/** Progress of a running grouped assignment scan; `bulk` tells it apart from a single scan. */
+export interface AssignmentBulkScanProgress {
+  bulk: true;
+  assignments_total: number;
+  assignments_done: number;
+  hosts_total: number;
+  hosts_done: number;
+  non_compliant: number;
+  errors: number;
+  failed: number;
+  /** "profile → group" of the assignments being scanned right now. */
+  running_assignments: string[];
+}
+
+/** Outcome of a settled grouped assignment scan. */
+export interface AssignmentBulkScanResult {
+  bulk: true;
+  assignments_total: number;
+  assignments_scanned: number;
+  assignments_failed: number;
+  hosts_scanned: number;
+  non_compliant: number;
+  errors: number;
+  results: AssignmentBulkScanRow[];
+  skipped: AssignmentBulkScanSkip[];
+}
+
+/** A grouped assignment scan job, polled on the same path as the other host scans. */
+export interface AssignmentBulkScanJob {
+  job_id: string;
+  kind: string;
+  status: ScanJobStatus;
+  started_at: string | null;
+  finished_at: string | null;
+  progress: AssignmentBulkScanProgress;
+  result: AssignmentBulkScanResult | null;
+  error: string | null;
+}
+
+/** What starting a grouped assignment scan returns (202). */
+export interface AssignmentBulkScanStart extends ScanJobStart {
+  assignments_total: number;
+  skipped: AssignmentBulkScanSkip[];
+}
+
+/** True when a host scan job (running or settled) is a grouped assignment scan. */
+export function isAssignmentBulkScanJob(
+  job: ComplianceScanJob | AssignmentBulkScanJob,
+): job is AssignmentBulkScanJob {
+  return (job.progress as { bulk?: boolean } | null)?.bulk === true;
 }
 
 // ── Queries ────────────────────────────────────────────────────────────────
@@ -209,12 +277,14 @@ export function useCredentials() {
 
 // ── Mutations ──────────────────────────────────────────────────────────────
 
-function invalidateCompliance(qc: ReturnType<typeof useQueryClient>) {
+export function invalidateCompliance(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['compliance-summary'] });
   qc.invalidateQueries({ queryKey: ['compliance-profiles'] });
   qc.invalidateQueries({ queryKey: ['compliance-assignments'] });
   qc.invalidateQueries({ queryKey: ['compliance-results'] });
   qc.invalidateQueries({ queryKey: ['compliance-host-status'] });
+  // The hosts failing a rule (fixing findings); not the fix job polls themselves.
+  qc.invalidateQueries({ queryKey: ['compliance-remediation', 'hosts'] });
   qc.invalidateQueries({ queryKey: ['compliance-meraki'] });
 }
 
@@ -324,6 +394,21 @@ export function useRunScanBulk() {
   });
 }
 
+/**
+ * Starts one background job scanning several host assignments, each with its
+ * own profile, credential and group; an empty list scans every enabled
+ * assignment the caller may change. Follow it with useComplianceScanJob.
+ */
+export function useScanAssignmentsBulk() {
+  return useMutation({
+    mutationFn: (assignmentIds: number[]) =>
+      apiRequest<AssignmentBulkScanStart>('/compliance/assignments/scan-bulk', {
+        method: 'POST',
+        body: { assignment_ids: assignmentIds },
+      }),
+  });
+}
+
 export function useScanAssignmentNow() {
   return useMutation({
     mutationFn: (assignmentId: number) =>
@@ -373,7 +458,7 @@ export function scanJobPollInterval(state: {
  * record is kept only a few minutes after the job ends. When the job settles
  * it has written results, so every compliance list is refreshed.
  */
-function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown[], path: string | null) {
+export function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown[], path: string | null) {
   const qc = useQueryClient();
   return useQuery<J>({
     queryKey,
@@ -390,7 +475,7 @@ function useScanJobPoll<J extends { status: string }>(queryKey: readonly unknown
 }
 
 export function useComplianceScanJob(jobId: string | null) {
-  return useScanJobPoll<ComplianceScanJob>(
+  return useScanJobPoll<ComplianceScanJob | AssignmentBulkScanJob>(
     ['compliance-scan-job', jobId],
     jobId ? `/compliance/scans/${jobId}` : null,
   );
@@ -404,23 +489,6 @@ export function useLoadBuiltinProfiles() {
         '/compliance/profiles/load-builtin',
         { method: 'POST' },
       ),
-    onSuccess: () => invalidateCompliance(qc),
-  });
-}
-
-export function useRemediateFinding() {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (data: {
-      result_id: number;
-      rule_name: string;
-      credential_id: number;
-      dry_run?: boolean;
-    }) =>
-      apiRequest<RemediationResult>('/compliance/remediate', {
-        method: 'POST',
-        body: data,
-      }),
     onSuccess: () => invalidateCompliance(qc),
   });
 }

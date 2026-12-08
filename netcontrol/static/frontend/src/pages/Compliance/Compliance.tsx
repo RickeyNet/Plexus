@@ -16,6 +16,7 @@ import {
   useLoadBuiltinProfiles,
   useMerakiSummary,
   useScanAssignmentNow,
+  useScanAssignmentsBulk,
   useUpdateAssignment,
 } from '@/api/compliance';
 import { SeverityBadge, StatusBadge } from '@/components/Badge';
@@ -54,6 +55,7 @@ import { parseJsonArray } from '@/lib/json';
 
 import { EditProfileModal, NewProfileModal } from './ProfileModals';
 import { FindingsModal } from './FindingsModal';
+import { FixAcrossDevicesModal } from './FixAcrossDevices';
 import { HostAssignModal } from './HostAssignModal';
 import { HostScanProgress } from './HostScanProgress';
 import { MerakiAssignModal } from './MerakiAssignModal';
@@ -139,6 +141,7 @@ export function Compliance() {
   const [assignProfileId, setAssignProfileId] = useState<number | null>(null);
   const [showRunScan, setShowRunScan] = useState(false);
   const [findingsResultId, setFindingsResultId] = useState<number | null>(null);
+  const [showFixAcross, setShowFixAcross] = useState(false);
 
   const summary = useComplianceSummary();
   const profiles = useComplianceProfiles();
@@ -256,6 +259,13 @@ export function Compliance() {
               onShowResults={() => selectTab('results')}
             />
           ))}
+        {(shownTab === 'results' || shownTab === 'status') && (
+          <div className="toolbar" style={{ marginBottom: 0 }}>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowFixAcross(true)}>
+              Fix a finding across devices…
+            </button>
+          </div>
+        )}
         {shownTab === 'results' &&
           (results.isError && !results.data ? (
             <QueryError what="scan results" query={results} />
@@ -290,6 +300,7 @@ export function Compliance() {
         ) : (
           <HostAssignModal profileId={assignProfileId} onClose={() => setAssignProfileId(null)} />
         ))}
+      {showFixAcross && <FixAcrossDevicesModal onClose={() => setShowFixAcross(false)} />}
       {showRunScan && <RunScanModal onClose={() => setShowRunScan(false)} />}
       {findingsResultId != null && (
         <FindingsModal
@@ -472,10 +483,14 @@ function AssignmentsTab({
   const toggle = useUpdateAssignment();
   const remove = useDeleteAssignment();
   const scanNow = useScanAssignmentNow();
+  const scanBulk = useScanAssignmentsBulk();
   const pending = usePendingKeys<string>();
   // The scan started last; it runs server-side and reports in a banner.
   const [jobId, setJobId] = useState<string | null>(null);
   const [showAssign, setShowAssign] = useState(false);
+  // Ids the user ticked; the selection is that set narrowed to the cards on
+  // screen, so a deleted or filtered-out assignment drops out by itself.
+  const [picked, setPicked] = useState<ReadonlySet<number>>(new Set());
 
   const filtered = useMemo(() => {
     if (!query.trim()) return assignments;
@@ -486,6 +501,32 @@ function AssignmentsTab({
         (a.group_name || '').toLowerCase().includes(q),
     );
   }, [assignments, query]);
+  const selected = useMemo(
+    () => new Set(filtered.filter((a) => picked.has(a.id)).map((a) => a.id)),
+    [filtered, picked],
+  );
+  // With nothing ticked the button scans every enabled assignment; under a
+  // search that is the enabled ones shown, never ones the search hides.
+  const searching = query.trim() !== '';
+  const enabledShown = useMemo(() => filtered.filter((a) => a.enabled).map((a) => a.id), [filtered]);
+
+  const setPick = (id: number, on: boolean) => {
+    const next = new Set(selected);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
+
+  const scanSelected = () =>
+    void pending.run('scan-bulk', async () => {
+      try {
+        const res = await scanBulk.mutateAsync(selected.size > 0 ? [...selected] : searching ? enabledShown : []);
+        setJobId(res.job_id);
+        setPicked(new Set());
+      } catch (e) {
+        void alert({ title: 'Scan failed to start', message: (e as Error).message, variant: 'error' });
+      }
+    });
 
   // Shown above the list (and above an empty search result: the scan keeps going).
   const progress = jobId && (
@@ -494,7 +535,43 @@ function AssignmentsTab({
   const toolbar = (
     <>
       <div className="toolbar">
+        {filtered.length > 0 && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.85em', cursor: 'pointer' }}>
+            <input
+              type="checkbox"
+              aria-label="Select all assignments shown"
+              checked={selected.size === filtered.length}
+              ref={(el) => {
+                if (el) el.indeterminate = selected.size > 0 && selected.size < filtered.length;
+              }}
+              onChange={(e) => setPicked(new Set(e.target.checked ? filtered.map((a) => a.id) : []))}
+            />
+            {selected.size > 0 ? `${selected.size} selected` : 'Select all'}
+          </label>
+        )}
         <span className="toolbar-spacer" />
+        {filtered.length > 0 && (
+          <BusyButton
+            className="btn btn-sm btn-primary"
+            title={
+              selected.size > 0
+                ? 'Scan the selected assignments as one background job, each with its own profile and credential'
+                : searching
+                  ? 'Scan the enabled assignments shown as one background job'
+                  : 'Scan every enabled assignment as one background job'
+            }
+            busy={pending.isPending('scan-bulk')}
+            busyLabel="Starting…"
+            disabled={selected.size === 0 && enabledShown.length === 0}
+            onClick={scanSelected}
+          >
+            {selected.size > 0
+              ? `Scan Selected (${selected.size})`
+              : searching
+                ? `Scan Enabled Shown (${enabledShown.length})`
+                : 'Scan All Enabled'}
+          </BusyButton>
+        )}
         <button type="button" className="btn btn-sm btn-secondary" onClick={() => setShowAssign(true)}>
           Assign to Groups
         </button>
@@ -534,11 +611,16 @@ function AssignmentsTab({
                 gap: '0.5rem',
               }}
             >
-              <div>
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
+                <input
+                  type="checkbox"
+                  aria-label={`Select ${a.profile_name || '?'} on ${a.group_name || '?'}`}
+                  checked={selected.has(a.id)}
+                  onChange={(e) => setPick(a.id, e.target.checked)}
+                />
                 <strong>{a.profile_name || '?'}</strong>
                 <span
                   style={{
-                    marginLeft: '0.5rem',
                     fontSize: '0.85em',
                     color: 'var(--text-muted)',
                   }}

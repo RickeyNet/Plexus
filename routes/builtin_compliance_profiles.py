@@ -10,7 +10,12 @@ Rules with remediation=None require manual/environment-specific fixes.
 
 regex_match patterns run through RE2 (routes.user_regex), which has no
 lookarounds or backreferences, so negative checks are spelled out below.
+
+What each remediation does, its impact and risk live in
+routes.builtin_compliance_guidance and are merged into the rules here.
 """
+
+from routes.builtin_compliance_guidance import REMEDIATION_GUIDANCE
 
 # A trunk native VLAN other than exactly VLAN 1.
 NATIVE_VLAN_NOT_1 = r"switchport trunk native vlan\s+(?:[02-9]|1\d)\d*"
@@ -24,7 +29,7 @@ HOSTNAME_NOT_DEFAULT = (
     r"|s(?:\b|[^\sw]\S*|w(?:\b|[^\si]\S*|i(?:\b|[^\st]\S*|t(?:\b|[^\sc]\S*|c(?:\b|[^\sh]\S*))))))"
 )
 
-BUILTIN_PROFILES = [
+BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
     # ── CIS Cisco IOS Benchmark (essential subset) ───────────────
     (
         "CIS IOS Hardening - Management Plane",
@@ -837,3 +842,16 @@ BUILTIN_PROFILES = [
         ],
     ),
 ]
+
+
+def _merge_remediation_guidance() -> None:
+    """Give every rule with remediation commands its description, impact
+    and risk from ``REMEDIATION_GUIDANCE`` (by rule name)."""
+    for _name, _description, _severity, rules in BUILTIN_PROFILES:
+        for rule in rules:
+            guidance = REMEDIATION_GUIDANCE.get(rule["name"]) if rule.get("remediation") else None
+            if guidance:
+                rule.update(guidance)
+
+
+_merge_remediation_guidance()

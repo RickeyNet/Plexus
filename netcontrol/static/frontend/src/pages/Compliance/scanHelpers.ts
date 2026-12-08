@@ -1,6 +1,9 @@
 import { ApiError } from '@/api/client';
 import {
   scanJobPollIsFinal,
+  type AssignmentBulkScanProgress,
+  type AssignmentBulkScanResult,
+  type AssignmentBulkScanRow,
   type ComplianceScanJob,
   type MerakiBulkScanProgress,
   type MerakiBulkScanResult,
@@ -174,5 +177,64 @@ export function merakiBulkScanOutcome(job: {
           : r.collection_warnings > 0
             ? 'warning'
             : 'success';
+  return { tone, message };
+}
+
+/** Headline and muted detail of a running grouped assignment scan job. */
+export function assignmentBulkScanRunning(p: Partial<AssignmentBulkScanProgress> | null | undefined): {
+  headline: string;
+  detail: string;
+} {
+  const total = p?.assignments_total ?? 0;
+  const headline = total > 0 ? `Scanning ${p?.assignments_done ?? 0} of ${total} assignments…` : 'Starting scan…';
+  const parts: string[] = [];
+  const running = (p?.running_assignments ?? []).filter(Boolean);
+  if (running.length) parts.push(`Scanning ${running.join(', ')}`);
+  if (p?.hosts_total) parts.push(`${p.hosts_done ?? 0} of ${plural(p.hosts_total, 'host')} done`);
+  let soFar = `${p?.non_compliant ?? 0} non-compliant, ${p?.errors ?? 0} error(s)`;
+  if (p?.failed) soFar += `, ${p.failed} failed`;
+  parts.push(`${soFar} so far`);
+  return { headline, detail: parts.join(' · ') };
+}
+
+/** The message of one assignment row of a settled grouped scan: its counts and why hosts errored. */
+export function assignmentBulkRowMessage(row: AssignmentBulkScanRow): string {
+  if (row.status === 'failed') return reasonSentence(row.error) || 'The scan of this assignment failed.';
+  const counts = `${plural(row.hosts_scanned, 'host')} scanned, ${row.non_compliant} non-compliant, ${row.errors} error(s).`;
+  return row.errors > 0 ? `${counts}${scanErrorSummary(row.results ?? [])}` : counts;
+}
+
+/**
+ * Summary line of a settled grouped assignment scan job and its banner tone:
+ * danger when the job or an assignment failed, warning on non-compliant
+ * hosts, danger on host errors without findings, success otherwise.
+ */
+export function assignmentBulkScanOutcome(job: {
+  status: string;
+  error: string | null;
+  result: AssignmentBulkScanResult | null;
+}): { tone: CalloutTone; message: string } {
+  const r = job.result;
+  if (!r) {
+    if (job.status === 'failed') return { tone: 'danger', message: `Scan failed: ${job.error || 'unknown error'}` };
+    return { tone: job.status === 'partial' ? 'warning' : 'success', message: 'Scan finished.' };
+  }
+  const parts = [
+    `${r.assignments_scanned} of ${plural(r.assignments_total, 'assignment')} scanned`,
+    `${plural(r.hosts_scanned, 'host')} checked`,
+    `${r.non_compliant} non-compliant`,
+    `${r.errors} error(s)`,
+  ];
+  if (r.assignments_failed > 0) parts.push(`${r.assignments_failed} failed`);
+  if (r.skipped.length > 0) parts.push(`${r.skipped.length} skipped`);
+  const message = `${parts.join(', ')}.`;
+  const tone: CalloutTone =
+    job.status === 'failed' || r.assignments_failed > 0
+      ? 'danger'
+      : r.non_compliant > 0
+        ? 'warning'
+        : r.errors > 0
+          ? 'danger'
+          : 'success';
   return { tone, message };
 }

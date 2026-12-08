@@ -192,6 +192,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.deployments:ws_router",
     "netcontrol.routes.maintenance_windows:router",
     "netcontrol.routes.compliance:router",
+    "netcontrol.routes.compliance_remediation:router",
     "netcontrol.routes.meraki_compliance:router",
     "netcontrol.routes.risk_analysis:router",
     "netcontrol.routes.upgrades:router",

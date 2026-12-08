@@ -35,6 +35,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Every value is escaped for the target markup; chat users and devices name things, and a name must never become a link or a mention.
 
+## netcontrol/compliance_guidance.py
+
+- `(module)`: Example values that must never reach a device unedited: the documentation address ranges, example domains, and `<placeholder>` tokens.
+
 ## netcontrol/db_errors.py
 
 - `(module)`: The messages are general on purpose: table, column and constraint names are logged, not returned.
@@ -423,7 +427,11 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/static/frontend/src/pages/Compliance/FindingsModal.tsx
 
-- `FindingsModal`: A fix keeps running if the modal is closed, but must not reopen it with its rescan id or pop result dialogs over another page afterwards.
+- `FindingsModal`: A fix keeps running if the modal is closed, but must not reopen it with its rescan id afterwards.
+
+## netcontrol/static/frontend/src/pages/Compliance/remediationHelpers.ts
+
+- `(module)`: Mirrors netcontrol/compliance_guidance.py: documentation addresses, example domains and <placeholder> tokens must not reach a device unedited.
 
 ## netcontrol/static/frontend/src/pages/Dashboard/TopTalkersPanel.tsx
 

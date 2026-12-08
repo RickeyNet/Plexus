@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApiError } from '@/api/client';
-import type { MerakiBulkScanResult, RunScanBulkResult } from '@/api/compliance';
+import type {
+  AssignmentBulkScanResult,
+  AssignmentBulkScanRow,
+  MerakiBulkScanResult,
+  RunScanBulkResult,
+} from '@/api/compliance';
 
 import {
+  assignmentBulkRowMessage,
+  assignmentBulkScanOutcome,
+  assignmentBulkScanRunning,
   findingOutcome,
   hostScanOutcome,
   merakiBulkScanOutcome,
@@ -284,5 +292,95 @@ describe('scanPollProblem', () => {
       expect(out.final).toBe(false);
       expect(out.message).toContain('keeps running');
     }
+  });
+});
+
+describe('grouped assignment scan helpers', () => {
+  const label = { profile_id: 1, profile_name: 'baseline', group_id: 2, group_name: 'core' };
+  const bulk = (partial: Partial<AssignmentBulkScanResult>): AssignmentBulkScanResult => ({
+    bulk: true,
+    assignments_total: 2,
+    assignments_scanned: 2,
+    assignments_failed: 0,
+    hosts_scanned: 4,
+    non_compliant: 0,
+    errors: 0,
+    results: [],
+    skipped: [],
+    ...partial,
+  });
+  const row = (partial: Partial<AssignmentBulkScanRow>): AssignmentBulkScanRow => ({
+    ...label,
+    assignment_id: 7,
+    status: 'compliant',
+    hosts_scanned: 2,
+    non_compliant: 0,
+    errors: 0,
+    error: null,
+    results: [],
+    ...partial,
+  });
+
+  it('describes a running job', () => {
+    expect(assignmentBulkScanRunning(null)).toEqual({
+      headline: 'Starting scan…',
+      detail: '0 non-compliant, 0 error(s) so far',
+    });
+    expect(
+      assignmentBulkScanRunning({
+        assignments_total: 3,
+        assignments_done: 1,
+        hosts_total: 10,
+        hosts_done: 4,
+        non_compliant: 2,
+        errors: 1,
+        failed: 1,
+        running_assignments: ['baseline → core'],
+      }),
+    ).toEqual({
+      headline: 'Scanning 1 of 3 assignments…',
+      detail: 'Scanning baseline → core · 4 of 10 hosts done · 2 non-compliant, 1 error(s), 1 failed so far',
+    });
+  });
+
+  it('summarises a settled job and picks the tone', () => {
+    expect(assignmentBulkScanOutcome({ status: 'completed', error: null, result: bulk({}) })).toEqual({
+      tone: 'success',
+      message: '2 of 2 assignments scanned, 4 hosts checked, 0 non-compliant, 0 error(s).',
+    });
+    const skipped = [{ ...label, assignment_id: 9, reason: 'The assignment is disabled' }];
+    expect(
+      assignmentBulkScanOutcome({ status: 'completed', error: null, result: bulk({ non_compliant: 1, skipped }) }),
+    ).toEqual({
+      tone: 'warning',
+      message: '2 of 2 assignments scanned, 4 hosts checked, 1 non-compliant, 0 error(s), 1 skipped.',
+    });
+    expect(assignmentBulkScanOutcome({ status: 'completed', error: null, result: bulk({ errors: 1 }) }).tone).toBe(
+      'danger',
+    );
+    const partial = bulk({ assignments_failed: 1, assignments_scanned: 1 });
+    expect(assignmentBulkScanOutcome({ status: 'partial', error: 'x', result: partial }).tone).toBe('danger');
+    expect(assignmentBulkScanOutcome({ status: 'failed', error: 'boom', result: null })).toEqual({
+      tone: 'danger',
+      message: 'Scan failed: boom',
+    });
+  });
+
+  it('explains one assignment row', () => {
+    expect(assignmentBulkRowMessage(row({}))).toBe('2 hosts scanned, 0 non-compliant, 0 error(s).');
+    const errored = {
+      host_id: 1,
+      hostname: 'sw1',
+      status: 'error',
+      passed_rules: 0,
+      failed_rules: 0,
+      total_rules: 0,
+      result_id: null,
+      error: 'Timed out',
+    };
+    expect(assignmentBulkRowMessage(row({ status: 'error', errors: 1, results: [errored] }))).toBe(
+      '2 hosts scanned, 0 non-compliant, 1 error(s). Reason: Timed out.',
+    );
+    expect(assignmentBulkRowMessage(row({ status: 'failed', error: 'The scan failed' }))).toBe('The scan failed.');
   });
 });
