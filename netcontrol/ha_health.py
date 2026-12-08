@@ -40,6 +40,9 @@ The rules on top of the states (``HaRules``):
   that state is down until it reads OK again, or until
   ``HA_MEMORY_SECONDS`` (7 days) after it was last seen OK; then it is
   forgotten and its alert resolves (as for a row no longer in the table).
+  A dual-supervisor modular chassis on one supervisor is caught regardless,
+  by the supervisor count of the hardware inventory
+  (``hardware_components.supervisor_check``, ``supervisor_redundancy``).
 * ``gone``: a row seen OK that left a table read completely is down ("gone
   from the table") for the same memory (a stack member pulled out, a
   routing engine removed). Used by the tables of units (``ha_peer_down``).

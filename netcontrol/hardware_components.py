@@ -44,6 +44,21 @@ description.
 
 Change detection (``diff_components``, pure): see docs/hardware-inventory.md.
 
+Supervisor redundancy (``supervisor_check``, pure; raised and resolved by
+``apply_read`` after each complete read is stored): a host with one chassis
+whose model is a dual-supervisor modular chassis
+(``show_inventory.is_dual_supervisor_chassis``: Catalyst 9400 / 9600, ...)
+and exactly one supervisor module (``show_inventory.is_supervisor``) among
+its present and missing components raises one ``supervisor_redundancy``
+alert (critical, the ``ha_peer_down`` class), resolved when two are seen
+again. A supervisor absent from a read counts until it is removed
+(``REMOVE_CONFIRM_SECONDS``), so a standby still booting after a reload is
+no alert. Not raised: a fixed or stackable switch, a StackWise Virtual or
+VSS pair (two chassis, one supervisor each), a read with no supervisor
+serial at all (nothing to count). State, not memory: a chassis never seen
+with two supervisors alerts at its first read, and the alert stays open
+for as long as the chassis runs on one.
+
 SNMP and SSH do not take turns on a host: an SSH read is not stored for a
 host with a recent complete SNMP read (``collect_over_ssh``).
 """
@@ -59,7 +74,13 @@ from typing import Any
 import routes.database as db
 
 from netcontrol import health_checks, module_health, monitoring_repoll, snmp_health as sh
-from netcontrol.drivers.show_inventory import category_of, is_transceiver_text, parse_show_inventory
+from netcontrol.drivers.show_inventory import (
+    category_of,
+    is_dual_supervisor_chassis,
+    is_supervisor,
+    is_transceiver_text,
+    parse_show_inventory,
+)
 from netcontrol.routes.snmp import oid_sort_key, real_serial, snmp_int
 
 LOGGER = logging.getLogger("plexus.hardware_components")
@@ -736,6 +757,70 @@ def _replaced(values: dict[str, Any], old: dict[str, Any], detail: str) -> dict[
     )
 
 
+# ── Supervisor redundancy ────────────────────────────────────────────────────
+
+SUPERVISOR_METRIC = "supervisor_redundancy"
+SUPERVISOR_ALERT_TYPE = "status"
+SUPERVISOR_SEVERITY = "critical"
+
+
+def supervisor_key(host_id: int) -> str:
+    return f"{host_id}:{SUPERVISOR_METRIC}"
+
+
+def supervisor_check(rows: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
+    """The alert of a host's stored components (present and missing rows
+    count; see the module docstring): ``{message, value, threshold}`` when
+    its one dual-supervisor chassis has exactly one supervisor, else None."""
+    active = [r for r in rows if r.get("status") in (PRESENT, MISSING)]
+    chassis = [r for r in active if r.get("category") == CHASSIS]
+    if len(chassis) != 1 or not is_dual_supervisor_chassis(chassis[0].get("model")):
+        return None
+    supervisors = [
+        r for r in active if r.get("category") == MODULE and is_supervisor(r.get("description"), r.get("model"))
+    ]
+    if len(supervisors) != 1:
+        return None
+    sup = supervisors[0]
+    where = f" in {sup['slot']}" if sup.get("slot") else ""
+    return {
+        "message": (
+            f"Only one supervisor in dual-supervisor chassis {chassis[0].get('model')}: "
+            f"{sup.get('model') or 'supervisor'} {sup.get('serial')}{where}. "
+            "Supervisor redundancy is lost until a second supervisor is installed."
+        ),
+        "value": 1.0,
+        "threshold": 2.0,
+    }
+
+
+async def apply_supervisor_alert(host: dict[str, Any]) -> None:
+    """Raise or resolve a host's ``supervisor_redundancy`` alert from its
+    stored components: deduplicated per host, held while acknowledged,
+    suppressible by host, group or metric."""
+    host_id = int(host["id"])
+    found = supervisor_check(await db.list_host_hardware(host_id))
+    key = supervisor_key(host_id)
+    if found is None:
+        await db.resolve_monitoring_alerts(key)
+        return
+    if await db.is_alert_suppressed(host_id, SUPERVISOR_METRIC, host.get("group_id")):
+        return
+    await db.create_monitoring_alert(
+        host_id,
+        None,
+        SUPERVISOR_ALERT_TYPE,
+        SUPERVISOR_METRIC,
+        found["message"],
+        severity=SUPERVISOR_SEVERITY,
+        value=found["value"],
+        threshold=found["threshold"],
+        dedup_key=key,
+        hostname=str(host.get("hostname") or ""),
+        hold_acknowledged=True,
+    )
+
+
 # ── Storing a read ───────────────────────────────────────────────────────────
 
 
@@ -786,6 +871,10 @@ async def apply_read(host_id: int, source: str, components: list[Component] | No
         chassis_serial=next((c.serial for c in components if c.category == CHASSIS), ""),
     )
     monitoring_repoll.clear_hardware_stale(host_id)
+    try:
+        await apply_supervisor_alert(host)
+    except Exception as exc:  # noqa: BLE001 - the read is stored; the alert waits for the next read
+        LOGGER.warning("hardware components: supervisor check of host %s failed: %s", host_id, type(exc).__name__)
     return {"state": STATE_OK, "message": message, "new_events": events, "components": len(components)}
 
 

@@ -12,6 +12,7 @@ from netcontrol.drivers.base import (
     RouteTableCommands,
     register_driver,
 )
+from netcontrol.drivers.show_inventory import is_supervisor
 
 # Receive windows in bytes.  ``_DEFAULT_TCP_WINDOW`` is the IOS default
 # when ``ip tcp window-size`` is unset.  A TCP or SSH window below
@@ -586,8 +587,7 @@ class CiscoXEDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         if not modules:
             return {}
         for mod in modules.values():
-            card = (mod["card_type"] or "").lower()
-            mod["supervisor"] = "supervisor" in card or "-SUP" in (mod["model"] or "").upper()
+            mod["supervisor"] = is_supervisor(mod["card_type"], mod["model"])
         return {"modular": modular, "chassis_type": chassis_type, "modules": list(modules.values())}
 
     def upgrade_environment_show_commands(self) -> list[str]:

@@ -97,6 +97,45 @@ def is_transceiver_text(name: str, descr: str, model: str) -> bool:
     )
 
 
+# Modular chassis with two supervisor slots, by the chassis PID /
+# entPhysicalModelName prefix (Cisco data sheets): Catalyst 9400 (C9404R,
+# C9407R, C9410R), Catalyst 9600 (C9606R), Catalyst 4500-E / 4500X ``R``
+# chassis (WS-C4507R+E, WS-C4510R+E; the 4503 and 4506 take one supervisor),
+# Catalyst 6500-E (WS-C6506-E, WS-C6509-E, WS-C6513-E), Catalyst 6807-XL,
+# Nexus 7000 / 7700 and Nexus 9500. A fixed or stackable switch is none.
+DUAL_SUPERVISOR_CHASSIS: tuple[str, ...] = (
+    "C9404R",
+    "C9407R",
+    "C9410R",
+    "C9606R",
+    "WS-C4507R",
+    "WS-C4510R",
+    "WS-C6506",
+    "WS-C6509",
+    "WS-C6513",
+    "C6807-XL",
+    "N7K-C70",
+    "N77-C77",
+    "N9K-C950",
+    "N9K-C951",
+)
+
+
+def is_dual_supervisor_chassis(model: str | None) -> bool:
+    """Whether a chassis model (PID) is a modular chassis with two
+    supervisor slots (``DUAL_SUPERVISOR_CHASSIS``)."""
+    text = str(model or "").strip().upper()
+    return bool(text) and text.startswith(DUAL_SUPERVISOR_CHASSIS)
+
+
+def is_supervisor(descr: str | None, model: str | None) -> bool:
+    """Whether a module is a supervisor: its description or card type says
+    "Supervisor", or its model (PID) has ``-SUP`` (C9400-SUP-1, N9K-SUP-A,
+    WS-X45-SUP8-E). Shared by ``show module`` (``CiscoXEDriver``) and the
+    hardware components' supervisor count (``hardware_components``)."""
+    return "supervisor" in str(descr or "").lower() or "-SUP" in str(model or "").upper()
+
+
 def category_of(name: str, descr: str, pid: str) -> str:
     """``transceiver``, ``power_supply``, ``fan``, ``chassis``, ``module`` or
     ``other`` from a component's text: a transceiver by its PID or

@@ -17,11 +17,16 @@ import pytest
 import routes.database as db
 from netcontrol import hardware_components as hc, module_health as mh, monitoring_repoll, snmp_health as sh
 from netcontrol.drivers import DriverCapabilityError, get_driver
-from netcontrol.drivers.show_inventory import category_of, parse_show_inventory
+from netcontrol.drivers.show_inventory import (
+    category_of,
+    is_dual_supervisor_chassis,
+    is_supervisor,
+    parse_show_inventory,
+)
 from netcontrol.hardware_components import Component
 from netcontrol.routes.snmp import real_serial
 
-from snmp_health_fakes import SYS_UPTIME, Agent, add_host, poll
+from snmp_health_fakes import SYS_UPTIME, Agent, add_host, open_alerts, poll
 
 SERIAL = sh.ENT_PHYSICAL_SERIAL_NUM
 
@@ -1032,6 +1037,180 @@ async def test_migration_is_idempotent():
         await migration.up(conn)
     finally:
         await conn.close()
+
+
+# ── Supervisor redundancy ────────────────────────────────────────────────────
+
+
+def _sup(serial: str, slot: str, model: str = "C9400-SUP-1") -> Component:
+    return Component("module", slot, slot, "Cisco Catalyst 9400 Series Supervisor 1 Module", model, serial)
+
+
+def _chassis(serial: str = "FXS0000C001", model: str = "C9407R", slot: str = "Chassis") -> Component:
+    return Component("chassis", slot, slot, "Cisco Catalyst 9400 Series 7 Slot Chassis", model, serial)
+
+
+LINE_CARD = Component("module", "Slot 1", "Slot 1", "48-Port 10/100/1000 (RJ-45)", "C9400-LC-48T", "JAE00000001")
+
+
+def _rows(components: list[Component], status: str = "present") -> list[dict]:
+    return [{**c.values(), "status": status} for c in components]
+
+
+@pytest.mark.parametrize(
+    ("model", "dual"),
+    [
+        ("C9404R", True),
+        ("C9407R", True),
+        ("c9410r", True),
+        ("C9606R", True),
+        ("WS-C4507R+E", True),
+        ("N9K-C9508", True),
+        ("C9300-48P", False),
+        ("C9500-48Y4C", False),
+        ("WS-C4506-E", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_dual_supervisor_chassis_models(model, dual):
+    assert is_dual_supervisor_chassis(model) is dual
+
+
+def test_supervisor_rule_is_the_show_module_rule():
+    assert is_supervisor("Supervisor 1 Module", "C9400-SUP-1")
+    assert is_supervisor("", "N9K-SUP-A")
+    assert is_supervisor("Cisco Catalyst 9400 Series Supervisor 1 Module", "")
+    assert not is_supervisor("48-Port 10/100/1000 (RJ-45)", "C9400-LC-48T")
+    parsed = get_driver("cisco_xe").parse_module_state(
+        "Chassis Type: C9407R\n\n"
+        "Mod Ports Card Type                              Model          Serial No.\n"
+        "---+-----+--------------------------------------+--------------+--------------\n"
+        "1   48   48-Port 10/100/1000 (RJ-45)             C9400-LC-48T   JAE00000001\n"
+        "3   10   Supervisor 1 Module                     C9400-SUP-1    JAE00000003\n"
+    )
+    assert [m["supervisor"] for m in parsed["modules"]] == [False, True]
+
+
+def test_supervisor_check_one_supervisor_in_a_modular_chassis():
+    found = hc.supervisor_check(_rows([_chassis(), _sup("JAE00000003", "Slot 3"), LINE_CARD]))
+    assert found is not None and found["value"] == 1.0
+    assert "C9407R" in found["message"] and "JAE00000003" in found["message"]
+
+
+def test_supervisor_check_two_supervisors_is_none():
+    rows = _rows([_chassis(), _sup("JAE00000003", "Slot 3"), _sup("JAE00000004", "Slot 4"), LINE_CARD])
+    assert hc.supervisor_check(rows) is None
+
+
+def test_supervisor_check_a_missing_supervisor_still_counts_until_removed():
+    rows = _rows([_chassis(), _sup("JAE00000003", "Slot 3")]) + _rows([_sup("JAE00000004", "Slot 4")], "missing")
+    assert hc.supervisor_check(rows) is None
+    rows = _rows([_chassis(), _sup("JAE00000003", "Slot 3")]) + _rows([_sup("JAE00000004", "Slot 4")], "removed")
+    assert hc.supervisor_check(rows) is not None
+
+
+def test_supervisor_check_fixed_stack_and_svl_are_none():
+    # A fixed switch: one chassis, no supervisor module.
+    assert hc.supervisor_check(_rows([_chassis(model="C9300-48P")])) is None
+    # A stack of fixed switches.
+    stack = [_chassis("FOC0000S001", "C9300-48P", "Switch 1"), _chassis("FOC0000S002", "C9300-48P", "Switch 2")]
+    assert hc.supervisor_check(_rows(stack)) is None
+    # A StackWise Virtual pair: two modular chassis, one supervisor in each.
+    svl = [
+        _chassis("FXS0000C001", "C9407R", "Switch 1 Chassis"),
+        _chassis("FXS0000C002", "C9407R", "Switch 2 Chassis"),
+        _sup("JAE00000003", "Switch 1 Slot 3"),
+        _sup("JAE00000013", "Switch 2 Slot 3"),
+    ]
+    assert hc.supervisor_check(_rows(svl)) is None
+    # A modular chassis whose supervisor has no serial in the read: nothing to count.
+    assert hc.supervisor_check(_rows([_chassis(), LINE_CARD])) is None
+
+
+def test_supervisor_check_from_an_entity_mib_read():
+    rows = [
+        {
+            "index": 1,
+            "cls": 3,
+            "name": "Chassis",
+            "descr": "Cisco Catalyst 9400 Series 7 Slot Chassis",
+            "model": "C9407R",
+            "serial": "FXS0000C001",
+        },
+        {"index": 2, "cls": 5, "name": "Slot 3", "parent": 1},
+        {
+            "index": 3,
+            "cls": 9,
+            "name": "Slot 3 Supervisor",
+            "parent": 2,
+            "descr": "Cisco Catalyst 9400 Series Supervisor 1 Module",
+            "model": "C9400-SUP-1",
+            "serial": "JAE00000003",
+        },
+        {"index": 4, "cls": 5, "name": "Slot 4", "parent": 1},
+    ]
+    walk, answers = entity(rows)
+    serials = {k.rsplit(".", 1)[-1]: v for k, v in walk.items() if v}
+    components = hc.parse_entity_rows(serials, answers)
+    assert hc.supervisor_check(_rows(components)) is not None
+
+
+async def test_supervisor_alert_raised_and_resolved():
+    _group, host_id = await add_host("cisco_xe")
+    key = hc.supervisor_key(host_id)
+    sup_a, sup_b = _sup("JAE00000003", "Slot 3"), _sup("JAE00000004", "Slot 4")
+    # Never seen with two supervisors: the first read alerts.
+    await hc.apply_read(host_id, "snmp", [_chassis(), sup_a, LINE_CARD])
+    alert = (await open_alerts(host_id))[key]
+    assert (alert["metric"], alert["severity"]) == ("supervisor_redundancy", "critical")
+    # The same state again: the same alert, counted.
+    await hc.apply_read(host_id, "snmp", [_chassis(), sup_a, LINE_CARD])
+    alerts = await open_alerts(host_id)
+    assert list(alerts) == [key] and alerts[key]["occurrence_count"] == 2
+    # A second supervisor installed: resolved.
+    await hc.apply_read(host_id, "snmp", [_chassis(), sup_a, sup_b, LINE_CARD])
+    assert key not in await open_alerts(host_id)
+    # Pulled: missing (not yet removed) is no alert; removed is.
+    await hc.apply_read(host_id, "snmp", [_chassis(), sup_a, LINE_CARD])
+    assert key not in await open_alerts(host_id)
+    await _age(host_id, "missing_since", "JAE00000004", minutes=31)
+    await hc.apply_read(host_id, "snmp", [_chassis(), sup_a, LINE_CARD])
+    assert key in await open_alerts(host_id)
+
+
+async def test_supervisor_alert_held_while_acknowledged_and_suppressible():
+    _group, host_id = await add_host("cisco_xe")
+    key = hc.supervisor_key(host_id)
+    await hc.apply_read(host_id, "snmp", [_chassis(), _sup("JAE00000003", "Slot 3")])
+    alert = (await open_alerts(host_id))[key]
+    await db.acknowledge_monitoring_alert(alert["id"], "operator")
+    await hc.apply_read(host_id, "snmp", [_chassis(), _sup("JAE00000003", "Slot 3")])
+    assert key not in await open_alerts(host_id)  # held on the acknowledged alert, no new one
+
+    other = await db.add_host(_group, "device-b", "192.0.2.93", "cisco_xe")
+    await db.create_alert_suppression(
+        name="single supervisor by design", ends_at="2099-01-01T00:00:00", host_id=other, metric="supervisor_redundancy"
+    )
+    await hc.apply_read(other, "snmp", [_chassis("FXS0000C009"), _sup("JAE00000009", "Slot 3")])
+    assert hc.supervisor_key(other) not in await open_alerts(other)
+
+
+async def test_no_supervisor_alert_for_a_fixed_switch_or_svl():
+    _group, host_id = await add_host("cisco_xe")
+    await hc.apply_read(host_id, "snmp", [_chassis(model="C9300-48P")])
+    svl = await db.add_host(_group, "device-svl", "192.0.2.94", "cisco_xe")
+    await hc.apply_read(
+        svl,
+        "snmp",
+        [
+            _chassis("FXS0000C101", "C9407R", "Switch 1 Chassis"),
+            _chassis("FXS0000C102", "C9407R", "Switch 2 Chassis"),
+            _sup("JAE00000103", "Switch 1 Slot 3"),
+            _sup("JAE00000113", "Switch 2 Slot 3"),
+        ],
+    )
+    assert await open_alerts(host_id) == {} and await open_alerts(svl) == {}
 
 
 # ── In the monitoring poll ───────────────────────────────────────────────────

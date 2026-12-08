@@ -168,7 +168,11 @@ A removed serial that comes back on the same host is `installed` again.
   in particular) is not confirmed.
 * No alert is raised for a hardware change; the history is for looking
   back. Module failures alert through the module health checks and syslog
-  and trap rules ([monitoring.md](monitoring.md)).
+  and trap rules ([monitoring.md](monitoring.md)). One alert is raised from
+  the stored components: a dual-supervisor modular chassis (Catalyst 9400 /
+  9600 ...) with one supervisor present or missing, after each complete
+  read (`supervisor_redundancy`, critical; see
+  [HA and redundancy state](monitoring.md#ha-and-redundancy-state)).
 * SSH collection is Cisco `show inventory` only, and only with **Fetch
   serial**; the poll does not log in over SSH for it.
 * A component without a serial (many fans and sensors) is not listed.

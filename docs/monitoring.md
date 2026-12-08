@@ -669,7 +669,8 @@ reads it OK (or turned off by an operator, or no longer in the table).
   switch reads its stack as not a redundant ring and its Virtual Chassis
   ports as down: these alert only once Plexus has seen the peer up, the
   ring redundant or the port up, and are forgotten (their alert resolves)
-  7 days after they were last seen working.
+  7 days after they were last seen working. A modular chassis built for
+  two supervisors is the exception: see the supervisor count below.
 - **Gone.** A stack or VSF member, or a routing engine, that Plexus has
   seen working and that is gone from a table read completely is down
   (`gone from the table`), for the same 7 days.
@@ -696,6 +697,32 @@ offline routing engine raises `module_down` (its FRU) and, when Plexus saw
 it as master or backup, `ha_peer_down` (redundancy lost) too; a routing
 engine pulled out (its FRU reads empty, not a module) raises only
 `ha_peer_down`.
+
+**Supervisor count.** A modular chassis with two supervisor slots is
+expected to run with two supervisors. After each complete
+[hardware inventory](hardware-inventory.md) read (every 6 hours, after a
+module or restart event, at every poll while a component is missing, and
+on **Refresh**), a host whose one chassis is a dual-supervisor model
+(Catalyst 9400 `C9404R` / `C9407R` / `C9410R`, Catalyst 9600 `C9606R`,
+Catalyst 4500-E `R` chassis, Catalyst 6500-E 6/9/13-slot and 6807-XL,
+Nexus 7000 / 7700 and 9500) and exactly one supervisor module (its
+description says "Supervisor" or its model has `-SUP`) raises one
+`supervisor_redundancy` alert (critical), such as
+`Only one supervisor in dual-supervisor chassis C9407R: C9400-SUP-1 JAE00000003 in Slot 3. ...`.
+It resolves at the first read that lists two. It is state, not memory: it
+does not need the standby to have been seen up (unlike the RF peer above),
+does not lapse after 7 days, and a chassis that has run on one supervisor
+since before Plexus monitored it alerts at its first read. A supervisor
+pulled out counts until the inventory marks it removed (30 minutes
+missing), so a standby still booting after a reload is no alert. Not
+raised for a fixed or stackable switch, a StackWise Virtual or VSS pair
+(two chassis, one supervisor each: a normal design), or a read that lists
+no supervisor serial. To keep a chassis on one supervisor on purpose,
+acknowledge the alert (it stays held until two supervisors are seen) or add
+a suppression for metric `supervisor_redundancy`. A supervisor pulled from
+a chassis whose standby Plexus saw up also raises `ha_peer_down` from the
+RF peer, until that is forgotten. Gap: a quad-supervisor StackWise Virtual
+pair down to three is not counted.
 
 Limits: Arista MLAG (no public MIB), Juniper SRX chassis clusters, AOS-CX
 VSFv2, AOS-Switch and Netgear stacking are not read (OPNsense CARP is read
@@ -1530,6 +1557,7 @@ Alerts come from these sources:
 | An EIGRP neighbor or IS-IS adjacency down, an IP SLA probe failing (one alert per neighbor or probe) | `eigrp_neighbor_down`, `isis_adjacency_down`, `ip_sla_down` | Critical; critical; critical or warning; see [EIGRP, IS-IS and IP SLA](#eigrp-is-is-and-ip-sla) |
 | An HA unit or member down, an HA link down, a VRRP / HSRP group down (one alert per item) | `ha_peer_down`, `ha_link_down`, `fhrp_group_down` | Critical; warning; warning; see [HA and redundancy state](#ha-and-redundancy-state) |
 | An HA role change (one alert per device, resolved an hour after the last) | `ha_role_change` | Warning; see [HA and redundancy state](#ha-and-redundancy-state) |
+| A dual-supervisor modular chassis (Catalyst 9400 / 9600 ...) running on one supervisor (one alert per device, from the hardware inventory read) | `supervisor_redundancy` | Critical; see [HA and redundancy state](#ha-and-redundancy-state) |
 | A spanning tree root or root port change (one alert per device, resolved an hour after the last); a topology change storm (one per instance) | `stp_root_change`, `stp_topology_storm` | Warning; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels) |
 | A port-channel member out of its bundle; a port-channel at its last member or none | `lacp_member_down`, `lacp_bundle_degraded` | Warning; critical |
 | A restart told from the uptime (one alert per device, resolved an hour after the last) | `device_restarted` | Warning; see [Device restarts](#device-restarts) |

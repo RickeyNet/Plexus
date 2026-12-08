@@ -242,6 +242,7 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="ha_link_down">HA Link Down</option>
             <option value="fhrp_group_down">VRRP / HSRP Group Down</option>
             <option value="ha_role_change">HA Role Change</option>
+            <option value="supervisor_redundancy">Single Supervisor in Dual-Supervisor Chassis</option>
             <option value="stp_root_change">STP Root Change</option>
             <option value="stp_topology_storm">STP Topology Change Storm</option>
             <option value="lacp_member_down">LACP Member Out of Bundle</option>
