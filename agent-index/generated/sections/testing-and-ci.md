@@ -5,7 +5,7 @@
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
 - Testing and CI: line 1, 215 lines, 17.8 KB
-- Backend test suite (`tests/`): line 7, 97 lines, 6.7 KB
+- Backend test suite (`tests/`): line 7, 97 lines, 6.8 KB
   - How `tests/conftest.py` builds the database: line 16, 23 lines, 1.9 KB
   - Test style and reusable helpers: line 39, 21 lines, 1.7 KB
   - Finding the tests that cover a module: line 60, 11 lines, 0.8 KB

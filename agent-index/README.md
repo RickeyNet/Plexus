@@ -28,7 +28,8 @@ skills in `.claude/skills/` hold the step-by-step recipes for common changes
 driver, a metric or alert, a frontend page, a compliance rule, a syslog or trap
 rule; extend topology or path trace; change an existing page) and for fixes
 and upkeep (a security finding, a CI failure, a dependency bump, deploy and
-release, a changelog entry and commit message, splitting unstaged work into
+release, a changelog entry and commit message, user docs, a performance fix,
+an upgrade campaign change, a local test run, splitting unstaged work into
 commits with "commit staging").
 Other agents can read those files directly.
 

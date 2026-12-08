@@ -4,10 +4,10 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Plexus agent index: line 1, 118 lines, 7.9 KB
-- How to use it: line 7, 28 lines, 1.6 KB
-- Plexus in one paragraph: line 35, 13 lines, 0.7 KB
-- Where to start: line 48, 18 lines, 1.5 KB
-- Generated maps (grep these): line 66, 23 lines, 2.0 KB
-- Tools: line 89, 9 lines, 0.6 KB
-- Keeping the index true: line 98, 21 lines, 1.3 KB
+- Plexus agent index: line 1, 119 lines, 8.0 KB
+- How to use it: line 7, 29 lines, 1.7 KB
+- Plexus in one paragraph: line 36, 13 lines, 0.7 KB
+- Where to start: line 49, 18 lines, 1.5 KB
+- Generated maps (grep these): line 67, 23 lines, 2.0 KB
+- Tools: line 90, 9 lines, 0.6 KB
+- Keeping the index true: line 99, 21 lines, 1.3 KB

@@ -97,7 +97,7 @@ source scripts/dev-env.sh            # PowerShell: . .\scripts\dev-env.ps1
 export PLEXUS_TEST_PG_URL="${APP_DATABASE_URL%/*}/plexus_test"
 ```
 
-There is **no** documented non-Docker recipe. Any reachable PostgreSQL 16 server works if the role may
+Without Docker, the `run-tests-locally` skill has a binary-zip recipe. Any reachable PostgreSQL 16 server works if the role may
 `CREATE DATABASE` and `DROP DATABASE ... WITH (FORCE)` (conftest connects to the `postgres` maintenance DB); the
 schema needs no `CREATE EXTENSION`.
 
