@@ -6,8 +6,9 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 
 ## tests/
 
-- `conftest.py`: defines pytest_configure
+- `conftest.py`: defines pytest_configure, count_queries
 - `pg_raw.py`: Raw asyncpg access to the per-test Postgres database, bypassing the app facade.
+- `query_counter.py`: Count the SQL statements the app sends to the database.
 - `shell_harness.py`: Running the deploy scripts (bash) from the tests, on Linux and Windows.
 - `test_batched_writes.py`: Bulk writes that used to run a statement per row (performance audit, batch 2): DHCP snapshots, interface addresses, host graphs from templa…
 - `test_bounded_map.py`: The size-capped tracker maps (login lockout, API rate limits, MCP throttle).

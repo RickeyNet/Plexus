@@ -21,6 +21,7 @@ from netcontrol import sample_history
 from netcontrol.routes import metrics_engine
 
 import pg_raw
+from query_counter import count_statements
 
 migration = importlib.import_module("routes.migrations.0146_interface_ts_rollups")
 
@@ -136,14 +137,7 @@ async def test_rollup_buckets_match_the_raw_buckets(monkeypatch):
     stored = await pg_raw.fetchval("SELECT COUNT(*) FROM interface_ts_rollups")
     assert stored > 0
 
-    calls: list[str] = []
-    original = db_module._PostgresConnectionCompat.execute
-
-    async def _counting(self, query, params=()):
-        calls.append(query)
-        return await original(self, query, params)
-
-    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
+    calls = count_statements(monkeypatch)
     for host in (first, second):
         for rng in ("7d", "30d"):
             span, bucket = metrics_engine._INTERFACE_TS_RANGES[rng]
@@ -407,14 +401,7 @@ async def test_window_aggregates_read_the_rollups_and_match_the_raw_rows(monkeyp
     await db_module.rollup_interface_ts(_edge(now - timedelta(days=31)), _edge(now - timedelta(days=1)))
     assert await pg_raw.fetchval("SELECT COUNT(*) FROM interface_ts_rollups") > 0
 
-    calls: list[str] = []
-    original = db_module._PostgresConnectionCompat.execute
-
-    async def _counting(self, query, params=()):
-        calls.append(query)
-        return await original(self, query, params)
-
-    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
+    calls = count_statements(monkeypatch)
     got = await read_all()
     assert any("FROM interface_ts_rollups" in q for q in calls)
     for key, rows in got.items():
@@ -441,14 +428,7 @@ async def test_window_aggregates_read_raw_rows_while_the_coverage_is_short(monke
     # Coverage that does not reach back to the window start, then coverage
     # of half a day that does: neither is read.
     await db_module.rollup_interface_ts(_edge(now - timedelta(days=2)), _edge(now - timedelta(hours=1)))
-    calls: list[str] = []
-    original = db_module._PostgresConnectionCompat.execute
-
-    async def _counting(self, query, params=()):
-        calls.append(query)
-        return await original(self, query, params)
-
-    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
+    calls = count_statements(monkeypatch)
     assert await db_module.get_top_interfaces_by_bandwidth(start=start) == raw_top
     assert await db_module.generate_interface_report_data(days=7) == raw_report
     assert not any("FROM interface_ts_rollups" in q for q in calls)

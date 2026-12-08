@@ -52,6 +52,7 @@ each other's databases mid-test (masses of asyncpg errors).
 |---|---|
 | `tests/mcp_helpers.py` | `CsrfClient` (logged in, sends CSRF), `admin_client(monkeypatch, request)`, `create_user`, `user_client`, `admin_id`, `create_token`, `enable_mcp`, `db_ctx`, `call`; for any admin/non-admin API test |
 | `tests/pg_raw.py` | Raw asyncpg on the per-test DB, past the facade: `connect`, `execute`, `fetch`, `fetchval`, `table_exists`, `table_columns` |
+| `tests/query_counter.py` | Statement counter for perf and query-shape tests: `count_statements(monkeypatch, executemany=, record=, only=)`, `statements_counted` (a `with` block); the `count_queries` fixture in `conftest.py` wraps it |
 | `tests/snmp_health_fakes.py` | Fake SNMP `Agent`, `poll`, `add_host`, `res`, `evaluate`, `open_alerts` (poll health/alerts) |
 | `tests/ldap_fakes.py`, `tests/oidc_fake.py`, `tests/saml_fake.py` | Fake python-ldap module, OIDC provider, SAML IdP (no network) |
 | `tests/shell_harness.py` | `bash_path()`, `write_script()`: run `deploy/*.sh` on Linux and Windows |

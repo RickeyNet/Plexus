@@ -60,20 +60,6 @@ async def _rows(sql: str, params: tuple = ()) -> list[dict]:
         await db.close()
 
 
-@pytest.fixture
-def count_queries(monkeypatch):
-    """Count statements sent through the compat layer."""
-    calls: list[str] = []
-    original = db_module._PostgresConnectionCompat.execute
-
-    async def _counting(self, query, params=()):
-        calls.append(query)
-        return await original(self, query, params)
-
-    monkeypatch.setattr(db_module._PostgresConnectionCompat, "execute", _counting)
-    return calls
-
-
 async def _transition(host_id: int, new_state: str, at: datetime, old_state: str = "unknown") -> None:
     await _exec(
         "INSERT INTO availability_transitions (host_id, entity_type, entity_id, old_state, new_state, transition_at)"

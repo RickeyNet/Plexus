@@ -3,7 +3,7 @@
 Read this when a task lands in a feature that is not inventory, jobs, monitoring or
 vendor integrations: AI access (MCP), ChatOps, GraphQL, sync, plugins, external
 secrets, federation, lab mode, path trace/tests, IPAM/DCIM/circuits, compliance and
-intended config, reports, change management. One row per subsystem; the per-file
+intended config, reports, change management, upgrade campaigns. One row per subsystem; the per-file
 list is [../generated/backend-files/](../generated/backend-files/README.md), routes and
 auth gates [../generated/api-routes/](../generated/api-routes/README.md).
 
@@ -28,6 +28,7 @@ auth gates [../generated/api-routes/](../generated/api-routes/README.md).
 | Intended config | Jinja2 templates + config contexts -> intended config, diff vs newest backup, remediation | `netcontrol/intended_config.py`, `intended_remediation.py`, `netcontrol/routes/intended_config.py` (`intended_config_loop`) | `routes/db/intended_config.py` | `docs/intended-config.md` |
 | Reports | Availability/compliance/utilization reports, CSV export, schedules | `netcontrol/routes/reporting.py` (`_report_scheduler_loop`), `netcontrol/routes/export_templates.py` | `routes/db/reporting.py` | `docs/reports.md`, `docs/export-templates.md` |
 | Change management | Risk analysis -> approval -> deployment (checkpoints, rollback) inside maintenance windows | `netcontrol/routes/risk_analysis.py`, `deployments.py`, `maintenance_windows.py`; `netcontrol/approvals.py` (shared four-eyes rules) | `routes/db/topology.py` (risk_*, deployment_*), `routes/db/maintenance.py` | `docs/change-management.md`, `docs/risk-analysis.md`, `docs/deployments.md`, `docs/maintenance-windows.md` |
+| Upgrade campaigns | Image catalogue, IOS-XE (and APC UPS) firmware campaigns: prestage, transfer, activate, verify, scheduled reloads; recipe: the `extend-upgrade-campaign` skill | `netcontrol/routes/upgrades.py` **[large: ~6k lines]** (`_run_phase`, gates, `_start_scheduled_phase`); `upgrade_*`/`parse_*` methods in `netcontrol/drivers/cisco_xe.py`; page `src/pages/Upgrades/`; tests `tests/test_upgrades_*.py` | `routes/db/baselines.py` (upgrade_*) | `docs/upgrade-tool-guide.md` |
 
 ## Gotchas, one per subsystem
 
@@ -50,6 +51,7 @@ auth gates [../generated/api-routes/](../generated/api-routes/README.md).
 | Intended config | Rendering is a sandboxed, bounded Jinja2 (`intended_config.Renderer`); compare/remediation use indentation trees (`compare_configs`), not line diffs. |
 | Reports | Scope follows `group_id`/`host_id` in the report parameters; a report with neither is unrestricted-only, and IPAM reports are refused to scoped callers. |
 | Change management | There is no "change" record: a change is a risk analysis plus a deployment. Maintenance windows gate deployment execution only, not jobs or alerts. The requester cannot approve their own request (`approvals.py`). |
+| Upgrade campaigns | Gates read through `_read_upgrade_show` before any install or reload command; an existing gate warns and continues on an unrecognised reply, a new one must refuse. Writes (edit, run, cancel, delete) are creator or admin (`_require_campaign`), the team reads. Scheduled phases resolve the credential at run time. |
 
 ## Reuse, don't rewrite
 

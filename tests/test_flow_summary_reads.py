@@ -18,9 +18,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 import routes.database as db_module
-import routes.db.flows as flows_db
 from fastapi import HTTPException
 from netcontrol.routes import flow_collector
+
+from query_counter import count_statements
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 LIMIT = 10
@@ -200,32 +201,6 @@ def _plain(found: dict) -> dict:
     return {name: [dict(row) for row in rows] for name, rows in found.items()}
 
 
-class _CountingDb:
-    """A connection that counts the statements run through it."""
-
-    def __init__(self, db, counter: list[str]):
-        self._db = db
-        self._counter = counter
-
-    async def execute(self, sql, *args, **kwargs):
-        self._counter.append(sql)
-        return await self._db.execute(sql, *args, **kwargs)
-
-    def __getattr__(self, name):
-        return getattr(self._db, name)
-
-
-def _count_statements(monkeypatch) -> list[str]:
-    statements: list[str] = []
-    real_get_db = flows_db._dbcore.get_db
-
-    async def counting_get_db(*args, **kwargs):
-        return _CountingDb(await real_get_db(*args, **kwargs), statements)
-
-    monkeypatch.setattr(flows_db._dbcore, "get_db", counting_get_db)
-    return statements
-
-
 # ── tests ───────────────────────────────────────────────────────────────────
 
 
@@ -250,7 +225,7 @@ async def test_overview_matches_the_reference_and_every_single_reader():
 async def test_overview_is_one_statement(monkeypatch):
     await db_module.init_db()
     await _generate(await _hosts(), count=50)
-    statements = _count_statements(monkeypatch)
+    statements = count_statements(monkeypatch)
     await db_module.get_flow_overview(hours=6, limit=LIMIT)
     assert len(statements) == 1
     assert "GROUPING SETS" in statements[0]
@@ -260,7 +235,7 @@ async def test_overview_parts_compute_only_what_is_asked(monkeypatch):
     await db_module.init_db()
     rows = await _generate(await _hosts())
     expected = _reference(_within(rows, 6))
-    statements = _count_statements(monkeypatch)
+    statements = count_statements(monkeypatch)
 
     talkers = await db_module.get_flow_overview(hours=6, limit=LIMIT, parts=["top_dst", "top_src"])
     assert talkers == {"top_src": expected["top_src"], "top_dst": expected["top_dst"]}

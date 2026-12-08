@@ -19,8 +19,9 @@ description: Use when a Plexus page, query, poll loop or endpoint is slow, when 
 ## Steps
 
 1. Measure first: time the slow call on a test database before and after, and
-   count statements with a `count_queries` fixture (see
-   `tests/test_metrics_set_based_queries.py`). Dev box timings are ratios.
+   count statements with the shared `count_queries` fixture (`tests/conftest.py`)
+   or `tests/query_counter.py` (`count_statements`, `statements_counted`).
+   Dev box timings are ratios.
 2. Remember the cause: one event loop and one asyncpg pool serve polls and
    requests, so sync work in an `async def` stalls every user.
 3. Queries: replace per-row queries with one set-based statement; newest row

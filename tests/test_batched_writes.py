@@ -10,33 +10,18 @@ number of statements no longer grows with the number of rows.
 
 from __future__ import annotations
 
-import contextlib
-from collections.abc import Iterator
+from contextlib import AbstractContextManager
 
 import pytest
 import routes.database as db
 import routes.db.graphs as graphs
 
+from query_counter import statements_counted
 
-@contextlib.contextmanager
-def _count_statements(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+
+def _count_statements(monkeypatch: pytest.MonkeyPatch) -> AbstractContextManager[list[str]]:
     """Every execute/executemany sent through the compat layer, in order."""
-    seen: list[str] = []
-    compat = db._PostgresConnectionCompat
-    real_execute, real_many = compat.execute, compat.executemany
-
-    async def execute(self, query, params=()):
-        seen.append("execute")
-        return await real_execute(self, query, params)
-
-    async def executemany(self, query, params):
-        seen.append("executemany")
-        return await real_many(self, query, params)
-
-    with monkeypatch.context() as patch:
-        patch.setattr(compat, "execute", execute)
-        patch.setattr(compat, "executemany", executemany)
-        yield seen
+    return statements_counted(monkeypatch, executemany=True, record="method")
 
 
 async def _exec(sql: str, params: tuple = ()) -> None:

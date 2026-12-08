@@ -26,12 +26,12 @@ high-risk folder (`routes/migrations/`, `routes/db/`, `netcontrol/routes/`,
 skills in `.claude/skills/` hold the step-by-step recipes for common changes
 (add an API endpoint, a table or query, a vendor integration, a playbook or
 driver, a metric or alert, a frontend page, a compliance rule, a syslog or trap
-rule; extend topology or path trace; change an existing page) and for fixes
-and upkeep (a security finding, a CI failure, a dependency bump, deploy and
-release, a changelog entry and commit message, user docs, a performance fix,
-an upgrade campaign change, a local test run, splitting unstaged work into
-commits with "commit staging").
-Other agents can read those files directly.
+rule, a dashboard panel, an MCP tool or ChatOps command; extend topology or
+path trace; change an existing page) and for fixes and upkeep (a security
+finding, a CI failure, a dependency bump, deploy and release, a changelog entry
+and commit message, user docs, a performance fix, an upgrade campaign change, a
+local test run, the next TODO item, splitting unstaged work into commits with
+"commit staging"). Other agents can read those files directly.
 
 ## Plexus in one paragraph
 
@@ -55,7 +55,7 @@ next to the frontend sources.
 | Jobs, playbooks, secret variables, credentials, SSH drivers, config backups | [backend/jobs-and-playbooks.md](backend/jobs-and-playbooks.md) |
 | Vendor integrations, topology, software versions, CVE advisories | [backend/integrations.md](backend/integrations.md) |
 | Polling, SNMP, traps, syslog, flows, alerts, SLA, notifications | [backend/monitoring.md](backend/monitoring.md) |
-| MCP, ChatOps, GraphQL, sync, plugins, secrets providers, IPAM, DCIM, compliance, other features | [backend/other-subsystems.md](backend/other-subsystems.md) |
+| MCP, ChatOps, GraphQL, sync, plugins, secrets providers, IPAM, DCIM, compliance, upgrade campaigns, other features | [backend/other-subsystems.md](backend/other-subsystems.md) |
 | Frontend pages, tabs, API hooks, styling, frontend tests | [frontend/overview.md](frontend/overview.md) |
 | Which shared component or hook to reuse | [frontend/shared-ui.md](frontend/shared-ui.md) |
 | Running tests, the CI contract, what to run before reporting | [testing-and-ci.md](testing-and-ci.md) |

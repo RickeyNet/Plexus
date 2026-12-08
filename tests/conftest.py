@@ -401,6 +401,16 @@ def _trap_decode_stays_inline(monkeypatch):
     yield
 
 
+@pytest.fixture
+def count_queries(monkeypatch):
+    """The SQL of every statement sent through the database layer during the
+    test, in order (``query_counter.count_statements``; ``clear()`` it before
+    the measured call)."""
+    import query_counter
+
+    return query_counter.count_statements(monkeypatch)
+
+
 # ── Outbound name resolution ─────────────────────────────────────────────────
 #
 # The outbound SSRF guard (netcontrol/routes/net_guard.py) resolves every

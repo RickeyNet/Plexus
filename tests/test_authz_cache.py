@@ -24,6 +24,7 @@ from netcontrol.routes import auth as auth_module, shared, state
 from starlette.testclient import TestClient
 
 from mcp_helpers import CsrfClient, admin_client
+from query_counter import count_statements
 
 PASSWORD = "password123"
 # Tables the auth path reads before a handler runs.
@@ -79,17 +80,7 @@ def _call(admin: CsrfClient, fn, *args, **kwargs):
 
 def _count_auth_reads(monkeypatch) -> list[str]:
     """Record every statement on the auth tables from now on."""
-    seen: list[str] = []
-    real = db._PostgresConnectionCompat.execute
-
-    async def counting(self, query, params=()):
-        text = " ".join(query.split())
-        if any(t in text for t in AUTH_TABLES):
-            seen.append(text)
-        return await real(self, query, params)
-
-    monkeypatch.setattr(db._PostgresConnectionCompat, "execute", counting)
-    return seen
+    return count_statements(monkeypatch, only=lambda query: any(t in query for t in AUTH_TABLES))
 
 
 # ── Writes are seen by the next request ──────────────────────────────────────
