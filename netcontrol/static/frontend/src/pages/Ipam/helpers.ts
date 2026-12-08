@@ -1,6 +1,14 @@
-import type { IpamSubnet } from '@/api/ipam';
+import type { IpamOverlap, IpamSubnet } from '@/api/ipam';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { networksOverlap, parseIpNetwork } from '@/lib/ipNetwork';
+
+/** The overlapping pairs one side of which is ``subnet``; every pair when
+ * ``subnet`` is null. A subnet's overlap count is counted from the same
+ * pairs, so the badge and this list agree. */
+export function overlapsOfSubnet(overlaps: IpamOverlap[], subnet: string | null): IpamOverlap[] {
+  if (!subnet) return overlaps;
+  return overlaps.filter((pair) => pair.a.subnet === subnet || pair.b.subnet === subnet);
+}
 
 export function formatSubnetPreview(item: IpamSubnet): string {
   const parts: string[] = [];

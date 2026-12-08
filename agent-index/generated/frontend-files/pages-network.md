@@ -25,7 +25,7 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
-- `helpers.ts`: exports formatSubnetPreview, providerLabel, isCollectionFed, driftLabel, driftBadgeClass, ConnectionFieldErrors, validateConnectionForm, filterSubnetsByCustomData, usedByCounts, filterSubnetsBySource (+1)
+- `helpers.ts`: exports overlapsOfSubnet, formatSubnetPreview, providerLabel, isCollectionFed, driftLabel, driftBadgeClass, ConnectionFieldErrors, validateConnectionForm, filterSubnetsByCustomData, usedByCounts (+2)
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/
 

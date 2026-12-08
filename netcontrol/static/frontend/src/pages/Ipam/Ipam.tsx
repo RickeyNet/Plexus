@@ -76,6 +76,7 @@ import {
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
+  overlapsOfSubnet,
   providerLabel,
   searchSubnets,
   usedByCounts,
@@ -226,6 +227,14 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const selectedRow = allSubnets?.find((s) => s.subnet === selectedSubnet);
   const duplicates = overview.data?.duplicate_ips ?? [];
   const overlaps = overview.data?.overlaps ?? [];
+  // The subnet whose overlap badge was clicked: the Overlapping Ranges card
+  // lists only its pairs until "Show all".
+  const [overlapSubnet, setOverlapSubnet] = useState<string | null>(null);
+  const overlapsRef = useRef<HTMLDivElement>(null);
+  const showOverlapsOf = (subnet: string) => {
+    setOverlapSubnet(subnet);
+    overlapsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const sourceList = sources.data?.sources ?? [];
   const config = syncConfig.data?.config ?? { enabled: true, interval_seconds: 1800 };
   const overviewError = loadError(overview, 'IPAM overview');
@@ -535,13 +544,15 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                         {(item.vrf_name || vlans.length > 0 || (item.overlap_count ?? 0) > 0) && (
                           <div style={{ marginTop: '0.25rem' }}>
                             {(item.overlap_count ?? 0) > 0 && (
-                              <span
+                              <button
+                                type="button"
                                 className="badge badge-warning"
                                 style={{ fontSize: '0.7em', marginRight: '0.3rem' }}
-                                title="This range is also held by another site or cloud network; see Overlapping Ranges"
+                                title="This range is also held by another site or cloud network: show its overlaps"
+                                onClick={() => showOverlapsOf(item.subnet)}
                               >
                                 {item.overlap_count} overlap{item.overlap_count === 1 ? '' : 's'}
-                              </span>
+                              </button>
                             )}
                             {item.vrf_name && (
                               <span
@@ -718,12 +729,16 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           />
 
           {overview.data && (
-            <OverlapsCard
-              overlaps={overlaps}
-              total={summary.overlap_count ?? 0}
-              vpnTotal={summary.vpn_overlap_count ?? 0}
-              includeTopology={includeTopology}
-            />
+            <div ref={overlapsRef} style={{ scrollMarginTop: 'var(--space-4)' }}>
+              <OverlapsCard
+                overlaps={overlaps}
+                total={summary.overlap_count ?? 0}
+                vpnTotal={summary.vpn_overlap_count ?? 0}
+                includeTopology={includeTopology}
+                subnet={overlapSubnet}
+                onShowAll={() => setOverlapSubnet(null)}
+              />
+            </div>
           )}
 
           {overview.data && (
@@ -876,6 +891,9 @@ interface OverlapsCardProps {
   total: number;
   vpnTotal: number;
   includeTopology: boolean;
+  /** Only the pairs of this subnet (its overlap badge was clicked). */
+  subnet: string | null;
+  onShowAll: () => void;
 }
 
 function OverlapSide({ side }: { side: IpamOverlapSide }) {
@@ -895,10 +913,19 @@ function OverlapSide({ side }: { side: IpamOverlapSide }) {
   );
 }
 
-function OverlapsCard({ overlaps, total, vpnTotal, includeTopology }: OverlapsCardProps) {
+function OverlapsCard({ overlaps, total, vpnTotal, includeTopology, subnet, onShowAll }: OverlapsCardProps) {
+  const shown = overlapsOfSubnet(overlaps, subnet);
   return (
     <div className="card">
       <h3 style={{ margin: '0 0 0.75rem' }}>Overlapping Ranges</h3>
+      {subnet && (
+        <div className="text-muted" style={{ fontSize: '0.9em', marginBottom: '0.5rem' }}>
+          {shown.length} pair{shown.length === 1 ? '' : 's'} with <strong style={{ color: 'var(--text)' }}>{subnet}</strong>{' '}
+          <button type="button" className="btn-link" onClick={onShowAll}>
+            Show all
+          </button>
+        </div>
+      )}
       {overlaps.length === 0 ? (
         <p className="text-muted" style={{ margin: 0 }}>
           {includeTopology
@@ -907,6 +934,7 @@ function OverlapsCard({ overlaps, total, vpnTotal, includeTopology }: OverlapsCa
         </p>
       ) : (
         <>
+          {!subnet && (
           <div className="text-muted" style={{ fontSize: '0.9em', marginBottom: '0.5rem' }}>
             {total} overlapping pair{total === 1 ? '' : 's'}
             {vpnTotal > 0
@@ -914,7 +942,8 @@ function OverlapsCard({ overlaps, total, vpnTotal, includeTopology }: OverlapsCa
               : ''}
             {total > overlaps.length ? ` (first ${overlaps.length} shown)` : ''}
           </div>
-          {overlaps.map((pair, i) => (
+          )}
+          {shown.map((pair, i) => (
             <div
               key={`${pair.a.subnet}-${pair.a.owner}-${pair.b.subnet}-${pair.b.owner}-${i}`}
               style={{

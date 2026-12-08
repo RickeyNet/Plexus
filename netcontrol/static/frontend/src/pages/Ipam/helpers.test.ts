@@ -7,6 +7,7 @@ import {
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
+  overlapsOfSubnet,
   providerLabel,
   searchSubnets,
   usedByCounts,
@@ -230,5 +231,25 @@ describe('searchSubnets', () => {
 
   it('matches a partial address as text', () => {
     expect(names(searchSubnets(subnets, '198.51.'))).toEqual(['198.51.100.0/24']);
+  });
+});
+
+describe('overlapsOfSubnet', () => {
+  const side = (subnet: string, owner: string) => ({ subnet, owner, source: 'topology', provider: 'cato', name: '' });
+  const pairs = [
+    { relation: 'same' as const, vpn_conflict: false, a: side('192.0.2.0/24', 'Site A'), b: side('192.0.2.0/24', 'Site B') },
+    { relation: 'contains' as const, vpn_conflict: true, a: side('198.51.100.0/24', 'Site A'), b: side('198.51.100.128/25', 'Site C') },
+    { relation: 'contains' as const, vpn_conflict: false, a: side('203.0.113.0/24', 'VPC'), b: side('203.0.113.0/26', 'Site B') },
+  ];
+
+  it('keeps the pairs either side of which is the subnet', () => {
+    expect(overlapsOfSubnet(pairs, '198.51.100.128/25')).toEqual([pairs[1]]);
+    expect(overlapsOfSubnet(pairs, '203.0.113.0/24')).toEqual([pairs[2]]);
+    expect(overlapsOfSubnet(pairs, '192.0.2.0/24')).toEqual([pairs[0]]);
+  });
+
+  it('keeps every pair without a subnet and none for a subnet in no pair', () => {
+    expect(overlapsOfSubnet(pairs, null)).toBe(pairs);
+    expect(overlapsOfSubnet(pairs, '2001:db8::/32')).toEqual([]);
   });
 });

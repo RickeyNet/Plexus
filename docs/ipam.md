@@ -227,7 +227,7 @@ and the address is added to the address history.
 
 | Column | Meaning |
 |---|---|
-| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps. |
+| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps; click the overlaps badge to see them. |
 | **Capacity** | Available, allocated and reserved addresses, and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
 | **Used by** | Who holds the subnet (see above). |
@@ -259,6 +259,10 @@ when both ranges are advertised into a VPN, so traffic for one goes to the
 wrong site. Other pairs are marked **Overlap** (yellow). The subnets of
 firewall interfaces are listed but not checked. The panel shows at most 500
 pairs.
+
+Click a subnet's overlaps badge (**2 overlaps**) in the subnet list to jump
+to the panel with only that subnet's pairs listed. **Show all** lists every
+pair again.
 
 ### Duplicate IP conflicts
 
