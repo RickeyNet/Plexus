@@ -246,6 +246,19 @@ Click the firewall for its sections:
   enabled, IPv4 and IPv6 addresses, VLAN tag, MAC address, IPv4 type and
   gateways
 - **Connected subnets**: the networks of the enabled interfaces' addresses
+- **VPN address pools** (a section of the firewall's site): the networks
+  the firewall hands its VPN clients, read from the downloaded `config.xml`
+  (only with **Config backup** on; no other call or privilege), one row per
+  network with its name and type: **OpenVPN** (the IPv4 and IPv6 tunnel
+  networks of each enabled server instance, `OPNsense/OpenVPN/Instances`
+  with role server, and of each legacy server not disabled,
+  `openvpn/openvpn-server`), **WireGuard** (the networks of each enabled
+  instance's tunnel addresses, `OPNsense/wireguard/server/servers`) and
+  **IPsec** (each enabled mobile pool, `OPNsense/Swanctl/Pools`, and the
+  legacy mobile client pool, `ipsec/client`, while enabled). Host networks
+  (/32, /128) are skipped, and so is a pool that is already a connected
+  subnet (an assigned VPN interface). Without `config.xml` the section is
+  not shown
 - **Gateways**: each gateway with its address, status, state, monitor
   address, RTT, RTT deviation and loss
 - **Static routes**: the gateway routes of the routing table (flags `G` and
@@ -319,9 +332,10 @@ connection: one warning, and the tunnels keep their phase 1 state.
 
 ### Search, Path Mode and IPAM
 
-The connected subnets and static routes join the subnet index, so they can
-be picked in **Path Mode**. The connected subnets (not the static routes)
-also appear on the **IPAM** page as subnets of
+The connected subnets, static routes and VPN address pools join the subnet
+index, so they can be picked in **Path Mode**. The connected subnets and
+VPN address pools (not the static routes) also appear on the **IPAM** page
+as subnets of
 source **topology**, owned by the firewall; its DNS names and DHCP
 reservations are allocations under them (see
 [DNS names and DHCP reservations](#dns-names-and-dhcp-reservations)). Once the firewall is an

@@ -41,6 +41,51 @@ SAMPLE_CONFIG_XML = """<?xml version="1.0"?>
     <wan><if>igb0</if><ipaddr>203.0.113.10</ipaddr><subnet>28</subnet></wan>
     <lan><if>igb1</if><ipaddr>192.0.2.1</ipaddr><subnet>25</subnet></lan>
   </interfaces>
+  <openvpn>
+    <openvpn-server>
+      <vpnid>3</vpnid><description>Legacy server</description>
+      <tunnel_network>203.0.113.96/27</tunnel_network><tunnel_networkv6/>
+    </openvpn-server>
+    <openvpn-server>
+      <vpnid>5</vpnid><description>Old portal</description><disable>1</disable>
+      <tunnel_network>203.0.113.128/27</tunnel_network>
+    </openvpn-server>
+  </openvpn>
+  <OPNsense>
+    <OpenVPN version="1.0.0">
+      <Instances>
+        <Instance uuid="d0000000-0000-4000-8000-000000000001">
+          <vpnid>1</vpnid><enabled>1</enabled><role>server</role><description>Road warrior</description>
+          <server>192.0.2.224/28</server><server_ipv6>2001:db8:30::/64</server_ipv6>
+        </Instance>
+        <Instance uuid="d0000000-0000-4000-8000-000000000002">
+          <vpnid>2</vpnid><enabled>1</enabled><role>client</role><description>Datacenter link</description>
+          <server/><server_ipv6/>
+        </Instance>
+      </Instances>
+    </OpenVPN>
+    <wireguard>
+      <server version="1.0.0">
+        <servers>
+          <server uuid="d0000000-0000-4000-8000-000000000011">
+            <enabled>1</enabled><name>wg-site</name><instance>0</instance>
+            <tunneladdress>198.51.100.129/28</tunneladdress>
+          </server>
+          <server uuid="d0000000-0000-4000-8000-000000000012">
+            <enabled>1</enabled><name>wg-road</name><instance>1</instance>
+            <tunneladdress>198.51.100.241/28,2001:db8:20::1/64</tunneladdress>
+          </server>
+        </servers>
+      </server>
+    </wireguard>
+    <Swanctl version="1.0.0">
+      <Pools>
+        <Pool uuid="d0000000-0000-4000-8000-000000000021">
+          <enabled>1</enabled><name>Mobile users</name><addrs>203.0.113.192/27</addrs>
+        </Pool>
+      </Pools>
+    </Swanctl>
+  </OPNsense>
   <revision><time>1760000000</time><description>sample</description></revision>
 </opnsense>
 """
@@ -1190,6 +1235,7 @@ def build_sample_raw() -> dict[str, Any]:
         scrub_firmware,
         scrub_interface,
     )
+    from netcontrol.integrations.opnsense.vpn_pools import vpn_pools_from_config
 
     answers = copy.deepcopy(sample_api_answers())
     ipsec = _rows(answers["ipsec/sessions/search_phase1"])
@@ -1226,6 +1272,8 @@ def build_sample_raw() -> dict[str, Any]:
         "audit": {"ran_at": "2026-11-14T09:00:05+00:00", **parse_audit_log(AUDIT_LOG)},
         "config_xml": None,
         "alias_tables": None,
+        # What the collection parses from config.xml (the firewall answers SAMPLE_CONFIG_XML).
+        "vpn_pools": vpn_pools_from_config(SAMPLE_CONFIG_XML),
         "errors": [],
         "stats": {"requests": 12, "retries": 0, "rate_limited": 0},
         "options": dict(DEFAULT_OPTIONS),

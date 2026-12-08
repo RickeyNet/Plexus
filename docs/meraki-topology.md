@@ -179,7 +179,7 @@ belong to no inventory group).
   specific collected subnet containing it is used; if several sites have
   it, pick from the list). A subnet stands for the device that owns it -
   the site's appliance, the primary of a warm-spare pair (VLANs, single
-  LAN, static routes, and the local
+  LAN, static routes, client VPN pools, and the local
   networks it advertises into AutoVPN that are none of these, such as
   those an MX in VPN concentrator mode is given on its Site-to-site VPN
   page), the L3 switch holding its SVI, or the non-Meraki VPN peer it
@@ -360,17 +360,27 @@ IP)** collection option (on by default), and have no move history.
 The subnets of the latest collection of every organization also appear on
 the **IPAM** page, next to the interface subnets of inventory devices, the
 cloud CIDRs of Cloud Visibility and external IPAM prefixes: each VLAN,
-single LAN and switch SVI is a row with source **topology**,
+single LAN, switch SVI and client VPN pool is a row with source **topology**,
 its VLAN ID, and the sites that hold it in the **Preview** column (the same
 goes for Cato and Appgate network ranges and the connected subnets and
 VPN address pools of a Cisco FMC's FTDs and of a Palo Alto Panorama's
-firewalls, and the connected subnets of an OPNsense
+firewalls, and the connected subnets and VPN address pools of an OPNsense
 firewall). Static routes, the subnets behind non-Meraki VPN peers and local
 networks that are only advertised into the VPN are not rows here: they
 refer to address space and do not configure it. Neither are the addresses
 of connected Cato and Appgate remote users, which
 Path Mode lists as `/32` subnets. Untick **Include
 Topology Subnets** to leave them out (`GET /api/ipam/overview?include_topology=false`).
+
+The Dashboard API has no Client VPN or AnyConnect settings, so the client
+VPN pools of an MX are read from its Site-to-site VPN local networks: that
+list holds the appliance's VLANs (or single LAN), its static routes and the
+subnet of each client VPN (Client VPN and AnyConnect) that is configured.
+An IPv4 local network that is none of the others is listed as a pool in the
+site's **VPN address pools** table, named as the VPN status names it, else
+**Client VPN**. This needs an appliance in routed mode and its VLANs (or
+single LAN) and static routes collected; an appliance in passthrough mode (a
+VPN concentrator) lists the local networks it is given, so it has no pools.
 
 **Overlapping Ranges** lists every range two sites both hold, or a site holds
 inside a VPC or VNet of Cloud Visibility: the same subnet, or one inside the

@@ -11,7 +11,13 @@ How a firewall maps onto the map:
   - the firewall is one ``appliance`` node (``d:<host name>``) in a site box
     named after the entry. Its "Connected subnets" (the networks of its
     interface addresses) and "Static routes" (gateway routes of its routing
-    table) feed the subnet index, so they reach Path Mode and IPAM.
+    table) feed the subnet index, so they reach Path Mode and IPAM. So do
+    the address pools of its VPN servers: the site's "VPN address pools"
+    section (subnet index kind ``pool``), read from config.xml at
+    collection (``vpn_pools``: OpenVPN tunnel networks, WireGuard instance
+    tunnel addresses, IPsec mobile pools; none without config.xml). A pool
+    that is also a connected subnet (an assigned VPN interface) is listed
+    as connected only.
   - every gateway is a WAN stub node (``w:<gateway>``) joined to the
     firewall by an ``uplink`` edge whose status is the gateway's monitor
     state: ``active`` (online), ``degraded`` (latency or loss alarm),
@@ -99,6 +105,7 @@ from netcontrol.integrations.meraki.normalize import (
 )
 from netcontrol.integrations.opnsense.certificates import certificate_records, days_text
 from netcontrol.integrations.opnsense.collector import LEASE_BACKENDS, info_warning
+from netcontrol.integrations.opnsense.vpn_pools import pool_networks
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, directory_entry
 from netcontrol.integrations.software.lifecycle import evaluate, series_of, status_text
 from netcontrol.integrations.software.versions import canonical_version
@@ -135,6 +142,9 @@ SECTION_LEASES = "DHCP leases"
 SECTION_HEALTH = "Health"
 SECTION_SERVICES = "Services"
 SECTION_CERTIFICATES = "Certificates"
+# The site section the subnet index reads as kind ``pool`` (as FMC and Panorama).
+POOL_SECTION_TITLE = "VPN address pools"
+POOL_COLUMNS = ["Subnet", "Name", "Type"]
 # The rows of the "Firmware" section that ``apply_series_status`` writes, and
 # the scope of its collection warning.
 ROW_SERIES = "Series"
@@ -989,6 +999,8 @@ class _Builder:
         self.health = raw.get("health") if isinstance(raw.get("health"), dict) else None
         self.services = service_records(self.health)
         self.certificates_raw = raw.get("certificates") if isinstance(raw.get("certificates"), dict) else None
+        # Parsed from config.xml by the collection (``vpn_pools``); none without it.
+        self.vpn_pools = _dicts(raw.get("vpn_pools"))
         self.nodes: dict[str, dict] = {}
         self.edges: list[dict] = []
         self.warnings: list[dict] = []
@@ -1215,6 +1227,23 @@ class _Builder:
                     [cidr, name, row.get("device"), row.get("vlan_tag"), address, row.get("status")],
                 )
         return list(rows.values())
+
+    def pool_rows(self) -> list[list[Any]]:
+        """The VPN address pools (Subnet, Name, Type), one per network, less
+        those that are a connected subnet already (an assigned VPN interface)."""
+        connected = {row[0] for row in self.connected_subnets()}
+        rows: dict[str, list[Any]] = {}
+        for pool in self.vpn_pools:
+            for cidr in pool_networks(_text(pool.get("cidr"))):
+                if cidr not in connected:
+                    rows.setdefault(cidr, [cidr, _text(pool.get("name")), _text(pool.get("type"))])
+        return list(rows.values())
+
+    def site_sections(self) -> list[dict]:
+        """The sections of the firewall's site box."""
+        sections: list[dict] = []
+        _add(sections, table_section(POOL_SECTION_TITLE, POOL_COLUMNS, self.pool_rows()))
+        return sections
 
     def _connected_table(self) -> dict | None:
         return table_section(
@@ -2053,7 +2082,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
             "vpn_mode": "hub",
             "status": _worst([n["status"] for n in site_members if n["kind"] != "wan"]),
             "device_count": sum(1 for n in site_members if n["kind"] != "wan"),
-            "sections": [],
+            "sections": builder.site_sections(),
         }
     ]
     peers = [n for n in builder.nodes.values() if n["kind"] == "vpn_peer"]

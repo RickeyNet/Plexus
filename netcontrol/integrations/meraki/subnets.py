@@ -5,7 +5,8 @@ from the detail sections a snapshot already carries (VLANs, single LAN,
 static routes, the local networks advertised into AutoVPN, switch SVIs, VPN
 participation, non-Meraki VPN peers, the
 network ranges of a Cato site, the subnets of an AWS VPC, the remote access
-VPN address pools of an FTD, the "Connected subnets" and node-level
+VPN address pools of an FTD, a Panorama firewall, the Cato Cloud and the
+Appgate collective, the "Connected subnets" and node-level
 "Static routes" tables of an appliance such as a Cisco FMC's FTDs, the
 address of every user connected with a remote access client, the
 private address of every virtual machine of an AWS VPC, an Azure VNet or a
@@ -95,6 +96,30 @@ def site_gateways(nodes: Iterable[dict]) -> dict[str, str]:
     return {site: node_id for site, (_rank, _own, node_id) in best.items()}
 
 
+# The tables of a site's configuration whose "Subnet" column is a range the
+# site has configured: a Cato site's ranges and its Wi-Fi SSIDs' subnets.
+_CONFIGURED_RANGE_TABLES = ("Network range settings", "Wi-Fi SSIDs")
+
+
+def _configured_ranges(nodes: list[dict]) -> dict[str, set[str]]:
+    """The ranges each site has configured, by site id, from the
+    configuration tables on its nodes; a site whose configuration was not
+    read (no such table) is left out."""
+    found: dict[str, set[str]] = {}
+    for node in nodes:
+        site = str(node.get("site") or "")
+        if not site:
+            continue
+        for title in _CONFIGURED_RANGE_TABLES:
+            columns, rows = _table(node.get("sections") or [], title)
+            if "Subnet" not in columns:
+                continue
+            cidrs = found.setdefault(site, set())
+            cidrs.update(_cidr(_named(row, columns, "Subnet")) for row in rows)
+            cidrs.discard("")
+    return found
+
+
 def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     """Every subnet the snapshot knows an owner for, sorted by address.
 
@@ -114,6 +139,7 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             peers.setdefault(str(node.get("label") or ""), node)
 
     site_names = {s["id"]: s.get("name") or s["id"] for s in snapshot.get("sites") or []}
+    configured_by_site = _configured_ranges(nodes)
     entries: dict[tuple[str, str], dict[str, Any]] = {}
 
     def add(cidr: str, node_id: str, site_id: str, kind: str, name: str, in_vpn: bool | None) -> None:
@@ -146,11 +172,20 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for row in _rows(sections, "VLANs"):
             cidr = _cidr(_cell(row, 2))
             add(cidr, gateway, site["id"], "vlan", f"VLAN {_cell(row, 0)} {_cell(row, 1)}", advertised(cidr))
-        # A Cato site: the cloud routes every range of every site.
+        # A Cato site: the cloud routes every range of every site. When the
+        # site's configuration was read, ``configured`` says whether a range
+        # is one of its configured ranges (IPAM lists only those).
+        configured = configured_by_site.get(site["id"])
         for row in _rows(sections, "Network ranges"):
             vlan = f" (VLAN {_cell(row, 3)})" if _cell(row, 3) else ""
-            add(_cidr(_cell(row, 0)), gateway, site["id"], "range", f"{_cell(row, 1)}{vlan}", True)
-        # A remote access VPN headend (an FTD of a Cisco FMC): the pools its clients get.
+            cidr = _cidr(_cell(row, 0))
+            add(cidr, gateway, site["id"], "range", f"{_cell(row, 1)}{vlan}", True)
+            entry = entries.get((cidr, gateway))
+            if configured is not None and entry is not None and entry["kind"] == "range":
+                entry["configured"] = cidr in configured
+        # A remote access VPN headend (an FTD of a Cisco FMC, a Panorama or
+        # OPNsense firewall, a Meraki MX's Client VPN and AnyConnect): the
+        # pools its clients get.
         for row in _rows(sections, "VPN address pools"):
             add(_cidr(_cell(row, 0)), gateway, site["id"], "pool", f"VPN pool {_cell(row, 1)}", None)
         # An AWS VPC: Subnet, Name, Availability zone...
@@ -256,6 +291,18 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                     f"Static route {_named(row, columns, 'Destination')}",
                     None,
                 )
+
+    # The address pools a cloud service hands its remote access clients
+    # (the Cato Cloud: the ranges of its dynamic IP allocation policy; the
+    # Appgate collective: the networks of its IP pools).
+    for node in nodes:
+        if node.get("kind") != "cloud" or not node.get("site"):
+            continue
+        columns, rows = _table(node.get("sections") or [], "VPN address pools")
+        if "Subnet" in columns:
+            for row in rows:
+                name = _named(row, columns, "Name")
+                add(_cidr(_named(row, columns, "Subnet")), node["id"], node["site"], "pool", f"VPN pool {name}", None)
 
     # Subnets routed by an L3 switch rather than the appliance.
     for node in nodes:

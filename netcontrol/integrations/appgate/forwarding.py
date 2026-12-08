@@ -44,6 +44,7 @@ from netcontrol.integrations.appgate.normalize import (
     allowed_destinations,
     dhcp_nics,
     is_gateway,
+    pool_cidrs,
     site_subnets,
     static_addresses,
     static_routes,
@@ -79,23 +80,10 @@ def pool_networks(builder: _Builder) -> tuple[list[str], list[str]]:
     cidrs: list[str] = []
     texts: list[str] = []
     for pool in builder.ip_pools:
-        for span in _dicts(pool.get("ranges")):
-            first, last = _text(span.get("first")), _text(span.get("last"))
-            try:
-                start, end = ipaddress.ip_address(first), ipaddress.ip_address(last)
-                blocks = list(ipaddress.summarize_address_range(start, end))
-            except TypeError, ValueError:
-                continue
-            # A pool is usually a whole network less its first and last
-            # address (10.253.0.1-10.253.3.254): that network, not 10 blocks.
-            whole = ipaddress.ip_network(f"{start}/{start.max_prefixlen}").supernet(
-                new_prefix=max(0, start.max_prefixlen - (int(end) - int(start) + 2).bit_length())
-            )
-            if int(whole.network_address) + 1 == int(start) and int(whole.broadcast_address) - 1 == int(end):
-                blocks = [whole]
-            cidrs += [str(n) for n in blocks]
-            texts.append(f"{first}-{last}")
-    return list(dict.fromkeys(cidrs)), texts
+        for cidr, span in pool_cidrs(pool):
+            cidrs.append(cidr)
+            texts.append(span)
+    return list(dict.fromkeys(cidrs)), list(dict.fromkeys(texts))
 
 
 def host_targets(hosts: Any) -> tuple[list[str], list[str]]:

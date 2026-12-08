@@ -391,10 +391,20 @@ A Cato site that connects to AWS is joined to the AWS side of the map by
 public address: a vSocket to its instance, an IPsec site to the AWS VPN
 gateway it terminates on. See [aws-topology.md](aws-topology.md).
 
-The network ranges of every site also appear on the **IPAM** page as subnets
-of source **topology**, with their VLAN tag and site, and a range two sites
-both hold, or that sits inside a VPC, is listed under **Overlapping Ranges**
-(see the [Meraki guide](meraki-topology.md#ipam)).
+The network ranges each site has configured also appear on the **IPAM** page
+as subnets used by **Cato**, with their VLAN tag and site, and a range two
+sites both hold, or that sits inside a VPC, is listed under **Overlapping
+Ranges** (see the [Meraki guide](meraki-topology.md#ipam)). A configured
+range is one of the site's **Network range settings** or a Wi-Fi SSID
+subnet (**Site and network configuration** option); a range Cato's range
+lookup lists for the site that its configuration does not have stays on the
+map, in the search and in Path Mode, but is not an IPAM subnet. A site whose
+configuration was not read keeps every range in IPAM. The ranges of the
+**Dynamic IP allocation** policy (its enabled rules, when the policy is
+enabled) are the remote users' address pools: the Cato Cloud lists them in a
+**VPN address pools** table and IPAM as VPN pools. The account's default
+remote user range, outside any rule, is not read by the API calls Plexus
+makes, so it is not listed.
 
 ## What is collected
 

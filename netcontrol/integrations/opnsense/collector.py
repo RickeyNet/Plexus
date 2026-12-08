@@ -144,7 +144,9 @@ keeps its expiry, nothing else). ``config.xml`` holds password hashes,
 private keys and pre-shared keys: it is returned under ``config_xml`` for
 the caller to store as a configuration backup and is never part of the
 snapshot. Its DNS names and DHCP reservations (``names.names_from_config``:
-no secrets) are returned under ``names`` for IPAM.
+no secrets) are returned under ``names`` for IPAM, and the address pools
+of its VPN servers (``vpn_pools.vpn_pools_from_config``: OpenVPN, WireGuard,
+IPsec mobile pools) under ``vpn_pools`` for the snapshot.
 """
 
 from __future__ import annotations
@@ -176,6 +178,7 @@ from netcontrol.integrations.opnsense.ids import (
     rule_classtype,
 )
 from netcontrol.integrations.opnsense.names import names_from_config
+from netcontrol.integrations.opnsense.vpn_pools import vpn_pools_from_config
 from netcontrol.integrations.pathtrace.opnsense_config import parse_document, parse_xml
 from netcontrol.integrations.traffic import parse_time
 from netcontrol.telemetry import configure_logging
@@ -780,6 +783,8 @@ async def collect_opnsense(
     names = await asyncio.to_thread(names_from_config, config_xml) if config_xml else None
     # The DHCPv4 ranges, counted against the leases for the DHCP pool monitoring.
     dhcp_ranges = await asyncio.to_thread(dhcp_ranges_from_config, config_xml) if config_xml else None
+    # The VPN address pools for the snapshot (and so IPAM); none without config.xml.
+    vpn_pools = await asyncio.to_thread(vpn_pools_from_config, config_xml) if config_xml else None
 
     if not answered and first_error is not None:
         raise first_error
@@ -822,6 +827,8 @@ async def collect_opnsense(
         "names": names,
         # Never part of the snapshot: the caller stores them as IPAM DHCP scopes.
         "dhcp_ranges": dhcp_ranges,
+        # No secrets: ``normalize`` lists them as the site's VPN address pools.
+        "vpn_pools": vpn_pools,
         "errors": errors,
         "stats": dict(client.stats),
         "options": opts,

@@ -633,6 +633,68 @@ def test_vpn_local_subnets_merge_the_settings_with_what_the_status_exports():
     assert any(r["prefix"] == "10.70.0.0/16" and r["advertised"] is True for r in block["routes"])
 
 
+def _client_vpn_raw() -> dict:
+    """The sample with a Client VPN (IPsec) and an AnyConnect subnet on the
+    hub's VPN local networks, beside its VLANs, its static route and an IPv6
+    prefix."""
+    raw = build_sample_raw(branches=1)
+    detail = raw["networks_detail"]["N_1000"]
+    route = detail["static_routes"][0]["subnet"]
+    detail["site_to_site_vpn"]["subnets"] += [
+        {"localSubnet": "198.51.100.0/24", "useVpn": True},
+        {"localSubnet": "203.0.113.65/26", "useVpn": False},
+        {"localSubnet": route, "useVpn": True},
+        {"localSubnet": "2001:db8:1::/64", "useVpn": True},
+        {"localSubnet": "192.0.2.0/24", "vlanId": 40, "useVpn": True},
+    ]
+    status = next(s for s in raw["org"]["vpn_statuses"] if s["networkId"] == "N_1000")
+    status["exportedSubnets"].append({"subnet": "198.51.100.0/24", "name": "Remote staff"})
+    return raw
+
+
+def test_a_routed_appliance_lists_its_client_vpn_subnets_as_vpn_pools():
+    raw = _client_vpn_raw()
+    route = raw["networks_detail"]["N_1000"]["static_routes"][0]["subnet"]
+    snap = build_snapshot(raw)
+    hq = next(s for s in snap["sites"] if s["id"] == "N_1000")
+    # A local network that is no VLAN, single LAN or static route is a client
+    # VPN's pool: named as the VPN status names it, else "Client VPN". IPv6
+    # prefixes and VLAN entries are not.
+    assert _section(hq, "VPN address pools")["rows"] == [
+        ["198.51.100.0/24", "Remote staff", "Yes"],
+        ["203.0.113.64/26", "Client VPN", "No"],
+    ]
+    index = {e["cidr"]: e for e in subnet_index(snap)}
+    pool = index["198.51.100.0/24"]
+    assert (pool["kind"], pool["name"], pool["site_id"]) == ("pool", "VPN pool Remote staff", "N_1000")
+    assert _node_of(snap, pool["node_id"])["kind"] == "appliance"
+    assert index["203.0.113.64/26"]["kind"] == "pool"
+    assert index[route]["kind"] == "static"
+    assert index["2001:db8:1::/64"]["kind"] == "vpn"
+    # The other sites have no client VPN.
+    assert all(
+        "VPN address pools" not in [s["title"] for s in site["sections"]]
+        for site in snap["sites"]
+        if site["id"] != "N_1000"
+    )
+
+
+def test_client_vpn_pools_need_a_routed_appliance_with_its_lan_collected():
+    raw = _client_vpn_raw()
+    raw["networks_detail"]["N_1000"]["appliance_settings"]["deploymentMode"] = "passthrough"
+    hq = next(s for s in build_snapshot(raw)["sites"] if s["id"] == "N_1000")
+    assert "VPN address pools" not in [s["title"] for s in hq["sections"]]
+    for missing in ("static_routes", "appliance_settings"):
+        raw = _client_vpn_raw()
+        raw["networks_detail"]["N_1000"][missing] = None
+        hq = next(s for s in build_snapshot(raw)["sites"] if s["id"] == "N_1000")
+        assert "VPN address pools" not in [s["title"] for s in hq["sections"]], missing
+    raw = _client_vpn_raw()
+    raw["networks_detail"]["N_1000"]["vlans"] = None
+    hq = next(s for s in build_snapshot(raw)["sites"] if s["id"] == "N_1000")
+    assert "VPN address pools" not in [s["title"] for s in hq["sections"]]
+
+
 def test_export_escapes_markup_in_device_names():
     raw = build_sample_raw(branches=1)
     raw["devices"][0]["name"] = '</script><script>alert("x")</script>'

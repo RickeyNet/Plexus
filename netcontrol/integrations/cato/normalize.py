@@ -159,6 +159,10 @@ CLOUD_KINDS = ("cloud", "user")
 
 RANGE_SECTION_TITLE = "Network ranges"
 RANGE_COLUMNS = ["Subnet", "Name", "Interface", "VLAN", "Source"]
+# The Cato Cloud's remote user address pools (the dynamic IP allocation
+# policy's ranges); the subnet index lists them as VPN pools.
+VPN_POOL_TITLE = "VPN address pools"
+VPN_POOL_COLUMNS = ["Subnet", "Name", "Rule"]
 
 MAX_LISTED_USERS = 5000
 
@@ -2327,6 +2331,7 @@ class _Builder:
             table_section("Sites without a PoP", ["Site", "Device", "State"], self._cloud_sites),
         )
         self._policy_tables(cloud["sections"], include_users)
+        _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, self._vpn_pool_rows()))
         # The public addresses network rules NAT to (``popLocations.allocatedIpList``).
         allocated = [a for a in _items_of(self.raw.get("allocated_ips")) if isinstance(a, dict)]
         _add(
@@ -2342,6 +2347,24 @@ class _Builder:
         )
         # The account and its DHCP and DNS configuration, when collected.
         cloud["sections"].extend(account_config_sections(self.raw.get("site_config")))
+
+    def _vpn_pool_rows(self) -> list[list[str]]:
+        """The address pools Cato hands remote users: the networks of the
+        global IP ranges the enabled rules of an enabled dynamic IP
+        allocation policy allocate from, each once (a range whose networks
+        are not known is left out)."""
+        payload = self.raw.get("dynamic_ip_allocation")
+        if not isinstance(payload, dict) or payload.get("enabled", True) is False:
+            return []
+        book = self._address_book()
+        rows: dict[str, list[str]] = {}
+        for _index, item in _ordered_rules(payload):
+            if item.get("enabled", True) is False:
+                continue
+            for ref in _items_of(_obj(item.get("range")).get("globalIpRange")):
+                for cidr in _resolve(book, "globalIpRange", ref) or []:
+                    rows.setdefault(cidr, [cidr, _ref_name(ref), _text(item.get("name"))])
+        return list(rows.values())
 
     def _asked(self, option: str) -> bool:
         """Whether the build asked for what ``option`` governs."""

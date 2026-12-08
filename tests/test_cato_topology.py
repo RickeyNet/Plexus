@@ -1121,8 +1121,9 @@ def test_subnet_index_places_ranges_on_the_site_gateway(snapshot):
     assert index["10.50.10.0/24"]["node_id"] == "d:5001" and index["10.50.10.0/24"]["kind"] == "range"
     assert index["10.50.10.0/24"]["name"] == "Servers (VLAN 10)" and index["10.50.10.0/24"]["in_vpn"] is True
     assert index["172.21.0.0/16"]["node_id"] == "s:1004"
-    # Nothing is owned by a PoP, the backbone or the user group.
-    assert not any(s["site_id"] == CLOUD_SITE_ID for s in index.values())
+    # Nothing is owned by a PoP, the backbone or the user group but the
+    # remote users' address pools, which the Cato Cloud hands out.
+    assert not any(s["site_id"] == CLOUD_SITE_ID and s["kind"] != "pool" for s in index.values())
 
 
 def test_subnet_index_gives_each_remote_user_its_own_address(snapshot):
@@ -1150,6 +1151,71 @@ async def test_ipam_leaves_the_remote_users_addresses_out(snapshot, monkeypatch)
     assert rows and all(r["provider"] == "cato" and r["org_ref"] == 3 for r in rows)
     assert "10.50.10.0/24" in {r["cidr"] for r in rows}
     assert not any(r["kind"] == "user" or r["cidr"].startswith("10.88.") for r in rows)
+
+
+def _with_unconfigured_range() -> dict:
+    """The sample account with a range the HQ site presents (its entity
+    lookup lists it) that the site's configuration does not have."""
+    raw = build_sample_raw()
+    raw["ranges"].append(
+        {
+            "entity": {"id": "r-extra", "name": "HQ-DataCenter \\ LAN 01 \\ Behind router", "type": "siteRange"},
+            "helperFields": {"subnet": "10.50.99.0/24"},
+        }
+    )
+    return raw
+
+
+def test_subnet_index_marks_ranges_the_site_configuration_lists():
+    index = {s["cidr"]: s for s in subnet_index(build_snapshot(_with_unconfigured_range()))}
+    assert index["10.50.10.0/24"]["configured"] is True
+    # Still a range of the site for Path Mode and the search.
+    assert index["10.50.99.0/24"]["kind"] == "range" and index["10.50.99.0/24"]["configured"] is False
+
+
+def test_subnet_index_lists_the_dynamic_ip_allocation_ranges_as_pools(snapshot):
+    pools = [s for s in subnet_index(snapshot) if s["kind"] == "pool"]
+    assert [(p["cidr"], p["name"], p["node_id"]) for p in pools] == [
+        ("10.89.0.0/24", "VPN pool SDP-Engineering", CLOUD_NODE_ID)
+    ]
+    table = _section(next(n for n in snapshot["nodes"] if n["id"] == CLOUD_NODE_ID), "VPN address pools")
+    assert table["rows"] == [["10.89.0.0/24", "SDP-Engineering", "Engineering pool"]]
+
+
+def test_a_disabled_dynamic_ip_allocation_policy_has_no_pools():
+    raw = build_sample_raw()
+    raw["dynamic_ip_allocation"]["enabled"] = False
+    assert not any(s["kind"] == "pool" for s in subnet_index(build_snapshot(raw)))
+
+
+@pytest.mark.asyncio
+async def test_ipam_lists_only_configured_ranges_and_the_vpn_pools(monkeypatch):
+    import netcontrol.routes.meraki_topology as routes_module
+
+    snapshot = build_snapshot(_with_unconfigured_range())
+
+    async def entries():
+        return [(3, {"snapshot": snapshot})]
+
+    monkeypatch.setattr(routes_module, "_latest_entries", entries)
+    cidrs = {r["cidr"]: r["kind"] for r in await routes_module.ipam_subnets()}
+    assert cidrs["10.50.10.0/24"] == "range" and cidrs["10.89.0.0/24"] == "pool"
+    assert "10.50.99.0/24" not in cidrs
+
+
+@pytest.mark.asyncio
+async def test_ipam_keeps_every_range_of_a_site_whose_configuration_was_not_read(monkeypatch):
+    import netcontrol.routes.meraki_topology as routes_module
+
+    raw = _with_unconfigured_range()
+    raw.pop("site_config", None)
+    snapshot = build_snapshot(raw)
+
+    async def entries():
+        return [(3, {"snapshot": snapshot})]
+
+    monkeypatch.setattr(routes_module, "_latest_entries", entries)
+    assert "10.50.99.0/24" in {r["cidr"] for r in await routes_module.ipam_subnets()}
 
 
 def test_account_without_sites_builds_only_the_cloud():

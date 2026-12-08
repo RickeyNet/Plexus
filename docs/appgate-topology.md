@@ -178,8 +178,14 @@ own address; when it does not, the Gateway notes that the site must route
 the pool back to it. See [path-trace.md](path-trace.md).
 
 The network ranges of every site also appear on the **IPAM** page as
-subnets of source **topology**. The users, their IP pool and the collective
-own no subnet. The Software page lists every appliance under platform
+subnets of source **topology**. So do the IP pools the clients get their
+tunnel address from: the collective's **VPN address pools** table lists
+each pool range as the networks it covers (a range that is a whole network
+less its first and last address, such as `10.253.0.1-10.253.3.254`, is
+that network, `10.253.0.0/22`), and each is a VPN pool of the collective on
+IPAM and in Path Mode. A connected user's own tunnel address is more
+specific, so a trace from it still starts at the user. The users own no
+subnet of their own on IPAM. The Software page lists every appliance under platform
 **Appgate SDP appliance**.
 
 ## What is collected

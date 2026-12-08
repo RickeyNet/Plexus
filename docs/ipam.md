@@ -35,9 +35,10 @@ badge per holder:
 | **On-prem** | An inventory device with an interface address in the subnet: a VLAN interface (SVI) or a routed port of a router or switch, read from its backed-up configuration. |
 | **On-prem (inferred)** | Nothing. The /24 (IPv6: /64) is only guessed from inventory hosts that no subnet holds. Listed with **Include Inferred Subnets** only. |
 | **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one. |
-| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection. |
-| **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. |
-| **Cato**, **Appgate SDP** | A network range configured for a site. |
+| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
+| **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. An OPNsense firewall's pools are read from its `config.xml` (collected with **Config backup** on): the tunnel networks of its OpenVPN servers, the tunnel addresses of its WireGuard instances and its IPsec mobile pools. |
+| **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range the dynamic IP allocation policy hands remote users (a VPN pool). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
+| **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
 | **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
 | **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
 

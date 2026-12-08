@@ -31,7 +31,9 @@ How an Appgate collective maps onto the map:
 
 The site's network subnets, and the networks of its Gateways' interfaces,
 are its "Network ranges", so they can be picked in Path Mode and are listed
-on IPAM. The users and the collective own no subnet.
+on IPAM. The collective's "VPN address pools" (the networks of the IP pools
+the clients get their tunnel address from) are VPN pools of the subnet
+index, so IPAM lists them too.
 
 Forwarding data (``node["forwarding"]``) is built by ``forwarding``: each
 Gateway carries the Entitlements of its site as a rule set, the client
@@ -71,6 +73,10 @@ CLOUD_KINDS = ("cloud", "user")
 SOURCE = "Appgate SDP API"
 RANGE_SECTION_TITLE = "Network ranges"
 RANGE_COLUMNS = ["Subnet", "Name", "Interface", "VLAN", "Source"]
+# The IP pools clients get their tunnel address from, a row per network: the
+# subnet index lists them as VPN pools (on IPAM).
+VPN_POOL_TITLE = "VPN address pools"
+VPN_POOL_COLUMNS = ["Subnet", "Name", "Range"]
 ENTITLEMENT_COLUMNS = ["Entitlement", "Action", "Protocol", "Hosts", "Ports", "Conditions", "Policies", "Status"]
 USER_COLUMNS = [
     "User",
@@ -177,6 +183,27 @@ def site_subnets(site: dict) -> list[tuple[str, str]]:
         cidr = canonical(text.strip())
         if cidr:
             found.append((cidr, comment.strip()))
+    return found
+
+
+def pool_cidrs(pool: dict) -> list[tuple[str, str]]:
+    """``(cidr, range as text)`` of every network an IP pool's ranges
+    cover. A range is usually a whole network less its first and last
+    address (10.253.0.1-10.253.3.254): that network, not 10 blocks."""
+    found: list[tuple[str, str]] = []
+    for span in _dicts(pool.get("ranges")):
+        first, last = _text(span.get("first")), _text(span.get("last"))
+        try:
+            start, end = ipaddress.ip_address(first), ipaddress.ip_address(last)
+            blocks = list(ipaddress.summarize_address_range(start, end))
+        except TypeError, ValueError:
+            continue
+        whole = ipaddress.ip_network(f"{start}/{start.max_prefixlen}").supernet(
+            new_prefix=max(0, start.max_prefixlen - (int(end) - int(start) + 2).bit_length())
+        )
+        if int(whole.network_address) + 1 == int(start) and int(whole.broadcast_address) - 1 == int(end):
+            blocks = [whole]
+        found += [(str(n), f"{first}-{last}") for n in blocks]
     return found
 
 
@@ -1194,6 +1221,11 @@ class _Builder:
                 ],
             ),
         )
+        pool_rows: dict[str, list[str]] = {}
+        for pool in self.ip_pools:
+            for cidr, span in pool_cidrs(pool):
+                pool_rows.setdefault(cidr, [cidr, _text(pool.get("name")), span])
+        _add(sections, table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, list(pool_rows.values())))
         _add(
             sections,
             table_section(

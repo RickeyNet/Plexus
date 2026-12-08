@@ -492,7 +492,9 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
 # The subnet index kinds IPAM lists: address space a platform has configured
 # on it. A Meraki VLAN, single LAN or switch SVI; the subnet of a firewall
 # interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
-# or Appgate network range; a remote access VPN address pool.
+# or Appgate network range (of a Cato site whose configuration was read, only
+# its configured ranges); a remote access VPN address pool (Cato's: the
+# ranges of its dynamic IP allocation policy).
 IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool")
 
 
@@ -519,7 +521,9 @@ async def ipam_subnets() -> list[dict[str, Any]]:
         rows.extend(
             {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
             for subnet in await _subnets_of(entry)
-            if subnet.get("kind") in IPAM_SUBNET_KINDS
+            # A Cato range the site's configuration does not list is a
+            # network the site only presents (``configured`` False).
+            if subnet.get("kind") in IPAM_SUBNET_KINDS and subnet.get("configured", True)
         )
     return rows
 

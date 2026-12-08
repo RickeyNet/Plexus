@@ -72,7 +72,7 @@ from netcontrol.integrations.appgate.sample import (
     SCANNER_DEVICE,
     build_sample_raw,
 )
-from netcontrol.integrations.meraki.subnets import subnet_index
+from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.meraki.unified import graph_to_snapshot, merge_meraki_into_graph, node_details
 from netcontrol.integrations.pathtrace.engine import STATEFUL_REPLY, Tracer
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, SECTION_TITLE, apply_user_directory
@@ -681,6 +681,7 @@ def test_snapshot_sections_follow_the_contract(snapshot):
         "Conditions",
         "Ringfence rules",
         "IP pools",
+        "VPN address pools",
         "Identity providers",
     ]
     assert _titles(_node(snapshot, _user(DANA_DEVICE))) == [
@@ -784,13 +785,34 @@ def test_subnet_index_puts_the_network_ranges_on_the_first_gateway(snapshot):
     }
     assert index[("10.160.10.0/24", _a(GW_HQ_1))]["name"] == "servers"
     # Each connected user owns its tunnel address, so it can be typed in Path
-    # Mode; the pool itself and the collective own nothing.
+    # Mode; the IP pool the users get it from is a VPN pool of the collective.
     users = {cidr: e for (cidr, _node), e in index.items() if e["kind"] == "user"}
     assert users["10.253.0.11/32"]["node_id"] == _user(DANA_DEVICE)
     assert users["10.253.0.11/32"]["name"] == "Appgate Client dana.reyes" and users["10.253.0.11/32"]["in_vpn"] is None
-    assert {e["kind"] for e in index.values()} == {"range", "user"}
-    assert not any(e["node_id"] == COLLECTIVE_NODE_ID for e in index.values())
-    assert not any(e["cidr"].startswith("10.253.") and e["kind"] != "user" for e in index.values())
+    assert {e["kind"] for e in index.values()} == {"range", "user", "pool"}
+    pools = [e for e in index.values() if e["kind"] == "pool"]
+    assert [(e["cidr"], e["node_id"], e["site_id"], e["name"]) for e in pools] == [
+        ("10.253.0.0/22", COLLECTIVE_NODE_ID, COLLECTIVE_SITE_ID, "VPN pool Client pool v4")
+    ]
+    assert not any(e["cidr"].startswith("10.253.") and e["kind"] not in ("user", "pool") for e in index.values())
+    # The most specific entry wins: a user's address starts at the user.
+    assert subnets_containing(list(index.values()), "10.253.0.11")[0]["node_id"] == _user(DANA_DEVICE)
+
+
+def test_the_ip_pools_are_vpn_address_pools_a_network_each(snapshot):
+    assert _table(_node(snapshot, COLLECTIVE_NODE_ID), "VPN address pools") == [
+        {"Subnet": "10.253.0.0/22", "Name": "Client pool v4", "Range": "10.253.0.1-10.253.3.254"}
+    ]
+    raw = build_sample_raw()
+    raw["ip_pools"][0]["ranges"] = [
+        {"first": "10.253.0.1", "last": "10.253.3.254"},
+        {"first": "10.254.0.0", "last": "10.254.0.5"},
+        {"first": "bogus", "last": "10.254.1.0"},
+    ]
+    rows = _table(_node(build_snapshot(raw), COLLECTIVE_NODE_ID), "VPN address pools")
+    assert [r["Subnet"] for r in rows] == ["10.253.0.0/22", "10.254.0.0/30", "10.254.0.4/31"]
+    raw["ip_pools"] = []
+    assert "VPN address pools" not in _titles(_node(build_snapshot(raw), COLLECTIVE_NODE_ID))
 
 
 def test_user_details(snapshot):

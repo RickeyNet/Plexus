@@ -341,6 +341,50 @@ class InventoryIndex:
         return self.match_key(serial=serial, ips=ips, name=name, instance_id=instance_id)[0]
 
 
+# The address pools of an appliance's Client VPN (IPsec) and AnyConnect VPN,
+# which the subnet index lists as VPN pools (IPAM).
+VPN_POOL_TITLE = "VPN address pools"
+VPN_POOL_COLUMNS = ["Subnet", "Name", "In VPN"]
+CLIENT_VPN_POOL_NAME = "Client VPN"
+
+
+def client_vpn_pools(detail: dict, vpn: dict) -> list[list[Any]]:
+    """The "VPN address pools" rows of an MX network: Subnet, Name, In VPN.
+
+    The Dashboard API has no Client VPN or AnyConnect settings endpoint. The
+    local networks of the site-to-site VPN settings are the appliance's VLANs
+    (or its single LAN), its static routes and the subnet of each client VPN
+    that is configured, so an IPv4 local network that is none of the others
+    is a client VPN's pool. That holds in routed mode only: a passthrough
+    appliance (a VPN concentrator) lists the local networks it is given, so
+    it has none; and only when the VLANs or the single LAN and the static
+    routes were collected, so no LAN subnet is mistaken for a pool. The name
+    is the one the VPN status gives the subnet, else "Client VPN"."""
+    settings = detail.get("appliance_settings")
+    if not isinstance(settings, dict) or str(settings.get("deploymentMode") or "").lower() != "routed":
+        return []
+    vlans, single, routes = detail.get("vlans"), detail.get("single_lan"), detail.get("static_routes")
+    if not isinstance(routes, list) or not (isinstance(vlans, list) or isinstance(single, dict)):
+        return []
+    known = {canonical(v.get("subnet")) for v in vlans or [] if isinstance(v, dict)}
+    known |= {canonical(r.get("subnet")) for r in routes if isinstance(r, dict)}
+    if isinstance(single, dict):
+        known.add(canonical(single.get("subnet")))
+    names = {
+        canonical(s.get("subnet")): _s(s.get("name")) for s in vpn.get("exportedSubnets") or [] if isinstance(s, dict)
+    }
+    s2s = detail.get("site_to_site_vpn") or {}
+    rows: dict[str, list[Any]] = {}
+    for subnet in s2s.get("subnets") or []:
+        if not isinstance(subnet, dict) or subnet.get("vlanId") is not None:
+            continue
+        cidr = canonical(subnet.get("localSubnet"))
+        if not cidr or cidr in known or ipaddress.ip_network(cidr).version != 4:
+            continue
+        rows.setdefault(cidr, [cidr, names.get(cidr) or CLIENT_VPN_POOL_NAME, subnet.get("useVpn")])
+    return list(rows.values())
+
+
 def _inventory_ref(host: dict) -> dict:
     return {
         "host_id": host.get("id"),
@@ -997,6 +1041,7 @@ class _Builder:
             )
             self._site_addressing(sections, detail)
             self._site_vpn(sections, net_id, detail, vpn)
+            _add(sections, table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, client_vpn_pools(detail, vpn)))
             if str(vpn.get("vpnMode") or s2s.get("mode") or "none").lower() != "none":
                 _add(
                     sections,

@@ -15,8 +15,9 @@ Covers, with no network access (a fake firewall serves the answers of
                   firmware and audit warnings, an incomplete audit, IPsec
                   phase 2 (degraded tunnel, child SA details), the High
                   availability section and its (informational) warnings,
-                  gateway metrics,
-                  no config.xml in the snapshot
+                  gateway metrics, the VPN address pools of config.xml
+                  (OpenVPN, WireGuard, IPsec mobile pools) as subnet index
+                  kind ``pool``, no config.xml in the snapshot
   * HTTP API    - CRUD with a write-only key:secret, the sample, a build job
                   against the fake firewall: config backup skipped until the
                   firewall is an inventory host, then stored once and
@@ -73,6 +74,7 @@ from netcontrol.integrations.opnsense.sample import (
     build_sample_raw,
     sample_api_answers,
 )
+from netcontrol.integrations.opnsense.vpn_pools import vpn_pools_from_config
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, apply_user_directory
 from netcontrol.integrations.software.versions import find_advisory_matches, snapshot_devices
 
@@ -332,6 +334,7 @@ async def test_collect_reads_every_part_and_reports_the_phases(no_sleep):
     assert raw["firmware"]["product"]["product_version"] == "25.7.6" and len(raw["firmware"]["updates"]) == 2
     assert raw["audit"]["problems"] == 2 and raw["audit"]["completed"] is True and fake.audits == 1
     assert raw["config_xml"] == SAMPLE_CONFIG_XML
+    assert raw["vpn_pools"] == build_sample_raw()["vpn_pools"] and len(raw["vpn_pools"]) == 7
     assert raw["firewall"] == {"name": "", "base_url": BASE, "address": "fw1.example.com"}
 
 
@@ -597,6 +600,84 @@ def test_subnet_index_reads_connected_subnets_and_static_routes(snapshot):
     # The disabled guest VLAN, the default route and host routes are not subnets.
     assert not any(cidr == "192.0.2.192/27" for cidr, _kind in index)
     assert not any(cidr in ("0.0.0.0/0", "192.0.2.1/32") for cidr, _kind in index)
+
+
+def test_vpn_address_pools_are_a_site_section(snapshot):
+    site = next(s for s in snapshot["sites"] if s["id"].startswith("opnsense:"))
+    assert _table(site, "VPN address pools") == [
+        {"Subnet": "192.0.2.224/28", "Name": "Road warrior", "Type": "OpenVPN"},
+        {"Subnet": "2001:db8:30::/64", "Name": "Road warrior", "Type": "OpenVPN"},
+        {"Subnet": "203.0.113.96/27", "Name": "Legacy server", "Type": "OpenVPN"},
+        {"Subnet": "198.51.100.240/28", "Name": "wg-road", "Type": "WireGuard"},
+        {"Subnet": "2001:db8:20::/64", "Name": "wg-road", "Type": "WireGuard"},
+        {"Subnet": "203.0.113.192/27", "Name": "Mobile users", "Type": "IPsec"},
+    ]
+
+
+def test_subnet_index_lists_the_vpn_pools_as_kind_pool(snapshot):
+    pools = {s["cidr"]: s for s in subnet_index(snapshot) if s["kind"] == "pool"}
+    assert set(pools) == {
+        "192.0.2.224/28",
+        "2001:db8:30::/64",
+        "203.0.113.96/27",
+        "198.51.100.240/28",
+        "2001:db8:20::/64",
+        "203.0.113.192/27",
+    }
+    assert pools["203.0.113.192/27"]["name"] == "VPN pool Mobile users"
+    assert {p["node_id"] for p in pools.values()} == {FIREWALL}
+    # The disabled legacy server has no pool; an assigned WireGuard interface stays a connected subnet.
+    index = {(s["cidr"], s["kind"]) for s in subnet_index(snapshot)}
+    assert not any(cidr == "203.0.113.128/27" for cidr, _kind in index)
+    assert ("198.51.100.128/28", "connected") in index and ("198.51.100.128/28", "pool") not in index
+
+
+def _vpn_config(body: str) -> str:
+    return f'<?xml version="1.0"?>\n<opnsense>{body}</opnsense>\n'
+
+
+def test_vpn_pools_skip_disabled_servers_and_host_networks():
+    config = _vpn_config(
+        "<openvpn><openvpn-server><description>Off</description><disable/>"
+        "<tunnel_network>203.0.113.0/27</tunnel_network></openvpn-server></openvpn>"
+        "<OPNsense><OpenVPN><Instances>"
+        "<Instance><enabled>0</enabled><role>server</role><description>Off too</description>"
+        "<server>203.0.113.32/27</server></Instance>"
+        "<Instance><enabled>1</enabled><role>server</role><description>Bad</description>"
+        "<server>not-a-network</server><server_ipv6>2001:db8::1/128</server_ipv6></Instance>"
+        "</Instances></OpenVPN>"
+        "<wireguard><server><servers><server><enabled>0</enabled><name>wg-off</name>"
+        "<tunneladdress>198.51.100.1/24</tunneladdress></server>"
+        "<server><enabled>1</enabled><name>wg-host</name><tunneladdress>198.51.100.9/32</tunneladdress></server>"
+        "</servers></server></wireguard>"
+        "<Swanctl><Pools><Pool><enabled>0</enabled><name>off</name><addrs>192.0.2.0/24</addrs></Pool></Pools></Swanctl>"
+        "</OPNsense>"
+        "<ipsec><client><pool_address>192.0.2.128</pool_address><pool_netbits>25</pool_netbits></client></ipsec>"
+    )
+    assert vpn_pools_from_config(config) == []
+    assert vpn_pools_from_config("not a config") is None and vpn_pools_from_config(None) is None
+
+
+def test_vpn_pools_of_a_legacy_ipsec_mobile_client_and_host_bits():
+    config = _vpn_config(
+        "<ipsec><client><enable>1</enable><pool_address>192.0.2.130</pool_address><pool_netbits>25</pool_netbits>"
+        "<pool_address_v6>2001:db8:50::</pool_address_v6><pool_netbits_v6>64</pool_netbits_v6></client></ipsec>"
+        "<OPNsense><Swanctl><Pools><Pool><enabled>1</enabled><name>Same</name>"
+        "<addrs>192.0.2.128/25</addrs></Pool></Pools></Swanctl></OPNsense>"
+    )
+    assert vpn_pools_from_config(config) == [
+        {"cidr": "192.0.2.128/25", "name": "Same", "type": "IPsec"},
+        {"cidr": "2001:db8:50::/64", "name": "Mobile clients", "type": "IPsec"},
+    ]
+
+
+def test_no_config_xml_means_no_vpn_pools():
+    raw = build_sample_raw()
+    raw["vpn_pools"] = None
+    built = build_snapshot(raw)
+    site = next(s for s in built["sites"] if s["id"].startswith("opnsense:"))
+    assert "VPN address pools" not in _titles(site)
+    assert not any(s["kind"] == "pool" for s in subnet_index(built))
 
 
 @pytest.mark.parametrize(
@@ -954,6 +1035,8 @@ def test_api_opnsense_sample_is_merged_into_the_topology(api):  # noqa: F811
     subnets = api.get("/api/sources/subnets").json()["subnets"]
     dmz = next(s for s in subnets if s["cidr"] == "192.0.2.128/26")
     assert dmz["provider"] == "opnsense" and dmz["kind"] == "connected"
+    pool = next(s for s in subnets if s["cidr"] == "203.0.113.192/27")
+    assert pool["provider"] == "opnsense" and pool["kind"] == "pool" and pool["name"] == "VPN pool Mobile users"
     source = next(s for s in api.get("/api/topology/sources").json()["sources"] if s["type"] == "opnsense")
     assert source["demo"] and not source["can_collect"]
     # The software page knows the platform.
