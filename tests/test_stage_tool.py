@@ -424,3 +424,119 @@ def test_batch_runs_every_step(tmp_path, capsys):
     assert staged_names(root) == ["CHANGELOG.md", "agent-index/generated/a.md", "src/a.py", "src/b.py"]
     assert indexed(root, "agent-index/generated/a.md") == b"# a v2\n"
     assert b"- One." not in indexed(root, "CHANGELOG.md")
+
+
+# ── survey --symbols ───────────────────────────────────────────────────────
+
+PY_BASE = textwrap.dedent(
+    """
+    import os
+
+    LIMIT = 5
+
+
+    def keep():
+        return 1
+
+
+    def gone():
+        return 2
+
+
+    class Box:
+        def size(self):
+            return 1
+
+        def same(self):
+            return 2
+    """
+).lstrip()
+
+
+def symbol_lines(out: str, path: str) -> list[str]:
+    """The indented --symbols lines printed under ``path``'s survey row."""
+    lines = out.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.strip().split("  ")[0].endswith(f" {path}"))
+    found = []
+    for line in lines[start + 1 :]:
+        if not line.startswith("        "):
+            break
+        found.append(line.strip())
+    return found
+
+
+def test_survey_symbols_python_added_removed_changed(tmp_path, capsys):
+    root = make_repo(tmp_path, {"src/app.py": PY_BASE, "other.py": "x = 1\n"})
+    work = PY_BASE.replace("def gone():\n    return 2\n", "def fresh():\n    return 3\n").replace(
+        "return 1\n\n    def same", "return 9\n\n    def same"
+    )
+    write(root, "src/app.py", work)
+    write(root, "other.py", "x = 2\n")
+    assert tool(root, "survey", "--symbols") == 0
+    out = capsys.readouterr().out
+    assert symbol_lines(out, "src/app.py") == ["~Box.size, +fresh, -gone"]
+    assert symbol_lines(out, "other.py") == ["~(top)"]
+
+
+def test_survey_symbols_new_python_file_lists_every_name(tmp_path, capsys):
+    root = make_repo(tmp_path, {"a.txt": "a\n"})
+    write(root, "pkg/new.py", PY_BASE)
+    assert tool(root, "survey", "--symbols") == 0
+    assert symbol_lines(capsys.readouterr().out, "pkg/new.py") == ["+LIMIT, +keep, +gone, +Box, +Box.size, +Box.same"]
+
+
+def test_survey_symbols_tsx_new_exported_component(tmp_path, capsys):
+    base = "import React from 'react';\n\nexport function Old() {\n  return null;\n}\n"
+    root = make_repo(tmp_path, {"web/Page.tsx": base})
+    write(root, "web/Page.tsx", base + "\nexport const Fresh = () => {\n  return <div />;\n};\n")
+    assert tool(root, "survey", "--symbols") == 0
+    assert symbol_lines(capsys.readouterr().out, "web/Page.tsx") == ["+Fresh"]
+
+
+def test_survey_symbols_markdown_headings(tmp_path, capsys):
+    base = "# Guide\n\nIntro.\n\n## Setup\n\nOld steps.\n\n## Legacy\n\nGone soon.\n"
+    root = make_repo(tmp_path, {"docs/guide.md": base})
+    work = base.replace("Old steps.", "New steps.").replace("## Legacy\n\nGone soon.\n", "## Usage\n\nRun it.\n")
+    write(root, "docs/guide.md", work)
+    assert tool(root, "survey", "--symbols") == 0
+    assert symbol_lines(capsys.readouterr().out, "docs/guide.md") == ["~## Setup, +## Usage, -## Legacy"]
+
+
+def test_survey_symbols_line_endings_only_and_deleted(tmp_path, capsys):
+    root = make_repo(tmp_path, {"a.py": PY_BASE, "b.txt": "b\n"})
+    write(root, "a.py", PY_BASE, crlf=True)
+    (root / "b.txt").unlink()
+    assert tool(root, "survey", "--symbols") == 0
+    out = capsys.readouterr().out
+    assert symbol_lines(out, "a.py") == ["line endings only"]
+    assert symbol_lines(out, "b.txt") == ["deleted"]
+
+
+def test_survey_symbols_unparsable_python_falls_back_to_hunk_names(tmp_path, capsys):
+    base = "def alpha():\n" + "    x = 1\n" * 10
+    root = make_repo(tmp_path, {"bad.py": base})
+    lines = base.splitlines(keepends=True)
+    lines[8] = "    x = (\n"
+    write(root, "bad.py", "".join(lines))
+    assert tool(root, "survey", "--symbols") == 0
+    assert symbol_lines(capsys.readouterr().out, "bad.py") == ["working text does not parse; hunk names:", "~alpha"]
+
+
+def test_survey_paths_limit_and_plain_survey_has_no_symbols(tmp_path, capsys):
+    root = make_repo(tmp_path, {"a.py": "def a():\n    return 1\n", "b.py": "def b():\n    return 1\n"})
+    write(root, "a.py", "def a():\n    return 2\n")
+    write(root, "b.py", "def b():\n    return 2\n")
+    assert tool(root, "survey", "--symbols", "a.py") == 0
+    out = capsys.readouterr().out
+    assert symbol_lines(out, "a.py") == ["~a"]
+    assert "b.py" not in out
+    assert tool(root, "survey") == 0
+    assert symbol_lines(capsys.readouterr().out, "a.py") == []
+
+
+def test_pack_symbols_caps_names_and_width():
+    names = [f"+name_{i}" for i in range(12)] + ["~" + "x" * 80]
+    lines = stage.pack_symbols(names)
+    assert len(lines) <= stage.SYMBOL_MAX_LINES
+    assert lines[-1].endswith("+5 more")
+    assert all(len(ln) <= stage.SYMBOL_LINE_WIDTH + len(", +5 more") for ln in lines)

@@ -12,14 +12,15 @@ message, and wait for "next". Never run `git commit`, `git push`, `git stash`,
 
 ## "commit staging": plan
 
-1. `python tools/stage.py survey`: staged, modified, deleted and untracked
-   files with +/- lines and hunks, grouped by mtime and folder, and the new
-   `CHANGELOG.md` bullets, numbered. Read the diffs you need. Something already
-   staged: show it and ask whether it is batch 1. A file changed in the last
-   5 minutes: another session may be working; ask before taking it.
+1. `python tools/stage.py survey --symbols`: changed files with +/- lines and
+   hunks, by mtime and folder, what changed in each (defs, exports, headings:
+   `~changed +added -removed`), and the new `CHANGELOG.md` bullets, numbered.
+   Something already staged: ask whether it is batch 1. A file changed in the
+   last 5 minutes: another session may be working; ask before taking it.
 2. Group into batches, one change each (a feature, a fix, a refactor, a docs
-   pass). The bullets and file names are good clues. A file whose hunks serve
-   two batches is split (`python tools/stage.py hunks <file>` numbers them).
+   pass) from names, bullets and paths; open a full diff only where a file's
+   batch is still unclear. A file whose hunks serve two batches is split
+   (`python tools/stage.py hunks <file>` numbers them).
 3. Order so each commit stands alone: a migration or shared helper before its
    users, a renamed symbol with all its callers.
 4. Leave out, and list: secrets (the tool refuses them), scratch and build

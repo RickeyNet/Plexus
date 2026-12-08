@@ -8,7 +8,11 @@ the current directory, and ``--lock-timeout`` seconds, default 30):
 - ``survey``: staged, modified, deleted and untracked files with mtime, +/-
   lines and hunk count, grouped by mtime cluster (``--gap`` minutes) and top
   folder; the numbered new ``CHANGELOG.md`` bullets; warnings for an
-  ``index.lock`` and for files changed in the last 5 minutes.
+  ``index.lock`` and for files changed in the last 5 minutes. ``--symbols``
+  adds, per file, what changed: Python defs, classes (``Class.method``) and
+  UPPER_CASE constants by ``ast``; TS/JS exports and components, Markdown
+  headings, CSS selectors by regex; as ``~changed +added -removed``, ``(top)``
+  for code outside them, or ``line endings only``. ``survey [paths]`` limits it.
 - ``add <paths>``: whole files, deletions and untracked included
   (``git add -A``); secrets (``.env``, ``*.pem``, ``*.key``, ``credentials.json``,
   ``settings.local.json``...) are refused unless ``--force``.
@@ -37,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import copy
 import difflib
 import hashlib
 import os
@@ -745,6 +750,214 @@ def verify(repo: Repo, export: Path | None = None, synced: bool = False) -> int:
     return 1 if errors else 0
 
 
+# ── symbols (survey --symbols) ─────────────────────────────────────────────
+
+TOP = "(top)"  # text outside any named block: imports, module code, a preamble
+SYMBOL_MAX_NAMES = 8
+SYMBOL_NAME_WIDTH = 40
+SYMBOL_LINE_WIDTH = 100
+SYMBOL_MAX_LINES = 3
+SYMBOL_MAX_BYTES = 2_000_000
+_PY_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+_PY_CONST = re.compile(r"[A-Z][A-Z0-9_]*")
+_PY_HUNK_NAME = re.compile(r"\b(?:def|class)\s+(\w+)")
+_TS_NAME = r"([\w$]+)"
+_TS_DECL = re.compile(
+    r"export\s+(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?"
+    rf"(?:function\*?\s*{_TS_NAME}|(?:const|let|var)\s+{_TS_NAME}|(?:interface|type|enum|class|namespace)\s+{_TS_NAME})"
+    rf"|(?:async\s+)?function\*?\s*{_TS_NAME}|(?:abstract\s+)?class\s+{_TS_NAME}|(?:interface|type|enum)\s+{_TS_NAME}"
+    rf"|const\s+{_TS_NAME}\s*(?::[^=]*)?=\s*(?:async\s*)?(?:\(|function\b|<|[\w$]+\s*=>)"
+)
+_TS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+_MD_HEADING = re.compile(r"(#{1,6})\s+(.*?)\s*#*\s*$")
+
+
+def index_blobs(repo: Repo, paths: list[str]) -> dict[str, bytes | None]:
+    """The stage-0 index text of each path (None: not in the index), in one ``cat-file --batch``."""
+    if not paths:
+        return {}
+    data = repo.run("cat-file", "--batch", input="".join(f":{p}\n" for p in paths).encode("utf-8")).stdout
+    out: dict[str, bytes | None] = {}
+    pos = 0
+    for path in paths:
+        end = data.index(b"\n", pos)
+        header = data[pos:end]
+        pos = end + 1
+        if header.endswith(b" missing") or header.endswith(b" ambiguous"):
+            out[path] = None
+            continue
+        size = int(header.rsplit(b" ", 1)[1])
+        out[path] = data[pos : pos + size]
+        pos += size + 1
+    return out
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def _add(out: dict[str, str], name: str, text: str) -> None:
+    # A name defined twice (a property setter, an overload) keeps both bodies.
+    out[name] = out[name] + _digest(text) if name in out else _digest(text)
+
+
+def py_symbols(text: str) -> dict[str, str] | None:
+    """Qualified def/class names and UPPER_CASE module constants -> a digest of
+    their own code (nested defs left out, so a changed method does not mark its
+    class); TOP holds the rest of the module. None: the text does not parse."""
+    try:
+        tree = ast.parse(text)
+    except SyntaxError, ValueError:
+        return None
+    out: dict[str, str] = {}
+    top: list[ast.stmt] = []
+
+    def visit(body: list[ast.stmt], prefix: str) -> None:
+        for node in body:
+            if isinstance(node, _PY_DEFS):
+                name = prefix + node.name
+                shell = copy.copy(node)
+                shell.body = [n for n in node.body if not isinstance(n, _PY_DEFS)]
+                _add(out, name, ast.dump(shell))
+                visit(node.body, name + ".")
+            elif not prefix:
+                targets = node.targets if isinstance(node, ast.Assign) else []
+                if isinstance(node, ast.AnnAssign):
+                    targets = [node.target]
+                names = [t.id for t in targets if isinstance(t, ast.Name) and _PY_CONST.fullmatch(t.id)]
+                for name in names:
+                    _add(out, name, ast.dump(node))
+                if not names:
+                    top.append(node)
+
+    visit(tree.body, "")
+    out[TOP] = _digest("\n".join(ast.dump(n) for n in top))
+    return out
+
+
+def _blocks(lines: list[str], starts: list[tuple[int, str]]) -> dict[str, str]:
+    """name -> digest of its lines up to the next name; TOP: the lines before the first."""
+    out = {TOP: _digest("\n".join(lines[: starts[0][0] if starts else len(lines)]))}
+    for (i, name), (j, _next) in zip(starts, [*starts[1:], (len(lines), "")], strict=True):
+        key, n = name, 2
+        while key in out:  # a repeated heading or selector: number the later ones
+            key, n = f"{name} ({n})", n + 1
+        out[key] = _digest("\n".join(lines[i:j]))
+    return out
+
+
+def ts_symbols(text: str) -> dict[str, str]:
+    lines = text.split("\n")
+    starts = []
+    for i, line in enumerate(lines):
+        m = _TS_DECL.match(line)
+        name = next((g for g in m.groups() if g), None) if m else None
+        if name:
+            starts.append((i, name))
+    return _blocks(lines, starts)
+
+
+def md_symbols(text: str) -> dict[str, str]:
+    lines = text.split("\n")
+    starts = []
+    fence = False
+    for i, line in enumerate(lines):
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        m = None if fence else _MD_HEADING.match(line)
+        if m:
+            starts.append((i, f"{m.group(1)} {m.group(2)}"))
+    return _blocks(lines, starts)
+
+
+def css_symbols(text: str) -> dict[str, str]:
+    lines = text.split("\n")
+    starts = [(i, ln.strip()[:-1].strip()) for i, ln in enumerate(lines) if ln.rstrip().endswith("{")]
+    return _blocks(lines, starts)
+
+
+def compare_symbols(old: dict[str, str], new: dict[str, str]) -> list[str]:
+    """``~changed``, ``+added``, ``-removed`` names (changed first: capped output keeps them), in file order."""
+    added = [f"+{k}" for k in new if k not in old and k != TOP]
+    changed = [f"~{k}" for k in new if k in old and old[k] != new[k]]
+    removed = [f"-{k}" for k in old if k not in new and k != TOP]
+    return changed + added + removed
+
+
+def pack_symbols(tokens: list[str]) -> list[str]:
+    """At most SYMBOL_MAX_NAMES short names on at most SYMBOL_MAX_LINES lines; the rest as ``+N more``."""
+    names = [t if len(t) <= SYMBOL_NAME_WIDTH else t[: SYMBOL_NAME_WIDTH - 3] + "..." for t in tokens]
+    lines: list[str] = []
+    shown = 0
+    for name in names[:SYMBOL_MAX_NAMES]:
+        if lines and len(lines[-1]) + 2 + len(name) <= SYMBOL_LINE_WIDTH:
+            lines[-1] += ", " + name
+        elif len(lines) < SYMBOL_MAX_LINES:
+            lines.append(name)
+        else:
+            break
+        shown += 1
+    if shown < len(names):
+        lines[-1] += f", +{len(names) - shown} more"
+    return lines
+
+
+def _hunk_names(repo: Repo, path: str) -> list[str]:
+    """Function and class names from the file's hunk headers and changed def lines."""
+    names: list[str] = []
+    for fd in parse_diff(repo.run(*DIFF_ARGS, "--", path).stdout):
+        for hunk in fd.hunks:
+            for text in (hunk.tail.decode("utf-8", "replace"), *hunk.changed()):
+                names += [n for n in _PY_HUNK_NAME.findall(text) if n not in names]
+    return [f"~{n}" for n in names]
+
+
+def file_symbols(repo: Repo, path: str, status: str, index: bytes | None) -> list[str]:
+    """One to three lines saying what changed in ``path`` (empty: nothing to add to the counts)."""
+    if status == "D":
+        return ["deleted"]
+    file = repo.root / path
+    try:
+        work = file.read_bytes() if file.is_file() else None
+    except OSError:
+        work = None
+    if work is None:
+        return []
+    old_raw = index or b""
+    if b"\0" in work[:8000] or b"\0" in old_raw[:8000]:
+        return ["binary"]
+    if max(len(work), len(old_raw)) > SYMBOL_MAX_BYTES:
+        return ["large file: not parsed"]
+    old, new = (
+        old_raw.decode("utf-8", "replace").replace("\r\n", "\n"),
+        work.decode("utf-8", "replace").replace("\r\n", "\n"),
+    )
+    if index is not None and old == new:
+        return ["line endings only" if old_raw != work else "no text change"]
+    name = path.rsplit("/", 1)[-1].lower()
+    tokens: list[str] = []
+    if name.endswith((".py", ".pyi")):
+        new_syms = py_symbols(new)
+        old_syms = py_symbols(old) if index is not None else {}
+        if new_syms is None or old_syms is None:
+            side = "working" if new_syms is None else "index"
+            fallback = _hunk_names(repo, path) if index is not None else []
+            if not fallback:
+                return [f"{side} text does not parse"]
+            return [f"{side} text does not parse; hunk names:", *pack_symbols(fallback)]
+        tokens = compare_symbols(old_syms, new_syms)
+    elif name.endswith(_TS_SUFFIXES):
+        tokens = compare_symbols(ts_symbols(old) if index is not None else {}, ts_symbols(new))
+    elif name.endswith((".md", ".markdown")):
+        tokens = compare_symbols(md_symbols(old) if index is not None else {}, md_symbols(new))
+        if path == CHANGELOG:
+            count = len(changelog_items(changelog_plan(old_raw, work)[1]))
+            tokens.insert(0, f"{count} new bullet(s), listed below")
+    elif name.endswith(".css"):
+        tokens = compare_symbols(css_symbols(old) if index is not None else {}, css_symbols(new))
+    return pack_symbols(tokens) if tokens else []
+
+
 # ── survey ─────────────────────────────────────────────────────────────────
 
 
@@ -756,14 +969,15 @@ def numstat(repo: Repo, *args: str) -> dict[str, tuple[str, str]]:
     return out
 
 
-def survey(repo: Repo, gap_minutes: float) -> None:
+def survey(repo: Repo, gap_minutes: float, symbols: bool = False, paths: list[str] | None = None) -> None:
     lock = repo.lock_path()
     if lock.exists():
         print(f"warning: {lock} exists: another git process or session is writing the index")
-    entries = status_entries(repo)
-    staged_stat = numstat(repo, "--cached")
-    work_stat = numstat(repo)
-    hunks = {fd.path: len(fd.hunks) for fd in parse_diff(repo.run(*DIFF_ARGS).stdout)}
+    limit = ["--", *(repo.rel(p) for p in paths)] if paths else []
+    entries = status_entries(repo, *limit[1:])
+    staged_stat = numstat(repo, "--cached", *limit)
+    work_stat = numstat(repo, *limit)
+    hunks = {fd.path: len(fd.hunks) for fd in parse_diff(repo.run(*DIFF_ARGS, *limit).stdout)}
     staged = [(xy[0], p) for xy, p in entries if xy[0] not in " ?"]
     print(f"staged ({len(staged)}):")
     for x, p in staged:
@@ -787,6 +1001,7 @@ def survey(repo: Repo, gap_minutes: float) -> None:
     undated = [r for r in rows if r[0] is None]
     if undated:
         groups.append(undated)
+    index = index_blobs(repo, [p for _t, s, p in rows if s != "D"]) if symbols else {}
     print(f"unstaged ({len(rows)}) in {len(groups)} group(s), gap > {gap_minutes:g} min:")
     for n, group in enumerate(groups, 1):
         times = [t for t, _s, _p in group if t]
@@ -807,7 +1022,11 @@ def survey(repo: Repo, gap_minutes: float) -> None:
                     a, r = work_stat.get(p, ("?", "?"))
                     detail = f"+{a} -{r}" + (f"  {hunks[p]} hunks" if hunks.get(p) else "")
                 print(f"    {s} {p}  {detail}" + (f"  {_clock(t)}" if t else ""))
-    print_changelog_items(repo)
+                if symbols:
+                    for line in file_symbols(repo, p, s, index.get(p)):
+                        print(f"        {line}")
+    if not paths or any(p == CHANGELOG for _xy, p in entries):
+        print_changelog_items(repo)
     if recent:
         print(f"warning: changed in the last {RECENT_SECONDS // 60} min (another session may be working):")
         for p in recent:
@@ -857,6 +1076,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("survey", parents=[common], help="list the work to split")
     p.add_argument("--gap", type=float, default=30.0, help="minutes between mtime groups")
+    p.add_argument(
+        "--symbols", action="store_true", help="per file: functions, classes, exports, headings added/changed/removed"
+    )
+    p.add_argument("paths", nargs="*", help="survey only these paths")
     p = sub.add_parser("add", parents=[common], help="stage whole files")
     p.add_argument("paths", nargs="+")
     p.add_argument("--force", action="store_true", help="stage paths that look like secrets")
@@ -887,7 +1110,7 @@ def build_parser() -> argparse.ArgumentParser:
 def run(args: argparse.Namespace) -> int:
     repo = open_repo(args.repo, args.lock_timeout)
     if args.cmd == "survey":
-        survey(repo, args.gap)
+        survey(repo, args.gap, args.symbols, args.paths)
     elif args.cmd == "add":
         add_paths(repo, args.paths, args.force)
     elif args.cmd == "hunks":
