@@ -133,7 +133,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:get_annotations_api` uses `get_annotations_in_range` · `GET /api/annotations` ← `api/dashboard.ts:useAnnotations` (used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_audit_events_for_deployment` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/shared.py:_audit` uses `add_audit_event`
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+58)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+59)
 
 ## `audit_findings`
 
@@ -176,7 +176,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - (+20 files)
 - Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
 - Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
-- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+29)
+- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+30)
 
 ## `autonomous_systems`
 

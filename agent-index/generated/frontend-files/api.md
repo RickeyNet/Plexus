@@ -71,7 +71,7 @@
 - `securityEvents.ts`: Security events: the intrusion detection (Suricata) alerts integrations read from a device, today OPNsense firewalls.
 - `serverAgents.ts`: exports DockerReading, MdArray, StorageReading, SmartReading, AgentSummary, AgentDetail, AgentCredential, useServerAgents, useServerAgent, useChangeServerAgent
 - `serviceMonitoring.ts`: Synthetic probes, services and path tests: API types and hooks.
-- `settings.ts` **[large: ~1k lines]**: exports FeatureVisibilityEntry, FeatureVisibility, AdminCapabilities, AdminUser, ObjectScope, InventoryScopeGrant, AccessGroup, LoginRules, RadiusConfig, TacacsConfig (+128)
+- `settings.ts` **[large: ~1k lines]**: exports FeatureVisibilityEntry, FeatureVisibility, AdminCapabilities, AdminUser, ObjectScope, InventoryScopeGrant, AccessGroup, LoginRules, RadiusConfig, TacacsConfig (+131)
 - `software.ts`: Software version tracker API - the versions every tracked device runs, their spread per platform, the advisories they are checked against,…
 - `softwareEol.ts`: Software end of life per release series - the status of the series a tracked device runs (carried by the software overview), and the admini…
 - `sourceImport.ts`: exports DeviceCapabilities, ExistingHost, ImportableDevice, ImportableDevices, ImportDevicesRequest, ImportSkipped, ImportDevicesResult, useImportableDevices, useImportSourceDevices

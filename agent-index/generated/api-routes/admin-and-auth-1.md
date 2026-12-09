@@ -21,6 +21,7 @@ Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens,
 - `GET /api/admin/listener-sources` → `admin_get_listener_sources` · deps: `require_admin`
 - `GET /api/admin/login-rules` → `admin_get_login_rules` · deps: `require_admin`
 - `GET /api/admin/notification-channels` → `admin_list_notification_channels` · deps: `require_admin`
+- `GET /api/admin/public-url` → `admin_get_public_url` · deps: `require_admin`
 - `GET /api/admin/security-check` → `admin_security_check` · deps: `require_admin`
 - `GET /api/admin/siem-sinks` → `admin_list_siem_sinks` · deps: `require_admin`
 - `GET /api/admin/syslog-config` → `admin_get_syslog_config` · deps: `require_admin`
@@ -43,6 +44,7 @@ Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens,
 - `PUT /api/admin/login-rules` → `admin_update_login_rules` · deps: `require_admin`
 - `PUT /api/admin/notification-channels-defaults` → `admin_set_notification_defaults` · deps: `require_admin`
 - `PUT /api/admin/notification-channels/{channel_id}` → `admin_update_notification_channel` · deps: `require_admin`
+- `PUT /api/admin/public-url` → `admin_set_public_url` · deps: `require_admin`
 - `PUT /api/admin/siem-sinks/{sink_id}` → `admin_update_siem_sink` · deps: `require_admin`
 - `PUT /api/admin/syslog-config` → `admin_update_syslog_config` · deps: `require_admin`
 - `PUT /api/admin/users/{user_id}/groups` → `admin_set_user_groups` · deps: `require_admin`
@@ -174,12 +176,3 @@ Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens,
 - `GET /api/secret-variables` → `list_secret_variables` · deps: `require_auth`
 - `POST /api/secret-variables` → `create_secret_variable` · deps: `require_auth`
 - `PUT /api/secret-variables/{var_id}` → `update_secret_variable` · deps: `require_auth`
-
-## netcontrol/routes/secrets_providers.py
-
-- `DELETE /api/secrets-providers/{provider_id}` → `delete_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
-- `GET /api/secrets-providers/{provider_id}` → `get_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
-- `GET /api/secrets-providers` → `list_providers` · deps: `require_auth`, `require_feature_method('secrets-providers')`
-- `POST /api/secrets-providers/{provider_id}/test` → `test_reference` · deps: `require_auth`, `require_feature_method('secrets-providers')`
-- `POST /api/secrets-providers` → `create_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
-- `PUT /api/secrets-providers/{provider_id}` → `update_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`

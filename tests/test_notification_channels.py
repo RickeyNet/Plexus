@@ -305,6 +305,16 @@ def test_build_email_headers_and_body():
     assert msg["From"] == "alerts@x.com"
     assert msg["To"] == "a@y.com, b@y.com"
     assert "CPU utilization at 99%" in msg.get_content()
+    assert f"Host:      core-sw1 (id {_ALERT['host_id']})" in msg.get_content()
+
+
+def test_build_email_of_an_alert_without_a_host_names_no_id():
+    cfg = nc.sanitize_channel(
+        {"id": "e", "type": "email", "smtp_host": "h", "mail_from": "plexus@example.com", "mail_to": "noc@example.com"}
+    )
+    msg = nc.build_email({**_ALERT, "host_id": None, "hostname": "Site-A"}, cfg)
+    assert "Host:      Site-A\n" in msg.get_content()
+    assert "(id" not in msg.get_content()
 
 
 # ── Severity floor ───────────────────────────────────────────────────────────

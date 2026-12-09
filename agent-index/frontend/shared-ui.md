@@ -152,5 +152,5 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 
 - Grep `src/components`, `src/lib` and the page folder you are in; then check `src/api` for an existing hook.
 - Page-local helpers used by a second page move to `lib/` (logic) or `components/` (UI), imported by both.
-- Name clash: two different `TextField` components exist, `pages/Settings/FormFields.tsx` (Settings `FormRow` grid)
-  and `pages/Circuits/parts.tsx` (`max`, `multiline`, `error`); import the one whose props you need, by path.
+- Name clash: two different `TextField` components exist, `pages/Settings/FormFields.tsx` (Settings `FormRow` grid,
+  `wide`, `error`) and `pages/Circuits/parts.tsx` (`max`, `multiline`, `error`); import the one whose props you need, by path.

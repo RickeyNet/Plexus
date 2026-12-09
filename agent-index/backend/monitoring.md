@@ -25,7 +25,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Listener allowlist / rate limit | `netcontrol/listener_sources.py` (`SourceGuard`, `GUARDS`) |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
-| Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), `netcontrol/chatops/notify.py` |
+| Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), `netcontrol/chatops/notify.py`; links in alert text: `netcontrol/public_url.py` (`absolute_url`, admin setting `public_url`) |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events) |
 | Maintenance windows | `netcontrol/routes/maintenance_windows.py`, `routes/db/maintenance.py` |
 | Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_protocol.py`, `remote_pollers.py` (central split + `poller_offline`), `netcontrol/routes/remote_pollers.py` |

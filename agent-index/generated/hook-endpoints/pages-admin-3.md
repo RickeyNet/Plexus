@@ -41,6 +41,8 @@ Modules imported mostly by `pages-admin` files (part 3 of 4). Each exported `src
 - `useDeleteNotificationChannel`: `DELETE /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_delete_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useTestNotificationChannel`: `POST /api/admin/notification-channels/{id}/test` → `netcontrol/routes/admin.py:admin_test_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useSetNotificationDefaults`: `PUT /api/admin/notification-channels-defaults` → `netcontrol/routes/admin.py:admin_set_notification_defaults` · used by `pages/Settings/NotificationsTab.tsx`
+- `usePublicUrl`: `GET /api/admin/public-url` → `netcontrol/routes/admin.py:admin_get_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
+- `useUpdatePublicUrl`: `PUT /api/admin/public-url` → `netcontrol/routes/admin.py:admin_set_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
 - `useUpdateFeatureVisibility`: `PUT /api/admin/feature-visibility` → `netcontrol/routes/admin.py:admin_update_feature_visibility` · used by `pages/Settings/FeaturesTab.tsx`
 - `useTopologyDiscoveryConfig`: `GET /api/admin/topology-discovery` → `netcontrol/routes/topology.py:admin_get_topology_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`
 - `useUpdateTopologyDiscoveryConfig`: `PUT /api/admin/topology-discovery` → `netcontrol/routes/topology.py:admin_update_topology_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`

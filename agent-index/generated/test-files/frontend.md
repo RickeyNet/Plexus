@@ -269,6 +269,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `McpTokenExpiryModal.test.tsx`
 - `McpTokenModal.test.tsx`
 - `OsCveFeedStatus.test.tsx`
+- `PublicUrlSection.test.tsx`
 - `RemotePollersSection.test.tsx`
 - `SecretsProvidersTab.test.tsx`
 - `SecurityCheckTab.test.tsx`

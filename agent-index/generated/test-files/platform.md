@@ -33,6 +33,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_perf_batch.py`: Unit tests for the performance-batch helpers:
 - `test_postgres_backend.py`: Postgres backend round-trips through the real database facade.
 - `test_postgres_compat.py`: Unit tests for the Postgres compat layer that don't need a real database.
+- `test_public_url.py`: The public base URL (``netcontrol/public_url.py``): which values the check accepts and how it writes them, ``absolute_url``, the stored set…
 - `test_report_definition_delete.py`: A saved report definition is listed for every user with ``reports`` and deleted only by the user who saved it or by an admin.
 - `test_reporting_network_docs.py`: Network documentation reporting tests.
 - `test_reports_write_level.py`: ``reports`` shows reports, the audit and billing; ``reports.write`` starts audit runs, changes audit schedules and overrides and changes bi…

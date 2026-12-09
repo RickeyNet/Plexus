@@ -31,6 +31,7 @@ import {
   TestResultBadge,
 } from './DeliveryTargets';
 import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
+import { PublicUrlSection } from './PublicUrlSection';
 import { AutoSaveNote } from './SaveBar';
 import type { FormStatus } from './StatusLine';
 import { isDirty } from './unsaved-context';
@@ -447,6 +448,8 @@ export function NotificationsTab() {
           </TargetTestsProvider>
         </>
       )}
+
+      <PublicUrlSection />
 
       {editor && (
         <ChannelEditor

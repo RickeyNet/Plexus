@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ExternalReferenceBody, ReferencedRow } from '@/lib/secretsProviders';
 
 import { apiRequest } from './client';
+import { detailRequest } from './customData';
 import { useInventoryGroups } from './inventory';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -1016,6 +1017,34 @@ export function useSetNotificationDefaults() {
         { method: 'PUT', body: { default_channel_ids } },
       ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+// ── Public base URL (links in alert messages) ───────────────────────────────
+
+export interface PublicUrlSetting {
+  /** `scheme://host[:port]` as the server stored it; '' when unset. */
+  base_url: string;
+}
+
+/** Admin-only. The address alert emails and chat messages build their links on. */
+export function usePublicUrl() {
+  return useQuery<PublicUrlSetting>({
+    queryKey: ['admin', 'public-url'],
+    queryFn: ({ signal }) => apiRequest('/admin/public-url', { signal }),
+  });
+}
+
+/**
+ * Saves the public base URL ('' clears it). A refused value fails with the
+ * server's reason as the error's message (`detailRequest`).
+ */
+export function useUpdatePublicUrl() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (base_url: string) =>
+      detailRequest<PublicUrlSetting>('/admin/public-url', { method: 'PUT', body: { base_url } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'public-url'] }),
   });
 }
 

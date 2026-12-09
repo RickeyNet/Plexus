@@ -82,6 +82,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `poe_health.py`: Power over Ethernet state read by the monitoring poll.
 - `poll_schedule.py`: Per-host monitoring poll intervals and the scheduler's "which hosts are due".
 - `prefix_index.py`: Longest-prefix matching over a set of IP networks.
+- `public_url.py`: The public base URL: the address people open Plexus at.
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
 - `remote_poller.py`: The remote polling agent (docs/remote-pollers.md).
 - `remote_poller_protocol.py`: The remote poller API, version 1: shared names, limits and the checks of what crosses it (docs/remote-pollers.md, docs/api-reference.md).

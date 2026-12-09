@@ -35,6 +35,8 @@ or via the admin API:
 | DELETE | `/api/admin/notification-channels/{id}`           | Delete a channel                     |
 | POST   | `/api/admin/notification-channels/{id}/test`      | Deliver a synthetic probe alert      |
 | PUT    | `/api/admin/notification-channels-defaults`       | Set the default channel set          |
+| GET    | `/api/admin/public-url`                           | The [public base URL](#public-base-url) (`base_url`, `""` when unset) |
+| PUT    | `/api/admin/public-url`                           | Set it (`{"base_url": ...}`), or clear it with `""` |
 
 Secrets (SMTP password, PagerDuty routing key, webhook auth value, relay token) are masked
 as `••••••••` in API responses; submit the mask to keep the stored value.
@@ -66,6 +68,34 @@ inventory host as a monitoring alert, otherwise straight to the default
 channel set. See [meraki-alerts.md](meraki-alerts.md). Cato alerts from the
 events feed (alert type `vendor_alert`) are delivered the same way; see
 [cato-alerts.md](cato-alerts.md).
+
+### Public base URL
+
+Some alerts carry a link to the Plexus page that shows them; today the AP
+planner's alert of new access points does ("AP Planner:
+/network-tools/ap-planner?site=3&floor=4"). Plexus does not know the
+address people open it at, so by default that link is an in-app path,
+which a mail or chat client cannot open. Set **Public base URL** under
+**Settings → Notifications** (section **Links in alerts**, admin only) to
+that address, such as `https://plexus.example.com`, and the links become
+absolute: "AP Planner:
+https://plexus.example.com/network-tools/ap-planner?site=3&floor=4".
+
+- The value is an `http` or `https` address: a host name (letters,
+  digits, dots and hyphens; an international name in its `xn--` form) or
+  an IP address, and an optional port. It cannot hold a user name or
+  password, a path (Plexus is served from `/` only), a query or a
+  fragment, spaces or control characters, and is at most 255 characters.
+  A trailing `/` is dropped and the scheme and host are stored in lower
+  case. A refused value shows its reason under the field (`400` from the
+  API).
+- Empty (the default) sends in-app paths, as before.
+- Plexus never takes this address from a request's `Host` or forwarded
+  headers, so a caller cannot choose the links in outbound mail. It only
+  writes the address into message text; it never connects to it.
+- An alert keeps the text it was raised with; a change applies to alerts
+  raised or updated afterwards.
+- A save is audited (`system` / `public_url.update`).
 
 ### Matrix and Session alert relays
 

@@ -4,6 +4,15 @@
 
 Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 2 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/secrets_providers.py
+
+- `DELETE /api/secrets-providers/{provider_id}` → `delete_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+- `GET /api/secrets-providers/{provider_id}` → `get_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+- `GET /api/secrets-providers` → `list_providers` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+- `POST /api/secrets-providers/{provider_id}/test` → `test_reference` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+- `POST /api/secrets-providers` → `create_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+- `PUT /api/secrets-providers/{provider_id}` → `update_provider` · deps: `require_auth`, `require_feature_method('secrets-providers')`
+
 ## netcontrol/routes/tool_history.py
 
 - `DELETE /api/topology/history/{kind}/{entry_id}` → `delete_tool_history` · deps: `require_auth`, `require_feature('topology')`

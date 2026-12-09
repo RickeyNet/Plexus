@@ -546,9 +546,11 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     msg["Date"] = formatdate(localtime=True)
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
+    # An alert of no inventory host (a vendor site, a floor-plan site) has no id.
+    host_id = f" (id {alert['host_id']})" if alert.get("host_id") is not None else ""
     lines = [
         f"Severity:  {sev}",
-        f"Host:      {host} (id {alert.get('host_id', '?')})",
+        f"Host:      {host}{host_id}",
         f"Metric:    {alert.get('metric', '')}",
         f"Type:      {alert.get('alert_type', '')}",
     ]

@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from routes.secret_resolver import referenced_secret_names, schema_secret_references, secret_rule
 
 import netcontrol.routes.state as state
-from netcontrol import account_rules, idle_accounts, lab_images, ldap_recheck, listener_sources, oidc, saml
+from netcontrol import account_rules, idle_accounts, lab_images, ldap_recheck, listener_sources, oidc, public_url, saml
 from netcontrol.job_inputs import is_open_rule
 from netcontrol.mcp import auth as mcp_auth
 from netcontrol.object_scope import scope_for_user
@@ -397,6 +397,13 @@ class NotificationDefaultsRequest(BaseModel):
     """The set of channels used for alerts not tied to a user rule."""
 
     default_channel_ids: list[str] = Field(default_factory=list)
+
+
+class PublicUrlRequest(BaseModel):
+    """The public base URL alert messages build their links on; empty
+    clears it. Checked by ``public_url.normalize`` (400 with its reason)."""
+
+    base_url: str = Field(default="", max_length=2048)
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -2145,6 +2152,36 @@ async def admin_test_notification_channel(channel_id: str, request: Request):
         correlation_id=_corr_id(request),
     )
     return result
+
+
+# ── Public base URL (links in alert messages) ──────────────────────────────
+
+
+@router.get("/api/admin/public-url")
+async def admin_get_public_url():
+    """The address people open Plexus at, which alert emails and chat
+    messages build their links on (``netcontrol/public_url.py``); empty
+    when unset."""
+    return {"base_url": await public_url.load_base_url()}
+
+
+@router.put("/api/admin/public-url")
+async def admin_set_public_url(body: PublicUrlRequest, request: Request):
+    """Set the public base URL, or clear it with an empty value. 400 with
+    the reason when it is not a usable site address."""
+    try:
+        saved = await public_url.save_base_url(body.base_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    session = _get_session(request)
+    await _audit(
+        "system",
+        "public_url.update",
+        user=session["user"] if session else "",
+        detail=f"base_url={saved or '(unset)'}",
+        correlation_id=_corr_id(request),
+    )
+    return {"base_url": saved}
 
 
 @router.post("/api/admin/retention/cleanup-now")

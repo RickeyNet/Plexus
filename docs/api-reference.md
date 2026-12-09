@@ -613,6 +613,14 @@ Near-real-time alerts read from a vendor's API feed, in one vendor-neutral store
 | PUT    | `/api/monitoring/vendor-alerts/{provider}/settings` | Admin, audited. Any of `poll_enabled`, `interval_seconds` (30 to 3600), `excluded_sources` (source ids not read), `open_ttl_hours` (1 to 720: a one-shot alert closes after this long), `security_events` (store the feed's IPS events as security events), `disabled_parts` (the part keys switched off; unknown keys are dropped; a part switched off resolves its open alerts at the next poll). Returns the same body as GET |
 | POST   | `/api/monitoring/vendor-alerts/{provider}/poll` | Admin, audited. Read every source of the feed now, ignoring back-off and the poll switch (a source another app worker is reading is skipped); returns per-source results |
 
+### Public base URL
+The address people open Plexus at, which alert messages build their links on (today the AP planner's `ap_needs_location` alert); never taken from a request's headers. See [alert-notification-channels.md](alert-notification-channels.md#public-base-url).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/admin/public-url` | Admin. `{"base_url"}`: `scheme://host[:port]`, `""` when unset |
+| PUT    | `/api/admin/public-url` | Admin, audited (`system` / `public_url.update`). `{"base_url"}`: an `http` or `https` address with a host name or IP address and an optional port; no user name or password, path, query, fragment, spaces or control characters; at most 255 characters. A trailing `/` is dropped and the scheme and host are lower-cased; `""` clears it. Returns the stored `{"base_url"}`; `400` with the reason when refused |
+
 ### Security events
 The security events integrations read from a device, today the intrusion detection (Suricata) alerts of OPNsense firewalls. Stored and alerted on the server; see [opnsense-topology.md](opnsense-topology.md#ids-alerts) and [monitoring.md](monitoring.md#security).
 
