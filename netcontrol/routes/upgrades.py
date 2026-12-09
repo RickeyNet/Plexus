@@ -58,6 +58,7 @@ from netcontrol.object_scope import (
     scoped,
     ws_scope,
 )
+from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.device_config import store_device_config
 from netcontrol.routes.shared import (
     FILE_UPLOAD_OPENAPI,
@@ -402,18 +403,8 @@ def _validate_cli_inputs(image_name: str, dest_path: str) -> str | None:
     return None
 
 
-# ── Late-binding auth dependencies (injected by app.py) ──────────────────────
-# Route-level auth comes from app.py's include_router dependencies; only the
-# WebSocket session check needs a late-bound callable here.
-
-_verify_session_token = None
-_get_user_features = None
-
-
-def init_upgrades(verify_session_token=None, get_user_features_fn=None):
-    global _verify_session_token, _get_user_features
-    _verify_session_token = verify_session_token
-    _get_user_features = get_user_features_fn
+def init_upgrades():
+    """Called by app.py at start: make the software images folder."""
     try:
         _ensure_software_images_dir()
     except OSError:
@@ -679,7 +670,9 @@ class CampaignUpdate(BaseModel):
 
 
 class CampaignPhaseRequest(BaseModel):
-    phase: str  # "prestage", "transfer", "activate", "verify", "verify_prestage" (check status)
+    # "prestage", "transfer", "activate", "verify", "verify_prestage" (check
+    # status) or "cpld" (Firmware (CPLD), after Verify; run now only).
+    phase: str
     device_ids: list[int] = []  # empty = all devices in campaign
     scheduled_at: datetime | None = None  # optional future UTC/offset datetime (activate only)
 
@@ -696,7 +689,7 @@ _campaign_sockets_lock = asyncio.Lock()
 _running_campaigns: dict[int, asyncio.Task] = {}
 _running_campaign_operations: dict[int, int] = {}
 
-_SUPPORTED_PHASES = ("prestage", "transfer", "activate", "verify", "verify_prestage")
+_SUPPORTED_PHASES = ("prestage", "transfer", "activate", "verify", "verify_prestage", "cpld")
 _PHASE_STATUS_KEY = {
     "prestage": "prestage_status",
     "transfer": "transfer_status",
@@ -706,6 +699,7 @@ _PHASE_STATUS_KEY = {
     # a read-only check whose verdict lands in the transfer column, or in
     # every column when the device already runs the target version.
     "verify_prestage": "transfer_status",
+    "cpld": "cpld_status",
 }
 _PHASE_LABEL = {
     "prestage": "Prestage",
@@ -713,6 +707,7 @@ _PHASE_LABEL = {
     "activate": "Activate",
     "verify": "Verify",
     "verify_prestage": "Check Status",
+    "cpld": "Firmware (CPLD)",
 }
 
 
@@ -958,7 +953,8 @@ def _derive_stale_phase_status(phase: str, devices: list[dict]) -> str:
     if total == 0:
         return f"{phase}_failed"
 
-    completed = sum(1 for d in devices if d.get(key) == "completed")
+    # A device the phase does not apply to ("skipped") counts as done.
+    completed = sum(1 for d in devices if d.get(key) in ("completed", "skipped"))
     failed = sum(1 for d in devices if d.get(key) == "failed")
     cancelled = sum(1 for d in devices if d.get(key) == "cancelled")
 
@@ -2022,7 +2018,7 @@ async def upgrade_websocket(ws: WebSocket, campaign_id: int):
     if not user:
         await ws.close(code=4001, reason="Unauthorized")
         return
-    features = await _get_user_features(user) if _get_user_features else []
+    features = await _get_user_features(user)
     if user.get("role") != "admin" and "upgrades" not in features:
         await ws.close(code=4001, reason="Unauthorized")
         return
@@ -2188,7 +2184,21 @@ async def _run_phase(
                             status_keys=(status_key,),
                         )
                         return
-                if await apc_upgrade.is_ups_device(dev):
+                if phase == "cpld":
+                    # Supervisor CPLD: never handed to the UPS flow.
+                    if await apc_upgrade.is_ups_device(dev):
+                        await _cpld_finish(
+                            campaign_id,
+                            dev["id"],
+                            dev["ip_address"],
+                            "skipped",
+                            "Skipped - not applicable: a UPS has no supervisor CPLD",
+                            "info",
+                            "cpld_not_applicable",
+                        )
+                    else:
+                        await _device_cpld(campaign_id, dev, credentials, image_map, options)
+                elif await apc_upgrade.is_ups_device(dev):
                     # APC Smart-UPS: same phases through the NMC CLI + SCP.
                     await apc_upgrade.run_device_phase(phase, campaign_id, dev, credentials, image_map, options)
                 elif phase == "prestage":
@@ -2238,6 +2248,7 @@ async def _run_phase(
     failed = sum(1 for d in all_devs if d.get(status_key) == "failed")
     cancelled = sum(1 for d in all_devs if d.get(status_key) == "cancelled")
     completed = sum(1 for d in all_devs if d.get(status_key) == "completed")
+    skipped = sum(1 for d in all_devs if d.get(status_key) == "skipped")
     total = len(all_devs)
 
     await db.update_upgrade_campaign(campaign_id, status=final_status)
@@ -2260,7 +2271,8 @@ async def _run_phase(
         campaign_id,
         None,
         level,
-        f"{phase_name} phase complete: {completed}/{total} succeeded, {failed} failed, {cancelled} cancelled",
+        f"{phase_name} phase complete: {completed}/{total} succeeded, {failed} failed, {cancelled} cancelled"
+        + (f", {skipped} not applicable" if skipped else ""),
     )
 
     # Small delay to ensure all _emit() DB writes are flushed before the
@@ -5248,6 +5260,571 @@ async def _device_verify_prestage(campaign_id, dev, credentials, image_map, opti
             await asyncio.to_thread(conn.disconnect)
         except Exception as exc:
             LOGGER.debug("Disconnect failed for %s: %s", ip, exc)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# Firmware (CPLD) phase - supervisor CPLD after the release is verified
+# ═════════════════════════════════════════════════════════════════════════════
+#
+# Cisco's Catalyst 9400 release notes ("Upgrading the CPLD Version"): the
+# CPLD is not upgraded with the image; it is upgraded by hand afterwards
+# with ``service internal`` configured.  Dual supervisor: ``upgrade
+# hw-programmable cpld filename bootflash: rp standby`` reloads the standby,
+# which power cycles (about 5 minutes inactive) and comes back to STANDBY
+# HOT; then ``redundancy force-switchover`` and the same command for the
+# other supervisor.  Single supervisor: ``... rp active``, which reloads it.
+#
+# Plexus upgrades the standby, and the single supervisor, itself.  It does
+# not send the switchover: it stops with "manual" status and the operator
+# runs ``redundancy force-switchover`` in a window, then runs the phase
+# again, which then finds the former active as the standby.  A StackWise
+# Virtual pair (a different documented procedure) is refused.
+
+# How long the standby may take to leave STANDBY HOT once the command is
+# sent, and to come back HOT (Cisco: about 5 minutes inactive, about 17
+# to reach SSO HOT).
+CPLD_STANDBY_RELOAD_WAIT = 900
+CPLD_STANDBY_HOT_WAIT = 2400
+# Single supervisor: the reload and power cycle take the chassis down.
+CPLD_DOWN_TIMEOUT = 600
+CPLD_RELOAD_WAIT = 2400
+CPLD_CHECK_INTERVAL = 30
+CPLD_COMMAND_READ_TIMEOUT = 120
+
+_CPLD_KEYS = ("cpld_status",)
+_CPLD_VERSION = re.compile(r"^\d{8}$")
+_CPLD_CHASSIS = re.compile(r"^C94\d\dR\b", re.IGNORECASE)
+# The confirmation Cisco documents for this command family
+# ("... Do you want to proceed?(y/n)").
+_CPLD_YN_PROMPT = re.compile(r"\(y/n\)\s*[?:]?\s*$", re.IGNORECASE)
+# Any other question left open on the last line is not answered.
+_CPLD_OTHER_PROMPT = re.compile(r"\[confirm\]|\[yes/no\]|\[y/n\]|\(yes/no\)|\?\s*$", re.IGNORECASE)
+_CPLD_REPLY_ERROR = re.compile(r"\b(?:error|failed|failure|invalid|not supported|aborted)\b", re.IGNORECASE)
+_CPLD_DO_NOT_POWER_CYCLE = (
+    "Do not power cycle or remove the supervisor while its CPLD is programmed: Cisco documents about "
+    "5 minutes inactive while it power cycles itself. Watch progress on the console."
+)
+
+
+def _cpld_assess(state: dict, driver, release: str) -> tuple[list[dict], list[dict], str]:
+    """Split the supervisors of a parsed CPLD state into ``(outdated,
+    current, refusal)``; a refusal names what could not be told."""
+    sups = [s for s in state.get("slots") or [] if s.get("supervisor")]
+    if not sups:
+        return [], [], "show platform lists no supervisor CPLD version"
+    outdated: list[dict] = []
+    current: list[dict] = []
+    for sup in sups:
+        card = sup.get("type") or ""
+        required = driver.upgrade_cpld_required_version(card, release)
+        if not required:
+            return (
+                [],
+                [],
+                f"Cisco's CPLD table lists no version for {card or 'an unrecognised supervisor'} on {release}; "
+                "check the release notes and upgrade it by hand",
+            )
+        have = str(sup.get("cpld") or "")
+        if not (_CPLD_VERSION.match(have) and _CPLD_VERSION.match(required)):
+            return (
+                [],
+                [],
+                f"slot {sup.get('slot')} reports CPLD {have or 'blank'}, which cannot be compared with {required}",
+            )
+        entry = {**sup, "required": required}
+        (outdated if int(have) < int(required) else current).append(entry)
+    return outdated, current, ""
+
+
+def _cpld_text(entries: list[dict], *, needs: bool = False) -> str:
+    parts = []
+    for e in sorted(entries, key=lambda x: x.get("slot") or 0):
+        card = f" {e['type']}" if e.get("type") else ""
+        suffix = f" (needs {e['required']})" if needs else ""
+        parts.append(f"slot {e.get('slot')}{card} CPLD {e.get('cpld')}{suffix}")
+    return ", ".join(parts)
+
+
+async def _cpld_finish(campaign_id, dev_id, ip, status: str, message: str, level: str, phase: str) -> None:
+    """Record a Firmware (CPLD) outcome that is not a failure."""
+    error = message if status == "manual" else ""
+    await db.update_upgrade_device(dev_id, cpld_status=status, phase=phase, error_message=error)
+    await _emit_device_status(campaign_id, dev_id, cpld_status=status, error_message=error)
+    await _emit(campaign_id, dev_id, level, message, host=ip)
+
+
+async def _send_cpld_upgrade(conn, campaign_id, dev_id, ip, command: str) -> tuple[str, str]:
+    """Send the CPLD upgrade command and answer only Cisco's documented
+    ``(y/n)`` confirmation.  Returns ``(outcome, text)``: ``sent``,
+    ``dropped`` (the session closed), ``failed`` (the switch said so) or
+    ``prompt`` (another question, left unanswered)."""
+    await _emit(campaign_id, dev_id, "cmd", f"Executing: {command}", host=ip)
+    text = ""
+    for reply in (command, "y"):
+        if reply == "y":
+            if not _CPLD_YN_PROMPT.search(text.strip()):
+                break
+            await _emit(campaign_id, dev_id, "info", "Answering the switch's (y/n) confirmation with y", host=ip)
+        try:
+            text += await asyncio.to_thread(
+                conn.send_command_timing,
+                reply,
+                read_timeout=CPLD_COMMAND_READ_TIMEOUT,
+                strip_prompt=False,
+                strip_command=False,
+            )
+        except Exception as exc:
+            if await _session_alive(conn):
+                return "failed", str(exc)[:500]
+            return "dropped", text
+    if _install_reply_failure(text) or _CPLD_REPLY_ERROR.search(text):
+        return "failed", text.strip()[-500:]
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if (
+        lines
+        and _CPLD_OTHER_PROMPT.search(lines[-1])
+        and not _prompt_returned(text, str(getattr(conn, "base_prompt", "") or ""))
+    ):
+        return "prompt", text.strip()[-500:]
+    if not await _session_alive(conn):
+        return "dropped", text
+    return "sent", text
+
+
+async def _wait_for_standby_reload(conn, device_type, max_wait: int) -> bool:
+    """Whether the standby left STANDBY HOT (its reload started) within ``max_wait``."""
+    start = time.monotonic()
+    while True:
+        try:
+            red = await _check_redundancy(conn, device_type)
+        except Exception as exc:
+            LOGGER.debug("show redundancy failed while waiting for the standby CPLD reload: %s", exc)
+        else:
+            if red is not None and not red.get("standby_hot"):
+                return True
+        if time.monotonic() - start >= max_wait:
+            return False
+        await asyncio.sleep(CPLD_CHECK_INTERVAL)
+
+
+async def _device_cpld(campaign_id, dev, credentials, image_map, options):
+    """Firmware (CPLD): bring the supervisor CPLD up to the version the running release documents.
+
+    Runs only on a device whose Verify succeeded and that still runs the
+    target.  Read-only until every gate passes: a device that is not a
+    Catalyst 9400 chassis is skipped, a CPLD already current sends
+    nothing, and anything that cannot be read refuses.
+    """
+    ip = dev["ip_address"]
+    dev_id = dev["id"]
+
+    async def _fail(message: str) -> None:
+        await _fail_upgrade_device(campaign_id, dev_id, ip, message, status_keys=_CPLD_KEYS)
+
+    if dev.get("verify_status") != "completed":
+        await _start_device_phase(campaign_id, dev_id, "cpld_status", phase="cpld")
+        await _fail("Firmware (CPLD) runs only after Verify succeeded on this device: run Verify first")
+        return
+    device_type = await _resolve_device_type(dev)
+    await _start_device_phase(campaign_id, dev_id, "cpld_status", phase="cpld")
+    await _emit(campaign_id, dev_id, "info", f"Connecting to {ip}...", host=ip)
+    try:
+        conn = await _connect_device(
+            ip, credentials, options, retries=options.get("retries", 2), device_type=device_type
+        )
+    except Exception as e:
+        await _fail(f"Connection failed: {e}")
+        return
+
+    # ``service internal`` added by this run, and whether the session can
+    # still take configuration (not after an unanswered question).
+    config_added = False
+    conn_usable = True
+    try:
+        await _emit(campaign_id, dev_id, "success", "Connected", host=ip)
+        device_type = await _upgrade_device_type(conn, device_type, campaign_id, dev_id, ip)
+        driver = get_driver(device_type)
+        try:
+            driver.upgrade_cpld_show_command()
+        except DriverCapabilityError:
+            await _cpld_finish(
+                campaign_id,
+                dev_id,
+                ip,
+                "skipped",
+                f"Skipped - not applicable: {device_type} has no supervisor CPLD upgrade",
+                "info",
+                "cpld_not_applicable",
+            )
+            return
+
+        model, running_version = await _detect_model(conn, ip)
+        expected_version = _extract_version(os.path.basename(dev.get("target_image") or ""))
+        if not running_version or not expected_version or expected_version not in running_version:
+            await _fail(
+                f"Not on the target release (running {running_version or 'unknown'}, target "
+                f"{expected_version or 'unknown'}): run Activate and Verify first; nothing was sent"
+            )
+            return
+
+        state, note = await _read_upgrade_show(conn, device_type, "upgrade_cpld_show_command", "parse_cpld_state")
+        chassis = str((state or {}).get("chassis_type") or "")
+        if state is None or not chassis:
+            if model and not model.upper().startswith("C94"):
+                await _cpld_finish(
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    "skipped",
+                    f"Skipped - not applicable: {model} is not a Catalyst 9400 chassis",
+                    "info",
+                    "cpld_not_applicable",
+                )
+            else:
+                await _fail(
+                    f"Cannot read the supervisor CPLD versions ({note or 'show platform names no chassis type'}); "
+                    "nothing was sent"
+                )
+            return
+        if not _CPLD_CHASSIS.match(chassis):
+            await _cpld_finish(
+                campaign_id,
+                dev_id,
+                ip,
+                "skipped",
+                f"Skipped - not applicable: {chassis} has no manual supervisor CPLD upgrade in Plexus "
+                "(Cisco documents it for Catalyst 9400 supervisors)",
+                "info",
+                "cpld_not_applicable",
+            )
+            return
+        if state.get("svl"):
+            await _fail(
+                "StackWise Virtual pair: Plexus does not run Cisco's StackWise Virtual CPLD procedure "
+                "(upgrade hw-programmable cpld ... switch standby r0|r1, then redundancy reload peer); "
+                "follow it by hand. Nothing was sent"
+            )
+            return
+        outdated, current, refusal = _cpld_assess(state, driver, running_version)
+        if refusal:
+            await _fail(f"{refusal}; nothing was sent")
+            return
+        if not outdated:
+            await _cpld_finish(
+                campaign_id,
+                dev_id,
+                ip,
+                "completed",
+                f"Supervisor CPLD up to date ({_cpld_text(current)}) - nothing to upgrade",
+                "success",
+                "cpld_current",
+            )
+            return
+        await _emit(
+            campaign_id,
+            dev_id,
+            "info",
+            f"Supervisor CPLD behind {running_version}: {_cpld_text(outdated, needs=True)}",
+            host=ip,
+        )
+
+        # Gates, before any configuration or upgrade command.
+        install_state, install_note = await _read_install_state(conn, device_type)
+        if install_state is None:
+            await _fail(
+                f"Cannot read the install state ({install_note or 'no install-state command'}): a reload with an "
+                "open install can roll the release back. The CPLD upgrade was not sent"
+            )
+            return
+        if _install_pending(install_state):
+            await _fail(_pending_install_message(install_state, running_version, "The CPLD upgrade was not sent."))
+            return
+        boot_err = await _boot_vars_gate(conn, campaign_id, dev_id, ip, device_type)
+        if boot_err:
+            await _fail(boot_err)
+            return
+        # Nothing lifts the redundancy gate here: the CPLD upgrade reloads a
+        # supervisor, so a cold standby would leave the chassis without one.
+        red_err, red = await _redundancy_gate(conn, campaign_id, dev_id, ip, device_type, False, {})
+        if red_err:
+            await _fail(f"{red_err}. The CPLD upgrade was not sent")
+            return
+        module_err, modules = await _module_gate(conn, campaign_id, dev_id, ip, device_type, False, options)
+        if module_err:
+            await _fail(
+                module_err.replace("before activating", "before the CPLD upgrade").replace(
+                    "to activate anyway", "to go ahead anyway"
+                )
+            )
+            return
+        sups = outdated + current
+        redundant = bool(red and red.get("redundant"))
+        if redundant:
+            if (red or {}).get("operating_mode") != "sso":
+                await _fail(
+                    f"Redundancy mode is {(red or {}).get('operating_mode') or 'unknown'}, not SSO: Cisco's dual "
+                    "supervisor CPLD procedure needs SSO. The CPLD upgrade was not sent"
+                )
+                return
+            roles = {
+                m.get("slot"): m.get("role")
+                for m in (modules or {}).get("modules") or []
+                if m.get("supervisor") and m.get("chassis") is None
+            }
+            standby_slots = [s for s, r in roles.items() if r == "standby"]
+            if len(sups) != 2 or len(standby_slots) != 1 or set(roles) != {s.get("slot") for s in sups}:
+                await _fail(
+                    "Cannot tell which supervisor is the standby (show module and show platform do not agree); "
+                    "the CPLD upgrade was not sent"
+                )
+                return
+            standby_slot = standby_slots[0]
+        elif len(sups) != 1:
+            await _fail(
+                f"show platform lists {len(sups)} supervisors but show redundancy reports no standby; "
+                "the CPLD upgrade was not sent"
+            )
+            return
+        else:
+            standby_slot = None
+
+        # ``service internal`` (Cisco's procedure configures it first); put
+        # back to how it was afterwards.
+        try:
+            show_cmd = driver.upgrade_cpld_config_show_command()
+            enabled = driver.parse_cpld_config_enabled(
+                await asyncio.to_thread(conn.send_command, show_cmd, read_timeout=60) or ""
+            )
+        except Exception as exc:
+            LOGGER.debug("service internal read failed on %s: %s", ip, exc)
+            enabled = None
+        if enabled is None:
+            await _fail("Cannot read whether 'service internal' is configured; the CPLD upgrade was not sent")
+            return
+        if not enabled:
+            commands = driver.upgrade_cpld_config_commands(True)
+            await _emit(campaign_id, dev_id, "cmd", f"Configuring: {'; '.join(commands)}", host=ip)
+            reply = await asyncio.to_thread(conn.send_config_set, commands)
+            config_added = True
+            if re.search(r"^\s*%", reply or "", re.MULTILINE):
+                await _fail(f"Configuring {'; '.join(commands)} failed: {(reply or '').strip()[-300:]}")
+                return
+
+        if redundant:
+            standby = next(s for s in sups if s.get("slot") == standby_slot)
+            if standby in outdated:
+                await _emit(
+                    campaign_id,
+                    dev_id,
+                    "warn",
+                    f"The standby supervisor (slot {standby_slot}) reloads and power cycles to program its CPLD; "
+                    f"the active keeps forwarding. Allowing {CPLD_STANDBY_HOT_WAIT // 60} minutes for STANDBY HOT. "
+                    f"{_CPLD_DO_NOT_POWER_CYCLE}",
+                    host=ip,
+                )
+                outcome, text = await _send_cpld_upgrade(
+                    conn, campaign_id, dev_id, ip, driver.upgrade_cpld_command("standby")
+                )
+                if outcome == "prompt":
+                    conn_usable = False
+                    await _fail(
+                        f"The switch asked a question Plexus does not answer, so it was left unanswered: {text}"
+                    )
+                    return
+                if outcome == "failed":
+                    await _fail(f"The switch did not accept the CPLD upgrade: {text}")
+                    return
+                if outcome == "dropped":
+                    conn_usable = False
+                    await _fail(
+                        "The SSH session closed after the standby CPLD command; only the standby should reload. "
+                        "Check the chassis on the console"
+                    )
+                    return
+                if (text or "").strip():
+                    await _emit(campaign_id, dev_id, "info", text.strip()[-500:], host=ip)
+                if not await _wait_for_standby_reload(conn, device_type, CPLD_STANDBY_RELOAD_WAIT):
+                    await _fail(
+                        f"The standby supervisor did not reload within {CPLD_STANDBY_RELOAD_WAIT // 60} min of the "
+                        "CPLD upgrade command; check show platform and the console"
+                    )
+                    return
+                await _emit(campaign_id, dev_id, "info", "Standby supervisor is reloading to program its CPLD", host=ip)
+                hot, red_after = await _wait_for_standby_hot(
+                    conn, campaign_id, dev_id, ip, device_type, CPLD_STANDBY_HOT_WAIT, CPLD_CHECK_INTERVAL
+                )
+                if not hot:
+                    peer = (red_after or {}).get("peer_state") or "unknown"
+                    await _fail(
+                        f"The standby supervisor is {peer}, not STANDBY HOT, {CPLD_STANDBY_HOT_WAIT // 60} min after "
+                        f"its CPLD upgrade. {_CPLD_DO_NOT_POWER_CYCLE}"
+                    )
+                    return
+                problems = await _wait_for_chassis_health(
+                    conn,
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    device_type,
+                    expected_version=expected_version,
+                    standby="required",
+                    baseline_modules=modules,
+                    baseline_stack=None,
+                    max_wait=int(options.get("chassis_health_wait", REDUNDANT_CHASSIS_HEALTH_WAIT)),
+                )
+                if problems:
+                    await _fail(f"Chassis not healthy after the standby CPLD upgrade: {'; '.join(problems)}")
+                    return
+                state, note = await _read_upgrade_show(
+                    conn, device_type, "upgrade_cpld_show_command", "parse_cpld_state"
+                )
+                outdated, current, refusal = _cpld_assess(state or {}, driver, running_version)
+                if state is None or refusal:
+                    await _fail(f"Cannot read the CPLD versions after the upgrade ({note or refusal})")
+                    return
+                if any(s.get("slot") == standby_slot for s in outdated):
+                    await _fail(
+                        f"The standby supervisor's CPLD did not change: {_cpld_text(outdated, needs=True)}. "
+                        "Check the console log of the standby"
+                    )
+                    return
+                await _emit(
+                    campaign_id, dev_id, "success", f"Standby supervisor CPLD upgraded: {_cpld_text(current)}", host=ip
+                )
+            if outdated:
+                await _cpld_finish(
+                    campaign_id,
+                    dev_id,
+                    ip,
+                    "manual",
+                    f"Standby supervisor CPLD is current; the active still has {_cpld_text(outdated, needs=True)}. "
+                    "Cisco's procedure continues with a switchover, which Plexus does not send: in a maintenance "
+                    "window run 'redundancy force-switchover' on the switch, wait for STANDBY HOT, then run "
+                    "Firmware (CPLD) again to upgrade the former active",
+                    "warn",
+                    "cpld_switchover_needed",
+                )
+                return
+        else:
+            await _emit(
+                campaign_id,
+                dev_id,
+                "warn",
+                "The only supervisor reloads and power cycles to program its CPLD: the chassis stops forwarding "
+                f"until it is back. Allowing up to {CPLD_RELOAD_WAIT // 60} minutes. {_CPLD_DO_NOT_POWER_CYCLE}",
+                host=ip,
+            )
+            outcome, text = await _send_cpld_upgrade(
+                conn, campaign_id, dev_id, ip, driver.upgrade_cpld_command("active")
+            )
+            if outcome == "prompt":
+                conn_usable = False
+                await _fail(f"The switch asked a question Plexus does not answer, so it was left unanswered: {text}")
+                return
+            if outcome == "failed":
+                await _fail(f"The switch did not accept the CPLD upgrade: {text}")
+                return
+            if (text or "").strip():
+                await _emit(campaign_id, dev_id, "info", text.strip()[-500:], host=ip)
+            conn_usable = False
+            went_down = await _wait_for_down(
+                ip, timeout=CPLD_DOWN_TIMEOUT, check_interval=10, campaign_id=campaign_id, dev_id=dev_id
+            )
+            if not went_down:
+                await _fail(
+                    f"The switch did not go offline within {CPLD_DOWN_TIMEOUT // 60} min of the CPLD upgrade "
+                    "command; check it on the console"
+                )
+                return
+            await _emit(campaign_id, dev_id, "info", "Switch is offline - the supervisor is reloading", host=ip)
+            await _disconnect_quietly(conn, ip)
+            conn = await _wait_for_reboot(
+                ip,
+                credentials,
+                options,
+                CPLD_RELOAD_WAIT,
+                CPLD_CHECK_INTERVAL,
+                campaign_id,
+                dev_id,
+                device_type=device_type,
+            )
+            if conn is None:
+                await _fail(
+                    f"The switch did not answer SSH within {CPLD_RELOAD_WAIT // 60} min of the CPLD reload. "
+                    f"{_CPLD_DO_NOT_POWER_CYCLE}"
+                )
+                return
+            conn_usable = True
+            await _emit(campaign_id, dev_id, "success", "Switch is back online", host=ip)
+            problems = await _wait_for_chassis_health(
+                conn,
+                campaign_id,
+                dev_id,
+                ip,
+                device_type,
+                expected_version=expected_version,
+                standby="skip",
+                baseline_modules=modules,
+                baseline_stack=None,
+                max_wait=int(options.get("chassis_health_wait", REDUNDANT_CHASSIS_HEALTH_WAIT)),
+            )
+            if problems:
+                await _fail(f"Chassis not healthy after the CPLD reload: {'; '.join(problems)}")
+                return
+            state, note = await _read_upgrade_show(conn, device_type, "upgrade_cpld_show_command", "parse_cpld_state")
+            outdated, current, refusal = _cpld_assess(state or {}, driver, running_version)
+            if state is None or refusal:
+                await _fail(f"Cannot read the CPLD versions after the reload ({note or refusal})")
+                return
+            if outdated:
+                await _fail(
+                    f"The supervisor CPLD did not change: {_cpld_text(outdated, needs=True)}. Check the console log"
+                )
+                return
+        await _cpld_finish(
+            campaign_id,
+            dev_id,
+            ip,
+            "completed",
+            f"Supervisor CPLD upgraded: {_cpld_text(current)}",
+            "success",
+            "cpld_upgraded",
+        )
+    finally:
+        if config_added:
+            await _restore_cpld_config(conn if conn_usable else None, campaign_id, dev_id, ip, device_type)
+        await _disconnect_quietly(conn, ip)
+
+
+async def _restore_cpld_config(conn, campaign_id, dev_id, ip, device_type) -> None:
+    """Remove the configuration this run added, if it is still there.
+
+    A reload drops it on its own (the running configuration is not
+    saved).  Without a usable session the operator is told to remove it."""
+    driver = get_driver(device_type)
+    undo = driver.upgrade_cpld_config_commands(False)
+    if conn is not None:
+        try:
+            output = await asyncio.to_thread(
+                conn.send_command, driver.upgrade_cpld_config_show_command(), read_timeout=60
+            )
+            enabled = driver.parse_cpld_config_enabled(output or "")
+            if enabled is False:
+                return
+            if enabled:
+                await _emit(campaign_id, dev_id, "cmd", f"Configuring: {'; '.join(undo)}", host=ip)
+                await asyncio.to_thread(conn.send_config_set, undo)
+                return
+        except Exception as exc:
+            LOGGER.debug("service internal restore failed on %s: %s", ip, exc)
+    await _emit(
+        campaign_id,
+        dev_id,
+        "warn",
+        f"Plexus configured 'service internal' for the CPLD upgrade and could not remove it: run "
+        f"'{'; '.join(undo)}' in configuration mode if it is still there",
+        host=ip,
+    )
 
 
 # ═════════════════════════════════════════════════════════════════════════════

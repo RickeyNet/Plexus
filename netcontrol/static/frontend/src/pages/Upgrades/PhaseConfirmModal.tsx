@@ -60,13 +60,16 @@ export function PhaseConfirmModal({
 
   const label = phaseLabel(phase);
   const isActivate = phase === 'activate';
+  const isCpld = phase === 'cpld';
   const title = schedule
     ? 'Schedule Reload (Activate)'
     : phase === 'verify'
       ? 'Verify Upgrade'
       : phase === 'verify_prestage'
         ? 'Check Status'
-        : `Execute ${label}`;
+        : isCpld
+          ? 'Upgrade Supervisor CPLD'
+          : `Execute ${label}`;
 
   const body = schedule
     ? `Schedule the activate/reload phase for ${targetText}.`
@@ -76,7 +79,9 @@ export function PhaseConfirmModal({
         ? `Connect to ${targetText} and check the running version against the target?`
         : phase === 'verify_prestage'
           ? `Connect to ${targetText} and update the checkmarks from what is on the switch: already on the target version, or the image fully transferred (MD5 matches the server copy) and expanded. Nothing is copied, installed or reloaded.`
-          : `Run ${label} phase on ${targetText}?`;
+          : isCpld
+            ? `Upgrade the supervisor CPLD on ${targetText} where it is behind the running release (Catalyst 9400 only; other devices are skipped, and nothing is sent where it is current). A standby supervisor reloads and power cycles for about 5 minutes while the active keeps forwarding; a chassis with one supervisor reloads and stops forwarding. The switchover to finish the second supervisor is left to you. Are you sure?`
+            : `Run ${label} phase on ${targetText}?`;
 
   const confirmText = schedule
     ? 'Schedule Reload'
@@ -86,9 +91,11 @@ export function PhaseConfirmModal({
         ? 'Verify'
         : phase === 'verify_prestage'
           ? 'Run Check'
-          : `Run ${label}`;
+          : isCpld
+            ? 'Upgrade CPLD (reload)'
+            : `Run ${label}`;
 
-  const confirmClass = schedule || isActivate ? 'btn-danger' : 'btn-primary';
+  const confirmClass = schedule || isActivate || isCpld ? 'btn-danger' : 'btn-primary';
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

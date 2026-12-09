@@ -96,6 +96,7 @@ export interface UpgradeStepCopy {
   activate: string;
   activateNow: string;
   verify: string;
+  cpld: string;
 }
 
 // What each campaign step does, for a switch campaign or a UPS campaign.
@@ -109,6 +110,7 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
         'Install the firmware through the NMC and wait for it to finish (up to 30 min, 45 for SRYL). The UPS output stays on.',
       activateNow: 'Install now',
       verify: 'Reconnect and confirm each UPS reports the target firmware.',
+      cpld: 'Not used for a UPS.',
     };
   }
   return {
@@ -117,6 +119,8 @@ export function upgradeStepCopy(ups: boolean): UpgradeStepCopy {
     activate: 'Reboot devices into the new image. Causes downtime — run now or schedule it.',
     activateNow: 'Activate now (reload)',
     verify: 'Reconnect and confirm each device is running the target version.',
+    cpld:
+      'Optional, after Verify: bring Catalyst 9400 supervisor CPLD up to the version the release lists. The standby reloads (a lone supervisor takes the chassis down); other devices are skipped.',
   };
 }
 
@@ -137,7 +141,8 @@ export type UpgradePhase =
   | 'transfer'
   | 'activate'
   | 'verify'
-  | 'verify_prestage';
+  | 'verify_prestage'
+  | 'cpld';
 
 export function phaseLabel(phase: UpgradePhase | string): string {
   const labels: Record<string, string> = {
@@ -147,6 +152,7 @@ export function phaseLabel(phase: UpgradePhase | string): string {
     verify: 'Verify Upgrade',
     // Phase key kept for stored history; it is the read-only status check.
     verify_prestage: 'Check Status',
+    cpld: 'Firmware (CPLD)',
   };
   return (
     labels[phase] ||
@@ -181,6 +187,9 @@ const STATUS_LABELS: Record<string, string> = {
   running_activate: 'Activating (reload)…',
   running_verify: 'Verifying…',
   running_verify_prestage: 'Checking status…',
+  running_cpld: 'Upgrading supervisor CPLD…',
+  cpld_complete: 'CPLD done',
+  cpld_partial: 'CPLD partly done',
   prestage_complete: 'Prestage complete',
   transfer_complete: 'Transfer complete',
   activate_complete: 'Activated',
@@ -225,3 +234,27 @@ export function formatScheduledTime(
   return { absolute: formatBackendDateTime(when), relative: formatRelativeTime(when, now) };
 }
 
+// Short column headers for the per-device phase table.
+const PHASE_COLUMN_LABELS: Record<string, string> = {
+  prestage: 'Prestage',
+  transfer: 'Transfer',
+  activate: 'Activate',
+  verify: 'Verify',
+  cpld: 'CPLD',
+};
+
+export function phaseColumnLabel(phase: string): string {
+  return PHASE_COLUMN_LABELS[phase] || phaseLabel(phase);
+}
+
+// A per-device phase status in words. "skipped" is a device the phase does
+// not apply to (Firmware (CPLD) on a non-9400); "manual" waits for a person.
+export function phaseStatusLabel(status: string): string {
+  if (status === 'skipped') return 'Not applicable';
+  return status.charAt(0).toUpperCase() + status.slice(1);
+}
+
+// Whether a per-device phase status counts towards the step's done total.
+export function phaseStatusDone(status: string | null | undefined): boolean {
+  return status === 'completed' || status === 'skipped';
+}

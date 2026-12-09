@@ -300,3 +300,123 @@ def test_generic_driver_has_no_chassis_capabilities() -> None:
     ):
         with pytest.raises(DriverCapabilityError):
             call()
+
+
+# ── Supervisor CPLD (show platform, Cisco's CPLD table) ─────────────────────
+
+PLATFORM_9407_DUAL = """\
+Chassis type: C9407R
+
+Slot      Type                State                 Insert time (ago)
+--------- ------------------- --------------------- -----------------
+1         C9400-LC-48U        ok                    2w1d
+ 1/0      C9400-LC-48U        ok                    2w1d
+3         C9400-SUP-1         ok                    2w1d
+ 3/0      C9400-SUP-1         ok                    2w1d
+4         C9400-SUP-1         ok                    2w1d
+ 4/0      C9400-SUP-1         ok                    2w1d
+R0                            ok, active            2w1d
+R1                            ok, standby           2w1d
+P1        C9400-PWR-3200AC    ok                    2w1d
+P17       C9407-FAN           ok                    2w1d
+
+Slot      CPLD Version        Firmware Version
+--------- ------------------- ---------------------------------------
+1         17101705            17.10.1r
+3         19032905            17.10.1r
+4         20062105            17.10.1r
+"""
+
+PLATFORM_SVL = """\
+Chassis type: C9404R
+
+Switch 1
+
+Slot      Type                State                 Insert time (ago)
+--------- ------------------- --------------------- -----------------
+2         C9400-SUP-1XL       ok                    3d04h
+
+Slot      CPLD Version        Firmware Version
+--------- ------------------- ---------------------------------------
+2         20062105            17.10.1r
+
+Switch 2
+
+Slot      Type                State                 Insert time (ago)
+--------- ------------------- --------------------- -----------------
+2         C9400-SUP-1XL       ok                    3d04h
+
+Slot      CPLD Version        Firmware Version
+--------- ------------------- ---------------------------------------
+2         19032905            17.10.1r
+"""
+
+
+def test_cpld_state_dual_supervisor() -> None:
+    state = XE.parse_cpld_state(PLATFORM_9407_DUAL)
+    assert state["chassis_type"] == "C9407R"
+    assert state["svl"] is False
+    by_slot = {s["slot"]: s for s in state["slots"]}
+    assert set(by_slot) == {1, 3, 4}
+    assert by_slot[1]["supervisor"] is False
+    assert by_slot[3] == {
+        "switch": None,
+        "slot": 3,
+        "type": "C9400-SUP-1",
+        "supervisor": True,
+        "cpld": "19032905",
+        "firmware": "17.10.1r",
+    }
+    assert by_slot[4]["cpld"] == "20062105"
+
+
+def test_cpld_state_svl_and_unrecognised() -> None:
+    state = XE.parse_cpld_state(PLATFORM_SVL)
+    assert state["svl"] is True
+    assert {(s["switch"], s["slot"], s["cpld"]) for s in state["slots"]} == {(1, 2, "20062105"), (2, 2, "19032905")}
+    assert XE.parse_cpld_state("% Invalid input detected at '^' marker.\n") == {}
+    assert XE.parse_cpld_state("") == {}
+    # A stackable's show platform has no CPLD table.
+    assert XE.parse_cpld_state("Switch  Ports    Model     Serial No.\n 1       41     C9300-48P   FOC0000X001\n") == {}
+
+
+@pytest.mark.parametrize(
+    ("model", "release", "expected"),
+    [
+        ("C9400-SUP-1", "17.15.05", "20062105"),
+        ("C9400-SUP-1XL-Y", "17.12.04", "20062105"),
+        ("C9400-SUP-1", "17.03.08a", "19082605"),
+        ("C9400X-SUP-2XL", "17.09.04a", "21080305"),
+        # The table has no SUP-2 entry before 17.7.
+        ("C9400X-SUP-2", "17.06.05", None),
+        # Past the last release the table lists: unknown, not assumed.
+        ("C9400-SUP-1", "17.18.06", None),
+        ("C9400-SUP-1", "17.19.01", None),
+        ("C9600-SUP-1", "17.15.05", None),
+        ("C9400-SUP-1", "garbage", None),
+    ],
+)
+def test_cpld_required_version(model: str, release: str, expected: str | None) -> None:
+    assert XE.upgrade_cpld_required_version(model, release) == expected
+
+
+def test_cpld_commands_and_service_internal() -> None:
+    assert XE.upgrade_cpld_show_command() == "show platform"
+    assert XE.upgrade_cpld_command("standby") == "upgrade hw-programmable cpld filename bootflash: rp standby"
+    assert XE.upgrade_cpld_command("active") == "upgrade hw-programmable cpld filename bootflash: rp active"
+    with pytest.raises(ValueError):
+        XE.upgrade_cpld_command("all")
+    assert XE.upgrade_cpld_config_commands(True) == ["service internal"]
+    assert XE.upgrade_cpld_config_commands(False) == ["no service internal"]
+    assert XE.parse_cpld_config_enabled("service internal\n") is True
+    assert XE.parse_cpld_config_enabled("\n") is False
+    assert XE.parse_cpld_config_enabled("% Invalid input detected\n") is None
+    assert XE.parse_cpld_config_enabled("no service pad\n") is None
+
+
+def test_generic_driver_has_no_cpld_capability() -> None:
+    drv = get_driver("frobozz_os")
+    with pytest.raises(DriverCapabilityError):
+        drv.upgrade_cpld_show_command()
+    with pytest.raises(DriverCapabilityError):
+        drv.parse_cpld_state("")

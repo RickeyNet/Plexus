@@ -916,6 +916,56 @@ class Driver:
         """
         raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_commit_command()")
 
+    # ── Supervisor CPLD (the upgrade campaign's "Firmware (CPLD)" phase) ──
+    #
+    # A platform whose release does not bring the supervisor's
+    # field-programmable hardware up to date on its own, and documents a
+    # manual command for it, implements these. The route treats
+    # ``DriverCapabilityError`` from ``upgrade_cpld_show_command`` as "not
+    # applicable" and skips the device.
+
+    def upgrade_cpld_show_command(self) -> str:
+        """Return the command that lists the current CPLD version per slot."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_cpld_show_command()")
+
+    def parse_cpld_state(self, output: str) -> dict:
+        """Parse ``upgrade_cpld_show_command()`` output.
+
+        Returns ``{"chassis_type": str | None, "svl": bool, "slots":
+        [...]}``; each slot has ``switch`` (int | None, the StackWise
+        Virtual member), ``slot`` (int), ``type`` (str | None),
+        ``supervisor`` (bool), ``cpld`` (str) and ``firmware`` (str |
+        None). Only slots that report a CPLD version are listed. An empty
+        dict means the output was not recognised.
+        """
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_cpld_state()")
+
+    def upgrade_cpld_required_version(self, supervisor_model: str, release: str) -> str | None:
+        """The CPLD version the vendor documents for ``supervisor_model`` on
+        ``release``, or None when the vendor's table does not list the pair
+        (the route then refuses rather than guess)."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_cpld_required_version()")
+
+    def upgrade_cpld_config_commands(self, enable: bool) -> list[str]:
+        """Configuration lines the CPLD upgrade command needs (``enable``)
+        or that undo them afterwards (``enable=False``)."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_cpld_config_commands()")
+
+    def upgrade_cpld_config_show_command(self) -> str:
+        """Return the command that shows whether the configuration lines of
+        ``upgrade_cpld_config_commands(True)`` are already present."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_cpld_config_show_command()")
+
+    def parse_cpld_config_enabled(self, output: str) -> bool | None:
+        """Whether ``upgrade_cpld_config_show_command()`` output shows the
+        lines present; None when the reply is an error or not recognised."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement parse_cpld_config_enabled()")
+
+    def upgrade_cpld_command(self, target: str) -> str:
+        """Return the exec command that upgrades the CPLD of the ``standby``
+        or ``active`` supervisor from the running release."""
+        raise DriverCapabilityError(f"{type(self).__name__} does not implement upgrade_cpld_command()")
+
 
 class CiscoStyleTables:
     """Mixin: the ``parse_*`` methods of the VLAN, port and neighbor tables

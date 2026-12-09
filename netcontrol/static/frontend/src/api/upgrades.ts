@@ -203,7 +203,8 @@ export type UpgradePhase =
   | 'transfer'
   | 'activate'
   | 'verify'
-  | 'verify_prestage';
+  | 'verify_prestage'
+  | 'cpld';
 
 export interface UpgradeCampaignSummary {
   id: number;
@@ -237,6 +238,9 @@ export interface UpgradeDevice {
   transfer_status?: string | null;
   activate_status?: string | null;
   verify_status?: string | null;
+  // Firmware (CPLD) phase: 'skipped' when it does not apply to the device,
+  // 'manual' when the switchover is left to the operator.
+  cpld_status?: string | null;
   error_message?: string | null;
   // APC Smart-UPS devices: the UPS ID read from the NMC, and who confirmed
   // the manual Logic Reset a Smart-UPS Ultra (UPS ID 1226/1227) needs.

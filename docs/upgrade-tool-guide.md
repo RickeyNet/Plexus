@@ -414,6 +414,24 @@ show log | include -3-|-2-|-1-    ! No new critical errors
 
 Ask the site contact or Verifier to confirm users, phones, and Wi-Fi are working.
 
+### Step 4a. Firmware (CPLD) - optional, Catalyst 9400 supervisors
+
+Cisco does not upgrade a Catalyst 9400 supervisor's CPLD (its field-programmable hardware) with the software image: the release notes say to upgrade it by hand after the image. **Firmware (CPLD)** (step 5 in the campaign) does that. It is never needed for the release itself to work; run it when the release notes' "ROMMON and CPLD Versions" table lists a newer CPLD than the supervisor reports. It runs now only (no scheduling), on the devices you select or on all of them.
+
+It runs on a device only after **Verify upgrade** succeeded on it, and only while the device still runs the target. It reads first and changes nothing until every check passes:
+
+1. `show platform`: the chassis type and the CPLD version of each supervisor. A device that is not a Catalyst 9400 chassis (`C9404R`, `C9407R`, `C9410R`), and a UPS, is marked **Not applicable** and skipped. Line card CPLDs are not touched (Cisco: the command upgrades the supervisors only).
+2. Each supervisor's version is compared with the version Cisco's table lists for that supervisor (C9400-SUP-1 / 1XL / 1XL-Y, or C9400X-SUP-2 / 2XL) on the running release. When every supervisor is current the device is marked done and nothing is sent. A release or supervisor the table does not list is refused: check the release notes and upgrade by hand.
+3. The same gates as Activate: `show install summary` must show no open install (and must be readable), `show boot` must boot `packages.conf`, a redundant chassis must be SSO with the standby STANDBY HOT (no option lifts this here), and `show module` must be healthy (**Allow a degraded chassis** lifts module problems, including a chassis with only one supervisor). A StackWise Virtual pair is refused: its Cisco procedure differs.
+4. `service internal` is configured (Cisco's procedure needs it) and removed again at the end if it was not there before.
+
+Then:
+
+- **Two supervisors:** the tool sends `upgrade hw-programmable cpld filename bootflash: rp standby`. The standby reloads and power cycles (Cisco: about 5 minutes inactive, about 17 to reach SSO HOT) while the active keeps forwarding. The tool waits for STANDBY HOT and a healthy chassis, then reads `show platform` again. If the active supervisor is still behind, the device is marked **Manual**: in a maintenance window run `redundancy force-switchover` on the switch, wait for STANDBY HOT, and run **Firmware (CPLD)** again; the former active is now the standby and is upgraded the same way. The tool does not send the switchover.
+- **One supervisor (OUTAGE):** the tool sends `upgrade hw-programmable cpld filename bootflash: rp active`. The supervisor reloads and power cycles: the chassis stops forwarding until it is back. The tool waits for it to go offline and answer SSH again, waits for the modules to settle, and reads `show platform` again.
+
+The device is marked done only when `show platform` shows every supervisor at or above the listed version. Do not power cycle a supervisor while its CPLD is programmed. Confirm by hand with `show platform` (the CPLD Version column).
+
 ### Step 5. Review the summary and record results
 
 The **Operation history** table inside the campaign records every phase run with success and failure counts, timestamps, and who requested it. Use it and the per-device logs to fill in the table below and attach the relevant details to the RFC.
@@ -618,6 +636,18 @@ The **Backups** tab lists every running-config capture taken during Prestage (`b
 | "An earlier install is still open on the switch: ... is activated but not committed" (Activate, Check status, warning in Transfer) | An earlier upgrade activated a version and never committed it. The install is still open, so the switch refuses a new activate. With the auto-abort timer inactive it stays that way | On the switch run `show install summary`. Then run `install commit` to keep the running version (no reload), or `install abort` to roll back to the last committed version (reloads). Or turn on **Commit a pending install before activating** in the campaign and run Activate again |
 | "Target ... is not added on the switch" | `show install summary` does not list the target version, so `install add` did not run or the package was removed | Run Transfer again. It re-runs `install add` without re-copying a good image |
 | "Activate failed on the switch: ..." | The switch answered `install activate` with an error. It did not reload | Read the switch's text in the error. Check `show install summary` and `show install log`, fix the cause, then run Activate again |
+| Firmware (CPLD): "Skipped - not applicable: ..." | The device is not a Catalyst 9400 chassis, or its driver has no CPLD upgrade | Nothing to do. The step counts it as done |
+| Firmware (CPLD): "Firmware (CPLD) runs only after Verify succeeded on this device" or "Not on the target release ..." | Verify has not passed on this device, or it no longer runs the target | Run Activate and **Verify upgrade** first, then run Firmware (CPLD) again |
+| Firmware (CPLD): "Cannot read the supervisor CPLD versions ..." | `show platform` failed or its reply has no CPLD table, on a device that may be a 9400 | Read `show platform` on the switch. Nothing was sent. Upgrade by hand if the table is missing |
+| Firmware (CPLD): "Cisco's CPLD table lists no version for ... on ...; check the release notes and upgrade it by hand" | The running release, or the supervisor model, is not in the table the tool carries (17.1 to 17.18.5 for SUP-1, 17.7 to 17.18.5 for SUP-2) | Read the release notes' "ROMMON and CPLD Versions" table and upgrade by hand if needed. Nothing was sent |
+| Firmware (CPLD): "StackWise Virtual pair: Plexus does not run Cisco's StackWise Virtual CPLD procedure ..." | The chassis is one half of a StackWise Virtual pair | Follow Cisco's StackWise Virtual steps by hand (`... switch standby r0\|r1`, then `redundancy reload peer`). Nothing was sent |
+| Firmware (CPLD): "Cannot read the install state ..." or "An earlier install is still open ... The CPLD upgrade was not sent." | `show install summary` did not answer, or an install is still open: a reload could roll the release back | Close the install (`install commit`) and run the step again. No option lifts this |
+| Firmware (CPLD): "Redundancy check failed: ... The CPLD upgrade was not sent", "Redundancy mode is ..., not SSO", "Cannot tell which supervisor is the standby ..." | The standby is not STANDBY HOT, the chassis is not in SSO, or `show module` and `show platform` disagree about the supervisors | Fix the standby or redundancy mode first. No option lifts these for the CPLD step |
+| Firmware (CPLD): "Cannot read whether 'service internal' is configured" | `show running-config \| include ^service internal` returned an error | Check the account's privilege level. Nothing was sent |
+| Firmware (CPLD): "The switch did not accept the CPLD upgrade: ..." or "The switch asked a question Plexus does not answer ..." | The switch answered the upgrade command with an error, or with a question other than Cisco's documented `(y/n)` confirmation | Read the switch's text in the message. A question was left unanswered and the session closed; check `service internal` and remove it if the log says it could not |
+| Firmware (CPLD): "The standby supervisor did not reload ...", "... not STANDBY HOT, N min after its CPLD upgrade", "The switch did not go offline ...", "The switch did not answer SSH within N min of the CPLD reload" | The reload did not start, or the supervisor is still programming or did not come back | Do not power cycle. Check the console. Run Firmware (CPLD) again once the supervisor is back: a current CPLD sends nothing |
+| Firmware (CPLD): "... CPLD did not change: ..." | The supervisor came back with the old CPLD version | Check the supervisor's console log and `show platform`; upgrade by hand or open a Cisco case |
+| Firmware (CPLD): **Manual**, "Standby supervisor CPLD is current; the active still has ..." | The standby was upgraded; Cisco's procedure continues with a switchover the tool does not send | In a window: `redundancy force-switchover`, wait for STANDBY HOT, then run Firmware (CPLD) again |
 | "Version mismatch: ... Switch did not reload. Install state: ..." | The activate did not take effect, or the switch rolled back | The diagnosis names the install state and the last install operation. Act on it as above |
 | "install commit ran but the switch still lists an open install" | `install commit` did not close the install | Check `show install summary` and `show install log` on the switch |
 | Commit failed / switch will roll back | The post-reload version check or `install commit` did not succeed | Connect to the switch and investigate immediately. Run `install commit` manually if the state is good, before the rollback timer expires |
@@ -646,6 +676,8 @@ install commit                          ! Verify: makes the new packages permane
 Until `install commit` runs, the switch keeps a rollback timer and will revert to the previously committed packages on its own if the timer expires. The tool commits automatically after it confirms the running version.
 
 The timer can also be inactive. Then an uncommitted version stays uncommitted and the install stays open. IOS-XE refuses the next `install activate` until it is closed with `install commit` or `install abort`. This is why the tool reads `show install summary` before Activate, in Check status and in Transfer, and refuses to activate while an install is open. `show install summary` marks each package I (Inactive), U (Activated & Uncommitted), C (Activated & Committed) or D (Deactivated & Uncommitted), and shows the auto-abort timer.
+
+The install does not upgrade a Catalyst 9400 supervisor's CPLD: that is a separate, manual step after the image (Cisco release notes, "Upgrading the CPLD Version"), which the optional **Firmware (CPLD)** step runs (Step 4a). It reads `show install summary` first and refuses while an install is open, because the CPLD upgrade reloads a supervisor and a reload with an open install can roll the release back.
 
 These install-state checks cover Cisco IOS-XE in install mode only. IOS-XR has a similar add, activate and commit model, but the tool does not read its install state yet. That is a known gap. Other platforms have no such check and behave as before.
 
@@ -729,5 +761,6 @@ After the install Plexus reads `upsabout` again. When the firmware is unchanged 
 - Cisco Software Download Center: https://software.cisco.com/download/home
 - Cisco IOS-XE Release Notes (select the target release for your platform):
 - Cisco In-Service Software Upgrade (ISSU) for Catalyst 9400 / 9600:
+- Cisco Catalyst 9400 Release Notes, "ROMMON and CPLD Versions" and "Upgrading the CPLD Version" (Step 4a): https://www.cisco.com/c/en/us/support/switches/catalyst-9400-series-switches/products-release-notes-list.html
 - Cisco TAC Support:
 - Change Control / RFC system: ______________________________

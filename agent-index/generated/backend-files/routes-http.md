@@ -139,7 +139,7 @@
 - `topology_monitoring.py`: Monitoring state for the topology status overlay.
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
-- `upgrades.py` **[large: ~5k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
+- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
 - `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.
 - `vendor_alerts.py`: Vendor alert feeds: near-real-time alerts read from a vendor's API feed.
 - `virtualization.py`: Virtualization API: cluster types, cluster groups, clusters (with their member hypervisor hosts), virtual machines and VM interfaces, under…

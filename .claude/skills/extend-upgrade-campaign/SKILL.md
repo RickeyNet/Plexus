@@ -22,7 +22,9 @@ A mistake here reloads a real switch. Refuse rather than guess.
 
 1. Phases run from `_run_phase`: `_device_prestage`, `_device_transfer`,
    `_device_verify_prestage` (Check status), `_device_activate`,
-   `_device_verify`.
+   `_device_verify`, and the optional `_device_cpld` (Firmware (CPLD), after
+   Verify; Catalyst 9400 supervisor CPLD, `cpld_status`, a device it does not
+   apply to is `skipped`; it never sends the switchover).
 2. Device commands and parsers live in the driver (`upgrade_*_show_command`,
    `parse_*`). The base class raises `DriverCapabilityError`; the gate then
    skips. A parser returns an empty result on unrecognised text, never a guess.

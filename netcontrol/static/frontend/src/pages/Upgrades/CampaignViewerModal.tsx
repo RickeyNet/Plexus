@@ -35,7 +35,10 @@ import {
   isUpsCampaign,
   type LiveStreamState,
   liveStreamStatus,
+  phaseColumnLabel,
   phaseLabel,
+  phaseStatusDone,
+  phaseStatusLabel,
   upgradeStepCopy,
 } from './helpers';
 
@@ -57,6 +60,7 @@ interface DeviceStatusUpdate {
   transfer_status?: string;
   activate_status?: string;
   verify_status?: string;
+  cpld_status?: string;
   error_message?: string | null;
 }
 
@@ -77,6 +81,7 @@ interface UpgradeEventMsg {
   transfer_status?: string;
   activate_status?: string;
   verify_status?: string;
+  cpld_status?: string;
   error_message?: string | null;
   sent?: number;
   total?: number;
@@ -136,8 +141,8 @@ const WRAPPED_ERROR_STYLE: CSSProperties = {
 // the only scroll container. The full log is one click away.
 const LIVE_TAIL_LINES = 12;
 
-type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify';
-const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify'];
+type ColumnPhase = 'prestage' | 'transfer' | 'activate' | 'verify' | 'cpld';
+const PHASE_COLUMNS: ColumnPhase[] = ['prestage', 'transfer', 'activate', 'verify', 'cpld'];
 
 function parseObject(value: unknown): Record<string, unknown> {
   if (typeof value === 'string') {
@@ -179,6 +184,12 @@ function statusIcon(s: string | null | undefined) {
           ∅
         </span>
       );
+    case 'skipped':
+      return (
+        <span title="Not applicable: the step does not apply to this device" style={{ opacity: 0.5 }}>
+          –
+        </span>
+      );
     case 'manual':
       return (
         <span title="Manual: a person has to do this update (see the status)" style={{ color: 'var(--warning)' }}>
@@ -201,7 +212,9 @@ function statusIcon(s: string | null | undefined) {
 }
 
 // Inline legend for the per-phase status glyphs rendered by statusIcon().
-// Manual and Waiting only occur on APC Smart-UPS devices.
+// Waiting only occurs on APC Smart-UPS devices; Manual on a UPS, or a
+// supervisor CPLD that needs the operator's switchover; Not applicable on
+// a device the CPLD step skipped.
 function PhaseIconLegend({ ups }: { ups: boolean }) {
   const items: Array<[string, string]> = [
     ['completed', 'Completed'],
@@ -209,12 +222,10 @@ function PhaseIconLegend({ ups }: { ups: boolean }) {
     ['failed', 'Failed'],
     ['cancelled', 'Cancelled'],
     ['pending', 'Pending'],
+    ['manual', 'Manual'],
     ...(ups
-      ? ([
-          ['manual', 'Manual'],
-          ['waiting', 'Waiting for Logic Reset'],
-        ] as Array<[string, string]>)
-      : []),
+      ? ([['waiting', 'Waiting for Logic Reset']] as Array<[string, string]>)
+      : ([['skipped', 'Not applicable']] as Array<[string, string]>)),
   ];
   return (
     <div
@@ -237,13 +248,6 @@ function PhaseIconLegend({ ups }: { ups: boolean }) {
       ))}
     </div>
   );
-}
-
-// Capitalised, human-friendly version of a raw per-phase status token
-// ('failed' → 'Failed'). Kept tiny on purpose; the raw tokens are already
-// close to display-ready.
-function statusLabel(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function operationBadgeClass(status: string | null | undefined): string {
@@ -457,6 +461,8 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
   );
   const upsCampaign = isUpsCampaign(imageMap, devices);
   const steps = upgradeStepCopy(upsCampaign);
+  // A UPS has no supervisor CPLD: no CPLD column for a UPS campaign.
+  const tableColumns = upsCampaign ? PHASE_COLUMNS.filter((p) => p !== 'cpld') : PHASE_COLUMNS;
 
   const status = campaign?.status || 'created';
   const hasActiveTask = Boolean(campaign?.is_actively_running);
@@ -498,12 +504,13 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
       transfer: make(),
       activate: make(),
       verify: make(),
+      cpld: make(),
     };
     for (const d of devices) {
       for (const p of PHASE_COLUMNS) {
         const key = `${p}_status` as const;
         const st = (liveStatuses[d.id]?.[key] as string | undefined) ?? d[key];
-        if (st === 'completed') counts[p].done += 1;
+        if (phaseStatusDone(st)) counts[p].done += 1;
         else if (st === 'failed') counts[p].failed += 1;
         else if (st === 'running') counts[p].running += 1;
       }
@@ -914,7 +921,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                       key={`${g.phase}:${g.status}`}
                       value={`${g.phase}:${g.status}`}
                     >
-                      {phaseLabel(g.phase)} · {statusLabel(g.status)} ({g.count})
+                      {phaseLabel(g.phase)} · {phaseStatusLabel(g.status)} ({g.count})
                     </option>
                   ))}
                 </select>
@@ -1043,6 +1050,24 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                     Verify upgrade
                   </button>
                 </PhaseStep>
+
+                {!upsCampaign && (
+                  <PhaseStep
+                    n={5}
+                    title="Firmware (CPLD)"
+                    desc={steps.cpld}
+                    status={<StepStatus c={phaseCounts.cpld} />}
+                  >
+                    <button
+                      className="btn btn-sm btn-danger"
+                      onClick={() => requestPhase('cpld')}
+                      disabled={isRunning}
+                      title="Run after Verify. Reads the supervisor CPLD first and sends nothing where it is current."
+                    >
+                      Upgrade CPLD
+                    </button>
+                  </PhaseStep>
+                )}
               </div>
             </div>
             </fieldset>
@@ -1062,9 +1087,9 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                     <th>Current</th>
                     <th title="Boot mode read from the switch (show version)">Mode</th>
                     <th>Target Image</th>
-                    {PHASE_COLUMNS.map((p) => (
+                    {tableColumns.map((p) => (
                       <th key={p} style={{ textAlign: 'center' }}>
-                        {p.charAt(0).toUpperCase() + p.slice(1)}
+                        {phaseColumnLabel(p)}
                       </th>
                     ))}
                     <th>Status</th>
@@ -1135,7 +1160,7 @@ export function CampaignViewerModal({ campaignId, onClose }: Props) {
                         <td style={{ fontSize: '0.85em' }}>
                           {shortImageName(d.target_image)}
                         </td>
-                        {PHASE_COLUMNS.map((p) => {
+                        {tableColumns.map((p) => {
                           const key = `${p}_status` as const;
                           const status = (live?.[key] as string | undefined) ?? d[key];
                           return (

@@ -433,7 +433,8 @@ async def delete_upgrade_devices_by_campaign(campaign_id, keep_ips=None):
             "AND COALESCE(prestage_status, 'pending') != 'running' "
             "AND COALESCE(transfer_status, 'pending') != 'running' "
             "AND COALESCE(activate_status, 'pending') != 'running' "
-            "AND COALESCE(verify_status, 'pending') != 'running'" + keep_clause,
+            "AND COALESCE(verify_status, 'pending') != 'running' "
+            "AND COALESCE(cpld_status, 'pending') != 'running'" + keep_clause,
             (campaign_id, *keep),
         )
         await db.commit()
@@ -629,6 +630,7 @@ async def update_upgrade_device(device_id, **kwargs):
             "transfer_status",
             "activate_status",
             "verify_status",
+            "cpld_status",
             "error_message",
             "started_at",
             "completed_at",

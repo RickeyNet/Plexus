@@ -31,3 +31,4 @@
 - `0175_server_agent_packages.py`: Migration 0175: the package inventory of a Linux server agent.
 - `0176_job_template_pin.py`: Migration 0176: pin a job's template text; record who saved templates and playbooks.
 - `0177_bigint_event_keys.py`: Migration 0177: 64-bit keys for the tables that grow with every poll or event.
+- `0179_upgrade_cpld_status.py`: Migration 0179: a status column for the upgrade campaign's Firmware (CPLD) phase.

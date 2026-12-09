@@ -640,6 +640,162 @@ class CiscoXEDriver(CiscoShowInventory, CiscoStyleTables, Driver):
         # StackWise Virtual pairs use ``stby-flash:``.
         return ["stby-bootflash:", "stby-flash:"]
 
+    # ── Supervisor CPLD (Catalyst 9400) ──
+    #
+    # Cisco's Catalyst 9400 release notes ("ROMMON and CPLD Versions",
+    # "Upgrading the CPLD Version"): auto-upgrade of the CPLD is not
+    # supported, the supervisor CPLD is upgraded by hand after the software
+    # image, with ``service internal`` configured and then ``upgrade
+    # hw-programmable cpld filename bootflash: rp standby`` (dual
+    # supervisor; the standby reloads and power cycles, about 5 minutes,
+    # then a switchover and the same command for the other supervisor) or
+    # ``... rp active`` (single supervisor; it reloads).  ``show platform``
+    # reports the result.  Line card CPLDs are not upgraded by it.
+
+    def upgrade_cpld_show_command(self) -> str:
+        return "show platform"
+
+    def parse_cpld_state(self, output: str) -> dict:
+        # Shape of the Catalyst 9400 output (Cisco's "Upgrade CPLD on
+        # Catalyst 9400 SVL" note; values invented):
+        #
+        #   Chassis type: C9407R
+        #
+        #   Slot      Type                State                 Insert time (ago)
+        #   --------- ------------------- --------------------- -----------------
+        #   1         C9400-LC-48U        ok                    1w2d
+        #    1/0      C9400-LC-48U        ok                    1w2d
+        #   3         C9400-SUP-1         ok                    1w2d
+        #    3/0      C9400-SUP-1         ok                    1w2d
+        #   R0                            ok, active            1w2d
+        #   P1        C9400-PWR-3200AC    ok                    1w2d
+        #
+        #   Slot      CPLD Version        Firmware Version
+        #   --------- ------------------- ---------------------------------------
+        #   1         20062105            17.10.1r
+        #   3         19032905            17.10.1r
+        #
+        # A StackWise Virtual pair prints the tables under ``Switch 1`` /
+        # ``Switch 2`` headers.  Only numbered slots that have a CPLD row
+        # are returned; no CPLD row at all is "not recognised" ({}).
+        text = output or ""
+        chassis_type: str | None = None
+        switch: int | None = None
+        svl = False
+        table: str | None = None
+        types: dict[tuple[int | None, int], str] = {}
+        cpld: dict[tuple[int | None, int], tuple[str, str | None]] = {}
+        for raw in text.splitlines():
+            line = raw.strip()
+            if not line:
+                table = None
+                continue
+            if line.startswith("-"):
+                continue
+            m = re.match(r"^Chassis type\s*:\s*(\S+)", line, re.IGNORECASE)
+            if m:
+                chassis_type = m.group(1)
+                continue
+            m = re.match(r"^Switch\s+(\d+)$", line)
+            if m:
+                switch, svl, table = int(m.group(1)), True, None
+                continue
+            if re.match(r"^Slot\s+CPLD Version\b", line, re.IGNORECASE):
+                table = "cpld"
+                continue
+            if re.match(r"^Slot\s+Type\s+State\b", line, re.IGNORECASE):
+                table = "inventory"
+                continue
+            tokens = line.split()
+            if table is None or not tokens[0].isdigit():
+                continue
+            key = (switch, int(tokens[0]))
+            if table == "inventory" and len(tokens) >= 2:
+                types[key] = tokens[1]
+            elif table == "cpld" and len(tokens) >= 2:
+                cpld[key] = (tokens[1], tokens[2] if len(tokens) >= 3 else None)
+        if not cpld:
+            return {}
+        slots = []
+        for key, (version, firmware) in cpld.items():
+            card = types.get(key)
+            slots.append(
+                {
+                    "switch": key[0],
+                    "slot": key[1],
+                    "type": card,
+                    "supervisor": is_supervisor(None, card),
+                    "cpld": version,
+                    "firmware": firmware,
+                }
+            )
+        return {"chassis_type": chassis_type, "svl": svl, "slots": slots}
+
+    def upgrade_cpld_required_version(self, supervisor_model: str, release: str) -> str | None:
+        family = _C9400_SUP_FAMILY.get((supervisor_model or "").strip().upper())
+        m = re.match(r"^(\d+)\.(\d+)\.(\d+)", (release or "").strip())
+        if family is None or not m:
+            return None
+        major, minor, maint = (int(g) for g in m.groups())
+        row = _C9400_CPLD_BY_TRAIN.get((major, minor))
+        if row is None or maint < 1 or maint > row[0]:
+            return None
+        return row[1] if family == "sup1" else row[2]
+
+    def upgrade_cpld_config_commands(self, enable: bool) -> list[str]:
+        return ["service internal"] if enable else ["no service internal"]
+
+    def upgrade_cpld_config_show_command(self) -> str:
+        return "show running-config | include ^service internal"
+
+    def parse_cpld_config_enabled(self, output: str) -> bool | None:
+        lines = [line.strip() for line in (output or "").splitlines() if line.strip()]
+        if any(line.startswith("%") for line in lines):
+            return None
+        if any(line == "service internal" for line in lines):
+            return True
+        return None if lines else False
+
+    def upgrade_cpld_command(self, target: str) -> str:
+        if target not in ("standby", "active"):
+            raise ValueError(f"CPLD upgrade target must be standby or active, not {target!r}")
+        return f"upgrade hw-programmable cpld filename bootflash: rp {target}"
+
+
+# Catalyst 9400 supervisor families as the release notes' CPLD table names them.
+_C9400_SUP_FAMILY = {
+    "C9400-SUP-1": "sup1",
+    "C9400-SUP-1XL": "sup1",
+    "C9400-SUP-1XL-Y": "sup1",
+    "C9400X-SUP-2": "sup2",
+    "C9400X-SUP-2XL": "sup2",
+}
+
+# Cisco Catalyst 9400 release notes (17.18), "ROMMON and CPLD Versions":
+# (major, minor) -> (last maintenance release the table lists, SUP-1 family
+# CPLD, SUP-2 family CPLD or None where the table has no SUP-2 entry).  A
+# release past the last listed one is unknown, not assumed unchanged.
+_C9400_CPLD_BY_TRAIN: dict[tuple[int, int], tuple[int, str, str | None]] = {
+    (17, 1): (1, "19032905", None),
+    (17, 2): (1, "19082605", None),
+    (17, 3): (8, "19082605", None),
+    (17, 4): (1, "20062105", None),
+    (17, 5): (1, "20062105", None),
+    (17, 6): (7, "20062105", None),
+    (17, 7): (1, "20062105", "21080305"),
+    (17, 8): (1, "20062105", "21080305"),
+    (17, 9): (5, "20062105", "21080305"),
+    (17, 10): (1, "20062105", "21080305"),
+    (17, 11): (1, "20062105", "21080305"),
+    (17, 12): (8, "20062105", "21080305"),
+    (17, 13): (1, "20062105", "21080305"),
+    (17, 14): (1, "20062105", "21080305"),
+    (17, 15): (7, "20062105", "21080305"),
+    (17, 16): (1, "20062105", "21080305"),
+    (17, 17): (1, "20062105", "21080305"),
+    (17, 18): (5, "20062105", "21080305"),
+}
+
 
 # A power supply or fan reading: ``PS1``, ``FAN PS-1``, ``Switch 1 FAN 1``,
 # a fan tray (``FM1``), or a stackable supply row (``1A  PWR-C1-...``).

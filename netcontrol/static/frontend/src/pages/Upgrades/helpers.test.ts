@@ -10,7 +10,10 @@ import {
   isUpsCampaign,
   isUpsFirmwareFile,
   liveStreamStatus,
+  phaseColumnLabel,
   phaseLabel,
+  phaseStatusDone,
+  phaseStatusLabel,
   upgradeStepCopy,
 } from './helpers';
 
@@ -149,5 +152,28 @@ describe('APC Smart-UPS campaigns', () => {
     expect(ups.activateNow).toBe('Install now');
     expect(ups.activate).toContain('output stays on');
     expect(upgradeStepCopy(false).activateNow).toBe('Activate now (reload)');
+  });
+});
+
+describe('Firmware (CPLD) step', () => {
+  it('names the phase, its column and its campaign statuses', () => {
+    expect(phaseLabel('cpld')).toBe('Firmware (CPLD)');
+    expect(phaseColumnLabel('cpld')).toBe('CPLD');
+    expect(phaseColumnLabel('verify')).toBe('Verify');
+    expect(campaignStatusLabel('running_cpld')).toBe('Upgrading supervisor CPLD…');
+    expect(campaignStatusLabel('cpld_complete')).toBe('CPLD done');
+    expect(campaignStatusLabel('cpld_failed')).toBe('Firmware (CPLD) failed');
+  });
+
+  it('counts a skipped device as done and names it', () => {
+    expect(phaseStatusDone('skipped')).toBe(true);
+    expect(phaseStatusDone('completed')).toBe(true);
+    expect(phaseStatusDone('manual')).toBe(false);
+    expect(phaseStatusLabel('skipped')).toBe('Not applicable');
+    expect(phaseStatusLabel('manual')).toBe('Manual');
+  });
+
+  it('describes the reload in the switch step copy', () => {
+    expect(upgradeStepCopy(false).cpld).toContain('standby reloads');
   });
 });

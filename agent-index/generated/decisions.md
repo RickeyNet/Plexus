@@ -485,7 +485,3 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/static/frontend/src/pages/Upgrades/CampaignFormModal.tsx
 
 - `CampaignFormModal`: Hydrate state from campaign + apply default image once images load. This runs during render (guarded by `hydrated`) so it seeds the editable draft exactly once per open, before paint. `images` is read but intentionally not a guard key: a background images refetch must not overwrite user-edited rows.
-
-## netcontrol/static/frontend/src/pages/Upgrades/CampaignViewerModal.tsx
-
-- `statusLabel`: Capitalised, human-friendly version of a raw per-phase status token ('failed' → 'Failed'). Kept tiny on purpose; the raw tokens are already close to display-ready.
