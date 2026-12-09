@@ -70,6 +70,26 @@ describe('path trace query', () => {
     expect(traceEnds(reverseTraceQuery(forward)!)).toBe('10.0.10.20 → 10.1.10.5');
   });
 
+  it('traces the request as the user named, and the reverse with no user', () => {
+    const lan = subnet('192.0.2.0/24', 'mx-a', 'Branch 01');
+    const dmz = subnet('198.51.100.0/24', 'hub', 'Hub 01');
+    const forward = pathTraceQuery(pick(lan, '192.0.2.10'), pick(dmz, '198.51.100.20'), { protocol: 'tcp', port: 443 }, ' alice@example.com ')!;
+    expect(forward).toMatchObject({ source: '192.0.2.10', destination: '198.51.100.20', source_user: 'alice@example.com' });
+    expect(traceEnds(forward)).toBe('192.0.2.10 → 198.51.100.20 as user alice@example.com');
+    // The reverse is a new connection from the destination, which is not the user's.
+    const backward = reverseTraceQuery(forward)!;
+    expect(backward).not.toHaveProperty('source_user');
+    expect(traceEnds(backward)).toBe('198.51.100.20 → 192.0.2.10');
+    // No user, or only blanks: the query carries none.
+    expect(pathTraceQuery(pick(lan), pick(dmz), { protocol: '' }, '   ')).not.toHaveProperty('source_user');
+    expect(pathTraceQuery(pick(lan), pick(dmz), { protocol: '' })).not.toHaveProperty('source_user');
+    // A trace to an internet application is the user's too.
+    expect(pathTraceQuery(appPick('YouTube'), pick(lan, '192.0.2.10'), { protocol: '' }, 'example\\alice')).toMatchObject({
+      destination_app: 'YouTube',
+      source_user: 'example\\alice',
+    });
+  });
+
   it('says which end to add as a subnet', () => {
     expect(uncheckedTraceNote(pick(hub), mx)).toBe(
       'Routes, policies and NAT are checked only between two subnets or IP addresses: ' +

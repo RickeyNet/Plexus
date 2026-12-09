@@ -158,7 +158,8 @@ addresses a network rule with route NAT leaves from.
 A flow that leaves the Cato Cloud for the internet is routed by the first
 enabled INTERNET network rule that matches it on addresses: its source
 (sites, ranges, users, users groups, groups, resolved as the firewall rules
-are), its destination and the address part of its application field
+are; for a trace from a user, its users and users groups decided for that
+user), its destination and the address part of its application field
 (global IP ranges, groups of addresses, custom services, custom applications
 defined by destination IP or port). An exception of the rule that matches
 excludes it. The path trace shows the rule at the Cato Cloud hop with the
@@ -275,6 +276,15 @@ cannot turn into addresses (a group with a host or VLAN member, a group or
 users group whose members were not read in full, an FQDN or IP range
 container, a host, an application, a category, a country) makes a rule that
 may match *not decided*, never allowed.
+
+A trace from a user (a name or e-mail, as the Software page's **Check
+connectivity** asks for) decides the users and users groups a rule's
+source names for that user instead of by address: a user by its id, name
+and e-mail, a users group by its members', from any address, and a users
+group none of whose members is connected matches its members too. A users
+group whose members were not read stays *not decided*. The Network Rules
+are decided the same way, so the egress address is the one the user's
+rule gives; see [path-trace.md](path-trace.md#user-and-users-group-criteria).
 
 A trace to an internet application or a domain (for example a remote user
 to `YouTube`) decides the Internet firewall rules that name applications,

@@ -52,7 +52,7 @@ directly (Webex), or mention the outgoing webhook (Teams), then the command.
 | `alerts [device] [critical\|warning\|info]` | The newest active alerts (inventory and Meraki), with Acknowledge buttons when you may acknowledge | `monitoring` |
 | `ack <alert id>` | Acknowledges a monitoring alert as you | `monitoring` and `monitoring.write` |
 | `ip <address or prefix>` | IPAM: the subnet an address is in (utilisation, conflicts, interfaces carrying it), or a prefix's usage, records and next free addresses | `ipam` |
-| `trace <source> <destination> [tcp\|udp\|icmp] [port]` | The path trace from stored routes, NAT and firewall rules: verdict, hops, return path. Nothing is sent on the network | `topology` |
+| `trace <source> <destination> [tcp\|udp\|icmp] [port] [as <user>]` | The path trace from stored routes, NAT and firewall rules: verdict, hops, return path. Everything after `as` is the user the flow is from (`as Dana Reyes`, `as alice@example.com`): rules that name users or user groups are decided for that user, and the reply names it. Nothing is sent on the network | `topology` |
 | `jobs [count]` | The most recent jobs (up to 25) | `jobs` |
 | `job <id>` | One job's status, mode, host counts and last log lines (device secrets masked for everyone); only jobs you launched unless you are an admin | `jobs` |
 | `run [preset] [confirm]` | Launches an approved [job preset](#job-presets); without a name, lists them | `jobs` and `jobs.write` |

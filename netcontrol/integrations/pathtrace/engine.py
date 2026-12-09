@@ -38,6 +38,13 @@ tells whether routing is asymmetric. A request that left with a local
 address that was not collected has no known reply address: the replies are
 not traced.
 
+A rule can name what a flow is for (applications, categories, domains) or
+who it is from (users and users groups, ``apps``). A trace that asks about
+neither reads such a rule by the addresses it resolves to, and as unknown
+where it resolves to none; one that asks about an application
+(``destination_app``) or a user (``source_user``) decides those criteria
+for it (``_names``, ``_source``), in the request only.
+
 Pure (no I/O): the API handler loads the graph, the snapshots, the cloud
 engines and the inventory blocks.
 """
@@ -219,6 +226,10 @@ class Flow:
     # Why the destination is an internet address nobody resolved (``dst`` is
     # then every address, and ``app`` says what it is). ``""`` otherwise.
     dst_unknown: str = ""
+    # The user the flow is from, asked about by name or e-mail
+    # (``apps.user_key``): rules whose source names users or users groups
+    # are decided for it (``_source``). ``""`` when none was asked about.
+    user: str = ""
 
 
 @dataclass
@@ -349,6 +360,38 @@ def _names(rule: dict, flow: Flow, reply: bool) -> tuple[int, int, list[str], li
         matched += hit
         consumed.update(str(c.get("text") or "") for c in narrowing if isinstance(c, dict))
     return destination, application, reasons, matched, consumed
+
+
+def _source(rule: dict, flow: Flow, reply: bool) -> tuple[int, list[str], list[str], set[str]]:
+    """How a rule's source covers the flow: ``(source, reasons, matched_on,
+    consumed)``, as ``_names`` says them of the destination.
+
+    With no user asked about (or in the replies), the source is the rule's
+    ``src``, which holds the addresses the users it names have now, and the
+    users it cannot resolve stay in its ``unresolved`` list, as they always
+    were. With one (``Flow.user``), the users and users groups the rule
+    names (``src_names``) are alternatives to the addresses its other source
+    objects list (``src_cidrs``), each decided for that user
+    (``apps.source_cover``).
+
+    A rule's user field (``src_users``, as PAN-OS ``source-user``) is a
+    condition of its own beside the source addresses: with no user asked
+    about its entries stay in ``unresolved``; with one, the flow must match
+    one of them as well as the addresses (``apps.users_cover``)."""
+    asked = bool(flow.user) and not reply
+    names = rule.get("src_names")
+    if asked and isinstance(names, list) and names:
+        found, reasons, matched, consumed = trace_apps.source_cover(
+            names, flow.user, cover(rule.get("src_cidrs") or [], flow.src)
+        )
+    else:
+        found, reasons, matched, consumed = cover(rule.get("src"), flow.src), [], [], set()
+    users = rule.get("src_users")
+    if asked and isinstance(users, list) and users:
+        user, why, hit, texts = trace_apps.users_cover(users, flow.user)
+        found = min(found, user)
+        reasons, matched, consumed = [*reasons, *why], [*matched, *hit], consumed | texts
+    return found, reasons, matched, consumed
 
 
 def _applies(applies: str, classes: set, wan: bool | None) -> bool:
@@ -483,15 +526,19 @@ def _rule_name(rule: dict) -> str:
     return f"{label} ({detail})"
 
 
-def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str]) -> str:
+def _may_match(rule: dict, flow: Flow, reasons: list[str], unresolved: list[str], who: list[str] | None = None) -> str:
     """The text of a rule that matches the flow but for what cannot be
-    decided: the application criteria (``reasons``, see ``_names``) and what
-    else it matches on that Plexus cannot evaluate (``unresolved``)."""
+    decided: the identity criteria of its source (``who``, see ``_source``),
+    the application criteria (``reasons``, see ``_names``) and what else it
+    matches on that Plexus cannot evaluate (``unresolved``)."""
     also = ", ".join(unresolved)
-    if not reasons:
+    if not reasons and not who:
         return f"{_rule_name(rule)} also matches on {also}, which Plexus cannot evaluate."
-    name = flow.app.name if flow.app is not None else "the destination"
-    text = f"{_rule_name(rule)} may match {name}: {'; '.join(reasons)}."
+    clauses = [f"may match user {flow.user}: {'; '.join(who)}"] if who else []
+    if reasons:
+        name = flow.app.name if flow.app is not None else "the destination"
+        clauses.append(f"may match {name}: {'; '.join(reasons)}")
+    text = f"{_rule_name(rule)} {'. It '.join(clauses)}."
     if unresolved:
         text += f" It also matches on {also}, which Plexus cannot evaluate."
     return text
@@ -548,10 +595,12 @@ def _port_set(policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool
         if not isinstance(rule, dict) or not rule.get("enabled", True):
             continue
         destination, application, reasons, _matched, consumed = _names(rule, flow, reply)
+        source, who, _by, identities = _source(rule, flow, reply)
+        consumed |= identities
         matches.append(
             port_sets.Match(
                 cover=min(
-                    cover(rule.get("src"), flow.src),
+                    source,
                     destination,
                     application,
                     _zones(rule.get("src_zones") or [], in_zone),
@@ -562,7 +611,7 @@ def _port_set(policy: dict, flow: Flow, in_zone: str, out_zone: str, reply: bool
                 ports=str(rule.get(service) or ""),
                 action=str(rule.get("action") or ""),
                 other_ports=str(rule.get(other) or ""),
-                unresolved=bool(reasons or [u for u in rule.get("unresolved") or [] if str(u) not in consumed]),
+                unresolved=bool(reasons or who or [u for u in rule.get("unresolved") or [] if str(u) not in consumed]),
             )
         )
     return port_sets.first_match(
@@ -836,8 +885,12 @@ class Tracer:
 
     def _holders(self, network: Network) -> list[Any]:
         """The devices whose collected subnets hold ``network`` (the longest
-        prefix wins), else, for an address, those that answer on it."""
+        prefix wins; on a tie a device that holds it beats one that only
+        has a static route to it, as a GlobalProtect pool's gateway beats
+        the branch that routes the pool to it), else, for an address, those
+        that answer on it."""
         owners: list[Any] = []
+        routed: dict[Any, bool] = {}
         longest = -1
         for entry in self.subnets:
             cidr = net(entry.get("cidr"))
@@ -847,9 +900,12 @@ class Tracer:
             if gid is None or cidr.prefixlen < longest:
                 continue
             if cidr.prefixlen > longest:
-                owners, longest = [], cidr.prefixlen
+                owners, routed, longest = [], {}, cidr.prefixlen
             if gid not in owners:
                 owners.append(gid)
+            routed[gid] = routed.get(gid, True) and entry.get("kind") == "static"
+        if any(routed.values()) and not all(routed.values()):
+            owners = [g for g in owners if not routed[g]]
         if not owners and network.prefixlen == network.max_prefixlen:
             owners = list(self.ip_owner.get(show(network), []))
             if not owners:
@@ -907,10 +963,19 @@ class Tracer:
         protocol: str = "",
         port: int | None = None,
         destination_app: str | None = None,
+        source_user: str | None = None,
     ) -> dict[str, Any]:
         """Trace ``protocol``/``port`` from ``source`` to ``destination``
         (addresses or networks) and the replies. ``protocol`` ``""`` asks
         about any traffic.
+
+        ``source_user`` names the user the flow is from (a name or an
+        e-mail, ``apps.user_key``): rules whose source names users or users
+        groups (Cato's) are decided for that user rather than by the
+        addresses those users hold now, and a rule's user field (Panorama's
+        ``source-user``) beside its addresses (``_source``); the result says
+        who was asked about (``source_user``). The replies are not decided
+        by user. ``None`` or ``""`` asks about none.
 
         ``destination_app`` names what the flow is for, an application or a
         domain (``pathtrace.apps``): rules that name applications,
@@ -941,7 +1006,8 @@ class Tracer:
             raise ValueError("source and destination must both be IPv4 or both be IPv6")
         ports = (port, port) if port is not None and protocol in ("tcp", "udp") else None
         ephemeral = EPHEMERAL_PORTS if protocol in ("tcp", "udp") else None
-        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown)
+        user = trace_apps.user_key(source_user)
+        flow = Flow(src, dst, protocol, ephemeral, ports, app=app, dst_unknown=unknown, user=user)
 
         start = self._locate(src, source_node)
         if app is not None and unknown:
@@ -966,6 +1032,8 @@ class Tracer:
         }
         if app is not None:
             result["destination_app"] = app.summary(None if unknown else show(dst))
+        if user:
+            result["source_user"] = str(source_user).strip()
         for place in (start, end):
             if place["ambiguous"]:
                 where = ", ".join(sorted(self.label(g) for g in place["ambiguous"]))
@@ -1182,7 +1250,12 @@ class Tracer:
 
     # ── A device with forwarding data ──────────────────────────────────────
 
-    def _ingress(self, at: _Arrival, flow: Flow, interfaces: list[dict]) -> dict | None:
+    def _ingress(self, at: _Arrival, flow: Flow, interfaces: list[dict], routes: list[dict]) -> dict | None:
+        """The interface the flow comes in on. Where it starts, the one whose
+        subnet holds the source, or the interface of a connected route that
+        holds it more narrowly: a network attached to an interface without
+        being its subnet (a GlobalProtect pool on its tunnel interface)."""
+
         def named(name: str) -> dict | None:
             return next((i for i in interfaces if i.get("name") == name), None)
 
@@ -1199,13 +1272,21 @@ class Tracer:
             )
         if at.first:
             best: dict | None = None
+            longest = -1
             for interface in interfaces:
                 if interface.get("ip") and interface["ip"] == show(flow.src):
                     return interface
                 cidr = net(interface.get("cidr"))
-                if cidr is not None and contains(cidr, flow.src):
-                    if best is None or cidr.prefixlen > net(best["cidr"]).prefixlen:  # type: ignore[union-attr]
-                        best = interface
+                if cidr is not None and contains(cidr, flow.src) and cidr.prefixlen > longest:
+                    best, longest = interface, cidr.prefixlen
+            for entry in routes:
+                if not isinstance(entry, dict) or entry.get("kind") != "connected" or not entry.get("enabled", True):
+                    continue
+                prefix = net(entry.get("prefix"))
+                attached = named(str(entry.get("interface") or ""))
+                if prefix is not None and attached is not None and contains(prefix, flow.src):
+                    if prefix.prefixlen > longest:
+                        best, longest = attached, prefix.prefixlen
             return best
         return named(at.label)
 
@@ -1214,7 +1295,7 @@ class Tracer:
         current = self._new_hop(gid, at.edge)
         walk.hops.append(current)
         interfaces = [i for i in block.get("interfaces") or [] if isinstance(i, dict)]
-        ingress = self._ingress(at, walk.flow, interfaces)
+        ingress = self._ingress(at, walk.flow, interfaces, block.get("routes") or [])
         ctx = _Hop(
             hop=current,
             items=current["items"],
@@ -1955,13 +2036,15 @@ class Tracer:
         icmp = flow.protocol.startswith("icmp")
         rules = [r for r in policy.get("rules") or [] if isinstance(r, dict)]
         matched_on: list[str] = []
+        matched_by: list[str] = []
         for rule in rules:
             if not rule.get("enabled", True):
                 continue
             destination, application, reasons, on, consumed = _names(rule, flow, reply)
+            source, who, by, identities = _source(rule, flow, reply)
             match = min(
                 protocol_match(rule.get("protocol"), flow.protocol),
-                cover(rule.get("src"), flow.src),
+                source,
                 destination,
                 application,
                 FULL if icmp else ports_match(rule.get("src_ports"), flow.src_ports),
@@ -1975,16 +2058,18 @@ class Tracer:
             if match == PART:
                 partly.append(rule)
                 continue
+            consumed |= identities
             unresolved = [str(u) for u in rule.get("unresolved") or [] if str(u) not in consumed]
-            if unresolved or reasons:
-                found.append(item(stage, UNKNOWN, name, _may_match(rule, flow, reasons, unresolved), rule.get("index")))
+            if unresolved or reasons or who:
+                text = _may_match(rule, flow, reasons, unresolved, who)
+                found.append(item(stage, UNKNOWN, name, text, rule.get("index")))
                 return found, "unknown"
             if rule.get("action") == "monitor":
                 found.append(
                     item(stage, INFO, name, f"{_rule_name(rule)}: logs it, and evaluation goes on.", rule.get("index"))
                 )
                 continue
-            decided, matched_on = rule, on
+            decided, matched_on, matched_by = rule, on, by
             break
 
         default = str(policy.get("default") or "unknown")
@@ -2020,6 +2105,8 @@ class Tracer:
             }
             status = BLOCKED if action == "deny" else OK if action in _ALLOWING else UNKNOWN
             text = f"{_rule_name(decided)}: {words.get(action, action)}."
+            if matched_by and flow.user:
+                text += f" It matches user {flow.user} on {_and(matched_by)}."
             if matched_on and flow.app is not None:
                 text += f" It matches {flow.app.name} on {_and(matched_on)}."
             found.append(item(stage, status, name, text, index))
@@ -2236,6 +2323,7 @@ class Tracer:
                 flow.dst_ports,
                 app=flow.app,
                 dst_unknown=bool(flow.dst_unknown),
+                user=flow.user,
             )
         for stage, status, where, text, index in decision["items"]:
             ctx.items.append(item(stage, status, where, text, index))

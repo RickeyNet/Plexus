@@ -1473,6 +1473,77 @@ def test_cato_wan_firewall_application_field_is_decided_for_an_application():
     assert status == "ok" and text.startswith("Rule 2 Sites to HQ servers")
 
 
+_MADISON_OUT = {"source_node": "meraki:3:d:5003", **_HTTPS}
+
+
+def _cato_user_tracer(*rules: dict) -> Tracer:
+    """The sample account with ``rules`` ahead of an Internet firewall rule that allows all."""
+    raw = build_cato_sample_raw()
+    raw["internet_firewall"]["rules"] = [*rules, _cato_fw_rule(len(rules) + 1, "Allow all", "ALLOW")]
+    return _cato_tracer(raw)
+
+
+def test_cato_firewall_rules_that_name_users_are_decided_for_the_user_asked_about():
+    engineering = _cato_endpoint(usersGroup=[_cato_ref("ug-3", "Engineering")])
+    tracer = _cato_user_tracer(_cato_fw_rule(1, "Block engineering", "BLOCK", source=engineering))
+
+    # Asked about no user: the group is its connected members' VPN addresses, which a Madison host is not.
+    plain = tracer.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT)
+    assert "source_user" not in plain
+    [(status, _name, text)] = _policies(plain["request"]["hops"][1])
+    assert status == "ok" and text.startswith("Rule 2 Allow all")
+    # No user ("" or blanks) is the same trace.
+    assert tracer.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="  ") == plain
+
+    # A member, by e-mail or by name, any case: the group decides, whatever the address.
+    for user in ("Lee.Park@example.com", "sam okafor"):
+        result = tracer.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user=user)
+        assert result["verdict"] == "blocked" and result["source_user"] == user
+        [(status, name, text)] = _policies(result["request"]["hops"][1])
+        assert (status, name) == ("blocked", "Internet firewall rules")
+        assert text.startswith("Rule 1 Block engineering")
+        assert text.endswith(f": denies it. It matches user {user.lower()} on users group Engineering.")
+
+    # Someone else from the same address: the rule does not apply.
+    dana = tracer.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="dana.reyes@example.com")
+    [(status, _name, text)] = _policies(dana["request"]["hops"][1])
+    assert status == "ok" and text.startswith("Rule 2 Allow all")
+    assert dana["verdict"] == plain["verdict"]
+
+
+def test_cato_user_rules_that_cannot_be_decided_for_the_user_say_why():
+    staff = _cato_user_tracer(
+        _cato_fw_rule(1, "Block staff", "BLOCK", source=_cato_endpoint(usersGroup=[_cato_ref("ug-4", "All Staff")]))
+    )
+    # All Staff's members were not read.
+    asked = staff.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="svc-plexus@example.com")
+    [(status, _name, text)] = _policies(asked["request"]["hops"][1])
+    assert status == "unknown" and asked["verdict"] == "unknown"
+    assert text.endswith(
+        "may match user svc-plexus@example.com: it names users group All Staff, whose members are not collected."
+    )
+    plain = staff.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT)
+    [(status, _name, text)] = _policies(plain["request"]["hops"][1])
+    assert status == "unknown" and text.endswith("also matches on users group All Staff, which Plexus cannot evaluate.")
+
+    # A user the collected user list does not hold is known by the id and name the rule gives it.
+    service = _cato_user_tracer(
+        _cato_fw_rule(
+            1, "Block the service", "BLOCK", source=_cato_endpoint(user=[_cato_ref("u-77", "Plexus Service")])
+        )
+    )
+    by_name = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="Plexus Service")
+    assert by_name["verdict"] == "blocked"
+    # Its e-mail is not known: asked about by one, the rule may match.
+    by_email = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="svc-plexus@example.com")
+    [(status, _name, text)] = _policies(by_email["request"]["hops"][1])
+    assert status == "unknown"
+    assert text.endswith("it names user Plexus Service, whose e-mail address is not collected.")
+    # Another name is another user.
+    other = service.trace("10.60.20.5", "203.0.113.9", **_MADISON_OUT, source_user="Dana Reyes")
+    assert _policies(other["request"]["hops"][1])[0][0] == "ok"
+
+
 def test_an_application_whose_address_is_not_known_goes_to_the_internet_and_may_match_address_rules():
     branch = _mx(
         {"VLAN 10": ("10.1.10.1", "10.1.10.0/24")},
@@ -2218,6 +2289,159 @@ def test_api_traces_an_application_and_looks_up_its_address(api, monkeypatch):
     assert api.get("/api/topology/path/apps?limit=51").status_code == 422
 
 
+def _internet_firewall(body: dict) -> dict:
+    return next(i for h in body["request"]["hops"] for i in h["items"] if i["where"] == "Internet firewall rules")
+
+
+def _with_a_users_group_rule() -> dict:
+    """The Cato sample account whose Internet firewall blocks users group
+    Engineering (Lee Park and Sam Okafor) first, then allows all."""
+    raw = build_cato_sample_raw()
+    engineering = _cato_endpoint(usersGroup=[_cato_ref("ug-3", "Engineering")])
+    raw["internet_firewall"]["rules"] = [
+        _cato_fw_rule(1, "Block engineering", "BLOCK", source=engineering),
+        _cato_fw_rule(2, "Allow all", "ALLOW"),
+    ]
+    return raw
+
+
+def test_api_traces_the_flow_as_the_user_asked_about(api, monkeypatch):
+    import netcontrol.routes.meraki_topology as routes_module
+
+    monkeypatch.setattr(routes_module, "build_cato_sample_raw", _with_a_users_group_rule)
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    base = "/api/topology/path?source=10.60.20.5&destination=203.0.113.9&protocol=tcp&port=443"
+
+    # No user, or a blank one: unchanged, the group is its members' addresses, which a Madison host is not.
+    plain = api.get(base)
+    assert plain.status_code == 200, plain.text
+    body = plain.json()
+    assert body["applies"] and "source_user" not in body
+    assert _internet_firewall(body)["text"].startswith("Rule 2 Allow all")
+    blank = api.get(f"{base}&source_user=%20%20").json()
+    assert "source_user" not in blank and blank["verdict"] == body["verdict"]
+
+    # A member of the group, trimmed: the rule naming the group decides, from any address.
+    asked = api.get(f"{base}&source_user=%20Lee.Park%40example.com%20")
+    assert asked.status_code == 200, asked.text
+    lee = asked.json()
+    assert lee["source_user"] == "Lee.Park@example.com" and lee["verdict"] == "blocked"
+    firewall = _internet_firewall(lee)
+    assert firewall["status"] == "blocked" and firewall["text"].startswith("Rule 1 Block engineering")
+    assert firewall["text"].endswith("It matches user lee.park@example.com on users group Engineering.")
+
+    # Someone else from the same address: the rule does not apply.
+    dana = api.get(f"{base}&source_user=dana.reyes%40example.com").json()
+    assert dana["source_user"] == "dana.reyes@example.com"
+    assert _internet_firewall(dana)["text"].startswith("Rule 2 Allow all")
+
+    # Control characters and names over 128 characters are refused before anything is traced.
+    control = api.get(f"{base}&source_user=lee%07park")
+    assert control.status_code == 400 and "control characters" in control.json()["error"]["message"]
+    too_long = api.get(f"{base}&source_user={'x' * 129}")
+    assert too_long.status_code == 400 and "at most 128" in too_long.json()["error"]["message"]
+    assert api.get(f"{base}&source_user={'x' * 128}").status_code == 200
+    assert api.get(f"{base}&source_user={'x' * 257}").status_code == 422
+
+
+def test_sweep_traces_each_request_as_the_user_asked_about():
+    from netcontrol.integrations.pathtrace.sweep import iter_pairs, run, run_matrix, sweep, typed_row
+
+    tracer = _cato_tracer(_with_a_users_group_rule())
+    madison = typed_row("10.60.20.5", graph_node=_MADISON_OUT["source_node"])
+    https = {"protocol": "tcp", "port": 443}
+
+    # No user: the group is its members' addresses, which a Madison host is not.
+    plain = run(tracer, [madison], "203.0.113.9", **https)
+    [allowed] = plain["rows"]
+    assert allowed["verdict"] != "blocked" and "Block engineering" not in allowed["decided_by"]
+    assert run(tracer, [madison], "203.0.113.9", **https, source_user="") == plain
+
+    # A member of the group: every request of the sweep is traced as that user.
+    as_lee = run(tracer, [madison], "203.0.113.9", **https, source_user="Lee.Park@example.com")
+    [blocked] = as_lee["rows"]
+    assert blocked["verdict"] == "blocked" and blocked["decided_at"]
+    assert blocked["decided_by"].startswith("Internet firewall rules: Rule 1 Block engineering")
+    # Someone else from the same address: the rule does not apply.
+    assert sweep(tracer, [madison], "203.0.113.9", **https, source_user="dana.reyes@example.com") == plain["rows"]
+
+    # A matrix traces each pair as the user too.
+    partner = {"org_ref": 3, "node_id": "", "cidr": "203.0.113.0/24", "name": "Partner", "kind": "range"}
+    pairs = list(iter_pairs([madison], [partner]))
+    [sam] = run_matrix(tracer, pairs, **https, source_user="sam okafor")["rows"]
+    assert sam["verdict"] == "blocked" and "Rule 1 Block engineering" in sam["decided_by"]
+    [nobody] = run_matrix(tracer, pairs, **https)["rows"]
+    assert nobody["verdict"] != "blocked" and "Block engineering" not in nobody["decided_by"]
+
+
+def test_api_reachability_sweeps_as_the_user_asked_about(api, monkeypatch):
+    import csv
+    import io
+
+    import netcontrol.routes.meraki_topology as routes_module
+
+    monkeypatch.setattr(routes_module, "build_cato_sample_raw", _with_a_users_group_rule)
+    assert api.post("/api/sources/sample?provider=cato").status_code == 201
+    # Madison's user range (picked by the filters), and one typed Madison host.
+    swept = "/api/topology/reachability?destination=203.0.113.9&protocol=tcp&port=443&within=10.60.20.0/24"
+    typed = "/api/topology/reachability?source=10.60.20.5&destination=203.0.113.9&protocol=tcp&port=443"
+
+    # No user, or a blank one: the rule naming the group does not decide.
+    plain = api.get(swept)
+    assert plain.status_code == 200, plain.text
+    body = plain.json()
+    assert body["rows"] and "source_user" not in body
+    assert all("Block engineering" not in r["decided_by"] and r["verdict"] != "blocked" for r in body["rows"])
+    blank = api.get(f"{swept}&source_user=%20%20").json()
+    assert "source_user" not in blank and blank["rows"] == body["rows"]
+
+    # A member of the group, trimmed: every network's request is traced as that user.
+    asked = api.get(f"{swept}&source_user=%20Lee.Park%40example.com%20")
+    assert asked.status_code == 200, asked.text
+    lee = asked.json()
+    assert lee["source_user"] == "Lee.Park@example.com"
+    assert [r["cidr"] for r in lee["rows"]] == [r["cidr"] for r in body["rows"]]
+    for row in lee["rows"]:
+        assert row["verdict"] == "blocked", row["summary"]
+        assert row["decided_by"].startswith("Internet firewall rules: Rule 1 Block engineering")
+    assert lee["counts"]["blocked"] == len(lee["rows"])
+    one = api.get(f"{typed}&source_user=Lee.Park%40example.com").json()
+    assert one["source_user"] == "Lee.Park@example.com" and one["source"]["address"] == "10.60.20.5"
+    assert [r["verdict"] for r in one["rows"]] == ["blocked"]
+    # Someone else from the same networks: the rule does not apply.
+    dana = api.get(f"{swept}&source_user=dana.reyes%40example.com").json()
+    assert dana["source_user"] == "dana.reyes@example.com"
+    assert [r["verdict"] for r in dana["rows"]] == [r["verdict"] for r in body["rows"]]
+
+    # The downloads are traced as the user too, and named after them.
+    csv_response = api.get(f"{typed}&source_user=sam%20okafor&format=csv&verdict=blocked")
+    assert csv_response.status_code == 200
+    assert csv_response.headers["content-disposition"] == (
+        'attachment; filename="reachability-from-10.60.20.5-to-203.0.113.9-tcp_443-as-sam_okafor-blocked.csv"'
+    )
+    table = list(csv.reader(io.StringIO(csv_response.text)))
+    assert table[1][table[0].index("Verdict")] == "Blocked"
+    plain_csv = api.get(f"{typed}&format=csv")
+    assert plain_csv.headers["content-disposition"] == (
+        'attachment; filename="reachability-from-10.60.20.5-to-203.0.113.9-tcp_443.csv"'
+    )
+    events = api.get("/api/admin/audit-events?limit=20").json()
+    exports = [e["detail"] for e in events if e.get("action") == "export_reachability_csv"]
+    assert any("source_user=sam okafor" in detail for detail in exports)
+    assert any("source_user" not in detail for detail in exports)
+
+    # Control characters and names over 128 characters are refused before anything is traced.
+    control = api.get(f"{swept}&source_user=lee%07park")
+    assert control.status_code == 400 and "control characters" in control.json()["error"]["message"]
+    too_long = api.get(f"{typed}&source_user={'x' * 129}")
+    assert too_long.status_code == 400 and "at most 128" in too_long.json()["error"]["message"]
+    assert api.get(f"{typed}&source_user={'x' * 128}").status_code == 200
+    assert api.get(f"{typed}&source_user={'x' * 257}").status_code == 422
+    # A list traces nothing: no user is asked about, so none is checked.
+    listed = api.get("/api/topology/reachability?list=1&within=10.60.20.0/24&source_user=lee%07park")
+    assert listed.status_code == 200 and "source_user" not in listed.json()
+
+
 def test_app_address_prefers_the_sources_ip_version_and_gives_up_quietly(monkeypatch):
     import asyncio
     import socket
@@ -2310,6 +2534,15 @@ def test_api_html_export_carries_the_path_and_its_traces(api):
         assert all(h["edge"] is None or re.fullmatch(r"e\d+", h["edge"]) for h in hops)
     assert leg["forward"]["verdict"] == "allowed", leg["forward"]["summary"]
     assert leg["forward"]["request"]["hops"][0]["node"] == branch_id
+    assert path["source_user"] == "" and all("source_user" not in leg[d] for d in ("forward", "backward"))
+
+    # A user: the trace from the first pick is that user's; the other way is a new connection with no user.
+    as_user = _export_with_path(
+        api, {"traffic": {"protocol": "tcp", "port": 443}, "source_user": " alice@example.com ", "picks": [branch, hq]}
+    )["path"]
+    assert as_user["source_user"] == "alice@example.com"
+    [leg] = as_user["legs"]
+    assert leg["forward"]["source_user"] == "alice@example.com" and "source_user" not in leg["backward"]
 
     # A device pick has no subnet: no leg is traced to or from it.
     device = {"key": f"n:{branch['node']}", "node": branch["node"], "label": "Branch MX"}
@@ -2342,6 +2575,9 @@ def test_api_html_export_rejects_a_bad_path(api):
         json.dumps({"picks": [pick], "traffic": {"protocol": "tcp", "port": 70000}}),
         json.dumps({"picks": [{"key": "n:1", "label": "one"}]}),
         json.dumps({"picks": [{"key": "n:1", "node": 1, "label": ""}]}),
+        json.dumps({"picks": [pick], "source_user": 7}),
+        json.dumps({"picks": [pick], "source_user": "alice\u0007"}),
+        json.dumps({"picks": [pick], "source_user": "x" * 129}),
     ):
         response = api.get("/api/topology/export.html", params={"path": bad})
         assert response.status_code == 400, bad
@@ -2446,6 +2682,11 @@ def test_offline_session_answers_trace_requests_as_json(tmp_path):
     request = {"source": "10.1.10.5", "destination": "10.50.2.20", "source_node": "meraki:1:d:BR"}
     answer = json.loads(run(json.dumps({**request, "protocol": "tcp", "port": 443})))
     assert answer["applies"] is True and answer["traffic"] == "tcp/443" and answer["verdict"] == "allowed"
+    assert "source_user" not in answer
+    # The user the flow is from goes to the engine; a blank one is none.
+    as_user = json.loads(run(json.dumps({**request, "protocol": "tcp", "port": 443, "source_user": "example\\alice"})))
+    assert as_user["source_user"] == "example\\alice" and as_user["verdict"] == "allowed"
+    assert "source_user" not in json.loads(run(json.dumps({**request, "source_user": "  "})))
     assert json.loads(run(json.dumps({**request, "protocol": "gre"})))["applies"] is False
     # An application: nothing is looked up offline, so its address is not known.
     app = json.loads(

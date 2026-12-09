@@ -111,6 +111,12 @@ class AclEntry:
     # Name criteria the entry narrows by (``pathtrace.apps``, a rule's
     # ``app_names``): applications, URL categories, each also unresolved.
     app_names: list[dict] = field(default_factory=list)
+    # The users it matches beside its source addresses (``pathtrace.apps``
+    # identity criteria, a rule's ``src_users``), any of which matches: a
+    # FortiOS policy's users and groups, an ASA entry's user argument, a
+    # Junos policy's source identities. Each is also unresolved, so they
+    # are decided only for a trace from a user.
+    src_users: list[dict] = field(default_factory=list)
 
 
 @dataclass

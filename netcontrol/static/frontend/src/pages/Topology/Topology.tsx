@@ -33,11 +33,13 @@ import { groupLabel, useInventoryGroups } from '@/api/inventory';
 import { topologyExportUrl, useMerakiSubnets, usePathAppSuggestions, useTopologyDeepSearch, type MerakiSubnet, type TopologyExportPath } from '@/api/meraki';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { FieldError } from '@/components/FieldError';
 import { LoadingState } from '@/components/LoadingState';
 import { Menu, MenuCheckboxItem, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
 import { parseBoundedInt } from '@/lib/numberInput';
+import { sourceUserError } from '@/lib/sourceUser';
 import { mixColors, themeColor, withAlpha } from '@/lib/themeColors';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useLinkedParam } from '@/lib/useLinkedParam';
@@ -212,6 +214,8 @@ export function Topology() {
   const [pathPicks, setPathPicks] = useState<PathPick[]>([]);
   // Traffic the trace of a path is asked about: 'tcp/443', empty for any.
   const [pathTraffic, setPathTraffic] = useState('');
+  // The user the traced flows are from (a name or an email), empty for none.
+  const [pathUser, setPathUser] = useState('');
   // Map highlight of each traced leg (by legKey): the request hops shown.
   const [traceHighlights, setTraceHighlights] = useState<Record<string, TraceHighlight | null>>({});
   const [pathSubnetInput, setPathSubnetInput] = useState('');
@@ -1607,25 +1611,33 @@ export function Topology() {
   pathSubnetsRef.current = pathSubnets;
   const pathResult = useMemo(() => connectPicks(pathPicks, data?.edges ?? []), [pathPicks, data]);
   const trafficFilter = useMemo(() => parseTraffic(pathTraffic), [pathTraffic]);
+  const pathUserError = sourceUserError(pathUser);
+  // The user the legs are traced for, once typing stops: every trace walks the whole map.
+  const tracedUser = useDebouncedValue(pathUser.trim(), 500);
+  const tracedUserOk = sourceUserError(tracedUser) === null;
   // Legs between two subnets or addresses, which the server traces hop by hop.
   const pathHasTraceLeg = pathResult.legs.some((leg) => pathTraceQuery(leg.from, leg.to, { protocol: '' }) !== null);
   // The HTML export carries the open path and the traces Plexus runs for it
   // (not an internet application, which is not on the map).
   const exportPath = useMemo<TopologyExportPath | null>(
-    () => (pathMode && pickNodes(pathPicks).length > 0 ? { picks: pathPicks, traffic: trafficFilter ?? { protocol: '' } } : null),
-    [pathMode, pathPicks, trafficFilter],
+    () =>
+      pathMode && pickNodes(pathPicks).length > 0
+        ? { picks: pathPicks, traffic: trafficFilter ?? { protocol: '' }, sourceUser: tracedUserOk ? tracedUser : '' }
+        : null,
+    [pathMode, pathPicks, trafficFilter, tracedUser, tracedUserOk],
   );
-  // The user's last traces (kept by the server), recorded once the picks and
-  // the traffic have stayed put for a moment so each step of building a
-  // trace is not kept on its own.
+  // The user's last traces (kept by the server), recorded once the picks,
+  // the traffic and the user have stayed put for a moment so each step of
+  // building a trace is not kept on its own.
   const { mutate: recordPathHistory } = useRecordToolHistory<PathHistoryData>('path');
   const historyTraffic = pathHasTraceLeg ? pathTraffic.trim() : '';
+  const historyUser = pathHasTraceLeg && tracedUserOk ? tracedUser : '';
   useEffect(() => {
-    if (!pathMode || !historyWorthy(pathPicks) || trafficFilter === null) return;
-    const data = { picks: pathPicks, traffic: historyTraffic };
+    if (!pathMode || !historyWorthy(pathPicks) || trafficFilter === null || !tracedUserOk) return;
+    const data: PathHistoryData = { picks: pathPicks, traffic: historyTraffic, ...(historyUser ? { user: historyUser } : {}) };
     const timer = setTimeout(() => recordPathHistory({ data, key: pathHistoryKey(data) }), HISTORY_SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [pathMode, pathPicks, historyTraffic, trafficFilter, recordPathHistory]);
+  }, [pathMode, pathPicks, historyTraffic, historyUser, trafficFilter, tracedUserOk, recordPathHistory]);
   const setLegHighlight = useCallback((key: string, highlight: TraceHighlight | null) => {
     setTraceHighlights((prev) => ((prev[key] ?? null) === highlight ? prev : { ...prev, [key]: highlight }));
   }, []);
@@ -1879,6 +1891,7 @@ export function Topology() {
     pathPicksRef.current = picks;
     setPathPicks(picks);
     setPathTraffic(entry.traffic ?? '');
+    setPathUser(entry.user ?? '');
     setPathSiteInput('');
     setPathSubnetInput('');
     setPathSubnetChoices([]);
@@ -2714,6 +2727,21 @@ export function Topology() {
                   style={{ width: 190, borderColor: trafficFilter === null ? 'var(--danger)' : undefined }}
                 />
               )}
+              {pathHasTraceLeg && (
+                <input
+                  className="form-input form-input-sm"
+                  placeholder={pathUser ? undefined : 'User name (optional)'}
+                  aria-label="User name (optional): the user the traced flow is from"
+                  title="The user the flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. It applies from the first of two picks to the second; Reverse is traced with no user. Empty decides them by address only."
+                  value={pathUser}
+                  onChange={(e) => setPathUser(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-invalid={pathUserError !== null}
+                  aria-describedby={pathUserError ? 'topology-path-user-error' : undefined}
+                  style={{ width: 210 }}
+                />
+              )}
               <HistoryMenu<PathHistoryData>
                 kind="path"
                 noun={{ one: 'trace', many: 'traces' }}
@@ -2723,6 +2751,9 @@ export function Topology() {
               />
               <button type="button" className="btn btn-sm btn-secondary" onClick={() => { setPathPicks([]); setPathNote(''); setPathSubnetChoices([]); }} disabled={!pathPicks.length}>Clear</button>
             </div>
+            <FieldError id="topology-path-user-error">
+              {pathHasTraceLeg && pathUserError ? `User name: ${pathUserError} The legs are traced again once it is fixed.` : null}
+            </FieldError>
             {pathNote && (
               <div role="status" style={{ marginTop: '0.45rem', color: 'var(--warning)' }}>{pathNote}</div>
             )}
@@ -2765,7 +2796,7 @@ export function Topology() {
                 ))}
                 {(() => {
                   const key = legKey(leg);
-                  const query = trafficFilter ? pathTraceQuery(leg.from, leg.to, trafficFilter) : null;
+                  const query = trafficFilter && tracedUserOk ? pathTraceQuery(leg.from, leg.to, trafficFilter, tracedUser) : null;
                   if (query) {
                     return (
                       <PathTrace
@@ -2787,7 +2818,7 @@ export function Topology() {
                 {pathHasTraceLeg && ' A traced leg lists the hops of its trace instead.'} A subnet is placed on the device that
                 owns it (appliance, L3 switch, VPC or VPN peer).
                 {pathHasTraceLeg &&
-                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. Anything a source does not collect is reported as unknown, never as allowed.'}
+                  ' Between two subnets or addresses the server traces the flow hop by hop and lists, at every device, the policies, ACLs, security groups, NAT rules and routes it hits, for the request and for the replies, and says whether routing is asymmetric. Reverse swaps the ends. An internet application or domain is traced as the destination from a subnet or address, out to the internet, so application, category and domain rules on the way are checked; it has no Reverse. A user name traces the request as that user, so rules that name users or user groups are decided for it; Reverse is traced with no user. Anything a source does not collect is reported as unknown, never as allowed.'}
               </div>
             )}
           </div>

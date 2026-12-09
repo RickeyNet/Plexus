@@ -485,16 +485,29 @@ def _hop_line(hop: dict[str, Any]) -> str:
     return f"{label} ({ports})" if ports else str(label)
 
 
+_TRACE_USAGE = "trace <source> <destination> [tcp|udp|icmp] [port] [as <user>]"
+
+
 async def _trace(inv: Invocation, args: list[str]) -> Reply:
-    _need(args, 2, "trace <source> <destination> [tcp|udp|icmp] [port]")
+    _need(args, 2, _TRACE_USAGE)
     query: dict[str, Any] = {"source": args[0], "destination": args[1]}
-    for extra in args[2:4]:
+    extras = args[2:]
+    words = [word.lower() for word in extras]
+    if "as" in words:
+        # Everything after "as" is the user the flow is from: a name may hold spaces.
+        at = words.index("as")
+        user = " ".join(extras[at + 1 :]).strip()
+        if not user:
+            raise CommandError(f"Name the user after 'as'. Usage: /plexus {_TRACE_USAGE}")
+        query["source_user"] = user
+        extras = extras[:at]
+    for extra in extras[:2]:
         if extra.lower() in PROTOCOLS:
             query["protocol"] = extra.lower()
         elif extra.isdigit():
             query["port"] = int(extra)
         else:
-            raise CommandError(f"Unexpected '{extra}'. Usage: /plexus trace <source> <destination> [protocol] [port]")
+            raise CommandError(f"Unexpected '{extra}'. Usage: /plexus {_TRACE_USAGE}")
     result = await run_tool(inv.user, "trace_path", query)
     request = result.get("request") or {}
     asymmetric = result.get("asymmetric") or {}
@@ -505,6 +518,7 @@ async def _trace(inv: Invocation, args: list[str]) -> Reply:
             [
                 ("Verdict", result.get("verdict")),
                 ("Traffic", result.get("traffic")),
+                ("User", result.get("source_user")),
                 ("Return path", asymmetric.get("text")),
             ]
         ),
@@ -721,8 +735,8 @@ register(
 register(
     Command(
         "trace",
-        "trace <source> <destination> [tcp|udp|icmp] [port]",
-        "Traces the path between two addresses or devices from stored routes and rules.",
+        _TRACE_USAGE,
+        "Traces the path between two addresses or devices from stored routes and rules, as a user when given.",
         _trace,
         features=("topology",),
         aliases=("path",),

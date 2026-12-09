@@ -25,6 +25,27 @@ their domains and categories, and Cato's application catalog when it was
 collected). ``suggest`` lists names to pick from: the catalogs and every
 application, category and domain the rules of the snapshots name.
 
+A rule can name who a flow is from the same way: a user or a users group
+(Cato's firewall and network rules, whose Client, Identity Agent or
+directory tags a flow with its user). A trace that knows only addresses
+reads such a criterion as the addresses its users hold now (a connected
+user's VPN address); asked about a user (``user_key``), it decides it: the
+criteria are a rule's ``src_names``, alternatives to the addresses its
+other source objects list (``src_cidrs``), each carrying the ``keys`` its
+user or members are known by (id, name, e-mail), ``None`` for a users group
+whose members were not collected. ``identity_match`` decides one and
+``source_cover`` the field.
+
+A firewall whose user field is a condition of its own, matched beside the
+source addresses rather than instead of them (PAN-OS ``source-user``,
+FortiOS policy users and groups, ASA ``user`` arguments, Junos
+``source-identity``, FMC user conditions), puts its criteria in a rule's
+``src_users`` instead, any of which matches (``users_cover``): beside users
+and users groups, any known user (``known_user``), traffic no user is known
+for (``unknown_user``; both ``keyword_criterion``), and a name a directory
+knows that may be a user or a group whose members were not collected
+(``user_or_group``, ``directory_criterion``).
+
 Pure, standard library only: the HTML export runs this module in the
 browser (``pathtrace.offline.MODULES``).
 """
@@ -60,6 +81,20 @@ ADDRESS = "address"
 # Anything else a name criterion can be (a custom category, an FQDN
 # container, a URL...): it may match, and Plexus cannot tell.
 OTHER = "other"
+# Who a flow is from (a rule's ``src_names`` or ``src_users``): a user, and
+# a users group, each decided by the ``keys`` its user or members are known
+# by.
+USER = "user"
+USERS_GROUP = "users_group"
+# Who a flow is from, in a rule's ``src_users`` only: any user the firewall
+# knows by name (PAN-OS ``known-user``); only traffic it knows no user for
+# (``unknown``, ``pre-logon``), never a named user's; a name that may be a
+# user or a group, matched by the name alone (``same_user``).
+KNOWN_USER = "known_user"
+UNKNOWN_USER = "unknown_user"
+USER_OR_GROUP = "user_or_group"
+# A directory name in distinguished name form (``cn=Staff,dc=example,dc=com``).
+_DN = re.compile(r"^\s*[a-z][\w-]*\s*=[^,=]+(?:,\s*[a-z][\w-]*\s*=[^,=]+)+\s*$", re.IGNORECASE)
 
 # What ``suggest`` reports a criterion as.
 _SUGGESTED = {
@@ -84,16 +119,24 @@ def criterion(
     why: str = "",
     scheme: str = "",
     group: str = "",
+    keys: Iterable[Any] | None = None,
+    email_unknown: bool = False,
 ) -> dict[str, Any]:
     """One name criterion of a rule. ``text`` is the rule's ``unresolved``
     entry it stands for. A custom application carries the ``domains`` and
     ``fqdns`` it is defined by, ``None`` when its definition is not known
     or is not only names; an ``address`` criterion its ``cidrs``; an
-    ``other`` one ``why`` it cannot be decided. A category names the
+    ``other`` one (or an identity one that may match) ``why`` it cannot be
+    decided. A category names the
     vendor whose taxonomy it is in (``scheme``): only that vendor's
     categories of an application decide it. ``group``: in a rule's
     ``app_names``, the field the criterion is in, when a rule has several
-    (an application field and a URL field, each of which must match)."""
+    (an application field and a URL field, each of which must match).
+
+    A user or users group carries the ``keys`` (``user_key``) its user or
+    members are known by, ``None`` for a users group whose members were not
+    collected; ``email_unknown``, a user whose e-mail address is not known
+    (the collected user list does not hold it, or holds no e-mail for it)."""
     found: dict[str, Any] = {"kind": kind, "value": str(value or "").strip(), "text": text}
     if scheme:
         found["scheme"] = scheme
@@ -104,9 +147,73 @@ def criterion(
         found["fqdns"] = None if domains is None else [f.lower() for f in fqdns or []]
     if kind == ADDRESS:
         found["cidrs"] = list(cidrs or [])
+    if kind in (USER, USERS_GROUP):
+        found["keys"] = None if keys is None else sorted({user_key(k) for k in keys} - {""})
+        if email_unknown:
+            found["email_unknown"] = True
     if why:
         found["why"] = why
     return found
+
+
+def user_key(name: Any) -> str:
+    """A user's name, e-mail or id as it is compared: trimmed, lower case."""
+    return str(name or "").strip().lower()
+
+
+def same_user(name: Any, user: Any) -> bool:
+    """Whether a rule's user ``name`` is ``user``: the same ``user_key``, or
+    the same name after a ``domain\\`` prefix only one of them carries
+    (``example\\alice`` is ``alice``; ``corp\\alice`` is not
+    ``example\\alice``)."""
+    named, asked = user_key(name), user_key(user)
+    if not named or not asked:
+        return False
+    if named == asked:
+        return True
+    named_domain, _, named_name = named.rpartition("\\")
+    asked_domain, _, asked_name = asked.rpartition("\\")
+    return bool(named_domain) != bool(asked_domain) and bool(named_name) and named_name == asked_name
+
+
+def directory_criterion(value: str, text: str, why: str = "") -> dict[str, Any]:
+    """A rule's user entry that a directory resolves and whose groups were
+    not collected: a name in distinguished name form is a users group whose
+    members are not collected; any other may be a user or such a group
+    (``user_or_group``), ``why`` wording what else it may be."""
+    if _DN.match(str(value or "")):
+        return criterion(USERS_GROUP, value, text, why="a group whose members are not collected")
+    return criterion(USER_OR_GROUP, value, text, why=why)
+
+
+def group_criteria(
+    value: str, text: str, keys: Iterable[Any], why: str = "", *, email_unknown: bool = False
+) -> list[dict[str, Any]]:
+    """A users group a firewall's configuration defines, as identity
+    criteria of the same ``text``: one known by the ``keys`` of the members
+    it lists, and when it also holds members that were not collected (a
+    directory group, a remote server's users), one that may match any
+    other user, ``why`` saying what. ``email_unknown``: a member's e-mail
+    address is not known."""
+    keys = list(keys)
+    found: list[dict[str, Any]] = []
+    if keys or not why:
+        unknown = email_unknown and bool(keys) and not why
+        found.append(criterion(USERS_GROUP, value, text, keys=keys, email_unknown=unknown))
+    if why:
+        found.append(criterion(USERS_GROUP, value, text, why=why))
+    return found
+
+
+def keyword_criterion(value: str, text: str, keywords: dict[str, str]) -> dict[str, Any] | None:
+    """A rule's user entry that is one of a firewall's user keywords as its
+    criterion, else ``None``. ``keywords`` maps each keyword (``user_key``)
+    to ``KNOWN_USER`` (any user the firewall knows: PAN-OS ``known-user``,
+    Junos ``authenticated-user``, ASA ``user any``) or ``UNKNOWN_USER``
+    (traffic it knows no user for: PAN-OS ``unknown``, Junos
+    ``unauthenticated-user``, ASA ``user none``)."""
+    kind = keywords.get(user_key(value))
+    return criterion(kind, value, text) if kind else None
 
 
 def key(name: Any) -> str:
@@ -318,6 +425,78 @@ def any_of(results: Iterable[tuple[int, str, str]]) -> tuple[int, list[str], lis
     return best, [], []
 
 
+# ── Identities ──────────────────────────────────────────────────────────────
+
+
+def identity_match(item: dict, user: str) -> tuple[int, str]:
+    """Whether one criterion of a rule's source matches a flow from
+    ``user`` (``user_key``): ``(cover, reason)``, as ``match``. A user or a
+    users group matches when ``user`` is one of its ``keys`` (``same_user``:
+    ``example\\alice`` is ``alice``) and does not when it is not one; one
+    whose keys were not collected (a users group
+    whose members were not read), or a user whose e-mail address is not
+    known (``email_unknown``) asked about by an e-mail, may match. Any known
+    user (``known_user``) matches; traffic no user is known for
+    (``unknown_user``) is never a named user's. A name that may be a user
+    or a group (``user_or_group``) matches when it is the user
+    (``same_user``) and may match otherwise: never no, as a group it may
+    hold the user. Anything else a source names that Plexus cannot evaluate
+    (a host, a system group) may match too. A criterion's ``why`` words
+    the reason it may match."""
+    kind = str(item.get("kind") or "")
+    text = criterion_text(item)
+    why = str(item.get("why") or "")
+    if kind == KNOWN_USER:
+        return _FULL, ""
+    if kind == UNKNOWN_USER:
+        return _NONE, ""
+    if kind == USER_OR_GROUP:
+        if same_user(item.get("value"), user):
+            return _FULL, ""
+        return _FULL, f"it names {text}, {why or 'which may be a group whose members are not collected'}"
+    if kind not in (USER, USERS_GROUP):
+        return _FULL, f"it names {text}, {why or 'which Plexus cannot evaluate'}"
+    keys = item.get("keys")
+    if keys is None:
+        missing = "whose members are not collected" if kind == USERS_GROUP else "who is not collected"
+        return _FULL, f"it names {text}, {why or missing}"
+    if any(same_user(k, user) for k in keys):
+        return _FULL, ""
+    if item.get("email_unknown") and "@" in user:
+        return _FULL, f"it names {text}, whose e-mail address is not collected"
+    return _NONE, ""
+
+
+def source_cover(names: Any, user: str, addresses: int) -> tuple[int, list[str], list[str], set[str]]:
+    """How a rule's source covers a flow from ``user`` when it names users
+    or users groups (``names``, its ``src_names``) beside addresses that
+    cover the flow's source address by ``addresses`` (its ``src_cidrs``),
+    any of which matches: ``(cover, reasons, matched, consumed)``, the first
+    three as ``any_of`` gives them, ``consumed`` the ``unresolved`` entries
+    the criteria stand for."""
+    results, consumed = _identities(names, user)
+    found, reasons, matched = any_of([(addresses, "", ""), *results])
+    return found, reasons, matched, consumed
+
+
+def users_cover(items: Any, user: str) -> tuple[int, list[str], list[str], set[str]]:
+    """How a rule's user field (``items``, its ``src_users``), a condition
+    the flow must meet beside its source addresses, covers a flow from
+    ``user``: any of its criteria matches. ``(cover, reasons, matched,
+    consumed)`` as ``source_cover``."""
+    results, consumed = _identities(items, user)
+    found, reasons, matched = any_of(results)
+    return found, reasons, matched, consumed
+
+
+def _identities(items: Any, user: str) -> tuple[list[tuple[int, str, str]], set[str]]:
+    """``identity_match`` of each criterion of ``items`` with its text, and
+    the ``unresolved`` entries they stand for."""
+    criteria = [c for c in items or [] if isinstance(c, dict)]
+    results = [(*identity_match(c, user), criterion_text(c)) for c in criteria]
+    return results, {str(c.get("text") or "") for c in criteria}
+
+
 # ── The catalog ─────────────────────────────────────────────────────────────
 
 
@@ -496,8 +675,13 @@ __all__ = [
     "CUSTOM_APPLICATION",
     "DOMAIN",
     "FQDN",
+    "KNOWN_USER",
     "MAX_LENGTH",
     "OTHER",
+    "UNKNOWN_USER",
+    "USER",
+    "USERS_GROUP",
+    "USER_OR_GROUP",
     "WILDCARD",
     "Target",
     "all_groups",
@@ -505,10 +689,18 @@ __all__ = [
     "catalog_entry",
     "catalog_of",
     "criterion",
+    "directory_criterion",
+    "group_criteria",
     "host",
+    "identity_match",
     "key",
+    "keyword_criterion",
     "match",
     "names",
+    "same_user",
+    "source_cover",
     "suggest",
     "target",
+    "user_key",
+    "users_cover",
 ]

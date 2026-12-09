@@ -12,7 +12,7 @@ from netcontrol.integrations.azure import sample as azure_sample
 from netcontrol.integrations.azure.normalize import build_snapshot as build_azure_snapshot
 from netcontrol.integrations.azure.reachability import Reachability as AzureReachability
 from netcontrol.integrations.cato.normalize import build_snapshot as build_cato_snapshot
-from netcontrol.integrations.cato.sample import _ref, build_sample_raw
+from netcontrol.integrations.cato.sample import _endpoint, _ref, build_sample_raw, network_rule
 from netcontrol.integrations.meraki.forwarding import nat
 from netcontrol.integrations.meraki.unified import merge_meraki_into_graph
 from netcontrol.integrations.pathtrace.engine import Tracer
@@ -157,6 +157,33 @@ def test_several_allocated_ips_are_each_checked():
     assert result["verdict"] == "partial"
     nat = _item(result["request"], "nat", "Cato egress address")
     assert "becomes one of 192.0.2.101" in nat["text"] and "192.0.2.109" in nat["text"]
+
+
+def test_the_user_asked_about_takes_the_egress_its_users_group_gets():
+    """Cato picks a user's egress by identity: asked about a member of
+    Engineering, a Madison host leaves from the Denver allocated IP, which
+    the security group does not list; asked about no one, it leaves from
+    Ashburn's, which it does."""
+    raw = _cato_raw()
+    engineering = _endpoint(usersGroup=[_ref("ug-3", "Engineering")])
+    denver = [_ref("aip-9", "NAT IP Denver - 192.0.2.109")]
+    rule = network_rule(1, "Engineering egress", "NAT", source=engineering, allocation=denver)
+    raw["wan_network"]["rules"].insert(0, rule)
+    tracer = _tracer(raw)
+
+    plain = tracer.trace("10.60.20.5", _SQL, **_MADISON, **_SQL_PORT)
+    assert plain["verdict"] == "allowed", plain["summary"]
+
+    lee = tracer.trace("10.60.20.5", _SQL, **_MADISON, **_SQL_PORT, source_user="lee.park@example.com")
+    assert lee["source_user"] == "lee.park@example.com"
+    request = lee["request"]
+    chosen = next(i for h in request["hops"] for i in h["items"] if i["where"] == "Network rules" and i["rule"] == 1)
+    assert chosen["text"].startswith("Rule 1 Engineering egress routes it: NAT out of the allocated IP 192.0.2.109")
+    nat = _item(request, "nat", "Cato egress address")
+    assert nat["text"].startswith("Source 10.60.20.5 becomes 192.0.2.109 (NAT IP Denver - 192.0.2.109")
+    group = _item(request, "security_group", "Security groups of instance sql-public-1")
+    assert (group["status"], group["text"]) == ("blocked", "No rule of sql-public allows it.")
+    assert lee["verdict"] == "blocked"
 
 
 def test_network_rules_not_collected_leave_the_egress_address_unknown():

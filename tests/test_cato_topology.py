@@ -1640,8 +1640,8 @@ def _rule_raw(**fields) -> dict:
     return {"id": "x", "name": "Rule", "index": 1, "enabled": True, "action": "ALLOW", **fields}
 
 
-def _one_policy(rules: list[dict], key: str = "wan_firewall") -> list[dict]:
-    raw = build_sample_raw()
+def _one_policy(rules: list[dict], key: str = "wan_firewall", raw: dict | None = None) -> list[dict]:
+    raw = raw or build_sample_raw()
     raw[key] = {"enabled": True, "rules": rules, "reduced": False}
     name = "WAN firewall rules" if key == "wan_firewall" else "Internet firewall rules"
     return _rules(build_snapshot(raw), name)
@@ -1707,6 +1707,74 @@ def test_firewall_rule_addresses_services_and_conditions_are_resolved_or_kept_un
     isolated = rules[3]
     assert (isolated["action"], isolated["comment"]) == ("allow", "Remote browser isolation")
     assert (isolated["protocol"], isolated["dst_ports"]) == ("tcp", "22")
+
+
+def test_the_users_and_users_groups_a_source_names_are_kept_for_a_trace_asked_about_a_user():
+    raw = build_sample_raw()
+    # A users group whose one member is not connected: no address now.
+    raw["user_groups"].append(
+        {
+            "id": "ug-9",
+            "name": "Night shift",
+            "members": [{"id": "9005", "displayName": "Morgan Ellis", "email": "morgan.ellis@example.com"}],
+        }
+    )
+    rules = _one_policy(
+        [
+            _rule_raw(
+                index=1,
+                name="Dana and the servers",
+                direction="TO",
+                source={
+                    "user": [{"id": "9001", "name": "Dana Reyes"}],
+                    "siteNetworkSubnet": [{"id": "r-HQ-DataCenter-10.50.10.0/24", "name": "Servers"}],
+                    "host": [{"name": "printer"}],
+                },
+            ),
+            _rule_raw(index=2, name="Night shift", direction="TO", source={"usersGroup": [{"id": "ug-9"}]}),
+            _rule_raw(
+                index=3,
+                name="Madison and the users",
+                direction="BOTH",
+                source={"site": [{"id": "1002", "name": "Branch-Madison"}]},
+                destination={
+                    "user": [{"name": "Jordan Blake"}, {"id": "u-77", "name": "Plexus Service"}],
+                    "usersGroup": [{"id": "ug-4", "name": "All Staff"}],
+                },
+            ),
+        ],
+        raw=raw,
+    )
+    assert [r["name"] for r in rules] == [
+        "Dana and the servers",
+        "Night shift",
+        "Madison and the users",
+        "Madison and the users (two-way rule, reverse direction)",
+    ]
+    dana, night, forward, reverse = rules
+
+    # Asked about no user, as before: Dana's VPN address, the host unresolved.
+    assert dana["src"] == ["any"] and dana["unresolved"] == ["host printer"]
+    # Asked about one: the user by its id, name and e-mail, beside the range; the host may match.
+    assert dana["src_cidrs"] == ["10.50.10.0/24"]
+    user, host = dana["src_names"]
+    assert (user["kind"], user["text"]) == ("user", "user Dana Reyes") and "email_unknown" not in user
+    assert user["keys"] == ["9001", "dana reyes", "dana.reyes@example.com"]
+    assert (host["kind"], host["text"]) == ("other", "host printer")
+
+    # Its only member is not connected: no address, so only a trace asked about a user can match it.
+    assert night["src"] == [] and night["src_cidrs"] == [] and night["unresolved"] == []
+    [group] = night["src_names"]
+    assert group["keys"] == ["9005", "morgan ellis", "morgan.ellis@example.com"]
+
+    # The reverse direction of a two-way rule starts at its destination: the users are its source there.
+    assert "src_names" not in forward
+    jordan, service, staff = reverse["src_names"]
+    assert {"9006", "jordan blake", "jordan.blake@example.com"} <= set(jordan["keys"])
+    # Not in the collected user list: known by the rule's id and name only.
+    assert service["keys"] == ["plexus service", "u-77"] and service["email_unknown"] is True
+    assert (staff["kind"], staff["keys"]) == ("users_group", None)
+    assert reverse["unresolved"] == ["user Jordan Blake", "user Plexus Service", "users group All Staff"]
 
 
 def test_a_firewall_rule_outside_its_active_period_is_skipped_as_cato_skips_it():
@@ -2834,8 +2902,11 @@ def test_groups_users_groups_and_containers_resolve_through_their_members():
     # A host member, or members not read: unresolved, as before.
     assert wan["Printers"]["src"] == ["any"] and wan["Printers"]["unresolved"] == ["group Printers"]
     assert wan["Staff"]["unresolved"] == ["users group All Staff"]
-    # No member connected: the rule matches no flow; with a user beside it, that user.
-    assert "Offline" not in wan and wan["Offline or Lee"]["src"] == ["10.88.0.14/32"]
+    # No member connected: no address, so the rule matches no flow by address (only a trace from a
+    # member); with a user beside it, that user.
+    assert wan["Offline"]["src"] == [] and wan["Offline"]["unresolved"] == []
+    assert wan["Offline"]["src_names"][0]["keys"] == ["77", "x"]
+    assert wan["Offline or Lee"]["src"] == ["10.88.0.14/32"]
     internet = _rules(snap, "Internet firewall rules")
     assert internet[0]["dst"] == ["192.0.2.0/25", "192.0.2.128/25"] and internet[0]["unresolved"] == []
     assert internet[1]["dst"] == ["any"] and internet[1]["unresolved"] == ["FQDN container Blocked domains"]

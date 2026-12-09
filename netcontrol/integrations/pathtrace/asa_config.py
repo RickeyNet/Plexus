@@ -19,7 +19,12 @@ an FQDN object, a time range, an ICMP type, a user or security group, an
 FTD rule whose application or URL conditions Snort decides) is kept in the
 entry's ``unresolved`` list, so a flow it matches is unknown rather than
 decided. An address object that is only partly resolved matches any
-address, for the same reason.
+address, for the same reason. An entry's user argument (``user``,
+``user-group``, ``object-group-user``) is also a condition beside its
+source address (the entry's ``src_users``): a trace from a user decides
+it, an ``object-group user`` by the users it and the groups it nests list
+(one that holds a ``user-group`` may hold the user). A security group
+(TrustSec) is not a user and stays unresolved.
 
 The security model is a rule set of its own (``Security levels``): traffic
 entering an interface with no inbound access list may leave by one of a
@@ -41,6 +46,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from netcontrol.integrations.meraki.forwarding import ANY, INTERFACE, canonical, is_address, nat
+from netcontrol.integrations.pathtrace import apps as trace_apps
 from netcontrol.integrations.pathtrace.device_config import (
     AclEntry,
     ConfigInterface,
@@ -107,6 +113,11 @@ _PROTOCOL_ALIASES = {"ip": ANY, "icmp6": "icmpv6", "ipinip": "ipip", "ahp": "ah"
 _ACTIONS = {"permit": "allow", "trust": "allow", "deny": "deny"}
 # Tokens before an address that match a user or a security group.
 _IDENTITY = ("user", "user-group", "object-group-user", "security-group", "object-group-security")
+# The ones that match a user (a security group is a TrustSec tag, not a user).
+_USER_ARGUMENTS = ("user", "user-group", "object-group-user")
+# ``user any`` is any user the ASA knows a name for, ``user none`` traffic
+# from an address mapped to no user name.
+_USER_KEYWORDS = {"any": trace_apps.KNOWN_USER, "none": trace_apps.UNKNOWN_USER}
 _LOG_LEVELS = (
     "disable",
     "default",
@@ -210,6 +221,13 @@ def _literal(tokens: list[str]) -> tuple[list[str], list[str]]:
     return [], [" ".join(tokens)]
 
 
+def _group_name(name: str) -> str:
+    """A ``user-group`` name as the directory knows it: the ASA separates
+    the domain from a group name by a double backslash
+    (``EXAMPLE\\\\Engineering``), from a user name by a single one."""
+    return name.replace("\\\\", "\\")
+
+
 class _Objects:
     """The objects and object groups of a configuration, resolved on demand."""
 
@@ -220,6 +238,33 @@ class _Objects:
         # name -> (the protocol of a port group, or "" for a group of services; its lines)
         self.service_groups: dict[str, tuple[str, list[list[str]]]] = {}
         self.protocol_groups: dict[str, list[list[str]]] = {}
+        self.user_groups: dict[str, list[list[str]]] = {}
+
+    def users(self, name: str, seen: frozenset[str] = frozenset()) -> tuple[list[str], str]:
+        """``(user names, why)`` of an ``object-group user``: its ``user``
+        members and those of the groups it nests (``group-object``), and
+        what else it holds whose members are not collected (a directory
+        group, ``user-group``; a group that is not defined), ``""`` for
+        nothing."""
+        if name not in self.user_groups:
+            return [], "which is not in the configuration"
+        found: list[str] = []
+        why = ""
+        for tokens in self.user_groups[name]:
+            head = tokens[0].lower()
+            if head == "user" and len(tokens) > 1:
+                found.append(tokens[1])
+            elif head == "user-group" and len(tokens) > 1:
+                why = why or f"which holds user-group {_group_name(tokens[1])}, whose members are not collected"
+            elif head == "group-object" and len(tokens) > 1:
+                child = tokens[1]
+                if child not in self.user_groups or child in seen | {name}:
+                    why = why or f"which holds object-group {child}, which is not read"
+                    continue
+                nested, nested_why = self.users(child, seen | {name})
+                found += nested
+                why = why or nested_why
+        return found, why
 
     def network(self, name: str) -> tuple[list[str], list[str]]:
         """``(cidrs, unresolved)`` of an ``object network``."""
@@ -352,6 +397,8 @@ class _Acl:
     # nameif -> the interface's address, for ``interface NAMEIF`` in an entry.
     addresses: dict[str, str]
     unresolved: list[str] = field(default_factory=list)
+    # The user argument as identity criteria (``pathtrace.apps``), also unresolved.
+    users: list[dict] = field(default_factory=list)
 
     def address(self, tokens: list[str], i: int) -> tuple[list[str], int]:
         """The address at ``tokens[i]``: ``(cidrs, next index)``. One only
@@ -386,12 +433,35 @@ class _Acl:
         return ([ANY] if missing or not found else list(dict.fromkeys(found))), end
 
     def _identity(self, tokens: list[str], i: int) -> int:
-        """Skips a user or security group match before an address, which is unresolved."""
+        """Skips a user or security group match before an address, which is
+        unresolved. A user argument is also an identity criterion
+        (``users``), decided for a trace from a user (``_user``)."""
         while i < len(tokens) and tokens[i].lower() in _IDENTITY:
-            width = 3 if tokens[i].lower() == "security-group" and i + 1 < len(tokens) else 2
-            self.unresolved.append(" ".join(tokens[i : i + width]))
+            word = tokens[i].lower()
+            width = 3 if word == "security-group" and i + 1 < len(tokens) else 2
+            text = " ".join(tokens[i : i + width])
+            self.unresolved.append(text)
+            if word in _USER_ARGUMENTS and i + 1 < len(tokens):
+                self.users += self._user(word, tokens[i + 1], text)
             i += width
         return i
+
+    def _user(self, word: str, name: str, text: str) -> list[dict]:
+        """``user any`` is any named user, ``user none`` traffic no user
+        name is mapped to; another ``user`` is that user (``LOCAL\\alice``,
+        ``EXAMPLE\\alice``); a ``user-group`` is a directory group whose
+        members are not collected; an ``object-group-user`` is known by its
+        users (``_Objects.users``), and may hold others when it holds a
+        directory group. The ASA knows no e-mail address."""
+        if word == "user":
+            return [
+                trace_apps.keyword_criterion(name, text, _USER_KEYWORDS)
+                or trace_apps.criterion(trace_apps.USER, name, text, keys=[name], email_unknown=True)
+            ]
+        if word == "user-group":
+            return [trace_apps.criterion(trace_apps.USERS_GROUP, _group_name(name), text)]
+        keys, why = self.objects.users(name)
+        return trace_apps.group_criteria(name, text, keys, why, email_unknown=True)
 
     def ports(self, tokens: list[str], i: int) -> tuple[str, int]:
         """A port match at ``tokens[i]``, if any: an operator or a port group."""
@@ -504,6 +574,7 @@ def _ace(tokens: list[str], acl: _Acl, sequence: int, comment: str) -> list[AclE
             src_zones=src_zones,
             dst_zones=dst_zones,
             enabled=enabled,
+            src_users=list(acl.users),
         )
         for service in services
     ]
@@ -668,6 +739,8 @@ class _Reader:
             self.objects.service_groups[name] = (protocol if protocol in ("tcp", "udp", "tcp-udp") else "", lines)
         elif kind == "protocol":
             self.objects.protocol_groups.setdefault(name, []).extend(lines)
+        elif kind == "user":
+            self.objects.user_groups.setdefault(name, []).extend(lines)
 
     def _access_list(self, name: str, rest: list[str]) -> None:
         kind = rest[0].lower()

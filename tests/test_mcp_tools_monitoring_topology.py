@@ -440,6 +440,22 @@ async def test_trace_unknown_endpoint_is_tool_error():
     assert is_error is True
 
 
+async def test_trace_path_traces_as_the_user_asked_about():
+    await _seed_trace()
+    ctx = await db_ctx()
+    ends = {"source": "edge-rtr-01", "destination": "192.0.2.200"}
+    data, is_error = await call(ctx, "trace_path", {**ends, "source_user": " alice@example.com "})
+    assert is_error is False, data
+    assert data["source_user"] == "alice@example.com"
+    for plain in (ends, {**ends, "source_user": "  "}):
+        data, is_error = await call(ctx, "trace_path", plain)
+        assert is_error is False and "source_user" not in data
+    text, is_error = await call(ctx, "trace_path", {**ends, "source_user": "alice\x07"})
+    assert is_error is True and text == "source_user: The source user must not contain control characters"
+    text, is_error = await call(ctx, "trace_path", {**ends, "source_user": "x" * 129})
+    assert is_error is True and text.startswith("Invalid arguments for trace_path: source_user")
+
+
 async def test_hidden_without_category():
     monitoring_only = await db_ctx(categories=["monitoring"], name="m-bot")
     topology_only = await db_ctx(categories=["topology"], name="t-bot")

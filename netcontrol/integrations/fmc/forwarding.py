@@ -12,7 +12,9 @@ schema of ``netcontrol.integrations.meraki.forwarding``:
     collected, nor what a policy-based route matches (an extended ACL)
   - one ``vpn`` entry per far end of each policy-based site-to-site topology
   - the prefilter rules, then the access control rules, both evaluated
-    against the zones of the ingress and egress interfaces
+    against the zones of the ingress and egress interfaces; an access
+    control rule's users are a condition beside its source networks
+    (``src_users``), decided for a trace from a user (``_src_users``)
   - NAT in evaluation order: manual before auto, auto, manual after auto
 
 An HA pair shares the primary's block and a cluster the control unit's.
@@ -249,13 +251,59 @@ def _app_names(item: dict) -> list[dict]:
     return found
 
 
+# FMC's special identities (``pathtrace.apps``): a user who failed captive
+# portal authentication, one an identity rule asks no authentication of,
+# and one no realm identifies are traffic with no named user.
+_SPECIAL_IDENTITIES = {
+    "failed authentication": trace_apps.UNKNOWN_USER,
+    "no authentication required": trace_apps.UNKNOWN_USER,
+    "unknown": trace_apps.UNKNOWN_USER,
+}
+
+
+def _special(ref: dict) -> bool:
+    """Whether a user condition entry is one of FMC's special identities
+    rather than a realm's user or group."""
+    return "special" in _kind(ref.get("type")) or _kind(_name(_dict(ref.get("realm")))) == "specialidentities"
+
+
+def _src_users(item: dict) -> list[dict]:
+    """A rule's user condition as identity criteria (``pathtrace.apps``),
+    a condition beside its source networks, any entry of which matches: a
+    realm user is that user (its e-mail address is not collected), a realm
+    user group a group whose members are not collected; the special
+    identities Failed Authentication, No Authentication Required and Unknown
+    are traffic with no named user, and Guest (captive portal guests) may be
+    anyone. An entry of another type may be a user or a group."""
+    found: list[dict] = []
+    for ref in _dicts(_dict(item.get("users")).get("objects")):
+        name = _name(ref)
+        if not name:
+            continue
+        text = f"user {name}"
+        kind = _kind(ref.get("type"))
+        if _special(ref):
+            why = "a special identity for captive portal guests, who are not collected"
+            found.append(
+                trace_apps.keyword_criterion(name, text, _SPECIAL_IDENTITIES)
+                or trace_apps.criterion(trace_apps.OTHER, name, text, why=why)
+            )
+        elif kind == "realmusergroup":
+            found.append(trace_apps.criterion(trace_apps.USERS_GROUP, name, text))
+        elif kind == "realmuser":
+            found.append(trace_apps.criterion(trace_apps.USER, name, text, keys=[name], email_unknown=True))
+        else:
+            found.append(trace_apps.directory_criterion(name, text))
+    return found
+
+
 def _extras(item: dict) -> list[str]:
     """What an access or prefilter rule also matches on that Plexus cannot
     evaluate: applications, URLs (``_app_names``, decided only for a trace
-    asked about an application), users, VLAN tags, security group tags."""
+    asked about an application), users (``_src_users``, decided only for a
+    trace from a user), VLAN tags, security group tags."""
     found: list[str] = [c["text"] for c in _app_names(item)]
-    users = _dict(item.get("users"))
-    found += [f"user {_name(u)}" for u in _dicts(users.get("objects")) if _name(u)]
+    found += [c["text"] for c in _src_users(item)]
     tags = _dict(item.get("vlanTags"))
     for ref in _dicts(tags.get("objects")) + _dicts(tags.get("literals")):
         value = _name(ref) or "-".join(t for t in (_text(ref.get("startTag")), _text(ref.get("endTag"))) if t)
@@ -305,6 +353,7 @@ def _rules(
                     dst_zones=dst_zones,
                     unresolved=unresolved,
                     app_names=_app_names(item),
+                    src_users=_src_users(item),
                 )
             )
     return found

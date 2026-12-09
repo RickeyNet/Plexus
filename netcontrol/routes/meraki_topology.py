@@ -207,6 +207,8 @@ from netcontrol.integrations.pathtrace.offline import (
     inputs as offline_inputs,
     trace as offline_trace,
 )
+from netcontrol.integrations.pathtrace.source_user import clean_source_user
+from netcontrol.integrations.provider_keys import LEGACY_PROVIDERS, provider_key
 from netcontrol.integrations.remote_users import apply_user_directory
 from netcontrol.object_scope import (
     ObjectScope,
@@ -271,9 +273,6 @@ PROVIDER_APPGATE = "appgate"
 PROVIDER_OPNSENSE = "opnsense"
 PROVIDERS = (PROVIDER_MERAKI, PROVIDER_CATO, PROVIDER_FMC, PROVIDER_PANORAMA, PROVIDER_APPGATE, PROVIDER_OPNSENSE)
 PROVIDERS_TEXT = "meraki, cato, fmc, panorama, appgate or opnsense"
-# Provider keys of earlier releases, read as their current key: an FMC was
-# "anyconnect" while it only drew remote access VPN headends.
-LEGACY_PROVIDERS = {"anyconnect": PROVIDER_FMC}
 SAMPLE_ORG_NAMES = (
     SAMPLE_ORG_NAME,
     SAMPLE_CATO_NAME,
@@ -666,14 +665,8 @@ class MerakiOrgUpdate(BaseModel):
     status_interval_seconds: int | None = Field(default=None, ge=0)
 
 
-def _provider_key(raw: str | None) -> str:
-    """A provider key as stored now: legacy keys map to their current one."""
-    provider = str(raw or "").strip().lower()
-    return LEGACY_PROVIDERS.get(provider, provider)
-
-
 def _provider_of(org: dict) -> str:
-    provider = _provider_key(org.get("provider")) or PROVIDER_MERAKI
+    provider = provider_key(org.get("provider")) or PROVIDER_MERAKI
     return provider if provider in PROVIDERS else PROVIDER_MERAKI
 
 
@@ -1054,7 +1047,7 @@ async def list_meraki_orgs_api(request: Request):
 @scoped("admin")
 async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     user = _session_user(request)
-    provider = _provider_key(body.provider) or PROVIDER_MERAKI
+    provider = provider_key(body.provider) or PROVIDER_MERAKI
     if provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Provider must be {PROVIDERS_TEXT}")
     _check_secret(provider, body.api_key)
@@ -1076,9 +1069,12 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     if not org:
         raise HTTPException(status_code=409, detail="An organization or account with this name already exists")
     if body.status_interval_seconds is not None:
-        org = await db.update_meraki_org(
-            org["id"], status_interval_seconds=_clean_status_interval(body.status_interval_seconds)
-        ) or org
+        org = (
+            await db.update_meraki_org(
+                org["id"], status_interval_seconds=_clean_status_interval(body.status_interval_seconds)
+            )
+            or org
+        )
     await _audit(
         "meraki_topology",
         "create_org",
@@ -1840,7 +1836,7 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
     account in Cloud Visibility."""
     await refuse_scoped(request)
     user = _session_user(request)
-    provider = _provider_key(provider) or PROVIDER_MERAKI
+    provider = provider_key(provider) or PROVIDER_MERAKI
     if provider == PROVIDER_CATO:
         return await _build_cato_sample(user)
     if provider == PROVIDER_FMC:
@@ -2467,6 +2463,7 @@ async def topology_path_api(
     protocol: str = Query(default="", max_length=8),
     port: int | None = Query(default=None, ge=0, le=65535),
     destination_app: str | None = Query(default=None, min_length=1, max_length=trace_apps.MAX_LENGTH),
+    source_user: str | None = Query(default=None, max_length=256),
 ):
     """Trace a flow from ``source`` to ``destination`` (IP addresses or
     networks, or the DNS name a cloud collector reported for a managed
@@ -2484,11 +2481,21 @@ async def topology_path_api(
     domain is looked up (``_app_address``), and when no address is found
     the flow goes to an internet address that is not known.
 
+    ``source_user`` names the user the flow is from, a name or an e-mail
+    (``pathtrace.source_user``: trimmed, at most 128 characters, no control
+    characters, else HTTP 400): rules that name users or users groups are
+    decided for that user in the request, and the result carries it
+    (``source_user``). Empty or absent asks about no user.
+
     A scoped caller traces over the map it sees (``_trace_sources``)."""
     if protocol.strip().lower() not in ("", "any", "all", *PATH_PROTOCOLS):
         raise HTTPException(status_code=400, detail=f"protocol must be one of {', '.join(PATH_PROTOCOLS)}")
     if destination is None and destination_app is None:
         raise HTTPException(status_code=400, detail="destination or destination_app is required")
+    try:
+        user = clean_source_user(source_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     make_tracer = await _path_tracer(await request_scope(request))
     try:
         # Building the indexes and walking a large map is CPU-bound.
@@ -2508,6 +2515,7 @@ async def topology_path_api(
             protocol=protocol,
             port=port,
             destination_app=destination_app,
+            source_user=user or None,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2534,13 +2542,16 @@ async def topology_path_apps_api(
     return {"items": trace_apps.suggest(trace_apps.names(snapshots), q, limit)}
 
 
-def _reachability_file(report: dict[str, Any], fmt: str, verdict: str | None, source: str = "") -> Response:
+def _reachability_file(
+    report: dict[str, Any], fmt: str, verdict: str | None, source: str = "", source_user: str = ""
+) -> Response:
     """The rows of a sweep report as a CSV or, for ``xlsx``, a workbook whose
     columns fit their text, with a **Summary** tab of the counts by verdict, a
     tab of every row and one per verdict; the CSV has the same summary after
     its rows, under an empty line. ``verdict`` names the file after the rows
     kept (and makes them one tab); the summary still counts the whole sweep.
-    A typed ``source`` names the file ``reachability-from-<source>-to-...``.
+    A typed ``source`` names the file ``reachability-from-<source>-to-...``,
+    and a ``source_user`` adds ``-as-<user>`` after the traffic.
 
     A list of networks (``mode`` ``list``) has the ``LIST_COLUMNS`` only, on
     one **Networks** tab and with no summary, in ``networks-<count>``."""
@@ -2571,7 +2582,11 @@ def _reachability_file(report: dict[str, Any], fmt: str, verdict: str | None, so
     else:
         target = "matrix" if report["destination"] is None else report["destination"]["address"]
         route = f"from-{source}-to-{target}" if source else target
-        name = f"reachability-{route}-{report['traffic']}" + (f"-{verdict}" if verdict else "")
+        name = (
+            f"reachability-{route}-{report['traffic']}"
+            + (f"-as-{source_user}" if source_user else "")
+            + (f"-{verdict}" if verdict else "")
+        )
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("_")
     return Response(
         content=payload,
@@ -2630,6 +2645,7 @@ async def topology_reachability_api(
     to_in_vpn: str | None = Query(default=None, max_length=8),
     format: str = Query(default="json", pattern="^(json|csv|xlsx)$"),
     verdict: str | None = Query(default=None, max_length=16),
+    source_user: str | None = Query(default=None, max_length=256),
 ):
     """Trace one flow to ``destination`` from every source network of the
     whole map the filters keep (``netcontrol.integrations.pathtrace.sweep``),
@@ -2654,11 +2670,20 @@ async def topology_reachability_api(
     network of a matrix. ``source_node`` / ``source_org_ref`` +
     ``source_node_id`` name its owner, as the destination's do.
 
+    ``source_user`` is the user every request is traced as, as for
+    ``/api/topology/path`` (``pathtrace.source_user``: trimmed, at most 128
+    characters, no control characters, else HTTP 400); the JSON then
+    carries it (``source_user``) and a download's name ends ``-as-<user>``.
+    Empty or absent asks about no user.
+
     ``list=1`` lists the networks the source filters keep without tracing
     them (``mode`` ``list``): ``source``, its owner, the ``to_*`` filters,
-    ``protocol``, ``port`` and ``verdict`` are ignored, and so is the limit."""
+    ``protocol``, ``port``, ``source_user`` and ``verdict`` are ignored, and
+    so is the limit."""
     try:
         listing = reach_sweep.parse_flag(list_only, "list") is True
+        # Nothing is traced in a list, so no user is asked about.
+        user = "" if listing else clean_source_user(source_user)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if listing:
@@ -2817,9 +2842,13 @@ async def topology_reachability_api(
             graph_node = owner(tracer, source_node, source_org_ref, source_node_id)
             chosen = [reach_sweep.typed_row(source, graph_node=graph_node)]
         if matrix:
-            return reach_sweep.run_matrix(tracer, reach_sweep.iter_pairs(chosen, targets), protocol=protocol, port=port)
+            return reach_sweep.run_matrix(
+                tracer, reach_sweep.iter_pairs(chosen, targets), protocol=protocol, port=port, source_user=user
+            )
         node = owner(tracer, destination_node, destination_org_ref, destination_node_id)
-        return reach_sweep.run(tracer, chosen, destination, destination_node=node, protocol=protocol, port=port)
+        return reach_sweep.run(
+            tracer, chosen, destination, destination_node=node, protocol=protocol, port=port, source_user=user
+        )
 
     try:
         # Building the indexes and walking the map once per trace is CPU-bound.
@@ -2837,16 +2866,20 @@ async def topology_reachability_api(
             f"export_reachability_{format}",
             user=_session_user(request),
             detail=(f"source={source} " if typed is not None else "")
-            + f"destination={destination or 'matrix'} traffic={report['traffic']} rows={len(report['rows'])}"
+            + f"destination={destination or 'matrix'} traffic={report['traffic']}"
+            + (f" source_user={user}" if user else "")
+            + f" rows={len(report['rows'])}"
             + (f" verdict={verdict}" if verdict else ""),
             correlation_id=_corr_id(request),
         )
-        return _reachability_file(report, format, verdict, source)
+        return _reachability_file(report, format, verdict, source, user)
     return {
         "mode": "matrix" if matrix else "one",
         "source": report["source"],
         "destination": report["destination"],
         "traffic": report["traffic"],
+        # As /api/topology/path reports it: only when a user was asked about.
+        **({"source_user": user} if user else {}),
         "generated_at": datetime.now(UTC).isoformat(),
         "filters": filters.to_json(),
         "to_filters": to_filters.to_json() if to_filters is not None else None,
@@ -3037,7 +3070,8 @@ def _bad_path(detail: str) -> HTTPException:
 
 def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
     """The Path Mode state the page sends with an export (``?path=``): the
-    traffic asked about and the picks, validated. ``None`` when absent."""
+    traffic asked about, the user the flow is from (``source_user``,
+    optional) and the picks, validated. ``None`` when absent."""
     if raw is None or not raw.strip():
         return None
     try:
@@ -3066,6 +3100,13 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
         raise _bad_path("traffic.port must be an integer from 0 to 65535")
     if protocol not in ("tcp", "udp"):
         port = None  # only a TCP or UDP flow has ports
+    source_user = body.get("source_user")
+    if source_user is not None and not isinstance(source_user, str):
+        raise _bad_path("source_user must be a string")
+    try:
+        source_user = clean_source_user(source_user)
+    except ValueError as exc:
+        raise _bad_path(str(exc)) from exc
 
     picks = body.get("picks")
     if not isinstance(picks, list) or not 1 <= len(picks) <= _EXPORT_PATH_MAX_PICKS:
@@ -3094,7 +3135,7 @@ def _parse_export_path(raw: str | None) -> dict[str, Any] | None:
                 "address": (address or "").strip() or None,
             }
         )
-    return {"protocol": protocol, "port": port, "picks": parsed}
+    return {"protocol": protocol, "port": port, "source_user": source_user, "picks": parsed}
 
 
 def _export_path_picks(path: dict[str, Any], node_ids: set[str]) -> list[dict[str, Any]]:
@@ -3122,11 +3163,14 @@ def _export_path_data(
     snapshot: dict[str, Any],
     make_tracer: Callable[[], Tracer] | None,
 ) -> dict[str, Any]:
-    """The ``path`` block the export embeds: traffic, picks and, for every
-    pair of picks that are both subnets or addresses, the trace each way."""
+    """The ``path`` block the export embeds: traffic, the user asked about,
+    picks and, for every pair of picks that are both subnets or addresses,
+    the trace each way. The user is the first pick's (``forward``): the
+    other way is a new connection from the second, traced with no user."""
     node_ids, edge_ids = export_ids(snapshot)
     legs: list[dict[str, Any]] = []
     tracer = make_tracer() if make_tracer is not None else None
+    user = path.get("source_user") or None
     if tracer is not None:
         for i, first in enumerate(picks):
             for second in picks[i + 1 :]:
@@ -3141,10 +3185,11 @@ def _export_path_data(
                         destination_node=b["node"],
                         protocol=path["protocol"],
                         port=path["port"],
+                        source_user=asked,
                         node_ids=node_ids,
                         edge_ids=edge_ids,
                     )
-                    for a, b in ((first, second), (second, first))
+                    for a, b, asked in ((first, second, user), (second, first, None))
                 ]
                 legs.append(
                     {"from": first["key"], "to": second["key"], "forward": directions[0], "backward": directions[1]}
@@ -3166,6 +3211,7 @@ def _export_path_data(
 
     return {
         "traffic": {"protocol": path["protocol"], "port": path["port"]},
+        "source_user": path.get("source_user") or "",
         "picks": [
             {
                 "key": pick["key"],

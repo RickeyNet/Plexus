@@ -413,6 +413,8 @@ export interface TopologyDeepSearchHit {
 export interface TopologyExportPath {
   picks: PathPick[];
   traffic: TrafficFilter;
+  /** The user the flow is from, for the trace from each pick to a later one; empty or absent for none. */
+  sourceUser?: string;
 }
 
 /**
@@ -438,7 +440,8 @@ export function topologyExportUrl(
     node === undefined ? [] : [{ key, node, label, subnet, address }],
   );
   if (path && picks.length) {
-    params.set("path", JSON.stringify({ traffic: path.traffic, picks }));
+    const sourceUser = path.sourceUser?.trim();
+    params.set("path", JSON.stringify({ traffic: path.traffic, ...(sourceUser ? { source_user: sourceUser } : {}), picks }));
   }
   const query = params.toString();
   return `/api/topology/export.html${query ? `?${query}` : ""}`;
@@ -486,6 +489,8 @@ export interface PathTraceQuery {
   /** tcp / udp / icmp; empty asks about any traffic. */
   protocol: string;
   port?: number;
+  /** The user the flow is from (a name or an email, up to 128 characters): rules that name users or user groups are decided for that user. */
+  source_user?: string;
 }
 
 /** `unreachable`: no route carries the flow or the link it needs is down, rather than a rule denying it. */
@@ -595,6 +600,8 @@ export interface PathTrace {
   notes?: string[];
   /** Only when the query asked for `destination_app`. */
   destination_app?: PathDestinationApp | null;
+  /** The user the request was traced for, as asked; only when the query named one (`source_user`). */
+  source_user?: string;
 }
 
 /** The query string of `GET /api/topology/path`. */
@@ -607,6 +614,7 @@ export function pathTraceSearch(query: PathTraceQuery): string {
     destination_node: query.destination_node,
     protocol: query.protocol,
     port: query.port,
+    source_user: query.source_user?.trim(),
   };
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(values)) {
@@ -711,6 +719,11 @@ export interface ReachabilityQuery {
   /** File downloads only: keep the rows of this verdict. */
   verdict?: PathVerdict;
   /**
+   * The user every request is traced as (a name or an email, up to 128
+   * characters), as for `GET /api/topology/path`; absent or empty for none.
+   */
+  source_user?: string;
+  /**
    * `1`: list the networks the source filters keep without tracing them
    * ("list" mode); only the source filters are read then.
    */
@@ -772,6 +785,8 @@ interface ReachabilityReportBase {
   /** The destination of a one-mode sweep; null in matrix mode. */
   destination: (Partial<PathEnd> & { address: string }) | null;
   traffic: string;
+  /** The user every request was traced as; only when the query named one (`source_user`). */
+  source_user?: string;
   generated_at: string;
   filters: Record<string, unknown>;
   /** The destination filters of a matrix sweep; null in one mode. */

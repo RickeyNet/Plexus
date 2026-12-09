@@ -85,6 +85,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `serverFieldErrors.test.ts`
 - `severity.test.ts`
 - `sidebarState.test.ts`
+- `sourceUser.test.ts`
 - `spaceStarfield.test.ts`
 - `startupPreload.test.ts`
 - `sync.test.ts`

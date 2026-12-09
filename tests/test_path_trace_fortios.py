@@ -242,6 +242,44 @@ config firewall service group
         set member "HTTP" "HTTPS" "WEB-ALT"
     next
 end
+config user local
+    edit "alice"
+        set type password
+        set email-to "alice@example.com"
+    next
+    edit "bob"
+        set type ldap
+        set ldap-server "corp-ldap"
+    next
+end
+config user ldap
+    edit "corp-ldap"
+        set server "192.0.2.50"
+        set cnid "sAMAccountName"
+        set dn "dc=example,dc=com"
+    next
+end
+config user group
+    edit "vpn-users"
+        set member "alice" "bob"
+    next
+    edit "ldap-staff"
+        set member "corp-ldap"
+        config match
+            edit 1
+                set server-name "corp-ldap"
+                set group-name "CN=Staff,OU=Groups,DC=example,DC=com"
+            next
+        end
+    next
+    edit "fsso-eng"
+        set group-type fsso-service
+        set member "CN=ENGINEERING,OU=GROUPS,DC=EXAMPLE,DC=COM"
+    next
+    edit "contractors"
+        set member "alice" "carol"
+    next
+end
 config firewall policy
     edit 10
         set name "Users to DMZ web"
@@ -637,10 +675,14 @@ def test_policies_are_one_ordered_stateful_rule_set_ending_in_the_implicit_deny(
     [published] = by_seq[40]
     assert published.dst == ["172.16.0.10/32"] and published.src_zones == ["wan1"] and published.dst_ports == "443"
 
-    # "any" interface; a schedule and a user group are unresolved.
+    # "any" interface; a schedule and a user group are unresolved (the
+    # group is decided for a trace from a user: see the user tests).
     [rdp] = by_seq[45]
     assert rdp.src_zones == [] and rdp.dst == ["172.16.0.20/32"] and rdp.dst_ports == "3389"
-    assert rdp.unresolved == ["schedule office-hours", "users and groups (vpn-users)"]
+    assert rdp.unresolved == ["schedule office-hours", "user group vpn-users"]
+    assert [(c["kind"], c["text"], c["keys"]) for c in rdp.src_users] == [
+        ("users_group", "user group vpn-users", ["alice", "alice@example.com", "bob"])
+    ]
 
     [deny] = by_seq[50]
     assert deny.action == "deny" and deny.dst_zones == ["LAN"]
@@ -648,6 +690,61 @@ def test_policies_are_one_ordered_stateful_rule_set_ending_in_the_implicit_deny(
     # The zone's intrazone allow comes after the policies.
     [intrazone] = by_seq[None]
     assert intrazone.action == "allow" and intrazone.src_zones == ["LAN"] and intrazone.dst_zones == ["LAN"]
+
+
+def test_policy_users_and_groups_are_identity_criteria():
+    """A policy's users, user groups and FSSO groups are a condition beside
+    its source addresses (``src_users``), each also unresolved."""
+    users = FORTIGATE[FORTIGATE.index("config user local") : FORTIGATE.index("config firewall policy\n")]
+    policy = """\
+config firewall policy
+    edit 60
+        set name "Staff to DMZ"
+        set srcintf "LAN"
+        set dstintf "dmz"
+        set action accept
+        set srcaddr "all"
+        set dstaddr "all"
+        set schedule "always"
+        set service "ALL"
+        set users "alice" "dave"
+        set groups "vpn-users" "ldap-staff" "fsso-eng" "contractors" "missing"
+        set fsso-groups "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM"
+    next
+end
+"""
+    [entry] = parse_config(users + policy).policies[0].entries
+    assert (
+        entry.unresolved
+        == list(dict.fromkeys(c["text"] for c in entry.src_users))
+        == [
+            "user alice",
+            "user dave",
+            "user group vpn-users",
+            "user group ldap-staff",
+            "user group fsso-eng",
+            "user group contractors",
+            "user group missing",
+            "FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM",
+        ]
+    )
+    found = [(c["kind"], c["value"], c["keys"], c.get("why"), c.get("email_unknown", False)) for c in entry.src_users]
+    assert found == [
+        # A local user is known by its name and e-mail; one the configuration
+        # does not define (a PKI user of a partial backup) by its name.
+        ("user", "alice", ["alice", "alice@example.com"], None, False),
+        ("user", "dave", ["dave"], None, True),
+        # A firewall group of local users is known by theirs (bob's e-mail is not known).
+        ("users_group", "vpn-users", ["alice", "alice@example.com", "bob"], None, True),
+        # Groups whose members the configuration does not hold may hold anyone...
+        ("users_group", "ldap-staff", None, "whose members on LDAP server corp-ldap are not collected", False),
+        ("users_group", "fsso-eng", None, "an FSSO group whose members are not collected", False),
+        # ...beside the local users they list.
+        ("users_group", "contractors", ["alice", "alice@example.com"], None, False),
+        ("users_group", "contractors", None, "whose member carol is not in the configuration", False),
+        ("users_group", "missing", None, "which is not in the configuration", False),
+        ("users_group", "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM", None, None, False),
+    ]
 
 
 def test_service_ports_source_ports_and_icmp_types():
@@ -1044,7 +1141,7 @@ _NODES = [
 ]
 
 
-def _fortigate_and_router():
+def _fortigate_and_router(config: str = _E2E_CONFIG):
     """fgt-edge1 (LAN zone, a DMZ, wan1) linked to isp-rtr, which holds a
     partner network. Every network of both is in the subnet index."""
     fortigate = forwarding_for_host(
@@ -1052,7 +1149,7 @@ def _fortigate_and_router():
         [],
         {"id": 1, "routes_text": _E2E_CAPTURE},
         [],
-        config_backup={"config_text": _E2E_CONFIG},
+        config_backup={"config_text": config},
     )
     router = forwarding_for_host(
         {"ip_address": "203.0.113.1", "device_type": "cisco_ios"},
@@ -1120,3 +1217,71 @@ def test_fortigate_policies_decide_translate_and_keep_state():
     unknown = next(i for i in fqdn["request"]["hops"][0]["items"] if i["status"] == "unknown")
     assert unknown["where"] == FIREWALL_POLICIES and unknown["rule"] == 20
     assert "fqdn address updates.example.com (updates.example.com)" in unknown["text"]
+
+
+# ── A trace from a user ─────────────────────────────────────────────────────
+
+
+def _with_users(*lines: str) -> str:
+    """The end-to-end configuration with ``lines`` added to policy 10 (the users to the DMZ web server)."""
+    anchor = '        set comments "Intranet"\n'
+    assert _E2E_CONFIG.count(anchor) == 1
+    return _E2E_CONFIG.replace(anchor, anchor + "".join(f"        {line}\n" for line in lines))
+
+
+def _web(tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of fgt-edge1's policies for HTTPS from the LAN to the DMZ web server."""
+    result = tracer.trace("10.1.10.0/24", "172.16.0.10", source_node=21, protocol="tcp", port=443, source_user=user)
+    item = next(i for i in result["request"]["hops"][0]["items"] if i["where"] == FIREWALL_POLICIES)
+    return result["verdict"], item["status"], item["text"]
+
+
+def test_trace_from_a_user_decides_policy_users_and_groups():
+    tracer = _fortigate_and_router(_with_users('set groups "vpn-users"'))
+    # Asked about no user: the policy is unknown, as it always was.
+    verdict, status, text = _web(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on user group vpn-users, which Plexus cannot evaluate.")
+
+    # A member, by name (with a domain or without) or by the e-mail its local user gives: allowed.
+    for user in ("alice", "Example\\Alice", "alice@example.com", "bob"):
+        verdict, status, text = _web(tracer, user)
+        assert (verdict, status) == ("allowed", "ok"), text
+        assert text.endswith(f"It matches user {user.lower()} on user group vpn-users.")
+
+    # Someone else is not in the group: no policy allows it.
+    verdict, status, text = _web(tracer, "carol")
+    assert (verdict, status, text) == ("blocked", "blocked", "No rule matches: the default action denies it.")
+
+    # bob's e-mail is not in the configuration: unknown, never no.
+    verdict, status, text = _web(tracer, "bob@example.com")
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("it names user group vpn-users, whose e-mail address is not collected.")
+
+
+def test_trace_from_a_user_named_policy_users_and_unresolved_groups():
+    users = _fortigate_and_router(_with_users('set users "alice"'))
+    assert _web(users, "alice")[0] == "allowed" and _web(users, "carol")[0] == "blocked"
+
+    # A group whose members a remote server decides may hold anyone.
+    remote = _fortigate_and_router(_with_users('set groups "ldap-staff"'))
+    verdict, _status, text = _web(remote, "carol")
+    assert verdict == "unknown" and text.endswith(
+        "may match user carol: it names user group ldap-staff, whose members on LDAP server corp-ldap are not collected."
+    )
+    # Beside it, a group that holds the user decides.
+    both = _fortigate_and_router(_with_users('set groups "ldap-staff" "vpn-users"'))
+    assert _web(both, "alice")[0] == "allowed"
+    # A group's local users decide even when another member is not read.
+    mixed = _fortigate_and_router(_with_users('set groups "contractors"'))
+    assert _web(mixed, "alice")[0] == "allowed"
+    verdict, _status, text = _web(mixed, "dave")
+    assert verdict == "unknown" and text.endswith(
+        "it names user group contractors, whose member carol is not in the configuration."
+    )
+
+    fsso = _fortigate_and_router(_with_users('set fsso-groups "CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM"'))
+    verdict, _status, text = _web(fsso, "carol")
+    assert verdict == "unknown" and text.endswith(
+        "it names FSSO group CN=OPS,OU=GROUPS,DC=EXAMPLE,DC=COM, whose members are not collected."
+    )

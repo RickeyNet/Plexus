@@ -22,9 +22,15 @@ host needs and the route table capture does not give:
   matches its mapped address: the engine applies destination NAT before it
   evaluates the policies. What cannot be turned into those (an FQDN,
   geography or dynamic address, a negated field, an Internet Service, a
-  schedule other than ``always``, users and groups, an ICMP type, an IPsec
-  action) is kept in the entry's ``unresolved`` list, so a flow it matches
-  is unknown rather than decided;
+  schedule other than ``always``, an ICMP type, an IPsec action) is kept in
+  the entry's ``unresolved`` list, so a flow it matches is unknown rather
+  than decided. A policy's users, user groups and FSSO groups are a
+  condition beside its source addresses (the entry's ``src_users``, also
+  unresolved): a trace from a user decides them, a local user by its name
+  and e-mail (``config user local``), a firewall user group whose members
+  are all local or PKI users by theirs (``config user group``); a group
+  with a remote server or FSSO member, of another type, or an FSSO group,
+  may hold the user;
 - the NAT rules in the forwarding ``nat`` shape: each static NAT virtual IP
   (``config firewall vip``, port forwarding included) as destination NAT
   from its external interface, and the source NAT of each policy with ``set
@@ -53,6 +59,7 @@ import re
 from dataclasses import dataclass, field
 
 from netcontrol.integrations.meraki.forwarding import ANY, INTERFACE, canonical, is_address, nat
+from netcontrol.integrations.pathtrace import apps as trace_apps
 from netcontrol.integrations.pathtrace.device_config import (
     AclEntry,
     ConfigInterface,
@@ -624,6 +631,88 @@ def _sdwan(scope: _Scope, interfaces: dict[str, ConfigInterface], config: Runnin
     return []
 
 
+# ── Users and user groups ────────────────────────────────────────────────────
+
+# The tables a user group member may be in that hold no user of their own
+# here: the servers whose users authenticate through the group, and FSSO
+# groups.
+_REMOTE_MEMBERS = (
+    ("user ldap", "LDAP server"),
+    ("user radius", "RADIUS server"),
+    ("user tacacs+", "TACACS+ server"),
+    ("user saml", "SAML server"),
+    ("user pop3", "POP3 server"),
+    ("user adgrp", "FSSO group"),
+)
+# User group types whose members the configuration does not list.
+_GROUP_TYPES = {
+    "fsso-service": "an FSSO group",
+    "rsso": "a RADIUS single sign-on group",
+    "guest": "a guest user group",
+}
+
+
+class _Users:
+    """The local users, PKI users and user groups of the VDOM, read as the
+    identity criteria (``pathtrace.apps``) of a policy's ``users``,
+    ``groups`` and ``fsso-groups``, any of which matches."""
+
+    def __init__(self, scope: _Scope) -> None:
+        self.local = scope.table("user local")
+        self.pki = {**scope.table("user peer"), **scope.table("user certificate")}
+        self.groups = scope.table("user group")
+        self.remote = [(scope.table(path), label) for path, label in _REMOTE_MEMBERS]
+
+    def _keys(self, name: str) -> tuple[list[str], bool]:
+        """``(keys, whether its e-mail is known)`` of a user: its name, and
+        a local user's e-mail address (``email-to``)."""
+        email = self.local[name].get("email-to") if name in self.local else ""
+        return [name, *([email] if email else [])], bool(email)
+
+    def user(self, name: str) -> dict:
+        keys, email = self._keys(name)
+        return trace_apps.criterion(trace_apps.USER, name, f"user {name}", keys=keys, email_unknown=not email)
+
+    def group(self, name: str) -> list[dict]:
+        """A user group: a firewall group is known by its local and PKI
+        users, and may hold others when a member is a remote server (its
+        ``match`` entries pick that server's groups) or an FSSO group; a
+        group of another type may hold anyone."""
+        text = f"user group {name}"
+        node = self.groups.get(name)
+        if node is None:
+            return trace_apps.group_criteria(name, text, [], "which is not in the configuration")
+        kind = node.get("group-type").lower() or "firewall"
+        if kind != "firewall":
+            what = _GROUP_TYPES.get(kind, f"a {kind} user group")
+            return trace_apps.group_criteria(name, text, [], f"{what} whose members are not collected")
+        keys: list[str] = []
+        email_unknown = False
+        why = ""
+        for member in node.values("member"):
+            if member in self.local or member in self.pki:
+                found, email = self._keys(member)
+                keys += found
+                email_unknown |= not email
+                continue
+            label = next((label for table, label in self.remote if member in table), "")
+            why = why or (
+                f"whose members on {label} {member} are not collected"
+                if label
+                else f"whose member {member} is not in the configuration"
+            )
+        return trace_apps.group_criteria(name, text, keys, why, email_unknown=email_unknown)
+
+    def of(self, node: _Node) -> list[dict]:
+        """A policy's users, user groups and FSSO groups (whose members are
+        not collected)."""
+        return [
+            *(self.user(n) for n in node.values("users")),
+            *(c for n in node.values("groups") for c in self.group(n)),
+            *(trace_apps.criterion(trace_apps.USERS_GROUP, n, f"FSSO group {n}") for n in node.values("fsso-groups")),
+        ]
+
+
 # ── Policies and NAT ─────────────────────────────────────────────────────────
 
 
@@ -648,9 +737,11 @@ class _Policy:
     unresolved: list[str]
     nat: bool = False
     pools: list[str] = field(default_factory=list)
+    # Its users and groups (``_Users.of``), each also unresolved.
+    src_users: list[dict] = field(default_factory=list)
 
 
-def _read_policy(key: str, node: _Node, objects: _Objects, ngfw: bool) -> _Policy | None:
+def _read_policy(key: str, node: _Node, objects: _Objects, users: _Users, ngfw: bool) -> _Policy | None:
     """A firewall policy; ``None`` for an IPv6-only one (FortiOS 7 policies hold both)."""
     if (
         not node.values("srcaddr")
@@ -677,9 +768,10 @@ def _read_policy(key: str, node: _Node, objects: _Objects, ngfw: bool) -> _Polic
     schedule = node.get("schedule")
     if schedule and schedule.lower() != "always":
         unresolved.append(f"schedule {schedule}")
-    identities = [v for key_ in ("users", "groups", "fsso-groups") for v in node.values(key_)]
-    if identities:
-        unresolved.append(f"users and groups ({', '.join(identities)})")
+    # Users and groups are a condition beside the source addresses: decided
+    # for a trace from a user, unresolved for one from an address only.
+    src_users = users.of(node)
+    unresolved += [c["text"] for c in src_users]
     if action == "ipsec":
         unresolved.append(f"policy-based IPsec VPN {node.get('vpntunnel')}".strip())
     if ngfw:
@@ -702,6 +794,7 @@ def _read_policy(key: str, node: _Node, objects: _Objects, ngfw: bool) -> _Polic
         unresolved=list(dict.fromkeys(unresolved)),
         nat=action != "deny" and node.on("nat"),
         pools=pools,
+        src_users=src_users,
     )
 
 
@@ -721,6 +814,7 @@ def _entries(policy: _Policy, comment: str) -> list[AclEntry]:
             src_zones=policy.src_zones,
             dst_zones=policy.dst_zones,
             enabled=policy.enabled,
+            src_users=list(policy.src_users),
         )
         for service in _service_entries(policy.services)
     ]
@@ -890,8 +984,9 @@ def _policies(scope: _Scope, objects: _Objects, config: RunningConfig) -> list[_
         _note(config, NGFW_SECURITY_POLICIES)
     read: list[_Policy] = []
     entries: list[AclEntry] = []
+    users = _Users(scope)
     for key, node in (section.entries if section is not None else {}).items():
-        policy = _read_policy(key, node, objects, ngfw)
+        policy = _read_policy(key, node, objects, users, ngfw)
         if policy is not None:
             read.append(policy)
             entries.extend(_entries(policy, node.get("comments")))

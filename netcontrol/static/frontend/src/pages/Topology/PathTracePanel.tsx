@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { usePathTrace, type PathDirection, type PathTrace as PathTraceResult, type PathTraceQuery } from '@/api/meraki';
 import type { PathLogEvidence } from '@/api/opnsenseRules';
+import { asUserText } from '@/lib/sourceUser';
 
 import { hopEvidenceLines } from './filterlogEvidence';
 import {
@@ -157,7 +158,7 @@ function Result({ result, query }: { result: PathTraceResult; query: PathTraceQu
         </div>
       )}
       <Direction
-        title={`Request, ${source} → ${destination}`}
+        title={`Request, ${source} → ${destination}${asUserText(result.source_user)}`}
         direction={result.request}
         overall={result.summary}
         overallPorts={ports}

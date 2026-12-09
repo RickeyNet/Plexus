@@ -15,9 +15,11 @@ import {
 } from '@/api/meraki';
 import { useRecordToolHistory } from '@/api/toolHistory';
 import { EmptyState } from '@/components/EmptyState';
+import { FieldError } from '@/components/FieldError';
 import { PageHelp } from '@/components/PageHelp';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
+import { asUserText } from '@/lib/sourceUser';
 import { useShowMore } from '@/lib/useShowMore';
 
 import {
@@ -53,6 +55,7 @@ import {
   siteRollup,
   sweepProviders,
   sweepSources,
+  sweepUserError,
   VERDICT_ORDER,
   namedEndError,
   pickedOwnerPatch,
@@ -67,6 +70,7 @@ import {
 
 
 const SUBNETS_LIST_ID = 'reachability-subnets';
+const USER_ERROR_ID = 'reachability-user-error';
 const NO_OWNERS: Record<SweepEnd, string> = { source: '', destination: '' };
 
 function rowKey(row: NetworkRow): string {
@@ -151,6 +155,8 @@ export function Reachability() {
   }
 
   function run(current: ReachabilityForm = form, owned: Record<SweepEnd, string> = picked) {
+    // A User name that cannot be sent is named under its box: nothing runs until it is fixed.
+    if (sweepUserError(current)) return;
     // A typed address one subnet holds is placed at that subnet's owner, as in Path Mode.
     const placed = withSingleOwners(current, subnets);
     const error = namedEndError(placed, subnets);
@@ -198,6 +204,7 @@ export function Reachability() {
   // destination block with a typed destination) does not have its VLAN text checked.
   const vlanError =
     (typedSource ? null : vlanTextError(form.vlans)) ?? (matrixForm ? vlanTextError(form.to.vlans) : null);
+  const userError = sweepUserError(form);
 
   return (
     <div>
@@ -205,7 +212,7 @@ export function Reachability() {
         guide="Path-Trace#reachability-sweep"
         pageKey="topology.reachability"
         title="Reachability sweep"
-        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Click a verdict to filter the results; open a row for its full trace."
+        text="Check which networks can reach a destination with the same traffic, for example which user VLANs cannot reach a file server on tcp/445. Every source network the filters keep is traced hop by hop, as in Path Mode. Leave Destination empty to trace every source network to every destination network. Enter a User name to trace every flow as that user. Click a verdict to filter the results; open a row for its full trace."
       />
 
       <div className="stack stack-sm">
@@ -251,6 +258,22 @@ export function Reachability() {
                 title="Empty: any traffic, and each row lists the ports allowed end to end"
               />
             </label>
+            <label style={FIELD_STYLE}>
+              <span className="form-label">User name</span>
+              <input
+                className="form-input form-input-sm"
+                placeholder="Name or email; empty: none"
+                value={form.sourceUser ?? ''}
+                // Cleared, the field is dropped, so a sweep with no user is kept in the history as before.
+                onChange={(e) => update({ sourceUser: e.target.value || undefined })}
+                onKeyDown={(e) => { if (e.key === 'Enter') run(); }}
+                title="The user every traced flow is from, a name or an email (a Cato user, or a Panorama User-ID name such as example\alice): rules that name users or user groups are decided for that user. The replies, and Reverse in a row's trace, are traced with no user. Empty decides them by address only."
+                autoComplete="off"
+                spellCheck={false}
+                aria-invalid={userError !== null}
+                aria-describedby={userError ? USER_ERROR_ID : undefined}
+              />
+            </label>
             <button type="button" className="btn btn-sm btn-primary" onClick={() => run()} disabled={sweep.isFetching}>
               {sweep.isFetching ? 'Running…' : 'Run'}
             </button>
@@ -285,6 +308,7 @@ export function Reachability() {
               Clouds &amp; Cato → Meraki
             </button>
           </div>
+          <FieldError id={USER_ERROR_ID}>{userError}</FieldError>
 
           <FilterFields
             title="Source networks"
@@ -487,6 +511,7 @@ function ResultsHeading({ report }: { report: ReachabilityReport }) {
         )}{' '}
         → <strong>{report.destination_count}</strong> destination network
         {report.destination_count === 1 ? '' : 's'} with <strong>{report.traffic}</strong>
+        {asUserText(report.source_user)}
       </>
     );
   }
@@ -502,6 +527,7 @@ function ResultsHeading({ report }: { report: ReachabilityReport }) {
         </>
       )}{' '}
       to <EndText end={destination} /> with <strong>{report.traffic}</strong>
+      {asUserText(report.source_user)}
     </>
   );
 }

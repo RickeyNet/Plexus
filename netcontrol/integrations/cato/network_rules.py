@@ -34,6 +34,13 @@ something else does not, one that needs what was not collected may apply.
 When its address is not known (``dst_unknown``), a rule that names
 internet addresses may match part of it.
 
+Asked about a user (``user``, a ``pathtrace.apps.user_key``), the users and
+users groups a rule's source names (``src_names``) are decided for that
+user, beside the addresses of its other source objects (``src_cidrs``),
+rather than by the VPN addresses those users hold now: this is how Cato
+picks a user's egress wherever the user connects from. A users group whose
+members were not read may apply.
+
 The address a NAT rule leaves with is read from the account's allocated IP
 list (``popLocations.allocatedIpList``) by the allocated IP's id, else from
 the reference's name ("NAT IP Ashburn - 192.0.2.101"). Every other route
@@ -198,9 +205,10 @@ class _Asked:
         ports: tuple[int, int] | None,
         app: trace_apps.Target | None,
         dst_unknown: bool,
+        user: str = "",
     ) -> None:
         self.src, self.dst, self.protocol, self.ports = src, dst, protocol, ports
-        self.app, self.dst_unknown = app, dst_unknown
+        self.app, self.dst_unknown, self.user = app, dst_unknown, trace_apps.user_key(user)
 
     def dst_cover(self, cidrs: list[str] | None) -> int:
         return dst_cover(cidrs, self.dst, self.dst_unknown)
@@ -257,22 +265,48 @@ def _application(criteria: list[dict], asked: _Asked) -> tuple[str, list[str]]:
     return _NO, []
 
 
+def _source(entry: dict, asked: _Asked) -> tuple[int, list[str], set[str]]:
+    """How a rule's (or an exception's) source covers the flow: its
+    ``src``; asked about a user, the users and users groups it names
+    (``src_names``) decided for that user beside the addresses of its other
+    objects (``apps.source_cover``). ``(cover, reasons, consumed)``: why an
+    identity may match, and the ``src_unresolved`` entries they stand for."""
+    names = entry.get("src_names")
+    if not asked.user or not isinstance(names, list) or not names:
+        return cover(entry.get("src"), asked.src), [], set()
+    found, reasons, _matched, consumed = trace_apps.source_cover(
+        names, asked.user, cover(entry.get("src_cidrs") or [], asked.src)
+    )
+    return found, reasons, consumed
+
+
+def _doubts(asked: _Asked, who: list[str], names: list[str]) -> list[str]:
+    """The details of a rule that may apply: why an identity it names may
+    match (``who``, a clause each) and the ``names`` Plexus cannot resolve.
+    Asked about a user and no application, every detail is a clause (the
+    names one together): ``trace_egress`` then says them as they are."""
+    if asked.app is not None or not asked.user or not names:
+        return who + names
+    return [*who, f"{', '.join(names)} cannot be resolved to addresses"]
+
+
 def _matches(entry: dict, asked: _Asked) -> tuple[str, list[str]]:
     """Whether a rule (or an exception) matches a flow: ``yes``, ``no``,
     ``part``, ``name`` or ``unknown``, and why it is not a plain yes."""
-    src_cover, dst_cover = cover(entry.get("src"), asked.src), asked.dst_cover(entry.get("dst"))
+    src_cover, who, consumed = _source(entry, asked)
+    dst_cover = asked.dst_cover(entry.get("dst"))
     if src_cover == NONE or dst_cover == NONE:
         return _NO, []
     state, detail = _application(entry.get("app") or [], asked)
     if state == _NO:
         return _NO, []
-    unresolved = [_text(u) for u in (entry.get("src_unresolved") or []) + (entry.get("dst_unresolved") or [])]
-    if unresolved:
-        return _MAYBE, unresolved + (detail if state == _MAYBE else [])
-    if src_cover == PART or dst_cover == PART:
-        what = "the source" if src_cover == PART else "the destination"
-        return (_PARTLY, [f"part of {what}"]) if state in (_YES, _PARTLY) else (state, detail)
-    return state, detail
+    unresolved = [u for u in (_text(u) for u in entry.get("src_unresolved") or []) if u not in consumed]
+    unresolved += [_text(u) for u in entry.get("dst_unresolved") or []]
+    if unresolved or who:
+        return _MAYBE, _doubts(asked, who, unresolved + (detail if state == _MAYBE else []))
+    if (src_cover == PART or dst_cover == PART) and state in (_YES, _PARTLY):
+        return _PARTLY, [f"part of {'the source' if src_cover == PART else 'the destination'}"]
+    return state, _doubts(asked, [], detail) if state == _MAYBE else detail
 
 
 def evaluate(
@@ -284,11 +318,13 @@ def evaluate(
     *,
     app: trace_apps.Target | None = None,
     dst_unknown: bool = False,
+    user: str = "",
 ) -> dict[str, Any]:
     """The network rule that routes a flow from ``src`` to ``dst`` to the
     internet, for a connection made to the bare IP ``dst``, or to the
     application or domain ``app`` (whose address ``dst`` is not known when
-    ``dst_unknown``).
+    ``dst_unknown``), from the user ``user`` when one is asked about (the
+    users and users groups rules name are then decided for that user).
 
     Returns ``state``: ``not_collected``, ``reduced`` (read with the reduced
     query, the match fields missing), ``disabled``, ``matched`` (``rule``
@@ -307,7 +343,7 @@ def evaluate(
         return {**found, "state": "reduced"}
     if policy.get("enabled", True) is False:
         return {**found, "state": "disabled"}
-    asked = _Asked(src, dst, _text(protocol).lower(), ports, app, dst_unknown)
+    asked = _Asked(src, dst, _text(protocol).lower(), ports, app, dst_unknown, user)
     for rule in policy.get("rules") or []:
         if not isinstance(rule, dict) or rule.get("enabled", True) is False:
             continue
@@ -425,7 +461,7 @@ def _unknown_target(rule: dict, asked: _Asked) -> tuple[list[str], str] | None:
     undecided is what the application asked about is (``apps.unknown_target``):
     the same for every such rule, so the trace says it once for all of them.
     ``None`` when anything else leaves it undecided."""
-    if asked.app is None or rule.get("src_unresolved") or rule.get("dst_unresolved"):
+    if asked.app is None or rule.get("src_unresolved") or rule.get("dst_unresolved") or _source(rule, asked)[1]:
         return None
     names: list[str] = []
     unknown: set[str] = set()
@@ -477,13 +513,14 @@ def trace_egress(
     *,
     app: trace_apps.Target | None = None,
     dst_unknown: bool = False,
+    user: str = "",
 ) -> dict[str, Any]:
     """``evaluate`` as path trace items at the hop where the flow leaves
     Cato: ``items`` (``(stage, status, where, text, rule index)``), the
     ``addresses`` the source becomes (several when the rule NATs to several
     allocated IPs; which one Cato uses is not reported) and, when none is
     known, ``unknown``: why, in a sentence."""
-    found = evaluate(policy, src, dst, protocol, ports, app=app, dst_unknown=dst_unknown)
+    found = evaluate(policy, src, dst, protocol, ports, app=app, dst_unknown=dst_unknown, user=user)
     items: list[tuple[str, str, str, str, int | None]] = []
     state = found["state"]
     bare = show(dst)
@@ -511,7 +548,7 @@ def trace_egress(
     fallen = f"falls to {_label(rule)}" if rule is not None else "matches no rule"
     # Rules left undecided only by what the application asked about is say so
     # once, together, in the place of the first: one line each repeats it.
-    asked = _Asked(src, dst, _text(protocol).lower(), ports, app, dst_unknown)
+    asked = _Asked(src, dst, _text(protocol).lower(), ports, app, dst_unknown, user)
     alike: dict[str, tuple[list[dict], list[str]]] = {}
     keys: list[str | None] = []
     for candidate in found["candidates"]:
@@ -557,8 +594,9 @@ def trace_egress(
                 )
             )
         else:
-            # Asked about an application, the details say why in a sentence each.
-            why = detail if app is not None else f"{detail} cannot be resolved to addresses"
+            # Asked about an application or a user, the details say why in a sentence each (``_doubts``).
+            clauses = app is not None or bool(asked.user)
+            why = "; ".join(candidate["detail"]) if clauses else f"{detail} cannot be resolved to addresses"
             items.append(
                 (
                     ROUTE,

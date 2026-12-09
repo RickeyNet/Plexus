@@ -192,6 +192,7 @@
 - `ports.py`: Which ports of which protocol a rule set lets through.
 - `route_tables.py`: Route table captures of inventory hosts, read into forwarding routes.
 - `services.py`: Managed cloud services as ends of a path trace and of the Cato egress check.
+- `source_user.py`: The user a traced flow is from, as a request names it.
 - `summarize.py`: Summarize addresses: the fewest routes that cover a list of addresses.
 - `sweep.py`: Reachability sweep: one destination, or many, traced from many source networks.
 

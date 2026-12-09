@@ -193,7 +193,7 @@ Regex patterns use RE2 syntax, at most 200 characters, tested line by line.
 | `get_neighbors` | `host` | CDP / LLDP links of a device |
 | `get_interfaces` | `host`, `name` | Interfaces, VLANs and spanning-tree port states |
 | `list_topology_changes` | `since`, `until`, `limit`, `cursor` | Links that appeared or disappeared, spanning-tree events |
-| `trace_path` | `source`, `destination`, `protocol`, `port` | How traffic would be forwarded hop by hop, and the device and rule that blocks it |
+| `trace_path` | `source`, `destination`, `protocol`, `port`, `source_user` | How traffic would be forwarded hop by hop, and the device and rule that blocks it; with `source_user` (a user name or e-mail, up to 128 characters) as that user, so rules that name users or user groups are decided for it |
 
 `trace_path` uses the same engine as Path Mode on the Topology page
 ([path-trace.md](path-trace.md)) against stored data. It sends nothing on the

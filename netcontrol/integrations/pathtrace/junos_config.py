@@ -28,7 +28,12 @@ does not give (see ``device_config`` for the shape):
   ones under a zone) and the applications through the custom applications,
   the application sets and the common ``junos-*`` defaults. An address or
   application that is not defined, a ``dns-name`` address, a negated match,
-  a source identity, a dynamic application or a scheduler is unresolved;
+  a source identity, a dynamic application or a scheduler is unresolved. A
+  policy's ``source-identity`` entries are also a condition beside its
+  source addresses (the entry's ``src_users``), decided for a trace from a
+  user: ``any`` and ``authenticated-user`` match any user,
+  ``unauthenticated-user`` and ``unknown-user`` none, and another entry the
+  user of that name, else may be a role or group that holds the user;
 - the SRX static, destination and source NAT rules, in the order the SRX
   applies them, in forwarding ``nat`` terms;
 - the static routes, including those of routing instances, and which
@@ -646,6 +651,8 @@ class _Policy:
     # The dynamic applications and URL categories it matches on, as name
     # criteria (``pathtrace.apps``); each field must match.
     app_names: list[dict] = field(default_factory=list)
+    # Its source identities, as identity criteria (``_source_identity``).
+    src_users: list[dict] = field(default_factory=list)
     action: str = ""
     description: str = ""
     global_policy: bool = False
@@ -679,7 +686,17 @@ def _read_policy(policy: _Policy, rest: list[str], config: RunningConfig) -> Non
             policy.from_zones.extend(v for v in values if v != "any")
         elif key == "to-zone":
             policy.to_zones.extend(v for v in values if v != "any")
-        elif key in ("dynamic-application", "url-category", "source-identity", "source-end-user-profile"):
+        elif key == "source-identity":
+            # A condition beside the source addresses: decided for a trace
+            # from a user, unresolved for one from an address only.
+            for value in values:
+                if value.lower() == "none":
+                    continue
+                found = _source_identity(value)
+                policy.src_users.append(found)
+                if value.lower() != "any":
+                    policy.unresolved.append(found["text"])
+        elif key in ("dynamic-application", "url-category", "source-end-user-profile"):
             if any(v.lower() not in ("any", "none") for v in values):
                 text = f"{key} {' '.join(values)}"
                 policy.unresolved.append(text)
@@ -689,6 +706,28 @@ def _read_policy(policy: _Policy, rest: list[str], config: RunningConfig) -> Non
             policy.unresolved.append(f"{key} (negated)")
         else:
             policy.unresolved.append(" ".join(rest[1:]))
+
+
+# The ``source-identity`` keywords (``pathtrace.apps``): ``any`` is every
+# user, authenticated or not, and ``authenticated-user`` any user the SRX
+# authenticated; ``unauthenticated-user`` and ``unknown-user`` (one its
+# authentication source could not identify) are traffic with no user.
+_IDENTITY_KEYWORDS = {
+    "any": trace_apps.KNOWN_USER,
+    "authenticated-user": trace_apps.KNOWN_USER,
+    "unauthenticated-user": trace_apps.UNKNOWN_USER,
+    "unknown-user": trace_apps.UNKNOWN_USER,
+}
+
+
+def _source_identity(value: str) -> dict:
+    """One ``source-identity`` entry as an identity criterion: a keyword,
+    else a user's name or a role (a user group is a role), whose members
+    the configuration does not hold."""
+    text = f"source-identity {value}"
+    return trace_apps.keyword_criterion(value, text, _IDENTITY_KEYWORDS) or trace_apps.directory_criterion(
+        value, text, why="which may be a role or a group whose members are not collected"
+    )
 
 
 # The taxonomy Junos URL categories are in (``pathtrace.apps``).
@@ -740,6 +779,7 @@ def _policy_entries(policy: _Policy, sequence: int, objects: _Objects) -> list[A
             src_zones=list(policy.from_zones),
             dst_zones=list(policy.to_zones),
             app_names=list(policy.app_names),
+            src_users=list(policy.src_users),
         )
         for protocol, src_ports, dst_ports, missing in services
     ]

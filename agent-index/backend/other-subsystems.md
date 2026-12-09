@@ -64,6 +64,7 @@ and circuit A/Z terminations. It links the UI, handler, backend rules and candid
 - Secret fields that must be re-sent when the destination changes: `netcontrol/secret_fields.py`.
 - Object scope checks for every new route: `netcontrol/object_scope.py` (see [app-and-auth.md](app-and-auth.md)).
 - Background loops: register in the loop tuple of `netcontrol/app.py` (see [app-and-auth.md](app-and-auth.md) and [jobs-and-playbooks.md](jobs-and-playbooks.md)).
+- The user a path trace is from (`Tracer.trace` `source_user`), as a person types it: `netcontrol/integrations/pathtrace/source_user.clean_source_user` on the server, `src/lib/sourceUser.ts` in the frontend.
 
 Related: [integrations.md](integrations.md), [monitoring.md](monitoring.md),
 [database.md](database.md), [../testing-and-ci.md](../testing-and-ci.md).

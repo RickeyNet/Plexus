@@ -209,6 +209,9 @@ def rule(
     dst_names: list[dict] | None = None,
     dst_cidrs: list[str] | None = None,
     app_names: list[dict] | None = None,
+    src_names: list[dict] | None = None,
+    src_cidrs: list[str] | None = None,
+    src_users: list[dict] | None = None,
 ) -> dict[str, Any]:
     """A rule. ``established`` (a TCP access list entry) matches only
     packets of a connection already open: the replies, never a request.
@@ -219,20 +222,32 @@ def rule(
     domains beside addresses; ``dst`` is then any address and the names are
     in ``unresolved``, as for a trace that asks about no application);
     ``app_names`` narrow the rule further (an application or URL category
-    field), each also in ``unresolved``."""
+    field), each also in ``unresolved``; ``src_names`` (users and users
+    groups) are alternatives to the source addresses ``src_cidrs`` for a
+    trace that asks about a user, while ``src`` holds the addresses those
+    users have now. A rule with ``src_names`` keeps an empty ``src``: its
+    source names only users with no address now, so only a trace that asks
+    about one of them can match it. ``src_users`` is a user field matched
+    beside ``src`` rather than instead of it (PAN-OS ``source-user``), any
+    of whose criteria matches, each also in ``unresolved``."""
     extra: dict[str, Any] = {}
     if dst_names:
         extra["dst_names"] = list(dst_names)
         extra["dst_cidrs"] = list(dst_cidrs or [])
     if app_names:
         extra["app_names"] = list(app_names)
+    if src_names:
+        extra["src_names"] = list(src_names)
+        extra["src_cidrs"] = list(src_cidrs or [])
+    if src_users:
+        extra["src_users"] = list(src_users)
     return {
         "index": index,
         "name": name,
         "action": action,
         "enabled": bool(enabled),
         "protocol": protocol,
-        "src": list(src or [ANY]),
+        "src": list(src) if src_names and src is not None else list(src or [ANY]),
         "src_ports": src_ports or ANY,
         "dst": list(dst or [ANY]),
         "dst_ports": dst_ports or ANY,

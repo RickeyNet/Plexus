@@ -473,13 +473,13 @@ def test_show_route_reads_active_routes_of_inet0_and_instances():
 # ── forwarding_for_host ─────────────────────────────────────────────────────
 
 
-def _srx_block(capture: str | None = None) -> dict:
+def _srx_block(capture: str | None = None, config: str = SRX) -> dict:
     return forwarding_for_host(
         {"ip_address": "192.0.2.1", "device_type": "juniper_junos"},
         [],
         {"id": 1, "routes_text": capture} if capture is not None else None,
         [],
-        config_backup={"config_text": SRX},
+        config_backup={"config_text": config},
     )
 
 
@@ -525,8 +525,8 @@ _SRX_NODE = {
 }
 
 
-def _srx_tracer():
-    block = _srx_block()
+def _srx_tracer(config: str = SRX):
+    block = _srx_block(config=config)
     subnets = subnets_for_host(_SRX_NODE, block)
     return _tracer({}, hosts={9: block}, extra_nodes=[_SRX_NODE], subnets=subnets)
 
@@ -569,3 +569,90 @@ def test_srx_policies_decide_and_the_filter_lets_only_established_replies_in():
     assert opened["verdict"] == "blocked"
     dropped = _item(opened["request"], "ACL UNTRUST-IN in on untrust (ge-0/0/0.0)")
     assert dropped["status"] == "blocked" and dropped["rule"] == 7
+
+
+# ── Source identities ───────────────────────────────────────────────────────
+
+
+def _with_identities(*identities: str) -> str:
+    """SRX with a policy that lets the users reach the DMZ servers on HTTPS
+    for the ``source-identity`` entries ``identities`` (no policy does
+    otherwise)."""
+    prefix = "set security policies from-zone trust to-zone dmz policy admins"
+    lines = [
+        f"{prefix} match source-address users",
+        f"{prefix} match destination-address dmz-servers",
+        f"{prefix} match application junos-https",
+        *(f"{prefix} match source-identity {i}" for i in identities),
+        f"{prefix} then permit",
+    ]
+    return SRX + "\n".join(lines) + "\n"
+
+
+def test_srx_source_identities_are_identity_criteria():
+    keywords = ("authenticated-user", "unauthenticated-user", "unknown-user", "any")
+    config = parse_config(_with_identities('"example.com\\alice"', "engineering", *keywords))
+    [admins] = [e for e in config.policies[0].entries if e.name == "admins"]
+    # Each stays unresolved as it always was (any is no condition).
+    assert admins.unresolved == [
+        "source-identity example.com\\alice",
+        "source-identity engineering",
+        "source-identity authenticated-user",
+        "source-identity unauthenticated-user",
+        "source-identity unknown-user",
+    ]
+    assert [(c["kind"], c["value"], c.get("why")) for c in admins.src_users] == [
+        ("user_or_group", "example.com\\alice", "which may be a role or a group whose members are not collected"),
+        ("user_or_group", "engineering", "which may be a role or a group whose members are not collected"),
+        ("known_user", "authenticated-user", None),
+        ("unknown_user", "unauthenticated-user", None),
+        ("unknown_user", "unknown-user", None),
+        ("known_user", "any", None),
+    ]
+    # The other conditions of a policy are not users.
+    assert all(e.src_users == [] for e in config.policies[0].entries if e.name != "admins")
+
+
+def _https_to_dmz(tracer, user: str | None = None) -> tuple[str, str, str]:
+    """``(verdict, status, text)`` of the request and its security policies
+    for HTTPS from the users to a DMZ server (the replies meet USERS-OUT's
+    ``except`` term, which leaves them undecided)."""
+    result = tracer.trace("10.10.0.20", "10.30.0.10", source_node=9, protocol="tcp", port=443, source_user=user)
+    item = _item(result["request"], SECURITY_POLICIES)
+    return result["request"]["verdict"], item["status"], item["text"]
+
+
+def test_srx_trace_from_a_user_decides_source_identity():
+    tracer = _srx_tracer(_with_identities("alice"))
+    # Asked about no user: unknown, as it always was.
+    verdict, status, text = _https_to_dmz(tracer)
+    assert (verdict, status) == ("unknown", "unknown")
+    assert text.endswith("also matches on source-identity alice, which Plexus cannot evaluate.")
+
+    # The user of that name, with a domain or without: allowed.
+    for user in ("alice", "example.com\\alice"):
+        verdict, status, text = _https_to_dmz(tracer, user)
+        assert (verdict, status) == ("allowed", "ok") and text.endswith("on source-identity alice.")
+    # Anyone else may hold the role or group of that name: unknown, never no.
+    verdict, _status, text = _https_to_dmz(tracer, "bob")
+    assert verdict == "unknown" and text.endswith(
+        "may match user bob: it names source-identity alice, which may be a role or a group whose members are "
+        "not collected."
+    )
+
+
+def test_srx_trace_from_a_user_decides_source_identity_keywords():
+    authenticated = _srx_tracer(_with_identities("authenticated-user"))
+    assert _https_to_dmz(authenticated)[0] == "unknown"
+    verdict, _status, text = _https_to_dmz(authenticated, "bob")
+    assert verdict == "allowed" and text.endswith("It matches user bob on source-identity authenticated-user.")
+
+    # Traffic no user is known for is never a user's: the default policy denies it.
+    nobody = _srx_tracer(_with_identities("unauthenticated-user", "unknown-user"))
+    assert _https_to_dmz(nobody, "bob")[:3] == ("blocked", "blocked", "No rule matches: the default action denies it.")
+    # Beside them, a name decides.
+    assert _https_to_dmz(_srx_tracer(_with_identities("unknown-user", "alice")), "alice")[0] == "allowed"
+
+    # any is no condition, with a user or without.
+    anyone = _srx_tracer(_with_identities("any"))
+    assert _https_to_dmz(anyone)[0] == "allowed" and _https_to_dmz(anyone, "bob")[0] == "allowed"

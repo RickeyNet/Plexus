@@ -15,7 +15,9 @@ networks the filters keep without tracing them.
 keeps the networks they match and ``sweep`` traces each one with the
 ``Tracer`` and reports its verdict and what decided it. The sweep adds no
 finding of its own: every verdict, summary, deciding item and port set is
-the tracer's.
+the tracer's. With a ``source_user`` every request is traced as that user,
+so rules that name users or users groups are decided for them, as in Path
+Mode.
 
 Pure (no I/O): the API handler loads the subnets and builds the tracer.
 """
@@ -426,12 +428,14 @@ def _result_row(
     protocol: str,
     port: int | None,
     traffic: str,
+    source_user: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Trace from the network of source ``row`` to ``destination`` (owned by
-    ``destination_node``; ``target`` is its subnet index row in a matrix):
-    the result row and the trace (whose ``source`` / ``destination`` ends
-    are missing when the tracer refused it). A typed row (``typed_row``)
-    takes its site from the trace's source end."""
+    ``destination_node``; ``target`` is its subnet index row in a matrix),
+    as ``source_user`` when given (``Tracer.trace``): the result row and the
+    trace (whose ``source`` / ``destination`` ends are missing when the
+    tracer refused it). A typed row (``typed_row``) takes its site from the
+    trace's source end."""
     source_node = _node_of(tracer, row)
     try:
         result = tracer.trace(
@@ -441,6 +445,7 @@ def _result_row(
             destination_node=destination_node,
             protocol=protocol,
             port=port,
+            source_user=source_user,
         )
     except ValueError as exc:
         result = {"verdict": UNKNOWN, "summary": str(exc), "traffic": traffic}
@@ -494,18 +499,23 @@ def run(
     destination_node: Any = None,
     protocol: str = "",
     port: int | None = None,
+    source_user: str | None = None,
 ) -> dict[str, Any]:
     """Trace ``protocol``/``port`` from each of ``rows`` (as ``select_rows``
     keeps them, or the one ``typed_row``) to ``destination``: the result
     rows, the counts by verdict, the traffic, the destination end of the
-    first trace and, of a typed row, its source end (``None`` otherwise)."""
+    first trace and, of a typed row, its source end (``None`` otherwise).
+    ``source_user`` (cleaned by ``source_user.clean_source_user``) is the
+    user every request is traced as; ``None`` or ``""`` asks about none."""
     protocol = _protocol(protocol)
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     end: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
     for row in rows:
-        result, trace = _result_row(tracer, row, destination, destination_node, None, protocol, port, traffic)
+        result, trace = _result_row(
+            tracer, row, destination, destination_node, None, protocol, port, traffic, source_user
+        )
         start = _typed_start(start, row, trace)
         end = end or trace.get("destination")
         results.append(result)
@@ -518,19 +528,21 @@ def run_matrix(
     *,
     protocol: str = "",
     port: int | None = None,
+    source_user: str | None = None,
 ) -> dict[str, Any]:
     """Trace ``protocol``/``port`` for each ``(source row, destination row)``
     of ``matrix`` (as ``pairs`` builds it), from the source network to the
-    whole destination network at its owner: the result rows, the counts by
-    verdict and the traffic (``destination`` is ``None``; ``source`` is the
-    first trace's source end when the source rows are one ``typed_row``)."""
+    whole destination network at its owner, as ``source_user`` (see
+    ``run``): the result rows, the counts by verdict and the traffic
+    (``destination`` is ``None``; ``source`` is the first trace's source end
+    when the source rows are one ``typed_row``)."""
     protocol = _protocol(protocol)
     traffic = traffic_text(protocol, port)
     start: dict[str, Any] | None = None
     results: list[dict[str, Any]] = []
     for row, target in matrix:
         result, trace = _result_row(
-            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic
+            tracer, row, target["cidr"], _node_of(tracer, target), target, protocol, port, traffic, source_user
         )
         start = _typed_start(start, row, trace)
         results.append(result)
@@ -545,11 +557,20 @@ def sweep(
     destination_node: Any = None,
     protocol: str = "",
     port: int | None = None,
+    source_user: str | None = None,
 ) -> list[dict[str, Any]]:
     """The result row of each source network in ``rows``, sorted by site,
     then VLAN, then network (see ``run``; ``run_matrix`` for many
     destinations)."""
-    return run(tracer, rows, destination, destination_node=destination_node, protocol=protocol, port=port)["rows"]
+    return run(
+        tracer,
+        rows,
+        destination,
+        destination_node=destination_node,
+        protocol=protocol,
+        port=port,
+        source_user=source_user,
+    )["rows"]
 
 
 CSV_COLUMNS = (

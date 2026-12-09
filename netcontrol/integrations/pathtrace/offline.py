@@ -133,13 +133,15 @@ def trace(
     protocol: str = "",
     port: int | None = None,
     destination_app: str | None = None,
+    source_user: str | None = None,
     node_ids: set[str],
     edge_ids: dict[str, str],
 ) -> dict[str, Any]:
     """One direction of a leg as the export carries it: the trace in the
     export's ids, or why there is none. ``destination_app`` names an
     application or domain the flow is for (``Tracer.trace``); with no
-    ``destination`` its address is not known, as nothing is looked up here."""
+    ``destination`` its address is not known, as nothing is looked up here.
+    ``source_user`` names the user the flow is from (``Tracer.trace``)."""
     try:
         found = tracer.trace(
             source,
@@ -149,6 +151,7 @@ def trace(
             protocol=protocol,
             port=port,
             destination_app=destination_app,
+            source_user=source_user,
         )
     except ValueError as exc:
         return {"applies": False, "traffic": "", "verdict": "unknown", "summary": str(exc)}
@@ -231,7 +234,8 @@ def open_session(path: str) -> Callable[[str], str]:
     """Build the tracer over the inputs JSON at ``path`` and return what the
     file calls for each trace: a request as JSON (``source``, ``destination``,
     ``source_node``, ``destination_node``, ``protocol``, ``port``,
-    ``destination_app``) in, the direction ``trace`` returns as JSON out."""
+    ``destination_app``, ``source_user``) in, the direction ``trace``
+    returns as JSON out."""
     with open(path, encoding="utf-8") as handle:
         data = json.load(handle)
     tracer = build(data)
@@ -243,6 +247,7 @@ def open_session(path: str) -> Callable[[str], str]:
         asked = json.loads(request)
         port = asked.get("port")
         app = asked.get("destination_app")
+        user = asked.get("source_user")
         return json.dumps(
             trace(
                 tracer,
@@ -253,6 +258,7 @@ def open_session(path: str) -> Callable[[str], str]:
                 protocol=str(asked.get("protocol") or ""),
                 port=port if isinstance(port, int) and not isinstance(port, bool) else None,
                 destination_app=str(app) if app not in (None, "") else None,
+                source_user=user if isinstance(user, str) and user.strip() else None,
                 node_ids=node_ids,
                 edge_ids=edge_ids,
             ),

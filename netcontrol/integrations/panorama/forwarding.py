@@ -8,7 +8,10 @@ schema of ``netcontrol.integrations.meraki.forwarding``:
     systems of the firewall have a zone of that name) and virtual router;
     an outside interface (public address, default route egress or
     GlobalProtect gateway interface) is ``wan``
-  - connected routes from the interface addresses; the routing table the
+  - connected routes from the interface addresses, and one per
+    GlobalProtect address pool on its gateway's tunnel interface (the
+    clients' addresses are attached there: a flow from one enters in that
+    interface's zone, and replies to one leave by it); the routing table the
     firewall reported when it was read (static, BGP, OSPF, RIP), else the
     configured static routes; a route to ``0.0.0.0/0`` or ``::/0`` is a
     ``default`` route, one over the tunnel interface of an IPsec tunnel
@@ -28,7 +31,11 @@ also lists the translated address. An application (``application-default``
 included, with specific applications), a user, a URL category, an FQDN, a
 dynamic address group or an address that is no object Plexus read cannot be
 matched on addresses and ports alone: the rule is kept with it in
-``unresolved``, so a flow it might cover is reported as unknown.
+``unresolved``, so a flow it might cover is reported as unknown. The
+applications, URL categories and FQDN objects are also name criteria, and
+the ``source-user`` entries identity criteria (``src_users``, a condition
+beside the source addresses), decided by a trace that asks about an
+application or a user (``pathtrace.apps``).
 
 The members of an HA pair share the block of the first one. Pure (no I/O).
 """
@@ -70,6 +77,13 @@ SECURITY_POLICY_NAME = "Security policy"
 LOCAL_RULES_NOTE = "Local firewall rules"
 # The taxonomy PAN-OS URL categories are in (``pathtrace.apps``).
 CATEGORY_SCHEME = "Panorama"
+# The ``source-user`` keywords (``pathtrace.apps``): any named user, and
+# traffic with no user.
+_USER_KEYWORDS = {
+    "known-user": trace_apps.KNOWN_USER,
+    "unknown": trace_apps.UNKNOWN_USER,
+    "pre-logon": trace_apps.UNKNOWN_USER,
+}
 
 
 def _vrf(name: Any) -> str:
@@ -170,6 +184,7 @@ class _FirewallForwarding:
                             source=f"Connected {row['name']}",
                         )
                     )
+        self._pool_routes(connected)
         table = self.b.route_table(self.serial)
         if table is not None:
             self._table_routes(table, connected)
@@ -206,6 +221,38 @@ class _FirewallForwarding:
             for key, label in (("bgp", "BGP"), ("ospf", "OSPF"), ("ospfv3", "OSPFv3"), ("rip", "RIP")):
                 if _yes(_dict(protocol.get(key)).get("enable")):
                     note(self.block, f"Routes learned by {label}")
+
+    def _pool_routes(self, connected: set[tuple[str, str]]) -> None:
+        """A connected route per address pool of each GlobalProtect gateway
+        (``remote-user-tunnel`` or ``tunnel-interface``, ``_Builder.gp_gateways``)
+        on its tunnel interface, in that interface's virtual router: the
+        tunnel interface has no address in the pool, so without it a flow
+        from a client would enter on no interface (no zone) and the replies
+        would follow the default route. The pool is the network the subnet
+        list shows for it (``value_cidr``: a range as its covering network)."""
+        vrfs = {row["name"]: _vrf(row["vr"]) for row in self.rows if row["name"]}
+        for gateway in self.b.gp_gateways(self.serial):
+            tunnel_if = gateway["tunnel"]
+            if not tunnel_if:
+                continue
+            for pool in gateway["pools"]:
+                cidr = value_cidr(pool)
+                if not cidr:
+                    note(self.block, f"GlobalProtect pool {pool} (not an address)")
+                    continue
+                vrf = vrfs.get(tunnel_if, "")
+                if (cidr, vrf) in connected:
+                    continue
+                connected.add((cidr, vrf))
+                self.block["routes"].append(
+                    route(
+                        cidr,
+                        "connected",
+                        interface=tunnel_if,
+                        vrf=vrf,
+                        source=f"GlobalProtect pool {pool} of {gateway['name']}".removesuffix(" of "),
+                    )
+                )
 
     def _table_routes(self, table: list[dict[str, Any]], connected: set[tuple[str, str]]) -> None:
         for entry in table:
@@ -338,14 +385,32 @@ class _FirewallForwarding:
         return found
 
     @staticmethod
-    def _extras(item: dict) -> tuple[list[str], list[str]]:
+    def _src_users(item: dict) -> list[dict]:
+        """A rule's ``source-user`` as identity criteria (``pathtrace.apps``),
+        a condition beside its source addresses, any entry of which matches:
+        ``known-user`` is any named user; ``unknown`` and ``pre-logon`` are
+        traffic with no user, never a named user's; any other entry may be
+        a user or a group, whose members are not collected (User-ID group
+        lists are not read)."""
+        found: list[dict] = []
+        for value in members(item.get("source-user")):
+            text = f"user {value}"
+            if value.lower() != ANY:
+                found.append(
+                    trace_apps.keyword_criterion(value, text, _USER_KEYWORDS)
+                    or trace_apps.directory_criterion(value, text)
+                )
+        return found
+
+    @classmethod
+    def _extras(cls, item: dict) -> tuple[list[str], list[str]]:
         """``(applications, other unresolved)`` a rule also matches on: its
-        applications and URL categories (``_app_names``), users and HIP
-        profiles."""
+        applications and URL categories (``_app_names``), users
+        (``_src_users``) and HIP profiles."""
         apps = [a for a in members(item.get("application")) if a.lower() != ANY]
         extras = [f"application {a}" for a in apps]
+        extras += [str(c["text"]) for c in cls._src_users(item)]
         for key, label in (
-            ("source-user", "user"),
             ("category", "URL category"),
             ("source-hip", "source HIP profile"),
             ("destination-hip", "destination HIP profile"),
@@ -500,6 +565,7 @@ class _FirewallForwarding:
                         dst_names=dst_names,
                         dst_cidrs=dst_cidrs,
                         app_names=self._app_names(item),
+                        src_users=self._src_users(item),
                     )
                 )
         defaults = b.default_actions(self.serial)

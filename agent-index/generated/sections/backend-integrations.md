@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Vendor integrations (`netcontrol/integrations/`): line 1, 130 lines, 11.6 KB
+- Vendor integrations (`netcontrol/integrations/`): line 1, 132 lines, 11.7 KB
 - Key files: line 11, 19 lines, 2.5 KB
 - Package shape (verified): line 30, 18 lines, 1.7 KB
 - Data flow: one collection: line 48, 26 lines, 1.6 KB
@@ -12,4 +12,4 @@ Each heading with its first line, its length in lines (subsections included) and
 - Vendor Monitoring Parity Standard: checklist: line 85, 18 lines, 1.9 KB
 - Recipes: add a vendor, or a field to one: line 103, 4 lines, 0.1 KB
 - Reuse, don't rewrite: line 107, 9 lines, 0.7 KB
-- Gotchas: line 116, 15 lines, 1.4 KB
+- Gotchas: line 116, 17 lines, 1.6 KB

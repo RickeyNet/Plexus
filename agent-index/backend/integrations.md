@@ -39,7 +39,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 | `cisco_fdm/` | `FdmClient` | feeds the **inventory poll** (`monitoring._process_poll_result`), not a snapshot | yes | no | the odd one out |
 | `apc/`, `synology/` | SNMP readers used by the poll | - | - | - | see [monitoring.md](monitoring.md) |
 | `apps/` | `base.AppMonitor` per app, `APPS` registry | - | - | yes | app probes (Home Assistant, Jellyfin) |
-| `pathtrace/`, `software/`, `os_cves/` | engines, not vendors | | | | `anyconnect/` is an empty leftover (legacy key `anyconnect` -> `fmc`) |
+| `pathtrace/`, `software/`, `os_cves/` | engines, not vendors | | | | no `anyconnect/` package: legacy key `anyconnect` is read as `fmc` |
 
 Top-level shared helpers: `http_common.py`, `availability.py`, `traffic.py`,
 `link_metrics.py`, `remote_users.py`, `cloud_services.py`, `cloud_alerts.py`,
@@ -124,7 +124,9 @@ Steps: the `add-vendor-integration` skill (`.claude/skills/add-vendor-integratio
 - `snapshot_devices` returns nothing for AWS/Azure/GCP: clouds have no software tracking yet (documented gap).
 - Status reads exist only for Meraki, Cato, AWS, Azure (`source_status.py`); GCP, FMC, Panorama, Appgate, OPNsense change state per collection only.
 - `cisco_fdm` hosts are inventory hosts polled by `fdm_poll_loop`, not topology sources.
-- Legacy provider key `anyconnect` is read as `fmc` (`LEGACY_PROVIDERS`).
+- Legacy provider key `anyconnect` is read as `fmc` (`LEGACY_PROVIDERS` and `provider_key` in
+  `provider_keys.py`, which imports nothing; the source routes, device import, software tracker and
+  unified topology read keys through it).
 
 Related: [monitoring.md](monitoring.md), [other-subsystems.md](other-subsystems.md) (path trace),
 [database.md](database.md), [../testing-and-ci.md](../testing-and-ci.md).

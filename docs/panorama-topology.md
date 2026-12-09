@@ -244,7 +244,16 @@ rules come in the effective order above, the two default rules last. A rule
 also matches on what Plexus cannot evaluate on addresses and ports alone: a
 specific application (App-ID), `application-default` with one, a user, a URL
 category, a HIP profile, an FQDN or a dynamic address group. Such a rule is
-kept, and a flow it matches is *unknown* rather than allowed or denied. The
+kept, and a flow it matches is *unknown* rather than allowed or denied. A
+trace that asks about an application decides the applications, URL
+categories and FQDN objects ([Internet applications and
+domains](path-trace.md#internet-applications-and-domains)), and one from a
+user decides `source-user`, a condition beside the source addresses
+([User and users group
+criteria](path-trace.md#user-and-users-group-criteria)): `known-user`
+matches any user, `unknown` and `pre-logon` no user, and a name the user
+of that name; for anyone else a name may be a group whose members are not
+read, so the rule is *unknown*. The
 rules configured on the firewall itself are not read and are listed under
 **Not checked**. PAN-OS matches a security rule on the destination before
 NAT and the zone after it; the trace applies the rules after destination
@@ -252,6 +261,15 @@ NAT, so a rule whose destination is the original address of a destination
 NAT rule matches its translated address too. When two virtual systems of a
 firewall have a zone of the same name, the zones are told apart as
 `vsys1/trust` and `vsys2/trust`.
+
+A GlobalProtect address pool is attached to its gateway's tunnel interface
+(the gateway's `remote-user-tunnel` or `tunnel-interface`). A flow from a
+pool address, such as a connected user's, enters the gateway firewall (or
+either member of its HA pair) on that interface, in its zone, so the rules
+from the GlobalProtect zone apply, and a trace from a user decides their
+`source-user`. Replies to a pool address, and flows to one, leave by that
+interface. An address in a pool starts and ends at the gateway firewall,
+even where another firewall has a static route to the pool.
 
 ### IPAM
 

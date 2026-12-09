@@ -406,6 +406,72 @@ def test_panorama_fqdn_address_objects_become_fqdn_criteria():
     ]
 
 
+def test_same_user_ignores_case_and_a_domain_only_one_side_names():
+    assert apps.same_user("Example\\Alice", " example\\alice ")
+    assert apps.same_user("example\\alice", "Alice") and apps.same_user("alice", "EXAMPLE\\alice")
+    assert apps.same_user("alice@example.com", "Alice@Example.com")
+    # Two domains that differ, or another name, are not the same user.
+    assert not apps.same_user("corp\\alice", "example\\alice")
+    assert not apps.same_user("example\\alice", "bob") and not apps.same_user("example\\alice", "alice@example.com")
+    assert not apps.same_user("", "alice") and not apps.same_user("example\\", "\\")
+
+
+def test_a_user_field_of_its_own_is_decided_for_the_user_asked_about():
+    """``src_users`` criteria (PAN-OS ``source-user``): any of them matches."""
+    alice = apps.directory_criterion("example\\alice", "user example\\alice")
+    known = apps.criterion(apps.KNOWN_USER, "known-user", "user known-user")
+    nobody = apps.criterion(apps.UNKNOWN_USER, "pre-logon", "user pre-logon")
+    group = apps.directory_criterion("cn=SSH Admins,ou=Groups,dc=example,dc=com", "user cn=SSH Admins")
+    assert (alice["kind"], group["kind"], group["keys"]) == (apps.USER_OR_GROUP, apps.USERS_GROUP, None)
+
+    assert apps.identity_match(alice, "alice") == (FULL, "")
+    # Another name may be a group that holds the user: never no.
+    assert apps.identity_match(alice, "bob") == (
+        FULL,
+        "it names user example\\alice, which may be a group whose members are not collected",
+    )
+    assert apps.identity_match(known, "bob") == (FULL, "")
+    assert apps.identity_match(nobody, "bob") == (NONE, "")
+    assert apps.identity_match(group, "bob") == (
+        FULL,
+        "it names user cn=SSH Admins, a group whose members are not collected",
+    )
+
+    assert apps.users_cover([nobody, alice], "alice") == (
+        FULL,
+        [],
+        ["user example\\alice"],
+        {"user pre-logon", "user example\\alice"},
+    )
+    cover, reasons, matched, _consumed = apps.users_cover([nobody, alice], "bob")
+    assert (cover, matched) == (FULL, []) and reasons[0].startswith("it names user example\\alice, which may be")
+    assert apps.users_cover([nobody], "bob")[:3] == (NONE, [], [])
+    assert apps.users_cover([], "bob")[0] == NONE
+
+
+def test_panorama_source_user_entries_are_identity_criteria():
+    from netcontrol.integrations.panorama.forwarding import _FirewallForwarding
+
+    item = {
+        "source-user": {
+            "member": ["example\\alice", "known-user", "Unknown", "pre-logon", "cn=Ops,dc=example,dc=com", "any"]
+        },
+        "category": {"member": ["any"]},
+    }
+    found = _FirewallForwarding._src_users(item)
+    assert [(c["kind"], c["value"], c["text"]) for c in found] == [
+        ("user_or_group", "example\\alice", "user example\\alice"),
+        ("known_user", "known-user", "user known-user"),
+        ("unknown_user", "Unknown", "user Unknown"),
+        ("unknown_user", "pre-logon", "user pre-logon"),
+        ("users_group", "cn=Ops,dc=example,dc=com", "user cn=Ops,dc=example,dc=com"),
+    ]
+    # Each stands for its ``unresolved`` entry, so a trace that asks about a user consumes it.
+    _apps, extras = _FirewallForwarding._extras(item)
+    assert extras == [c["text"] for c in found]
+    assert _FirewallForwarding._src_users({"source-user": {"member": ["any"]}}) == []
+
+
 def test_junos_dynamic_applications_and_url_categories_are_name_criteria():
     from netcontrol.integrations.pathtrace.junos_config import parse_config
 

@@ -9,6 +9,7 @@ import type {
   PathVerdict,
   ReachabilityStatus,
 } from '@/api/meraki';
+import { asUserText } from '@/lib/sourceUser';
 
 import { pickNodes, type PathPick, type PickLeg, type TrafficFilter } from './paths';
 
@@ -26,11 +27,18 @@ type NodeId = number | string;
  * subnet or address and the destination a subnet, an address or an internet
  * application: a device or site pick has no address to trace. An internet
  * application is always the destination, whichever end it was picked as.
+ * `sourceUser` names the user the flow is from (`source_user`); blank for none.
  */
-export function pathTraceQuery(from: PathPick, to: PathPick, traffic: TrafficFilter): PathTraceQuery | null {
+export function pathTraceQuery(
+  from: PathPick,
+  to: PathPick,
+  traffic: TrafficFilter,
+  sourceUser = '',
+): PathTraceQuery | null {
   const [source, destination] = from.app ? [to, from] : [from, to];
   if (!source.subnet) return null;
-  const ends = { source: source.address ?? source.subnet.cidr, source_node: source.node };
+  const user = sourceUser.trim();
+  const ends = { source: source.address ?? source.subnet.cidr, source_node: source.node, ...(user ? { source_user: user } : {}) };
   const flow = { protocol: traffic.protocol, port: traffic.port };
   if (destination.app) return { ...ends, destination_app: destination.app, ...flow };
   if (!destination.subnet) return null;
@@ -45,6 +53,8 @@ export function pathTraceQuery(from: PathPick, to: PathPick, traffic: TrafficFil
 /**
  * The same traffic as a new connection from the destination to the source;
  * null for a trace to an internet application, which is only ever a destination.
+ * The user, who the original flow is from, is not the destination's: the
+ * reverse is traced with no user.
  */
 export function reverseTraceQuery(query: PathTraceQuery): PathTraceQuery | null {
   if (query.destination_app !== undefined || query.destination === undefined) return null;
@@ -227,9 +237,9 @@ export function traceDestination(query: PathTraceQuery): string {
   return query.destination_app ?? query.destination ?? '';
 }
 
-/** `192.0.2.5 → 198.51.100.5`, or `192.0.2.5 → YouTube` */
+/** `192.0.2.5 → 198.51.100.5`, `192.0.2.5 → YouTube`, or `192.0.2.5 → 198.51.100.5 as user alice@example.com` */
 export function traceEnds(query: PathTraceQuery): string {
-  return `${query.source} → ${traceDestination(query)}`;
+  return `${query.source} → ${traceDestination(query)}${asUserText(query.source_user)}`;
 }
 
 /**
