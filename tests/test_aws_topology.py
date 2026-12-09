@@ -553,7 +553,7 @@ def test_snapshot_shows_only_instances_that_forward_traffic(snapshot):
 
 def test_snapshot_instance_in_inventory_becomes_a_node():
     resources, connections = _records()
-    inventory = InventoryIndex([{"id": 9, "hostname": "fmc-01", "ip_address": "10.210.2.20", "device_type": "linux"}])
+    inventory = InventoryIndex([{"id": 9, "hostname": "fmc-01", "ip_address": "10.210.2.25", "device_type": "linux"}])
     snap = build_snapshot([ACCOUNT], resources, connections, inventory)
     fmc = _node(snap, "i:i-0f3c001")
     assert fmc["kind"] == "server" and fmc["inventory"]["host_id"] == 9
@@ -592,7 +592,7 @@ def test_snapshot_keeps_the_instances_that_are_not_nodes_aside(snapshot):
     latent = {n["id"]: n for n in snapshot["latent"]["nodes"]}
     assert set(latent) == {"i:i-0f3c001", "i:i-0d8b001", "i:i-0a99001", "i:i-0a99002"}
     fmc = latent["i:i-0f3c001"]
-    assert fmc["kind"] == "server" and "inventory" not in fmc and fmc["ip"] == "10.210.2.20"
+    assert fmc["kind"] == "server" and "inventory" not in fmc and fmc["ip"] == "10.210.2.25"
     assert fmc["instance_id"] == "i-0f3c001" and fmc["subnet"] == "edge-mgmt-a (10.210.2.0/24)"
     assert dict(_section(fmc, "Overview")["rows"])["Subnet"] == "edge-mgmt-a (10.210.2.0/24)"
     # Placed at its VPC, so it has somewhere to start when it is put on the map.
@@ -1166,7 +1166,7 @@ def test_reachability_uses_a_peering_only_between_its_two_vpcs(reach):
     # The edge VPC has no peering with apps-west: its 10.0.0.0/8 route sends
     # the traffic to the transit gateway, whose only route for it is the
     # default one back into the edge VPC.
-    result = reach.check("10.210.2.20", "10.220.1.10")
+    result = reach.check("10.210.2.25", "10.220.1.10")
     assert result["verdict"] != "allowed"
 
 
@@ -1427,7 +1427,7 @@ def test_api_a_host_added_after_discovery_is_its_instance_on_the_map(api):
     assert not {"i:i-0f3c001", "i:i-0a99001"} & {n["meraki"]["node_id"] for n in aws}
 
     group = api.post("/api/inventory", json={"name": "Cloud"}).json()["id"]
-    by_address = {"hostname": "fmc-01", "ip_address": "10.210.2.20", "device_type": "linux"}
+    by_address = {"hostname": "fmc-01", "ip_address": "10.210.2.25", "device_type": "linux"}
     fmc = api.post(f"/api/inventory/{group}/hosts", json=by_address)
     assert fmc.status_code == 201, fmc.text
     # An address AWS does not know, but the instance named outright (in upper case).

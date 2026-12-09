@@ -253,7 +253,7 @@ SAMPLE_AWS_AUTH_TYPE = "sample"
 # FMC is a VM in the sample AWS VPC, ``aws/sample.py``, at this address; the
 # Panorama and Appgate samples and their tests use the same addresses).
 # The demo FMC address.
-SAMPLE_FMC_URL = "https://10.210.2.20"
+SAMPLE_FMC_URL = "https://10.210.2.25"
 # The demo Panorama address.
 SAMPLE_PANORAMA_URL = "https://10.210.2.30"
 # The demo Appgate Controller's admin address (its own interface).

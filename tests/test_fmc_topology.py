@@ -1181,7 +1181,7 @@ def test_remote_user_directory_is_set_with_nobody_connected_and_skipped_without_
 
 def test_snapshot_fmc_node_lists_the_whole_fmc(snapshot):
     fmc = _node(snapshot, FMC_NODE_ID)
-    assert fmc["kind"] == "cloud" and fmc["ip"] == "10.210.2.20"
+    assert fmc["kind"] == "cloud" and fmc["ip"] == "10.210.2.25"
     info = _kv(fmc, "Cisco FMC")
     assert info["HA pairs"] == "1" and info["Clusters"] == "1" and info["Site-to-site VPN topologies"] == "2"
     assert info["Network objects"] == "16" and info["Security zones"] == "5" and info["Health alerts"] == "2"
@@ -1518,7 +1518,7 @@ def test_api_accepts_the_legacy_anyconnect_provider_as_fmc(api):
 def test_api_reads_a_stored_anyconnect_entry_and_snapshot_as_fmc(api):
     async def _seed() -> int:
         org = await db_module.create_meraki_org(
-            "Sample AnyConnect FMC (demo data)", provider="anyconnect", base_url="https://10.210.2.20"
+            "Sample AnyConnect FMC (demo data)", provider="anyconnect", base_url="https://10.210.2.25"
         )
         snapshot = build_snapshot(build_sample_raw())
         snapshot["provider"] = "anyconnect"

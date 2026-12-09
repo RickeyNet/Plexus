@@ -758,7 +758,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             "i-0f3c001",
             "fmc-01",
             edge,
-            [("subnet-0ed9e0m", "10.210.2.20", "")],
+            [("subnet-0ed9e0m", "10.210.2.25", "")],
             kind="c5.4xlarge",
             forwards=False,
             zone="us-east-1a",
