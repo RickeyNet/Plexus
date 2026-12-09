@@ -281,6 +281,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 ## netcontrol/static/frontend/src/pages/Software/
 
 - `LifecycleModals.test.tsx`
+- `connectivity.test.tsx`
 - `helpers.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Topology/

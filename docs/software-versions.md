@@ -121,6 +121,48 @@ An advisory is what a device's version is checked against. Each one has:
 replaces it. The same payload can be posted to
 `POST /api/software/advisories/import`.
 
+### Syncing the advisory sources
+
+The **Sync ▾** menu on the Software page (admin) runs one source now, or
+**Sync all sources**: the GitHub advisories, then Cisco PSIRT, then the NVD
+/ CISA KEV enrichment once the PSIRT sync has finished, so the advisories it
+added are scored in the same pass. A source that is not set up in Settings
+is skipped (and its menu entry is disabled with the reason). Each run shows
+its progress and result on the page; the line under the toolbar gives the
+time of each source's last run.
+
+### Check connectivity
+
+**Sync ▾ → Check connectivity** (admin) tells whether each advisory feed can
+be reached from the Plexus server, and if not, which part of the way stops
+it: DNS, the outbound address guard, the network (firewall, routes, NAT) or
+the proxy. It checks every feed, whether it is turned on in Settings or not
+(each row says which): the NVD API and the CISA KEV catalogue (or the mirror
+addresses set in Settings), the Cisco PSIRT sign-in (`id.cisco.com`) and API
+(`apix.cisco.com`), and the GitHub advisories API (`api.github.com`).
+
+Enter the Plexus server's address on its network, as the map knows it (for
+example `192.0.2.10`), and **Run Check**. The address is saved with the run
+(software setting `connectivity_source_address`) and filled in next time;
+empty skips the path traces. Each feed gets one badge per stage, coloured by
+its result (**OK**, **Warning**, **Failed**, **Skipped**); a stage that warns
+or fails shows its message and **What to do** under the badges.
+
+| Stage | What it checks | A failure means |
+|---|---|---|
+| **Address** | The URL in use (default or mirror), its host and port | - |
+| **DNS** | The host's A and AAAA answers on the Plexus server | The server's DNS does not resolve it (the reason: no such name, no answer). Behind an `HTTPS_PROXY` this is only a warning: the proxy resolves, but the address guard still needs the name (or an `APP_SSRF_ALLOW` entry) |
+| **Outbound address guard** | The check every outbound request passes ([webhooks.md](webhooks.md#outbound-address-check)) | The guard refuses the host, with its reason; the hint names `APP_SSRF_ALLOW` or `APP_SSRF_BLOCK_PRIVATE` |
+| **Path trace** | The [path trace](path-trace.md) of TCP/443 from the server's address to each address of the feed (up to 3, of the source's IP version), over the map Path Mode reads. Behind a proxy it traces to the proxy's address and port instead, and says so | **Blocked** names the device and the rule that drops it; **No path** the device without a route; it also shows the hops, NAT and where the flow leaves to the internet. Without a source address it is skipped; when the map has no data for the address it is a warning |
+| **Live request** | One small `GET` without credentials or API key (NVD: one public CVE), through the guard, pinned to its addresses, through `HTTPS_PROXY` when set | No answer, classified: the name does not resolve, the connection was refused, no answer in time (a firewall probably drops it), the TLS certificate is not trusted (an inspecting proxy: add its CA with `SSL_CERT_FILE`), or the proxy failed. Any HTTP answer means the network works: a 401, 403, 404 or 405 from the Cisco sign-in endpoints is expected; an NVD 403 or 429 is a rate limit (with NVD's own message) |
+
+A stage after a failed DNS or guard stage is skipped. The feeds are checked
+at the same time, each within 30 seconds. Every run is recorded in the audit
+log (`software` / `sources_check`, with the source address and the counts).
+The path trace is the map's view and the live request the network's: a
+trace that is blocked while the request works usually means the map is
+missing a rule or route the device has, or the other way round.
+
 ### Cisco PSIRT openVuln
 
 Cisco publishes its security advisories through the openVuln API, which can
@@ -128,12 +170,17 @@ be asked which advisories affect one version of one operating system. To
 use it:
 
 1. Sign in to the [Cisco API Console](https://apiconsole.cisco.com/) with a
-   Cisco account, register an application with the **Cisco PSIRT openVuln
-   API** and note its client ID and client secret.
+   Cisco account (create one at `id.cisco.com`), register a **Service**
+   application with the **Client Credentials** grant type and the **Cisco
+   PSIRT openVuln API**, and note its client ID and client secret. The
+   Settings dialog repeats these steps under **How to get a client ID and
+   secret**.
 2. On the Software page, open **Settings** (admin), enter the client ID and
    secret, and click **Save & Test Login**. The secret is stored encrypted
    and never shown again.
-3. Click **Sync Cisco PSIRT**, or tick **Sync Cisco PSIRT on a schedule**.
+3. Choose **Sync ▾ → Cisco PSIRT**, or tick **Sync Cisco PSIRT on a
+   schedule**. A stored secret that can no longer be decrypted (the
+   encryption key changed) is reported as such: enter it again.
 
 A sync asks Cisco about every distinct version of every tracked Cisco
 platform that openVuln covers: IOS, IOS XE, IOS XR, NX-OS, ASA, FTD, FMC
@@ -252,9 +299,14 @@ KEV download.
 - **Save & Run Now** starts a run in the background; the dialog shows its
   progress and the result of the last run (time, counts, the first error).
 
+**API key:** request one on the NVD's
+[API key page](https://nvd.nist.gov/developers/request-an-api-key) (no
+account: an organisation name and an email address); NVD emails a link
+that activates and shows the key. The CISA KEV catalogue needs no sign-up.
+
 **When it runs:** after the scheduled software refresh when it is turned on
 and due (every 12 hours, or at once while the last run left CVEs for
-later), and on **Save & Run Now**. A run downloads the KEV catalogue once,
+later), and on **Save & Run Now** or **Sync ▾ → NVD / CISA KEV enrichment**. A run downloads the KEV catalogue once,
 then asks NVD about the CVEs that are due, never-asked first. NVD allows 5
 requests per rolling 30 seconds without an API key and 50 with one; Plexus
 spaces its requests evenly inside that budget and retries a refused or
@@ -412,10 +464,11 @@ acknowledged like any other advisory's without anyone opening the page:
 | `POST` | `/api/software/advisories/import` | `{"advisories": [...]}`, up to 1000; replaces by ID |
 | `GET` | `/api/software/alerts?include_resolved=` | Alerts with their advisory and device |
 | `POST` | `/api/software/alerts/{id}/acknowledge` | Mark an open alert as seen |
-| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`); `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
+| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`), the connectivity check's `connectivity_source_address`; `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
 | `PUT` | `/api/software/settings` | Any of the fields; `psirt_client_secret` and `nvd_api_key` are write-only, `""` clears them (admin) |
 | `POST` | `/api/software/psirt/test` | Sign in to Cisco PSIRT with the stored credentials (admin) |
 | `POST` | `/api/software/psirt/sync` | Start a sync; returns `job_id` (admin) |
+| `POST` | `/api/software/sources/check` | [Check connectivity](#check-connectivity) of every feed and wait for it. Body `{"source_address"?}`: an IP address, saved as `connectivity_source_address`; omitted uses the stored one, `""` clears it (400 for anything else). Returns `checked_at`, `source_address`, `counts` (`ok`, `warn`, `fail`) and `sources`, each with `key`, `label`, `used_by`, `enabled`, `url`, `mirror`, `status` (`ok`, `warn`, `fail`), `summary` and `stages` (`key` `address`, `dns`, `guard`, `path` or `request`, `label`, `status` `ok`, `warn`, `fail` or `skipped`, `message`, `detail`, `hint`; the path stage `trace` with `source`, `target`, `protocol`, `port`, `via_proxy` and `results` [`destination`, `verdict`, `summary`, `internet`, `stopped_at`, `decided_by`, `egress`, `nat`, `hops`]; the request stage `http_status` or `error`) (admin) |
 | `GET` | `/api/software/psirt/jobs/{job_id}` | Progress and result of a sync |
 | `POST` | `/api/software/cve-enrichment/run` | Start an NVD / CISA KEV enrichment run; returns `job_id`; 400 while it is turned off, 409 while one runs (admin) |
 | `POST` | `/api/software/ghsa/sync` | List the GitHub advisories of the monitored applications now and wait for it; returns `status`, `upserted`, `withdrawn`, `unmapped`, `errors`, `message`; 400 while it is turned off, 409 while one runs (admin) |

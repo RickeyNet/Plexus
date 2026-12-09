@@ -97,6 +97,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 ## netcontrol/static/frontend/src/pages/Software/
 
 - `AdvisoryModal.tsx`: exports AdvisoryModal
+- `ConnectivityModal.tsx`: exports TraceResults, StageDetail, SourceRow, ConnectivityResults, ConnectivityModal
 - `DeviceHistoryModal.tsx`: exports DeviceHistoryModal
 - `DeviceLifecycle.tsx`: The device page's hardware lifecycle section (anchored `#lifecycle`): the device's stage, end of sale and support, the notices that apply a…
 - `ImportAdvisoriesModal.tsx`: exports ImportAdvisoriesModal
@@ -106,6 +107,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `SettingsModal.tsx`: exports SettingsModal
 - `Software.tsx`: exports Software
 - `SoftwareEol.tsx`: Software end of life per release series (not the hardware lifecycle of the Lifecycle tab): the chip of a device's series status, and the ca…
+- `connectivity.ts`: Helpers of the feed connectivity check dialog (ConnectivityModal.tsx).
 - `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, parseVersionList, ParsedImport, parseAdvisoryImport, barWidth, SoftwareTab (+6)
 
 ## netcontrol/static/frontend/src/pages/Upgrades/

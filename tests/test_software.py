@@ -774,6 +774,17 @@ def _wait(api, job_id: str) -> dict:
     raise AssertionError("PSIRT sync did not finish")
 
 
+def test_api_psirt_secret_that_cannot_be_decrypted_is_a_400(api):
+    # A secret stored under another encryption key: the error names the
+    # fix (enter it again) instead of an unhandled 500.
+    api.put("/api/software/settings", json={"psirt_client_id": "client", "psirt_client_secret": "secret"})
+    asyncio.run(db_module.set_software_settings({"psirt_client_secret_enc": "not-a-ciphertext"}))
+    for path in ("/api/software/psirt/test", "/api/software/psirt/sync"):
+        resp = api.post(path)
+        assert resp.status_code == 400, (path, resp.text)
+        assert "enter it again" in resp.json()["error"]["message"]
+
+
 def test_api_psirt_sync_stores_advisories_for_the_tracked_versions(api, monkeypatch):
     _seed_hosts()
     assert api.post("/api/sources/sample?provider=fmc").status_code == 201

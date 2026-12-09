@@ -48,6 +48,7 @@ from netcontrol.integrations.software.cve_enrichment import (
     severity_for_score,
     validate_feed_url,
 )
+from netcontrol.routes.outbound_http import GuardRefusedError
 
 from test_software import _seed_hosts, api as _software_api
 
@@ -428,6 +429,7 @@ async def test_nvd_client_retries_and_reports_refusals(monkeypatch):
             await client.lookup("CVE-2026-0001")
     assert excinfo.value.status_code == 0 and not excinfo.value.rate_limited
     assert client.stats["requests"] == 3  # the first try and two retries
+    assert "NVD is unreachable: no answer in time" in str(excinfo.value)
 
     def bad_request(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"message": "bad"})
@@ -451,8 +453,22 @@ async def test_fetch_kev_catalog():
     def timeout(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectTimeout("timed out", request=request)
 
-    with pytest.raises(CveFeedError, match="unreachable"):
+    with pytest.raises(CveFeedError, match="unreachable: no answer in time"):
         await fetch_kev_catalog(KEV_URL, transport=httpx.MockTransport(timeout))
+
+    # The message says why: a refused connection, or the outbound address guard.
+    def refused(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    def guarded(request: httpx.Request) -> httpx.Response:
+        raise GuardRefusedError(
+            "refused by the outbound address guard: host 'example.com' does not resolve", request=request
+        )
+
+    with pytest.raises(CveFeedError, match="unreachable: could not connect"):
+        await fetch_kev_catalog(KEV_URL, transport=httpx.MockTransport(refused))
+    with pytest.raises(CveFeedError, match="outbound address guard: host 'example.com' does not resolve"):
+        await fetch_kev_catalog(KEV_URL, transport=httpx.MockTransport(guarded))
     with pytest.raises(CveFeedError, match="not the catalogue"):
         await fetch_kev_catalog(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[])))
 

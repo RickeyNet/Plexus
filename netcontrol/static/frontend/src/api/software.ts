@@ -193,6 +193,8 @@ export interface SoftwareSettings {
   ghsa_last_sync_status?: string;
   ghsa_last_sync_message?: string;
   ghsa_running?: boolean;
+  /** Admin settings view only: where the connectivity check's path traces start. */
+  connectivity_source_address?: string;
 }
 
 export interface CveEnrichmentCounts {
@@ -222,6 +224,8 @@ export interface SoftwareSettingsPayload {
   nvd_base_url?: string;
   kev_url?: string;
   ghsa_enabled?: boolean;
+  /** An IP address, '' to clear it. */
+  connectivity_source_address?: string;
 }
 
 export interface SoftwareSummary {
@@ -463,5 +467,84 @@ export function useStartCveEnrichment() {
   return useMutation({
     mutationFn: () => apiRequest<{ job_id: string }>('/software/cve-enrichment/run', { method: 'POST' }),
     onSuccess: () => invalidateAll(qc),
+  });
+}
+
+// ── Feed connectivity check (admin) ─────────────────────────────────────────
+
+export type ConnectivityStatus = 'ok' | 'warn' | 'fail' | 'skipped';
+
+export interface ConnectivityTraceHop {
+  label: string;
+  in: string;
+  out: string;
+  status: string;
+}
+
+export interface ConnectivityTraceResult {
+  destination: string;
+  applies?: boolean;
+  /** allowed | blocked | partial | unknown | unreachable */
+  verdict: string;
+  summary: string;
+  internet?: boolean;
+  delivered_to?: string;
+  stopped_at?: string;
+  decided_by?: string;
+  egress?: string;
+  nat?: string[];
+  hops: ConnectivityTraceHop[];
+}
+
+export interface ConnectivityStage {
+  key: 'address' | 'dns' | 'guard' | 'path' | 'request';
+  label: string;
+  status: ConnectivityStatus;
+  message: string;
+  detail: string;
+  hint: string;
+  /** Live request: the HTTP status of the answer. */
+  http_status?: number;
+  /** Live request: the kind of failure (dns, tls, proxy, refused, timeout, ...). */
+  error?: string;
+  trace?: {
+    source: string;
+    target: string;
+    protocol: string;
+    port: number;
+    via_proxy: boolean;
+    results: ConnectivityTraceResult[];
+  };
+}
+
+export interface ConnectivitySource {
+  key: string;
+  label: string;
+  used_by: string;
+  enabled: boolean;
+  url: string;
+  mirror: boolean;
+  status: Exclude<ConnectivityStatus, 'skipped'>;
+  summary: string;
+  stages: ConnectivityStage[];
+}
+
+export interface ConnectivityReport {
+  checked_at: string;
+  source_address: string;
+  counts: { ok: number; warn: number; fail: number };
+  sources: ConnectivitySource[];
+}
+
+/** Check every advisory feed from the server; a given address is saved as the stored one. */
+export function useCheckSourceConnectivity() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sourceAddress: string) =>
+      apiRequest<ConnectivityReport>('/software/sources/check', {
+        method: 'POST',
+        body: { source_address: sourceAddress },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.settings }),
   });
 }

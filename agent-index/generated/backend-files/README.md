@@ -7,7 +7,7 @@ One line per tracked Python file outside `tests/`, from its module docstring. On
 | File | Area | KB |
 |------|------|----|
 | [netcontrol.md](netcontrol.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers | 11.5 |
-| [routes-http.md](routes-http.md) | `netcontrol/routes/`: the HTTP routers | 14.7 |
+| [routes-http.md](routes-http.md) | `netcontrol/routes/`: the HTTP routers | 14.9 |
 | [integrations.md](integrations.md) | `netcontrol/integrations/`: vendor API integrations | 14.8 |
 | [subsystems.md](subsystems.md) | Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, traps | 7.2 |
 | [database.md](database.md) | `routes/` and `routes/db/`: the database facade and query modules | 9.3 |

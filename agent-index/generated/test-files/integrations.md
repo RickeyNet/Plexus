@@ -102,6 +102,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_server_agents.py`: Fleet agent parsers use sample outputs; enrollment and alerts use test PostgreSQL.
 - `test_siem_forwarder.py`: Tests for the SIEM audit-event forwarder (netcontrol.routes.siem_forwarder).
 - `test_software.py`: Tests for the software version tracker and vulnerability alerts.
+- `test_software_connectivity.py`: Tests for the advisory feed connectivity check of the software tracker (``netcontrol/routes/software_connectivity.py``, ``POST /api/softwar…
 - `test_software_lifecycle.py`: Tests for the software end of life per release series.
 - `test_source_import.py`: Tests for importing a topology source's devices into the inventory (``netcontrol.routes.source_import``).
 - `test_source_schedule.py`: Tests for scheduled collection of the integration sources.

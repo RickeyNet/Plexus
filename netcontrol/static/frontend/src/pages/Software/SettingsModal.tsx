@@ -17,6 +17,11 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { cveRunSummary } from './helpers';
 
 
+// A stable ref callback: runs when the element mounts, not on every render.
+function scrollIntoView(el: HTMLElement | null) {
+  el?.scrollIntoView?.({ block: 'nearest' });
+}
+
 interface Props {
   settings: SoftwareSettings;
   severities: string[];
@@ -147,7 +152,12 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
       }
     >
       <form id={formId} onSubmit={submit}>
-        {saveError && <Callout tone="danger">{saveError}</Callout>}
+        {saveError && (
+          // The buttons that save first sit far below: bring the error into view.
+          <div key={saveError} ref={scrollIntoView}>
+            <Callout tone="danger">{saveError}</Callout>
+          </div>
+        )}
         <h4 style={{ margin: '0 0 0.5rem' }}>Refresh</h4>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-refresh-tracked-versions`}>Refresh the tracked versions every (hours)</label>
@@ -196,6 +206,27 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
           XR, NX-OS, ASA, FTD, FMC and FXOS version it tracks. The secret is stored encrypted and never shown
           again.
         </p>
+        <p style={{ fontSize: '0.85em', marginTop: 0, display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+          <a href="https://sec.cloudapps.cisco.com/security/center/publicationListing.x" target="_blank" rel="noopener noreferrer">
+            Cisco security advisories
+          </a>
+          <a href="https://apiconsole.cisco.com/" target="_blank" rel="noopener noreferrer">
+            Cisco API Console
+          </a>
+          <a href="https://developer.cisco.com/docs/psirt/" target="_blank" rel="noopener noreferrer">
+            openVuln API docs
+          </a>
+        </p>
+        <details style={{ fontSize: '0.85em', marginBottom: '0.75rem' }}>
+          <summary>How to get a client ID and secret</summary>
+          <ol className="text-muted" style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
+            <li>Create a Cisco.com account at id.cisco.com if you do not have one.</li>
+            <li>Sign in to the Cisco API Console (link above) and register a new application.</li>
+            <li>Choose the Service application type and the Client Credentials grant type.</li>
+            <li>Tick the Cisco PSIRT openVuln API and register.</li>
+            <li>Copy the client ID and client secret Cisco shows into the fields below, then Save &amp; Test Login.</li>
+          </ol>
+        </details>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <input type="checkbox" checked={psirtEnabled} onChange={(e) => setPsirtEnabled(e.target.checked)} />
           Sync Cisco PSIRT on a schedule
@@ -297,6 +328,29 @@ export function SettingsModal({ settings, severities, onClose }: Props) {
           Without an API key NVD allows about 100 lookups per run (5 requests per 30 seconds); the rest follow on
           the next run.
         </p>
+        <p style={{ fontSize: '0.85em', marginTop: 0, display: 'flex', gap: '1rem', flexWrap: 'wrap' }}>
+          <a href="https://nvd.nist.gov/vuln/search" target="_blank" rel="noopener noreferrer">
+            NVD vulnerability search
+          </a>
+          <a href="https://nvd.nist.gov/developers/request-an-api-key" target="_blank" rel="noopener noreferrer">
+            Request an NVD API key
+          </a>
+          <a href="https://www.cisa.gov/known-exploited-vulnerabilities-catalog" target="_blank" rel="noopener noreferrer">
+            CISA KEV catalog
+          </a>
+        </p>
+        <details style={{ fontSize: '0.85em', marginBottom: '0.75rem' }}>
+          <summary>How to get an NVD API key</summary>
+          <ol className="text-muted" style={{ margin: '0.4rem 0 0', paddingLeft: '1.25rem' }}>
+            <li>Open Request an NVD API key (link above); no account is needed.</li>
+            <li>Enter an organization name and an email address, accept the terms of use and submit.</li>
+            <li>Open the link NVD emails you to activate the key and see it.</li>
+            <li>Paste the key into the NVD API key field below. The key is optional; it raises NVD&apos;s rate limit.</li>
+          </ol>
+          <p className="text-muted" style={{ margin: '0.4rem 0 0' }}>
+            The CISA KEV catalogue is a public file and needs no sign-up.
+          </p>
+        </details>
         <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', marginBottom: '0.75rem' }}>
           <input type="checkbox" checked={cveEnabled} onChange={(e) => setCveEnabled(e.target.checked)} />
           Enrich advisories from NVD and CISA KEV (runs after the scheduled refresh)

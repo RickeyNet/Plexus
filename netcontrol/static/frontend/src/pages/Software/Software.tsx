@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 
 import { Badge, SeverityBadge } from '@/components/Badge';
@@ -6,6 +6,7 @@ import { BusyButton } from '@/components/BusyButton';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
 import { LoadingState } from '@/components/LoadingState';
+import { Menu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { PageHeader } from '@/components/PageHeader';
 import { PageHelp } from '@/components/PageHelp';
 import { ProgressBar } from '@/components/ProgressBar';
@@ -20,11 +21,14 @@ import {
   type SoftwarePlatformSpread,
   type SoftwareVersionChange,
   useAcknowledgeSoftwareAlert,
+  useCveEnrichmentJob,
   useDeleteSoftwareAdvisory,
   usePsirtSyncJob,
   useRefreshSoftware,
   useSoftwareOverview,
+  useStartCveEnrichment,
   useStartPsirtSync,
+  useSyncGhsa,
 } from '@/api/software';
 import { canWriteFeature, visibleTabs } from '@/lib/tabGating';
 import { usePathTab } from '@/lib/usePathTab';
@@ -33,6 +37,7 @@ import { UpgradesContent } from '@/pages/Upgrades/Upgrades';
 import { formatBackendDateTime } from '@/lib/datetime';
 
 import { AdvisoryModal } from './AdvisoryModal';
+import { ConnectivityModal } from './ConnectivityModal';
 import { DeviceHistoryModal } from './DeviceHistoryModal';
 import { ImportAdvisoriesModal } from './ImportAdvisoriesModal';
 import { LifecycleTab } from './LifecycleTab';
@@ -54,6 +59,7 @@ type ModalState =
   | { kind: 'advisory'; advisory: SoftwareAdvisory | null }
   | { kind: 'import' }
   | { kind: 'settings' }
+  | { kind: 'connectivity' }
   | { kind: 'history'; device: SoftwareDevice };
 
 const PLATFORM_FALLBACK = 'Other';
@@ -104,6 +110,52 @@ export function Software() {
   );
 }
 
+// ── Sync status ────────────────────────────────────────────────────────────
+
+interface SyncJobView {
+  status: string;
+  progress: { phase?: string; done?: number; total?: number; current?: string };
+  result: { message?: string; errors?: string[] } | null;
+  error: string | null;
+}
+
+/** The state of one advisory source's sync: progress while it runs, then its outcome. */
+function SyncStatusCard({
+  title,
+  job,
+  unit,
+  onDismiss,
+}: {
+  title: string;
+  job: SyncJobView;
+  unit?: string;
+  onDismiss: () => void;
+}) {
+  const running = job.status === 'running';
+  return (
+    <div className="card card-sm" style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center' }}>
+      <strong>{title}</strong>
+      {running ? (
+        <span className="text-muted">
+          {job.progress.phase ?? 'running'}
+          {job.progress.total ? ` · ${job.progress.done ?? 0} / ${job.progress.total} ${unit ?? ''}`.trimEnd() : ''}
+          {job.progress.current ? ` · ${job.progress.current}` : ''}
+        </span>
+      ) : (
+        <span className={job.status === 'failed' ? 'text-danger' : 'text-muted'}>
+          {job.status === 'failed' ? job.error ?? 'failed' : job.result?.message ?? job.status}
+          {job.status === 'partial' && job.result?.errors?.length ? ` - ${job.result.errors[0]}` : ''}
+        </span>
+      )}
+      {!running && (
+        <button type="button" className="btn btn-secondary btn-sm" onClick={onDismiss}>
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
 // ── Versions tab ───────────────────────────────────────────────────────────
 
 function VersionsTab() {
@@ -126,6 +178,13 @@ function VersionsTab() {
   const deleteAdvisory = useDeleteSoftwareAdvisory();
   const startSync = useStartPsirtSync();
   const syncJob = usePsirtSyncJob(syncJobId);
+  const syncGhsa = useSyncGhsa();
+  const startCve = useStartCveEnrichment();
+  const [cveJobId, setCveJobId] = useState<string | null>(null);
+  const cveJob = useCveEnrichmentJob(cveJobId);
+  const [ghsaResult, setGhsaResult] = useState<{ ok: boolean; message: string } | null>(null);
+  // "Sync all": enrichment waits for the PSIRT sync, so it scores the advisories that sync adds.
+  const cveAfterPsirt = useRef(false);
   const acknowledging = usePendingKeys<number>();
 
   const data = overview.data;
@@ -163,14 +222,75 @@ function VersionsTab() {
     }
   };
 
-  const handleSync = async () => {
+  // An enrichment run finished: its scores and KEV flags change the advisories.
+  const cveStatus = cveJob.data?.status ?? '';
+  const [seenCveStatus, setSeenCveStatus] = useState<string>('');
+  if (cveJobId && cveStatus && cveStatus !== 'running' && seenCveStatus !== `${cveJobId}:${cveStatus}`) {
+    setSeenCveStatus(`${cveJobId}:${cveStatus}`);
+    qc.invalidateQueries({ queryKey: ['software-overview'] });
+  }
+
+  const psirtReady = !!settings?.has_psirt_secret;
+  const ghsaReady = !!settings?.ghsa_enabled;
+  const cveReady = !!settings?.cve_enrichment_enabled;
+  const psirtBusy = startSync.isPending || jobStatus === 'running';
+  const ghsaBusy = syncGhsa.isPending || !!settings?.ghsa_running;
+  const cveBusy = startCve.isPending || cveStatus === 'running' || (!cveJobId && !!settings?.cve_running);
+  const anyBusy = psirtBusy || ghsaBusy || cveBusy;
+
+  const showError = (err: unknown) => void alert({ message: (err as Error).message, variant: 'error' });
+
+  const runPsirt = async () => {
+    const res = await startSync.mutateAsync();
+    setSyncJobId(res.job_id);
+  };
+
+  const runGhsa = async () => {
     try {
-      const res = await startSync.mutateAsync();
-      setSyncJobId(res.job_id);
+      const res = await syncGhsa.mutateAsync();
+      setGhsaResult({ ok: res.status !== 'failed', message: res.message });
     } catch (err) {
-      void alert({ message: (err as Error).message, variant: 'error' });
+      setGhsaResult({ ok: false, message: (err as Error).message });
     }
   };
+
+  const runCve = async () => {
+    const res = await startCve.mutateAsync();
+    setCveJobId(res.job_id);
+  };
+
+  const handleSync = (run: () => Promise<void>) => async () => {
+    try {
+      await run();
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  // Every source that is set up: GitHub, then Cisco PSIRT, then the NVD /
+  // CISA KEV enrichment of what they stored (after the PSIRT sync settles).
+  const handleSyncAll = async () => {
+    if (ghsaReady) await runGhsa();
+    try {
+      if (psirtReady) {
+        cveAfterPsirt.current = cveReady;
+        await runPsirt();
+      } else if (cveReady) {
+        await runCve();
+      }
+    } catch (err) {
+      cveAfterPsirt.current = false;
+      showError(err);
+    }
+  };
+
+  useEffect(() => {
+    if (!cveAfterPsirt.current || !jobStatus || jobStatus === 'running') return;
+    cveAfterPsirt.current = false;
+    runCve().catch(showError);
+    // Fires once per settled PSIRT sync; the handlers are recreated each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobStatus]);
 
   const handleAcknowledge = (a: SoftwareAlert) =>
     acknowledging.run(a.id, async () => {
@@ -276,19 +396,54 @@ function VersionsTab() {
           </button>
         )}
         {isAdmin && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={handleSync}
-            disabled={startSync.isPending || jobStatus === 'running' || !settings?.has_psirt_secret}
-            title={
-              settings?.has_psirt_secret
-                ? 'Ask Cisco PSIRT about every tracked Cisco version'
-                : 'Store a Cisco PSIRT client ID and secret in Settings first'
+          <Menu
+            label="Sync advisory sources"
+            width={300}
+            trigger={
+              <button type="button" className="btn btn-secondary btn-sm">
+                {anyBusy ? 'Syncing…' : 'Sync ▾'}
+              </button>
             }
           >
-            {jobStatus === 'running' ? 'Syncing PSIRT…' : 'Sync Cisco PSIRT'}
-          </button>
+            <MenuItem
+              onSelect={() => void handleSyncAll()}
+              disabled={anyBusy || !(psirtReady || ghsaReady || cveReady)}
+              description="Every source set up in Settings; NVD / CISA KEV last"
+            >
+              Sync all sources
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              onSelect={handleSync(runPsirt)}
+              disabled={psirtBusy || !psirtReady}
+              description={
+                psirtReady ? 'Every tracked Cisco version' : 'Store a client ID and secret in Settings first'
+              }
+            >
+              Cisco PSIRT
+            </MenuItem>
+            <MenuItem
+              onSelect={() => void runGhsa()}
+              disabled={ghsaBusy || !ghsaReady}
+              description={ghsaReady ? 'Advisories of the monitored applications' :'Turn it on in Settings first'}
+            >
+              GitHub advisories
+            </MenuItem>
+            <MenuItem
+              onSelect={handleSync(runCve)}
+              disabled={cveBusy || !cveReady}
+              description={cveReady ? 'CVSS scores and known-exploited flags' : 'Turn it on in Settings first'}
+            >
+              NVD / CISA KEV enrichment
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem
+              onSelect={() => setModal({ kind: 'connectivity' })}
+              description="Whether each feed can be reached from the server, and why not"
+            >
+              Check connectivity
+            </MenuItem>
+          </Menu>
         )}
         {isAdmin && (
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => setModal({ kind: 'settings' })}>
@@ -299,6 +454,8 @@ function VersionsTab() {
         <div className="text-muted" style={{ flexBasis: '100%', fontSize: '0.85em' }}>
           Last refresh: {formatBackendDateTime(summary?.last_refresh_at, 'Never')}
           {settings?.psirt_last_sync_at ? ` · Cisco PSIRT sync: ${formatBackendDateTime(settings.psirt_last_sync_at, 'Never')}` : ''}
+          {settings?.ghsa_last_sync_at ? ` · GitHub advisories: ${formatBackendDateTime(settings.ghsa_last_sync_at, 'Never')}` : ''}
+          {settings?.cve_last_run_at ? ` · NVD / CISA KEV: ${formatBackendDateTime(settings.cve_last_run_at, 'Never')}` : ''}
         </div>
       </div>
 
@@ -314,35 +471,35 @@ function VersionsTab() {
           <QueryError what="Cisco PSIRT sync status" query={syncJob} />
         )}
         {syncJobId && syncJob.data && (
-          <div
-            className="card card-sm"
-            style={{ display: 'flex', gap: 'var(--space-4)', alignItems: 'center' }}
-          >
-            <strong>Cisco PSIRT sync</strong>
-            {jobStatus === 'running' ? (
-              <span className="text-muted">
-                {syncJob.data.progress.phase ?? 'running'}
-                {syncJob.data.progress.total
-                  ? ` · ${syncJob.data.progress.done ?? 0} / ${syncJob.data.progress.total} versions`
-                  : ''}
-                {syncJob.data.progress.current ? ` · ${syncJob.data.progress.current}` : ''}
-              </span>
-            ) : (
-              <span className={jobStatus === 'failed' ? 'text-danger' : 'text-muted'}>
-                {jobStatus === 'failed'
-                  ? syncJob.data.error ?? 'failed'
-                  : syncJob.data.result?.message ?? jobStatus}
-                {jobStatus === 'partial' && syncJob.data.result?.errors?.length
-                  ? ` - ${syncJob.data.result.errors[0]}`
-                  : ''}
-              </span>
-            )}
-            {jobStatus !== 'running' && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSyncJobId(null)}>
-                Dismiss
-              </button>
-            )}
-          </div>
+          <SyncStatusCard
+            title="Cisco PSIRT sync"
+            job={syncJob.data}
+            unit="versions"
+            onDismiss={() => setSyncJobId(null)}
+          />
+        )}
+        {ghsaResult && (
+          <SyncStatusCard
+            title="GitHub advisories"
+            job={{
+              status: ghsaResult.ok ? 'completed' : 'failed',
+              progress: {},
+              result: { message: ghsaResult.message },
+              error: ghsaResult.message,
+            }}
+            onDismiss={() => setGhsaResult(null)}
+          />
+        )}
+        {cveJobId && cveJob.isError && !cveJob.data && (
+          <QueryError what="NVD / CISA KEV enrichment status" query={cveJob} />
+        )}
+        {cveJobId && cveJob.data && (
+          <SyncStatusCard
+            title="NVD / CISA KEV enrichment"
+            job={cveJob.data}
+            unit="CVEs"
+            onDismiss={() => setCveJobId(null)}
+          />
         )}
 
         {overview.isError && !overview.data ? (
@@ -414,6 +571,7 @@ function VersionsTab() {
       {modal.kind === 'settings' && settings && (
         <SettingsModal settings={settings} severities={severities} onClose={() => setModal({ kind: 'none' })} />
       )}
+      {modal.kind === 'connectivity' && <ConnectivityModal onClose={() => setModal({ kind: 'none' })} />}
       {modal.kind === 'history' && (
         <DeviceHistoryModal device={modal.device} onClose={() => setModal({ kind: 'none' })} />
       )}

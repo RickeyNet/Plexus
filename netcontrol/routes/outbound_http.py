@@ -58,6 +58,7 @@ __all__ = [
     "cached_ssl_context",
     "delivery_error_text",
     "download_to_file",
+    "env_proxy_for",
     "guard_host",
     "guard_url",
     "guarded_transport",
@@ -392,20 +393,28 @@ def guarded_transport(url: str, verify: Any = True) -> GuardedTransport | None:
     return None if _env_proxy_applies(url) else GuardedTransport(verify)
 
 
-def _env_proxy_applies(url: str) -> bool:
-    """Whether ``httpx`` would send ``url`` through a proxy from the
-    environment (``HTTPS_PROXY`` and the like, minus ``NO_PROXY``). Such a
-    request is not pinned: the proxy resolves and connects."""
+def env_proxy_for(url: str) -> str:
+    """The proxy URL from the environment (``HTTPS_PROXY`` and the like,
+    minus ``NO_PROXY``) that ``httpx`` would send ``url`` through, or ``""``.
+    It may hold a user and password: never show it as it is."""
     parts = urlsplit(url)
     proxies = urllib.request.getproxies()
-    if not (proxies.get(parts.scheme.lower()) or proxies.get("all")):
-        return False
+    proxy = str(proxies.get(parts.scheme.lower()) or proxies.get("all") or "")
+    if not proxy:
+        return ""
     host = (parts.hostname or "").lower()
     for entry in str(proxies.get("no") or "").split(","):
         entry = entry.strip().lower().lstrip(".")
         if entry == "*" or (entry and (host == entry or host.endswith("." + entry))):
-            return False
-    return True
+            return ""
+    return proxy
+
+
+def _env_proxy_applies(url: str) -> bool:
+    """Whether ``httpx`` would send ``url`` through a proxy from the
+    environment (``env_proxy_for``). Such a request is not pinned: the proxy
+    resolves and connects."""
+    return bool(env_proxy_for(url))
 
 
 async def send_request(

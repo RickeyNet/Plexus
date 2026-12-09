@@ -73,9 +73,9 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 
 - `useSoftwareOverview`: `GET /api/software/overview` → `netcontrol/routes/software.py:software_overview_api` · used by `pages/Software/Software.tsx`
 - `useSoftwareHistory`: `GET /api/software/history` → `netcontrol/routes/software.py:software_history_api` · used by `pages/Software/DeviceHistoryModal.tsx`
-- `useSoftwareSettings`: `GET /api/software/settings` → `netcontrol/routes/software.py:get_settings_api`
+- `useSoftwareSettings`: `GET /api/software/settings` → `netcontrol/routes/software.py:get_settings_api` · used by `pages/Software/ConnectivityModal.tsx`
 - `usePsirtSyncJob`: `GET /api/software/psirt/jobs/{jobId}` → `netcontrol/routes/software.py:get_psirt_job_api` · used by `pages/Software/Software.tsx`
-- `useCveEnrichmentJob`: `GET /api/software/cve-enrichment/jobs/{jobId}` → `netcontrol/routes/software.py:get_cve_enrichment_job_api` · used by `pages/Software/SettingsModal.tsx`
+- `useCveEnrichmentJob`: `GET /api/software/cve-enrichment/jobs/{jobId}` → `netcontrol/routes/software.py:get_cve_enrichment_job_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`
 - `useRefreshSoftware`: `POST /api/software/refresh` → `netcontrol/routes/software.py:software_refresh_api` · used by `pages/Software/Software.tsx`
 - `useSaveSoftwareAdvisory`: `PUT /api/software/advisories/{advisory_id}` → `netcontrol/routes/software.py:update_advisory_api`; `POST /api/software/advisories` → `netcontrol/routes/software.py:create_advisory_api` · used by `pages/Software/AdvisoryModal.tsx`
 - `useDeleteSoftwareAdvisory`: `DELETE /api/software/advisories/{advisoryId}` → `netcontrol/routes/software.py:delete_advisory_api` · used by `pages/Software/Software.tsx`
@@ -83,9 +83,10 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useAcknowledgeSoftwareAlert`: `POST /api/software/alerts/{alertId}/acknowledge` → `netcontrol/routes/software.py:acknowledge_alert_api` · used by `pages/Software/Software.tsx`
 - `useSaveSoftwareSettings`: `PUT /api/software/settings` → `netcontrol/routes/software.py:update_settings_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/SoftwareEol.tsx`
 - `useTestPsirt`: `POST /api/software/psirt/test` → `netcontrol/routes/software.py:test_psirt_api` · used by `pages/Software/SettingsModal.tsx`
-- `useSyncGhsa`: `POST /api/software/ghsa/sync` → `netcontrol/routes/software.py:sync_ghsa_api` · used by `pages/Software/SettingsModal.tsx`
+- `useSyncGhsa`: `POST /api/software/ghsa/sync` → `netcontrol/routes/software.py:sync_ghsa_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`
 - `useStartPsirtSync`: `POST /api/software/psirt/sync` → `netcontrol/routes/software.py:start_psirt_sync_api` · used by `pages/Software/Software.tsx`
-- `useStartCveEnrichment`: `POST /api/software/cve-enrichment/run` → `netcontrol/routes/software.py:start_cve_enrichment_api` · used by `pages/Software/SettingsModal.tsx`
+- `useStartCveEnrichment`: `POST /api/software/cve-enrichment/run` → `netcontrol/routes/software.py:start_cve_enrichment_api` · used by `pages/Software/SettingsModal.tsx`, `pages/Software/Software.tsx`
+- `useCheckSourceConnectivity`: `POST /api/software/sources/check` → `netcontrol/routes/software.py:check_sources_api` · used by `pages/Software/ConnectivityModal.tsx`
 
 ## netcontrol/static/frontend/src/api/softwareEol.ts
 

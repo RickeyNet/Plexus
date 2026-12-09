@@ -41,7 +41,7 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 ## `software` (Software Versions)
 
 - Registry: gateable, writable; in nav. Permissions: `software`, `software.write`.
-- Routes: `netcontrol/routes/software.py` 18 routes `/api/software` (`require_feature_method`); `netcontrol/routes/software_eol.py` 5 routes `/api/software` (`require_feature_method`)
+- Routes: `netcontrol/routes/software.py` 19 routes `/api/software` (`require_feature_method`); `netcontrol/routes/software_eol.py` 5 routes `/api/software` (`require_feature_method`)
 - Checks: `netcontrol/dashboard_checks.py`: `CHECK_SECTION_FEATURES`, `dashboard_checks`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`
 - Frontend: `components/Sidebar.tsx`: nav `/software`; `pages/Software/Software.tsx`: `canWriteFeature` (`software.write`), tab `versions`
 

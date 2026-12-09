@@ -121,6 +121,7 @@
 - `siem_forwarder.py`: siem_forwarder.py -- Audit-event forwarding to external SIEM systems.
 - `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).
 - `software.py`: software.py -- Software version tracker and vulnerability alerts.
+- `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
 - `software_cve.py`: software_cve.py -- NVD and CISA KEV enrichment of the software advisories.
 - `software_eol.py`: software_eol.py -- Software end of life per release series.
 - `software_ghsa.py`: The GitHub security advisory sync of the software tracker (docs/software-versions.md, docs/app-monitoring.md).

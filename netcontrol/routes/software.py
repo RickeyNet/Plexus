@@ -24,8 +24,9 @@ What runs what:
   handed to the notification channels like a monitoring alert.
 
 Permissions: the ``software`` feature to read, ``software.write`` to
-refresh, acknowledge and manage advisories, admin for the settings and the
-PSIRT credentials (stored encrypted, write-only).
+refresh, acknowledge and manage advisories, admin for the settings, the
+PSIRT credentials (stored encrypted, write-only) and the feed connectivity
+check (:mod:`software_connectivity`).
 
 Object scope: a caller limited to selected inventory groups sees the tracked
 devices, history, version changes and alerts of the hosts of those groups
@@ -81,7 +82,13 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.payload_cache import JsonPayload, PayloadCache, encoded_json, json_response
-from netcontrol.routes import background_jobs, notification_channels, software_cve, software_ghsa
+from netcontrol.routes import (
+    background_jobs,
+    notification_channels,
+    software_connectivity,
+    software_cve,
+    software_ghsa,
+)
 from netcontrol.routes.meraki_topology import latest_snapshots
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session, supervise_task
 from netcontrol.routes.software_eol import device_statuses, router as eol_router, sync_lifecycle_advisories
@@ -114,6 +121,7 @@ SETTING_DEFAULTS = {
     "psirt_interval_seconds": str(DEFAULT_PSIRT_INTERVAL),
     WARN_DAYS_SETTING: "60",
     **software_ghsa.SETTING_DEFAULTS,
+    **software_connectivity.SETTING_DEFAULTS,
 }
 _PSIRT_PLATFORMS = {key: entry["psirt"] for key, entry in PLATFORMS.items() if entry.get("psirt")}
 _PLATFORM_OF_OS_TYPE = {os_type: key for key, os_type in _PSIRT_PLATFORMS.items()}
@@ -197,6 +205,15 @@ class SettingsBody(BaseModel):
     kev_url: str | None = Field(default=None, max_length=500)
     # GitHub security advisories of the monitored applications (no token).
     ghsa_enabled: bool | None = None
+    # The Plexus server's address on its network, where the connectivity
+    # check's path traces start ("" clears it).
+    connectivity_source_address: str | None = Field(default=None, max_length=64)
+
+
+class SourcesCheckBody(BaseModel):
+    # Replaces (and is saved as) the stored source address; omitted uses it,
+    # "" clears it.
+    source_address: str | None = Field(default=None, max_length=64)
 
 
 def _severity_source(body: AdvisoryBody, existing: dict | None, severity: str) -> str:
@@ -257,6 +274,13 @@ def _clean_advisory(body: AdvisoryBody) -> dict[str, Any]:
 async def _settings() -> dict[str, str]:
     raw = {**SETTING_DEFAULTS, **await db.get_software_settings()}
     return raw
+
+
+def _admin_settings(raw: dict[str, str]) -> dict[str, Any]:
+    """The settings view of the admin settings routes: the public view and
+    the connectivity check's source address (the server's own address,
+    kept out of the overview every reader gets)."""
+    return {**_public_settings(raw), **software_connectivity.public_settings(raw)}
 
 
 def _public_settings(raw: dict[str, str]) -> dict[str, Any]:
@@ -533,7 +557,14 @@ async def _psirt_credentials() -> tuple[str, str]:
         raise HTTPException(status_code=400, detail="Store a Cisco PSIRT client ID and secret first")
     from routes.crypto import decrypt
 
-    return client_id, decrypt(secret_enc)
+    try:
+        return client_id, decrypt(secret_enc)
+    except RuntimeError as exc:
+        # Stored under another encryption key (or damaged): say how to fix it.
+        LOGGER.warning("software: the stored Cisco PSIRT client secret cannot be decrypted: %s", exc)
+        raise HTTPException(
+            status_code=400, detail="The stored Cisco PSIRT client secret cannot be decrypted; enter it again"
+        ) from exc
 
 
 def _psirt_targets(devices: list[dict]) -> list[tuple[str, str]]:
@@ -967,7 +998,7 @@ async def acknowledge_alert_api(alert_id: int, request: Request):
 @router.get("/api/software/settings", dependencies=[Depends(admin_session)])
 @scoped("admin")
 async def get_settings_api():
-    return {"settings": _public_settings(await _settings())}
+    return {"settings": _admin_settings(await _settings())}
 
 
 @router.put("/api/software/settings", dependencies=[Depends(admin_session)])
@@ -1023,6 +1054,13 @@ async def update_settings_api(body: SettingsBody, request: Request):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     values.update(software_ghsa.settings_update(body.ghsa_enabled))
+    if body.connectivity_source_address is not None:
+        try:
+            values[software_connectivity.SOURCE_ADDRESS_SETTING] = software_connectivity.clean_source_address(
+                body.connectivity_source_address
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.set_software_settings(values)
     _overview_changed()
     if WARN_DAYS_SETTING in values:
@@ -1037,7 +1075,7 @@ async def update_settings_api(body: SettingsBody, request: Request):
         detail=f"fields={','.join(changed)}",
         correlation_id=_corr_id(request),
     )
-    return {"settings": _public_settings(await _settings())}
+    return {"settings": _admin_settings(await _settings())}
 
 
 @router.post("/api/software/psirt/test", dependencies=[Depends(admin_session)])
@@ -1050,6 +1088,34 @@ async def test_psirt_api():
     except PsirtApiError as exc:
         raise HTTPException(status_code=400, detail=_psirt_error_message(exc)) from exc
     return {"ok": True, "message": "Signed in to Cisco PSIRT", "os_types": list(OS_TYPES)}
+
+
+@router.post("/api/software/sources/check", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def check_sources_api(request: Request, body: SourcesCheckBody | None = None):
+    """Check whether each advisory feed can be reached from this server, stage
+    by stage (``software_connectivity``); the answer waits for it. A given
+    ``source_address`` is saved as the stored one."""
+    raw = await _settings()
+    stored = raw.get(software_connectivity.SOURCE_ADDRESS_SETTING) or ""
+    source = stored
+    if body is not None and body.source_address is not None:
+        try:
+            source = software_connectivity.clean_source_address(body.source_address)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if source != stored:
+            await db.set_software_settings({software_connectivity.SOURCE_ADDRESS_SETTING: source})
+    report = await software_connectivity.check_sources(raw, source, scope=await request_scope(request))
+    counts = report["counts"]
+    await _audit(
+        "software",
+        "sources_check",
+        user=_session_user(request),
+        detail=f"source={source or '-'} ok={counts['ok']} warn={counts['warn']} fail={counts['fail']}",
+        correlation_id=_corr_id(request),
+    )
+    return report
 
 
 @router.post("/api/software/psirt/sync", status_code=202, dependencies=[Depends(admin_session)])

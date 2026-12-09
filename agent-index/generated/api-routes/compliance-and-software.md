@@ -84,6 +84,7 @@ Compliance, software versions, end of life, CVE feeds. Built-in FastAPI routes: 
 - `POST /api/software/psirt/sync` → `start_psirt_sync_api` · deps: `require_auth`, `require_feature_method('software')`, `admin_session`
 - `POST /api/software/psirt/test` → `test_psirt_api` · deps: `require_auth`, `require_feature_method('software')`, `admin_session`
 - `POST /api/software/refresh` → `software_refresh_api` · deps: `require_auth`, `require_feature_method('software')`
+- `POST /api/software/sources/check` → `check_sources_api` · deps: `require_auth`, `require_feature_method('software')`, `admin_session`
 - `PUT /api/software/advisories/{advisory_id}` → `update_advisory_api` · deps: `require_auth`, `require_feature_method('software')`
 - `PUT /api/software/settings` → `update_settings_api` · deps: `require_auth`, `require_feature_method('software')`, `admin_session`
 
