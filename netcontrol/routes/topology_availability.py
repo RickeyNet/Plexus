@@ -284,6 +284,20 @@ async def deliver_alert(
     return "notification"
 
 
+async def alert_suppressed(host: dict | None, metric: str) -> bool:
+    """Whether an alert suppression covers ``metric`` for an alert
+    ``deliver_alert`` would raise: one of the inventory host (``host``:
+    ``id``, ``group_id``; by host or its group), or a global one for an
+    alert with no host. Any failure means not suppressed."""
+    try:
+        if host:
+            return bool(await db.is_alert_suppressed(int(host["id"]), metric, host.get("group_id")))
+        return bool(await db.is_alert_suppressed(0, metric, None))
+    except Exception as exc:  # noqa: BLE001 - an alert too many beats a silenced one
+        LOGGER.warning("alert suppression lookup for %s failed: %s", metric, type(exc).__name__)
+        return False
+
+
 async def _raise_alert(t: dict) -> str:
     """Raise the alert of one transition. Returns how: ``monitoring``,
     ``notification``, ``meraki`` (already raised by the Meraki alerts) or

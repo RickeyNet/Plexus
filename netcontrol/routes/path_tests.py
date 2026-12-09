@@ -42,7 +42,7 @@ from netcontrol import path_tests as engine
 from netcontrol.object_scope import filter_rows, require_row, scoped
 from netcontrol.routes.net_guard import OutboundRequestError, validate_outbound_host
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
-from netcontrol.routes.topology_availability import deliver_alert
+from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -160,19 +160,6 @@ async def _name_hops(hops: list[dict]) -> list[dict]:
     return named
 
 
-async def _suppressed(host: dict | None, metric: str) -> bool:
-    """Whether an alert suppression covers this metric: the host's (by host
-    or its group), or a global one for a test with no host. Any failure
-    means not suppressed."""
-    try:
-        if host:
-            return await db.is_alert_suppressed(int(host["id"]), metric, host.get("group_id"))
-        return await db.is_alert_suppressed(0, metric, None)
-    except Exception as exc:  # noqa: BLE001 - an alert too many beats a silenced outage
-        LOGGER.warning("path tests: suppression lookup failed: %s", type(exc).__name__)
-        return False
-
-
 async def _resolve_alerts(test: dict, metrics: tuple[str, ...] | list[str]) -> int:
     """Resolve the open (or held) alerts of these metrics of a test.
     Nothing to do for a test with no host: its alerts have no row."""
@@ -207,7 +194,7 @@ async def _apply_alerts(test: dict, evaluation: engine.RunEvaluation) -> engine.
         return st
     host = await db.get_host(int(test["host_id"])) if test.get("host_id") else None
     for action in raises:
-        if await _suppressed(host, action.metric):
+        if await alert_suppressed(host, action.metric):
             st.alerted[action.metric] = False
             continue
         try:

@@ -297,16 +297,6 @@ def metric_value(res: dict, metric: str) -> float | None:
 # ── API-collected pools (Meraki, IPAM DHCP servers) ────────────────────────
 
 
-async def _suppressed(host: dict | None) -> bool:
-    try:
-        if host:
-            return await db.is_alert_suppressed(int(host["id"]), METRIC, host.get("group_id"))
-        return await db.is_alert_suppressed(0, METRIC, None)
-    except Exception as exc:  # noqa: BLE001 - an alert too many beats a silenced one
-        LOGGER.warning("dhcp pools: suppression lookup failed: %s", type(exc).__name__)
-        return False
-
-
 async def _resolve(key: str) -> None:
     try:
         await db.resolve_monitoring_alerts(key, "auto-resolved")
@@ -331,7 +321,7 @@ async def record_api_pools(
     resolved, as are those of pools no longer reported. ``muted``: nothing
     is raised (a muted Meraki device). Returns ``stored``, ``raised`` and
     ``resolved`` counts. Never raises."""
-    from netcontrol.routes.topology_availability import deliver_alert
+    from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 
     counts = {"stored": 0, "raised": 0, "resolved": 0}
     try:
@@ -368,7 +358,7 @@ async def record_api_pools(
         if previous in ALERT_LEVELS:
             await _resolve(alert_key(pool["pool_key"], previous))
             counts["resolved"] += 1
-        if level not in ALERT_LEVELS or muted or await _suppressed(host):
+        if level not in ALERT_LEVELS or muted or await alert_suppressed(host, METRIC):
             continue
         t = thresholds()
         try:
