@@ -6,11 +6,11 @@ One line per tracked Python file outside `tests/`, from its module docstring. On
 
 | File | Area | KB |
 |------|------|----|
-| [netcontrol.md](netcontrol.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers | 12.2 |
-| [routes-http.md](routes-http.md) | `netcontrol/routes/`: the HTTP routers | 14.9 |
-| [integrations.md](integrations.md) | `netcontrol/integrations/`: vendor API integrations | 15.0 |
+| [netcontrol.md](netcontrol.md) | Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers | 12.5 |
+| [routes-http.md](routes-http.md) | `netcontrol/routes/`: the HTTP routers | 15.0 |
+| [integrations.md](integrations.md) | `netcontrol/integrations/`: vendor API integrations | 15.1 |
 | [subsystems.md](subsystems.md) | Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, traps | 7.2 |
-| [database.md](database.md) | `routes/` and `routes/db/`: the database facade and query modules | 9.5 |
+| [database.md](database.md) | `routes/` and `routes/db/`: the database facade and query modules | 9.6 |
 | [migrations-1.md](migrations-1.md) | `routes/migrations/`: every migration, in order (part 1 of 2) | 14.9 |
-| [migrations-2.md](migrations-2.md) | `routes/migrations/`: every migration, in order (part 2 of 2) | 3.6 |
+| [migrations-2.md](migrations-2.md) | `routes/migrations/`: every migration, in order (part 2 of 2) | 3.8 |
 | [other.md](other.md) | Playbooks, tools, scripts, examples | 3.0 |

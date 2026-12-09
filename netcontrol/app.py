@@ -215,6 +215,7 @@ from netcontrol.routes.flow_collector import (
     start_flow_collector,
     stop_flow_collector,
 )
+from netcontrol.routes.geo_aps import router as geo_aps_router
 from netcontrol.routes.geolocation import router as geolocation_router
 from netcontrol.routes.git_sources import git_sources_loop, router as git_sources_router
 from netcontrol.routes.graph_export import router as graph_export_router
@@ -3370,6 +3371,12 @@ app.include_router(
 # Geolocation and Floor Plan Mapping
 app.include_router(
     geolocation_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("floor-plan"))],
+)
+# AP planner: Wi-Fi APs on floor plans and the Meraki floor plan import (whose
+# routes also need the topology feature, checked in the handlers)
+app.include_router(
+    geo_aps_router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("floor-plan"))],
 )
 # Multi-Instance Federation

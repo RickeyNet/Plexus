@@ -11,7 +11,9 @@ build your own dashboards with metric charts.
 - You need the `dashboard` feature. Some panels read other features and are
   left out without them: integration sources need `topology`, the
   integration counts and problems need `monitoring`, **Top Talkers** needs
-  `traffic-analysis` and **Backup Status** needs `config-backups`.
+  `traffic-analysis`, **Backup Status** needs `config-backups`, and the
+  access points that need a location (a **Needs attention** row) need
+  `floor-plan`.
 - Most panels show data only after devices are polled. Polling is on by
   default on a new install. Each poll pings every inventory device, with no
   SNMP profile or credential needed. SNMP adds CPU, memory and interfaces.
@@ -27,7 +29,7 @@ device detail page and Network Tools, Traffic Analysis.
 
 | Panel | What it shows | Data source |
 |---|---|---|
-| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it | Device polls, open alerts, latest backups, topology sources, integration entities |
+| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it | Device polls, open alerts, latest backups, topology sources, integration entities, AP Planner access points |
 | **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
@@ -168,6 +170,7 @@ counts as 100%.
 | Integration entities degraded | Warning |
 | Source collection failed | Critical |
 | Source collected partially, not collected recently, with collection warnings | Warning |
+| Access points that need a location, one row per site | Warning |
 
 The **devices unreachable** row counts every device whose last poll failed.
 It names a device that is the cause of an outage first, as
@@ -175,6 +178,19 @@ It names a device that is the cause of an outage first, as
 it. A device whose cause is not on your list (it is in an inventory group
 you cannot see) is named itself. See
 [Down now](#down-now-availability-panel).
+
+The **access points that need a location** rows come from the
+[AP planner](ap-planner.md#aps-that-need-a-location): an AP a later import
+or Sync of a Meraki network added (marked **New**), or an imported AP that
+is not placed and not locked. One row per
+site, as in **3** new access points at Branch North need a location
+(every AP is new), **1** access point at Branch North is not placed (none
+is new), or **4** access points at Branch North need a location (a mix).
+The row names up to five APs with their floor, new first, and
+**Open AP Planner** opens the site on the floor that holds most of them;
+for a single AP it opens that AP's floor and editor. The row needs the
+`floor-plan` feature and covers the floors you may read; planned APs (no
+Meraki source) never show.
 
 **All clear** shows only when something is watched (devices, sources or
 integration entities) and nothing is wrong.
@@ -308,6 +324,7 @@ There is no drag-and-drop layout: each panel has a width and height on a
 | See the job counts (**Total Jobs**, running jobs, success rate) | The `dashboard` feature; a non-admin's counts cover only the jobs they launched |
 | See Top Talkers | The `traffic-analysis` feature |
 | See Backup Status | The `config-backups` feature |
+| See the access points that need a location (Needs attention) | The `floor-plan` feature; the floors of your object scope |
 | Add source, most setup steps | Admin |
 | Create a custom dashboard | The `dashboard` feature |
 | View, change or delete a custom dashboard | Its owner, or an admin |
@@ -323,6 +340,7 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/dashboard` | The summary: `stats`, `recent_jobs` (with `jobs`), `groups` (with `inventory`), `monitoring`, `device_health` (the latest poll of every polled host, with `reachability`, `down_since` and `unreachable_behind` as in `GET /api/monitoring/polls`), `open_alerts` (the newest 50 unacknowledged, each with its `id`), `critical_open_alerts` (how many open alerts are critical) and `topology` (with `monitoring`). A section whose feature the caller lacks is left out |
 | `GET /api/dashboard/top-interfaces?range=6h&limit=5` | Busiest interfaces with their samples; `range` 1h, 6h, 24h or 7d; `limit` 1-20 |
 | `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
+| `GET /api/geo/aps/pending` | The imported access points that need a location, per site (the Needs attention rows); needs `floor-plan`. See [AP planner](ap-planner.md#api) |
 | `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
 | `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |
 | `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers. `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |

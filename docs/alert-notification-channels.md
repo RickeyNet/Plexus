@@ -67,7 +67,10 @@ the Meraki webhook receiver) go through the same channels: on the matching
 inventory host as a monitoring alert, otherwise straight to the default
 channel set. See [meraki-alerts.md](meraki-alerts.md). Cato alerts from the
 events feed (alert type `vendor_alert`) are delivered the same way; see
-[cato-alerts.md](cato-alerts.md).
+[cato-alerts.md](cato-alerts.md). The AP planner's alert of new access
+points at a site (alert type `ap_needs_location`) has no device and goes
+to the default channel set; see
+[ap-planner.md](ap-planner.md#alert-to-the-notification-channels).
 
 ### Public base URL
 

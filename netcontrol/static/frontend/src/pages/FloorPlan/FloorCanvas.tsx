@@ -7,6 +7,7 @@ import {
   useUpsertFloorPlacement,
 } from '@/api/floorPlan';
 import { useDialogs } from '@/components/DialogProvider-context';
+import { pointToPct, useFloorImageCacheKey } from '@/lib/floorImage';
 
 import { statusColor } from './statusColor';
 
@@ -35,20 +36,8 @@ interface Props {
 export function FloorCanvas({ floor, placements, placeMode }: Props) {
   const { alert } = useDialogs();
   const imgRef = useRef<HTMLImageElement | null>(null);
-  // Cache-bust the image URL when the floor changes so a fresh upload is
-  // visible without forcing the browser to disregard cache for unrelated
-  // requests. Regenerated in an effect (Date.now() is impure and can't run
-  // during render); the identity guard keeps the mount-time key so the image
-  // isn't fetched twice on first render.
-  const [cacheKey, setCacheKey] = useState(() => Date.now());
-  const floorIdentityRef = useRef<string | null>(null);
-  useEffect(() => {
-    const identity = `${floor.id}:${floor.image_filename ?? ''}`;
-    if (floorIdentityRef.current !== null && floorIdentityRef.current !== identity) {
-      setCacheKey(Date.now());
-    }
-    floorIdentityRef.current = identity;
-  }, [floor.id, floor.image_filename]);
+  // Cache-bust the image URL when the floor's image changes (a fresh upload).
+  const cacheKey = useFloorImageCacheKey(floor.id, floor.image_filename);
   const upsert = useUpsertFloorPlacement();
   const [draggedHostId, setDraggedHostId] = useState<number | null>(null);
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
@@ -65,11 +54,9 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
     const onMove = (e: MouseEvent) => {
       const img = imgRef.current;
       if (!img) return;
-      const rect = img.getBoundingClientRect();
-      const x = clamp01((e.clientX - rect.left) / rect.width);
-      const y = clamp01((e.clientY - rect.top) / rect.height);
-      dragPosRef.current = { x, y };
-      setDragPos({ x, y });
+      const pos = pointToPct(e.clientX, e.clientY, img.getBoundingClientRect());
+      dragPosRef.current = pos;
+      setDragPos(pos);
     };
 
     const onUp = async () => {
@@ -142,9 +129,7 @@ export function FloorCanvas({ floor, placements, placeMode }: Props) {
           if (!hostId || Number.isNaN(hostId)) return;
           const img = imgRef.current;
           if (!img) return;
-          const rect = img.getBoundingClientRect();
-          const x = clamp01((e.clientX - rect.left) / rect.width);
-          const y = clamp01((e.clientY - rect.top) / rect.height);
+          const { x, y } = pointToPct(e.clientX, e.clientY, img.getBoundingClientRect());
           try {
             await upsert.mutateAsync({
               floorId: floor.id,
@@ -269,8 +254,4 @@ function EmptyCanvas({ message }: { message: string }) {
       <p style={{ margin: 0 }}>{message}</p>
     </div>
   );
-}
-
-function clamp01(v: number): number {
-  return Math.max(0, Math.min(1, v));
 }

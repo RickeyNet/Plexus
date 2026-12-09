@@ -8,7 +8,7 @@ Modules imported mostly by `pages-devices` files (part 1 of 4). Each exported `s
 
 - `ssoLoginHref`: `/api/auth/{protocol}/login` (link) → `netcontrol/routes/auth.py:oidc_login` or `netcontrol/routes/auth.py:saml_login` · used by `pages/Login/Login.tsx`
 - `authStatusQueryOptions`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `lib/startupPreload.ts`
-- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+67)
+- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+68)
 - `useIsAdmin`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `lib/usePolledByDraft.ts`, `pages/Inventory/AddressConfirmation.tsx`, `pages/Ipam/DefineSubnetModal.tsx` (+4)
 - `useLogin`: `POST /api/auth/login` → `netcontrol/routes/auth.py:login` · used by `pages/Login/Login.tsx`
 - `useRegister`: `POST /api/auth/register` → `netcontrol/routes/auth.py:register` · used by `pages/Login/Login.tsx`

@@ -62,8 +62,8 @@ Keys from p to z. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `topology`, `topology.write`.
 - Routes: `netcontrol/routes/inventory_collection.py` 1 route `/api/topology` (`require_feature_method`); `netcontrol/routes/meraki_topology.py` 27 routes `/api/sources`, `/api/topology` (`require_feature_method`); `netcontrol/routes/source_import.py` 3 routes `/api/sources` (`require_feature_method`); `netcontrol/routes/tool_history.py` 4 routes `/api/topology` (`require_feature`); `netcontrol/routes/topology.py` 19 routes `/api/topology` (`require_feature_method`)
-- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/network-tools`, nav `/topology`; `lib/addSource.ts`: `canUseFeature`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `reachability`, tab `summarize`; `pages/Topology/SourcesModal.tsx`: `canWriteFeature` (`topology.write`)
+- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/geo_aps.py`: `_reads_sources`, `_require_source`, `get_meraki_floor_import_api`, `list_meraki_floor_networks_api` +1 more
+- Frontend: `components/Sidebar.tsx`: nav `/network-tools`, nav `/topology`; `lib/addSource.ts`: `canUseFeature`; `pages/Dashboard/Dashboard.tsx`: `canUseFeature`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Inventory/HostPanel.tsx`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canUseFeature`; `pages/NetworkTools/NetworkTools.tsx`: tab `reachability`, tab `summarize`; `pages/Topology/SourcesModal.tsx`: `canWriteFeature` (`topology.write`)
 
 ## `traffic-analysis` (Traffic Analysis)
 

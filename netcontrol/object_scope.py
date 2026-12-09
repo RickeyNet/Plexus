@@ -209,6 +209,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.software:router",
     "netcontrol.routes.hardware_lifecycle:router",
     "netcontrol.routes.geolocation:router",
+    "netcontrol.routes.geo_aps:router",
     "netcontrol.routes.cloud_visibility:router",
     # IPAM, organization, circuits, virtualization and routing.
     "netcontrol.routes.ipam:router",

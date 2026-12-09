@@ -1,3 +1,4 @@
+import { downloadBlob } from '@/lib/csv';
 import { parseFiniteNumber } from '@/lib/numberInput';
 
 export function formatDuration(seconds: number | null | undefined): string {
@@ -163,14 +164,5 @@ export async function downloadReportExport(url: string, fallbackName = 'report.b
   }
   const blob = await res.blob();
   if (!blob || blob.size <= 0) throw new Error('Received an empty file.');
-  const filename = extractFilename(res.headers.get('content-disposition') || '', fallbackName);
-  const blobUrl = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = blobUrl;
-  a.download = filename;
-  a.style.display = 'none';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  downloadBlob(extractFilename(res.headers.get('content-disposition') || '', fallbackName), blob);
 }

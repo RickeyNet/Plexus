@@ -71,6 +71,7 @@ const LABELS: Record<string, string> = {
   '/network-tools/traffic': 'Network Tools · Traffic Analysis',
   '/network-tools/reachability': 'Network Tools · Reachability',
   '/network-tools/summarize': 'Network Tools · Summarize',
+  '/network-tools/ap-planner': 'Network Tools · AP Planner',
 };
 
 // Pages whose tabs are sibling top-level paths rather than /page/<tab>.

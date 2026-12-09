@@ -105,7 +105,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/syslog_rules.py`: `apply_actions`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_environment_health.py`, `tests/test_module_health.py`, `tests/test_monitoring.py`, `tests/test_path_tests.py`, `tests/test_apc_ups_traps.py` (+15)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_module_health.py`, `tests/test_monitoring.py`, `tests/test_path_tests.py` (+16)
 
 ## `arp_table`
 
@@ -134,7 +134,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/dashboards.py:get_annotations_api` uses `get_annotations_in_range` · `GET /api/annotations` ← `api/dashboard.ts:useAnnotations` (used by `pages/Dashboard/EventsFeedPanel.tsx`, `pages/Dashboard/Panel.tsx`)
   - `netcontrol/routes/deployments.py:get_deployment_correlation` uses `get_audit_events_for_deployment` · `GET /api/deployments/{deployment_id}/correlation` ← `api/deployments.ts:useDeploymentCorrelation` (used by `pages/Deployments/DeploymentCorrelationModal.tsx`)
   - `netcontrol/routes/shared.py:_audit` uses `add_audit_event`
-- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+61)
+- Candidate tests: `tests/test_audit_chain.py`, `tests/test_db_savepoint_elision.py`, `tests/test_postgres_backend.py`, `tests/test_dashboard_panels.py`, `tests/test_mcp_tools_traffic_audit.py`, `tests/test_siem_forwarder.py` (+62)
 
 ## `audit_findings`
 

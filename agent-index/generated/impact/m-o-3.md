@@ -23,7 +23,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - (+24 files)
 - Routes (16): `PUT /api/admin/host-monitor/settings`, `DELETE /api/admin/server-agents/{host_id}`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching`, `POST /api/monitoring/alerts/bulk-acknowledge` (+10)
 - Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/ipsecPeers.ts:useForgetIpsecPeer`, `api/monitoring.ts:useAcknowledgeAlert` (+11)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py`, `tests/test_sla_evaluation.py`, `tests/test_correlation_windows.py`, `tests/test_host_reachability.py` (+50)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py`, `tests/test_sla_evaluation.py`, `tests/test_correlation_windows.py`, `tests/test_host_reachability.py` (+51)
 
 ## `monitoring_polls`
 

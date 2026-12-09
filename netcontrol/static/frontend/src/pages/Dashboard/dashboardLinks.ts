@@ -87,6 +87,17 @@ export function backupsPanelLink(state?: BackupState | null): string {
   return dashboardLink({ [BACKUP_STATE_PARAM]: state }, ISSUE_ANCHORS.backups);
 }
 
+/**
+ * The AP Planner on a site and floor, with one AP open when `apId` is given
+ * (the planner reads `?site=&floor=&ap=`).
+ */
+export function apPlannerLink(siteId: number, floorId?: number | null, apId?: number | null): string {
+  const search = new URLSearchParams({ site: String(siteId) });
+  if (floorId != null) search.set('floor', String(floorId));
+  if (apId != null) search.set('ap', String(apId));
+  return `/network-tools/ap-planner?${search.toString()}`;
+}
+
 /** Pages the totals open, unfiltered: what they count is everything there. */
 export const INVENTORY_LINK = '/inventory';
 export const TASKS_LINK = '/tasks';
@@ -99,6 +110,8 @@ export interface DashboardLinkAccess {
   jobs: boolean;
   monitoring: boolean;
   topology: boolean;
+  /** Floor plans and the AP Planner. */
+  floorPlan: boolean;
 }
 
 /** Same rules as the sidebar and the page tabs (canUseFeature). */
@@ -109,5 +122,6 @@ export function dashboardLinkAccess(auth: AuthStatus | undefined): DashboardLink
     jobs: canUseFeature('jobs', auth),
     monitoring: canUseFeature('monitoring', auth),
     topology: canUseFeature('topology', auth),
+    floorPlan: canUseFeature('floor-plan', auth),
   };
 }

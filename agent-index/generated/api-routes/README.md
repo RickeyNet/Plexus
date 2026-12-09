@@ -22,3 +22,4 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 | [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 5.1 |
 | [cloud.md](cloud.md) | Cloud visibility | 5.3 |
 | [platform.md](platform.md) | App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports | 13.9 |
+| [other.md](other.md) | Not in any named area | 2.1 |

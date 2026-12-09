@@ -35,8 +35,8 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 ## `floor-plan` (Floor Plans)
 
 - Registry: gateable, writable; in nav. Permissions: `floor-plan`, `floor-plan.write`.
-- Routes: `netcontrol/routes/geolocation.py` 15 routes `/api/geo` (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/floor-plan`; `pages/Organization/SitesTab.tsx`: `canUseFeature`
+- Routes: `netcontrol/routes/geo_aps.py` 13 routes `/api/geo` (`require_feature_method`); `netcontrol/routes/geolocation.py` 15 routes `/api/geo` (`require_feature_method`)
+- Frontend: `components/Sidebar.tsx`: nav `/floor-plan`, nav `/network-tools`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/NetworkTools/ApPlanner/ApPlanner.tsx`: `canWriteFeature` (`floor-plan.write`); `pages/NetworkTools/NetworkTools.tsx`: tab `ap-planner`; `pages/Organization/SitesTab.tsx`: `canUseFeature`
 
 ## `graph-templates` (Graph Templates)
 

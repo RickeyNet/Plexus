@@ -8,12 +8,16 @@ you can see which closet or room has a problem.
 A site here is the same record as the **Site** on a host. See
 [Device model](device-model.md) for how a host's site is set and used.
 
+To put Wi-Fi access points on a floor, or to import the floor plans and AP
+positions of a Meraki network, see [AP planner](ap-planner.md).
+
 ## Where it is and what you need
 
 - Open **Observe > Floor Plans** in the sidebar. The page title is
   **Floor Plan Mapping**.
-- You need the `floor-plan` feature. Every action on this page, including
-  creating sites and moving pins, needs only that feature.
+- You need the `floor-plan` feature to see the page. Every change, including
+  creating sites and moving pins, also needs its Modify level
+  (`floor-plan.write`).
 - To place hosts you also need the `inventory` feature. The list of hosts
   you can drag comes from the inventory.
 - Have an image of each floor ready: JPEG, PNG, GIF, WebP or SVG, 20 MB at
@@ -117,9 +121,10 @@ Select **Refresh** to reload the site list.
 - **Status comes from monitoring.** Pin colors use the host status that
   polling sets. The floor plan does not poll devices itself.
 - **Deleting a floor** asks first ("Delete floor "..." and all its device
-  pins?"). It deletes the floor, its pins and its image file. Hosts are not
-  changed.
-- **Deleting a site** deletes its floors, their pins and their images. Hosts
+  pins?"). It deletes the floor, its pins, its access points (see
+  [AP planner](ap-planner.md)) and its image file. Hosts are not changed.
+- **Deleting a site** deletes its floors, their pins, access points and
+  images, and its links to Meraki networks. Hosts
   that had this site lose it (their **Site** becomes empty). VLANs that
   belong to the site are deleted too; see [VRFs and VLANs](vrfs-and-vlans.md).
   The page has no button for this; use the API.
@@ -137,8 +142,8 @@ Select **Refresh** to reload the site list.
 | Action | Needs |
 |---|---|
 | See sites, floors, images and pins | The `floor-plan` feature |
-| Create or change sites and floors, upload images | The `floor-plan` feature |
-| Place, move or remove pins | The `floor-plan` feature |
+| Create or change sites and floors, upload images | `floor-plan` with Modify (`floor-plan.write`) |
+| Place, move or remove pins | `floor-plan` with Modify (`floor-plan.write`) |
 | See the list of hosts to place | The `inventory` feature as well |
 
 Admins pass every feature check. Every change is written to the audit log
@@ -176,7 +181,9 @@ POST /api/geo/sites
 ```
 
 The answer is `201` with the new site. A duplicate name gives `409`.
-`GET /api/geo/sites/{site_id}` returns the site with a `floors` list.
+`GET /api/geo/sites/{site_id}` returns the site with a `floors` list and
+`ap_sources`, its linked Meraki networks (see
+[AP planner](ap-planner.md#api)).
 
 Upload an image as `multipart/form-data` with the file in the `file` field.
 Another file type gives `400`; a file over 20 MB gives `413`.
@@ -203,3 +210,9 @@ PUT /api/geo/floors/4/placements/42
 `x_pct` and `y_pct` must be between 0 and 1. An unknown floor or host gives
 `404`. `GET /api/geo/floors/{floor_id}/placements` returns each pin with the
 host's `hostname`, `ip_address` and `status`.
+
+A floor also carries `width_m`, `height_m`, `georeferenced`, `vendor`,
+`vendor_source` and `ap_count`, and `PUT /api/geo/floors/{floor_id}` takes `width_m`,
+`height_m`, `image_width` and `image_height`; see
+[AP planner](ap-planner.md#api). The access point routes under
+`/api/geo/floors/{floor_id}/aps` are described there too.

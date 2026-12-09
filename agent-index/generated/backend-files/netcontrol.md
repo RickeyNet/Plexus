@@ -9,6 +9,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `__init__.py`: Netcontrol package.
 - `account_rules.py`: Rules for account names and local passwords.
 - `admin_settings.py`: Admin settings stored as one JSON object under an ``auth_settings`` key.
+- `ap_planner.py`: AP planner: Wi-Fi access points on floor plans.
 - `app.py` **[large: ~3k lines]**: app.py - Plexus FastAPI Application
 - `approvals.py`: approvals.py -- the shared pieces of Plexus's four-eyes approval workflows.
 - `authz_cache.py`: Cross-request cache of what the auth path reads per user.
@@ -40,6 +41,8 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `environment_health.py`: Power supply, fan, temperature and optics state read by the monitoring poll.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
+- `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
+- `floor_images.py`: Floor plan image storage, shared by the image upload route (``netcontrol/routes/geolocation.py``) and the Meraki floor plan import (``netco…
 - `flow_asn.py`: Optional offline GeoLite2 ASN enrichment for ranked flow addresses.
 - `git_sources.py`: Git data sources: remote URL and branch rules, the ``git`` CLI runner and the files a checkout provides.
 - `ha_health.py`: High availability and redundancy state read by the monitoring poll.

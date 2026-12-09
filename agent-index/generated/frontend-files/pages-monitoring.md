@@ -36,7 +36,7 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `backupRollup.ts`: Pure backup-status roll-up shared by BackupStatusPanel and the dashboard's CriticalIssuesBanner.
 - `checks.ts`: The Dashboard checks row (ChecksPanel): one tile per kind of check the caller has (GET /api/dashboard/checks), each showing how many are in…
 - `criticalIssues.ts`: What the Dashboard's Needs attention card lists.
-- `dashboardLinks.ts`: exports DEVICES_FILTER_PARAM, DEVICES_GROUP_PARAM, BACKUP_STATE_PARAM, DeviceHealthFilter, DEVICE_HEALTH_FILTERS, deviceHealthFilterOf, countDeviceHealthFilters, parseDeviceHealthFilter, BACKUP_STATES, parseBackupState (+8)
+- `dashboardLinks.ts`: exports DEVICES_FILTER_PARAM, DEVICES_GROUP_PARAM, BACKUP_STATE_PARAM, DeviceHealthFilter, DEVICE_HEALTH_FILTERS, deviceHealthFilterOf, countDeviceHealthFilters, parseDeviceHealthFilter, BACKUP_STATES, parseBackupState (+9)
 - `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+24)
 - `integrationCards.ts`: The Dashboard's Integrations section: one card per connected source with its collection health and the state of what it collects (the `by_s…
 - `openAlerts.ts`: The open alerts the Dashboard shows, after the user acknowledged some of them here.

@@ -405,6 +405,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `DocToken`: written ~~`like this`~~: a name that is gone on purpose
 
+## netcontrol/static/frontend/src/api/apPlanner.ts
+
+- `apPlannerKeys`: The Meraki lists and import jobs live outside ['geo']: a floor edit must not refetch a settled job, whose record the server drops a while after it ends.
+
 ## netcontrol/static/frontend/src/api/auth.ts
 
 - `authStatusQueryOptions`: A reply to a request that was cancelled meanwhile (a newer one replaced it, for example after a sign-in) is out of date and must not replace the token.

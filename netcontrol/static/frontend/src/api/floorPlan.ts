@@ -10,7 +10,21 @@ export interface GeoFloor {
   name: string;
   floor_number?: number | null;
   image_filename?: string | null;
+  /** Pixel size of the stored image as last measured by a browser (defaults until then). */
+  image_width?: number | null;
+  image_height?: number | null;
   placed_device_count?: number;
+  /** Real size of the drawing in meters (the AP planner's scale); null until set. */
+  width_m?: number | null;
+  height_m?: number | null;
+  /** The floor has corner coordinates (Meraki), so APs with a location can be placed automatically. */
+  georeferenced?: boolean;
+  /** Where the floor came from: "meraki" for an imported floor plan. */
+  vendor?: 'meraki' | null;
+  /** The source and network an imported floor came from, so Sync can read it again. */
+  vendor_source?: { org_ref: number; network_id: string } | null;
+  /** Wi-Fi access points placed on, or assigned to, this floor. */
+  ap_count?: number;
 }
 
 export interface GeoSiteSummary {
@@ -39,8 +53,30 @@ export interface GeoSiteRow {
   host_count?: number | null;
 }
 
+/**
+ * A link between a site and the Meraki network its floors were imported
+ * from (the AP planner). Every import records one; after each collection of
+ * the source, a link with `auto_sync` imports the network again.
+ */
+export interface GeoApSource {
+  id: number;
+  org_ref: number;
+  org_name: string;
+  network_id: string;
+  network_name: string;
+  /** Floor for APs on no Meraki floor plan; null: the site's first floor. */
+  fallback_floor_id: number | null;
+  read_radios: boolean;
+  auto_sync: boolean;
+  last_synced_at: string | null;
+  last_status: '' | 'completed' | 'partial' | 'failed';
+  last_message: string;
+}
+
 export interface GeoSite extends GeoSiteSummary {
   floors?: GeoFloor[];
+  /** The site's Meraki network links; [] without the topology feature. */
+  ap_sources?: GeoApSource[];
 }
 
 export interface FloorPlacement {
@@ -70,6 +106,18 @@ export interface SiteInput {
 export interface FloorInput {
   name: string;
   floor_number?: number | null;
+}
+
+/** The body of PUT /api/geo/floors/{id}; a key left out keeps its value. */
+export interface FloorUpdateInput {
+  name?: string;
+  floor_number?: number | null;
+  /** Real size of the drawing in meters (AP planner scale). */
+  width_m?: number | null;
+  height_m?: number | null;
+  /** Natural pixel size of the image, as the browser measured it. */
+  image_width?: number;
+  image_height?: number;
 }
 
 // ── URL helpers ────────────────────────────────────────────────────────────
@@ -144,7 +192,7 @@ export function useCreateGeoFloor(siteId: number) {
 export function useUpdateGeoFloor() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ floorId, body }: { floorId: number; body: FloorInput }) =>
+    mutationFn: ({ floorId, body }: { floorId: number; body: FloorUpdateInput }) =>
       apiRequest<GeoFloor>(`/geo/floors/${floorId}`, { method: 'PUT', body }),
     onSuccess: () => invalidateGeo(qc),
   });

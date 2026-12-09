@@ -31,7 +31,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|
-| `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py` |
+| `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py`, `floor_plans.py` (AP planner import reads: floor plans, AP positions, radios, the floor image download) |
 | `cato/` | GraphQL `client.py` | yes (`read_sites`) | yes (+`status_snapshot`) | yes (`build_sample_raw`, feed events) | `events_feed.py`, `egress_check.py`, `shared_host_check.py`, `link_metrics.py` |
 | `fmc/`, `panorama/`, `appgate/` | yes | yes | yes | yes | `forwarding.py` |
 | `opnsense/` | yes | yes | yes | yes | `health.py` (poll metrics), `rules.py`, `filterlog.py`, `ids.py`, `certificates.py`, `ha.py` |
@@ -57,6 +57,8 @@ POST /api/sources/{id}/build | run_scheduled_collections (_source_collection_syn
        software.refresh_after_collection, _availability_changed:
          topology_availability.record_snapshot_states -> transitions, metrics, alerts, root cause
          dhcp_pools.record_snapshot_pools, wireless (Meraki), Cato egress / shared-host checks
+       Meraki: _floor_plans_changed -> ap_planner.start_auto_sync (supervised task: re-imports
+         the networks whose geo_ap_sources link has auto_sync on; never fails the collection)
 Cloud: cloud discovery stored -> cloud_availability_changed(provider) -> builds the snapshot
   from stored cloud resources (CLOUDS entry, org_ref -1/-2/-3) -> same _availability_changed.
 Between collections: source_status loop -> vendor status_snapshot(base, fresh) ->

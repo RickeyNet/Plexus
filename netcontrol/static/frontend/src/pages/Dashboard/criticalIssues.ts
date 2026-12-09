@@ -1,10 +1,11 @@
+import type { PendingApSite, PendingAps } from '@/api/apPlanner';
 import type { ConfigBackup } from '@/api/configuration';
 import type { DashboardAlert, DashboardTopology, DeviceHealth } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
 import { downDeviceSummaryItems, downDevices } from './availability';
 import { rollUpBackups } from './backupRollup';
-import { backupsPanelLink, countNoun, devicesPanelLink } from './dashboardLinks';
+import { apPlannerLink, backupsPanelLink, countNoun, devicesPanelLink } from './dashboardLinks';
 import { ISSUE_ANCHORS, classifyDeviceHealth } from './helpers';
 import { isCriticalAlert } from './openAlerts';
 import {
@@ -48,6 +49,8 @@ export interface IssueInputs {
   sources: TopologySource[];
   /** Absent for users without the monitoring feature. */
   topology?: DashboardTopology;
+  /** Access points that need a location in the AP Planner; absent without the floor-plan feature. */
+  pendingAps?: PendingAps;
 }
 
 function hostLabel(d: DeviceHealth): string {
@@ -59,7 +62,15 @@ function pluralHost(n: number): string {
 }
 
 /** Everything currently wrong, critical first, then by count. */
-export function buildIssues({ devices, alerts, criticalAlertCount, backups, sources, topology }: IssueInputs): Issue[] {
+export function buildIssues({
+  devices,
+  alerts,
+  criticalAlertCount,
+  backups,
+  sources,
+  topology,
+  pendingAps,
+}: IssueInputs): Issue[] {
   const out: Issue[] = [];
 
   // Unreachable and critically degraded devices. The down devices are
@@ -174,10 +185,43 @@ export function buildIssues({ devices, alerts, criticalAlertCount, backups, sour
     });
   }
 
+  // Access points that need a location, one row per site.
+  for (const site of pendingAps?.sites ?? []) {
+    if (site.count <= 0) continue;
+    const one = site.count === 1 ? site.aps[0] : undefined;
+    out.push({
+      key: `aps-pending-${site.site_id}`,
+      count: site.count,
+      label: pendingApsLabel(site),
+      items: site.aps.map((ap) => `${ap.name} (${ap.floor_name})`),
+      severity: 'warning',
+      target: { to: apPlannerLink(site.site_id, one?.floor_id ?? site.floor_id, one?.id) },
+      action: 'Open AP Planner',
+    });
+  }
+
   return out.sort((a, b) => {
     if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
     return b.count - a.count;
   });
+}
+
+/**
+ * The text after the count of a site's pending APs: "new access points at
+ * Example Campus need a location" when every one is new, "access point at
+ * ... is not placed" when none is, "access points at ... need a location"
+ * for a mix. `aps` lists the first few, new first, so a list that ends
+ * before `count` may hide unplaced ones behind new ones.
+ */
+export function pendingApsLabel(site: Pick<PendingApSite, 'site_name' | 'count' | 'aps'>): string {
+  const one = site.count === 1;
+  const noun = one ? 'access point' : 'access points';
+  const allListed = site.aps.length >= site.count;
+  if (site.aps.length > 0 && site.aps.every((ap) => ap.reason === 'unplaced')) {
+    return `${noun} at ${site.site_name} ${one ? 'is' : 'are'} not placed`;
+  }
+  const allNew = allListed && site.aps.length > 0 && site.aps.every((ap) => ap.reason === 'new');
+  return `${allNew ? 'new ' : ''}${noun} at ${site.site_name} ${one ? 'needs' : 'need'} a location`;
 }
 
 /** How many of an issue's items the card names before "and N more". */

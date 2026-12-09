@@ -50,6 +50,7 @@
 - `export_templates.py`: Export templates: ``/api/export-templates``.
 - `federation.py`: federation.py -- Multi-instance federation APIs.
 - `flow_collector.py`: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
+- `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
 - `graph_export.py`: graph_export.py -- Graph image export (PNG/SVG direct URLs)

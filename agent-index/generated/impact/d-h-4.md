@@ -4,6 +4,61 @@
 
 Tables from d to h (part 4 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `group_poller_assignments`
+
+- Created in: base schema, 0166_remote_pollers
+- Queries (3):
+  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
+  - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
+- Callers (11):
+  - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
+  - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:_host_poller_payload` uses `get_poller_assignment_rows`
+  - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
+  - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
+  - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
+- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
+
+## `hardware_collection_state`
+
+- Created in: 0136_add_hardware_components
+- Queries (3):
+  - `routes/db/hardware_components.py`: `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
+- Callers (4):
+  - `netcontrol/hardware_components.py:apply_read` uses `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
+  - `netcontrol/hardware_components.py:collect_in_poll` uses `get_hardware_state`
+  - `netcontrol/hardware_components.py:collect_over_ssh` uses `get_hardware_state`
+  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `get_hardware_state`
+- Candidate tests: `tests/test_hardware_components.py`
+
+## `hardware_component_events`
+
+- Created in: 0136_add_hardware_components
+- Queries (2):
+  - `routes/db/hardware_components.py`: `list_hardware_events`, `save_hardware_read`
+- Callers (3):
+  - `netcontrol/hardware_components.py:apply_read` uses `save_hardware_read`
+  - `netcontrol/routes/hardware_components.py:host_hardware_events` uses `list_hardware_events` · `GET /api/hosts/{host_id}/hardware/events` ← `api/hardware.ts:useHostHardwareEvents` (used by `pages/DeviceDetail/HardwareTab.tsx`)
+  - `netcontrol/routes/hardware_components.py:list_events` uses `list_hardware_events` · `GET /api/hardware/events` ← `api/hardware.ts:useHardwareEvents` (used by `pages/Hardware/ChangesTab.tsx`)
+- Candidate tests: `tests/test_hardware_components_api.py`, `tests/test_hardware_components.py`
+
+## `hardware_components`
+
+- Created in: 0136_add_hardware_components
+- Queries (4):
+  - `routes/db/hardware_components.py`: `hardware_seen_elsewhere`, `list_hardware_components`, `list_host_hardware`, `save_hardware_read`
+- Callers (4):
+  - `netcontrol/hardware_components.py:apply_read` uses `hardware_seen_elsewhere`, `list_host_hardware`, `save_hardware_read`
+  - `netcontrol/hardware_components.py:apply_supervisor_alert` uses `list_host_hardware`
+  - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
+  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
+- Candidate tests: `tests/test_hardware_components.py`
+
 ## `hardware_lifecycle_alerts`
 
 - Created in: 0103_add_hardware_lifecycle
@@ -123,44 +178,3 @@ Tables from d to h (part 4 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:set_host_poller` uses `set_host_poller` · `PUT /api/hosts/{host_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
 - Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
-
-## `host_statuses`
-
-- Created in: 0085_add_device_model
-- Queries (8):
-  - `routes/db/device_model.py`: `_write_status`, `delete_catalogue_record`, `get_default_host_status_id`, `get_device_display_objects`, `get_lifecycle_status`, `list_lifecycle_statuses`
-  - `routes/db/hardware_lifecycle.py`: `lifecycle_hosts`
-  - `routes/db/inventory.py`: `add_host`
-- Callers (14):
-  - `netcontrol/bulk_import.py:HostAdapter.apply` uses `add_host`
-  - `netcontrol/bulk_import.py:HostAdapter.load` uses `list_lifecycle_statuses`
-  - `netcontrol/graphql_api/context.py:(module)` uses `list_lifecycle_statuses`
-  - `netcontrol/routes/device_model.py:_delete` uses `delete_catalogue_record`
-  - `netcontrol/routes/device_model.py:attach_device_data` uses `get_device_display_objects`
-  - `netcontrol/routes/device_model.py:delete_status` uses `get_lifecycle_status` · `DELETE /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useDeleteHostStatus`
-  - `netcontrol/routes/device_model.py:list_statuses` uses `list_lifecycle_statuses` · `GET /api/dcim/statuses` ← `api/deviceModel.ts:useHostStatuses`
-  - `netcontrol/routes/device_model.py:update_status` uses `get_lifecycle_status` · `PUT /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useUpdateHostStatus`
-  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `lifecycle_hosts`
-  - `netcontrol/routes/intended_config.py:build_variables` uses `get_device_display_objects`
-  - `netcontrol/routes/inventory.py:_insert_host` uses `add_host`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
-  - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
-  - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_lifecycle.py`, `tests/test_apc_ups.py`, `tests/test_apc_ups_readings.py` (+127)
-
-## `host_template_graph_links`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `get_host_template`, `link_graph_template_to_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `unlink_graph_template_from_host_template`
-- Callers (9):
-  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
-  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
-  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
-  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template`, `link_graph_template_to_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
-  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
-  - `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` uses `unlink_graph_template_from_host_template` · `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useUnlinkHostTemplateGraph`
-  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
-  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
-- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`

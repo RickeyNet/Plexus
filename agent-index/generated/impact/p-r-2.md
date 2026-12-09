@@ -19,7 +19,7 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_delete`, `_next_prefix_target` (+19)
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces`, `PUT /api/dcim/hosts/{host_id}/placement` (+18)
 - Requested by (8): `api/dcim.ts:useDcimHostInterfaces`, `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:usePlaceHost`, `api/dcim.ts:useRackPower` (+2)
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_geolocation.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py` (+6)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_csrf_session_binding.py`, `tests/test_dcim.py`, `tests/test_geolocation.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py` (+7)
 
 ## `rear_ports`
 

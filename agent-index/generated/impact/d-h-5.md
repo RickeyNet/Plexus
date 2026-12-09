@@ -4,6 +4,47 @@
 
 Tables from d to h (part 5 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `host_statuses`
+
+- Created in: 0085_add_device_model
+- Queries (8):
+  - `routes/db/device_model.py`: `_write_status`, `delete_catalogue_record`, `get_default_host_status_id`, `get_device_display_objects`, `get_lifecycle_status`, `list_lifecycle_statuses`
+  - `routes/db/hardware_lifecycle.py`: `lifecycle_hosts`
+  - `routes/db/inventory.py`: `add_host`
+- Callers (14):
+  - `netcontrol/bulk_import.py:HostAdapter.apply` uses `add_host`
+  - `netcontrol/bulk_import.py:HostAdapter.load` uses `list_lifecycle_statuses`
+  - `netcontrol/graphql_api/context.py:(module)` uses `list_lifecycle_statuses`
+  - `netcontrol/routes/device_model.py:_delete` uses `delete_catalogue_record`
+  - `netcontrol/routes/device_model.py:attach_device_data` uses `get_device_display_objects`
+  - `netcontrol/routes/device_model.py:delete_status` uses `get_lifecycle_status` · `DELETE /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useDeleteHostStatus`
+  - `netcontrol/routes/device_model.py:list_statuses` uses `list_lifecycle_statuses` · `GET /api/dcim/statuses` ← `api/deviceModel.ts:useHostStatuses`
+  - `netcontrol/routes/device_model.py:update_status` uses `get_lifecycle_status` · `PUT /api/dcim/statuses/{status_id}` ← `api/deviceModel.ts:useUpdateHostStatus`
+  - `netcontrol/routes/hardware_lifecycle.py:device_statuses` uses `lifecycle_hosts`
+  - `netcontrol/routes/intended_config.py:build_variables` uses `get_device_display_objects`
+  - `netcontrol/routes/inventory.py:_insert_host` uses `add_host`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
+  - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
+  - `routes/seed.py:seed` uses `add_host`
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_lifecycle.py`, `tests/test_apc_ups.py`, `tests/test_apc_ups_readings.py` (+127)
+
+## `host_template_graph_links`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `apply_graph_templates_to_host`, `get_host_template`, `link_graph_template_to_host_template`, `list_host_templates`, `seed_built_in_graph_templates`, `unlink_graph_template_from_host_template`
+- Callers (9):
+  - `netcontrol/app.py:lifespan` uses `seed_built_in_graph_templates`
+  - `netcontrol/routes/graph_templates.py:apply_templates_to_host_api` uses `apply_graph_templates_to_host` · `POST /api/hosts/{host_id}/apply-graph-templates`
+  - `netcontrol/routes/graph_templates.py:get_host_template_api` uses `get_host_template` · `GET /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useHostTemplate`
+  - `netcontrol/routes/graph_templates.py:link_graph_to_host_template_api` uses `get_host_template`, `link_graph_template_to_host_template` · `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useLinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:list_host_templates_api` uses `list_host_templates` · `GET /api/host-templates` ← `api/graphTemplates.ts:useHostTemplates`
+  - `netcontrol/routes/graph_templates.py:unlink_graph_from_host_template_api` uses `unlink_graph_template_from_host_template` · `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` ← `api/graphTemplates.ts:useUnlinkHostTemplateGraph`
+  - `netcontrol/routes/graph_templates.py:update_host_template_api` uses `get_host_template` · `PUT /api/host-templates/{template_id}` ← `api/graphTemplates.ts:useUpdateHostTemplate`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `apply_graph_templates_to_host`
+  - `netcontrol/routes/inventory.py:after_host_write` uses `apply_graph_templates_to_host`
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_batched_writes.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_poll_write_volume.py`
+
 ## `host_templates`
 
 - Created in: base schema
@@ -73,4 +114,4 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - (+110 files)
 - Routes (226): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+220)
 - Requested by (199): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+193)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_network_objects_db.py` (+323)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_network_objects_db.py` (+324)

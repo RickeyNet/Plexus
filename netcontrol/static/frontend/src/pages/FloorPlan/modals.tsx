@@ -260,9 +260,12 @@ export function AddSiteModal({ onClose }: { onClose: () => void }) {
 export function AddFloorModal({
   siteId,
   onClose,
+  onCreated,
 }: {
   siteId: number;
   onClose: () => void;
+  /** Called with the new floor before the dialog closes (the AP Planner selects it). */
+  onCreated?: (floor: GeoFloor) => void;
 }) {
   const [name, setName] = useState('');
   const [floorNumber, setFloorNumber] = useState('0');
@@ -295,10 +298,11 @@ export function AddFloorModal({
             return;
           }
           try {
-            await create.mutateAsync({
+            const floor = await create.mutateAsync({
               name: name.trim(),
               floor_number: parseInt(floorNumber, 10) || 0,
             });
+            onCreated?.(floor);
             onClose();
           } catch (e) {
             setErr(e instanceof Error ? e.message : String(e));

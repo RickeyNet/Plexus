@@ -158,41 +158,42 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
 - Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
 
-## `geo_floors`
+## `geo_ap_alerts`
 
-- Created in: base schema, 0020_add_geolocation_tables
-- Queries (19):
-  - `routes/db/geolocation.py` (9): `_scoped_geo_sites`, `create_geo_floor`, `delete_geo_floor` (+6)
-  - `routes/db/dcim.py` (8): `_check_floor`, `_delete`, `_merged` (+5)
-  - `routes/db/object_scope.py`: `get_group_scope_keys`
-  - `routes/db/organization.py`: `get_location_tree`
-- Callers (57 in 10 files):
-  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
-  - `netcontrol/routes/geolocation.py` (10): `_readable_sites`, `_require_floor`, `_store_floor_image` (+7)
-  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
-  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
-  - (+4 files)
-- Routes (31): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+25)
-- Requested by (15): `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+9)
-- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py` (+8)
+- Created in: base schema, 0184_ap_planner_sources
+- Queries (5):
+  - `routes/db/geo_aps.py`: `close_geo_ap_alert`, `get_geo_ap_alert`, `open_geo_ap_alert`, `resolve_geo_ap_alert`, `update_geo_ap_alert`
+- Callers (2):
+  - `netcontrol/ap_planner.py:alert_new_aps` uses `close_geo_ap_alert`, `open_geo_ap_alert`, `update_geo_ap_alert`
+  - `netcontrol/ap_planner.py:resolve_new_ap_alert` uses `get_geo_ap_alert`, `resolve_geo_ap_alert`, `update_geo_ap_alert`
+- Candidate tests: `tests/test_ap_planner.py`
 
-## `geo_placements`
+## `geo_ap_placements`
 
-- Created in: base schema, 0020_add_geolocation_tables
-- Queries (9):
-  - `routes/db/geolocation.py` (7): `_scoped_geo_sites`, `delete_geo_placement`, `get_geo_overview` (+4)
-  - `routes/db/object_scope.py`: `get_group_scope_keys`
-  - `routes/db/organization.py`: `get_location_tree`
-- Callers (19 in 7 files):
-  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/object_scope.py`: `ObjectScope.reach`
-  - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
-  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `delete_floor_placement_api`, `delete_geo_site_api` (+4)
-  - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
-  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
-- Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `DELETE /api/geo/sites/{site_id}` (+3)
-- Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useFloorPlacements`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSite`, `api/floorPlan.ts:useUpsertFloorPlacement` (+3)
-- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_sync_framework.py`
+- Created in: base schema, 0183_ap_planner
+- Queries (14):
+  - `routes/db/geo_aps.py` (9): `clear_geo_ap_review_of_source`, `create_geo_ap`, `delete_geo_ap` (+6)
+  - `routes/db/geolocation.py` (5): `create_geo_floor`, `get_geo_floor`, `get_geo_floor_by_vendor_ref` (+2)
+- Callers (23 in 4 files):
+  - `netcontrol/ap_planner.py` (9): `_apply_aps`, `_new_floor`, `_update_floor` (+6)
+  - `netcontrol/floor_images.py`: `save_floor_image`
+  - `netcontrol/routes/geo_aps.py` (8): `_require_ap`, `create_floor_ap_api`, `delete_floor_ap_api` (+5)
+  - `netcontrol/routes/geolocation.py` (5): `_require_floor`, `create_geo_floor_api`, `delete_geo_site_api` (+2)
+- Routes (11): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+5)
+- Requested by (22): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+16)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_dcim.py`, `tests/test_object_scope_features.py`, `tests/test_device_model_db.py`
+
+## `geo_ap_sources`
+
+- Created in: base schema, 0184_ap_planner_sources
+- Queries (7):
+  - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `delete_geo_ap_source`, `get_geo_ap_source`, `get_geo_ap_source_by_network`, `list_geo_ap_sources`, `update_geo_ap_source`, `upsert_geo_ap_source`
+- Callers (7):
+  - `netcontrol/ap_planner.py:_record_failure` uses `update_geo_ap_source`
+  - `netcontrol/ap_planner.py:auto_sync_source` uses `list_geo_ap_sources`
+  - `netcontrol/ap_planner.py:import_meraki_network` uses `get_geo_ap_source_by_network`, `upsert_geo_ap_source`
+  - `netcontrol/ap_planner.py:unlink_network` uses `clear_geo_ap_review_of_source`, `delete_geo_ap_source`
+  - `netcontrol/routes/geo_aps.py:_require_source` uses `get_geo_ap_source`
+  - `netcontrol/routes/geo_aps.py:site_ap_sources` uses `list_geo_ap_sources`
+  - `netcontrol/routes/geo_aps.py:update_ap_source_api` uses `update_geo_ap_source` · `PUT /api/geo/ap-sources/{source_id}` ← `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:useAutoPlaceAps` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useCreateAp` (used by `pages/NetworkTools/ApPlanner/ApDialogs.tsx`), `api/apPlanner.ts:useDeleteAp` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useDeleteApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`), `api/apPlanner.ts:useResetApPosition` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`), `api/apPlanner.ts:useUpdateAp` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useUpdateApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`)
+- Candidate tests: `tests/test_ap_planner.py`

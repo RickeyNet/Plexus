@@ -3,9 +3,11 @@ import { describe, expect, it } from 'vitest';
 import type { DashboardTopology, DeviceHealth, TopologyProblem } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
-import { buildIssues, issueSummary, watchedSummary, type Issue, type IssueInputs } from './criticalIssues';
+import type { PendingAp, PendingApSite } from '@/api/apPlanner';
+
+import { buildIssues, issueSummary, pendingApsLabel, watchedSummary, type Issue, type IssueInputs } from './criticalIssues';
 import { ISSUE_ANCHORS } from './helpers';
-import { backupsPanelLink, devicesPanelLink } from './dashboardLinks';
+import { apPlannerLink, backupsPanelLink, devicesPanelLink } from './dashboardLinks';
 import { SOURCES_LINK, topologyAvailabilityLink } from './sourceHealth';
 
 function source(over: Partial<TopologySource> = {}): TopologySource {
@@ -165,6 +167,62 @@ describe('buildIssues', () => {
     // None of them among the listed alerts: still reported.
     const [unlisted] = buildIssues(inputs({ criticalAlertCount: 3 }));
     expect(unlisted).toMatchObject({ key: 'alerts-critical', count: 3, items: [] });
+  });
+});
+
+describe('access points that need a location', () => {
+  const pendingAp = (id: number, reason: PendingAp['reason'], floor_id = 4): PendingAp => ({
+    id,
+    floor_id,
+    floor_name: floor_id === 4 ? 'Level 1' : 'Level 2',
+    name: `AP-Hall-0${id}`,
+    reason,
+  });
+  const site = (aps: PendingAp[], count = aps.length): PendingApSite => ({
+    site_id: 3,
+    site_name: 'Example Campus',
+    count,
+    floor_id: 4,
+    aps,
+  });
+
+  it('lists a site with new APs as a warning that opens the AP Planner on its floor', () => {
+    const issues = buildIssues(inputs({ pendingAps: { total: 2, sites: [site([pendingAp(1, 'new'), pendingAp(2, 'new', 5)])] } }));
+    expect(issues).toEqual([
+      {
+        key: 'aps-pending-3',
+        count: 2,
+        label: 'new access points at Example Campus need a location',
+        items: ['AP-Hall-01 (Level 1)', 'AP-Hall-02 (Level 2)'],
+        severity: 'warning',
+        target: { to: '/network-tools/ap-planner?site=3&floor=4' },
+        action: 'Open AP Planner',
+      },
+    ]);
+  });
+
+  it('names a single AP and opens it on its own floor', () => {
+    const [issue] = buildIssues(inputs({ pendingAps: { total: 1, sites: [{ ...site([pendingAp(7, 'unplaced', 5)]), floor_id: 4 }] } }));
+    expect(issue.label).toBe('access point at Example Campus is not placed');
+    expect(issueSummary(issue)).toBe('AP-Hall-07 (Level 2)');
+    expect(issue.target).toEqual({ to: apPlannerLink(3, 5, 7) });
+  });
+
+  it('words a mix, and a list cut short behind new APs, without claiming they are all new', () => {
+    expect(pendingApsLabel(site([pendingAp(1, 'new'), pendingAp(2, 'unplaced')]))).toBe(
+      'access points at Example Campus need a location',
+    );
+    expect(pendingApsLabel(site([pendingAp(1, 'new')], 6))).toBe('access points at Example Campus need a location');
+    expect(pendingApsLabel(site([pendingAp(1, 'new')]))).toBe('new access point at Example Campus needs a location');
+    expect(pendingApsLabel(site([pendingAp(1, 'unplaced'), pendingAp(2, 'unplaced')], 9))).toBe(
+      'access points at Example Campus are not placed',
+    );
+  });
+
+  it('shows nothing without pending APs or without the list', () => {
+    expect(buildIssues(inputs({ pendingAps: { total: 0, sites: [] } }))).toEqual([]);
+    expect(buildIssues(inputs({ pendingAps: { total: 0, sites: [site([], 0)] } }))).toEqual([]);
+    expect(buildIssues(inputs())).toEqual([]);
   });
 });
 

@@ -1646,6 +1646,7 @@ Alerts come from these sources:
 | SLA targets (of hosts, and of integration entities such as OPNsense gateways) | `sla_<metric>` | see [SLA monitoring](sla-monitoring.md) |
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
 | An IPAM subnet's in-use percent at or above its fill thresholds, or forecast to reach the critical one soon (one alert per subnet and VRF, on the subnet's gateway device; with none, to the notification channels only) | `ipam_subnet_full` | Warning, critical at the critical threshold (defaults 80% and 90%); see [Utilization snapshots and fill alerts](ipam.md#utilization-snapshots-and-fill-alerts) |
+| A re-import, Sync or auto-sync of a Meraki network in the AP planner added access points to a site (one alert per site, to the notification channels only: a site has no device; updated while open, resolved when the site has no new AP left) | `ap_needs_location` | Warning; see [AP planner](ap-planner.md#alert-to-the-notification-channels) |
 | Baseline deviations, Meraki alerts, Cato egress and shared host findings, integration entities | various | see the linked guides |
 
 While an alert is unacknowledged, the same condition on the same host only

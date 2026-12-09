@@ -2,7 +2,13 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 
 import { useLatestConfigBackupsPerHost } from '@/api/configuration';
-import { DASHBOARD_REFRESH_MS, type DashboardAlert, type DashboardTopology, type DeviceHealth } from '@/api/dashboard';
+import {
+  DASHBOARD_REFRESH_MS,
+  type DashboardAlert,
+  type DashboardTopology,
+  type DeviceHealth,
+  useDashboardPendingAps,
+} from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
 import { type Issue, buildIssues, issueSummary, watchedSummary } from './criticalIssues';
@@ -16,6 +22,8 @@ interface Props {
   sources?: TopologySource[];
   /** Absent for users without the monitoring feature. */
   topology?: DashboardTopology;
+  /** The user may open the AP Planner (floor-plan): list its APs that need a location. */
+  floorPlan?: boolean;
 }
 
 const NO_SOURCES: TopologySource[] = [];
@@ -24,12 +32,22 @@ const NO_SOURCES: TopologySource[] = [];
 // be sourced without scrolling and guessing. Each issue is a row that names
 // what is affected and goes to the panel or page with the detail. With
 // nothing wrong it says so, as long as something is being watched.
-export function CriticalIssuesBanner({ devices, alerts, criticalAlertCount, sources = NO_SOURCES, topology }: Props) {
+export function CriticalIssuesBanner({
+  devices,
+  alerts,
+  criticalAlertCount,
+  sources = NO_SOURCES,
+  topology,
+  floorPlan = false,
+}: Props) {
   const backups = useLatestConfigBackupsPerHost(DASHBOARD_REFRESH_MS);
+  // Not requested without the feature; a failed refresh keeps the last list.
+  const pending = useDashboardPendingAps(floorPlan);
+  const pendingAps = floorPlan ? pending.data : undefined;
 
   const issues = useMemo(
-    () => buildIssues({ devices, alerts, criticalAlertCount, backups: backups.data ?? [], sources, topology }),
-    [devices, alerts, criticalAlertCount, backups.data, sources, topology],
+    () => buildIssues({ devices, alerts, criticalAlertCount, backups: backups.data ?? [], sources, topology, pendingAps }),
+    [devices, alerts, criticalAlertCount, backups.data, sources, topology, pendingAps],
   );
 
   if (issues.length === 0) {

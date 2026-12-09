@@ -7,7 +7,7 @@ What each feature key gates and where it is enforced; grep ``^## `<key>` `` with
 | File | Area | KB |
 |------|------|----|
 | [a-c.md](a-c.md) | Keys from a to c | 5.4 |
-| [d-k.md](d-k.md) | Keys from d to k | 8.5 |
+| [d-k.md](d-k.md) | Keys from d to k | 8.8 |
 | [l-o.md](l-o.md) | Keys from l to o | 7.0 |
-| [p-z.md](p-z.md) | Keys from p to z | 8.0 |
+| [p-z.md](p-z.md) | Keys from p to z | 8.2 |
 | [check.md](check.md) | Mismatches between the registry and the places that check it | 1.0 |

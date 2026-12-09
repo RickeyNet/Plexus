@@ -8,6 +8,7 @@ import {
   DEVICES_FILTER_PARAM,
   DEVICES_GROUP_PARAM,
   DEVICE_HEALTH_FILTERS,
+  apPlannerLink,
   backupsPanelLink,
   countDeviceHealthFilters,
   countNoun,
@@ -88,6 +89,14 @@ describe('device health buckets', () => {
     expect(parseDeviceHealthFilter('')).toBeNull();
     expect(parseDeviceHealthFilter(null)).toBeNull();
     expect(parseDeviceHealthFilter('CRITICAL')).toBeNull();
+  });
+});
+
+describe('AP Planner link', () => {
+  it('opens a site and floor, and one AP when given', () => {
+    expect(apPlannerLink(3, 4)).toBe('/network-tools/ap-planner?site=3&floor=4');
+    expect(apPlannerLink(3, 4, 17)).toBe('/network-tools/ap-planner?site=3&floor=4&ap=17');
+    expect(apPlannerLink(3)).toBe('/network-tools/ap-planner?site=3');
   });
 });
 
@@ -208,12 +217,20 @@ describe('dashboardLinkAccess', () => {
       jobs: false,
       monitoring: true,
       topology: false,
+      floorPlan: false,
     });
   });
 
   it('opens everything to an admin except what is hidden globally', () => {
     const access = dashboardLinkAccess(auth({ role: 'admin', feature_visibility_hidden: ['jobs'] }));
-    expect(access).toEqual({ inventory: true, playbooks: true, jobs: false, monitoring: true, topology: true });
+    expect(access).toEqual({
+      inventory: true,
+      playbooks: true,
+      jobs: false,
+      monitoring: true,
+      topology: true,
+      floorPlan: true,
+    });
   });
 
   it('links nowhere before the auth status is known', () => {

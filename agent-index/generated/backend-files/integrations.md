@@ -120,6 +120,7 @@
 - `compliance_report.py`: The Meraki compliance export: what a set of scanned organizations needs changed to pass their profiles, as a workbook or a CSV.
 - `dhcp_subnets.py`: Meraki appliance DHCP subnets: which appliances are read, and their subnets as DHCP pools (``netcontrol.dhcp_pools``).
 - `enrich.py`: Attach Plexus inventory data to Meraki topology nodes.
+- `floor_plans.py`: Meraki floor plans, AP positions and radio state for the AP planner import (``netcontrol/ap_planner.py``).
 - `forwarding.py`: The ``forwarding`` block of a snapshot node, and the Meraki side of it.
 - `html_export.py`: Render a topology snapshot as one self-contained interactive HTML file.
 - `normalize.py` **[large: ~1k lines]**: Turn raw Meraki payloads into a positioned, self-describing topology snapshot.

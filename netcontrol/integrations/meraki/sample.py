@@ -4,11 +4,23 @@ Lets operators preview the topology map (and tests exercise the full
 normalize -> export pipeline) without a Meraki API key. The payload mirrors
 what ``collector.collect_organization`` returns, so it flows through exactly
 the same code as a live build.
+
+``build_sample_floor_plan_raw`` and ``sample_floor_image`` add invented
+floor plans of the HQ network for the AP planner import
+(``floor_plans.network_data``): two floors with their corners on the map,
+nine access points and their radios, and a floor drawing made in code.
+Every other sample network gives the access points ``build_sample_raw``
+puts there, with their radios and no floor plan. Each access point's map
+position (``lat``, ``lng``) is on its ``build_sample_raw`` device, as the
+live organization device list carries it; the floor plan reads copy it.
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any
+
+from netcontrol.floor_geometry import EARTH_RADIUS_M, pct_to_latlng
 
 SAMPLE_ORG_ID = "sample"
 
@@ -267,10 +279,15 @@ def vpn_stats(vpn_statuses: list[dict]) -> list[dict[str, Any]]:
     return windows
 
 
+def _network_names(branches: int) -> list[str]:
+    """The sample network names, network ``N_<1000 + index>`` each."""
+    return ["HQ-DataCenter", "DR-DataCenter"] + [f"Branch-{c}" for c in _BRANCH_CITIES[:branches]]
+
+
 def build_sample_raw(branches: int = 10) -> dict[str, Any]:
     """Two VPN hubs plus ``branches`` spoke sites."""
     branches = max(1, min(int(branches), len(_BRANCH_CITIES)))
-    names = ["HQ-DataCenter", "DR-DataCenter"] + [f"Branch-{c}" for c in _BRANCH_CITIES[:branches]]
+    names = _network_names(branches)
     networks: list[dict] = []
     devices: list[dict] = []
     statuses: list[dict] = []
@@ -295,14 +312,23 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
         )
         mx = f"Q2MX-{idx:04d}-0001"
         switch_count = 3 if is_hub else 1 + idx % 2
-        ap_count = 4 if is_hub else 2 + idx % 3
+        # The floor plan network has the APs of its floors and its annex.
+        ap_count = _floor_network_ap_count() if net_id == SAMPLE_FLOOR_NETWORK_ID else 4 if is_hub else 2 + idx % 3
         switches = [f"Q2SW-{idx:04d}-{n:04d}" for n in range(1, switch_count + 1)]
         aps = [f"Q2AP-{idx:04d}-{n:04d}" for n in range(1, ap_count + 1)]
         # One branch is down and one is degraded so status colouring is visible.
         site_status = "offline" if idx == 5 else "online"
 
         def add_device(
-            serial: str, model: str, label: str, product: str, unit: int, status: str, _net=net_id, _idx=idx
+            serial: str,
+            model: str,
+            label: str,
+            product: str,
+            unit: int,
+            status: str,
+            position: tuple[float | None, float | None] | None = None,
+            _net=net_id,
+            _idx=idx,
         ) -> None:
             lan_ip = f"10.{_idx}.0.{unit}"
             devices.append(
@@ -322,6 +348,7 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
                     "tags": ["sample"],
                     "address": f"{100 + _idx} Main St",
                 }
+                | ({"lat": position[0], "lng": position[1]} if position else {})
             )
             statuses.append(
                 {
@@ -352,8 +379,10 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
         for n, serial in enumerate(switches, start=1):
             status = "alerting" if (idx == 3 and n == 1) else site_status
             add_device(serial, "MS390-48" if is_hub else "MS120-24P", f"{name}-SW{n}", "switch", 10 + n, status)
+        # Where each AP is on the map, as the live device list carries it.
+        positions = _sample_ap_positions(net_id)
         for n, serial in enumerate(aps, start=1):
-            add_device(serial, "MR46", f"{name}-AP{n}", "wireless", 50 + n, site_status)
+            add_device(serial, "MR46", f"{name}-AP{n}", "wireless", 50 + n, site_status, positions[n])
 
         links = [_link(mx, "3", switches[0], "24")]
         for n in range(1, len(switches)):
@@ -679,3 +708,277 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
         "stats": {"requests": 0, "retries": 0, "rate_limited": 0},
         "options": {"sample": True},
     }
+
+
+# ── Floor plans (AP planner import) ───────────────────────────────────────────
+
+# The network with floor plans: the first hub of ``build_sample_raw``.
+SAMPLE_FLOOR_NETWORK_ID = "N_1000"
+# An invented spot for the invented building (open farmland).
+_SITE_CENTER = (40.0, -100.0)
+# Each floor: id, name, number, meters across and down, rotation (degrees
+# counter-clockwise), center offset east/north in meters, and its APs
+# (number, x_pct, y_pct) on the drawing.
+_SAMPLE_FLOORS = (
+    (
+        "fp_sample_0001",
+        "Ground Floor",
+        0,
+        60.0,
+        30.0,
+        12.0,
+        (0.0, 0.0),
+        ((1, 0.15, 0.30), (2, 0.50, 0.25), (3, 0.82, 0.70)),
+    ),
+    (
+        "fp_sample_0002",
+        "First Floor",
+        1,
+        60.0,
+        30.0,
+        12.0,
+        (0.0, 0.0),
+        ((4, 0.20, 0.55), (5, 0.55, 0.40), (6, 0.85, 0.30)),
+    ),
+)
+# APs in an annex with no floor plan: on a line, the middle one halfway
+# (an annex 40 m by 20 m, 90 m east of the main building).
+_ANNEX = (40.0, 20.0, 0.0, (90.0, 0.0), ((7, 0.20, 0.50), (8, 0.80, 0.50), (9, 0.50, 0.50)))
+_IMAGE_PX_PER_M = 20
+# The networks with no floor plan: an invented spot each (index 1 is the
+# second hub, then the branches in ``_BRANCH_CITIES`` order), a building
+# 30 m by 15 m there, and where on it the network's APs are (x_pct, y_pct),
+# the first two far apart: the anchors of a calibration.
+_OTHER_SITE_CENTERS = (
+    (41.0, -96.0), (33.7, -84.4), (42.4, -71.1), (41.9, -87.6), (32.8, -96.8), (39.7, -105.0),
+    (29.8, -95.4), (25.8, -80.2), (36.2, -86.8), (33.4, -112.1), (45.5, -122.7), (35.8, -78.6),
+    (47.6, -122.3), (28.0, -82.5), (30.3, -97.7), (42.3, -83.0), (41.3, -95.9),
+)  # fmt: skip
+_OTHER_BUILDING = (30.0, 15.0)
+_OTHER_AP_SPOTS = ((0.15, 0.30), (0.85, 0.70), (0.50, 0.25), (0.50, 0.80))
+
+
+def _floor_network_ap_count() -> int:
+    return sum(len(floor[-1]) for floor in _SAMPLE_FLOORS) + len(_ANNEX[-1])
+
+
+def _sample_corners(
+    width_m: float,
+    height_m: float,
+    rotation: float,
+    offset: tuple[float, float],
+    center: tuple[float, float] = _SITE_CENTER,
+) -> dict:
+    lat0, lng0 = center
+    theta = math.radians(rotation)
+    across = (math.cos(theta), math.sin(theta))  # the top edge, left to right
+    down = (math.sin(theta), -math.cos(theta))  # the left edge, top to bottom
+
+    def at(fx: float, fy: float) -> dict[str, float]:
+        east = offset[0] + fx * width_m * across[0] + fy * height_m * down[0]
+        north = offset[1] + fx * width_m * across[1] + fy * height_m * down[1]
+        return {
+            "lat": round(lat0 + math.degrees(north / EARTH_RADIUS_M), 8),
+            "lng": round(lng0 + math.degrees(east / (EARTH_RADIUS_M * math.cos(math.radians(lat0)))), 8),
+        }
+
+    return {
+        "top_left": at(-0.5, -0.5),
+        "top_right": at(0.5, -0.5),
+        "bottom_left": at(-0.5, 0.5),
+        "bottom_right": at(0.5, 0.5),
+    }
+
+
+def _sample_ap_positions(network_id: str) -> dict[int, tuple[float | None, float | None]]:
+    """``(lat, lng)`` of the network's sample APs by AP number: on the
+    floors and the annex of ``SAMPLE_FLOOR_NETWORK_ID``, on the network's
+    one building everywhere else. ``build_sample_raw`` puts them on its
+    devices; the floor plan reads copy them from there."""
+    if network_id == SAMPLE_FLOOR_NETWORK_ID:
+        positions: dict[int, tuple[float | None, float | None]] = {}
+        for width_m, height_m, rotation, offset, aps in (*(floor[3:] for floor in _SAMPLE_FLOORS), _ANNEX):
+            corners = _sample_corners(width_m, height_m, rotation, offset)
+            for n, x, y in aps:
+                positions[n] = pct_to_latlng(x, y, corners) or (None, None)
+        return positions
+    center = _OTHER_SITE_CENTERS[int(network_id.removeprefix("N_")) - 1001]
+    corners = _sample_corners(*_OTHER_BUILDING, 0.0, (0.0, 0.0), center)
+    return {n: pct_to_latlng(x, y, corners) or (None, None) for n, (x, y) in enumerate(_OTHER_AP_SPOTS, start=1)}
+
+
+def _sample_network_aps(network_id: str) -> list[dict[str, Any]]:
+    """The access points ``build_sample_raw`` gives the network, in AP
+    number order, in the shape the floor plan reads carry."""
+    keys = ("serial", "name", "mac", "model", "productType", "networkId", "lat", "lng")
+    devices = build_sample_raw(len(_BRANCH_CITIES))["devices"]
+    return [{k: d[k] for k in keys} for d in devices if d["networkId"] == network_id and d["productType"] == "wireless"]
+
+
+def _ap_serial(n: int) -> str:
+    return f"Q2AP-0000-{n:04d}"
+
+
+def _sample_radios(n: int) -> list[dict[str, Any]]:
+    """The radios of AP ``n`` in the organization radio status shape."""
+    radios: list[dict[str, Any]] = [
+        {
+            "band": "2.4",
+            "channel": {"value": (1, 6, 11)[n % 3], "width": 20, "dfs": {"isRadarDetected": False}},
+            "power": {"transmit": 14 + n % 3, "eirp": {"transmit": 18 + n % 3}, "mode": "standard power"},
+            "status": "UP",
+        },
+        {
+            "band": "5",
+            "channel": {"value": (36, 52, 100, 149, 44, 157)[n % 6], "width": 80 if n % 2 else 40},
+            "power": {"transmit": 18 + n % 4},
+            # One AP has its 5 GHz radio turned off.
+            "status": "DOWN_ADMIN" if n == 3 else "UP",
+        },
+    ]
+    if n in (5, 6):
+        radios.append({"band": "6", "channel": {"value": 37 + 16 * (n - 5), "width": 160}, "power": {"transmit": 21}})
+        radios[-1]["status"] = "UP"
+    return radios
+
+
+def _add_sample_network_aps(raw: dict[str, Any], network_id: str, name: str) -> None:
+    """Add the access points ``build_sample_raw`` gives the network (its
+    device list is the one source of them and of their map position),
+    their radios and RF profile."""
+    aps = _sample_network_aps(network_id)
+    for n, device in enumerate(aps, start=1):
+        raw["devices"].append(dict(device))
+        raw["radio_statuses"].append(
+            {
+                "network": {"id": network_id, "name": name},
+                "serial": device["serial"],
+                "lastReportedAt": "2026-01-01T00:00:00Z",
+                "radios": _sample_radios(n),
+            }
+        )
+    if not aps:
+        return
+    raw["rf_profile_assignments"] = [
+        {
+            "items": [
+                {
+                    "serial": device["serial"],
+                    "name": device["name"],
+                    "model": device["model"],
+                    "network": {"id": network_id},
+                    "rfProfile": {"id": "sample-rf-2", "name": "Branch standard"},
+                }
+                for device in aps
+            ],
+            "meta": {"counts": {"items": {"total": len(aps), "remaining": 0}}},
+        }
+    ]
+
+
+def build_sample_floor_plan_raw(network_id: str) -> dict[str, Any]:
+    """The raw reads of one sample network, as ``floor_plans.read_network``
+    gathers them (``network``, ``floor_plans``, ``devices``,
+    ``radio_statuses``, ``rf_profile_assignments``). Only
+    ``SAMPLE_FLOOR_NETWORK_ID`` has floor plans; every other network has
+    the access points of ``build_sample_raw`` (the ones the network picker
+    counts), with a map position and on no floor plan, as a live network
+    without floor plans reads."""
+    names = _network_names(len(_BRANCH_CITIES))
+    try:
+        name = names[int(str(network_id).removeprefix("N_")) - 1000]
+    except ValueError, IndexError:
+        name = str(network_id)
+    raw: dict[str, Any] = {
+        "network": {"id": network_id, "name": name},
+        "floor_plans": [],
+        "devices": [],
+        "radio_statuses": [],
+        "rf_profile_assignments": [],
+    }
+    if network_id != SAMPLE_FLOOR_NETWORK_ID:
+        _add_sample_network_aps(raw, network_id, name)
+        return raw
+    # AP number -> its ``build_sample_raw`` device, map position included.
+    by_number = dict(enumerate(_sample_network_aps(network_id), start=1))
+    for plan_id, plan_name, number, width_m, height_m, rotation, offset, aps in _SAMPLE_FLOORS:
+        corners = _sample_corners(width_m, height_m, rotation, offset)
+        plan_devices = [dict(by_number[n]) for n, _x, _y in aps]
+        raw["floor_plans"].append(
+            {
+                "floorPlanId": plan_id,
+                "name": plan_name,
+                "floorNumber": number,
+                "width": width_m,
+                "height": height_m,
+                "imageUrl": f"https://floorplans.example.com/sample/{plan_id}.svg?signature=sample",
+                "imageExtension": "svg",
+                "topLeftCorner": corners["top_left"],
+                "topRightCorner": corners["top_right"],
+                "bottomLeftCorner": corners["bottom_left"],
+                "bottomRightCorner": corners["bottom_right"],
+                "devices": plan_devices,
+            }
+        )
+    # The annex APs are on no floor plan; the device list has every AP.
+    for n, device in sorted(by_number.items()):
+        raw["devices"].append(device | {"address": "1 Example Way"})
+        raw["radio_statuses"].append(
+            {
+                "network": {"id": network_id, "name": name},
+                "serial": _ap_serial(n),
+                "lastReportedAt": "2026-01-01T00:00:00Z",
+                "radios": _sample_radios(n),
+            }
+        )
+    raw["rf_profile_assignments"] = [
+        {
+            "items": [
+                {
+                    "serial": _ap_serial(n),
+                    "name": f"{name}-AP{n}",
+                    "model": "MR46",
+                    "network": {"id": network_id},
+                    "rfProfile": {"id": "sample-rf-1", "name": "Office high density"},
+                }
+                for n in sorted(by_number)
+            ],
+            "meta": {"counts": {"items": {"total": len(by_number), "remaining": 0}}},
+        }
+    ]
+    return raw
+
+
+def sample_floor_image(floor_plan_id: str) -> tuple[bytes, str] | None:
+    """An invented floor drawing (SVG) for a sample floor plan: the outer
+    walls, a corridor and rooms, at ``_IMAGE_PX_PER_M`` pixels a meter."""
+    plan = next((p for p in _SAMPLE_FLOORS if p[0] == floor_plan_id), None)
+    if plan is None:
+        return None
+    _plan_id, name, number, width_m, height_m, *_rest = plan
+    w, h = int(width_m * _IMAGE_PX_PER_M), int(height_m * _IMAGE_PX_PER_M)
+    corridor_y, corridor_h = int(h * 0.42), int(h * 0.16)
+    rooms = []
+    for i in range(6):
+        x = int(w * i / 6)
+        label_x = x + w // 12
+        rooms.append(f'<rect x="{x}" y="0" width="{w // 6}" height="{corridor_y}" class="room"/>')
+        rooms.append(f'<text x="{label_x}" y="{corridor_y // 2}">{number}.{i + 1:02d}</text>')
+        rooms.append(
+            f'<rect x="{x}" y="{corridor_y + corridor_h}" width="{w // 6}" height="{h - corridor_y - corridor_h}" class="room"/>'
+        )
+        rooms.append(
+            f'<text x="{label_x}" y="{corridor_y + corridor_h + (h - corridor_y - corridor_h) // 2}">{number}.{i + 7:02d}</text>'
+        )
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
+        "<style>.room{fill:#f8fafc;stroke:#64748b;stroke-width:3}"
+        "text{font:600 22px sans-serif;fill:#475569;text-anchor:middle}</style>"
+        f'<rect x="0" y="0" width="{w}" height="{h}" fill="#ffffff"/>'
+        + "".join(rooms)
+        + f'<rect x="0" y="{corridor_y}" width="{w}" height="{corridor_h}" fill="#e2e8f0"/>'
+        f'<text x="{w // 2}" y="{corridor_y + corridor_h // 2 + 8}">{name} (sample)</text>'
+        f'<rect x="1.5" y="1.5" width="{w - 3}" height="{h - 3}" fill="none" stroke="#0f172a" stroke-width="6"/>'
+        "</svg>"
+    )
+    return svg.encode("utf-8"), "image/svg+xml"

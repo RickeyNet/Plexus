@@ -71,6 +71,7 @@ const ROUTE_TO_PAGE: Record<string, PageKey> = {
   '/network-tools/traffic': 'networkTools',
   '/network-tools/reachability': 'networkTools',
   '/network-tools/summarize': 'networkTools',
+  '/network-tools/ap-planner': 'networkTools',
   '/federation': 'federation',
   '/floor-plan': 'floorPlan',
   '/lab': 'lab',

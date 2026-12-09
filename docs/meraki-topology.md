@@ -441,6 +441,11 @@ Meraki has no API for an appliance's live routing table, so the *Effective
 routes (derived)* table is assembled from the sources above and labelled as
 derived.
 
+The [AP planner](ap-planner.md) import reads one network's floor plans, AP
+map positions and radios when you start it, not during collection; its
+Dashboard API reads and scopes are listed under
+[Dashboard API reads](ap-planner.md#dashboard-api-reads).
+
 ### SSH and SNMP data
 
 Meraki hardware is cloud-managed and has no CLI, so SSH and SNMP cannot be

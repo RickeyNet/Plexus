@@ -13,6 +13,7 @@
 ## netcontrol/static/frontend/src/api/
 
 - `adminUpdates.ts`: exports UpdateChannel, UpdatesConfig, UpdateAnnouncement, CurrentVersion, isSameVersion, formatVersion, CheckResult, UpdatesStatus, useUpdatesStatus, useUpdatesConfig (+13)
+- `apPlanner.ts`: Wi-Fi AP planner (Network Tools > AP Planner): access points placed on the floor plans of /api/geo (the same sites, floors and images as Fl…
 - `audit.ts`: exports AuditSeverity, AuditRunSummary, AuditSchedule, AuditSchedulePayload, AuditFinding, useAuditRuns, useAuditFindings, useTriggerAuditRun, useAuditSchedules, useCreateAuditSchedule (+9)
 - `auth.ts`: exports AuthStatus, ObjectScopeStatus, SsoMethodStatus, SsoProtocol, SsoStatus, SsoMethod, enabledSsoMethods, SSO_ERROR_MESSAGES, ssoErrorMessage, ssoLoginHref (+11)
 - `bulkImport.ts`: Bulk import API: preview and commit an import (multipart form), and the template download URL.
@@ -25,7 +26,7 @@
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…
-- `dashboard.ts`: exports DashboardStats, DashboardGroup, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology, DashboardResponse (+38)
+- `dashboard.ts`: exports DashboardStats, DashboardGroup, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology, DashboardResponse (+39)
 - `dcim.ts`: Physical DCIM under /api/dcim: rack roles, racks, reservations, patch panel ports, modules, power panels / feeds / ports / outlets (one set…
 - `deployments.ts`: exports DeploymentStatus, DeploymentSummary, ApprovalStatus, Deployment, DeploymentCheckpoint, DeploymentSnapshot, DeploymentDetail, DeploymentJobStartResult, DeploymentCreatePayload, DeploymentDriftEvent (+21)
 - `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+27)
@@ -34,7 +35,7 @@
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.
 - `exportTemplates.ts`: Export templates: Jinja2 templates that render the objects of one type (hosts, IPAM prefixes and IP addresses, VLANs, circuits, sites) into…
 - `federation.ts`: exports FederationPeer, FederationOverviewTotals, FederationPeerDetail, FederationOverview, FederationPeerInput, FederationTestResult, useFederationPeers, useFederationOverview, useCreateFederationPeer, useUpdateFederationPeer (+3)
-- `floorPlan.ts`: exports GeoFloor, GeoSiteSummary, GeoSiteRow, GeoSite, FloorPlacement, SiteInput, FloorInput, floorImageUrl, useGeoOverview, useGeoSites (+9)
+- `floorPlan.ts`: exports GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput, floorImageUrl (+11)
 - `gitSources.ts`: Git data sources (admin only): repositories templates, playbooks and config contexts sync from.
 - `graphTemplates.ts`: exports GraphScope, GraphTemplateItem, GraphTemplateItemPayload, GraphTemplate, GraphTemplatePayload, HostTemplateGraphLink, HostTemplate, HostTemplatePayload, GraphTreeNodeType, GraphTreeNode (+28)
 - `hardware.ts`: Hardware components of a device (chassis, stack members, supervisors, line cards and other modules, power supplies, fans, transceivers) wit…

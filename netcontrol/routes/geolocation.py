@@ -10,10 +10,7 @@ placed or removed when the host is writable.
 
 from __future__ import annotations
 
-import asyncio
-import hashlib
 import os
-import re
 
 import routes.database as db
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -21,6 +18,18 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
+from netcontrol.floor_images import (
+    ALLOWED_CONTENT_TYPES,
+    MAX_IMAGE_BYTES as _MAX_IMAGE_BYTES,
+    TOO_LARGE,
+    UNSUPPORTED_TYPE,
+    FloorImageError,
+    content_type_of,
+    image_path,
+    media_type_for,
+    remove_floor_image,
+    save_floor_image,
+)
 from netcontrol.object_scope import (
     filter_rows,
     group_filter,
@@ -53,18 +62,10 @@ async def _geo_audit(request: Request, action: str, detail: str) -> None:
     await _audit("geolocation", action, user=user, detail=detail, correlation_id=_corr_id(request))
 
 
-# ── Floor plan image storage ─────────────────────────────────────────────────
-# Images are stored in a directory outside the web-served static tree and
-# served via the /api/geo/floors/{id}/image endpoint to prevent path traversal.
-
-_DEFAULT_IMAGE_DIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    "floor_plans",
-)
-_IMAGE_DIR = os.getenv("GEO_FLOOR_PLAN_DIR", _DEFAULT_IMAGE_DIR)
-
-_ALLOWED_CONTENT_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp", "image/svg+xml"}
-_MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB
+# Floor plan images are stored by ``netcontrol.floor_images`` (outside the
+# web-served static tree) and served by /api/geo/floors/{id}/image;
+# ``_MAX_IMAGE_BYTES`` is also the body limit of the upload route
+# (``netcontrol/body_limit.py``).
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -140,8 +141,17 @@ class GeoFloorCreate(BaseModel):
 
 
 class GeoFloorUpdate(BaseModel):
+    """A key left out keeps its value. ``width_m`` / ``height_m``: the
+    floor's size in meters, ``null`` clears it. ``image_width`` /
+    ``image_height``: the image's natural size in pixels (the planner
+    sends it when it loads the image)."""
+
     name: str | None = Field(default=None, min_length=1, max_length=200)
     floor_number: int | None = None
+    width_m: float | None = Field(default=None, gt=0, le=100000)
+    height_m: float | None = Field(default=None, gt=0, le=100000)
+    image_width: int | None = Field(default=None, gt=0, le=100000)
+    image_height: int | None = Field(default=None, gt=0, le=100000)
 
 
 class GeoPlacementUpsert(BaseModel):
@@ -230,7 +240,10 @@ async def create_geo_site_api(body: GeoSiteCreate, request: Request):
 async def get_geo_site_api(site_id: int, request: Request = None):  # type: ignore[assignment]
     site = await _require_site(request, site_id)
     floors = await db.list_geo_floors(site_id)
-    return {**site, "floors": floors}
+    # Imported here: geo_aps imports this module.
+    from netcontrol.routes.geo_aps import site_ap_sources
+
+    return {**site, "floors": floors, "ap_sources": await site_ap_sources(request, site_id)}
 
 
 @router.put("/api/geo/sites/{site_id}")
@@ -261,7 +274,7 @@ async def delete_geo_site_api(site_id: int, request: Request):
     # Clean up floor plan images for all floors in this site
     floors = await db.list_geo_floors(site_id)
     for floor in floors:
-        _remove_floor_image(floor.get("image_filename"))
+        remove_floor_image(floor.get("image_filename"))
     await db.delete_geo_site(site_id)
     await _geo_audit(request, "geo_site_delete", f"Deleted site '{existing.get('name')}'")
     return {"ok": True}
@@ -298,6 +311,10 @@ async def get_geo_floor_api(floor_id: int, request: Request = None):  # type: ig
 async def update_geo_floor_api(floor_id: int, body: GeoFloorUpdate, request: Request):
     await _require_floor(request, floor_id, write=True)
     updates = body.model_dump(exclude_none=True)
+    # An explicit null clears the floor's size.
+    updates.update(
+        {k: None for k in ("width_m", "height_m") if k in body.model_fields_set and getattr(body, k) is None}
+    )
     try:
         updated = await db.update_geo_floor(floor_id, **updates)
     except ValueError as exc:
@@ -310,30 +327,18 @@ async def update_geo_floor_api(floor_id: int, body: GeoFloorUpdate, request: Req
 @scoped("floor")
 async def delete_geo_floor_api(floor_id: int, request: Request):
     floor = await _require_floor(request, floor_id, write=True)
-    _remove_floor_image(floor.get("image_filename"))
+    remove_floor_image(floor.get("image_filename"))
     await db.delete_geo_floor(floor_id)
+    # Its APs went with it: the AP planner's alert of the site may be over
+    # (imported here: geo_aps imports this module).
+    from netcontrol.ap_planner import resolve_new_ap_alert
+
+    await resolve_new_ap_alert(int(floor["site_id"]))
     await _geo_audit(request, "geo_floor_delete", f"Deleted floor id={floor_id}")
     return {"ok": True}
 
 
 # ── Floor plan image upload / download ───────────────────────────────────────
-
-
-def _floor_image_path(filename: str) -> str:
-    """Return the safe absolute path for a floor plan image filename."""
-    safe = os.path.basename(filename)
-    return os.path.realpath(os.path.join(_IMAGE_DIR, safe))
-
-
-def _remove_floor_image(filename: str | None) -> None:
-    if not filename:
-        return
-    try:
-        path = _floor_image_path(filename)
-        if os.path.isfile(path):
-            os.remove(path)
-    except Exception as exc:
-        LOGGER.debug("geo: failed to remove floor image %s: %s", filename, exc)
 
 
 @router.post("/api/geo/floors/{floor_id}/image", openapi_extra=FILE_UPLOAD_OPENAPI)
@@ -347,23 +352,10 @@ async def upload_floor_image_api(floor_id: int, request: Request):
 
 
 async def _store_floor_image(request: Request, floor_id: int, floor: dict, file: UploadFile) -> dict:
-    content_type = (file.content_type or "").split(";")[0].strip()
-    if content_type not in _ALLOWED_CONTENT_TYPES:
-        raise HTTPException(400, "Unsupported image type - use JPEG, PNG, GIF, WebP, or SVG")
-
-    # Derive a safe extension from content type
-    _ext_map = {
-        "image/jpeg": ".jpg",
-        "image/png": ".png",
-        "image/gif": ".gif",
-        "image/webp": ".webp",
-        "image/svg+xml": ".svg",
-    }
-    ext = _ext_map.get(content_type, ".bin")
-
-    os.makedirs(_IMAGE_DIR, exist_ok=True)
-
-    # Read, enforce size limit, and compute hash for filename uniqueness
+    content_type = content_type_of(file.content_type)
+    if content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(400, UNSUPPORTED_TYPE)
+    # Read with the size limit before anything is written.
     chunks = []
     total = 0
     while True:
@@ -372,32 +364,12 @@ async def _store_floor_image(request: Request, floor_id: int, floor: dict, file:
             break
         total += len(chunk)
         if total > _MAX_IMAGE_BYTES:
-            raise HTTPException(413, "Image exceeds 20 MB limit")
+            raise HTTPException(413, TOO_LARGE)
         chunks.append(chunk)
-    data = b"".join(chunks)
-
-    digest = hashlib.sha256(data).hexdigest()[:16]
-    filename = f"floor_{floor_id}_{digest}{ext}"
-    dest = _floor_image_path(filename)
-
-    # Confirm path is confined to the image directory
-    if not dest.startswith(os.path.realpath(_IMAGE_DIR)):
-        raise HTTPException(400, "Invalid filename")
-
-    # Remove old image if different
-    old_filename = floor.get("image_filename")
-    if old_filename and old_filename != filename:
-        _remove_floor_image(old_filename)
-
-    # Write off the event loop: floor-plan images can be up to ~20 MB and a
-    # synchronous write blocks every other request for its duration.
-    def _write_image() -> None:
-        with open(dest, "wb") as f:
-            f.write(data)
-
-    await asyncio.to_thread(_write_image)
-
-    await db.update_geo_floor(floor_id, image_filename=filename)
+    try:
+        filename = await save_floor_image(floor_id, b"".join(chunks), content_type, floor.get("image_filename"))
+    except FloorImageError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
     await _geo_audit(request, "geo_floor_image_upload", f"Uploaded floor plan for floor id={floor_id}")
     return {"ok": True, "filename": filename}
 
@@ -409,23 +381,13 @@ async def get_floor_image_api(floor_id: int, request: Request = None):  # type: 
     filename = floor.get("image_filename")
     if not filename:
         raise HTTPException(404, "No floor plan image uploaded")
-    path = _floor_image_path(filename)
+    path = image_path(filename)
     if not os.path.isfile(path):
         raise HTTPException(404, "Floor plan image file not found")
 
-    # Derive media type from extension
-    ext = os.path.splitext(filename)[1].lower()
-    _media_map = {
-        ".jpg": "image/jpeg",
-        ".jpeg": "image/jpeg",
-        ".png": "image/png",
-        ".gif": "image/gif",
-        ".webp": "image/webp",
-        ".svg": "image/svg+xml",
-    }
-    media_type = _media_map.get(ext, "application/octet-stream")
+    media_type = media_type_for(filename)
     headers = None
-    if ext == ".svg":
+    if media_type == "image/svg+xml":
         # An uploaded SVG can carry inline <script>; when opened directly as a
         # top-level document that script would run in the app origin (stored
         # XSS). A restrictive CSP with `sandbox` (no allow-scripts) neutralizes

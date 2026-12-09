@@ -29,11 +29,13 @@ from routes.db.inventory import group_ids_condition
 __all__ = [
     "list_geo_sites",
     "get_geo_site",
+    "get_geo_site_by_name",
     "create_geo_site",
     "update_geo_site",
     "delete_geo_site",
     "list_geo_floors",
     "get_geo_floor",
+    "get_geo_floor_by_vendor_ref",
     "create_geo_floor",
     "update_geo_floor",
     "delete_geo_floor",
@@ -105,6 +107,16 @@ async def get_geo_site(site_id: int) -> dict:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute("SELECT * FROM geo_sites WHERE id = ?", (site_id,))
+        return row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
+async def get_geo_site_by_name(name: str) -> dict | None:
+    """The site named exactly ``name`` (names are unique), or ``None``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT * FROM geo_sites WHERE name = ?", (name,))
         return row_to_dict(await cursor.fetchone())
     finally:
         await db.close()
@@ -186,12 +198,54 @@ async def delete_geo_site(site_id: int) -> bool:
         await db.close()
 
 
+# A floor row as the API hands it out: its columns, ``ap_count`` (AP planner
+# placements, migration 0183), ``georeferenced`` (its four corners are
+# known), ``vendor`` (``meraki`` for a floor a floor plan import made),
+# ``vendor_source`` (the source and network that import read, to run it
+# again) and ``corners`` decoded.
+_FLOOR_SELECT = """SELECT f.*,
+                          (SELECT COUNT(*) FROM geo_ap_placements a WHERE a.floor_id = f.id) AS ap_count
+                   FROM geo_floors f"""
+# The columns of a floor a write may clear (set to NULL).
+_FLOOR_NULLABLE = frozenset({"width_m", "height_m", "corners", "vendor_ref"})
+
+
+def _floor_row(row) -> dict | None:
+    floor = row_to_dict(row)
+    if floor is None:
+        return None
+    corners = floor.get("corners")
+    try:
+        floor["corners"] = json.loads(corners) if corners else None
+    except TypeError, ValueError:
+        floor["corners"] = None
+    floor["georeferenced"] = isinstance(floor["corners"], dict)
+    # ``<vendor>:<source id>:<network id>:<floor plan id>`` (netcontrol/ap_planner.py).
+    parts = str(floor.get("vendor_ref") or "").split(":")
+    floor["vendor"] = parts[0] if len(parts) > 1 and parts[0] else None
+    floor["vendor_source"] = (
+        {"org_ref": int(parts[1]), "network_id": parts[2]}
+        if len(parts) == 4 and parts[1].isdigit() and parts[2]
+        else None
+    )
+    floor["ap_count"] = int(floor.get("ap_count") or 0)
+    return floor
+
+
+def _floor_value(key: str, value):
+    """A floor column value to bind: ``corners`` as JSON text."""
+    if key == "corners" and value is not None and not isinstance(value, str):
+        return json.dumps(value, separators=(",", ":"))
+    return value
+
+
 async def list_geo_floors(site_id: int) -> list:
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             """SELECT f.*,
-                      COUNT(p.id) AS placed_device_count
+                      COUNT(p.id) AS placed_device_count,
+                      (SELECT COUNT(*) FROM geo_ap_placements a WHERE a.floor_id = f.id) AS ap_count
                FROM geo_floors f
                LEFT JOIN geo_placements p ON p.floor_id = f.id
                WHERE f.site_id = ?
@@ -199,7 +253,7 @@ async def list_geo_floors(site_id: int) -> list:
                ORDER BY f.floor_number, f.name""",
             (site_id,),
         )
-        return rows_to_list(await cursor.fetchall())
+        return [_floor_row(r) for r in await cursor.fetchall()]
     finally:
         await db.close()
 
@@ -207,24 +261,44 @@ async def list_geo_floors(site_id: int) -> list:
 async def get_geo_floor(floor_id: int) -> dict | None:
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute("SELECT * FROM geo_floors WHERE id = ?", (floor_id,))
-        return row_to_dict(await cursor.fetchone())
+        cursor = await db.execute(f"{_FLOOR_SELECT} WHERE f.id = ?", (floor_id,))  # nosec B608 - constant SQL
+        return _floor_row(await cursor.fetchone())
     finally:
         await db.close()
 
 
-async def create_geo_floor(site_id: int, name: str, floor_number: int = 0) -> dict:
+async def get_geo_floor_by_vendor_ref(vendor_ref: str) -> dict | None:
+    """The floor a floor plan import made for ``vendor_ref``
+    (``meraki:<source id>:<network id>:<floor plan id>``), or ``None``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(f"{_FLOOR_SELECT} WHERE f.vendor_ref = ?", (vendor_ref,))  # nosec B608 - constant SQL
+        return _floor_row(await cursor.fetchone())
+    finally:
+        await db.close()
+
+
+async def create_geo_floor(
+    site_id: int,
+    name: str,
+    floor_number: int = 0,
+    *,
+    width_m: float | None = None,
+    height_m: float | None = None,
+    corners: dict | None = None,
+    vendor_ref: str | None = None,
+) -> dict:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """INSERT INTO geo_floors (site_id, name, floor_number)
-               VALUES (?, ?, ?)""",
-            (site_id, name, floor_number),
+            """INSERT INTO geo_floors (site_id, name, floor_number, width_m, height_m, corners, vendor_ref)
+               VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (site_id, name, floor_number, width_m, height_m, _floor_value("corners", corners), vendor_ref),
         )
         await db.commit()
         floor_id = cursor.lastrowid
-        cursor2 = await db.execute("SELECT * FROM geo_floors WHERE id = ?", (floor_id,))
-        return row_to_dict(await cursor2.fetchone())
+        cursor2 = await db.execute(f"{_FLOOR_SELECT} WHERE f.id = ?", (floor_id,))  # nosec B608 - constant SQL
+        return _floor_row(await cursor2.fetchone())
     except Exception as exc:
         await db.rollback()
         if _is_unique_violation(exc):
@@ -235,8 +309,23 @@ async def create_geo_floor(site_id: int, name: str, floor_number: int = 0) -> di
 
 
 async def update_geo_floor(floor_id: int, **kwargs) -> dict | None:
-    allowed = {"name", "floor_number", "image_filename", "image_width", "image_height"}
-    updates = {k: v for k, v in kwargs.items() if k in allowed and v is not None}
+    """Set the given columns; ``None`` leaves a column as it is, except
+    ``width_m``, ``height_m``, ``corners`` and ``vendor_ref``, which it
+    clears."""
+    allowed = {
+        "name",
+        "floor_number",
+        "image_filename",
+        "image_width",
+        "image_height",
+        "width_m",
+        "height_m",
+        "corners",
+        "vendor_ref",
+    }
+    updates = {
+        k: _floor_value(k, v) for k, v in kwargs.items() if k in allowed and (v is not None or k in _FLOOR_NULLABLE)
+    }
     if not updates:
         return await get_geo_floor(floor_id)
     set_exprs = [f"{k} = ?" for k in updates]
@@ -247,8 +336,8 @@ async def update_geo_floor(floor_id: int, **kwargs) -> dict | None:
     try:
         await db.execute(sql, params)
         await db.commit()
-        cursor = await db.execute("SELECT * FROM geo_floors WHERE id = ?", (floor_id,))
-        return row_to_dict(await cursor.fetchone())
+        cursor = await db.execute(f"{_FLOOR_SELECT} WHERE f.id = ?", (floor_id,))  # nosec B608 - constant SQL
+        return _floor_row(await cursor.fetchone())
     except Exception as exc:
         await db.rollback()
         if _is_unique_violation(exc):

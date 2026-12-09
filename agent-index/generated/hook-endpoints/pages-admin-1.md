@@ -29,12 +29,6 @@ Modules imported mostly by `pages-admin` files (part 1 of 3). Each exported `src
 - `useDeleteChatJobPreset`: `DELETE /api/admin/chatops/presets/{id}` → `netcontrol/routes/chatops.py:chatops_delete_preset` · used by `pages/Settings/ChatOpsPresets.tsx`
 - `useChatCommandLog`: `GET /api/admin/chatops/log` → `netcontrol/routes/chatops.py:chatops_command_log` · used by `pages/Settings/ChatOpsLog.tsx`
 
-## netcontrol/static/frontend/src/api/client.ts
-
-- Request helpers (the URL comes from the caller): `apiRequest`
-- `isSessionExpired`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-- `refreshCsrfToken`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status`
-
 ## netcontrol/static/frontend/src/api/exportTemplates.ts
 
 - `useExportTemplates`: `GET /api/export-templates` → `netcontrol/routes/export_templates.py:list_templates` · used by `components/ExportTemplatesMenu.tsx`, `pages/Settings/ExportTemplatesTab.tsx`

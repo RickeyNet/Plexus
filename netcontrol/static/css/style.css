@@ -6212,3 +6212,390 @@ code {
     .side-nav-select { display: block; }
     .side-nav:has(.side-nav-select) .side-nav-list { display: none; }
 }
+
+/* ── Network Tools > AP Planner (pages/NetworkTools/ApPlanner) ──────────────
+   The floor image with an AP layer on top (positions are 0..1 of the
+   displayed image), a side panel with the AP editor or the floor's AP list,
+   the tray of APs not placed yet, and the coverage / channel legends.
+   Status and channel colors come in through --ap-ring and --ap-fill. */
+.ap-planner-toolbar {
+    margin-bottom: 0;
+}
+
+.ap-scale-readout {
+    font-size: var(--text-sm);
+}
+
+.ap-empty-actions {
+    justify-content: center;
+    margin-bottom: 0;
+}
+
+.ap-planner-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
+    gap: var(--space-4);
+    align-items: start;
+}
+
+.ap-planner-main {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.ap-planner-stage {
+    overflow: auto;
+    max-height: calc(100vh - 16rem);
+    min-height: 12rem;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+
+.ap-planner-side {
+    position: sticky;
+    top: var(--space-4);
+    max-height: calc(100vh - 8rem);
+    overflow: auto;
+}
+
+@media (max-width: 1000px) {
+    .ap-planner-body {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .ap-planner-side {
+        position: static;
+        max-height: none;
+    }
+}
+
+.ap-side-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.ap-side-title {
+    margin: 0;
+    font-size: var(--text-md);
+    overflow-wrap: anywhere;
+}
+
+.ap-side-subtitle {
+    margin: var(--space-2) 0 0;
+    font-size: var(--text-base);
+}
+
+/* The image and its overlays share one box the size of the displayed image. */
+.ap-floor {
+    position: relative;
+    width: fit-content;
+}
+
+.ap-floor-image {
+    display: block;
+    max-width: 100%;
+    user-select: none;
+    -webkit-user-drag: none;
+}
+
+.ap-coverage,
+.ap-conflict-lines,
+.ap-scale-line {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.ap-conflict-lines line {
+    stroke: var(--danger);
+    stroke-width: 2;
+    stroke-dasharray: 6 4;
+}
+
+.ap-scale-line line {
+    stroke: var(--primary);
+    stroke-width: 2;
+}
+
+.ap-scale-point {
+    position: absolute;
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 2px solid var(--primary);
+    border-radius: 50%;
+    background: var(--card-bg);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+}
+
+.ap-layer {
+    position: absolute;
+    inset: 0;
+}
+
+.ap-layer.is-picking {
+    cursor: crosshair;
+}
+
+.ap-layer.is-picking .ap-icon {
+    pointer-events: none;
+}
+
+/* One AP: a ringed circle centred on its position, the name under it, the
+   band's planned channel top right and a lock bottom right. */
+.ap-icon {
+    --ap-ring: var(--text-muted);
+    --ap-fill: var(--card-bg);
+    position: absolute;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    transform: translate(-50%, -0.875rem);
+    cursor: pointer;
+    touch-action: none;
+    user-select: none;
+}
+
+.ap-icon.is-draggable {
+    cursor: grab;
+}
+
+.ap-icon.is-dragging {
+    cursor: grabbing;
+    z-index: 2;
+}
+
+.ap-icon-dot {
+    width: 1.75rem;
+    height: 1.75rem;
+    border: 3px solid var(--ap-ring);
+    border-radius: 50%;
+    background: var(--ap-fill);
+    box-shadow: var(--shadow);
+}
+
+.ap-icon.is-selected {
+    z-index: 1;
+}
+
+.ap-icon.is-selected .ap-icon-dot {
+    box-shadow: 0 0 0 3px var(--primary), var(--shadow);
+}
+
+.ap-icon-label {
+    max-width: 8rem;
+    margin-top: 0.125rem;
+    padding: 0 var(--space-1);
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--card-bg);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.ap-icon-channel {
+    position: absolute;
+    top: -0.375rem;
+    left: calc(50% + 0.5rem);
+    min-width: 1.125rem;
+    padding: 0 0.2rem;
+    border-radius: var(--radius-pill);
+    background: var(--primary);
+    color: var(--on-primary);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1.125rem;
+    text-align: center;
+}
+
+.ap-icon-lock {
+    position: absolute;
+    top: 1.125rem;
+    left: calc(50% + 0.5rem);
+    width: 0.75rem;
+    height: 0.75rem;
+    padding: 1px;
+    border-radius: 50%;
+    background: var(--card-bg);
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 2.5;
+}
+
+.ap-status-dot {
+    display: inline-block;
+    flex: none;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    vertical-align: middle;
+}
+
+/* APs without a position: drag a chip onto the plan. */
+.ap-tray {
+    padding: var(--space-3);
+    border: 1px dashed var(--border);
+    border-radius: var(--radius-lg);
+}
+
+.ap-tray-title {
+    margin-bottom: var(--space-2);
+    font-size: var(--text-sm);
+    font-weight: 600;
+}
+
+.ap-tray-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.ap-tray-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--target-min);
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    background: var(--card-bg);
+    color: var(--text);
+    font: inherit;
+    font-size: var(--text-sm);
+    cursor: grab;
+}
+
+.ap-tray-chip:hover {
+    border-color: var(--primary);
+}
+
+.ap-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-4);
+    font-size: var(--text-sm);
+}
+
+.ap-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+}
+
+.ap-legend-swatch {
+    width: 0.875rem;
+    height: 0.875rem;
+    border-radius: var(--radius-sm);
+    opacity: 0.8;
+}
+
+.ap-legend-note {
+    flex-basis: 100%;
+    margin-top: 0;
+}
+
+/* AP editor: one inset block per band. */
+.ap-position {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+}
+
+.ap-radio-row {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+}
+
+.ap-radio-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+}
+
+.ap-radio-head .form-check {
+    min-height: 0;
+}
+
+.ap-radio-fields {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+}
+
+.ap-radio-fields .form-group {
+    margin-bottom: 0;
+}
+
+.ap-radio-observed {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+}
+
+.ap-editor-actions {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: var(--space-3);
+}
+
+.ap-conflict-list,
+.ap-summary-list {
+    margin: 0;
+    padding-left: var(--space-4);
+    font-size: var(--text-sm);
+}
+
+.ap-conflict-list li + li,
+.ap-summary-list li + li {
+    margin-top: var(--space-1);
+}
+
+/* AP Planner: APs that need a location ("New" from Meraki) and the Meraki sync dialog */
+.ap-icon.is-new .ap-icon-dot {
+    outline: 2px dashed var(--warning);
+    outline-offset: 2px;
+}
+
+.ap-icon-new {
+    position: absolute;
+    top: -0.375rem;
+    right: calc(50% + 0.5rem);
+    padding: 0 0.25rem;
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-pill);
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 0.625rem;
+    font-weight: 700;
+    line-height: 1rem;
+}
+
+.ap-source-card .ap-side-head {
+    align-items: baseline;
+}
+
+.ap-source-status {
+    font-size: var(--text-sm);
+}

@@ -570,6 +570,18 @@ async def _software_changed() -> None:
     await refresh_after_collection()
 
 
+def _floor_plans_changed(org: dict) -> None:
+    """A Meraki collection was stored: the AP planner imports again the
+    networks of the source set to auto-sync (``ap_planner.start_auto_sync``,
+    a supervised task started here; never raises, never waits)."""
+    try:
+        from netcontrol.ap_planner import start_auto_sync
+
+        start_auto_sync(org)
+    except Exception as exc:  # noqa: BLE001 - the collection never depends on the AP planner
+        LOGGER.warning("AP planner auto-sync not started: %s", type(exc).__name__)
+
+
 async def _availability_changed(provider: str, org_ref: int, snapshot: dict, snapshot_ref: str) -> None:
     """A collection was stored: record the availability of what it reports
     (``netcontrol.routes.topology_availability``). Best-effort; never raises."""
@@ -1517,6 +1529,8 @@ async def _store_snapshot(org: dict, snapshot: dict, *, user: str, started: floa
     _topology_changed()
     await _software_changed()
     await _availability_changed(_provider_of(org), org["id"], snapshot, f"snapshot:{snapshot_id}")
+    if _provider_of(org) == PROVIDER_MERAKI:
+        _floor_plans_changed(org)
     return {
         "snapshot_id": snapshot_id,
         "summary": snapshot.get("summary") or {},

@@ -78,6 +78,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
             ("Export-Templates", "docs/export-templates.md"),
             ("IPAM", "docs/ipam.md"),
             ("Floor-Plan", "docs/floor-plan.md"),
+            ("AP-Planner", "docs/ap-planner.md"),
             ("Network-Tools", "docs/network-tools.md"),
         ],
     ),

@@ -4,28 +4,69 @@
 
 Tables from d to h (part 3 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `geo_floors`
+
+- Created in: base schema, 0020_add_geolocation_tables
+- Queries (23):
+  - `routes/db/geolocation.py` (10): `_scoped_geo_sites`, `create_geo_floor`, `delete_geo_floor` (+7)
+  - `routes/db/dcim.py` (8): `_check_floor`, `_delete`, `_merged` (+5)
+  - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `list_pending_geo_aps`, `resolve_geo_ap_alert`
+  - `routes/db/object_scope.py`: `get_group_scope_keys`
+  - `routes/db/organization.py`: `get_location_tree`
+- Callers (66 in 13 files):
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+  - `netcontrol/routes/geolocation.py` (9): `_readable_sites`, `_require_floor`, `create_geo_floor_api` (+6)
+  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
+  - `netcontrol/ap_planner.py` (6): `_new_floor`, `_update_floor`, `alert_new_aps` (+3)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
+  - (+7 files)
+- Routes (34): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+28)
+- Requested by (28): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+22)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_csrf_session_binding.py` (+9)
+
+## `geo_placements`
+
+- Created in: base schema, 0020_add_geolocation_tables
+- Queries (9):
+  - `routes/db/geolocation.py` (7): `_scoped_geo_sites`, `delete_geo_placement`, `get_geo_overview` (+4)
+  - `routes/db/object_scope.py`: `get_group_scope_keys`
+  - `routes/db/organization.py`: `get_location_tree`
+- Callers (20 in 8 files):
+  - `netcontrol/ap_planner.py`: `apply_network`
+  - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/object_scope.py`: `ObjectScope.reach`
+  - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
+  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `delete_floor_placement_api`, `delete_geo_site_api` (+4)
+  - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
+  - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
+- Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `DELETE /api/geo/sites/{site_id}` (+3)
+- Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useFloorPlacements`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSite`, `api/floorPlan.ts:useUpsertFloorPlacement` (+3)
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_sync_framework.py`
+
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (33):
+- Queries (35):
   - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
-  - `routes/db/geolocation.py` (7): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+4)
+  - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
   - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
   - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
-  - (+2 files)
-- Callers (83 in 15 files):
+  - (+3 files)
+- Callers (88 in 17 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
   - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
   - `netcontrol/routes/device_model.py` (6): `attach_device_data`, `delete_component_template`, `get_component_template` (+3)
   - `netcontrol/routes/geolocation.py` (6): `_readable_sites`, `_require_site`, `create_geo_site_api` (+3)
-  - (+9 files)
-- Routes (41): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+35)
-- Requested by (23): `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces`, `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:usePlaceHost` (+17)
-- Candidate tests: `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_network_objects_db.py`, `tests/test_object_scope_features.py`, `tests/test_organization.py`, `tests/test_validation_rules.py` (+22)
+  - (+11 files)
+- Routes (43): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+37)
+- Requested by (27): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+21)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_network_objects_db.py`, `tests/test_object_scope_features.py`, `tests/test_organization.py` (+23)
 
 ## `git_sources`
 
@@ -112,58 +153,3 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
 - Candidate tests: `tests/test_down_root_cause.py`
-
-## `group_poller_assignments`
-
-- Created in: base schema, 0166_remote_pollers
-- Queries (3):
-  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-  - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
-- Callers (11):
-  - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
-  - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_host_poller_payload` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
-  - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
-  - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
-- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
-
-## `hardware_collection_state`
-
-- Created in: 0136_add_hardware_components
-- Queries (3):
-  - `routes/db/hardware_components.py`: `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
-- Callers (4):
-  - `netcontrol/hardware_components.py:apply_read` uses `get_hardware_state`, `record_hardware_attempt`, `save_hardware_read`
-  - `netcontrol/hardware_components.py:collect_in_poll` uses `get_hardware_state`
-  - `netcontrol/hardware_components.py:collect_over_ssh` uses `get_hardware_state`
-  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `get_hardware_state`
-- Candidate tests: `tests/test_hardware_components.py`
-
-## `hardware_component_events`
-
-- Created in: 0136_add_hardware_components
-- Queries (2):
-  - `routes/db/hardware_components.py`: `list_hardware_events`, `save_hardware_read`
-- Callers (3):
-  - `netcontrol/hardware_components.py:apply_read` uses `save_hardware_read`
-  - `netcontrol/routes/hardware_components.py:host_hardware_events` uses `list_hardware_events` · `GET /api/hosts/{host_id}/hardware/events` ← `api/hardware.ts:useHostHardwareEvents` (used by `pages/DeviceDetail/HardwareTab.tsx`)
-  - `netcontrol/routes/hardware_components.py:list_events` uses `list_hardware_events` · `GET /api/hardware/events` ← `api/hardware.ts:useHardwareEvents` (used by `pages/Hardware/ChangesTab.tsx`)
-- Candidate tests: `tests/test_hardware_components_api.py`, `tests/test_hardware_components.py`
-
-## `hardware_components`
-
-- Created in: 0136_add_hardware_components
-- Queries (4):
-  - `routes/db/hardware_components.py`: `hardware_seen_elsewhere`, `list_hardware_components`, `list_host_hardware`, `save_hardware_read`
-- Callers (4):
-  - `netcontrol/hardware_components.py:apply_read` uses `hardware_seen_elsewhere`, `list_host_hardware`, `save_hardware_read`
-  - `netcontrol/hardware_components.py:apply_supervisor_alert` uses `list_host_hardware`
-  - `netcontrol/routes/hardware_components.py:_component_rows` uses `list_hardware_components`
-  - `netcontrol/routes/hardware_components.py:_host_hardware` uses `list_host_hardware`
-- Candidate tests: `tests/test_hardware_components.py`

@@ -2618,6 +2618,10 @@ CREATE TABLE IF NOT EXISTS geo_floors (
     image_filename  TEXT    DEFAULT NULL,
     image_width     INTEGER NOT NULL DEFAULT 1200,
     image_height    INTEGER NOT NULL DEFAULT 800,
+    width_m         REAL    DEFAULT NULL,
+    height_m        REAL    DEFAULT NULL,
+    corners         TEXT    DEFAULT NULL,
+    vendor_ref      TEXT    DEFAULT NULL,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE(site_id, name)
@@ -2639,6 +2643,68 @@ CREATE INDEX IF NOT EXISTS idx_geo_placements_floor
     ON geo_placements (floor_id);
 CREATE INDEX IF NOT EXISTS idx_geo_placements_host
     ON geo_placements (host_id);
+
+-- 0183: AP planner. org_ref names a meraki_orgs row (that table and the
+-- foreign key are made by migrations 0064 and 0183).
+CREATE TABLE IF NOT EXISTS geo_ap_placements (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id        INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
+    org_ref         INTEGER DEFAULT NULL,
+    serial          TEXT    DEFAULT NULL,
+    name            TEXT    NOT NULL DEFAULT '',
+    model           TEXT    NOT NULL DEFAULT '',
+    mac             TEXT    NOT NULL DEFAULT '',
+    x_pct           REAL    DEFAULT NULL,
+    y_pct           REAL    DEFAULT NULL,
+    position_source TEXT    DEFAULT NULL,
+    locked          INTEGER NOT NULL DEFAULT 0,
+    lat             REAL    DEFAULT NULL,
+    lng             REAL    DEFAULT NULL,
+    radios          TEXT    NOT NULL DEFAULT '[]',
+    observed        TEXT    NOT NULL DEFAULT '[]',
+    observed_at     TEXT    DEFAULT NULL,
+    rf_profile      TEXT    NOT NULL DEFAULT '',
+    notes           TEXT    NOT NULL DEFAULT '',
+    needs_review    INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(floor_id, serial)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_placements_floor
+    ON geo_ap_placements (floor_id);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_placements_serial
+    ON geo_ap_placements (serial);
+
+-- 0184: the Meraki networks imported into a site (AP planner Sync and
+-- auto-sync). org_ref names a meraki_orgs row (the foreign key is made by
+-- migration 0184).
+CREATE TABLE IF NOT EXISTS geo_ap_sources (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    site_id           INTEGER NOT NULL REFERENCES geo_sites(id) ON DELETE CASCADE,
+    org_ref           INTEGER NOT NULL,
+    network_id        TEXT    NOT NULL,
+    network_name      TEXT    NOT NULL DEFAULT '',
+    fallback_floor_id INTEGER DEFAULT NULL REFERENCES geo_floors(id) ON DELETE SET NULL,
+    read_radios       INTEGER NOT NULL DEFAULT 1,
+    auto_sync         INTEGER NOT NULL DEFAULT 1,
+    last_synced_at    TEXT    DEFAULT NULL,
+    last_status       TEXT    NOT NULL DEFAULT '',
+    last_message      TEXT    NOT NULL DEFAULT '',
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at        TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(org_ref, network_id)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_ap_sources_site
+    ON geo_ap_sources (site_id);
+-- 0184: the open "access points need a location" alert of a site (a row
+-- while it is open; the alert went to the notification channels).
+CREATE TABLE IF NOT EXISTS geo_ap_alerts (
+    site_id     INTEGER PRIMARY KEY REFERENCES geo_sites(id) ON DELETE CASCADE,
+    ap_count    INTEGER NOT NULL DEFAULT 0,
+    message     TEXT    NOT NULL DEFAULT '',
+    raised_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
 
 -- 0023: ipam reconciliation
 CREATE TABLE IF NOT EXISTS ipam_reconciliation_runs (
@@ -4009,6 +4075,7 @@ from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
+from routes.db.geo_aps import *  # noqa: E402,F403
 from routes.db.geolocation import *  # noqa: E402,F403
 from routes.db.git_sources import *  # noqa: E402,F403
 from routes.db.graphs import *  # noqa: E402,F403

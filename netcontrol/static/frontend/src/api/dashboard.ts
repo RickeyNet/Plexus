@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
 
 export interface DashboardStats {
@@ -204,6 +205,16 @@ export function useDashboardChecks(enabled = true) {
     enabled,
     refetchInterval: DASHBOARD_REFRESH_MS,
   });
+}
+
+/**
+ * Access points that need a location in the AP Planner, per site
+ * (`GET /api/geo/aps/pending`). The planner shares the query, so a change
+ * there refreshes the Needs attention row. Pass `enabled` from the
+ * `floor-plan` feature.
+ */
+export function useDashboardPendingAps(enabled: boolean) {
+  return useQuery({ ...pendingApsQueryOptions(), enabled, refetchInterval: DASHBOARD_REFRESH_MS });
 }
 
 // ── Custom dashboards ──────────────────────────────────────────────────────

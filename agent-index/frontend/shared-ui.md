@@ -139,6 +139,8 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `numberInput.ts` | `parseBoundedInt`, `parseFiniteNumber` |
 | `ipNetwork.ts` | `parseIpNetwork`, `networkContains`, `networksOverlap`, `compareIpText` |
 | `json.ts` | `parseJsonArray`, `parseJsonObject` (never throw) |
+| `csv.ts` | `toCsv(rows)` (RFC 4180, formula-safe text cells), `downloadText(filename, text, mime?)` (BOM for CSV) and `downloadBlob(filename, blob)` (a fetched file), `safeFileName(parts, ext)`: every file a page saves from the browser goes through these (Topology JSON/SVG export, Reports export, AP Planner CSV) |
+| `floorImage.ts` | `pointToPct(clientX, clientY, rect)`, `clamp01`, `useFloorImageCacheKey(floorId, imageFilename)`: positions as 0..1 of a displayed floor image (Floor Plans pins, AP Planner) |
 | `extent.ts` | `maxOf`, `minOf` over iterables (no spread into `Math.max`) |
 | `tree.ts` | `treeOrder`, `descendantIdsOf` for parent/child records |
 | `themeColors.ts` | `themeColor`, `themeColorReader`, `resolveThemeVars`, `withAlpha`, `mixColors`, `subscribeThemeChange`, `SERIES_COLORS` |

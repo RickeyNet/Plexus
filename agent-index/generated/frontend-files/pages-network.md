@@ -9,7 +9,7 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 - `FloorCanvas.tsx`: Renders the floor-plan image with positioned device pins overlaid on top.
 - `FloorPlan.tsx`: exports FloorPlan
 - `modals.tsx`: exports EditableSite, SiteModal, AddSiteModal, AddFloorModal, EditFloorModal, UploadImageModal
-- `statusColor.ts`: Pin/chip color for a host's status.
+- `statusColor.ts`: Pin/chip color for a host's or access point's status.
 - `useConfirmDeleteFloor.ts`: exports useConfirmDeleteFloor
 
 ## netcontrol/static/frontend/src/pages/Ipam/
@@ -43,6 +43,23 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 - `NetworkTools.tsx`: exports NetworkTools
 - `TrafficAnalysis.tsx`: exports TrafficAnalysis
 - `formatting.ts`: Shared display helpers for the Network Tools pages.
+
+## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
+
+- `ApCanvas.tsx`: The floor image with the AP layer: an icon per placed AP (drag or arrow keys to move it when the user may write; Enter opens its editor, De…
+- `ApDialogs.tsx`: Names a new planned AP and creates it, at `position` on the plan (or in the tray when null), with 2.4 and 5 GHz on and automatic channels.
+- `ApEditor.tsx`: The selected AP: its Meraki facts read-only, its name and notes, and one row per band with the planned channel, width and power beside what…
+- `ApFloorSelect.tsx`: The editor's Floor select: choosing another floor moves the AP there.
+- `ApLists.tsx`: exports ApList, ConflictList, UnplacedTray, CoverageLegend, ChannelLegend
+- `ApPlanner.tsx`: Network Tools > AP Planner: Wi-Fi access points on the Floor Plans sites and floors.
+- `ApSourcesModal.tsx`: Meraki sync: the Meraki networks the site's floors come from (one link per imported network), when each last synced, and per link whether i…
+- `CoverageCanvas.tsx`: The coverage estimate over the floor image: each grid cell colored by the strongest modeled signal of the planned radios (COVERAGE_BANDS),…
+- `MerakiImportModal.tsx`: Imports a Meraki network's floor plans and APs: choose the source and the network, the site (or create one from the network's name), a floo…
+- `pending.ts`: APs that need a location, as the server counts them for the Dashboard (GET /api/geo/aps/pending): new from Meraki (`needs_review`), or impo…
+- `plannerState.ts`: UI state of the AP planner: views, the click-to-pick modes, keyboard nudge steps, the drag payload type and default radios of a new AP.
+- `planning.ts`: Coverage and channel planning of the AP planner: a log-distance signal model, channel spans with the standard bonding blocks, co-channel co…
+- `radios.ts`: Radio settings of the AP planner: the bands, the channels and widths each band allows, the editor's draft of a radio row and how it becomes…
+- `syncSource.ts`: What Sync imports again.
 
 ## netcontrol/static/frontend/src/pages/Routing/
 

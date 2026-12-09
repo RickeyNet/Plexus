@@ -6,6 +6,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/api/
 
+- `apPlanner.test.ts`
 - `authStatus.test.ts`
 - `client.test.ts`
 - `compliance.test.ts`
@@ -55,6 +56,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `componentTemplates.test.ts`
 - `credentialChoice.test.ts`
 - `credentialUsage.test.ts`
+- `csv.test.ts`
 - `customData.test.ts`
 - `datetime.test.ts`
 - `dcim.test.ts`
@@ -62,6 +64,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `deviceModel.test.ts`
 - `dynamicGroupFilter.test.ts`
 - `extent.test.ts`
+- `floorImage.test.ts`
 - `formatCount.test.ts`
 - `hardware.test.ts`
 - `help.test.ts`
@@ -251,6 +254,17 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `FlowAsnDetails.test.tsx`
 - `MacTracking.test.tsx`
 - `formatting.test.ts`
+
+## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
+
+- `ApEditor.test.tsx`
+- `ApPlanner.test.tsx`
+- `ApSourcesModal.test.tsx`
+- `MerakiImportModal.test.tsx`
+- `pending.test.ts`
+- `planning.test.ts`
+- `radios.test.ts`
+- `syncSource.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Organization/
 

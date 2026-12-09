@@ -121,7 +121,7 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/topology_traffic.py:record_collection_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
   - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
-- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+20)
+- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+21)
 
 ## `trap_syslog_events`
 

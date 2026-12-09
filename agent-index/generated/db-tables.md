@@ -91,9 +91,12 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `flow_records`: created in base schema; used by db/flows
 - `flow_summaries`: created in base schema
 - `front_ports`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables
-- `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geolocation, db/object_scope, db/organization
+- `geo_ap_alerts`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
+- `geo_ap_placements`: created in base schema, 0183_ap_planner; used by db/geo_aps, db/geolocation
+- `geo_ap_sources`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
+- `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geo_aps, db/geolocation, db/object_scope, db/organization
 - `geo_placements`: created in base schema, 0020_add_geolocation_tables; used by db/geolocation, db/object_scope, db/organization
-- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geolocation, db/ipam_model, db/network_objects, db/organization, db/virtualization
+- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/ipam_model, db/network_objects, db/organization, db/virtualization
 - `git_sources`: created in 0093_add_git_sources; used by db/git_sources
 - `graph_template_items`: created in base schema; used by db/graphs
 - `graph_templates`: created in base schema; used by db/graphs
@@ -162,8 +165,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/meraki
 - `meraki_compliance_assignments`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
 - `meraki_compliance_results`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
-- `meraki_orgs`: created in 0064_add_meraki_topology_tables; used by db/meraki, db/meraki_compliance, db/topology_availability
-- `meraki_topology_snapshots`: created in 0064_add_meraki_topology_tables; used by db/meraki
+- `meraki_orgs`: created in 0064_add_meraki_topology_tables; used by db/geo_aps, db/meraki, db/meraki_compliance, db/topology_availability
+- `meraki_topology_snapshots`: created in 0064_add_meraki_topology_tables; used by db/geo_aps, db/meraki
 - `metric_baselines`: created in base schema; used by db/baselines
 - `metric_rollups`: created in base schema; used by db/metrics, db/qos
 - `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/server_agents
