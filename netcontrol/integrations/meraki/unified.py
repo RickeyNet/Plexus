@@ -36,6 +36,7 @@ from netcontrol.integrations.meraki.normalize import (
 )
 from netcontrol.integrations.opnsense.ha import carp_pairs
 from netcontrol.integrations.opnsense.normalize import PROVIDER as PROVIDER_OPNSENSE
+from netcontrol.integrations.provider_keys import provider_key
 
 # Meraki nodes carry layout hints so a large organization opens instantly
 # instead of going through force-directed physics. The block is placed to the
@@ -90,8 +91,6 @@ _SOURCE_NAME = {
     "panorama": "Panorama API",
     "appgate": "Appgate SDP API",
     "opnsense": "OPNsense API",
-    # The FMC's provider key of earlier releases.
-    "anyconnect": "FMC API",
 }
 
 
@@ -905,7 +904,10 @@ def graph_to_snapshot(
                     ("A port", edge["a_port"]),
                     ("B end", nodes[b]["label"]),
                     ("B port", edge["b_port"]),
-                    ("Discovered via", _SOURCE_NAME.get(str(g.get("provider") or g.get("source")), protocol.upper())),
+                    (
+                        "Discovered via",
+                        _SOURCE_NAME.get(provider_key(g.get("provider") or g.get("source")), protocol.upper()),
+                    ),
                     ("Status", edge["status"]),
                     ("Utilization", f"{util['utilization_pct']}%" if util.get("utilization_pct") is not None else ""),
                 ],

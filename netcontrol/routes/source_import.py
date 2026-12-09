@@ -49,7 +49,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import netcontrol.routes.state as state
 from netcontrol import monitored_hosts, monitoring_mode
-from netcontrol.integrations.inventory_import import PROVIDER_NOTES, importable_devices, provider_key
+from netcontrol.integrations.inventory_import import PROVIDER_NOTES, importable_devices
+from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.routes import meraki_topology
 from netcontrol.routes.config_backups import ConfigBackupPolicyCreate, create_backup_policy
 from netcontrol.routes.inventory import (

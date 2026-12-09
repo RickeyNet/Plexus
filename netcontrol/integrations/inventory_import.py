@@ -29,6 +29,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from netcontrol.drivers import registered_device_types, supports_config_capture
+from netcontrol.integrations.provider_keys import provider_key
 from netcontrol.integrations.software.versions import DEVICE_TYPE_PLATFORMS, classify_host, snapshot_platform
 from netcontrol.routes.host_identity import host_ip_problem
 
@@ -47,8 +48,6 @@ DEVICE_NODE_PREFIXES: dict[str, tuple[str, ...]] = {
     "appgate": ("a:",),
     "opnsense": ("d:",),
 }
-# Read as their current key, like the rest of the source routes.
-_LEGACY_PROVIDERS = {"anyconnect": "fmc"}
 
 # What a provider's own devices are, and why Plexus can only ping them:
 # shown next to the list so the administrator knows before importing.
@@ -96,11 +95,6 @@ def _device_types_by_platform() -> dict[str, str]:
         if device_type in registered:
             out.setdefault(platform, device_type)
     return out
-
-
-def provider_key(provider: str | None) -> str:
-    key = str(provider or "").strip().lower()
-    return _LEGACY_PROVIDERS.get(key, key)
 
 
 def device_platform(provider: str, node: dict) -> str:

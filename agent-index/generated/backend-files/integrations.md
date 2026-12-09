@@ -15,6 +15,7 @@
 - `http_common.py`: Small helpers shared by the HTTP API clients of the integrations.
 - `inventory_import.py`: Which devices of a source's topology snapshot can become inventory hosts.
 - `link_metrics.py`: Loss, latency, jitter and traffic history of links, read in time buckets.
+- `provider_keys.py`: Topology source provider keys of earlier releases, read as their current key.
 - `remote_users.py`: The remote user directory of a VPN-style source: every user it knows, connected now or not.
 - `safe_xml.py`: Parse XML that Plexus did not write: firewall configs and API answers.
 - `traffic.py`: Traffic of tunnels from the cumulative byte counters a vendor reports.
