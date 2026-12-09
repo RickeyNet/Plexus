@@ -2,7 +2,7 @@
 
 # Hook endpoints: pages-network
 
-Modules imported mostly by `pages-network` files (part 1 of 2). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-network` files (part 1 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
 ## netcontrol/static/frontend/src/api/floorPlan.ts
 
@@ -37,12 +37,18 @@ Modules imported mostly by `pages-network` files (part 1 of 2). Each exported `s
 - `useIpamProviders`: `GET /api/ipam/providers` → `netcontrol/routes/ipam.py:ipam_providers_api` · used by `pages/Ipam/IpamSourceModal.tsx`
 - `useIpamSources`: `GET /api/ipam/sources` → `netcontrol/routes/ipam.py:ipam_sources_api` · used by `pages/Ipam/Ipam.tsx`
 - `useIpamSyncConfig`: `GET /api/ipam/sync-config` → `netcontrol/routes/ipam.py:get_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
+- `useIpamSnapshotConfig`: `GET /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:get_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`, `pages/Ipam/UtilizationTrend.tsx`
 - `useReconcileRuns`: `GET /api/ipam/reconciliation/runs` → `netcontrol/routes/ipam.py:list_reconciliation_runs_api` · used by `pages/Ipam/Ipam.tsx`
 - `useReconcileDiffs`: `GET /api/ipam/reconciliation/diffs` → `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` · used by `pages/Ipam/Ipam.tsx`
 - `useDhcpProviders`: `GET /api/dhcp/providers` → `netcontrol/routes/dhcp.py:list_dhcp_providers_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useDhcpServers`: `GET /api/dhcp/servers` → `netcontrol/routes/dhcp.py:list_dhcp_servers_api` · used by `pages/Ipam/Ipam.tsx`
 - `useDhcpExhaustion`: `GET /api/dhcp/exhaustion` → `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` · used by `pages/Ipam/Ipam.tsx`
 - `useDhcpCorrelation`: `GET /api/dhcp/correlation` → `netcontrol/routes/dhcp.py:dhcp_correlation_api` · used by `pages/Ipam/Ipam.tsx`
+- `useNextPrefix`: `GET /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:next_prefix` · used by `pages/Ipam/NextFreePrefix.tsx`
+- `useIpamIpHistory`: `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
+- `useIpamIpOwnerAt`: `GET /api/ipam/history/{address}/at` → `netcontrol/routes/ipam.py:get_ip_owner_at_api`; `GET /api/ipam/history/{address}` → `netcontrol/routes/ipam.py:get_ip_history_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
+- `useIpamHostHistory`: `GET /api/ipam/history/host/{hostname}` → `netcontrol/routes/ipam.py:get_history_for_hostname_api` · used by `pages/Ipam/AddressHistoryModal.tsx`
+- `useIpamUtilization`: `GET /api/ipam/utilization` → `netcontrol/routes/ipam.py:list_subnet_utilization_api` · used by `pages/Ipam/UtilizationTrend.tsx`
 - `useCreateIpamSource`: `POST /api/ipam/sources` → `netcontrol/routes/ipam.py:create_ipam_source_api` · used by `pages/Ipam/IpamSourceModal.tsx`
 - `useUpdateIpamSource`: `PUT /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:update_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`, `pages/Ipam/IpamSourceModal.tsx`
 - `useDeleteIpamSource`: `DELETE /api/ipam/sources/{id}` → `netcontrol/routes/ipam.py:delete_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
@@ -50,11 +56,14 @@ Modules imported mostly by `pages-network` files (part 1 of 2). Each exported `s
 - `useRunReconcile`: `POST /api/ipam/sources/{id}/reconcile` → `netcontrol/routes/ipam.py:reconcile_ipam_source_api` · used by `pages/Ipam/Ipam.tsx`
 - `useResolveDiff`: `POST /api/ipam/reconciliation/diffs/{diffId}/resolve` → `netcontrol/routes/ipam.py:resolve_reconciliation_diff_api` · used by `pages/Ipam/Ipam.tsx`
 - `useUpdateIpamSyncConfig`: `PUT /api/ipam/sync-config` → `netcontrol/routes/ipam.py:update_ipam_sync_config_api` · used by `pages/Ipam/Ipam.tsx`
+- `useUpdateIpamSnapshotConfig`: `PUT /api/ipam/snapshot-config` → `netcontrol/routes/ipam.py:update_ipam_snapshot_config_api` · used by `pages/Ipam/SnapshotScheduleBar.tsx`
 - `useCreateIpamPrefix`: `POST /api/ipam/prefixes` → `netcontrol/routes/ipam.py:create_ipam_prefix_api` · used by `pages/Ipam/DefineSubnetModal.tsx`
+- `useDefineNextPrefix`: `POST /api/ipam/next-prefix` → `netcontrol/routes/ipam_model.py:define_next_prefix` · used by `pages/Ipam/DefineSubnetModal.tsx`, `pages/Ipam/NextFreePrefix.tsx`
 - `useCreateIpamReservation`: `POST /api/ipam/subnets/{subnet}/reservations` → `netcontrol/routes/ipam.py:create_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useDeleteIpamReservation`: `DELETE /api/ipam/reservations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_reservation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useCreateIpamAllocation`: `POST /api/ipam/subnets/{subnet}/allocations` → `netcontrol/routes/ipam.py:create_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
 - `useDeleteIpamAllocation`: `DELETE /api/ipam/allocations/{id}` → `netcontrol/routes/ipam.py:delete_ipam_allocation_api` · used by `pages/Ipam/SubnetDrilldown.tsx`
+- `useTakeUtilizationSnapshot`: `POST /api/ipam/utilization/snapshot` → `netcontrol/routes/ipam.py:snapshot_utilization_api` · used by `pages/Ipam/UtilizationTrend.tsx`
 - `useCreateDhcpServer`: `POST /api/dhcp/servers` → `netcontrol/routes/dhcp.py:create_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useUpdateDhcpServer`: `PATCH /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:update_dhcp_server_api` · used by `pages/Ipam/DhcpServerModal.tsx`
 - `useDeleteDhcpServer`: `DELETE /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:delete_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
@@ -86,19 +95,3 @@ Modules imported mostly by `pages-network` files (part 1 of 2). Each exported `s
 - `useStartInventoryCollection`: `POST /api/topology/inventory/collect` → `netcontrol/routes/inventory_collection.py:collect_inventory_api` · used by `pages/Topology/SourcesModal.tsx`
 - `useBuildMerakiSample`: `POST /api/sources/sample` → `netcontrol/routes/meraki_topology.py:build_sample_topology_api` · used by `pages/Topology/SourcesModal.tsx`
 - `useDeleteMerakiSnapshot`: `DELETE /api/sources/snapshots/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_snapshot_api` · used by `pages/Topology/SourcesModal.tsx`
-
-## netcontrol/static/frontend/src/api/networkObjects.ts
-
-- `useVrfs`: `GET /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:list_vrfs` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VrfsTab.tsx`, `pages/Routing/RoutingModals.tsx` (+1)
-- `useVrf`: `GET /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:get_vrf` · used by `pages/Ipam/VrfsTab.tsx`
-- `useVlans`: `GET /api/ipam/vlans` → `netcontrol/routes/network_objects.py:list_vlans` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VlansTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
-- `useVlan`: `GET /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:get_vlan` · used by `pages/Ipam/VlansTab.tsx`
-- `useHostInterfaceAddresses`: `GET /api/hosts/{hostId}/interface-addresses` → `netcontrol/routes/network_objects.py:host_interface_addresses` · used by `components/InterfaceAddressesTable.tsx`
-- `useCreateVrf`: `POST /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:create_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useUpdateVrf`: `PUT /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:update_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useDeleteVrf`: `DELETE /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:delete_vrf` · used by `pages/Ipam/VrfsTab.tsx`
-- `useCreateVlan`: `POST /api/ipam/vlans` → `netcontrol/routes/network_objects.py:create_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useUpdateVlan`: `PUT /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:update_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
-- `useDeleteVlan`: `DELETE /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:delete_vlan` · used by `pages/Ipam/VlansTab.tsx`
-- `useSetVrfRouteTargets`: `PUT /api/ipam/vrfs/{vrfId}/route-targets` → `netcontrol/routes/ipam_model.py:set_vrf_route_targets` · used by `pages/Ipam/VrfRouteTargetsModal.tsx`
-- `useRebuildInterfaceAddresses`: `POST /api/ipam/interface-addresses/rebuild` → `netcontrol/routes/network_objects.py:rebuild` · used by `pages/Ipam/VrfsTab.tsx`

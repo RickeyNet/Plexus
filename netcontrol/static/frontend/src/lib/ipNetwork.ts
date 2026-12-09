@@ -13,7 +13,8 @@ export interface IpNetwork {
 const V4_BITS = 32;
 const V6_BITS = 128;
 
-function bitsOf(version: 4 | 6): number {
+/** The bits of an address of `version`: the longest prefix length (32 or 128). */
+export function bitsOf(version: 4 | 6): number {
   return version === 4 ? V4_BITS : V6_BITS;
 }
 

@@ -46,6 +46,7 @@ Tables:
     wireless_aps           - access points of wireless controller hosts and Meraki organizations, with
                              wireless_controllers, wireless_ap_samples, wireless_ap_transitions (migration 0162)
     dhcp_pools             - DHCP pool size, use and alert level per pool, with dhcp_pool_samples (migration 0163)
+    ipam_subnet_alerts     - the fill alert level of each IPAM subnet and VRF in alert (migration 0178)
     synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
                              synthetic_probe_daily (migration 0155)
     tls_certificates       - certificate inventory: the certificate on each checked port of an inventory host
@@ -2557,7 +2558,8 @@ CREATE TABLE IF NOT EXISTS ipam_prefixes (
 CREATE INDEX IF NOT EXISTS idx_ipam_prefixes_source_subnet
     ON ipam_prefixes (source_id, subnet);
 
--- 0018 + 0025: ipam_allocations (with vrf_name/vlan_id columns inlined from 0025)
+-- 0018 + 0025: ipam_allocations (with vrf_name/vlan_id columns inlined from 0025;
+-- 0181: an address once per source and VRF)
 CREATE TABLE IF NOT EXISTS ipam_allocations (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     source_id       INTEGER NOT NULL REFERENCES ipam_sources(id) ON DELETE CASCADE,
@@ -2785,6 +2787,24 @@ CREATE TABLE IF NOT EXISTS ipam_subnet_utilization (
 );
 CREATE INDEX IF NOT EXISTS idx_ipam_util_subnet_time
     ON ipam_subnet_utilization (subnet, vrf_name, captured_at);
+-- 0178: the retention pass and the forecast window select by time alone.
+CREATE INDEX IF NOT EXISTS idx_ipam_util_captured
+    ON ipam_subnet_utilization (captured_at);
+
+-- 0178: subnet fill alerts (netcontrol/ipam_snapshots.py): the level of each
+-- subnet and VRF in alert, kept between snapshot passes; a row goes when
+-- the alert resolves.
+CREATE TABLE IF NOT EXISTS ipam_subnet_alerts (
+    subnet          TEXT    NOT NULL,
+    vrf_name        TEXT    NOT NULL DEFAULT '',
+    level           TEXT    NOT NULL DEFAULT 'warning',
+    reason          TEXT    NOT NULL DEFAULT '',
+    in_use_pct      REAL    NOT NULL DEFAULT 0,
+    days_to_target  REAL,
+    raised_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (subnet, vrf_name)
+);
 
 -- 0028: per-user inventory group ordering
 CREATE TABLE IF NOT EXISTS user_inventory_group_order (

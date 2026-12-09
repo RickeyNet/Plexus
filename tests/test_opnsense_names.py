@@ -426,10 +426,7 @@ async def test_adapters_push_and_reconciliation_leave_the_source_alone(monkeypat
 
 @pytest.mark.asyncio
 async def test_the_scheduled_sync_skips_the_source(monkeypatch):
-    import asyncio
-
     import netcontrol.app as app_module
-    import netcontrol.routes.state as state
 
     await _forget_opnsense_sources()
     raw = _raw_with_names()
@@ -442,19 +439,8 @@ async def test_the_scheduled_sync_skips_the_source(monkeypatch):
         contacted.append(source)
         return {"prefixes": [], "allocations": [], "summary": {}}
 
-    sleeps = 0
-
-    async def one_round(_seconds):
-        nonlocal sleeps
-        sleeps += 1
-        if sleeps > 1:
-            raise asyncio.CancelledError
-
     monkeypatch.setattr(app_module, "collect_ipam_snapshot", fake_collect)
-    monkeypatch.setattr(app_module.asyncio, "sleep", one_round)
-    monkeypatch.setitem(state.IPAM_SYNC_CONFIG, "enabled", True)
-    with pytest.raises(asyncio.CancelledError):
-        await app_module._ipam_sync_loop()
+    await app_module._ipam_sync_pass()
     assert all(s.get("provider") != "opnsense" for s in contacted)
     (after,) = await _opnsense_sources()
     assert after["last_sync_status"] == "success" and after["allocation_count"] == before["allocation_count"]

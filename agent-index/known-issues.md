@@ -18,7 +18,9 @@ privately.
 | Remote pollers | A new poll result key is dropped by the central server unless it is added to `extra_result_keys()` (or `_CORE_KEYS`). Not a bug today; a trap for new metrics. | `netcontrol/remote_poller_protocol.py` |
 | Logging | A 500 logs only `Unhandled error on <path>: <message>`; the traceback is a DEBUG line of `plexus.app`, which `configure_logging` sets to INFO with no setting to raise it, so a deployed install never shows the stack. | `unhandled_exception_handler` in `netcontrol/app.py`, `netcontrol/telemetry.py` |
 | Cloud | Cloud account credentials that cannot be decrypted (database moved without its key file) are logged and treated as empty, so discovery fails with no reason shown; sources name this case (`missing_source_api_key_reason`). | `_cloud_auth_decrypt` in `routes/db/cloud.py` |
+| DHCP | `DHCP_SYNC_CONFIG` has no API and is never saved or loaded: DHCP servers always sync every 30 minutes, and `_sanitize_dhcp_sync_config` is never called. The IPAM schedule (`ipam_sync`) shows the pattern to follow. | `_dhcp_sync_loop` in `netcontrol/app.py`, `netcontrol/routes/state.py` |
 | IPAM | Two lists of topology subnet kinds disagree: IPAM lists `IPAM_SUBNET_KINDS`, overlap detection pairs `_TOPOLOGY_OWNED_KINDS` (no `connected`, adds `subnet`). A new kind must go in both. | `netcontrol/routes/meraki_topology.py`, `routes/db/ipam.py` |
+| Sync | The sync framework keys IP addresses on the address alone, though Plexus allocates an address once per VRF (prefixes key on prefix and VRF): Plexus's side of an address in two VRFs is a duplicate key ("the first is used"), and a remote VRF change is planned as an update, which the address import applies as a new allocation in the new VRF, leaving the old one. | `OBJECT_SPECS["ip_addresses"]` in `netcontrol/sync/models.py` |
 
 ## CI gaps
 

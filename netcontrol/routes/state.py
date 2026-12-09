@@ -977,6 +977,25 @@ IPAM_SYNC_MAX_INTERVAL = 86400  # 24 hours
 
 IPAM_SYNC_CONFIG: dict = dict(IPAM_SYNC_DEFAULTS)
 
+# Utilization snapshots of every subnet and the subnet fill alerts
+# (netcontrol/ipam_snapshots.py; auth setting "ipam_snapshot").
+IPAM_SNAPSHOT_DEFAULTS = {
+    "enabled": True,
+    "interval_hours": 24,
+    "alerts_enabled": True,
+    "warning_pct": 80,
+    "critical_pct": 90,
+    # Also a warning when the forecast reaches critical_pct within this many
+    # days; 0: no forecast alert.
+    "forecast_days": 30,
+}
+
+IPAM_SNAPSHOT_MIN_HOURS = 1
+IPAM_SNAPSHOT_MAX_HOURS = 168  # a week
+IPAM_SNAPSHOT_MAX_FORECAST_DAYS = 365
+
+IPAM_SNAPSHOT_CONFIG: dict = dict(IPAM_SNAPSHOT_DEFAULTS)
+
 DHCP_SYNC_DEFAULTS = {
     "enabled": True,
     "interval_seconds": 1800,  # 30 minutes
@@ -1145,14 +1164,42 @@ def _sanitize_dhcp_sync_config(data: dict | None) -> dict:
 
 
 def _sanitize_ipam_sync_config(data: dict | None) -> dict:
+    """The IPAM sync schedule (auth setting ``ipam_sync``): on/off and an
+    interval clamped to its bounds; a value that is no number keeps the
+    default."""
     cfg = dict(IPAM_SYNC_DEFAULTS)
     if isinstance(data, dict):
         cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
-        cfg["interval_seconds"] = int(data.get("interval_seconds", cfg["interval_seconds"]))
-        cfg["interval_seconds"] = max(
-            IPAM_SYNC_MIN_INTERVAL,
-            min(IPAM_SYNC_MAX_INTERVAL, cfg["interval_seconds"]),
-        )
+        try:
+            interval = int(data.get("interval_seconds", cfg["interval_seconds"]))
+        except TypeError, ValueError:
+            interval = int(cfg["interval_seconds"])
+        cfg["interval_seconds"] = max(IPAM_SYNC_MIN_INTERVAL, min(IPAM_SYNC_MAX_INTERVAL, interval))
+    return cfg
+
+
+def _sanitize_ipam_snapshot_config(data: dict | None) -> dict:
+    """The IPAM snapshot schedule and subnet fill alerts (auth setting
+    ``ipam_snapshot``): each number clamped to its bounds (the warning
+    threshold below the critical one); a value that is no number keeps the
+    default."""
+    cfg = dict(IPAM_SNAPSHOT_DEFAULTS)
+    if not isinstance(data, dict):
+        return cfg
+
+    def number(key: str, low: int, high: int) -> int:
+        try:
+            value = int(data.get(key, cfg[key]))
+        except TypeError, ValueError:
+            value = int(cfg[key])
+        return max(low, min(high, value))
+
+    cfg["enabled"] = bool(data.get("enabled", cfg["enabled"]))
+    cfg["alerts_enabled"] = bool(data.get("alerts_enabled", cfg["alerts_enabled"]))
+    cfg["interval_hours"] = number("interval_hours", IPAM_SNAPSHOT_MIN_HOURS, IPAM_SNAPSHOT_MAX_HOURS)
+    cfg["critical_pct"] = number("critical_pct", 2, 100)
+    cfg["warning_pct"] = number("warning_pct", 1, cfg["critical_pct"] - 1)
+    cfg["forecast_days"] = number("forecast_days", 0, IPAM_SNAPSHOT_MAX_FORECAST_DAYS)
     return cfg
 
 

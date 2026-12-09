@@ -2,7 +2,8 @@
 
 Read this when you touch the job queue, job output/streaming, `{{secret.NAME}}` resolution or
 redaction, credentials/encryption, a playbook in `templates/playbooks/`, the Ansible backend, or a
-Netmiko driver in `netcontrol/drivers/`. User docs: `docs/jobs.md`, `docs/writing-playbooks.md`,
+Netmiko driver in `netcontrol/drivers/`, or configuration management (backups, drift, intended config,
+deployments, approvals, maintenance windows). User docs: `docs/jobs.md`, `docs/writing-playbooks.md`,
 `docs/secrets-providers.md`, `docs/config-backups-and-drift.md`. Routes: grep
 [../generated/api-routes/](../generated/api-routes/README.md) for `/api/jobs`.
 
@@ -69,11 +70,31 @@ Steps to add a playbook: the `add-playbook-or-driver` skill (`.claude/skills/add
 
 Steps to add a driver: the `add-playbook-or-driver` skill (`.claude/skills/add-playbook-or-driver/SKILL.md`).
 
-## Example consumer: config backups and drift
+## Configuration management
 
-- `netcontrol/routes/device_config.py::get_device_config` is the one capture path (one SSH session, plain + full config via the driver's commands, dedupe against the newest backup, one capture per host at a time, `max_age_seconds` reuse). Everything (backup policies, drift, compliance, deployments, upgrades) reads `config_backups` through it.
-- `netcontrol/routes/config_backups.py`: `_config_backup_loop` → `_run_config_backups_once` → `backup_host_outcome` (OPNsense via API, else SSH with the policy credential re-validated against `created_by` by `_policy_credential`). Read paths mask per `config_visibility`.
-- `netcontrol/routes/config_drift.py`: `_config_drift_check_loop` compares snapshots with baselines on stored text.
+Config backups, drift, intended config, deployments, approvals, maintenance windows. Steps: the `change-config-management` skill. User docs: `docs/config-backups-and-drift.md`, `docs/intended-config.md`, `docs/change-management.md`, `docs/deployments.md`, `docs/maintenance-windows.md`, `docs/risk-analysis.md`, `docs/validation-rules.md`.
+
+| Piece | Code | Tables (queries) | Gate |
+|---|---|---|---|
+| Capture | `netcontrol/routes/device_config.py` | `config_backups` (`routes/db/topology.py`) | - |
+| Backups, restore | `netcontrol/routes/config_backups.py` | `config_backup_policies`, `config_backups` | `config-backups` |
+| Drift | `netcontrol/routes/config_drift.py` | `config_snapshots`, `config_baselines`, `config_drift_events`, `config_drift_event_history` (`routes/db/topology.py`) | `config-drift` |
+| Intended config, remediation | `netcontrol/intended_config.py`, `netcontrol/intended_remediation.py` (no I/O), `netcontrol/routes/intended_config.py` | `config_templates`, `config_contexts`, `intended_configs`, `intended_remediation_ignores` (`routes/db/intended_config.py`) | `config-drift`; template, context and ignore-rule writes admin |
+| Deployments | `netcontrol/routes/deployments.py` | `deployments`, `deployment_checkpoints`, `deployment_snapshots` (`routes/db/topology.py`) | `deployments` |
+| Approvals | `netcontrol/approvals.py` | `set_deployment_approval` (`routes/db/maintenance.py`) | deployment: admin or API token; job: `jobs.approve` |
+| Maintenance windows | `netcontrol/routes/maintenance_windows.py` | `maintenance_windows`, `maintenance_window_scopes` (`routes/db/maintenance.py`) | `deployments` |
+| Job command templates | `netcontrol/routes/templates.py` | `templates` (`routes/db/playbooks.py`) | `templates` |
+| Data validation rules (object fields, not configs) | `netcontrol/data_validation.py`, `netcontrol/routes/validation_rules.py` | `validation_rules` | admin |
+
+- **Capture.** `get_device_config` is the one SSH capture path: one capture per host at a time (`host_lock`), `max_age_seconds` reuse (`ON_DEMAND_MAX_AGE_SECONDS` for on-demand reads, 0 after a change), `AddressNotConfirmedError` before any session when the credential may not go to the address (`deferred=True` for a run on someone else's behalf). A caller with its own session (topology collection, upgrade prestage, OPNsense `backup_firewall`) calls `store_device_config`. An unchanged config only marks `checked_at`; every capture runs `sync_host_bindings`, a new row `recompare_host`. OPNsense config.xml is stored masked, the raw file encrypted beside it (`opnsense_backup_encryption`).
+- **Backups.** A policy targets one inventory group; no credential means OPNsense (API) hosts only. `_config_backup_loop` (wakes every 60 s; a policy is due by its `interval_seconds`) → `_run_config_backups_once` → `_policy_credential` (re-validated against `created_by`) → `backup_host` (`deferred=True`) → `backup_host_outcome`; a failure is an `error` row. A config-change syslog or trap calls `note_config_change` → `run_config_change` (debounced, per-host cooldown) → `host_backup_policy`, backup, then `snapshot_and_analyze` when the host has a baseline. Restore needs a writable host, refuses OPNsense and drivers without CLI, pushes with `_push_backup_config` (no save), re-captures and diffs.
+- **Drift.** Snapshots come from captures (`_capture_for_drift`, capture jobs, the syslog trigger). `_config_drift_check_loop` (`CONFIG_DRIFT_CHECK_CONFIG`, admin `/api/admin/config-drift`) opens no session: `_analyze_drift_for_host` diffs each baselined host's newest snapshot with its baseline (cached in `_DRIFT_DIFF_CACHE`); an unchanged diff reuses the open event. Drift raises no monitoring alert: events show on the Drift tab and beside alerts and deployments (correlation). Accepting an event makes its snapshot the baseline. Revert pushes `_build_revert_commands` with `_push_config_to_device`, then re-captures and re-analyzes; never on OPNsense.
+- **Intended config.** `generate_for_hosts`: `select_template` (most specific enabled template), `merge_contexts` by weight, `build_variables`, sandboxed `Renderer`, `compare_configs` with the newest backup, `verdict`. `intended_config_loop` runs hourly and after `wake_generation()`, which every template or context write calls (`git_sources.py` too). Remediation: `generate_remediation` for `PLATFORMS` drivers only, ignore rules through RE2; `remediation_for_hosts` masks commands that carry a backup secret and flags `secrets_masked`, which `_remediation_skip` refuses to deploy.
+- **Deployments.** Every creator (the API, intended remediation, lab promote) calls `plan_deployment`: status `planning`, approval flagged for a production group (`inventory_groups.environment`) of the named group or any target host, or a high or critical risk analysis. `create_deployment` refuses `commands_with_masked_secret` and binds the credential. `execute_deployment`: creator or admin, production re-check, approval gate, `evaluate_change_gate` (409 block, audited warning), credential re-validated against the creator (`_resolve_deployment_credential`), `may_send_credential` on every host before any push, `claim_deployment_for_execute` (TOCTOU). `_run_deployment_job`: pre snapshots and metric baselines → push → post capture and diff → `_run_post_deployment_verification`. Rollback diffs each pre snapshot with the current config and pushes `_build_revert_commands`. Deployment, drift capture and revert jobs (`_deployment_jobs`, `_capture_jobs`, `_revert_jobs`) and their WebSockets live in memory, not in the job queue.
+- **Approvals.** Jobs and deployments share `ApprovalDecision`, `require_different_approver` (four-eyes, case-insensitive, the API token by its reserved name; admins included) and `decision_audit_detail`.
+- **Maintenance windows.** `evaluate_change_gate` gates deployment execute only: an active `allow_changes` or `block_outside_window` window allows, an inactive block window blocks, an inactive warn window warns; a window without scope rows is global. `window_is_active` also marks hosts in maintenance on topology monitoring.
+- **Secrets in config text** (`netcontrol/routes/config_visibility.py`): raw only for admin, API token or `config-backups.write` with write scope on the host (`sees_raw_config`); a server-side caller (no request) works on raw text. Anything returning config text (route, WebSocket, export, MCP tool) uses `mask_config_record` / `mask_config_rows` (`also=` for commands or JSON), `mask_commands` for command lists, through `mask_off_loop` (a thread above `MASK_IN_THREAD_CHARS`). Saving text read masked: `restore_masked_lines`. The UI notes masking with `SecretsMaskedNote`.
+- **Gotchas.** Drift revert and deployment rollback share one `_build_revert_commands` (in `config_drift.py`). Restore uses its own `_push_backup_config`, not `_push_config_to_device`. Job command templates (`templates`; `require_usable_secret_references`; git-owned rows refused by `reject_git_owned`; per-driver variants via `resolve_template_for_device_type`) are not intended-config templates (`config_templates`, admin, Jinja2). Validation rules run on REST writes (`enforce`), not on collectors or discovery; their writes call `invalidate_rules_cache`.
 
 ## Reuse, don't rewrite
 

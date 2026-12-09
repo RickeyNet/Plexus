@@ -1,11 +1,13 @@
 /**
- * IPAM API - overview, subnet drilldown, external sources, reconciliation,
- * DHCP server integration. Mirrors the legacy api.js IPAM/DHCP functions.
+ * IPAM API - overview, subnet drilldown, the next free subnet, external
+ * sources, reconciliation, DHCP server integration. Mirrors the legacy
+ * api.js IPAM/DHCP functions.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiRequest } from './client';
+import { apiRequest, queryString } from './client';
 import type { CustomValue, TagRef } from './customData';
+import { dcimKindKey } from './dcim';
 import type { InterfaceAddress } from './networkObjects';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -28,6 +30,12 @@ export interface IpamSummary {
   overlap_count?: number;
   /** Of those, pairs where both sides are advertised into a VPN. */
   vpn_overlap_count?: number;
+  /** The days an address counts as seen after an ARP, NDP or DHCP lease sighting. */
+  seen_window_days?: number;
+  /** Addresses seen live in the subnets listed. */
+  seen_address_count?: number;
+  /** Of those, the addresses no host, device interface or allocation records. */
+  unrecorded_address_count?: number;
 }
 
 export interface IpamSubnet {
@@ -36,11 +44,24 @@ export interface IpamSubnet {
   prefix_length?: number;
   total_addresses?: number;
   available_address_count?: number;
+  /** Distinct inventory host addresses in the subnet. */
   allocated_address_count?: number;
+  /** Addresses seen live (ARP, NDP, a DHCP lease) in the last seen_window_days days. */
+  seen_address_count?: number;
+  /** Seen, but no host, device interface or allocation has them and no reserved range holds them. */
+  unrecorded_address_count?: number;
+  /** Host, allocation and seen addresses together, each once. */
+  in_use_address_count?: number;
   reserved_address_count?: number;
+  /** The in-use addresses' share of the usable ones. */
   utilization_pct?: number;
   group_names?: string[];
+  /** "inventory", "cloud", "topology", "local", "external". */
   source_types?: string[];
+  /** Inventory hosts whose address is in the subnet. */
+  inventory_host_count?: number;
+  /** Addresses an external IPAM source allocates in the subnet. */
+  external_allocation_count?: number;
   /** Who holds the subnet, by name: "On-prem", "AWS", "Meraki", "Plexus", "NetBox"... */
   used_by?: string[];
   /** Only guessed (/24, /64) from the addresses of inventory hosts that no subnet holds. */
@@ -133,6 +154,25 @@ export interface IpamAllocation {
   /** The tenant that owns the allocation (IPAM source allocations only). */
   tenant_id?: number | null;
   tenant_name?: string | null;
+  /** When the address was last seen live (null: not in the seen window). */
+  last_seen?: string | null;
+  /** How it was seen: "arp" (ARP or NDP table), "dhcp" (a lease). */
+  seen_via?: string[];
+  /** The MAC address it was seen with (empty without MAC Tracking access). */
+  mac_address?: string;
+  /** The switch and access port the MAC was last learned on. */
+  location?: IpamAddressLocation | null;
+  /** The VRF of a host or allocation row ('' none): the key of its address history. Absent on seen rows. */
+  vrf_name?: string;
+}
+
+/** Where a seen address's MAC was last learned (MAC Tracking). */
+export interface IpamAddressLocation {
+  host_id: number;
+  hostname: string;
+  port_name: string;
+  vlan: number;
+  last_seen: string | null;
 }
 
 /** A prefix record of exactly the drilled-down subnet, from any IPAM source. */
@@ -151,15 +191,22 @@ export interface IpamSubnetDetailSummary {
   usable_address_count?: number;
   available_address_count?: number;
   allocated_address_count?: number;
+  seen_address_count?: number;
+  unrecorded_address_count?: number;
+  in_use_address_count?: number;
   reserved_address_count?: number;
   utilization_pct?: number;
+  seen_window_days?: number;
 }
 
 export interface IpamSubnetDetail {
   subnet?: string;
+  /** The VRF the drill-down lists ('' the global table; absent on older servers). */
+  vrf_name?: string;
   summary?: IpamSubnetDetailSummary;
+  /** Reserved ranges have no VRF: they hold the range in every VRF. */
   reservations?: IpamReservation[];
-  /** Prefix records of the subnet with their tenant (absent on older servers). */
+  /** Prefix records of the subnet in its VRF with their tenant (absent on older servers). */
   prefixes?: IpamPrefixRecord[];
   allocations?: IpamAllocation[];
   cloud_resources?: Array<{
@@ -175,6 +222,8 @@ export interface IpamSubnetDetail {
     status?: string;
   }>;
   available_preview?: string[];
+  /** Whether the caller sees MAC addresses and switch ports (the MAC Tracking feature). */
+  mac_visible?: boolean;
   /** Addresses device interfaces carry inside the subnet (at most 1024; absent on older servers). */
   interfaces?: InterfaceAddress[];
   /** The aggregate that holds the subnet, with its usage (null: none; absent on older servers). */
@@ -191,6 +240,10 @@ export interface IpamSubnetDetail {
 export interface IpamProvider {
   id: string;
   name: string;
+  /** The Sync Scope keys the provider accepts ("site", "within"...). */
+  sync_scope_keys?: string[];
+  /** One line of the accepted Sync Scope syntax, for the source dialog. */
+  sync_scope_hint?: string;
 }
 
 export interface IpamSource {
@@ -214,6 +267,19 @@ export interface IpamSource {
 export interface IpamSyncConfig {
   enabled: boolean;
   interval_seconds: number;
+}
+
+/** The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`). */
+export interface IpamSnapshotConfig {
+  enabled: boolean;
+  /** Hours between snapshots of every subnet, 1 to 168. */
+  interval_hours: number;
+  alerts_enabled: boolean;
+  /** In-use percent of a subnet's usable addresses that raises a warning, below `critical_pct`. */
+  warning_pct: number;
+  critical_pct: number;
+  /** Warn when the forecast reaches `critical_pct` within this many days (0: off). */
+  forecast_days: number;
 }
 
 export interface ReconcileRun {
@@ -283,28 +349,210 @@ export interface DhcpCorrelation {
   unknown: DhcpUnknownLease[];
 }
 
+/**
+ * Where to look for the next free subnet: a parent CIDR (the subnets of its
+ * VRF and namespace take space) or an aggregate (every subnet inside it
+ * does), and the block length.
+ */
+export interface NextPrefixLookup {
+  parent?: string;
+  aggregate_id?: number;
+  length: number;
+  vrf?: string;
+  /** None: the VRF's namespace, else Global. */
+  namespace_id?: number | null;
+  /** How many free blocks to list (1 to 32). */
+  count?: number;
+}
+
+export interface NextPrefixAnswer {
+  parent: string;
+  aggregate_id: number | null;
+  length: number;
+  vrf: string;
+  namespace_id: number;
+  /** The free blocks, lowest first; empty when none is left. */
+  prefixes: string[];
+}
+
+/** Define the next free block as a Plexus subnet (the fields of + Define Subnet). */
+export interface NextPrefixDefine extends Omit<NextPrefixLookup, 'count'> {
+  description?: string;
+  tenant_id?: number | null;
+}
+
+export interface NextPrefixDefined extends Omit<NextPrefixAnswer, 'prefixes'> {
+  prefix: { id: number; subnet: string; vrf: string; namespace_id: number; description: string };
+}
+
+/** One holder of an address: who, from which record, from when until when. */
+export interface IpamIpHistoryEntry {
+  id: number;
+  address: string;
+  vrf_name: string;
+  hostname: string;
+  /** "host" (an inventory host) or "ipam_allocation" (a local allocation). */
+  source_type: string;
+  /** The id of the host or allocation. */
+  source_ref: string;
+  started_at: string | null;
+  /** Null while the address is still held. */
+  ended_at: string | null;
+  recorded_by: string;
+  /** "host added", "host removed", "ipam allocation deleted"... */
+  note: string;
+}
+
+/** The holders of an address in a VRF, newest first. */
+export interface IpamIpHistory {
+  address: string;
+  vrf: string;
+  history: IpamIpHistoryEntry[];
+  count: number;
+}
+
+/** Every address a host name has had, newest first. */
+export interface IpamHostHistory {
+  hostname: string;
+  history: IpamIpHistoryEntry[];
+  count: number;
+}
+
+/** Who held an address at a time (null: nobody). */
+export interface IpamIpOwnerAt {
+  address: string;
+  vrf: string;
+  when: string;
+  owner: IpamIpHistoryEntry | null;
+}
+
+/** A utilization snapshot of a subnet in a VRF; `used` holds the addresses seen live. */
+export interface IpamUtilizationSnapshot {
+  id: number;
+  subnet: string;
+  vrf_name: string;
+  total: number;
+  used: number;
+  reserved: number;
+  pending: number;
+  free: number;
+  /** Used, reserved and pending share of `total`. */
+  utilization_pct: number;
+  /** Used share of `total`: the percent the subnet list, forecast and fill alerts use. */
+  in_use_pct?: number;
+  captured_at: string | null;
+}
+
+/** When a subnet reaches `target_pct` (the critical fill threshold), from its last 30 days of snapshots. */
+export interface IpamSubnetForecast {
+  basis: string;
+  target_pct: number;
+  lookback_days: number;
+  points: number;
+  current_pct: number;
+  slope_pct_per_day: number | null;
+  /** Days from the newest snapshot; null when flat, falling or already reached. */
+  days_to_target: number | null;
+  projected_at: string | null;
+  reached: boolean;
+}
+
+/** A subnet's open fill alert. */
+export interface IpamSubnetFillAlert {
+  level: 'warning' | 'critical';
+  reason: 'threshold' | 'forecast';
+  in_use_pct: number;
+  days_to_target: number | null;
+  since: string | null;
+}
+
+/** `GET /api/ipam/utilization` for one subnet: its snapshots (newest first), forecast and fill alert. */
+export interface IpamUtilizationAnswer {
+  snapshots: IpamUtilizationSnapshot[];
+  count: number;
+  forecast?: IpamSubnetForecast | null;
+  alert?: IpamSubnetFillAlert | null;
+}
+
+/** The most snapshots the utilization trend reads (newest first). */
+export const UTILIZATION_TREND_LIMIT = 500;
+
+/**
+ * The request path of an address's history in a VRF ('' none), or with
+ * `when` (ISO-8601) of who held it then. The VRF is always sent: '' is the
+ * history kept without one.
+ */
+export function ipamHistoryPath(address: string, vrf: string, when?: string): string {
+  const base = `/ipam/history/${encodeURIComponent(address)}`;
+  if (when) return `${base}/at?${new URLSearchParams({ when, vrf }).toString()}`;
+  return `${base}?${new URLSearchParams({ vrf }).toString()}`;
+}
+
+/**
+ * The request path of a subnet's utilization snapshots in a VRF, or (with
+ * `snapshot`) of taking one. The VRF is always sent: '' is the subnet
+ * without one, not every VRF.
+ */
+export function ipamUtilizationPath(subnet: string, vrf: string, snapshot = false): string {
+  if (snapshot) return `/ipam/utilization/snapshot?${new URLSearchParams({ subnet, vrf }).toString()}`;
+  const params = new URLSearchParams({ subnet, vrf, limit: String(UTILIZATION_TREND_LIMIT) });
+  return `/ipam/utilization?${params.toString()}`;
+}
+
+/**
+ * The request path of a subnet's drill-down in a VRF. The VRF is always
+ * sent: '' is the global table, and the drill-down lists the hosts,
+ * allocations and seen addresses of that VRF only.
+ */
+export function ipamSubnetDetailPath(
+  subnet: string,
+  vrf: string,
+  groupId: number | null = null,
+  includeCloud = true,
+): string {
+  const params = new URLSearchParams({ vrf });
+  if (groupId) params.set('group_id', String(groupId));
+  if (!includeCloud) params.set('include_cloud', 'false');
+  return `/ipam/subnets/${encodeURIComponent(subnet)}?${params.toString()}`;
+}
+
 // ── Query keys ─────────────────────────────────────────────────────────────
 
 const KEYS = {
   overview: (groupId: number | null, includeCloud: boolean, includeTopology: boolean, includeInferred: boolean) =>
     ['ipam-overview', groupId ?? 'all', includeCloud, includeTopology, includeInferred] as const,
-  subnetDetail: (subnet: string, groupId: number | null, includeCloud: boolean) =>
-    ['ipam-subnet-detail', subnet, groupId ?? 'all', includeCloud] as const,
+  subnetDetail: (subnet: string, vrf: string, groupId: number | null, includeCloud: boolean) =>
+    ['ipam-subnet-detail', subnet, vrf, groupId ?? 'all', includeCloud] as const,
   providers: ['ipam-providers'] as const,
   sources: ['ipam-sources'] as const,
   syncConfig: ['ipam-sync-config'] as const,
+  snapshotConfig: ['ipam-snapshot-config'] as const,
   reconcileRuns: ['ipam-reconcile-runs'] as const,
   reconcileDiffs: ['ipam-reconcile-diffs'] as const,
   dhcpProviders: ['dhcp-providers'] as const,
   dhcpServers: ['dhcp-servers'] as const,
   dhcpExhaustion: ['dhcp-exhaustion'] as const,
   dhcpCorrelation: ['dhcp-correlation'] as const,
+  nextPrefix: ['ipam-next-prefix'] as const,
+  history: ['ipam-history'] as const,
+  ipHistory: (address: string, vrf: string) => ['ipam-history', 'address', address, vrf] as const,
+  ownerAt: (address: string, vrf: string, when: string) => ['ipam-history', 'at', address, vrf, when] as const,
+  hostHistory: (hostname: string) => ['ipam-history', 'host', hostname] as const,
+  utilization: ['ipam-utilization'] as const,
+  utilizationOf: (subnet: string, vrf: string) => ['ipam-utilization', subnet, vrf] as const,
 };
 
 /** Refetches the IPAM overview and subnet detail. */
 export function invalidateOverview(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['ipam-overview'] });
   qc.invalidateQueries({ queryKey: ['ipam-subnet-detail'] });
+}
+
+/** Refetches what a new subnet changes: the overview, the free blocks and aggregate usage. */
+function invalidatePrefixes(qc: ReturnType<typeof useQueryClient>) {
+  invalidateOverview(qc);
+  qc.invalidateQueries({ queryKey: KEYS.nextPrefix });
+  qc.invalidateQueries({ queryKey: dcimKindKey('aggregate') });
 }
 
 function invalidateSources(qc: ReturnType<typeof useQueryClient>) {
@@ -357,34 +605,34 @@ export function useIpamOverview(
 
 /**
  * URL of the subnet export: an Excel workbook of every subnet the overview
- * lists for this inventory group and these sources, one row each.
+ * lists for this inventory group and these sources, one row each; with
+ * `usedBy`, only the subnets that holder ("Meraki", "On-prem"...) holds and,
+ * with `usedByOnly`, no other holder does.
  */
 export function ipamExportUrl(
   groupId: number | null = null,
   includeCloud = true,
   includeTopology = true,
   includeInferred = false,
+  usedBy = '',
+  usedByOnly = false,
 ): string {
-  return `/api/ipam/export${overviewQuery(groupId, includeCloud, includeTopology, includeInferred)}`;
+  const query = overviewQuery(groupId, includeCloud, includeTopology, includeInferred);
+  if (!usedBy) return `/api/ipam/export${query}`;
+  const holder = new URLSearchParams({ used_by: usedBy, ...(usedByOnly ? { used_by_only: 'true' } : {}) });
+  return `/api/ipam/export${query ? `${query}&` : '?'}${holder.toString()}`;
 }
 
+/** A subnet's drill-down in one VRF ('' the global table; `subnet` null: none picked). */
 export function useIpamSubnetDetail(
   subnet: string | null,
+  vrf: string,
   groupId: number | null,
   includeCloud: boolean,
 ) {
   return useQuery<IpamSubnetDetail>({
-    queryKey: KEYS.subnetDetail(subnet ?? '', groupId, includeCloud),
-    queryFn: ({ signal }) => {
-      const params: Record<string, string> = {};
-      if (groupId) params.group_id = String(groupId);
-      if (!includeCloud) params.include_cloud = 'false';
-      const qs = new URLSearchParams(params).toString();
-      return apiRequest(
-        `/ipam/subnets/${encodeURIComponent(subnet!)}${qs ? `?${qs}` : ''}`,
-        { signal },
-      );
-    },
+    queryKey: KEYS.subnetDetail(subnet ?? '', vrf, groupId, includeCloud),
+    queryFn: ({ signal }) => apiRequest(ipamSubnetDetailPath(subnet!, vrf, groupId, includeCloud), { signal }),
     enabled: !!subnet,
   });
 }
@@ -407,6 +655,13 @@ export function useIpamSyncConfig() {
   return useQuery<{ config: IpamSyncConfig }>({
     queryKey: KEYS.syncConfig,
     queryFn: ({ signal }) => apiRequest('/ipam/sync-config', { signal }),
+  });
+}
+
+export function useIpamSnapshotConfig() {
+  return useQuery<{ config: IpamSnapshotConfig }>({
+    queryKey: KEYS.snapshotConfig,
+    queryFn: ({ signal }) => apiRequest('/ipam/snapshot-config', { signal }),
   });
 }
 
@@ -450,6 +705,54 @@ export function useDhcpCorrelation() {
   return useQuery<DhcpCorrelation>({
     queryKey: KEYS.dhcpCorrelation,
     queryFn: ({ signal }) => apiRequest('/dhcp/correlation?limit=1000', { signal }),
+  });
+}
+
+/** The next free blocks of a parent or an aggregate (`lookup` null: nothing to look up yet). */
+export function useNextPrefix(lookup: NextPrefixLookup | null) {
+  return useQuery<NextPrefixAnswer>({
+    queryKey: [...KEYS.nextPrefix, lookup],
+    queryFn: ({ signal }) => apiRequest(`/ipam/next-prefix${queryString(lookup ?? {})}`, { signal }),
+    enabled: lookup !== null,
+    // A refused lookup (no CIDR, a length that does not fit) fails the same way again.
+    retry: false,
+  });
+}
+
+/** The holders of an address in a VRF ('' none), newest first (`address` null: none chosen). */
+export function useIpamIpHistory(address: string | null, vrf: string) {
+  return useQuery<IpamIpHistory>({
+    queryKey: KEYS.ipHistory(address ?? '', vrf),
+    queryFn: ({ signal }) => apiRequest(ipamHistoryPath(address!, vrf), { signal }),
+    enabled: !!address,
+  });
+}
+
+/** Who held an address at `when` (ISO-8601; null: no time asked yet). */
+export function useIpamIpOwnerAt(address: string, vrf: string, when: string | null) {
+  return useQuery<IpamIpOwnerAt>({
+    queryKey: KEYS.ownerAt(address, vrf, when ?? ''),
+    queryFn: ({ signal }) => apiRequest(ipamHistoryPath(address, vrf, when!), { signal }),
+    enabled: !!when,
+  });
+}
+
+/** Every address a host name has had, newest first (`hostname` null: none chosen). */
+export function useIpamHostHistory(hostname: string | null) {
+  return useQuery<IpamHostHistory>({
+    queryKey: KEYS.hostHistory(hostname ?? ''),
+    queryFn: ({ signal }) =>
+      apiRequest(`/ipam/history/host/${encodeURIComponent(hostname!)}`, { signal }),
+    enabled: !!hostname,
+  });
+}
+
+/** A subnet's utilization snapshots in a VRF ('' none), newest first. */
+export function useIpamUtilization(subnet: string | null, vrf: string) {
+  return useQuery<IpamUtilizationAnswer>({
+    queryKey: KEYS.utilizationOf(subnet ?? '', vrf),
+    queryFn: ({ signal }) => apiRequest(ipamUtilizationPath(subnet!, vrf), { signal }),
+    enabled: !!subnet,
   });
 }
 
@@ -556,6 +859,19 @@ export function useUpdateIpamSyncConfig() {
   });
 }
 
+/** Saves the snapshot schedule and fill alert thresholds (admins); fields left out keep their value. */
+export function useUpdateIpamSnapshotConfig() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: Partial<IpamSnapshotConfig>) =>
+      apiRequest<{ ok: boolean; config: IpamSnapshotConfig }>('/ipam/snapshot-config', {
+        method: 'PUT',
+        body: payload,
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.snapshotConfig }),
+  });
+}
+
 export function useCreateIpamPrefix() {
   const qc = useQueryClient();
   return useMutation({
@@ -568,7 +884,17 @@ export function useCreateIpamPrefix() {
       namespace_id?: number | null;
     }) =>
       apiRequest('/ipam/prefixes', { method: 'POST', body: payload }),
-    onSuccess: () => invalidateOverview(qc),
+    onSuccess: () => invalidatePrefixes(qc),
+  });
+}
+
+/** Defines the next free block (admins): the server finds it and stores it in one step. */
+export function useDefineNextPrefix() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: NextPrefixDefine) =>
+      apiRequest<NextPrefixDefined>('/ipam/next-prefix', { method: 'POST', body: payload }),
+    onSuccess: () => invalidatePrefixes(qc),
   });
 }
 
@@ -607,13 +933,24 @@ export function useCreateIpamAllocation() {
       payload,
     }: {
       subnet: string;
-      payload: { address: string; hostname?: string; description?: string; tenant_id?: number | null };
+      /** `vrf_name`: the VRF it is allocated in, and its history kept in ('' the global table). */
+      payload: {
+        address: string;
+        hostname?: string;
+        description?: string;
+        tenant_id?: number | null;
+        vrf_name?: string;
+      };
     }) =>
       apiRequest(
         `/ipam/subnets/${encodeURIComponent(subnet)}/allocations`,
         { method: 'POST', body: payload },
       ),
-    onSuccess: () => invalidateOverview(qc),
+    // A local allocation added or removed is a line of the address history.
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
   });
 }
 
@@ -622,7 +959,22 @@ export function useDeleteIpamAllocation() {
   return useMutation({
     mutationFn: (id: number) =>
       apiRequest(`/ipam/allocations/${id}`, { method: 'DELETE' }),
-    onSuccess: () => invalidateOverview(qc),
+    onSuccess: () => {
+      invalidateOverview(qc);
+      qc.invalidateQueries({ queryKey: KEYS.history });
+    },
+  });
+}
+
+/** Takes a utilization snapshot of a subnet in a VRF ('' none; admins), then refreshes the trend. */
+export function useTakeUtilizationSnapshot() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ subnet, vrf }: { subnet: string; vrf: string }) =>
+      apiRequest<{ ok: boolean; snapshot: IpamUtilizationSnapshot }>(ipamUtilizationPath(subnet, vrf, true), {
+        method: 'POST',
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.utilization }),
   });
 }
 

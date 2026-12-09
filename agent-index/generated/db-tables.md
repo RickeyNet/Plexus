@@ -11,7 +11,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `alert_rules`: created in base schema; used by db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
-- `arp_table`: created in base schema; used by db/mac_tracking
+- `arp_table`: created in base schema; used by db/ipam, db/mac_tracking
 - `audit_events`: created in base schema; used by db/audit, db/metrics
 - `audit_findings`: created in 0042_add_audit_report_tables
 - `audit_rule_overrides`: created in 0042_add_audit_report_tables
@@ -138,6 +138,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `ipam_reconciliation_runs`: created in base schema, 0023_add_ipam_reconciliation; used by db/ipam
 - `ipam_reservations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_sources`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam, db/ipam_model, db/network_objects
+- `ipam_subnet_alerts`: created in base schema, 0178_ipam_subnet_alerts; used by db/ipam
 - `ipam_subnet_utilization`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `job_events`: created in base schema; used by db/jobs
 - `jobs`: created in base schema; used by db/credentials, db/inventory, db/jobs, db/playbooks
@@ -284,7 +285,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `vm_interface_addresses`: created in 0100_add_virtualization; used by db/virtualization
 - `vm_interfaces`: created in 0100_add_virtualization; used by db/virtualization
 - `vrf_route_targets`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
-- `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam_model, db/network_objects, db/routing, db/virtualization
+- `vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/ipam, db/ipam_model, db/network_objects, db/routing, db/virtualization
 - `webhook_deliveries`: created in 0092_add_webhooks; used by db/webhooks
 - `webhooks`: created in 0092_add_webhooks; used by db/webhooks
 - `wireless_ap_samples`: created in base schema, 0162_wireless_monitoring; used by db/wireless

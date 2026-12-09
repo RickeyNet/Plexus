@@ -21,6 +21,8 @@ import netcontrol.routes.state as state
 from netcontrol import xlsx
 from netcontrol.data_validation import enforce as enforce_validation_rules
 from netcontrol.ipam_export import subnets_workbook
+from netcontrol.ipam_scope import parse_sync_scope
+from netcontrol.ipam_snapshots import clear_fill_alerts, subnet_forecast, wake_ipam_snapshots
 from netcontrol.object_scope import (
     filter_rows,
     readable_host_ids,
@@ -48,19 +50,73 @@ from netcontrol.routes.ipam_reconciliation import (
     run_reconciliation,
 )
 from netcontrol.routes.meraki_topology import ipam_subnets as topology_subnets
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, admin_session, caller_features, time_param
 from netcontrol.routes.topology_availability import PROVIDER_LABELS
+from netcontrol.schedule_wake import ScheduleWake
 from netcontrol.secret_fields import refuse_endpoint_secret_reuse
 
 router = APIRouter()
 
 # Most device interface addresses a subnet drill-down lists.
 SUBNET_INTERFACES_LIMIT = 1024
+# Longest VRF name the subnet drill-down and an allocation added there take.
+VRF_QUERY_MAX = 200
+
+# The feature that shows MAC addresses and the switch ports they were learned
+# on (MAC Tracking): a seen address shows its MAC and location only to a
+# caller who has it as well as ``ipam``.
+MAC_TRACKING_FEATURE = "mac-tracking"
+
+
+async def sees_mac_tracking(request: Request | None) -> bool:
+    """Whether the caller may see MAC addresses and switch ports (an admin,
+    the API token, or a user with ``MAC_TRACKING_FEATURE``). ``None`` (an
+    in-process caller such as ChatOps): no."""
+    if request is None:
+        return False
+    features = await caller_features(request)
+    return features is None or MAC_TRACKING_FEATURE in features
+
+
+# What ``_ipam_sync_loop`` (``netcontrol/app.py``) waits on between passes; a
+# change of the sync schedule wakes it, so a new interval applies at once.
+SYNC_WAKE = ScheduleWake()
+
+
+def wake_ipam_sync() -> None:
+    """Ask the scheduled sync loop to read its schedule again now."""
+    SYNC_WAKE.wake()
+
+
+def _checked_sync_scope(provider: str | None, text: str | None) -> str:
+    """``text`` stripped, or a 400 naming the bad key or CIDR (shown under
+    the Sync Scope field)."""
+    cleaned = str(text or "").strip()
+    try:
+        parse_sync_scope(provider, cleaned)
+    except ValueError as exc:
+        message = str(exc)
+        raise HTTPException(status_code=400, detail={"message": message, "fields": {"sync_scope": message}}) from None
+    return cleaned
 
 
 class IpamSyncConfigUpdate(BaseModel):
     enabled: bool | None = None
     interval_seconds: int | None = None
+
+
+class IpamSnapshotConfigUpdate(BaseModel):
+    """A change of the snapshot schedule and the subnet fill alerts (auth
+    setting ``ipam_snapshot``; ``netcontrol/ipam_snapshots.py``). A value
+    out of its bounds is a 422; a warning threshold not below the critical
+    one a 400."""
+
+    enabled: bool | None = None
+    interval_hours: int | None = Field(default=None, ge=state.IPAM_SNAPSHOT_MIN_HOURS, le=state.IPAM_SNAPSHOT_MAX_HOURS)
+    alerts_enabled: bool | None = None
+    warning_pct: int | None = Field(default=None, ge=1, le=99)
+    critical_pct: int | None = Field(default=None, ge=2, le=100)
+    forecast_days: int | None = Field(default=None, ge=0, le=state.IPAM_SNAPSHOT_MAX_FORECAST_DAYS)
 
 
 class IpamSourceCreate(BaseModel):
@@ -110,6 +166,9 @@ class IpamAllocationCreate(BaseModel):
     hostname: str = ""
     description: str = ""
     tenant_id: int | None = None
+    # The VRF the address is allocated in ("" the global table), as long as
+    # the drill-down's ``vrf`` may be; trimmed.
+    vrf_name: str = Field(default="", max_length=VRF_QUERY_MAX)
 
 
 class IpamTenantSet(BaseModel):
@@ -226,7 +285,9 @@ async def subnet_scope(request: Request) -> SubnetScope | None:
     cached = getattr(state_obj, "ipam_subnet_scope", None)
     if isinstance(cached, SubnetScope):
         return cached
-    overview = await db.get_ipam_overview(include_cloud=False, include_external=True, **await overview_filters(request))
+    overview = await db.get_ipam_overview(
+        include_cloud=False, include_external=True, seen=False, **await overview_filters(request)
+    )
     view = SubnetScope(overview.get("subnets", []))
     if state_obj is not None:
         state_obj.ipam_subnet_scope = view
@@ -312,13 +373,17 @@ async def _read_overview(
     include_inferred: bool,
     *,
     every_name: bool = False,
+    holder: str = "",
+    holder_only: bool = False,
 ) -> tuple[dict, bool, bool]:
     """The IPAM overview the caller may read, its subnets narrowed to
     those with hosts or device interfaces of ``group_id`` and by the request's ``tag=`` /
     ``cf.<key>=`` filters, each with who holds it (``used_by``), its tags
     and custom fields; and whether cloud and topology subnets are in it
     (never for a scoped caller). ``every_name`` lists every gateway, cloud
-    resource and topology site of a subnet, not a preview."""
+    resource and topology site of a subnet, not a preview. ``holder`` keeps
+    the subnets that holder (a ``used_by`` name such as "Meraki") holds;
+    with ``holder_only``, those no other holder holds."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
     keys = await matching_keys("prefix", request.query_params)
@@ -346,6 +411,9 @@ async def _read_overview(
     overview["subnets"] = subnets
     for subnet in subnets:
         subnet["used_by"] = used_by(subnet)
+    if holder:
+        subnets = [s for s in subnets if holder in s["used_by"] and (not holder_only or len(s["used_by"]) == 1)]
+        overview["subnets"] = subnets
     await attach_custom_data("prefix", subnets, _subnet_key)
     return overview, include_cloud, include_topology
 
@@ -359,16 +427,29 @@ async def export_ipam_subnets_api(
     include_external: bool = Query(default=True),
     include_topology: bool = Query(default=True),
     include_inferred: bool = Query(default=False),
+    used_by_name: str = Query(default="", alias="used_by", max_length=100),
+    used_by_only: bool = Query(default=False),
 ):
     """Every subnet of the overview as a workbook: **Subnets** (one row per
     subnet and VRF with its capacity, sources, every gateway, cloud resource and
     topology site, the description, source, status and site of its IPAM
     prefixes, its tags and a column per custom field), then **Summary**.
     The parameters are those of ``/api/ipam/overview``, the ``tag=`` and
-    ``cf.<key>=`` filters included. A scoped caller gets the subnets of
-    their scope."""
+    ``cf.<key>=`` filters included. ``used_by`` keeps the subnets one
+    holder holds ("On-prem", "Meraki", "AWS", "NetBox"...), as the Source
+    picker of the IPAM page does; with ``used_by_only``, those no other
+    holder holds. A scoped caller gets the subnets of their scope."""
+    holder = used_by_name.strip()
     overview, include_cloud, include_topology = await _read_overview(
-        request, group_id, include_cloud, include_external, include_topology, include_inferred, every_name=True
+        request,
+        group_id,
+        include_cloud,
+        include_external,
+        include_topology,
+        include_inferred,
+        every_name=True,
+        holder=holder,
+        holder_only=used_by_only,
     )
     records = await filter_rows("ipam_prefix", await db.list_ipam_prefix_records(), request) if include_external else []
     group = ""
@@ -384,6 +465,7 @@ async def export_ipam_subnets_api(
         await db.list_custom_fields("prefix"),
         generated_at=now.strftime("%Y-%m-%d %H:%M:%S"),
         group=group,
+        source=f"{holder} only" if holder and used_by_only else holder,
         include_cloud=include_cloud,
         include_topology=include_topology,
         include_inferred=include_inferred,
@@ -409,7 +491,10 @@ async def ipam_address_context_api(
     different VRFs are not real conflicts.
 
     ``interfaces``: the device interfaces that carry the address (of that VRF
-    when `vrf` is provided).
+    when `vrf` is provided). ``seen``: when the address was last seen live
+    (an ARP or NDP table, a DHCP lease; ``None``: not in the last
+    ``seen_window_days`` days), with its MAC address and switch port for a
+    caller who has MAC Tracking.
     """
     try:
         addr = ipaddress.ip_address(ip)
@@ -418,7 +503,8 @@ async def ipam_address_context_api(
 
     target_vrf = (vrf or "").strip()
 
-    overview = await db.get_ipam_overview(include_cloud=False, include_external=True, **await overview_filters(request))
+    filters = await overview_filters(request)
+    overview = await db.get_ipam_overview(include_cloud=False, include_external=True, **filters)
     subnets = overview.get("subnets", [])
 
     candidates: list[tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, dict]] = []
@@ -446,6 +532,13 @@ async def ipam_address_context_api(
     else:
         conflict_entry = next((d for d in duplicates if d.get("ip_address") == ip), None)
 
+    sightings = await db.get_seen_addresses(
+        str(addr),
+        group_ids=filters.get("group_ids"),
+        vrf=target_vrf if vrf is not None else None,
+        mac_details=await sees_mac_tracking(request),
+    )
+
     return {
         "ip": ip,
         "vrf_name": target_vrf,
@@ -456,6 +549,8 @@ async def ipam_address_context_api(
         "interfaces": await db.find_interface_addresses(
             ip, target_vrf or None, host_ids=await readable_host_ids(request)
         ),
+        "seen": sightings[0] if sightings else None,
+        "seen_window_days": overview.get("summary", {}).get("seen_window_days"),
     }
 
 
@@ -467,38 +562,50 @@ async def ipam_subnet_detail_api(
     group_id: int | None = Query(default=None),
     include_cloud: bool = Query(default=True),
     include_external: bool = Query(default=True),
-    vrf: str = Query(default="", max_length=200),
+    vrf: str = Query(default="", max_length=VRF_QUERY_MAX),
 ):
-    """A subnet's allocations, reservations and free addresses, with the
-    ``tags`` and ``custom_fields`` of the prefix (``subnet`` in ``vrf``) and
-    the device ``interfaces`` whose address is inside it (of ``vrf`` when it
-    is given; at most ``SUBNET_INTERFACES_LIMIT``)."""
+    """A subnet in one VRF (``vrf``; left out or empty: the global table),
+    as the overview lists it once per VRF: its inventory hosts, allocations
+    and seen addresses of that VRF only (``db.get_ipam_subnet_detail``),
+    reservations and free addresses, with the ``tags`` and
+    ``custom_fields`` of the prefix (``subnet`` in ``vrf``) and the device
+    ``interfaces`` of that VRF whose address is inside it (at most
+    ``SUBNET_INTERFACES_LIMIT``). Each address row says when it was last
+    seen live; its MAC address and switch port only for a caller who has
+    MAC Tracking (``mac_visible``)."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
-    # A scoped caller reads a subnet of their scope like anyone else, and any
-    # other like one nothing is known of.
+    vrf = vrf.strip()
+    # A scoped caller reads a subnet (in this VRF) of their scope like anyone
+    # else, and any other like one nothing is known of.
     filters = await overview_filters(request)
     filters.pop("prefix_scope", None)
     view = await subnet_scope(request)
-    if view is not None and not view.has_subnet(subnet):
+    if view is not None and not view.has_subnet(subnet, vrf):
         filters.update(group_ids=frozenset(), allocation_scope=("1 = 0", ()), reservations=False)
+    mac_visible = await sees_mac_tracking(request)
     try:
         detail = await db.get_ipam_subnet_detail(
             subnet,
             group_id=group_id,
             include_cloud=include_cloud,
             include_external=include_external,
+            mac_details=mac_visible,
+            vrf=vrf,
             **filters,
         )
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid subnet") from None
+    detail["vrf_name"] = vrf
+    detail["mac_visible"] = mac_visible
     detail["prefixes"] = await filter_rows("ipam_prefix", detail.get("prefixes", []), request)
     await attach_custom_data("prefix", [detail], lambda row: _subnet_key({"subnet": row["subnet"], "vrf_name": vrf}))
     detail["interfaces"] = await db.find_interface_addresses_in_subnet(
-        subnet, vrf.strip() or None, SUBNET_INTERFACES_LIMIT, host_ids=await readable_host_ids(request)
+        subnet, vrf, SUBNET_INTERFACES_LIMIT, host_ids=await readable_host_ids(request)
     )
-    # The aggregate (migration 0110) that holds the subnet, with its usage.
-    detail["aggregate"] = await db.aggregate_for_subnet(subnet)
+    # The aggregate (migration 0110) that holds the subnet, with its usage
+    # over every subnet IPAM knows (as the Aggregates tab shows it).
+    detail["aggregate"] = await db.aggregate_for_subnet(subnet, topology_subnets=await topology_subnets())
     return detail
 
 
@@ -533,6 +640,7 @@ async def create_ipam_source_api(body: IpamSourceCreate, request: Request):
         provider = normalize_ipam_provider(body.provider)
     except ValueError:
         raise HTTPException(status_code=400, detail="Unsupported IPAM provider") from None
+    sync_scope = _checked_sync_scope(provider, body.sync_scope)
     session = _get_session(request) or {}
     source = await db.create_ipam_source(
         provider=provider,
@@ -540,7 +648,7 @@ async def create_ipam_source_api(body: IpamSourceCreate, request: Request):
         base_url=body.base_url.strip(),
         auth_type=body.auth_type.strip().lower() or "token",
         auth_config=body.auth_config,
-        sync_scope=body.sync_scope.strip(),
+        sync_scope=sync_scope,
         notes=body.notes.strip(),
         enabled=body.enabled,
         push_enabled=body.push_enabled,
@@ -582,6 +690,12 @@ async def update_ipam_source_api(source_id: int, body: IpamSourceUpdate, request
             updates["provider"] = normalize_ipam_provider(updates["provider"])
         except ValueError:
             raise HTTPException(status_code=400, detail="Unsupported IPAM provider") from None
+    if "sync_scope" in updates or "provider" in updates:
+        # The scope is read with the provider's keys: check the pair as saved.
+        updates["sync_scope"] = _checked_sync_scope(
+            updates.get("provider", existing.get("provider")),
+            updates.get("sync_scope", existing.get("sync_scope")),
+        )
     try:
         # The stored API credentials stay with the address they were entered for.
         refuse_endpoint_secret_reuse(
@@ -756,22 +870,55 @@ async def get_ipam_sync_config_api():
 @router.put("/api/ipam/sync-config", dependencies=[Depends(admin_session)])
 @scoped("admin")
 async def update_ipam_sync_config_api(body: IpamSyncConfigUpdate, request: Request):
-    updates = body.model_dump(exclude_none=True)
-    cfg = dict(state.IPAM_SYNC_CONFIG)
-    if "enabled" in updates:
-        cfg["enabled"] = bool(updates["enabled"])
-    if "interval_seconds" in updates:
-        cfg["interval_seconds"] = max(
-            state.IPAM_SYNC_MIN_INTERVAL,
-            min(state.IPAM_SYNC_MAX_INTERVAL, int(updates["interval_seconds"])),
-        )
+    # Saved as auth setting "ipam_sync" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    cfg = state._sanitize_ipam_sync_config({**state.IPAM_SYNC_CONFIG, **body.model_dump(exclude_none=True)})
     state.IPAM_SYNC_CONFIG = cfg
+    await db.set_auth_setting("ipam_sync", cfg)
+    wake_ipam_sync()
     session = _get_session(request) or {}
     await _audit(
         "ipam",
         "update_sync_config",
         user=session.get("user", ""),
         detail=f"enabled={cfg['enabled']},interval={cfg['interval_seconds']}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "config": cfg}
+
+
+@router.get("/api/ipam/snapshot-config")
+@scope_exempt("the global IPAM snapshot schedule and fill alert thresholds: no host or inventory group data")
+async def get_ipam_snapshot_config_api():
+    return {"config": dict(state.IPAM_SNAPSHOT_CONFIG)}
+
+
+@router.put("/api/ipam/snapshot-config", dependencies=[Depends(admin_session)])
+@scoped("admin")
+async def update_ipam_snapshot_config_api(body: IpamSnapshotConfigUpdate, request: Request):
+    # Saved as auth setting "ipam_snapshot" and loaded at start
+    # (``_load_persisted_security_settings``); the loop wakes to apply it.
+    merged = {**state.IPAM_SNAPSHOT_CONFIG, **body.model_dump(exclude_none=True)}
+    if int(merged["warning_pct"]) >= int(merged["critical_pct"]):
+        message = "The warning threshold must be below the critical threshold."
+        raise HTTPException(status_code=400, detail={"message": message, "fields": {"warning_pct": message}})
+    cfg = state._sanitize_ipam_snapshot_config(merged)
+    state.IPAM_SNAPSHOT_CONFIG = cfg
+    await db.set_auth_setting("ipam_snapshot", cfg)
+    wake_ipam_snapshots()
+    if not (cfg["enabled"] and cfg["alerts_enabled"]):
+        # No pass judges the subnets any more: their open alerts resolve.
+        await clear_fill_alerts()
+    session = _get_session(request) or {}
+    await _audit(
+        "ipam",
+        "update_snapshot_config",
+        user=session.get("user", ""),
+        detail=(
+            f"enabled={cfg['enabled']},interval_hours={cfg['interval_hours']},"
+            f"alerts={cfg['alerts_enabled']},warning={cfg['warning_pct']},"
+            f"critical={cfg['critical_pct']},forecast_days={cfg['forecast_days']}"
+        ),
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "config": cfg}
@@ -786,6 +933,25 @@ async def update_ipam_sync_config_api(body: IpamSyncConfigUpdate, request: Reque
 @scoped("admin")
 async def create_ipam_prefix_api(body: IpamPrefixCreate, request: Request):
     """Define a subnet in the built-in Plexus IPAM source."""
+    prefix = await define_local_prefix(body)
+    session = _get_session(request) or {}
+    await _audit(
+        "ipam",
+        "create_prefix",
+        user=session.get("user", ""),
+        detail=f"subnet={body.subnet}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "prefix": prefix}
+
+
+async def define_local_prefix(body: IpamPrefixCreate) -> dict:
+    """Store a subnet in the built-in Plexus IPAM source (**+ Define
+    Subnet**; ``POST /api/ipam/next-prefix`` defines the block it finds
+    through here too) and return the prefix row. 400 for a CIDR that does
+    not parse, the data validation rules' and the tenant and namespace
+    checks' errors, 409 when the namespace and VRF have the subnet already.
+    The caller audits."""
     try:
         import ipaddress as _ip
 
@@ -813,15 +979,7 @@ async def create_ipam_prefix_api(body: IpamPrefixCreate, request: Request):
     )
     if not prefix:
         raise HTTPException(status_code=409, detail="Subnet already defined")
-    session = _get_session(request) or {}
-    await _audit(
-        "ipam",
-        "create_prefix",
-        user=session.get("user", ""),
-        detail=f"subnet={body.subnet}",
-        correlation_id=_corr_id(request),
-    )
-    return {"ok": True, "prefix": prefix}
+    return prefix
 
 
 @router.delete("/api/ipam/prefixes/{prefix_id}", dependencies=[Depends(admin_session)])
@@ -849,7 +1007,9 @@ async def delete_ipam_prefix_api(prefix_id: int, request: Request):
 )
 @scoped("admin")
 async def create_ipam_allocation_api(subnet: str, body: IpamAllocationCreate, request: Request):
-    """Manually assign an IP address within a subnet."""
+    """Manually assign an IP address within a subnet, in VRF ``vrf_name``
+    ("" the global table; the drill-down sends its own). Its address
+    history is kept in that VRF; an address is allocated once per VRF."""
     try:
         import ipaddress as _ip
 
@@ -864,6 +1024,7 @@ async def create_ipam_allocation_api(subnet: str, body: IpamAllocationCreate, re
     )
     await check_device_values({"tenant_id": body.tenant_id})
 
+    vrf_name = body.vrf_name.strip()
     builtin = await db.get_or_create_builtin_ipam_source()
     session = _get_session(request) or {}
     alloc = await db.create_local_ipam_allocation(
@@ -873,15 +1034,18 @@ async def create_ipam_allocation_api(subnet: str, body: IpamAllocationCreate, re
         hostname=body.hostname,
         description=body.description,
         created_by=session.get("user", ""),
+        vrf_name=vrf_name,
         tenant_id=body.tenant_id,
+        return_existing=False,
     )
     if not alloc:
-        raise HTTPException(status_code=409, detail="IP address already allocated in this source")
+        where = f"VRF {vrf_name}" if vrf_name else "the global table"
+        raise HTTPException(status_code=409, detail=f"{addr} is already allocated in {where}")
     await _audit(
         "ipam",
         "create_allocation",
         user=session.get("user", ""),
-        detail=f"subnet={subnet},address={body.address}",
+        detail=f"subnet={subnet},address={body.address},vrf={vrf_name}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "allocation": alloc}
@@ -1129,6 +1293,9 @@ async def commit_allocation_api(allocation_id: int, request: Request):
         hostname=pending.get("hostname", ""),
         description=pending.get("description", ""),
         created_by=session.get("user", ""),
+        # In the VRF it was handed out in, its history too.
+        vrf_name=pending.get("vrf_name", ""),
+        return_existing=False,
     )
     if not alloc:
         raise HTTPException(
@@ -1202,6 +1369,27 @@ async def list_pending_allocations_api(
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _history_address_param(address: str) -> str:
+    """A path address in its canonical form, the form the history keeps
+    (``2001:0DB8::1`` is ``2001:db8::1``); 400 when it is no address."""
+    try:
+        return str(ipaddress.ip_address(address.strip()))
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid IP address") from None
+
+
+# Before /api/ipam/history/{address}/at, which would take /history/host/at.
+@router.get("/api/ipam/history/host/{hostname}")
+@scoped("list")
+async def get_history_for_hostname_api(request: Request, hostname: str, limit: int = Query(default=200, ge=1, le=2000)):
+    """All IPs ever associated with a hostname."""
+    rows = await db.list_ip_history_for_hostname(hostname, limit=limit)
+    view = await subnet_scope(request)
+    if view is not None:
+        rows = [r for r in rows if view.has_address(str(r.get("address") or ""), str(r.get("vrf_name") or ""))]
+    return {"hostname": hostname, "history": rows, "count": len(rows)}
+
+
 @router.get("/api/ipam/history/{address}")
 @scoped("address")
 async def get_ip_history_api(
@@ -1210,11 +1398,8 @@ async def get_ip_history_api(
     vrf: str = Query(default=""),
     limit: int = Query(default=100, ge=1, le=1000),
 ):
-    """Return assignment history for an IP, newest first."""
-    try:
-        ipaddress.ip_address(address)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid IP address") from None
+    """Return assignment history for an IP (any spelling), newest first."""
+    address = _history_address_param(address)
     view = await subnet_scope(request)
     rows = (
         []
@@ -1229,32 +1414,19 @@ async def get_ip_history_api(
 async def get_ip_owner_at_api(
     request: Request,
     address: str,
-    when: str = Query(..., description="ISO-8601 timestamp"),
+    when: str = Query(..., description="ISO-8601 time; no offset means UTC"),
     vrf: str = Query(default=""),
 ):
-    """Who held this IP at a given timestamp?"""
-    try:
-        ipaddress.ip_address(address)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid IP address") from None
+    """Who held this IP at a given time?"""
+    address = _history_address_param(address)
+    moment = time_param(when, "when")
     view = await subnet_scope(request)
     row = (
         None
         if view is not None and not view.has_address(address, vrf)
-        else await db.find_ip_owner_at(address, when, vrf_name=vrf)
+        else await db.find_ip_owner_at(address, moment, vrf_name=vrf)
     )
     return {"address": address, "vrf": vrf, "when": when, "owner": row}
-
-
-@router.get("/api/ipam/history/host/{hostname}")
-@scoped("list")
-async def get_history_for_hostname_api(request: Request, hostname: str, limit: int = Query(default=200, ge=1, le=2000)):
-    """All IPs ever associated with a hostname."""
-    rows = await db.list_ip_history_for_hostname(hostname, limit=limit)
-    view = await subnet_scope(request)
-    if view is not None:
-        rows = [r for r in rows if view.has_address(str(r.get("address") or ""), str(r.get("vrf_name") or ""))]
-    return {"hostname": hostname, "history": rows, "count": len(rows)}
 
 
 @router.get("/api/ipam/utilization")
@@ -1267,19 +1439,50 @@ async def list_subnet_utilization_api(
     until: str | None = Query(default=None),
     limit: int = Query(default=500, ge=1, le=5000),
 ) -> dict:
-    """Time-series subnet utilization snapshots, newest first."""
+    """Time-series subnet utilization snapshots, newest first. With
+    ``subnet``, also its ``forecast`` (of the in-use percent to the critical
+    fill threshold, ``netcontrol.ipam_snapshots.forecast_payload``; ``None``
+    with too few snapshots) and its open fill ``alert`` (``None``: none), of
+    ``vrf`` (none: the global table). ``since`` and ``until`` are ISO 8601
+    times (both kept; no offset: UTC)."""
     view = await subnet_scope(request)
     rows = await db.list_subnet_utilization(
         subnet=subnet,
         vrf_name=vrf,
-        since=since,
-        until=until,
+        since=time_param(since, "since") if since else None,
+        until=time_param(until, "until") if until else None,
         limit=limit,
         **({} if view is None else {"subnets": view.subnets}),
     )
     if view is not None:
         rows = [r for r in rows if view.has_subnet(str(r.get("subnet") or ""), str(r.get("vrf_name") or ""))]
-    return {"snapshots": rows, "count": len(rows)}
+    result: dict = {"snapshots": rows, "count": len(rows)}
+    if subnet:
+        result["forecast"], result["alert"] = await _subnet_fill_outlook(subnet, (vrf or "").strip(), view)
+    return result
+
+
+async def _subnet_fill_outlook(subnet: str, vrf: str, view) -> tuple[dict | None, dict | None]:
+    """The forecast and the open fill alert of one subnet in a VRF (both
+    ``None`` for a subnet that does not parse or the caller may not see)."""
+    try:
+        cidr = str(ipaddress.ip_network(subnet.strip(), strict=False))
+    except ValueError:
+        return None, None
+    if view is not None and not view.has_subnet(cidr, vrf):
+        return None, None
+    alerts = await db.list_ipam_subnet_alerts(subnet=cidr, vrf_name=vrf)
+    alert = None
+    if alerts:
+        found = alerts[0]
+        alert = {
+            "level": found["level"],
+            "reason": found["reason"],
+            "in_use_pct": found["in_use_pct"],
+            "days_to_target": found["days_to_target"],
+            "since": found["raised_at"],
+        }
+    return await subnet_forecast(cidr, vrf), alert
 
 
 @router.post(
@@ -1311,7 +1514,7 @@ async def snapshot_utilization_api(
             correlation_id=_corr_id(request),
         )
         return {"ok": True, "snapshot": snap}
-    written = await db.snapshot_all_subnet_utilization()
+    written = await db.snapshot_all_subnet_utilization(await topology_subnets())
     await _audit(
         "ipam",
         "utilization_snapshot_all",

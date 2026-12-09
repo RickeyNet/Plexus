@@ -180,11 +180,19 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Ipam/
 
+- `AddressHistoryModal.test.tsx`
+- `DefineSubnetModal.test.tsx`
 - `IpamRecordsTabs.test.tsx`
+- `IpamSourceModal.test.tsx`
 - `NetworkObjectModals.test.tsx`
+- `NextFreePrefix.test.tsx`
+- `SnapshotScheduleBar.test.tsx`
+- `SubnetDrilldown.test.tsx`
 - `VlansTab.test.tsx`
 - `VrfsTab.test.tsx`
+- `addressHistory.test.ts`
 - `helpers.test.ts`
+- `sourceSave.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Jobs/
 

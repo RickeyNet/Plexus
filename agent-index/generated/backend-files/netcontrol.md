@@ -54,7 +54,10 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `intended_remediation.py`: Remediation of intended configuration: the commands that close the gap between a host's intended configuration and its running configuratio…
 - `interface_rules.py`: Critical interfaces and per-interface alert rules: pure logic.
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
+- `ipam_forecast.py`: Subnet utilization forecast: when a subnet's percent reaches a target.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates: the limits and rules, with no I/O.
+- `ipam_scope.py`: The Sync Scope of an external IPAM source: which part of the provider a sync pulls, and which addresses a scoped source covers.
+- `ipam_snapshots.py`: IPAM utilization snapshots on a schedule, the forecast of a subnet, and subnet fill alerts.
 - `ipsec_health.py`: Cisco IPsec tunnel state read by the monitoring poll over SNMP.
 - `job_inputs.py`: Typed job input forms and per-job permissions: the rules, with no HTTP.
 - `key_widening.py`: 64-bit keys for the tables that grow with every poll or event.
@@ -88,6 +91,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `routing_health.py`: Routing neighbor and probe state read by the monitoring poll over SNMP.
 - `saml.py`: SAML 2.0 service provider: the protocol, with no FastAPI in it.
 - `sample_history.py`: Move the rows migration 0144 left behind into the new sample tables.
+- `schedule_wake.py`: The wait of a background loop whose schedule an admin can change.
 - `scoped_dashboard.py`: The dashboard (``GET /api/dashboard``) of an account limited to selected inventory groups (``netcontrol.object_scope``).
 - `secret_fields.py`: Write-only secret fields in API payloads: masking on read, keep-on-mask on write, and the rule that a stored secret is not reused for a new…
 - `secret_keys.py`: What counts as a secret-bearing key name: one definition for the log redaction (``netcontrol.telemetry``) and the masking of MCP tool resul…

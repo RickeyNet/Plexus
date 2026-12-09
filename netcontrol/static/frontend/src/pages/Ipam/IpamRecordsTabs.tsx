@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import { useAuthStatus } from '@/api/auth';
+import { useIsAdmin } from '@/api/auth';
 import { type DcimRecord, useDcimRecord } from '@/api/dcim';
 import { useRegions } from '@/api/organization';
 import { Badge } from '@/components/Badge';
@@ -14,6 +14,7 @@ import { utilizationTone } from '@/lib/severity';
 import { useRecordOptions, useSiteOptions } from '../Dcim/hooks';
 import { RecordSection, Val } from '../Dcim/RecordSection';
 import { DetailSection, SplitLayout } from './NetworkObjectParts';
+import { AggregateNextFree } from './NextFreePrefix';
 
 /**
  * The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs:
@@ -23,10 +24,6 @@ import { DetailSection, SplitLayout } from './NetworkObjectParts';
 
 const RIGHT = 'right' as const;
 const count = (value: unknown) => Number(value ?? 0).toLocaleString();
-
-function useIsAdmin(): boolean {
-  return useAuthStatus().data?.role === 'admin';
-}
 
 const DESCRIPTION = { key: 'description', label: 'Description', kind: 'text' } as const;
 
@@ -182,48 +179,118 @@ export function VlanGroupsTab() {
   return <SplitLayout list={list} detail={<VlanGroupPanel id={selected} />} />;
 }
 
-/** RIRs and the aggregates they allocated, with how much of each the prefixes cover. */
+interface AggregateDetail extends DcimRecord {
+  prefix: string;
+  prefixes: { id: number; subnet: string; vrf: string; namespace_id: number; source: string }[];
+  truncated: boolean;
+}
+
+function AggregatePanel({ id, isAdmin }: { id: number | null; isAdmin: boolean }) {
+  const q = useDcimRecord<AggregateDetail>('aggregate', id);
+  if (id === null) {
+    return (
+      <>
+        <h3 style={{ margin: '0 0 0.75rem' }}>Aggregate details</h3>
+        <p className="text-muted" style={{ margin: 0 }}>
+          Select an aggregate to see its usage and the next free subnet.
+        </p>
+      </>
+    );
+  }
+  if (q.isError && !q.data) return <QueryError what="aggregate details" query={q} />;
+  if (q.isPending) return <LoadingState text="Loading aggregate details…" />;
+  const a = q.data;
+  const pct = Number(a.utilization_pct ?? 0);
+  return (
+    <div className="stack stack-sm">
+      <div>
+        <h3 style={{ margin: 0 }}>Aggregate {a.prefix}</h3>
+        <div className="text-muted" style={{ fontSize: '0.9em' }}>
+          {String(a.rir_name ?? 'No RIR')} · {aggregateUsageLabel(a)}
+        </div>
+      </div>
+      <ProgressBar size="sm" value={pct} tone={utilizationTone(pct)} />
+      <AggregateNextFree key={a.id} aggregate={a} canDefine={isAdmin} />
+      <DetailSection
+        title="IPAM prefixes"
+        count={a.prefixes.length}
+        empty="No Plexus or external IPAM prefix is inside this aggregate."
+        note={a.truncated ? 'Only the first prefixes are listed.' : undefined}
+      >
+        <DataTable compact aria-label={`IPAM prefixes in ${a.prefix}`} maxHeight={320}>
+          <thead>
+            <tr>
+              <th>Prefix</th>
+              <th>VRF</th>
+              <th>Source</th>
+            </tr>
+          </thead>
+          <tbody>
+            {a.prefixes.map((p) => (
+              <tr key={p.id}>
+                <td>{p.subnet}</td>
+                <td>{p.vrf || <span className="text-muted">global</span>}</td>
+                <td>{p.source}</td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
+      </DetailSection>
+    </div>
+  );
+}
+
+/**
+ * RIRs and the aggregates they allocated, with how much of each the subnets
+ * IPAM knows cover, and the next free subnet of the one selected.
+ */
 export function AggregatesTab() {
   const isAdmin = useIsAdmin();
   const rirs = useRecordOptions('rir', (r) => String(r.name));
+  const [selected, setSelected] = useState<number | null>(null);
+  const aggregates = (
+    <RecordSection
+      kind="aggregate"
+      title="Aggregates"
+      what="aggregate"
+      canWrite={isAdmin}
+      onSelect={(r) => setSelected(r.id)}
+      selectedId={selected}
+      nameOf={(r) => String(r.prefix)}
+      emptyText="No aggregates yet. Add a RIR first, then the blocks it allocated."
+      fields={[
+        { key: 'prefix', label: 'Prefix', kind: 'text', required: true, help: 'A network in CIDR form, such as 198.51.100.0/24.' },
+        { key: 'rir_id', label: 'RIR', kind: 'ref', options: rirs, required: true },
+        { key: 'date_added', label: 'Date added', kind: 'text', help: 'YYYY-MM-DD.' },
+        { key: 'tenant_id', label: 'Tenant', kind: 'tenant' },
+        DESCRIPTION,
+      ]}
+      columns={[
+        { label: 'Prefix', render: (r) => String(r.prefix) },
+        { label: 'RIR', render: (r) => <Val value={r.rir_name} /> },
+        { label: 'Subnets', render: (r) => count(r.prefix_count), align: RIGHT },
+        {
+          label: 'Utilization',
+          render: (r) => (
+            <div title={aggregateUsageLabel(r)} style={{ minWidth: '8rem' }}>
+              <ProgressBar
+                size="sm"
+                value={Number(r.utilization_pct ?? 0)}
+                tone={utilizationTone(Number(r.utilization_pct ?? 0))}
+                label={`Utilization of ${String(r.prefix)}`}
+              />
+              <span style={{ fontSize: '0.85em' }}>{aggregateUsageLabel(r)}</span>
+            </div>
+          ),
+        },
+        { label: 'Date added', render: (r) => <Val value={r.date_added} /> },
+        { label: 'Tenant', render: (r) => <Val value={r.tenant_name} /> },
+      ]}
+    />
+  );
   return (
     <div>
-      <RecordSection
-        kind="aggregate"
-        title="Aggregates"
-        what="aggregate"
-        canWrite={isAdmin}
-        nameOf={(r) => String(r.prefix)}
-        emptyText="No aggregates yet. Add a RIR first, then the blocks it allocated."
-        fields={[
-          { key: 'prefix', label: 'Prefix', kind: 'text', required: true, help: 'A network in CIDR form, such as 198.51.100.0/24.' },
-          { key: 'rir_id', label: 'RIR', kind: 'ref', options: rirs, required: true },
-          { key: 'date_added', label: 'Date added', kind: 'text', help: 'YYYY-MM-DD.' },
-          { key: 'tenant_id', label: 'Tenant', kind: 'tenant' },
-          DESCRIPTION,
-        ]}
-        columns={[
-          { label: 'Prefix', render: (r) => String(r.prefix) },
-          { label: 'RIR', render: (r) => <Val value={r.rir_name} /> },
-          { label: 'Prefixes', render: (r) => count(r.prefix_count), align: RIGHT },
-          {
-            label: 'Utilization',
-            render: (r) => (
-              <div title={aggregateUsageLabel(r)} style={{ minWidth: '8rem' }}>
-                <ProgressBar
-                  size="sm"
-                  value={Number(r.utilization_pct ?? 0)}
-                  tone={utilizationTone(Number(r.utilization_pct ?? 0))}
-                  label={`Utilization of ${String(r.prefix)}`}
-                />
-                <span style={{ fontSize: '0.85em' }}>{aggregateUsageLabel(r)}</span>
-              </div>
-            ),
-          },
-          { label: 'Date added', render: (r) => <Val value={r.date_added} /> },
-          { label: 'Tenant', render: (r) => <Val value={r.tenant_name} /> },
-        ]}
-      />
+      <SplitLayout list={aggregates} detail={<AggregatePanel id={selected} isAdmin={isAdmin} />} />
       <RecordSection
         kind="rir"
         title="RIRs"

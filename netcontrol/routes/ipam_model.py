@@ -1,4 +1,5 @@
-"""IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
+"""IPAM namespaces, route targets, VLAN groups, RIRs, aggregates and the
+next free subnet.
 
 Two routers, registered in ``app.py`` next to the VRF and VLAN routers (and
 like them before the IPAM router, whose greedy
@@ -14,8 +15,11 @@ reference data every IPAM reader sees; a route target or an aggregate is
 read by a scoped caller when it is of one of their tenants or of no tenant;
 a VLAN group when its site (or a site of its region) is theirs or it has no
 scope. A detail lists only the VRFs, prefixes and VLANs the caller may
-read. Counts and an aggregate's usage are totals over every prefix, like
-the address space they describe. Writes are admin only.
+read. Counts, an aggregate's usage and the next free subnet are totals over
+every subnet IPAM knows (``known_subnets``), like the address space they
+describe. Writes are admin only. The MCP tool ``ipam_next_prefix``
+(``netcontrol.mcp.tools.ipam``) reads the next free subnet through
+``find_next_prefixes``, as the route does.
 Errors: 404 unknown record, 409 a taken name or a record in use, 422 a value
 a rule refuses (``{"message", "fields"}`` for a field), 400 an unknown
 tenant or site id (the device model's contract). Every write is audited
@@ -26,6 +30,9 @@ docs: ``docs/ipam.md``, ``docs/vrfs-and-vlans.md``.
 
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+from dataclasses import dataclass
 from typing import Any
 
 import routes.database as db
@@ -33,9 +40,11 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from netcontrol.custom_fields import CustomFieldError
+from netcontrol.integrations.pathtrace.model import contains
 from netcontrol.ipam_model import (
     DESCRIPTION_MAX,
     GLOBAL_NAMESPACE_ID,
+    NEXT_PREFIX_COUNT_MAX,
     clean_aggregate_prefix,
     clean_date,
     clean_description,
@@ -44,8 +53,10 @@ from netcontrol.ipam_model import (
     clean_vid_range,
 )
 from netcontrol.network_objects import clean_vrf_name
-from netcontrol.object_scope import filter_rows, request_scope, require_row, scoped
+from netcontrol.object_scope import ObjectScope, filter_rows, request_scope, require_row, scoped
+from netcontrol.prefix_index import Network, free_prefixes
 from netcontrol.routes.device_model import check_device_values
+from netcontrol.routes.meraki_topology import ipam_subnets as topology_subnets
 from netcontrol.routes.shared import _audit, _corr_id, _session_user
 
 router = APIRouter()
@@ -141,6 +152,19 @@ class PrefixNamespace(_Strict):
     namespace_id: int
 
 
+class NextPrefixBody(_Strict):
+    """Define the next free block of ``parent`` or of the aggregate; the
+    other fields are those of **+ Define Subnet** (its limits)."""
+
+    parent: str | None = Field(default=None, max_length=_RAW_MAX)
+    aggregate_id: int | None = None
+    length: int
+    vrf: str = Field(default="", max_length=120)
+    namespace_id: int | None = None
+    description: str = Field(default="", max_length=255)
+    tenant_id: int | None = None
+
+
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
 
@@ -202,24 +226,33 @@ async def check_namespace(namespace_id: int) -> None:
         )
 
 
-async def resolve_prefix_namespace(namespace_id: int | None, vrf: str) -> int:
-    """The namespace a new prefix in ``vrf`` goes to: the given one (400
+async def prefix_namespace(namespace_id: int | None, vrf: str) -> tuple[int, int | None]:
+    """The namespace a prefix in ``vrf`` is in, and the namespace of the
+    VRF's record (``None``: no record), writing nothing: the given one (400
     when it names no namespace), else the VRF record's, else Global. A VRF
     record lives in one namespace: 422 when the given one is another."""
     vrf_namespace = await db.vrf_namespace_id(vrf.strip()) if vrf.strip() else None
     if namespace_id is None:
-        return vrf_namespace if vrf_namespace is not None else GLOBAL_NAMESPACE_ID
+        return (vrf_namespace if vrf_namespace is not None else GLOBAL_NAMESPACE_ID), vrf_namespace
     await check_namespace(namespace_id)
     if vrf_namespace is not None and vrf_namespace != int(namespace_id):
         raise _invalid(f"VRF {vrf.strip()} is in another namespace.", "namespace_id")
-    if vrf.strip() and vrf_namespace is None and int(namespace_id) != GLOBAL_NAMESPACE_ID:
+    return int(namespace_id), vrf_namespace
+
+
+async def resolve_prefix_namespace(namespace_id: int | None, vrf: str) -> int:
+    """The namespace a new prefix in ``vrf`` goes to (``prefix_namespace``).
+    A VRF named for the first time with a namespace other than Global gets
+    its record there, not in Global."""
+    resolved, vrf_namespace = await prefix_namespace(namespace_id, vrf)
+    if namespace_id is not None and vrf.strip() and vrf_namespace is None and resolved != GLOBAL_NAMESPACE_ID:
         # The VRF record the prefix write would create goes to the
         # prefix's namespace, not Global.
         try:
-            await db.create_vrf(name=clean_vrf_name(vrf), namespace_id=int(namespace_id))
+            await db.create_vrf(name=clean_vrf_name(vrf), namespace_id=resolved)
         except CustomFieldError, ValueError:
             pass
-    return int(namespace_id)
+    return resolved
 
 
 async def _check_region(region_id: int | None) -> None:
@@ -591,16 +624,24 @@ async def list_aggregates(
     tenant_id: int | None = Query(default=None),
     q: str = Query("", max_length=200),
 ) -> dict:
-    """Each aggregate with how much of it the IPAM prefixes cover."""
-    rows = await db.list_aggregates_with_usage({"rir_id": rir_id, "tenant_id": tenant_id}, q.strip())
+    """Each aggregate with how much of it the subnets IPAM knows cover."""
+    rows = await aggregates_with_usage({"rir_id": rir_id, "tenant_id": tenant_id}, q.strip())
     return {"aggregates": await filter_rows("aggregate", rows, request)}
+
+
+async def aggregates_with_usage(filters: dict | None = None, q: str = "") -> list[dict]:
+    """The aggregates (narrowed by ``filters`` and ``q``) with their usage
+    over every subnet IPAM knows, topology subnets included: the REST list
+    and the GraphQL ``aggregate`` type read this."""
+    return await db.list_aggregates_with_usage(filters, q, topology_subnets=await topology_subnets())
 
 
 @router.get(f"{PREFIX}/aggregates/containing")
 @scoped("object")
 async def aggregate_containing(request: Request, subnet: str = Query(..., max_length=_RAW_MAX)) -> dict:
     """The aggregate that holds ``subnet`` (null: none, or one the caller may not read)."""
-    found = await filter_rows("aggregate", [a for a in [await db.aggregate_for_subnet(subnet.strip())] if a], request)
+    holder = await db.aggregate_for_subnet(subnet.strip(), topology_subnets=await topology_subnets())
+    found = await filter_rows("aggregate", [holder] if holder else [], request)
     return {"subnet": subnet, "aggregate": found[0] if found else None}
 
 
@@ -608,7 +649,9 @@ async def aggregate_containing(request: Request, subnet: str = Query(..., max_le
 @scoped("object")
 async def get_aggregate(aggregate_id: int, request: Request) -> dict:
     """The aggregate with its usage and the prefixes inside it the caller may read."""
-    detail = await require_row(request, "aggregate", await db.get_aggregate_detail(aggregate_id))
+    detail = await require_row(
+        request, "aggregate", await db.get_aggregate_detail(aggregate_id, topology_subnets=await topology_subnets())
+    )
     detail["prefixes"] = await filter_rows("ipam_prefix", detail["prefixes"], request)
     return detail
 
@@ -659,3 +702,186 @@ async def delete_aggregate(aggregate_id: int, request: Request) -> dict:
     return await _delete(
         "aggregate", f"Aggregate {record['prefix']}", aggregate_id, request, f"prefix={record['prefix']}"
     )
+
+
+# ── The next free subnet ─────────────────────────────────────────────────────
+
+# Held from finding the next free block until it is defined, so two calls at
+# once never define the same block (Plexus serves from one process).
+_next_prefix_lock = asyncio.Lock()
+
+
+@dataclass(frozen=True)
+class _NextPrefixTarget:
+    """Where to look for free blocks: the parent network (a CIDR, or the
+    aggregate's prefix when ``aggregate_id`` is set), the block length, and
+    the VRF and namespace a defined block goes to."""
+
+    parent: Network
+    aggregate_id: int | None
+    length: int
+    vrf: str
+    namespace_id: int
+
+    def answer(self) -> dict[str, Any]:
+        return {
+            "parent": str(self.parent),
+            "aggregate_id": self.aggregate_id,
+            "length": self.length,
+            "vrf": self.vrf,
+            "namespace_id": self.namespace_id,
+        }
+
+
+def _bad_request(message: str, field: str) -> HTTPException:
+    return HTTPException(status_code=400, detail={"message": message, "fields": {field: message}})
+
+
+async def _next_prefix_target(
+    parent: str,
+    aggregate_id: int | None,
+    length: int,
+    vrf: str,
+    namespace_id: int | None,
+    caller: ObjectScope | Request | None,
+) -> _NextPrefixTarget:
+    """The checked lookup: 400 for neither or both of ``parent`` and
+    ``aggregate_id``, a parent that is no CIDR or a ``length`` that is not
+    longer than the parent's (or is of the other address family), 404 for an
+    unknown aggregate (or, with ``caller``, one the caller may not read),
+    and ``prefix_namespace``'s errors for the namespace. ``caller`` is the
+    request or, for a caller without one (an MCP tool), its ``ObjectScope``:
+    ``require_row`` takes either."""
+    text = parent.strip()
+    if bool(text) == (aggregate_id is not None):
+        message = "Give a parent prefix or an aggregate_id" + (", not both." if text else ".")
+        raise _bad_request(message, "parent")
+    if aggregate_id is not None:
+        record = await db.get_dcim_record("aggregate", aggregate_id)
+        if caller is not None:
+            record = await require_row(caller, "aggregate", record)
+        network = ipaddress.ip_network(_found(record, "Aggregate")["prefix"])
+    else:
+        try:
+            network = ipaddress.ip_network(clean_aggregate_prefix(text))
+        except CustomFieldError as exc:
+            raise _bad_request(str(exc), "parent") from exc
+    if not network.prefixlen < length <= network.max_prefixlen:
+        if network.prefixlen == network.max_prefixlen:
+            message = f"{network} is one address; it holds no smaller block."
+        else:
+            message = (
+                f"The length must be from {network.prefixlen + 1} to {network.max_prefixlen} "
+                f"for the IPv{network.version} prefix {network}."
+            )
+        raise _bad_request(message, "length")
+    name = vrf.strip()
+    namespace, _ = await prefix_namespace(namespace_id, name)
+    return _NextPrefixTarget(network, aggregate_id, length, name, namespace)
+
+
+async def known_subnets() -> list[dict]:
+    """Every subnet IPAM knows (``db.list_ipam_known_subnets``), topology
+    subnets included: what aggregate usage and the next free subnet count."""
+    return await db.list_ipam_known_subnets(await topology_subnets())
+
+
+async def _free_blocks(target: _NextPrefixTarget, count: int) -> list[Network]:
+    """The first ``count`` free blocks of the target. In an aggregate every
+    subnet inside it is taken, of any VRF and namespace, as its usage counts
+    them. In a parent prefix the subnets of the target's VRF and namespace
+    inside it are; the parent itself (a subnet IPAM knows, or not) and a
+    larger subnet that holds it are the space the blocks are carved from.
+    Reserved ranges lie inside subnets and do not matter here."""
+    outer = target.parent
+    occupied: list[Network] = []
+    for row in await known_subnets():
+        inner = ipaddress.ip_network(row["subnet"])
+        if not contains(outer, inner):
+            continue
+        if target.aggregate_id is None and (
+            inner.prefixlen == outer.prefixlen or row["vrf"] != target.vrf or row["namespace_id"] != target.namespace_id
+        ):
+            continue
+        occupied.append(inner)
+    return free_prefixes(outer, occupied, target.length, count)
+
+
+async def find_next_prefixes(
+    caller: ObjectScope | Request,
+    *,
+    length: int,
+    parent: str = "",
+    aggregate_id: int | None = None,
+    vrf: str = "",
+    namespace_id: int | None = None,
+    count: int = 1,
+) -> dict:
+    """The answer of ``GET /api/ipam/next-prefix`` (``next_prefix``) for
+    ``caller``: the request, or the ``ObjectScope`` of a caller without one
+    (the MCP tool ``ipam_next_prefix``). Raises the route's
+    ``HTTPException``s (``_next_prefix_target``)."""
+    target = await _next_prefix_target(parent, aggregate_id, length, vrf, namespace_id, caller)
+    found = await _free_blocks(target, count)
+    return {**target.answer(), "prefixes": [str(block) for block in found]}
+
+
+@router.get(f"{PREFIX}/next-prefix")
+@scoped("object")
+async def next_prefix(
+    request: Request,
+    length: int = Query(...),
+    parent: str = Query("", max_length=_RAW_MAX),
+    aggregate_id: int | None = Query(default=None),
+    vrf: str = Query("", max_length=120),
+    namespace_id: int | None = Query(default=None),
+    count: int = Query(1, ge=1, le=NEXT_PREFIX_COUNT_MAX),
+) -> dict:
+    """The first ``count`` free blocks of prefix length ``length`` (lowest
+    first, each aligned to its length) in ``parent`` (a CIDR) or in the
+    aggregate ``aggregate_id``. ``vrf`` and ``namespace_id`` (default: the
+    VRF's namespace, else Global) pick whose subnets take space in a parent
+    (``_free_blocks``). ``prefixes`` is empty when the parent is full. Every
+    subnet counts, also those of tenants the caller may not read."""
+    return await find_next_prefixes(
+        request,
+        length=length,
+        parent=parent,
+        aggregate_id=aggregate_id,
+        vrf=vrf,
+        namespace_id=namespace_id,
+        count=count,
+    )
+
+
+@admin_router.post(f"{PREFIX}/next-prefix", status_code=201)
+async def define_next_prefix(body: NextPrefixBody, request: Request) -> dict:
+    """Define the first free block (``next_prefix``) as a Plexus subnet,
+    through the **+ Define Subnet** path (``define_local_prefix``: its
+    validation rules, tenant and namespace checks). 409 when no block is
+    free."""
+    from netcontrol.routes.ipam import IpamPrefixCreate, define_local_prefix  # deferred: that module imports this one
+
+    target = await _next_prefix_target(
+        body.parent or "", body.aggregate_id, body.length, body.vrf, body.namespace_id, None
+    )
+    async with _next_prefix_lock:
+        found = await _free_blocks(target, 1)
+        if not found:
+            raise HTTPException(status_code=409, detail=f"No free /{target.length} is left in {target.parent}.")
+        prefix = await define_local_prefix(
+            IpamPrefixCreate(
+                subnet=str(found[0]),
+                description=body.description,
+                vrf=target.vrf,
+                tenant_id=body.tenant_id,
+                namespace_id=body.namespace_id,
+            )
+        )
+    await _audit_write(
+        request,
+        "next_prefix_define",
+        f"id={prefix['id']} subnet={prefix['subnet']} parent={target.parent} vrf={target.vrf or '-'}"
+        f" namespace_id={prefix.get('namespace_id')}",
+    )
+    return {"ok": True, **target.answer(), "prefix": prefix}

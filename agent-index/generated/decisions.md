@@ -340,7 +340,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## routes/db/ipam.py
 
-- `create_local_ipam_allocation`: An ignored insert (address already allocated for this source) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
+- `create_local_ipam_allocation`: An ignored insert (address already allocated for this source in this VRF) must not record history. rowcount is 0 for it on both engines; lastrowid is None on Postgres but stale (the connection's previous insert) on SQLite, so it can't be trusted alone.
 - `record_ip_release`: recorded_by is intentionally not stored on release - it's an event, not a new assignment. Caller can pass via note if needed.
 
 ## routes/db/jobs.py

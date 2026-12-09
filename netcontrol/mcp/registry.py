@@ -46,6 +46,7 @@ CATEGORY_FEATURES: dict[str, tuple[str, ...]] = {
     "topology": ("topology",),
     "software": ("software",),
     "traffic": (),
+    "ipam": ("ipam",),
     "audit": (),
 }
 

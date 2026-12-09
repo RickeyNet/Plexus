@@ -33,14 +33,13 @@ import json
 import xml.etree.ElementTree as ElementTree  # nosec B405 - types only; parsing goes through safe_xml
 from typing import Any
 
-from netcontrol.integrations.dhcp_pools import covering_network, range_size
+from netcontrol.integrations.dhcp_pools import covering_network, lease_holds_address, range_size
 from netcontrol.integrations.opnsense.names import _interface_label, _on, _set, _text
 from netcontrol.integrations.pathtrace.opnsense_config import parse_xml
 
 BACKEND_ISC = "isc"
 BACKEND_KEA = "kea"
 BACKEND_DNSMASQ = "dnsmasq"
-_FREE_STATES = frozenset({"free", "expired", "released", "backup"})
 
 
 def _range(backend: str, interface: str, name: str, subnet: str, start: str, end: str) -> dict[str, Any] | None:
@@ -178,7 +177,7 @@ def range_scopes(ranges: list[dict[str, Any]], leases: list[dict[str, Any]]) -> 
     its used addresses."""
     taken: list[int] = []
     for lease in leases:
-        if str(lease.get("state") or "").lower() in _FREE_STATES:
+        if not lease_holds_address(lease.get("state")):
             continue
         try:
             address = ipaddress.ip_address(str(lease.get("address") or ""))

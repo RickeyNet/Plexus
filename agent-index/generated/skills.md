@@ -14,11 +14,14 @@ Read the folder rules for each path you edit, even if the skill does not list th
 - `routes/db/`: [folder rules](../../routes/db/CLAUDE.md)
 - `routes/migrations/`: [folder rules](../../routes/migrations/CLAUDE.md)
 - `templates/playbooks/`: [folder rules](../../templates/playbooks/CLAUDE.md)
+- `tests/`: [folder rules](../../tests/CLAUDE.md)
 
 ## Skills
 
 - [add-api-endpoint](../../.claude/skills/add-api-endpoint/SKILL.md) — Use when adding or changing a Plexus backend HTTP endpoint or router in netcontrol/routes/ - a new route, a new router module, a new feature gate, or a change to who may call a route.
   - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
+- [add-background-loop](../../.claude/skills/add-background-loop/SKILL.md) — Use when adding or changing a Plexus background loop or scheduled task - a collector, poller, sync, feed or retention job started at app start, its interval setting, its shutdown, or a test of one pass.
+  - Guides: [agent-index/backend/monitoring.md](../../agent-index/backend/monitoring.md), [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
 - [add-cloud-or-source-feature](../../.claude/skills/add-cloud-or-source-feature/SKILL.md) — Use when adding or fixing a Plexus AWS, Azure or GCP account feature (discovery, sign-in, managed services, path trace or egress, availability, cloud traffic metrics) or the Sources setup flow (Add source, guided setup and device import, secret fields, stored API key errors).
   - Guides: [agent-index/backend/integrations.md](../../agent-index/backend/integrations.md)
   - Folder rules: [netcontrol/integrations/CLAUDE.md](../../netcontrol/integrations/CLAUDE.md)
@@ -51,13 +54,16 @@ Read the folder rules for each path you edit, even if the skill does not list th
 - [change-auth-or-permissions](../../.claude/skills/change-auth-or-permissions/SKILL.md) — Use when building Plexus sign-in or authorization features - a provider (local, LDAP, RADIUS, TACACS+, OIDC, SAML), session or password rules, a feature key or Modify level, access groups, object scope, the API token, or the secret variable Usable by rule.
   - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
   - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md)
+- [change-config-management](../../.claude/skills/change-config-management/SKILL.md) — Use when changing Plexus configuration management - config backups, restore or capture, drift baselines, snapshots, events or revert, intended config templates, contexts or remediation, deployments and rollback, change approvals, maintenance windows, job command templates or data validation rules.
+  - Guides: [agent-index/backend/jobs-and-playbooks.md](../../agent-index/backend/jobs-and-playbooks.md)
+  - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md), [routes/db/CLAUDE.md](../../routes/db/CLAUDE.md), [netcontrol/static/frontend/CLAUDE.md](../../netcontrol/static/frontend/CLAUDE.md)
 - [change-dcim-or-circuits](../../.claude/skills/change-dcim-or-circuits/SKILL.md) — Use when changing DCIM or circuit records, rack placement, ports, cabling and traces, power, circuit providers or A/Z terminations, or the forms and device views for them.
   - Guides: [agent-index/backend/other-subsystems.md](../../agent-index/backend/other-subsystems.md), [agent-index/frontend/shared-ui.md](../../agent-index/frontend/shared-ui.md)
   - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md), [routes/db/CLAUDE.md](../../routes/db/CLAUDE.md), [netcontrol/static/frontend/CLAUDE.md](../../netcontrol/static/frontend/CLAUDE.md)
 - [change-existing-ui](../../.claude/skills/change-existing-ui/SKILL.md) — Use when fixing or refactoring an existing Plexus frontend page, tab, modal, table or form - a fix(ui) or refactor(ui) change, a UI audit item, a layout, wording, loading or error-state bug, or moving a section to another page.
   - Guides: [agent-index/frontend/overview.md](../../agent-index/frontend/overview.md), [agent-index/frontend/shared-ui.md](../../agent-index/frontend/shared-ui.md)
   - Folder rules: [netcontrol/static/frontend/CLAUDE.md](../../netcontrol/static/frontend/CLAUDE.md)
-- [change-ipam](../../.claude/skills/change-ipam/SKILL.md) — Use when changing Plexus IPAM - which subnets it lists and who holds them (used_by), a new subnet source or VPN pool, overlap detection or badges, VRF and VLAN records or IP-to-interface binding, external IPAM sync (NetBox, phpIPAM, Infoblox), DHCP scopes, utilisation or the Excel export.
+- [change-ipam](../../.claude/skills/change-ipam/SKILL.md) — Use when changing Plexus IPAM - which subnets it lists and who holds them (used_by), a new subnet source or VPN pool, overlap detection or badges, VRF and VLAN records or IP-to-interface binding, external IPAM sync (NetBox, phpIPAM, Infoblox), DHCP scopes, utilisation and fill alerts, or the Excel export.
   - Guides: [agent-index/backend/other-subsystems.md](../../agent-index/backend/other-subsystems.md)
   - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md), [routes/db/CLAUDE.md](../../routes/db/CLAUDE.md), [netcontrol/integrations/CLAUDE.md](../../netcontrol/integrations/CLAUDE.md), [netcontrol/static/frontend/CLAUDE.md](../../netcontrol/static/frontend/CLAUDE.md)
 - [change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md) — Use when changing Software Versions, version parsing or history, advisory feeds or matching, CVE enrichment, software alerts, tracker settings, or end-of-life entries and lifecycle status.

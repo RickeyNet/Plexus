@@ -8,6 +8,7 @@ import netcontrol.app as app_module
 import netcontrol.routes.ipam_reconciliation as reconcile_mod
 import pytest
 import routes.database as db_module
+from netcontrol.ipam_scope import range_index
 from netcontrol.routes.ipam_reconciliation import (
     DRIFT_HOSTNAME_MISMATCH,
     DRIFT_MISSING_IN_IPAM,
@@ -87,6 +88,17 @@ def test_compute_drifts_ignores_invalid_ip_entries():
         {"address": "", "dns_name": "blank", "status": "active"},
     ]
     assert compute_drifts(plexus, ipam) == []
+
+
+def test_compute_drifts_skips_hosts_outside_a_scoped_sources_ranges():
+    plexus = [
+        {"hostname": "in-scope", "ip_address": "192.0.2.10"},
+        {"hostname": "elsewhere", "ip_address": "198.51.100.10"},
+    ]
+    drifts = compute_drifts(plexus, [], range_index(["192.0.2.0/24"]))
+    assert [(d["address"], d["drift_type"]) for d in drifts] == [("192.0.2.10", DRIFT_MISSING_IN_IPAM)]
+    # No ranges: an unscoped source covers every address.
+    assert len(compute_drifts(plexus, [], None)) == 2
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -312,3 +324,73 @@ def test_resolve_diff_accept_plexus_requires_push_enabled(ipam_db, monkeypatch):
                 resolved_by="bob",
             )
         )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# A source with a Sync Scope covers only part of the address space
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _add_host(hostname: str, address: str) -> None:
+    async def _add():
+        db = await db_module.get_db()
+        try:
+            cursor = await db.execute("INSERT INTO inventory_groups (name) VALUES ('Recon Elsewhere')")
+            await db.execute(
+                "INSERT INTO hosts (group_id, hostname, ip_address, status) VALUES (?, ?, ?, 'online')",
+                (int(cursor.lastrowid), hostname, address),
+            )
+            await db.commit()
+        finally:
+            await db.close()
+
+    asyncio.run(_add())
+
+
+def _missing_in_ipam(source_id: int) -> set[str]:
+    asyncio.run(reconcile_mod.run_reconciliation(source_id))
+    diffs = asyncio.run(db_module.list_reconciliation_diffs(source_id=source_id))
+    return {d["address"] for d in diffs if d["drift_type"] == DRIFT_MISSING_IN_IPAM}
+
+
+def test_run_reconciliation_ignores_hosts_outside_a_within_scope(ipam_db):
+    source = _seed_source_and_inventory()
+    source_id = int(source["id"])
+    # Covers 10.0.0.2-10.0.0.3: inventory host 10.0.0.1 is outside it.
+    asyncio.run(db_module.update_ipam_source(source_id, sync_scope="within=10.0.0.2/31"))
+    assert _missing_in_ipam(source_id) == set()
+
+
+def test_run_reconciliation_with_a_site_scope_uses_the_synced_prefixes(ipam_db):
+    source = _seed_source_and_inventory()
+    source_id = int(source["id"])
+    asyncio.run(db_module.update_ipam_source(source_id, sync_scope="site=site-a"))
+    _add_host("branch-01", "192.0.2.50")
+    # The last sync held 10.0.0.0/24 only: 192.0.2.50 is another site's.
+    assert _missing_in_ipam(source_id) == {"10.0.0.1"}
+
+
+def test_run_reconciliation_refuses_a_stored_scope_that_does_not_parse(ipam_db):
+    source = _seed_source_and_inventory()
+    asyncio.run(db_module.update_ipam_source(int(source["id"]), sync_scope="section=core"))
+    with pytest.raises(ValueError, match="unknown key 'section'"):
+        asyncio.run(reconcile_mod.run_reconciliation(int(source["id"])))
+
+
+def test_resolve_diff_never_pushes_outside_the_sync_scope(ipam_db, monkeypatch):
+    source = _seed_source_and_inventory()
+    source_id = int(source["id"])
+    asyncio.run(reconcile_mod.run_reconciliation(source_id))
+    diffs = asyncio.run(db_module.list_reconciliation_diffs(source_id=source_id))
+    target = next(d for d in diffs if d["drift_type"] == DRIFT_MISSING_IN_IPAM)
+    assert target["address"] == "10.0.0.1"
+
+    # The scope narrowed after the run: the open drift is now out of range.
+    asyncio.run(db_module.update_ipam_source(source_id, sync_scope="within=10.0.0.2/31"))
+
+    async def _unreachable(*args, **kwargs):
+        raise AssertionError("an address outside the Sync Scope must not be pushed")
+
+    monkeypatch.setattr(reconcile_mod, "push_allocation_to_provider", _unreachable)
+    with pytest.raises(ValueError, match="outside this source's Sync Scope"):
+        asyncio.run(reconcile_mod.resolve_diff(int(target["id"]), resolution="accept_plexus", resolved_by="bob"))

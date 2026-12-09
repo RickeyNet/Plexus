@@ -326,6 +326,7 @@ READ_ONLY_TOOLS = frozenset(
         "get_neighbors",
         "get_sla_status",
         "get_top_talkers",
+        "ipam_next_prefix",
         "list_advisories",
         "list_alerts",
         "list_compliance_results",

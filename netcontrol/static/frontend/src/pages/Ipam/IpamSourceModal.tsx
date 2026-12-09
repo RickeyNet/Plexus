@@ -12,7 +12,8 @@ import {
   useUpdateIpamSource,
 } from '@/api/ipam';
 
-import { type ConnectionFieldErrors, validateConnectionForm } from './helpers';
+import { type ConnectionFieldErrors, connectionAuthConfig, validateConnectionForm } from './helpers';
+import { sourceSaveFailure } from './sourceSave';
 
 interface Props {
   source: IpamSource | null;
@@ -40,30 +41,26 @@ export function IpamSourceModal({ source, onClose }: Props) {
 
   const [errors, setErrors] = useState<ConnectionFieldErrors>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [scopeError, setScopeError] = useState<string | undefined>(undefined);
 
   const isPending = create.isPending || update.isPending;
+  // The accepted Sync Scope syntax of the chosen provider, from the server.
+  const scopeHint = providers.data?.providers.find((p) => p.id === provider)?.sync_scope_hint;
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaveError(null);
-    const fieldErrors = validateConnectionForm({ provider, name, baseUrl });
+    setScopeError(undefined);
+    const fieldErrors = validateConnectionForm({ provider, name, baseUrl, authType, secret: token, username });
     setErrors(fieldErrors);
     if (Object.keys(fieldErrors).length) return;
-    const auth_config: Record<string, string> = {};
-    if (token) {
-      if (authType === 'basic') {
-        auth_config.username = username.trim();
-        auth_config.password = token;
-      } else {
-        auth_config.token = token;
-      }
-    }
     const payload: IpamSourcePayload = {
       provider,
       name: name.trim(),
       base_url: baseUrl.trim(),
       auth_type: authType,
-      auth_config,
+      // Left out when blank: the stored token or password stays.
+      auth_config: connectionAuthConfig(authType, token, username),
       sync_scope: scope.trim(),
       notes: notes.trim(),
       enabled,
@@ -78,7 +75,9 @@ export function IpamSourceModal({ source, onClose }: Props) {
       }
       onClose();
     } catch (err) {
-      setSaveError((err as Error).message);
+      const failure = sourceSaveFailure(err);
+      setScopeError(failure.syncScope);
+      setSaveError(failure.message ?? null);
     }
   };
 
@@ -181,7 +180,9 @@ export function IpamSourceModal({ source, onClose }: Props) {
             onChange={(e) => setToken(e.target.value)}
             maxLength={512}
             placeholder="Leave blank to keep existing"
+            aria-invalid={!!errors.secret}
           />
+          <FieldError>{errors.secret}</FieldError>
         </div>
         {authType === 'basic' && (
           <div className="form-group">
@@ -197,15 +198,26 @@ export function IpamSourceModal({ source, onClose }: Props) {
         )}
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-sync-scope`}>
-            Sync Scope <span className="text-muted">(optional - site/tenant filter)</span>
+            Sync Scope <span className="text-muted">(optional)</span>
           </label>
           <input
             id={`${formId}-sync-scope`}
             className="form-input"
             value={scope}
-            onChange={(e) => setScope(e.target.value)}
+            onChange={(e) => {
+              setScope(e.target.value);
+              setScopeError(undefined);
+            }}
             maxLength={255}
+            aria-invalid={!!scopeError}
+            aria-describedby={`${formId}-sync-scope-help ${formId}-sync-scope-error`}
           />
+          {scopeHint && (
+            <div className="form-help" id={`${formId}-sync-scope-help`}>
+              {scopeHint}
+            </div>
+          )}
+          <FieldError id={`${formId}-sync-scope-error`}>{scopeError}</FieldError>
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-notes`}>Notes</label>

@@ -1,6 +1,41 @@
-import type { IpamOverlap, IpamSubnet } from '@/api/ipam';
+import type { IpamAllocation, IpamOverlap, IpamSubnet } from '@/api/ipam';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
+import { formatRelativeTime } from '@/lib/datetime';
+import { formatCount } from '@/lib/formatCount';
 import { networksOverlap, parseIpNetwork } from '@/lib/ipNetwork';
+
+/** An address row's sighting: "Seen 2h ago · MAC 00:00:5e:00:53:01 · On
+ * access-sw-01 Gi1/0/5 (VLAN 10)"; null when it was not seen live. The MAC
+ * and port are only there for a caller with MAC Tracking. */
+export function addressSighting(item: IpamAllocation, now: number = Date.now()): string | null {
+  if (!item.last_seen) return null;
+  const via = item.seen_via ?? [];
+  const how = via.length === 1 && via[0] === 'dhcp' ? ' (DHCP lease)' : '';
+  const parts = [`Seen ${formatRelativeTime(item.last_seen, now)}${how}`];
+  if (item.mac_address) parts.push(`MAC ${item.mac_address}`);
+  const where = item.location;
+  if (where) {
+    parts.push(`On ${where.hostname} ${where.port_name}`.trim() + (where.vlan ? ` (VLAN ${where.vlan})` : ''));
+  }
+  return parts.join(' · ');
+}
+
+/** A subnet's Capacity cell: what is in use (hosts, allocations and seen
+ * addresses, each once; the allocated count on a server without seen
+ * addresses), what that is made of, and the share used. */
+export function subnetCapacity(item: IpamSubnet): { inUse: string; breakdown: string; pct: number } {
+  const inUse = item.in_use_address_count ?? item.allocated_address_count ?? 0;
+  return {
+    inUse: `${formatCount(inUse)} in use · ${formatCount(item.available_address_count)} available`,
+    breakdown: [
+      `${formatCount(item.allocated_address_count)} allocated`,
+      `${formatCount(item.seen_address_count)} seen`,
+      `${formatCount(item.unrecorded_address_count)} unrecorded`,
+      `${formatCount(item.reserved_address_count)} reserved`,
+    ].join(' · '),
+    pct: item.utilization_pct ?? 0,
+  };
+}
 
 /** The overlapping pairs one side of which is ``subnet``; every pair when
  * ``subnet`` is null. A subnet's overlap count is counted from the same
@@ -123,6 +158,8 @@ export interface ConnectionFieldErrors {
   provider?: string;
   name?: string;
   baseUrl?: string;
+  /** The token / password field. */
+  secret?: string;
 }
 
 /**
@@ -133,12 +170,35 @@ export function validateConnectionForm(values: {
   provider: string;
   name: string;
   baseUrl: string;
+  authType?: string;
+  secret?: string;
+  username?: string;
 }): ConnectionFieldErrors {
   const errors: ConnectionFieldErrors = {};
   if (!values.provider) errors.provider = 'Select a provider.';
   if (!values.name.trim()) errors.name = 'Name is required.';
   if (!values.baseUrl.trim()) errors.baseUrl = 'Base URL is required.';
+  // The user name is saved with the password (connectionAuthConfig): alone it would be lost.
+  if (values.authType === 'basic' && values.username?.trim() && !values.secret) {
+    errors.secret = 'Enter the password too: the username is saved with it.';
+  }
   return errors;
+}
+
+/**
+ * The credentials a connection form sends (IPAM source and DHCP server
+ * forms), or `undefined` to keep the stored ones: a sent `auth_config`
+ * replaces them on the server, and an empty one clears them. A blank
+ * token / password sends nothing; Basic Auth sends the username with the
+ * password.
+ */
+export function connectionAuthConfig(
+  authType: string,
+  secret: string,
+  username: string,
+): Record<string, string> | undefined {
+  if (!secret) return undefined;
+  return authType === 'basic' ? { username: username.trim(), password: secret } : { token: secret };
 }
 
 /** The subnets carrying every tag and field value of the filter; an empty filter returns `subnets` unchanged. */
@@ -169,6 +229,54 @@ export function filterSubnetsBySource(subnets: IpamSubnet[], source: string, onl
     const holders = item.used_by ?? [];
     return holders.includes(source) && (!only || holders.length === 1);
   });
+}
+
+/** The subnet kinds a summary tile on the Subnets tab narrows the list to. */
+export type SubnetKind =
+  | 'inventory'
+  | 'cloud'
+  | 'topology'
+  | 'local'
+  | 'external'
+  | 'external-allocations'
+  | 'inventory-cloud';
+
+/** What the subnet list says it is narrowed to, per kind. */
+export const SUBNET_KIND_LABELS: Record<SubnetKind, string> = {
+  inventory: 'On-prem subnets',
+  cloud: 'Cloud CIDRs',
+  topology: 'Topology subnets',
+  local: 'Local subnets',
+  external: 'External subnets',
+  'external-allocations': 'Subnets with external allocations',
+  'inventory-cloud': 'Inventory / cloud overlaps',
+};
+
+/**
+ * The subnets of one kind, counted the way the overview summary counts them:
+ * a source type, subnets with external allocations, or the cloud CIDRs that
+ * on-prem hosts or interfaces are in too (no VRF). An empty kind returns
+ * `subnets` unchanged.
+ */
+export function filterSubnetsByKind(subnets: IpamSubnet[], kind: SubnetKind | ''): IpamSubnet[] {
+  if (!kind) return subnets;
+  return subnets.filter((item) => {
+    const types = item.source_types ?? [];
+    if (kind === 'external-allocations') return (item.external_allocation_count ?? 0) > 0;
+    if (kind === 'inventory-cloud') {
+      return (
+        types.includes('cloud') &&
+        !item.vrf_name &&
+        (types.includes('inventory') || (item.inventory_host_count ?? 0) > 0)
+      );
+    }
+    return types.includes(kind);
+  });
+}
+
+/** The VLANs tab link that opens VLAN `vid`. */
+export function vlanLink(vid: string | number): string {
+  return `/ipam/vlans?vid=${encodeURIComponent(String(vid))}`;
 }
 
 /** The text a subnet search matches against: the range, VRF, VLANs, groups, sources, holders, names in the previews and tags. */

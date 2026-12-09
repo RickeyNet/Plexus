@@ -396,7 +396,8 @@ What a token may call is decided per request, from the token row and its owner a
 | Token state | Refused when revoked, expired, or when its owner no longer exists |
 | Object scope | Refused (`403`, `{"error": "forbidden", "message": ...}`) when its owner is limited to selected inventory groups (see Object-level permissions) |
 | Category | A tool is listed and callable only if its category is on the token |
-| Owner feature | The owner must hold the category's feature: `inventory`, `config-backups` (configs; `config-drift` as well for `list_config_drift`), `compliance`, `monitoring`, `topology`, `software`, `mac-tracking` (`search_mac_or_ip`), `traffic-analysis` (`get_top_talkers`). An admin owner passes every feature check |
+| Owner feature | The owner must hold the category's feature: `inventory`, `config-backups` (configs; `config-drift` as well for `list_config_drift`), `compliance`, `monitoring`, `topology`, `software`, `mac-tracking` (`search_mac_or_ip`), `traffic-analysis` (`get_top_talkers`), `ipam` (ipam). An admin owner passes every feature check |
+| IPAM object scope | `ipam_next_prefix` reads an aggregate through the owner's object scope (`owner_scope`), as `GET /api/ipam/next-prefix` does through the request: one the owner may not read answers "Aggregate not found" |
 | Audit category | `search_audit_log` needs an admin owner; a token cannot be given `audit` for a non-admin owner |
 | Hidden tools | A tool the token may not use answers "Unknown tool", the same as one that does not exist |
 | Always available | `plexus_overview`, which reports only on the categories the token can use: device counts need `inventory`, the data source list needs `inventory`, `monitoring` or `topology` |

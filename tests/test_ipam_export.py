@@ -118,6 +118,35 @@ def test_rows_are_by_address_and_carry_the_prefix_records():
     assert (_column(rows, "IP version")[5], _column(rows, "Prefix length")[5]) == (None, None)
 
 
+def test_rows_and_summary_carry_the_seen_addresses():
+    rows = subnet_rows(
+        [
+            {
+                "subnet": "192.0.2.0/24",
+                "version": 4,
+                "allocated_address_count": 2,
+                "seen_address_count": 5,
+                "unrecorded_address_count": 3,
+                "in_use_address_count": 6,
+                "reserved_address_count": 10,
+                "available_address_count": 238,
+                "utilization_pct": 2.4,
+            }
+        ]
+    )
+    row = dict(zip(SUBNET_COLUMNS, rows[0], strict=True))
+    assert (row["Allocated"], row["Seen"], row["Unrecorded"], row["In use"]) == (2, 5, 3, 6)
+    assert (row["Available"], row["Utilization %"]) == (238, 2.4)
+    summary = dict(
+        summary_rows(
+            {"seen_window_days": 7, "seen_address_count": 9, "unrecorded_address_count": 4},
+            generated_at="x",
+            exported=1,
+        )
+    )
+    assert (summary["Addresses seen (last 7 days)"], summary["Seen, not recorded"]) == (9, 4)
+
+
 def test_a_cell_lists_at_most_max_names():
     sites = [f"Site {n}" for n in range(MAX_NAMES + 7)]
     rows = subnet_rows([{"subnet": "192.0.2.0/24", "version": 4, "topology_sites_preview": sites}])
@@ -287,6 +316,17 @@ def test_export_takes_the_filters_of_the_overview(admin, address_space):
     guessed, guessed_summary = _export(admin, "?include_inferred=true")
     assert guessed["100.64.9.0/24"]["Used by"] == "On-prem (inferred)"
     assert guessed_summary["Inferred subnets"] == "Included"
+
+
+def test_export_takes_the_source_picked(admin, address_space):
+    # A topology vendor: the subnets it holds, and no other.
+    meraki, summary = _export(admin, "?used_by=Meraki")
+    assert set(meraki) == {"192.168.10.0/24"}
+    assert summary["Source"] == "Meraki" and summary["Subnets in this export"] == "1"
+    onprem, _ = _export(admin, "?used_by=On-prem&used_by_only=true")
+    assert set(onprem) == {"192.0.2.0/24", "198.51.100.0/24"}
+    _none, every = _export(admin)
+    assert every["Source"] == "All sources"
 
 
 def test_export_of_a_scoped_account_holds_its_subnets_only(admin, address_space):

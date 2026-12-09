@@ -49,6 +49,7 @@ from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_poo
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
+from netcontrol.ipam_snapshots import ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
@@ -254,7 +255,7 @@ from netcontrol.routes.inventory import (
     router as inventory_router,
 )
 from netcontrol.routes.inventory_collection import router as inventory_collection_router
-from netcontrol.routes.ipam import router as ipam_router
+from netcontrol.routes.ipam import SYNC_WAKE as ipam_sync_wake, router as ipam_router
 from netcontrol.routes.ipam_adapters import IpamAdapterError, collect_ipam_snapshot
 from netcontrol.routes.ipam_model import admin_router as ipam_model_admin_router, router as ipam_model_router
 from netcontrol.routes.jobs import (
@@ -440,6 +441,7 @@ from netcontrol.routes.virtualization import (
 )
 from netcontrol.routes.wireless import router as wireless_router
 from netcontrol.sample_history import sample_history_move_loop
+from netcontrol.schedule_wake import run_on_schedule
 from netcontrol.scoped_dashboard import critical_open_alert_count, dashboard_for_caller, scoped_dashboard_data
 from netcontrol.sso import safe_next
 from netcontrol.sync.runner import sync_jobs_loop
@@ -1408,6 +1410,10 @@ async def _load_persisted_security_settings():
     state.CLOUD_DISCOVERY_SYNC_CONFIG = state._sanitize_cloud_discovery_sync_config(cloud_discovery_sync)
     source_collection_sync = await db.get_auth_setting("source_collection_sync")
     state.SOURCE_COLLECTION_SYNC_CONFIG = state._sanitize_source_collection_sync_config(source_collection_sync)
+    ipam_sync = await db.get_auth_setting("ipam_sync")
+    state.IPAM_SYNC_CONFIG = state._sanitize_ipam_sync_config(ipam_sync)
+    ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
+    state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
     meraki_alerts_config = await db.get_auth_setting("meraki_alerts")
     state.MERAKI_ALERTS_CONFIG = state._sanitize_meraki_alerts_config(meraki_alerts_config)
     await load_meraki_alert_status()
@@ -1515,56 +1521,65 @@ async def require_admin(request: Request, response: Response = None):
 
 
 async def _ipam_sync_loop() -> None:
-    """Periodically sync all enabled external IPAM sources."""
-    while True:
-        cfg = state.IPAM_SYNC_CONFIG
-        interval = max(state.IPAM_SYNC_MIN_INTERVAL, int(cfg.get("interval_seconds", 1800)))
-        await asyncio.sleep(interval)
-        if not cfg.get("enabled"):
+    """Sync all enabled external IPAM sources every ``interval_seconds`` of
+    ``state.IPAM_SYNC_CONFIG``. A schedule change (``wake_ipam_sync``) wakes
+    the wait, which is then measured again from the last pass: a shorter
+    interval that has already passed runs at once (``run_on_schedule``)."""
+    await run_on_schedule(
+        ipam_sync_wake,
+        lambda: max(state.IPAM_SYNC_MIN_INTERVAL, int(state.IPAM_SYNC_CONFIG.get("interval_seconds", 1800))),
+        lambda: bool(state.IPAM_SYNC_CONFIG.get("enabled")),
+        lambda: _ipam_sync_pass(),
+        name="IPAM sync",
+    )
+
+
+async def _ipam_sync_pass() -> None:
+    """One scheduled sync of every enabled external IPAM source; a failing
+    source is recorded and the others still sync."""
+    try:
+        sources = await db.list_ipam_sources(enabled_only=True)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        LOGGER.warning("IPAM sync loop: failed to list sources: %s", type(exc).__name__)
+        return
+    for source in sources:
+        source_id = source.get("id")
+        # An OPNsense collection fills its own source: never synced here.
+        if not source_id or is_collection_fed(source.get("provider")):
             continue
         try:
-            sources = await db.list_ipam_sources(enabled_only=True)
+            auth_config = await db.get_ipam_source_auth_config(source_id)
+            snapshot = await collect_ipam_snapshot(source, auth_config)
+            await db.replace_ipam_source_snapshot(
+                source_id,
+                prefixes=snapshot.get("prefixes") or [],
+                allocations=snapshot.get("allocations") or [],
+                sync_status="success",
+                sync_message=(
+                    f"Scheduled sync: {int(snapshot.get('summary', {}).get('prefix_count', 0))} subnets, "
+                    f"{int(snapshot.get('summary', {}).get('allocation_count', 0))} allocations"
+                ),
+            )
+            LOGGER.info(
+                "IPAM scheduled sync: source_id=%s provider=%s success",
+                source_id,
+                source.get("provider", ""),
+            )
         except asyncio.CancelledError:
             raise
+        except IpamAdapterError as exc:
+            LOGGER.warning("IPAM scheduled sync: source_id=%s adapter error: %s", source_id, exc)
+            await _record_sync_status(
+                db.set_ipam_source_sync_status(source_id, status="error", message=str(exc)), "IPAM scheduled sync"
+            )
         except Exception as exc:
-            LOGGER.warning("IPAM sync loop: failed to list sources: %s", type(exc).__name__)
-            continue
-        for source in sources:
-            source_id = source.get("id")
-            # An OPNsense collection fills its own source: never synced here.
-            if not source_id or is_collection_fed(source.get("provider")):
-                continue
-            try:
-                auth_config = await db.get_ipam_source_auth_config(source_id)
-                snapshot = await collect_ipam_snapshot(source, auth_config)
-                await db.replace_ipam_source_snapshot(
-                    source_id,
-                    prefixes=snapshot.get("prefixes") or [],
-                    allocations=snapshot.get("allocations") or [],
-                    sync_status="success",
-                    sync_message=(
-                        f"Scheduled sync: {int(snapshot.get('summary', {}).get('prefix_count', 0))} subnets, "
-                        f"{int(snapshot.get('summary', {}).get('allocation_count', 0))} allocations"
-                    ),
-                )
-                LOGGER.info(
-                    "IPAM scheduled sync: source_id=%s provider=%s success",
-                    source_id,
-                    source.get("provider", ""),
-                )
-            except asyncio.CancelledError:
-                raise
-            except IpamAdapterError as exc:
-                LOGGER.warning("IPAM scheduled sync: source_id=%s adapter error: %s", source_id, exc)
-                await _record_sync_status(
-                    db.set_ipam_source_sync_status(source_id, status="error", message=str(exc)), "IPAM scheduled sync"
-                )
-            except Exception as exc:
-                LOGGER.warning("IPAM scheduled sync: source_id=%s error: %s", source_id, type(exc).__name__)
-                await _record_sync_status(
-                    db.set_ipam_source_sync_status(source_id, status="error", message="Scheduled sync failed"),
-                    "IPAM scheduled sync",
-                )
+            LOGGER.warning("IPAM scheduled sync: source_id=%s error: %s", source_id, type(exc).__name__)
+            await _record_sync_status(
+                db.set_ipam_source_sync_status(source_id, status="error", message="Scheduled sync failed"),
+                "IPAM scheduled sync",
+            )
 
 
 async def _dhcp_sync_loop() -> None:
@@ -2057,6 +2072,7 @@ async def lifespan(app: FastAPI):
             _idle_accounts_loop,
             federation_sync_loop,
             _ipam_sync_loop,
+            ipam_snapshot_loop,
             _dhcp_sync_loop,
             _software_refresh_loop,
             lab_runtime_ttl_loop,

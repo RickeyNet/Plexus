@@ -23,7 +23,7 @@ Keys from l to o. What each feature key gates and where it is enforced; grep ``^
 - Registry: gateable, read only (no `.write`); in nav. Permissions: `mac-tracking`.
 - Note: MAC and ARP tables: read with mac-tracking.
 - Routes: `netcontrol/routes/mac_tracking.py` 14 routes `/api/mac-tracking` (`require_feature`)
-- Checks: `netcontrol/mcp/tools/traffic.py`: `(module)`
+- Checks: `netcontrol/mcp/tools/traffic.py`: `(module)`; `netcontrol/routes/ipam.py`: `MAC_TRACKING_FEATURE`, `sees_mac_tracking`
 - Frontend: `components/Sidebar.tsx`: nav `/network-tools`; `pages/Inventory/HostPanel.tsx`: tab `mac`; `pages/NetworkTools/NetworkTools.tsx`: tab `mac`
 
 ## `monitoring` (Monitoring)

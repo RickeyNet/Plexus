@@ -93,6 +93,30 @@ def user_client(
     return CsrfClient(client, resp.json().get("csrf_token", ""))
 
 
+def scope_rule_client(admin: CsrfClient, username: str, rules: list[dict], features=("ipam",)) -> CsrfClient:
+    """A session for a new user limited to selected inventory groups (none
+    granted) with ``features``, reading other records through the access
+    group scope ``rules`` (``{"model", "attribute", "value_id"}``)."""
+    body = {
+        "name": f"{username} access",
+        "feature_keys": list(features),
+        "object_scope": "groups",
+        "inventory_scopes": [],
+    }
+    group = admin.post("/api/admin/access-groups", json=body)
+    assert group.status_code == 201, group.text
+    group_id = group.json()["id"]
+    saved = admin.put(f"/api/admin/access-groups/{group_id}/scope-rules", json={"rules": rules})
+    assert saved.status_code == 200, saved.text
+    user = {"username": username, "password": "password123", "group_ids": [group_id]}
+    created = admin.post("/api/admin/users", json=user)
+    assert created.status_code == 201, created.text
+    client = TestClient(app_module.app, raise_server_exceptions=False)
+    resp = client.post("/api/auth/login", json={"username": username, "password": "password123"})
+    assert resp.status_code == 200, resp.text
+    return CsrfClient(client, resp.json()["csrf_token"])
+
+
 def admin_id(admin: CsrfClient) -> int:
     users = admin.get("/api/admin/users").json()
     return next(int(u["id"]) for u in users if u["username"] == "admin")

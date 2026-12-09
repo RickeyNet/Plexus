@@ -15,6 +15,7 @@ import { DeleteButton } from '@/components/DeleteButton';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { FieldError } from '@/components/FieldError';
 import {
+  type IpamAllocation,
   type IpamPrefixRecord,
   type IpamSubnetDetail,
   useCreateIpamAllocation,
@@ -36,6 +37,11 @@ import { addressRoleLabel, describeCarriers, formatInterfaceAddress, interfacesB
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { saveCustomDataDraft, useCustomDataDraft } from '@/lib/useCustomDataDraft';
 import { StatGrid, StatTile } from '@/components/StatTile';
+
+import { AddressHistoryModal } from './AddressHistoryModal';
+import { historyVrf, vrfLabel } from './addressHistory';
+import { addressSighting } from './helpers';
+import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
 const FORM_ACTIONS_STYLE = {
@@ -85,7 +91,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
           {detail.subnet || subnet}
         </div>
         <div className="text-muted" style={{ fontSize: '0.9em' }}>
-          {formatCount(summary.total_addresses)} total addresses ·{' '}
+          {vrfLabel(vrf ?? '')} · {formatCount(summary.total_addresses)} total addresses ·{' '}
           {formatCount(summary.usable_address_count)} usable
         </div>
         {detail.aggregate && (
@@ -97,7 +103,17 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
       </div>
       <StatGrid compact minTileWidth={120}>
         <StatTile label="Available" value={formatCount(summary.available_address_count)} />
-        <StatTile label="Allocated" value={formatCount(summary.allocated_address_count)} />
+        <StatTile
+          label="In use"
+          value={formatCount(summary.in_use_address_count ?? summary.allocated_address_count)}
+          hint={`${formatCount(summary.allocated_address_count)} allocated`}
+        />
+        <StatTile
+          label="Seen"
+          value={formatCount(summary.seen_address_count)}
+          hint={`${formatCount(summary.unrecorded_address_count)} not recorded`}
+          title={`Addresses seen in an ARP or NDP table or a DHCP lease in the last ${summary.seen_window_days ?? 7} days`}
+        />
         <StatTile label="Reserved" value={formatCount(summary.reserved_address_count)} />
         <StatTile label="Utilized" value={`${summary.utilization_pct ?? 0}%`} />
       </StatGrid>
@@ -125,10 +141,13 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
 
       <AllocationsSection
         subnet={subnet}
+        vrf={vrf ?? ''}
         allocations={allocations}
         interfaces={interfaces}
         onChanged={onRefresh}
       />
+
+      <UtilizationTrend subnet={detail.subnet || subnet} vrf={vrf ?? ''} />
 
       {(externalPrefixes.length > 0 || cloudResources.length > 0) && (
         <div style={{ display: 'grid', gap: '0.75rem' }}>
@@ -546,8 +565,24 @@ function PrefixTenantsSection({ prefixes, onChanged }: { prefixes: IpamPrefixRec
   );
 }
 
+/** When and where an address row was last seen live; nothing when it was not. */
+function SightingLine({ item }: { item: IpamAllocation }) {
+  const text = addressSighting(item);
+  if (!text) return null;
+  return (
+    <div className="text-muted" style={{ fontSize: '0.85em', lineHeight: 1.45 }}>
+      {text}
+    </div>
+  );
+}
+
 interface AllocationsSectionProps {
   subnet: string;
+  /**
+   * The subnet's VRF ('' none): the VRF an allocation added here is in, and
+   * the history VRF of a row that names none (a seen address).
+   */
+  vrf: string;
   allocations: NonNullable<IpamSubnetDetail['allocations']>;
   /** Addresses device interfaces carry in the subnet: shown on the matching rows. */
   interfaces: InterfaceAddress[];
@@ -556,11 +591,14 @@ interface AllocationsSectionProps {
 
 function AllocationsSection({
   subnet,
+  vrf,
   allocations,
   interfaces,
   onChanged,
 }: AllocationsSectionProps) {
   const fid = useId();
+  // The address whose History dialog is open.
+  const [historyOf, setHistoryOf] = useState<{ address: string; vrf: string } | null>(null);
   const carriers = useMemo(() => interfacesByAddress(interfaces), [interfaces]);
   const allocated = new Set(allocations.map((a) => a.ip_address ?? ''));
   const untracked = interfaces.filter((i) => !allocated.has(i.address));
@@ -591,6 +629,7 @@ function AllocationsSection({
           hostname: hostname.trim(),
           description: description.trim(),
           tenant_id: tenantId,
+          vrf_name: vrf,
         },
       });
       setAddress('');
@@ -667,6 +706,7 @@ function AllocationsSection({
                       On {describeCarriers(carriers.get(item.ip_address ?? '') ?? [])}
                     </div>
                   )}
+                  <SightingLine item={item} />
                 </div>
                 <div
                   style={{
@@ -681,8 +721,15 @@ function AllocationsSection({
                     className={`badge ${
                       item.source_type === 'local'
                         ? 'badge-success'
-                        : 'badge-secondary'
+                        : item.source_type === 'seen'
+                          ? 'badge-info'
+                          : 'badge-secondary'
                     }`}
+                    title={
+                      item.source_type === 'seen'
+                        ? 'Seen live, but no inventory host, device interface or allocation records it'
+                        : undefined
+                    }
                   >
                     {item.source_type || 'allocation'}
                   </span>
@@ -694,6 +741,17 @@ function AllocationsSection({
                   )}
                   {item.is_reserved && (
                     <span className="badge badge-warning">Reserved</span>
+                  )}
+                  {item.ip_address && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-xs"
+                      title="Who held this address, and when"
+                      aria-label={`History of ${item.ip_address}`}
+                      onClick={() => setHistoryOf({ address: item.ip_address!, vrf: historyVrf(item, vrf) })}
+                    >
+                      History
+                    </button>
                   )}
                   {item.source_type === 'local' && item.allocation_id && (
                     <DeleteButton
@@ -821,6 +879,14 @@ function AllocationsSection({
         >
           + Add IP Allocation
         </button>
+      )}
+      {historyOf && (
+        <AddressHistoryModal
+          key={`${historyOf.address}|${historyOf.vrf}`}
+          address={historyOf.address}
+          vrf={historyOf.vrf}
+          onClose={() => setHistoryOf(null)}
+        />
       )}
     </div>
   );

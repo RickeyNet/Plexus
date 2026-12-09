@@ -59,6 +59,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_mcp_tools_compliance_software.py`: MCP compliance and software tools, across CLI devices and other sources.
 - `test_mcp_tools_configs.py`: MCP config tools: search, read, diff and drift over stored backups.
 - `test_mcp_tools_inventory.py`: MCP inventory tools: ``list_groups``, ``search_hosts``, ``get_host``.
+- `test_mcp_tools_ipam.py`: MCP IPAM tool ``ipam_next_prefix`` (``netcontrol.mcp.tools.ipam``): the answer of ``GET /api/ipam/next-prefix`` through the same function;…
 - `test_mcp_tools_monitoring_topology.py`: MCP monitoring and topology tools, including the stored-data path trace.
 - `test_mcp_tools_traffic_audit.py`: MCP traffic tools (MAC/IP location, flow rankings) and the audit log tool.
 - `test_meraki_alerts.py`: Near-real-time Meraki alerts: the normaliser (``netcontrol.integrations.meraki.alerts``), the pipeline, the poll and the webhook receiver (…

@@ -8,8 +8,10 @@ record kinds live in the generic record store of ``routes.db.dcim``
 emits an object-change event. This module adds the rules checked inside a
 write's transaction and the queries that span records: a VRF's import and
 export route targets, a VLAN group's VLAN ids, the aggregate that holds a
-prefix and each aggregate's utilisation, the prefixes of a namespace and
-the namespace and VRF uniqueness of a prefix.
+prefix and each aggregate's utilisation (over every subnet IPAM knows,
+``routes.db.ipam.list_ipam_known_subnets``, which the next free subnet
+counts too), the prefixes of a namespace and the namespace and VRF
+uniqueness of a prefix.
 
 Rules: ``netcontrol.ipam_model``. Timestamps are UTC ``YYYY-MM-DD
 HH:MM:SS`` text.
@@ -32,6 +34,7 @@ import routes.database as _dbcore
 from routes.database import rows_to_list
 from routes.db.custom_fields import _marks
 from routes.db.dcim import DcimRuleError, RecordKind, get_dcim_record, list_dcim_records, register_record_kind
+from routes.db.ipam import list_ipam_known_subnets
 from routes.db.organization import region_subtree_sql
 
 __all__ = [
@@ -433,34 +436,43 @@ async def get_vlan_group_detail(group_id: int) -> dict | None:
 # ── Aggregates ───────────────────────────────────────────────────────────────
 
 
-async def _prefix_subnets() -> list[str]:
-    rows = await _select("SELECT DISTINCT subnet FROM ipam_prefixes")
-    return [str(r["subnet"]) for r in rows]
+async def _known_subnets(topology_subnets: list[dict] | None) -> list[str]:
+    """Every subnet IPAM knows (``list_ipam_known_subnets``), each CIDR once
+    whatever its VRF, namespace or source: an aggregate is address space,
+    used once."""
+    return sorted({row["subnet"] for row in await list_ipam_known_subnets(topology_subnets)})
 
 
-async def list_aggregates_with_usage(filters: dict | None = None, q: str = "") -> list[dict]:
+async def list_aggregates_with_usage(
+    filters: dict | None = None, q: str = "", *, topology_subnets: list[dict] | None
+) -> list[dict]:
     """The aggregates (``list_dcim_records``) with ``prefix_count``,
     ``total_addresses``, ``used_addresses`` and ``utilization_pct``: how much
-    of each the IPAM prefixes of every namespace and source cover."""
+    of each the subnets IPAM knows cover, of every source, VRF and namespace
+    (``list_ipam_known_subnets``; ``topology_subnets`` as for it)."""
     rows = await list_dcim_records("aggregate", filters or {}, q)
-    subnets = await _prefix_subnets() if rows else []
+    subnets = await _known_subnets(topology_subnets) if rows else []
     return [{**row, **aggregate_usage(row["prefix"], subnets)} for row in rows]
 
 
-async def aggregate_for_subnet(subnet: str) -> dict | None:
+async def aggregate_for_subnet(subnet: str, *, topology_subnets: list[dict] | None) -> dict | None:
     """The aggregate that holds ``subnet`` (the most specific), with its
-    usage; ``None`` when none does."""
+    usage (``list_aggregates_with_usage``); ``None`` when none does."""
     rows = await list_dcim_records("aggregate", {}, "")
     found = containing_aggregate(subnet, rows)
     if found is None:
         return None
-    return {**found, **aggregate_usage(found["prefix"], await _prefix_subnets())}
+    return {**found, **aggregate_usage(found["prefix"], await _known_subnets(topology_subnets))}
 
 
-async def get_aggregate_detail(aggregate_id: int, limit: int = 2000) -> dict | None:
-    """The aggregate with its usage and the IPAM prefixes inside it (``id``,
-    ``subnet``, ``vrf``, ``namespace_id``, ``source``; at most ``limit``,
-    ``truncated`` when more exist)."""
+async def get_aggregate_detail(
+    aggregate_id: int, limit: int = 2000, *, topology_subnets: list[dict] | None
+) -> dict | None:
+    """The aggregate with its usage (``list_aggregates_with_usage``) and the
+    IPAM prefixes inside it (``id``, ``subnet``, ``vrf``, ``namespace_id``,
+    ``source``; at most ``limit``, ``truncated`` when more exist). The usage
+    counts the subnets of the other sources too, so ``prefix_count`` may be
+    more than the prefixes listed."""
     record = await get_dcim_record("aggregate", aggregate_id)
     if record is None:
         return None
@@ -474,5 +486,5 @@ async def get_aggregate_detail(aggregate_id: int, limit: int = 2000) -> dict | N
         inner = net(row["subnet"])
         if outer is not None and inner is not None and contains(outer, inner):
             inside.append(row)
-    usage = aggregate_usage(record["prefix"], {str(r["subnet"]) for r in inside})
+    usage = aggregate_usage(record["prefix"], await _known_subnets(topology_subnets))
     return {**record, **usage, "prefixes": inside[:limit], "truncated": len(inside) > limit}

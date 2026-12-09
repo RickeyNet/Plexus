@@ -30,6 +30,7 @@ __all__ = [
     "DESCRIPTION_MAX",
     "GLOBAL_NAMESPACE_ID",
     "NAME_MAX",
+    "NEXT_PREFIX_COUNT_MAX",
     "RT_DIRECTIONS",
     "aggregate_usage",
     "clean_aggregate_prefix",
@@ -47,6 +48,9 @@ __all__ = [
 GLOBAL_NAMESPACE_ID = 1
 NAME_MAX = 100
 RT_DIRECTIONS: tuple[str, ...] = ("import", "export")
+# Most free blocks one next free subnet lookup lists (the REST route and the
+# MCP tool ``ipam_next_prefix``).
+NEXT_PREFIX_COUNT_MAX = 32
 
 _RT = re.compile(r"^(?P<admin>[^:\s]+):(?P<assigned>\d{1,10})$")
 _UINT16 = 65_535

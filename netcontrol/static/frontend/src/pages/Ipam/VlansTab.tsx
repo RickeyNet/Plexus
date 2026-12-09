@@ -24,8 +24,12 @@ import { DetailSection, OriginBadge, SplitLayout } from './NetworkObjectParts';
 
 const RIGHT = { textAlign: 'right' } as const;
 
-/** The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes. */
-export function VlansTab() {
+/**
+ * The IPAM page's VLANs tab: the VLAN records by site, and the selected one's
+ * devices, ports and prefixes. `vid` (a subnet's VLAN badge links here) opens
+ * the first record with that VLAN ID until another row is picked.
+ */
+export function VlansTab({ vid = null }: { vid?: string | null }) {
   const filterId = useId();
   const isAdmin = useAuthStatus().data?.role === 'admin';
   const sitesQ = useGeoSites();
@@ -38,6 +42,10 @@ export function VlansTab() {
   const [importing, setImporting] = useState(false);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const rows = q.data ?? [];
+  const linked = vid === null ? undefined : rows.find((v) => String(v.vid) === vid);
+  const shownId = selectedId ?? linked?.id ?? null;
+  // A topology VLAN (Meraki, Cato...) may have no record here.
+  const linkMissing = vid !== null && q.data !== undefined && !linked;
 
   const addButton = isAdmin && (
     <button type="button" className="btn btn-sm btn-primary" onClick={() => setEditing('new')}>
@@ -64,7 +72,7 @@ export function VlansTab() {
       if (!agreed) return;
       try {
         await remove.mutateAsync(v.id);
-        if (selectedId === v.id) setSelectedId(null);
+        if (shownId === v.id) setSelectedId(null);
       } catch (err) {
         await alert({ message: `VLAN ${v.vid} was not deleted: ${(err as Error).message} Try again.`, variant: 'error' });
       }
@@ -95,7 +103,12 @@ export function VlansTab() {
     <>
       <CardHeader
         title="VLANs"
-        sub={q.data && `${rows.length.toLocaleString()} VLAN${rows.length === 1 ? '' : 's'}${filtered ? ' for this filter' : ''}`}
+        sub={
+          q.data &&
+          `${rows.length.toLocaleString()} VLAN${rows.length === 1 ? '' : 's'}${filtered ? ' for this filter' : ''}${
+            linkMissing ? ` · no VLAN record has ID ${vid}${filtered ? ' at this site' : ''}` : ''
+          }`
+        }
         actions={
           <>
             {siteFilter}
@@ -147,7 +160,7 @@ export function VlansTab() {
           </thead>
           <tbody>
             {rows.map((v) => {
-              const selected = v.id === selectedId;
+              const selected = v.id === shownId;
               return (
                 <tr
                   key={v.id}
@@ -198,7 +211,7 @@ export function VlansTab() {
     </>
   );
 
-  return <SplitLayout list={list} detail={<VlanDetailPanel id={selectedId} />} />;
+  return <SplitLayout list={list} detail={<VlanDetailPanel id={shownId} />} />;
 }
 
 export function VlanDetailPanel({ id }: { id: number | null }) {

@@ -1,9 +1,9 @@
 ---
 name: change-ipam
-description: Use when changing Plexus IPAM - which subnets it lists and who holds them (used_by), a new subnet source or VPN pool, overlap detection or badges, VRF and VLAN records or IP-to-interface binding, external IPAM sync (NetBox, phpIPAM, Infoblox), DHCP scopes, utilisation or the Excel export.
+description: Use when changing Plexus IPAM - which subnets it lists and who holds them (used_by), a new subnet source or VPN pool, overlap detection or badges, VRF and VLAN records or IP-to-interface binding, external IPAM sync (NetBox, phpIPAM, Infoblox), DHCP scopes, utilisation and fill alerts, or the Excel export.
 ---
 
-# Change IPAM subnets, holders, overlaps or VRFs
+# Change IPAM
 
 ## Inputs
 
@@ -16,37 +16,42 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
 
 ## Steps
 
-1. Overview rows come from `get_ipam_overview`: on-prem subnets from the
-   `interface_addresses` of backed-up configs, keyed (subnet, VRF); cloud
-   VPCs, VNets and subnets; topology rows from `ipam_subnets`; Plexus and
-   external IPAM prefixes. A /32 or /128 is no subnet.
+1. Overview rows (`get_ipam_overview`): on-prem subnets from
+   `interface_addresses`, keyed (subnet, VRF); cloud VPCs, VNets, subnets;
+   topology `ipam_subnets`; Plexus and external IPAM prefixes. A /32 or /128
+   is no subnet. Aggregate usage, `/api/ipam/next-prefix` and the snapshots
+   count one set, `list_ipam_known_subnets`; a define reuses
+   `define_local_prefix`.
 2. New topology source or VPN pool: emit a `subnet_index` row (meraki
-   `subnets.py`) of a kind in `IPAM_SUBNET_KINDS`, e.g. a "VPN address
-   pools" table row becomes kind `pool`. A range the platform only presents
-   sets `configured` False and stays out of IPAM, on the map and in Path Mode.
-3. Holders: `used_by` names them via `PROVIDER_LABELS` and the adapter
-   catalogue (`get_ipam_provider_catalog`). Add the badge to the holders
-   table in `docs/ipam.md`.
+   `subnets.py`) of a kind in `IPAM_SUBNET_KINDS`; a "VPN address
+   pools" row is kind `pool`. A range only presented sets
+   `configured` False (out of IPAM, map, Path Mode).
+3. Holders: `used_by` names them (`PROVIDER_LABELS`,
+   `get_ipam_provider_catalog`); add the badge to the holders table in
+   `docs/ipam.md`.
 4. Overlaps: `find_subnet_overlaps` pairs ranges of different owners, only
-   cloud VPCs/VNets and `_TOPOLOGY_OWNED_KINDS` (firewall `connected` subnets
-   are not checked). Only VRF-less rows get `overlap_count`. The badge list
+   cloud VPCs/VNets and `_TOPOLOGY_OWNED_KINDS` (not firewall `connected`
+   subnets). Only VRF-less rows get `overlap_count`. The badge list
    uses `overlapsOfSubnet` in `pages/Ipam/helpers.ts`.
 5. VRF/VLAN: parsing is `bindings_from_config`, stored by
-   `sync_host_bindings`; records live in `routes/db/network_objects.py`. See
-   `docs/vrfs-and-vlans.md`. Schema changes: the add-db-table-or-query skill.
+   `sync_host_bindings`; records in `routes/db/network_objects.py`. See
+   `docs/vrfs-and-vlans.md`.
 6. External sync: adapters in `netcontrol/routes/ipam_adapters.py`, HTTP
-   through `netcontrol/sync/transport.py`. DHCP: `netcontrol/routes/dhcp.py`.
+   via `netcontrol/sync/transport.py`, Sync Scope in
+   `netcontrol/ipam_scope.py`. DHCP: `netcontrol/routes/dhcp.py`.
 7. Address math: `ipaddress` and `netcontrol/prefix_index.py`
-   (`PrefixIndex`); frontend `lib/ipNetwork.ts` (`parseIpNetwork`,
-   `networksOverlap`). Never hand-roll CIDR math.
+   (`PrefixIndex`, `free_prefixes`); frontend `lib/ipNetwork.ts`. Never
+   hand-roll CIDR math.
 8. Export: a new field goes in `SUBNET_COLUMNS` and `subnet_rows`; list
    cells use `xlsx.capped`.
-9. Access: routes take the `ipam` feature and `@scoped`; writes are admin
-   only. Page work: the change-existing-ui skill.
-10. Tests: `tests/test_ipam.py`, `tests/test_ipam_export.py`
-    (`tests/xlsx_reader.py`), `tests/test_ipam_vrf.py`,
-    `tests/test_network_objects_api.py`, the vendor topology test (rows of
-    `ipam_subnets`), `pages/Ipam/helpers.test.ts`. Use 192.0.2.0/24,
-    198.51.100.0/24, 2001:db8::/32.
+9. Utilisation: `_utilization_counts` counts one subnet or all
+   (`capture_subnet_utilization`); schedule, forecast, fill alerts:
+   `netcontrol/ipam_snapshots.py`.
+10. Access: routes take the `ipam` feature and `@scoped`; writes are admin
+    only; seen MACs/ports need `mac-tracking` too. UI: the change-existing-ui
+    skill.
+11. Tests: `tests/test_ipam*.py` (export: `tests/xlsx_reader.py`),
+    `tests/test_network_objects_api.py`, the vendor topology test
+    (`ipam_subnets` rows), `pages/Ipam/helpers.test.ts`. Invented data only.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py` (rebuilds the agent index).

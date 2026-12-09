@@ -421,9 +421,16 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
             fields=_fields(
                 [
                     ("Usable", summary.get("usable_address_count")),
+                    ("In use", summary.get("in_use_address_count")),
                     ("Allocated", summary.get("allocated_address_count")),
+                    ("Seen", summary.get("seen_address_count")),
+                    ("Seen, not recorded", summary.get("unrecorded_address_count")),
                     ("Reserved", summary.get("reserved_address_count")),
                     ("Available", summary.get("available_address_count")),
+                    (
+                        "Utilization",
+                        f"{summary['utilization_pct']}%" if summary.get("utilization_pct") is not None else "",
+                    ),
                     ("Inventory hosts", summary.get("inventory_host_count")),
                 ]
             ),
@@ -446,6 +453,7 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
     context = await ipam_address_context_api(target, vrf=None)
     subnet = context.get("matched_subnet") or {}
     interfaces = context.get("interfaces") or []
+    seen = context.get("seen") or {}
     return Reply(
         title=f"Address {target}",
         text="" if subnet else "No IPAM subnet contains this address.",
@@ -461,6 +469,7 @@ async def _ip(inv: Invocation, args: list[str]) -> Reply:
                 ("Conflict", "Yes, in " + ", ".join(map(str, context.get("conflict_groups") or [])))
                 if context.get("is_conflict")
                 else ("Conflict", ""),
+                ("Last seen", seen.get("last_seen")),
             ]
         ),
         items=[

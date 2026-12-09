@@ -2,7 +2,23 @@
 
 # Hook endpoints: pages-network
 
-Modules imported mostly by `pages-network` files (part 2 of 2). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-network` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+
+## netcontrol/static/frontend/src/api/networkObjects.ts
+
+- `useVrfs`: `GET /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:list_vrfs` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VrfsTab.tsx`, `pages/Routing/RoutingModals.tsx` (+1)
+- `useVrf`: `GET /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:get_vrf` · used by `pages/Ipam/VrfsTab.tsx`
+- `useVlans`: `GET /api/ipam/vlans` → `netcontrol/routes/network_objects.py:list_vlans` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VlansTab.tsx`, `pages/Virtualization/VirtualizationModals.tsx`
+- `useVlan`: `GET /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:get_vlan` · used by `pages/Ipam/VlansTab.tsx`
+- `useHostInterfaceAddresses`: `GET /api/hosts/{hostId}/interface-addresses` → `netcontrol/routes/network_objects.py:host_interface_addresses` · used by `components/InterfaceAddressesTable.tsx`
+- `useCreateVrf`: `POST /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:create_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useUpdateVrf`: `PUT /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:update_vrf` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useDeleteVrf`: `DELETE /api/ipam/vrfs/{id}` → `netcontrol/routes/network_objects.py:delete_vrf` · used by `pages/Ipam/VrfsTab.tsx`
+- `useCreateVlan`: `POST /api/ipam/vlans` → `netcontrol/routes/network_objects.py:create_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useUpdateVlan`: `PUT /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:update_vlan` · used by `pages/Ipam/NetworkObjectModals.tsx`
+- `useDeleteVlan`: `DELETE /api/ipam/vlans/{id}` → `netcontrol/routes/network_objects.py:delete_vlan` · used by `pages/Ipam/VlansTab.tsx`
+- `useSetVrfRouteTargets`: `PUT /api/ipam/vrfs/{vrfId}/route-targets` → `netcontrol/routes/ipam_model.py:set_vrf_route_targets` · used by `pages/Ipam/VrfRouteTargetsModal.tsx`
+- `useRebuildInterfaceAddresses`: `POST /api/ipam/interface-addresses/rebuild` → `netcontrol/routes/network_objects.py:rebuild` · used by `pages/Ipam/VrfsTab.tsx`
 
 ## netcontrol/static/frontend/src/api/networkTools.ts
 
@@ -67,19 +83,3 @@ Modules imported mostly by `pages-network` files (part 2 of 2). Each exported `s
 - `useToolHistory`: `GET /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:list_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
 - `useRecordToolHistory`: `POST /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:record_tool_history` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
 - `useDeleteToolHistory`: `DELETE /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:clear_tool_history`; `DELETE /api/topology/history/{kind}/{id}` → `netcontrol/routes/tool_history.py:delete_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
-
-## netcontrol/static/frontend/src/api/topology.ts
-
-- `useTopology`: `GET /api/topology` → `netcontrol/routes/topology.py:get_topology` · used by `pages/Topology/Topology.tsx`
-- `useTopologyPositions`: `GET /api/topology/positions` → `netcontrol/routes/topology.py:get_topology_positions` · used by `pages/Topology/Topology.tsx`
-- `useSaveTopologyPositions`: `PUT /api/topology/positions` → `netcontrol/routes/topology.py:save_topology_positions` · used by `pages/Topology/Topology.tsx`
-- `useDeleteTopologyPositions`: `DELETE /api/topology/positions` → `netcontrol/routes/topology.py:delete_topology_positions` · used by `pages/Topology/Topology.tsx`
-- `useUpdateHostCategory`: `PATCH /api/hosts/{hostId}/category` → `netcontrol/routes/inventory.py:update_host_category` · used by `pages/Topology/NodeDetails.tsx`
-- `useAcknowledgeTopologyChanges`: `POST /api/topology/changes/acknowledge` → `netcontrol/routes/topology.py:acknowledge_topology_changes` · used by `pages/Topology/ChangesModal.tsx`
-- `useAcknowledgeStpEvents`: `POST /api/topology/stp/events/acknowledge` → `netcontrol/routes/topology.py:acknowledge_topology_stp_events` · used by `pages/Topology/StpEventsModal.tsx`
-- `useDiscoverTopologyStp`: `POST /api/topology/stp/discover` → `netcontrol/routes/topology.py:discover_topology_stp` · used by `pages/Topology/Topology.tsx`
-- `fetchTopologyStpState`: `GET /api/topology/stp` → `netcontrol/routes/topology.py:get_topology_stp_state` · used by `pages/Topology/Topology.tsx`
-- `fetchTopologyChanges`: `GET /api/topology/changes` → `netcontrol/routes/topology.py:get_topology_changes` · used by `pages/Topology/ChangesModal.tsx`, `pages/Topology/Topology.tsx`
-- `fetchTopologyStpEvents`: `GET /api/topology/stp/events` → `netcontrol/routes/topology.py:get_topology_stp_events` · used by `pages/Topology/StpEventsModal.tsx`, `pages/Topology/Topology.tsx`
-- `discoverTopologyStream`: `POST /api/topology/discover/{groupId}/stream` → `netcontrol/routes/topology.py:discover_topology_for_group_stream`; `POST /api/topology/discover/stream` → `netcontrol/routes/topology.py:discover_topology_stream` · used by `pages/Topology/DiscoveryProgressModal.tsx`
-- `useTopologyOverlayStatus`: `GET /api/topology/overlay/status` → `netcontrol/routes/topology.py:topology_overlay_status` · used by `pages/Topology/Topology.tsx`

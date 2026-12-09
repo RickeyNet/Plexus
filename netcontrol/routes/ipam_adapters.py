@@ -5,6 +5,11 @@ here: an OPNsense firewall's topology collection creates it and replaces
 its allocations (``netcontrol.routes.opnsense_collection.store_names``).
 ``is_collection_fed`` (shared with the DHCP servers) says which sources
 those are; every sync, validation, reconciliation and push path checks it.
+
+A source's Sync Scope (``netcontrol.ipam_scope``) narrows what a sync
+pulls: each collector sends the keys its API filters on, then
+``filter_snapshot`` applies ``within`` and drops allocations outside the
+kept prefixes, the same way for every provider.
 """
 
 from __future__ import annotations
@@ -12,6 +17,9 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
+import httpx
+
+from netcontrol.ipam_scope import SyncScope, filter_snapshot, parse_sync_scope, scope_hint, scope_keys
 from netcontrol.routes.dhcp_adapters import is_collection_fed
 from netcontrol.sync.transport import (
     canonical_address,
@@ -72,6 +80,8 @@ def get_ipam_provider_catalog() -> list[dict]:
             "name": info["name"],
             "auth_types": list(info["auth_types"]),
             "notes": info["notes"],
+            "sync_scope_keys": list(scope_keys(provider)),
+            "sync_scope_hint": scope_hint(provider),
         }
         for provider, info in sorted(_PROVIDER_INFO.items())
     ]
@@ -239,26 +249,73 @@ def _phpipam_address_text(value: Any) -> str:
     return _normalize_address(raw)
 
 
-async def _collect_netbox(source: dict, auth_config: dict, fetch_json) -> dict:
+async def _netbox_vrf_ids(base_url: str, name: str, *, headers, auth, verify: bool, fetch_json) -> list[int]:
+    """The ids of the NetBox VRFs named ``name``: NetBox's ``vrf`` filter
+    takes a route distinguisher, so a scope by name filters on ``vrf_id``."""
+    payload = await fetch_json(
+        f"{base_url}/api/ipam/vrfs/",
+        headers=headers,
+        params={"name": name, "limit": 1000},
+        auth=auth,
+        verify=verify,
+    )
+    ids = [
+        int(item["id"])
+        for item in _coerce_list(payload)
+        if str(item.get("name") or "").strip() == name and str(item.get("id") or "").isdigit()
+    ]
+    if not ids:
+        raise IpamAdapterError(f"Sync Scope: NetBox has no VRF named '{name}'")
+    return ids
+
+
+async def _collect_netbox(source: dict, auth_config: dict, fetch_json, scope: SyncScope) -> dict:
     base_url = str(source.get("base_url") or "").strip().rstrip("/")
     if not base_url:
         raise IpamAdapterError("NetBox source requires a base_url")
     headers, auth = _build_auth(source, auth_config)
     verify = bool(source.get("verify_tls", 1))
-    prefix_payload = await fetch_json(
-        f"{base_url}/api/ipam/prefixes/",
-        headers=headers,
-        params={"limit": 1000},
-        auth=auth,
-        verify=verify,
-    )
-    prefix_rows = [item for item in (_extract_netbox_prefix(row) for row in _coerce_list(prefix_payload)) if item]
+    # Sites and tenants filter the prefixes only: an IP address has no site,
+    # and one without a tenant of its own follows its prefix.
+    prefix_params: dict[str, Any] = {"limit": 1000}
+    address_params: dict[str, Any] = {"limit": 1000}
+    for key in ("site", "tenant"):
+        if key in scope.filters:
+            prefix_params[key] = scope.filters[key]
+    if "vrf" in scope.filters:
+        vrf_ids = await _netbox_vrf_ids(
+            base_url, scope.filters["vrf"], headers=headers, auth=auth, verify=verify, fetch_json=fetch_json
+        )
+        prefix_params["vrf_id"] = vrf_ids
+        address_params["vrf_id"] = vrf_ids
+    if scope.within:
+        # ``parent`` takes several prefixes; ``within_include`` takes one, so
+        # the prefixes are read once per range.
+        address_params["parent"] = [str(network) for network in scope.within]
+
+    prefix_rows: list[dict] = []
+    seen: set[str] = set()
+    for network in scope.within or (None,):
+        params = dict(prefix_params)
+        if network is not None:
+            params["within_include"] = str(network)
+        prefix_payload = await fetch_json(
+            f"{base_url}/api/ipam/prefixes/",
+            headers=headers,
+            params=params,
+            auth=auth,
+            verify=verify,
+        )
+        for item in (_extract_netbox_prefix(row) for row in _coerce_list(prefix_payload)):
+            if item and item["external_id"] not in seen:
+                seen.add(item["external_id"])
+                prefix_rows.append(item)
     prefix_networks = [(ipaddress.ip_network(item["subnet"], strict=False), item["subnet"]) for item in prefix_rows]
 
     address_payload = await fetch_json(
         f"{base_url}/api/ipam/ip-addresses/",
         headers=headers,
-        params={"limit": 1000},
+        params=address_params,
         auth=auth,
         verify=verify,
     )
@@ -266,13 +323,36 @@ async def _collect_netbox(source: dict, auth_config: dict, fetch_json) -> dict:
     return {"prefixes": prefix_rows, "allocations": allocation_rows}
 
 
-async def _collect_phpipam(source: dict, auth_config: dict, fetch_json) -> dict:
+async def _phpipam_section_id(base_url: str, section: str, *, headers, auth, verify: bool, fetch_json) -> str:
+    """The id of the phpIPAM section ``section`` names by id or by name
+    (case ignored)."""
+    payload = await fetch_json(f"{base_url}/sections/", headers=headers, auth=auth, verify=verify)
+    sections = _coerce_list(payload)
+    match = next((item for item in sections if str(item.get("id") or "").strip() == section), None)
+    if match is None:
+        wanted = section.lower()
+        match = next((item for item in sections if str(item.get("name") or "").strip().lower() == wanted), None)
+    if match is None:
+        raise IpamAdapterError(f"Sync Scope: phpIPAM has no section '{section}'")
+    section_id = str(match.get("id") or "").strip()
+    if not section_id.isdigit():
+        raise IpamAdapterError("phpIPAM returned a section without a numeric id")
+    return section_id
+
+
+async def _collect_phpipam(source: dict, auth_config: dict, fetch_json, scope: SyncScope) -> dict:
     base_url = str(source.get("base_url") or "").strip().rstrip("/")
     if not base_url:
         raise IpamAdapterError("phpIPAM source requires a base_url")
     headers, auth = _build_auth(source, auth_config)
     verify = bool(source.get("verify_tls", 1))
-    prefix_payload = await fetch_json(f"{base_url}/subnets/", headers=headers, auth=auth, verify=verify)
+    subnets_url = f"{base_url}/subnets/"
+    if "section" in scope.filters:
+        section_id = await _phpipam_section_id(
+            base_url, scope.filters["section"], headers=headers, auth=auth, verify=verify, fetch_json=fetch_json
+        )
+        subnets_url = f"{base_url}/sections/{section_id}/subnets/"
+    prefix_payload = await fetch_json(subnets_url, headers=headers, auth=auth, verify=verify)
     prefix_map: dict[str, str] = {}
     prefix_rows: list[dict] = []
     for item in _coerce_list(prefix_payload):
@@ -315,16 +395,19 @@ async def _collect_phpipam(source: dict, auth_config: dict, fetch_json) -> dict:
     return {"prefixes": prefix_rows, "allocations": allocation_rows}
 
 
-async def _collect_infoblox(source: dict, auth_config: dict, fetch_json) -> dict:
+async def _collect_infoblox(source: dict, auth_config: dict, fetch_json, scope: SyncScope) -> dict:
     base_url = str(source.get("base_url") or "").strip().rstrip("/")
     if not base_url:
         raise IpamAdapterError("Infoblox source requires a base_url")
     headers, auth = _build_auth(source, auth_config)
     verify = bool(source.get("verify_tls", 1))
+    # WAPI searches by network view; it has no "inside this CIDR" search, so
+    # ``within`` is applied after the read (``filter_snapshot``).
+    view_params = {"network_view": scope.filters["network_view"]} if "network_view" in scope.filters else {}
     prefix_payload = await fetch_json(
         f"{base_url}/network",
         headers=headers,
-        params={"_return_fields": "network,comment,extattrs"},
+        params={"_return_fields": "network,comment,extattrs", **view_params},
         auth=auth,
         verify=verify,
     )
@@ -352,7 +435,7 @@ async def _collect_infoblox(source: dict, auth_config: dict, fetch_json) -> dict
     address_payload = await fetch_json(
         f"{base_url}/ipv4address",
         headers=headers,
-        params={"_return_fields": "ip_address,names,status,network,comment"},
+        params={"_return_fields": "ip_address,names,status,network,comment", **view_params},
         auth=auth,
         verify=verify,
     )
@@ -390,12 +473,27 @@ async def collect_ipam_snapshot(
 ) -> dict:
     _refuse_collection_fed(source)
     provider = normalize_ipam_provider(source.get("provider"))
-    if provider == "netbox":
-        snapshot = await _collect_netbox(source, auth_config, fetch_json)
-    elif provider == "phpipam":
-        snapshot = await _collect_phpipam(source, auth_config, fetch_json)
-    else:
-        snapshot = await _collect_infoblox(source, auth_config, fetch_json)
+    try:
+        scope = parse_sync_scope(provider, source.get("sync_scope"))
+    except ValueError as exc:
+        raise IpamAdapterError(str(exc)) from None
+    try:
+        if provider == "netbox":
+            snapshot = await _collect_netbox(source, auth_config, fetch_json, scope)
+        elif provider == "phpipam":
+            snapshot = await _collect_phpipam(source, auth_config, fetch_json, scope)
+        else:
+            snapshot = await _collect_infoblox(source, auth_config, fetch_json, scope)
+    except httpx.HTTPStatusError as exc:
+        # A filter value the provider does not know (a site slug, a network
+        # view) is refused with a 400: say so rather than "sync failed".
+        if scope.is_empty or exc.response.status_code != 400:
+            raise
+        name = _PROVIDER_INFO[provider]["name"]
+        raise IpamAdapterError(f"Sync Scope: {name} refused the filter (HTTP 400); check its values") from None
+    snapshot["prefixes"], snapshot["allocations"] = filter_snapshot(
+        scope, snapshot.get("prefixes") or [], snapshot.get("allocations") or []
+    )
     snapshot["summary"] = {
         "provider": provider,
         "prefix_count": len(snapshot.get("prefixes") or []),

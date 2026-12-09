@@ -139,6 +139,7 @@ async def test_hidden_without_category():
     [
         (["configs"], False, False),
         (["audit"], False, False),
+        (["ipam"], False, False),
         (["inventory"], True, True),
         (["monitoring"], False, True),
         (["topology"], False, True),

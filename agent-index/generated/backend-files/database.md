@@ -49,7 +49,7 @@
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
 - `inventory.py`: Inventory persistence helpers.
-- `ipam.py` **[large: ~3k lines]**: Ipam persistence helpers.
+- `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
 - `jobs.py`: Jobs persistence helpers.
 - `lab.py`: Lab persistence helpers.

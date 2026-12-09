@@ -114,6 +114,48 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 
 Cleanup runs from the poll cycle at most every `retention_interval_seconds`.
 
+## Background loops
+
+Recipe: the `add-background-loop` skill. Every poller, collector, sync and
+prune job is an `async def *_loop()`; the loop contract is in
+[app-and-auth.md](app-and-auth.md) "Startup". Every loop, where it is
+started and its sleep: `agent-index/generated/background-loops.md`.
+
+- **Started** from the tuple in `lifespan`, or, when a setting turns it on or
+  off, by a start/stop pair that keeps the task in a module global and
+  cancels and awaits it (`_ensure_aggregation_task` in `flow_collector.py`,
+  `start_dispatcher` in `notification_channels.py`, `siem_forwarder.py` and
+  `webhooks.py`, `start_recorder` in `object_changes.py`).
+- **Settings** are read from `state.<NAME>_CONFIG` on every pass: an admin
+  PUT replaces the dict, so a copy taken at import goes stale. The IPAM sync
+  schedule shows the whole pattern: `update_ipam_sync_config_api` saves auth
+  setting `ipam_sync`, `_load_persisted_security_settings` loads it, and
+  `wake_ipam_sync` wakes `_ipam_sync_loop` so a new interval applies at once.
+  `DHCP_SYNC_CONFIG` has no API.
+- **Waiting:** `netcontrol/schedule_wake.py` `run_on_schedule` is the one
+  wait-and-pass loop body: a `ScheduleWake` a settings PUT wakes, an interval
+  and an enabled callable read each pass, a pass whose failure is logged.
+  `pass_on_wake` runs the pass on a wake (the IPAM snapshot loop, which looks
+  every 15 minutes and claims `run:ipam_snapshot` once per interval) instead
+  of only re-reading the interval (`_ipam_sync_loop`).
+- **Several processes:** `templates/run.py` starts one uvicorn process, but
+  nothing elects a leader; each process that shares the database runs every
+  loop. Work that must happen once claims it in the database:
+  `claim_scheduled_run` (row `run:<name>` in `auth_settings`), row claims
+  with `FOR UPDATE SKIP LOCKED` (`claim_due_synthetic_probes`,
+  `claim_due_path_tests`, `claim_due_cert_scans`), a feed lease
+  (`claim_vendor_alert_feed`). Syslog and trap state is restored only where
+  `receiver_running` is true. `ha_health.py` is device redundancy, not app HA.
+- **Testing:** call the pass (`_run_monitoring_poll_once` in
+  `tests/test_poll_intervals.py`, `run_sla_cycle`, `prune_once`). For the
+  loop itself, set its interval helper to 0 and make the pass raise once, then
+  `asyncio.CancelledError` (`tests/test_ldap_recheck.py`); patching
+  `asyncio.sleep` on a module replaces it for the whole process until
+  teardown. `admin_client` (`tests/mcp_helpers.py`) enters the `TestClient`,
+  which runs `lifespan` and starts the loops after their jitter; a test whose
+  seeded rows a loop would change patches `_start_jittered`
+  (`tests/test_dashboard_checks.py`).
+
 ## Recipes: add a metric or an alert type
 
 Steps: the `add-monitoring-metric-or-alert` skill (`.claude/skills/add-monitoring-metric-or-alert/SKILL.md`).
@@ -121,7 +163,11 @@ Steps: the `add-monitoring-metric-or-alert` skill (`.claude/skills/add-monitorin
 ## Reuse, don't rewrite
 
 - Alert creation/dedup/hold/cooldown: `db.create_monitoring_alert`; open keys: `db.list_open_monitoring_alert_keys`.
-- Suppression match: `monitoring.suppression_active` (same rule as SQL).
+- Suppression match: `monitoring.suppression_active` (same rule as SQL); for an alert sent through
+  `topology_availability.deliver_alert` (a host or none), `alert_suppressed(host, metric)`.
+- Producers outside the poll that raise, escalate and resolve on level changes and keep their
+  levels: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
+  (`ipam_subnet_alerts`; one key per subnet and VRF, raised to critical with `db.escalate_alert`).
 - Threshold compare: `_check_threshold`; SLA classification: `classify_sla_value`.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
 - Interface rates/counters: `metrics_engine.compute_interface_rates`, `_counter_delta`.

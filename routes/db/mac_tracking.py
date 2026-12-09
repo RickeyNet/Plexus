@@ -43,6 +43,7 @@ __all__ = [
     "get_mac_collection_by_host",
     "get_mac_tracking_stats",
     "get_mac_history",
+    "get_mac_endpoint_locations",
     "get_mac_table_for_host",
     "get_arp_table_for_host",
     "get_macs_on_port",
@@ -834,6 +835,72 @@ async def get_mac_history(mac_address: str, limit: int = 100, group_ids: Iterabl
             (mac_address, *scope_params, limit),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+# MACs per query of get_mac_endpoint_locations (bound parameters stay few).
+_LOCATION_BATCH = 500
+
+
+async def get_mac_endpoint_locations(
+    mac_addresses: Iterable[str], group_ids: Iterable[int] | None = None
+) -> dict[str, dict]:
+    """Where each MAC address was last learned on an access port:
+    ``{mac: {host_id, hostname, port_name, vlan, last_seen}}`` (a MAC never
+    seen on one is left out).
+
+    The movement history holds access-edge sightings only: a port carrying
+    more MACs than an access port does is an uplink, and its sightings are
+    never recorded (``store_mac_sightings`` flags them, ``record_mac_sightings_batch``
+    skips them). So the newest history row of a MAC per switch is its access
+    port there, and of those the one whose MAC table row on that port is the
+    freshest wins (a MAC that left a port keeps the history row, not the
+    MAC table row). ``group_ids``: only switches in those inventory groups."""
+    macs = sorted({str(m or "").strip().lower() for m in mac_addresses} - {""})
+    if not macs:
+        return {}
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_where = f" WHERE {scope_sql}" if scope_sql else ""
+    found: dict[str, tuple[str, int, dict]] = {}
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        for start in range(0, len(macs), _LOCATION_BATCH):
+            batch = macs[start : start + _LOCATION_BATCH]
+            marks = ", ".join("?" * len(batch))
+            cursor = await db.execute(
+                f"""SELECT mh.id, mh.mac_address, mh.host_id, mh.port_name, mh.vlan, mh.seen_at,
+                           h.hostname, m.last_seen
+                    FROM mac_tracking_history mh
+                    JOIN (SELECT mac_address, host_id, MAX(id) AS max_id
+                          FROM mac_tracking_history
+                          WHERE mac_address IN ({marks})
+                          GROUP BY mac_address, host_id) latest ON latest.max_id = mh.id
+                    JOIN hosts h ON h.id = mh.host_id
+                    LEFT JOIN mac_address_table m
+                      ON m.host_id = mh.host_id AND m.mac_address = mh.mac_address
+                     AND COALESCE(m.vlan, 0) = COALESCE(mh.vlan, 0) AND m.port_name = mh.port_name"""
+                + scope_where,  # nosec B608 - placeholders only
+                (*batch, *scope_params),
+            )
+            for row in rows_to_list(await cursor.fetchall()):
+                when = str(row.get("last_seen") or row.get("seen_at") or "")
+                mac = str(row["mac_address"])
+                row_id = int(row["id"])
+                if mac in found and (found[mac][0], found[mac][1]) >= (when, row_id):
+                    continue
+                found[mac] = (
+                    when,
+                    row_id,
+                    {
+                        "host_id": int(row["host_id"]),
+                        "hostname": row.get("hostname") or "",
+                        "port_name": row.get("port_name") or "",
+                        "vlan": int(row.get("vlan") or 0),
+                        "last_seen": when or None,
+                    },
+                )
+        return {mac: entry[2] for mac, entry in found.items()}
     finally:
         await db.close()
 

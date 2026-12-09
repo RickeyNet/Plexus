@@ -31,7 +31,7 @@ A token is limited twice:
 
 1. **By category.** The administrator ticks the data categories the token may
    read: `inventory`, `configs`, `compliance`, `monitoring`, `topology`,
-   `software`, `traffic`, `audit`.
+   `software`, `traffic`, `ipam`, `audit`.
 2. **By its owner.** Each token acts as one Plexus user. It can use a
    category only if that user has the matching feature. Removing a feature
    from the user narrows the token on the next request.
@@ -45,6 +45,7 @@ A token is limited twice:
 | topology | `topology` |
 | software | `software` |
 | traffic | `mac-tracking` for `search_mac_or_ip`, `traffic-analysis` for `get_top_talkers` |
+| ipam | `ipam` |
 | audit | The owner must be an admin |
 
 An admin owner passes every feature check.
@@ -212,6 +213,25 @@ network, so its answer is as current as the last collection.
 | `search_mac_or_ip` | `query`, `history` | Where a MAC or IP address was seen: switch and port, or Meraki device, network and SSID |
 | `get_top_talkers` | `kind` (`talkers`, `applications`, `conversations`), `exporter`, `direction`, `hours`, `limit` | Traffic ranked by bytes from stored flow records |
 
+**ipam**
+
+| Tool | Arguments | Answers |
+|---|---|---|
+| `ipam_next_prefix` | `length`, `parent` or `aggregate_id`, `vrf`, `namespace_id`, `count` (1 to 32, default 1) | The first free blocks of that prefix length in a range or an IPAM aggregate, lowest first, each aligned to its length |
+
+`ipam_next_prefix` gives the answer of `GET /api/ipam/next-prefix`, the
+lookup behind **Next free block in a range** on the IPAM page
+([ipam.md](ipam.md#take-the-next-free-block-of-a-range)): the `parent`,
+`aggregate_id`, `length`, `vrf` and `namespace_id` it used and `prefixes`,
+empty when no block is left. Give one of `parent` (a range in CIDR form)
+and `aggregate_id`. With `parent`, the subnets IPAM knows in that VRF and
+namespace take space; with `aggregate_id`, every subnet inside the
+aggregate does. An aggregate the owner may not read answers
+"Aggregate not found", like one that does not exist, and the route's
+other errors come back with its message. The tool finds blocks and
+reserves nothing: to define the block as a subnet, automation calls
+`POST /api/ipam/next-prefix` with an admin session or the API token.
+
 **audit** (admin owner only)
 
 | Tool | Arguments | Answers |
@@ -313,7 +333,8 @@ are logged too. See them on the audit page, or ask the AI with
   listing its address in `APP_CORS_ORIGINS`.
 - **Tokens without an end date.** Every token expires, at most 365 days
   after it was created or its expiry was last changed.
-- **Write actions.** No tool changes configuration, inventory or settings.
+- **Write actions.** No tool changes configuration, inventory, IPAM or
+  settings.
 - **Live checks.** No ping, SNMP poll, show command or re-collection. Answers
   come from stored data.
 

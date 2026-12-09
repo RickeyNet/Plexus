@@ -38,7 +38,7 @@
 - `hostCheckStatus.ts`: The state of a package CVE check that Plexus makes from a reported package list.
 - `invalidateMetricQueries.ts`: exports invalidateMetricQueries
 - `ipNetwork.ts`: IPv4 and IPv6 addresses and networks as numbers, for containment checks and numeric ordering ("10.0.0.0/24" before "10.0.0.128/25" before "…
-- `ipamModel.ts`: Display helpers for the IPAM namespaces, route targets, VLAN groups, RIRs and aggregates (records served by /api/ipam, see `api/dcim.ts`).
+- `ipamModel.ts`: Display helpers for the IPAM namespaces, route targets, VLAN groups, RIRs and aggregates (records served by /api/ipam, see `api/dcim.ts`),…
 - `json.ts`: Parse JSON text the server stored for a row (a list or an object kept in a text column).
 - `lazyNamed.ts`: The named export of a loaded module as the `{ default }` React.lazy wants.
 - `lifecycle.ts`: exports PART_NUMBER_MAX, PROVIDER_MAX, CONTRACT_ID_MAX, SUPPORT_LEVEL_MAX, URL_MAX, DESCRIPTION_MAX, COMMENTS_MAX, WARN_DAYS_MAX, LifecycleStage, CoverageState (+21)

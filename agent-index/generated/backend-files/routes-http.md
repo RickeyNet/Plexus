@@ -66,9 +66,9 @@
 - `interface_errors.py`: interface_errors.py -- Interface error/discard trending with root-cause correlation.
 - `inventory.py` **[large: ~3k lines]**: inventory.py -- Inventory group/host CRUD, discovery, and SNMP profile routes.
 - `inventory_collection.py`: inventory_collection.py -- The "All other devices (SSH)" map source: the inventory devices no integration (Meraki, Cato, AWS, ...) covers.
-- `ipam.py`: ipam.py -- Lightweight IPAM overview, drilldown, and external sync routes.
+- `ipam.py` **[large: ~1k lines]**: ipam.py -- Lightweight IPAM overview, drilldown, and external sync routes.
 - `ipam_adapters.py`: ipam_adapters.py -- External IPAM provider adapters for overview sync.
-- `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
+- `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs, aggregates and the next free subnet.
 - `ipam_push.py`: ipam_push.py -- Push inventory host IP allocations to external IPAM sources.
 - `ipam_reconciliation.py`: ipam_reconciliation.py -- Bi-directional reconciliation between Plexus inventory hosts and an external IPAM source's allocations.
 - `jobs.py` **[large: ~2k lines]**: jobs.py -- Job orchestration routes: launch, cancel, retry, priority, queue, WebSocket streaming.

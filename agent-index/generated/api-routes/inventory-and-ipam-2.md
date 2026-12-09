@@ -20,6 +20,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/providers` → `ipam_providers_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/reconciliation/diffs` → `list_reconciliation_diffs_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/reconciliation/runs` → `list_reconciliation_runs_api` · deps: `require_auth`, `require_feature_method('ipam')`
+- `GET /api/ipam/snapshot-config` → `get_ipam_snapshot_config_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/sources` → `ipam_sources_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/subnets/{subnet:path}/reservations` → `ipam_reservations_api` · deps: `require_auth`, `require_feature_method('ipam')`
 - `GET /api/ipam/subnets/{subnet:path}` → `ipam_subnet_detail_api` · deps: `require_auth`, `require_feature_method('ipam')`
@@ -39,6 +40,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `POST /api/ipam/subnets/{subnet:path}/allocations` → `create_ipam_allocation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/subnets/{subnet:path}/reservations` → `create_ipam_reservation_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `POST /api/ipam/utilization/snapshot` → `snapshot_utilization_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `PUT /api/ipam/snapshot-config` → `update_ipam_snapshot_config_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `PUT /api/ipam/sources/{source_id}` → `update_ipam_source_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 - `PUT /api/ipam/sync-config` → `update_ipam_sync_config_api` · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 
@@ -54,6 +56,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/aggregates` → `list_aggregates` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/namespaces/{namespace_id}` → `get_namespace` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/namespaces` → `list_namespaces` · deps: `require_auth`, `require_feature('ipam')`
+- `GET /api/ipam/next-prefix` → `next_prefix` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/rirs/{rir_id}` → `get_rir` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/rirs` → `list_rirs` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/route-targets/{rt_id}` → `get_route_target` · deps: `require_auth`, `require_feature('ipam')`
@@ -64,6 +67,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/vrfs/{vrf_id}/route-targets` → `get_vrf_route_targets` · deps: `require_auth`, `require_feature('ipam')`
 - `POST /api/ipam/aggregates` → `create_aggregate` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/namespaces` → `create_namespace` (admin_router) · deps: `require_admin`
+- `POST /api/ipam/next-prefix` → `define_next_prefix` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/rirs` → `create_rir` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/route-targets` → `create_route_target` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/vlan-groups` → `create_vlan_group` (admin_router) · deps: `require_admin`

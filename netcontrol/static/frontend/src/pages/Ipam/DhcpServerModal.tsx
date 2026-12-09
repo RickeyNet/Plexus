@@ -12,7 +12,7 @@ import {
   useUpdateDhcpServer,
 } from '@/api/ipam';
 
-import { type ConnectionFieldErrors, validateConnectionForm } from './helpers';
+import { type ConnectionFieldErrors, connectionAuthConfig, validateConnectionForm } from './helpers';
 
 interface Props {
   server: DhcpServer | null;
@@ -44,15 +44,9 @@ export function DhcpServerModal({ server, onClose }: Props) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSaveError(null);
-    const fieldErrors = validateConnectionForm({ provider, name, baseUrl });
+    const fieldErrors = validateConnectionForm({ provider, name, baseUrl, authType, secret: token, username });
     setErrors(fieldErrors);
     if (Object.keys(fieldErrors).length) return;
-    const auth_config: Record<string, string> = {};
-    if (authType === 'token' && token) auth_config.token = token;
-    if (authType === 'basic') {
-      if (username) auth_config.username = username.trim();
-      if (token) auth_config.password = token;
-    }
     const payload: DhcpServerPayload = {
       provider,
       name: name.trim(),
@@ -62,7 +56,8 @@ export function DhcpServerModal({ server, onClose }: Props) {
       enabled,
       verify_tls: verifyTls,
     };
-    if (Object.keys(auth_config).length) payload.auth_config = auth_config;
+    const auth_config = connectionAuthConfig(authType, token, username);
+    if (auth_config) payload.auth_config = auth_config;
     try {
       if (isEdit && server) {
         await update.mutateAsync({ id: server.id, payload });
@@ -176,7 +171,9 @@ export function DhcpServerModal({ server, onClose }: Props) {
               onChange={(e) => setToken(e.target.value)}
               maxLength={512}
               placeholder="Leave blank to keep existing"
+              aria-invalid={!!errors.secret}
             />
+            <FieldError>{errors.secret}</FieldError>
           </div>
         )}
         {authType === 'basic' && (

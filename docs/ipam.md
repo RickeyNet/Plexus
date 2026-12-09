@@ -17,7 +17,8 @@ a subnet are described in [Custom fields and tags](custom-fields-and-tags.md).
   Management**.
 - You need the `ipam` feature to see the page.
 - Every change on this page (defining subnets, reservations, allocations,
-  sources, DHCP servers, reconciliation) needs an admin.
+  utilization snapshots, sources, DHCP servers, reconciliation) needs an
+  admin.
 - To add an external IPAM source you need its base URL and an API token or
   a user name and password. Supported systems are NetBox, phpIPAM and
   Infoblox.
@@ -77,10 +78,17 @@ is two rows.
 
 The controls at the top of the page:
 
-- **Inventory Group** lists only the subnets that hold hosts or device
-  interfaces of one group, and counts only that group's hosts in them.
-  Each subnet still names its other holders, so you see whether a cloud or
-  a site has the range too. **All Groups** lists every subnet.
+- **Source** picks what the list and the export cover:
+  - **All sources** lists every subnet.
+  - Under **Sources**, a holder such as **On-prem**, **AWS**, **Meraki**,
+    **Cato** or **NetBox** lists the subnets that holder has (each with its
+    number of subnets). Tick **Only there** for the subnets that source
+    holds alone, for example the ranges Meraki has that no other source
+    knows.
+  - Under **Inventory groups**, a group lists only the subnets that hold
+    hosts or device interfaces of that group, and counts only its hosts in
+    them. Each subnet still names its other holders, so you see whether a
+    cloud or a site has the range too.
 - **Include Cloud CIDRs** and **Include Topology Subnets** add or remove
   those sources.
 - **Include Inferred Subnets** (off by default) adds a guessed /24 or /64
@@ -88,12 +96,6 @@ The controls at the top of the page:
 - **Filter** narrows the list by tag and custom field value. See
   [Custom fields and tags](custom-fields-and-tags.md).
 - **Refresh** reloads every panel on the page.
-
-**Used by**, above the subnet list, shows the subnets one source holds:
-choose **AWS**, **Meraki**, **On-prem** or any other holder in the list
-(each with its number of subnets). Tick **Only there** for the subnets that
-source holds alone, for example the ranges Meraki has that no other source
-knows.
 
 The search box above the subnet list narrows it as you type:
 
@@ -123,20 +125,23 @@ Plexus workbooks: a grey sheet, a header row that stays in view, a filter on
 every column and columns as wide as their text.
 
 - **Subnets** has one row per subnet and VRF, by address: the VLANs, **Used
-  by**, the description, IP version, prefix length, the total, usable,
-  allocated, reserved and available addresses, the percent used, the
+  by**, the description, IP version, prefix length, the total and usable
+  addresses, **Allocated**, **Seen**, **Unrecorded** and **In use** (see
+  [Addresses seen on the network](#addresses-seen-on-the-network)), the
+  reserved and available addresses, the percent used, the
   inventory groups and host count, every cloud resource and every topology
   site that holds the range (the page previews three), the IPAM sources with
   their status and site, the external allocations, the overlaps, the tags,
   and one column per custom field. A cell lists 50 names at most and then
   says how many more there are.
-- **Summary** says when the export was made, what it covers and the counts
-  of the tiles.
+- **Summary** says when the export was made, what it covers, the counts
+  of the tiles, the addresses seen in the last 7 days and how many of them
+  nothing records.
 
-The export covers the **Inventory Group**, **Include Cloud CIDRs** and
-**Include Topology Subnets** choices. The search box, **Used by** and
-**Filter** do not narrow it: filter the **Used by** column in Excel instead
-(a cell that says only `Meraki` is a subnet no other source holds).
+The export covers the **Source** (with **Only there**), **Include Cloud
+CIDRs**, **Include Topology Subnets** and **Include Inferred Subnets**
+choices, and the **Summary** sheet names them. The search box, **Filter**
+and the summary tiles do not narrow it.
 
 ## Define a subnet
 
@@ -153,6 +158,32 @@ shows with the **Plexus** badge. A VRF name that has no VRF record yet gets one.
 it is the VRF's namespace, or **Global** for no VRF. The same subnet may be
 defined once per namespace and VRF: defining it again in the same namespace
 and VRF is refused, in another VRF or namespace it is a second subnet.
+
+### Take the next free block of a range
+
+To let Plexus pick the subnet, choose **Next free block in a range** at the
+top of the dialog:
+
+1. Enter the **Parent range**, for example `198.51.100.0/22`, and the
+   **Prefix length** of the block you need (empty: the suggested length shown
+   in the box, a `/24` or IPv6 `/64` in a larger range).
+2. Pick the **VRF** and **Namespace**: the subnets IPAM knows in that VRF
+   and namespace take space in the range; those of another VRF or namespace
+   do not. The dialog shows the next free block and the few after it.
+3. Select **Add Next Free Subnet**. Plexus takes the first block still free
+   at that moment and defines it like a typed CIDR (same badge, source,
+   rules and checks). The dialog stays open and names the subnet it defined,
+   so you can take the next one.
+
+A subnet IPAM knows is any row the list can show: device interface subnets,
+host addresses with a stated prefix, Plexus and external IPAM prefixes,
+vendor topology subnets, and cloud VPCs, VNets and subnets. The parent
+range itself, and a larger subnet that holds it, is the space the blocks are
+carved from, not a block in the way. Blocks are aligned to their length: a
+free `/26` starts at `.0`, `.64`, `.128` or `.192`. Reservations and
+allocations do not matter: they lie inside subnets, and a block is free when
+no subnet overlaps it. Everyone with IPAM access sees the free blocks; only
+admins define them.
 
 ## Namespaces
 
@@ -177,28 +208,57 @@ it (a regional internet registry, or a private allocator such as
 RFC 1918) and the date it was added. Aggregates do not overlap. A RIR with
 aggregates cannot be deleted.
 
-The **Aggregates** tab lists each aggregate with how many prefixes are
-inside it and its **utilization**: the share of its addresses the IPAM
-prefixes (of every namespace and source) cover, overlapping prefixes counted
-once. A subnet's drill-down names the aggregate that holds it.
+The **Aggregates** tab lists each aggregate with how many subnets are
+inside it and its **utilization**: the share of its addresses the subnets
+IPAM knows cover (every source the subnet list has: interfaces, host
+prefixes, Plexus and external IPAM prefixes, topology and cloud subnets, of
+every VRF and namespace), overlapping subnets counted once. A subnet's
+drill-down names the aggregate that holds it.
+
+Select an aggregate to see its usage, the Plexus and external IPAM prefixes
+inside it, and **Next free subnet**: choose a **Prefix length** to see the
+first free blocks of that length. In an aggregate every subnet inside it
+takes space, of any VRF or namespace, so the free blocks are exactly the
+addresses its utilization does not count. An admin can enter a **VRF** and
+**Description** and select **Define next free /N** to define the first one
+as a Plexus subnet in one step. Reservations and allocations do not matter
+(see [Take the next free block of a range](#take-the-next-free-block-of-a-range)).
 
 ## Inspect a subnet
 
 Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
-shows that subnet:
+shows that subnet in the row's VRF. The list has the same range once per
+VRF, and each drill-down lists only the inventory hosts, local and external
+allocations, device interface addresses and ARP sightings of its VRF; a
+DHCP lease has no VRF and shows only in the drill-down without a VRF (the
+global table). Reserved ranges have no VRF: a range reserved in the
+subnet holds its addresses in every VRF's drill-down.
 
-- The usable address count, and tiles for **Available**, **Allocated** and
-  **Reserved** addresses.
+- The VRF under the subnet ("VRF blue", or "No VRF"), the usable address
+  count, and tiles for **Available**, **In use** (with
+  the allocated count under it), **Seen** (with how many of them nothing
+  records), **Reserved** and **Utilized**: the in-use share of the usable
+  addresses.
 - **Tags and Custom Fields** for the subnet. Admins see an **Edit** button.
-- **Available Address Preview**: the first 20 free addresses.
+- **Available Address Preview**: the first 20 free addresses. An address
+  seen on the network is not free, nor one that next-IP allocation handed
+  out in this VRF and nobody has confirmed yet (until its hold expires).
 - **Reserved Ranges**: each range, its size and its reason.
 - **Allocations**: every address in use, from inventory hosts, local
-  allocations and external IPAM allocations. Each one shows a badge for its
-  source (`inventory`, `local` or `external`) and a **Reserved** badge when
-  it is inside a reserved range. A line "On ..." names the device interfaces
-  that carry the address.
+  allocations, external IPAM allocations and addresses seen on the network
+  that nothing records. Each one shows a badge for its source (`inventory`,
+  `local`, `external` or `seen`) and a **Reserved** badge when it is inside
+  a reserved range. A line "On ..." names the device interfaces that carry
+  the address. An address seen in the last 7 days has a line such as
+  "Seen 2h ago · MAC 00:00:5e:00:53:04 · On access-sw-01 Gi1/0/4 (VLAN 10)":
+  when it was last seen, "(DHCP lease)" when only a lease reported it, and,
+  for users who also have the `mac-tracking` feature, its MAC address and
+  the switch port that MAC was last learned on. Each row has a **History**
+  button: see [Address history](#address-history).
 - **Interface addresses**: device interface addresses in the subnet that no
   allocation lists.
+- **Utilization trend**: the subnet's use over time, from its utilization
+  snapshots. See [Utilization trend](#utilization-trend).
 - **External Prefix Context** and **Cloud Resources** when the subnet comes
   from those sources.
 - The aggregate that holds the subnet and how much of it is used, under
@@ -221,34 +281,129 @@ To delete a reservation, select its delete button and confirm.
 3. Select **Add Allocation**.
 
 The allocation is stored in the built-in source with the status `active`,
-and the address is added to the address history.
+in the drill-down's VRF, and the address is added to the address history
+of that VRF. An address can be allocated once per VRF: the same address in
+another VRF's drill-down is a second allocation, and adding it again in the
+same VRF is refused ("... is already allocated"). The address is stored in
+its canonical form, so `2001:DB8::0A` and `2001:db8::a` are one address.
+Allocations added before
+Plexus kept their VRF have none and are listed in the drill-down without a
+VRF.
+
+To remove a local allocation, select the **✕** button (**Remove local
+allocation**) on its row and confirm **Remove**. Only rows with the `local`
+badge have it: inventory hosts, external IPAM allocations and seen
+addresses are removed at their source. The address history records when
+the allocation ended.
+
+### Address history
+
+Select **History** on an address row. The dialog lists who held the
+address, newest first:
+
+- **Host name**: the inventory host or the allocation's hostname.
+- **Source**: **Inventory host** or **Local allocation** (with the admin
+  who added it).
+- **Status**: **Current** while the address is held, **Ended** after.
+- **From** and **Until**, and a **Note** such as "host removed".
+
+The history is read in the row's VRF: the VRF of the host or allocation,
+or the subnet's VRF for a seen address. Select a host name to list every
+address that host name has had, with its VRF; select an address there to
+open its history, and **← Back to ...** to return.
+
+To find who held the address at a moment, enter a date and time (your
+local time) in **Who held it at** and select **Look up**. The answer names
+the holder then, or says nobody held it.
+
+Plexus records history when an inventory host gets, changes or loses its
+address and when a local allocation is added or removed. Addresses from
+external IPAM sources, cloud and topology collections, and seen addresses
+have no history of their own.
+
+### Utilization trend
+
+The **Utilization trend** section draws the in-use percent of the subnet's
+utilization snapshots (in the subnet's VRF) as a line over time, from the
+second snapshot on: the used addresses (inventory hosts, allocations and
+addresses seen on the network, each once) of the usable ones, the figure
+the subnet list shows. Under it is the latest snapshot as text: when it was
+taken, the percent in use, and the used, reserved, pending and free counts
+of the usable addresses. It reads the latest 500 snapshots.
+
+The next line is the [forecast](#forecast): when the subnet reaches the
+critical threshold (for example "Reaches 90% in about 13 days"), "Not
+filling" when its use is flat or falling, or that it needs 2 snapshots in
+the last 30 days. An open [fill alert](#fill-alerts) shows as a badge next
+to the heading, with its level, since when and why.
+
+Plexus takes snapshots on the schedule set under
+[Utilization snapshots and fill alerts](#utilization-snapshots-and-fill-alerts)
+(every 24 hours by default); the section says how often. Admins can also
+select **Take snapshot** to record the subnet's use now; the trend
+refreshes. Without a snapshot the section says "No snapshots yet."
 
 ## Read the subnet list
 
 | Column | Meaning |
 |---|---|
-| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps; click the overlaps badge to see them. |
-| **Capacity** | Available, allocated and reserved addresses, and the percent used with a bar: amber from 75%, red from 90%. |
+| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps; click the overlaps badge to see them, or a VLAN badge to open that VLAN on the **VLANs** tab. |
+| **Capacity** | Addresses in use and available; then allocated, seen, unrecorded and reserved; and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
 | **Used by** | Who holds the subnet (see above). |
 | **Preview** | The gateways (device and interface, such as `core-sw-01 (Vlan10)`), a few host names, cloud resources, sites, external sources and free addresses. |
 
 In the list, **allocated** counts the distinct inventory host addresses in
-the subnet. Usable addresses leave out the network and broadcast addresses
-for prefixes shorter than /31. Available is usable minus allocated minus
-reserved. The drill-down also counts local and external allocations.
+the subnet, **seen** the addresses seen on the network and **unrecorded**
+those of them that nothing records (see below). **In use** is the
+inventory host addresses, the IPAM allocations and the seen addresses
+together, each address once; the percent used is its share of the usable
+addresses. Usable addresses leave out the network and broadcast addresses
+for prefixes shorter than /31. Available is usable minus reserved minus the
+in-use addresses outside the reserved ranges. The drill-down of a row
+counts in use, seen, unrecorded, reserved and available the same way, in
+the row's VRF, so its tiles match the row (a host or seen address of a
+more specific subnet aside: the list counts it in that subnet only). The
+allocated count under its **In use** tile is the inventory host and
+allocation addresses outside the reserved ranges.
 
-The tiles at the top of the page:
+### Addresses seen on the network
 
-| Tile | Meaning |
-|---|---|
-| **Tracked Hosts** | Inventory hosts with an address. |
-| **Total Subnets** | All subnet rows. |
-| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **On-prem Subnets**, **Local Subnets** | Subnets from each source. |
-| **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. |
-| **External Allocations** | Allocations synced from external sources. |
-| **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. |
-| **Overlapping Ranges** | Pairs of ranges two owners hold. Red when a pair is a VPN conflict. |
+An address is **seen** when, in the last 7 days, an inventory device's ARP
+table had it (or, for IPv6, its NDP table: OPNsense collections read both)
+or a DHCP server reported a lease that holds it. A lease that is free,
+expired, released or a failover peer's backup holds nothing. The ARP tables
+come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
+NDP), the leases from the [DHCP servers](#dhcp-servers) sync. Plexus does
+not read the NDP tables of other devices yet, so their IPv6 neighbours are
+not seen.
+
+A seen address counts in the most specific subnet that holds it, in the VRF
+of the ARP table that had it, as an inventory host does. A lease has no VRF
+and counts in the global table. An address no subnet holds (an IPv6
+link-local address, for example) is not counted.
+
+A seen address is **unrecorded** when no inventory host, device interface
+or IPAM allocation has it and no reserved range holds it: a device that is
+on the network but not in any record.
+
+Users limited to some inventory groups see the addresses their groups'
+devices saw, and no DHCP lease.
+
+The tiles at the top of the page. Click one to go to what it counts:
+
+| Tile | Meaning | Click |
+|---|---|---|
+| **Tracked Hosts** | Inventory hosts with an address. | Opens the Inventory page. |
+| **Total Subnets** | All subnet rows. | Lists every subnet. |
+| **Cloud CIDRs**, **Topology Subnets**, **External Subnets**, **On-prem Subnets**, **Local Subnets** | Subnets from each source. | Lists only that source's subnets. |
+| **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. | Scrolls to **Duplicate IP Conflicts**. |
+| **External Allocations** | Allocations synced from external sources. | Lists the subnets that hold them. |
+| **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. | Lists those subnets. |
+| **Overlapping Ranges** | Pairs of ranges two owners hold. Red when a pair is a VPN conflict. | Scrolls to **Overlapping Ranges** with every pair. |
+
+A tile that narrows the list names the kind above it; **Show all** lists
+every subnet again. The search box and filters still apply.
 
 ### Overlapping ranges
 
@@ -285,9 +440,9 @@ status, time and message, and its number of subnets and allocations.
 3. Select **Add Source**.
 4. Select **Sync Now** to pull the source's prefixes and allocations.
 
-When you edit a source, enter the token or password again. The field says
-"Leave blank to keep existing", but saving the dialog with it blank clears
-the stored secret today. A stored token or password stays with the address
+When you edit a source, leave **API Token / Password** blank to keep the
+stored one. With **Basic Auth**, a new username is saved only with its
+password: enter both. A stored token or password stays with the address
 it was entered for: an update (also through the API) that changes the
 **Base URL** to another host, port or scheme, or turns **Verify TLS** off,
 without sending the credentials again is refused (`400`, "... cannot be
@@ -296,12 +451,15 @@ The kebab menu on a source has **Reconcile**, **Edit** and **Delete**.
 
 **Scheduled auto-sync** syncs every enabled source on a schedule. Set the
 interval in minutes (5 to 1,440) and select **Save**. The default is on,
-every 30 minutes.
+every 30 minutes. The schedule is saved and survives a restart. A new
+interval applies at once, counted from the last scheduled sync: when that
+much time has already passed, the sync runs right away.
 
 **Push host updates** sends inventory changes to the source. When a host is
 added or edited, or a discovery sync adds or renames one, Plexus writes the
 address and host name to every enabled source with push on. A failed push
-does not stop the inventory change.
+does not stop the inventory change. A source with a **Sync Scope** gets only
+the addresses inside its range (see below).
 
 An OPNsense firewall collected as a Map source with **Config backup** on
 adds a source of provider `opnsense` named `<source name> (OPNsense)`: its
@@ -315,6 +473,44 @@ cannot commit into it. Its menu has **Disable** / **Enable** (a disabled
 source keeps what it holds) and **Delete**. See the OPNsense guide's
 "DNS names and DHCP reservations" section.
 
+### Sync Scope
+
+**Sync Scope** narrows what a sync pulls from a source; empty pulls
+everything. Write `key=value` pairs separated by commas, such as
+`site=site-a, within=192.0.2.0/24`. The dialog shows the keys of the chosen
+provider under the field (`sync_scope_keys` and `sync_scope_hint` of
+`GET /api/ipam/providers`). A value with no key is a site (NetBox), a
+section (phpIPAM) or a network view (Infoblox).
+
+| Provider | Key | Keeps |
+|---|---|---|
+| NetBox | `site=<slug>` | Prefixes of that site (NetBox filter `site`). |
+| NetBox | `tenant=<slug>` | Prefixes of that tenant (`tenant`). |
+| NetBox | `vrf=<name>` | Prefixes and IP addresses of the VRFs with exactly that name (looked up, then `vrf_id`). |
+| NetBox | `within=<cidr>` | Prefixes inside the range (`within_include`) and IP addresses inside it (`parent`). |
+| phpIPAM | `section=<name or id>` | Subnets of that section (`/sections/{id}/subnets/`); a name is matched ignoring case. |
+| phpIPAM | `within=<cidr>` | Subnets inside the range. phpIPAM cannot filter on it: Plexus checks it after the read. |
+| Infoblox | `network_view=<name>` | Networks and IPv4 addresses of that network view (WAPI `network_view`). |
+| Infoblox | `within=<cidr>` | Networks inside the range. WAPI cannot filter on it: Plexus checks it after the read. |
+
+- `within` may repeat (`within=192.0.2.0/24, within=2001:db8::/32`); every
+  other key is given once. A subnet equal to a range counts as inside it.
+  Plexus checks `within` after every read, whatever the provider returned.
+- With a scope, only allocations inside a kept subnet are stored. Without
+  one, every allocation is stored.
+- Saving a source checks its scope. An unknown or repeated key, an empty
+  value, a CIDR that does not parse, or a NetBox site or tenant that is no
+  slug is refused (`400`) with a message naming it, shown under the field.
+  Changing the provider checks the scope against the new provider's keys.
+- A name the provider does not know fails the sync with a message: "NetBox
+  has no VRF named ...", "phpIPAM has no section ...", or "... refused the
+  filter (HTTP 400)" for a site, tenant or network view it rejects.
+- Reconciliation and push keep to the source's range: an address outside
+  it is never reported **Missing in IPAM** and never pushed. The range is
+  the `within` ranges when the scope has only `within`; with a site,
+  tenant, VRF, section or network view, it is the subnets of the source's
+  last sync (an address cannot say which site it belongs to).
+
 ## Reconciliation
 
 Reconciliation compares inventory host addresses with the allocations of
@@ -322,7 +518,7 @@ one source, as of its last sync. Choose **Reconcile** in a source's menu.
 
 | Drift | Meaning |
 |---|---|
-| **Missing in IPAM** | An inventory host has the address; the source does not. |
+| **Missing in IPAM** | An inventory host has the address; the source does not. Only addresses inside a scoped source's range (see [Sync Scope](#sync-scope)). |
 | **Missing in Plexus** | The source has an active allocation; no inventory host has the address. |
 | **Hostname mismatch** | Both have the address with different names. Case is ignored. |
 | **Status mismatch** | An inventory host uses the address; the source marks it `deprecated`, `reserved`, `inactive` or `disabled`. |
@@ -346,6 +542,9 @@ The **DHCP Servers** panel pulls scope use and active leases.
    **Notes**, **Enabled** and **Verify TLS**.
 3. Select **Add Server**, then **Sync** on its row.
 
+When you edit a server, leave **Token / Password** blank to keep the stored
+one; a new **Username** is saved only with its password.
+
 The table shows each server's **Provider**, **Name**, **Status**,
 **Scopes**, **Leases** and **Last Sync**. Enabled servers also sync every 30
 minutes.
@@ -366,6 +565,76 @@ at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
 leases with address, MAC, host name and scope. Unknown leases can be devices
 that discovery has not found.
 
+## Utilization snapshots and fill alerts
+
+Plexus records the use of every subnet on a schedule, forecasts when each
+one fills, and raises an alert when one is nearly full.
+
+The bar under **Scheduled auto-sync** in the **External IPAM Sources** panel
+holds the setting. Admins change it and select **Save**; everyone else sees
+it greyed out.
+
+- **Scheduled utilization snapshots**, **Every _n_ h**: a snapshot of every
+  subnet every 1 to 168 hours. The default is on, every 24 hours.
+- **Subnet fill alerts**, **Warning at** and **Critical at**: the in-use
+  percent that raises a warning (default 80%) and a critical alert (default
+  90%). The warning threshold must be below the critical one.
+- **Forecast warning within _n_ days**: also warn about a subnet the
+  forecast says reaches the critical threshold within that many days
+  (default 30, at most 365; 0 turns it off).
+
+The setting is saved and survives a restart. Plexus checks every 15 minutes
+whether a snapshot is due, counted from the last scheduled snapshot of any
+app process, so a restart does not start the interval again. A new interval
+applies at once: when that much time has already passed, the snapshot runs
+right away.
+
+A snapshot pass records each subnet IPAM lists (device interfaces, host
+addresses stated with a prefix, cloud networks, topology subnets and IPAM
+prefixes), once per VRF, and the /24 (IPv6: /64) guessed for each inventory
+host that none of them holds. Each row counts the subnet's usable
+addresses: **used** (inventory hosts, allocations and
+[seen addresses](#addresses-seen-on-the-network), each once), **reserved**,
+**pending** and **free**. The **in-use percent** is used of usable, as the
+subnet list shows it; `utilization_pct` also counts reserved and pending.
+Snapshots are kept for 365 days: with the default interval, one row per
+subnet and VRF a day.
+
+### Forecast
+
+The forecast fits a straight line through the in-use percent of a subnet's
+snapshots of the last 30 days and projects when it reaches the critical
+threshold. It needs at least two snapshots. A flat or falling line, or a
+subnet already at the threshold, has no date. The IPAM forecast report
+fits the same line through `utilization_pct` to its own target.
+
+### Fill alerts
+
+After each scheduled pass Plexus judges every subnet:
+
+- **Warning** at or above the warning threshold, or when the forecast
+  reaches the critical threshold within the forecast window.
+- **Critical** at or above the critical threshold.
+- A subnet has one alert per VRF (type and metric `ipam_subnet_full`). A
+  warning that reaches critical is the same alert, raised to critical, and
+  the notification channels hear of it again. It never drops back to
+  warning; it resolves when the in-use percent is 5 points below the
+  warning threshold (75% by default) and no forecast warning holds.
+- The alert is raised on the subnet's gateway: the inventory device with an
+  interface address in the subnet (the one added first when several are).
+  A subnet with no such device alerts the notification channels only; it
+  has no row under **Monitoring > Alerts**.
+- Not judged: subnets with no usable address, /31 and /32 (IPv6 /127 and
+  /128), and subnets only guessed from host addresses.
+- An acknowledged alert stays acknowledged while the subnet stays full, and
+  is not raised again until it has resolved. An alert suppression of the
+  metric **IPAM Subnet Filling** (on the gateway, its group, or global)
+  keeps new alerts from being raised.
+- Turning the alerts or the snapshots off resolves the open alerts. A
+  subnet IPAM no longer lists resolves its alert at the next pass.
+- **Take snapshot** and `POST /api/ipam/utilization/snapshot` record
+  snapshots but raise or resolve no alert.
+
 ## Rules worth knowing
 
 - **A sync replaces the source's data.** Each sync deletes that source's
@@ -373,22 +642,35 @@ that discovery has not found.
 - **Deleting a source** asks first and removes its prefixes, allocations and
   reconciliation runs. The built-in source cannot be deleted.
 - **Deleting a DHCP server** removes its cached scopes and leases.
-- **The sync schedule is kept in memory.** After a restart it is on, every
-  30 minutes, again.
-- **Sync Scope** is stored with a source. The current adapters do not use it
-  to filter what they pull.
+- **A changed Sync Scope applies at the next sync.** Until then the source
+  keeps the subnets and allocations of its last sync, and push and
+  reconciliation use those subnets for a site, tenant, VRF, section or
+  network view scope.
 - **Tags and custom fields survive syncs.** They belong to the subnet and
   VRF, not to the source.
-- **Removing a local allocation** is possible through the API only.
-- **Address history and utilization snapshots** are in the API only (see
-  below). Snapshots are taken when the snapshot endpoint is called.
+- **Utilization snapshots are taken on a schedule.** Every 24 hours by
+  default (see [Utilization snapshots and fill alerts](#utilization-snapshots-and-fill-alerts)).
+  An admin can also select **Take snapshot** in the drill-down or call
+  `POST /api/ipam/utilization/snapshot` (every subnet when `subnet` is left
+  out), and an `ipam_utilization` report takes one for a subnet that has
+  none. With the schedule off, a trend has a point only where someone took
+  one.
+- **Address history starts when Plexus sees the change.** An inventory host
+  added, changed or removed, or a local allocation added or removed, adds a
+  line; nothing is recorded for earlier holders.
 
 ## Who can do what
 
 | Action | Needs |
 |---|---|
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
-| Define subnets, add reservations and allocations | Admin |
+| See the MAC address and switch port of a seen address | The `ipam` and `mac-tracking` features |
+| See the next free blocks of a range or an aggregate | The `ipam` feature |
+| See an address's history and a subnet's utilization trend | The `ipam` feature |
+| Define subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
+| Take a utilization snapshot | Admin |
+| See the snapshot schedule and fill alert thresholds | The `ipam` feature |
+| Change the snapshot schedule and fill alert thresholds | Admin |
 | Add, edit, sync, reconcile or delete sources; change the schedule | Admin |
 | Resolve drifts, push to IPAM | Admin |
 | Add, edit, sync or delete DHCP servers | Admin |
@@ -397,7 +679,10 @@ that discovery has not found.
 | Add, change or delete namespaces, RIRs and aggregates; move a prefix to another namespace | Admin |
 
 Changes are written to the audit log under the `ipam` and `dhcp`
-categories; namespaces, RIRs and aggregates under `ipam_model`.
+categories (a change of the snapshot setting as `update_snapshot_config`
+under `ipam`); namespaces, RIRs and aggregates under `ipam_model`, and a next
+free subnet defined as `next_prefix_define` under `ipam_model` (with the
+parent it came from).
 
 ## API
 
@@ -407,22 +692,32 @@ Plexus API. Examples use invented data. See
 
 ```
 GET    /api/ipam/overview[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
-GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=]
+GET    /api/ipam/export[?group_id=&include_cloud=&include_external=&include_topology=&include_inferred=&used_by=&used_by_only=]
 GET    /api/ipam/subnets/{subnet}[?vrf=]
 GET    /api/ipam/address/{ip}[?vrf=]
 POST   /api/ipam/prefixes
 POST   /api/ipam/subnets/{subnet}/reservations
 DELETE /api/ipam/reservations/{reservation_id}
-POST   /api/ipam/subnets/{subnet}/allocations
+POST   /api/ipam/subnets/{subnet}/allocations  {address, hostname?, description?, tenant_id?, vrf_name?}
 DELETE /api/ipam/allocations/{allocation_id}
+GET    /api/ipam/providers
 GET    /api/ipam/sources
 POST   /api/ipam/sources
+PUT    /api/ipam/sources/{source_id}
 POST   /api/ipam/sources/{source_id}/sync
+GET    /api/ipam/sync-config
+PUT    /api/ipam/sync-config               {enabled?, interval_seconds?}
 POST   /api/ipam/sources/{source_id}/reconcile
 GET    /api/ipam/reconciliation/diffs
 POST   /api/ipam/reconciliation/diffs/{diff_id}/resolve
 POST   /api/ipam/allocate
-GET    /api/ipam/history/{address}
+GET    /api/ipam/history/{address}[?vrf=&limit=]
+GET    /api/ipam/history/{address}/at?when=<ISO-8601 time>[&vrf=]
+GET    /api/ipam/history/host/{hostname}[?limit=]
+GET    /api/ipam/utilization[?subnet=&vrf=&since=&until=&limit=]
+POST   /api/ipam/utilization/snapshot[?subnet=&vrf=]
+GET    /api/ipam/snapshot-config
+PUT    /api/ipam/snapshot-config           {enabled?, interval_hours?, alerts_enabled?, warning_pct?, critical_pct?, forecast_days?}
 GET    /api/dhcp/servers
 GET    /api/dhcp/exhaustion
 GET    /api/dhcp/correlation
@@ -443,6 +738,8 @@ GET    /api/ipam/aggregates/{id}
 GET    /api/ipam/aggregates/containing?subnet=<cidr>
 PUT    /api/ipam/aggregates/{id}            {prefix?, rir_id?, date_added?, tenant_id?, description?}
 DELETE /api/ipam/aggregates/{id}
+GET    /api/ipam/next-prefix?length=&(parent=<cidr>|aggregate_id=)[&vrf=&namespace_id=&count=]
+POST   /api/ipam/next-prefix                {length, parent | aggregate_id, vrf?, namespace_id?, description?, tenant_id?}
 ```
 
 Each subnet of the overview carries `used_by` (the names of the **Used by**
@@ -450,7 +747,56 @@ column), `cloud_providers`, `topology_providers` and `external_providers`,
 the devices with an interface in it (`gateway_count`, `gateways_preview`)
 and `inferred` (true for a subnet only guessed from host addresses, listed
 with `include_inferred=true`). `summary.unplaced_host_count` counts the
-inventory hosts that no subnet holds.
+inventory hosts that no subnet holds. A subnet's `allocated_address_count`
+counts its inventory host addresses, `seen_address_count`,
+`unrecorded_address_count` and `in_use_address_count` the
+[seen addresses](#addresses-seen-on-the-network); `utilization_pct` and
+`available_address_count` follow the in-use count. The drill-down
+(`/api/ipam/subnets/{subnet}`) reads one VRF, `vrf` (left out or empty: the
+global table), and answers it as `vrf_name`: the inventory hosts,
+allocations, device `interfaces`, ARP sightings and `prefixes` of that VRF,
+DHCP leases only in the global table, and the subnet's reserved ranges
+(they have no VRF); its summary counts what the overview row of the same
+subnet and VRF counts. A scoped user reads the VRF's subnet only when their
+overview lists it. The drill-down's address rows carry `last_seen`,
+`seen_via` (`arp`, `dhcp`), `mac_address` and `location` (`hostname`,
+`port_name`, `vlan`; MAC and location only when `mac_visible` is true), and
+`/api/ipam/address/{ip}` answers `seen` for the address. Host and
+allocation rows also carry `vrf_name`, the VRF their address history is
+kept under (the drill-down's). A local allocation is added in `vrf_name`
+(empty or left out: the global table; 200 characters at most), its address
+history kept there; an address is allocated once per VRF. Utilization
+snapshots count seen addresses as used. The history routes read one VRF: `vrf` left out or empty is the
+history kept without a VRF, and `/api/ipam/utilization` with `vrf=` (empty)
+lists only the snapshots without one, while leaving `vrf` out lists every
+VRF's.
+The history routes take an address in any spelling (`2001:0DB8:0:0::1` and
+`2001:db8::1` are one history) and answer it in its canonical form. `when`,
+`since` and `until` are ISO 8601 times, with a `T` or a space, `Z` or an
+offset such as `+02:00` (none: UTC), compared as times; `since` and `until`
+keep a snapshot taken exactly then. A value that is no time answers `400`
+("Invalid when: give an ISO 8601 time such as 2026-07-09T10:00:00Z").
+Each snapshot also carries `in_use_pct` (used of usable). With `subnet`,
+`/api/ipam/utilization` adds the subnet's `forecast` and open fill `alert`
+in `vrf` (left out: the global table); each is `null` when there is none:
+
+```json
+{
+  "snapshots": [...], "count": 12,
+  "forecast": {
+    "basis": "in_use_pct", "target_pct": 90.0, "lookback_days": 30, "points": 12,
+    "current_pct": 71.43, "slope_pct_per_day": 1.25, "days_to_target": 14.9,
+    "projected_at": "2026-02-14T06:00:00+00:00", "reached": false
+  },
+  "alert": {"level": "warning", "reason": "forecast", "in_use_pct": 71.43, "days_to_target": 14.9, "since": "..."}
+}
+```
+
+`days_to_target` and `projected_at` count from the newest snapshot and are
+`null` for a flat or falling line; `reason` is `threshold` or `forecast`.
+`PUT /api/ipam/snapshot-config` answers `{"ok": true, "config": {...}}`
+with every field; a value out of its bounds gives `422`, a warning
+threshold not below the critical one `400`.
 With `group_id` the subnet list holds only the subnets with hosts or device
 interfaces of that group; the summary counts stay those of the whole address space. The export
 answers the same subnets as an `.xlsx` file and takes the same parameters,
@@ -483,7 +829,12 @@ An aggregate:
 }
 ```
 
-A detail adds `prefixes` (`id`, `subnet`, `vrf`, `namespace_id`, `source`).
+`prefix_count`, `used_addresses` and `utilization_pct` count the distinct
+subnets IPAM knows inside the aggregate (see
+[Aggregates and RIRs](#aggregates-and-rirs)), not only IPAM prefixes.
+A detail adds `prefixes` (`id`, `subnet`, `vrf`, `namespace_id`, `source`):
+the Plexus and external IPAM prefixes inside it, so `prefix_count` may be
+larger than that list.
 `containing` answers `{"subnet": ..., "aggregate": {...} | null}` (the most
 specific aggregate that holds the subnet), and the subnet drill-down
 carries the same `aggregate`. A prefix with host bits set, a `date_added`
@@ -500,8 +851,10 @@ For an account limited to selected inventory groups (object scope):
   have) or of no tenant; another gives `404`, and `containing` answers
   `null` for it. Its detail lists only the prefixes the account may read.
 - Counts and an aggregate's usage (`prefix_count`, `used_addresses`,
-  `utilization_pct`) are totals over every prefix, like the address space
-  they describe.
+  `utilization_pct`) are totals over every subnet, like the address space
+  they describe. So are the free blocks of `next-prefix`: a subnet of a
+  tenant the account cannot read still takes space. `next-prefix` with the
+  `aggregate_id` of an aggregate the account cannot read gives `404`.
 - The `aggregate` of a subnet's drill-down is reference data: it is shown
   whoever owns the aggregate, like the RIR.
 
@@ -520,9 +873,58 @@ POST /api/ipam/allocate
 ```
 
 This holds the first free address as a pending allocation for
-`ttl_seconds` (60 to 86,400, default 900). Confirm it with
-`POST /api/ipam/allocate/{id}/commit` or give it back with
-`POST /api/ipam/allocate/{id}/release`. A full subnet gives `409`.
+`ttl_seconds` (60 to 86,400, default 900). An address is not free when an
+inventory host, an allocation, a reserved range or another pending
+allocation holds it, or when it was seen on the network in the last 7 days
+(see [Addresses seen on the network](#addresses-seen-on-the-network)). With
+a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
+not count, nor does a DHCP lease (it has no VRF); an allocation with no VRF
+counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
+(the allocation it makes is in the same VRF, and so is its address history)
+or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet
+gives `409`, and so does a commit when the address was allocated in that VRF
+meanwhile (the pending allocation stays pending). `POST
+/api/ipam/subnets/{subnet}/allocations` gives `409` for an address already
+allocated in its VRF.
+
+Find the next free subnet (the `ipam` feature):
+
+```json
+GET /api/ipam/next-prefix?parent=198.51.100.0/24&length=26&count=2
+{
+  "parent": "198.51.100.0/24", "aggregate_id": null, "length": 26, "vrf": "", "namespace_id": 1,
+  "prefixes": ["198.51.100.64/26", "198.51.100.192/26"]
+}
+```
+
+`prefixes` holds the first `count` free blocks (1 to 32, default 1),
+lowest first, each aligned to its length; it is empty when none is left.
+With `parent`, the subnets IPAM knows strictly inside it in the same VRF
+and namespace take space (`namespace_id` empty: the VRF's namespace, else
+Global; the answer names the one used). With `aggregate_id` instead, every
+subnet inside the aggregate does, of any VRF or namespace, as its usage
+counts them. Give one of `parent` and `aggregate_id`. A parent that is no
+CIDR, both or neither, or a `length` not longer than the parent's or past
+the address (32 for IPv4, 128 for IPv6) gives `400` with the field in
+`fields`; an unknown aggregate `404`; the namespace rules of
+`POST /api/ipam/prefixes` apply (`400`, `422`).
+
+Define it (admin):
+
+```json
+POST /api/ipam/next-prefix
+{ "aggregate_id": 5, "length": 26, "vrf": "", "description": "Lab servers" }
+```
+
+The answer (`201`) carries the lookup and the new `prefix`, defined through
+the same path as `POST /api/ipam/prefixes` (its validation rules, tenant and
+namespace checks and errors). Finding and defining hold one lock, so two
+calls at once get two different blocks. No free block gives `409`.
+
+AI clients get the same lookup from the read-only MCP tool
+`ipam_next_prefix` (a token with the `ipam` category; see
+[AI access](ai-access.md#tool-reference)); defining the block stays with
+this route.
 
 Resolve a drift:
 

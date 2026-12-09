@@ -28,6 +28,17 @@ IOS_DEVICE_TYPES = frozenset({"cisco_ios", "cisco_xe"})
 # A pool larger than this (an IPv6 pool) cannot run out and is not tracked.
 MAX_POOL_SIZE = 1 << 24
 
+# Lease states (lower case) that leave the address free: free, expired,
+# released, or held by an ISC failover peer (backup). Every other state
+# (active, static, declined, abandoned, a Windows "Active"...) holds it. The
+# one rule of a lease in use: OPNsense range use and IPAM's seen addresses.
+FREE_LEASE_STATES = frozenset({"free", "expired", "released", "backup"})
+
+
+def lease_holds_address(state: object) -> bool:
+    """Whether a lease in ``state`` holds its address (see ``FREE_LEASE_STATES``)."""
+    return str(state or "").strip().lower() not in FREE_LEASE_STATES
+
 
 def utilization_pct(size: int, used: int) -> float:
     if size <= 0:

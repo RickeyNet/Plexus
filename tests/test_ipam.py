@@ -938,3 +938,132 @@ def test_ipam_push_helper_only_targets_push_enabled_sources(monkeypatch):
     assert pushed[0]["provider"] == "netbox"
     assert pushed[0]["address"] == "10.50.60.70"
     assert pushed[0]["dns_name"] == "edge-sw-01"
+
+
+def test_ipam_push_helper_skips_addresses_outside_a_sync_scope(monkeypatch):
+    common = {"enabled": True, "push_enabled": True, "auth_type": "token", "verify_tls": True}
+    sources = [
+        {"id": 21, "provider": "netbox", "base_url": "https://netbox.example.com", "sync_scope": "within=192.0.2.0/24"},
+        # A view cannot be read from an address: its synced prefixes are its range.
+        {"id": 22, "provider": "infoblox", "base_url": "https://gm.example.com", "sync_scope": "network_view=lab"},
+        # Stored before scopes were checked and not a phpIPAM key: its range is unknown.
+        {"id": 23, "provider": "phpipam", "base_url": "https://ipam.example.com/api/app", "sync_scope": "site=site-a"},
+    ]
+
+    async def _fake_list_ipam_sources(enabled_only=False, provider=None):
+        return [{**common, **source} for source in sources]
+
+    async def _fake_prefix_records(source_id=None):
+        assert source_id == 22
+        return [{"subnet": "198.51.100.0/24"}]
+
+    async def _fake_get_auth_config(source_id):
+        return {"token": "t"}
+
+    pushed: list[tuple[int, str]] = []
+
+    async def _fake_push_to_provider(source, auth_config, **kwargs):
+        pushed.append((source["id"], kwargs["address"]))
+
+    monkeypatch.setattr(ipam_push.db, "list_ipam_sources", _fake_list_ipam_sources)
+    monkeypatch.setattr(ipam_push.db, "list_ipam_prefix_records", _fake_prefix_records)
+    monkeypatch.setattr(ipam_push.db, "get_ipam_source_auth_config", _fake_get_auth_config)
+    monkeypatch.setattr(ipam_push, "push_allocation_to_provider", _fake_push_to_provider)
+
+    import asyncio
+
+    inside_within = asyncio.run(ipam_push.push_inventory_host_allocation(hostname="sw-a", ip_address="192.0.2.10"))
+    assert inside_within == {"attempted": 1, "pushed": 1, "failed": 0, "skipped": 2}
+    inside_view = asyncio.run(ipam_push.push_inventory_host_allocation(hostname="sw-b", ip_address="198.51.100.10"))
+    assert inside_view == {"attempted": 1, "pushed": 1, "failed": 0, "skipped": 2}
+    assert pushed == [(21, "192.0.2.10"), (22, "198.51.100.10")]
+
+
+def test_ipam_source_sync_scope_is_checked_on_save(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {
+        "provider": "netbox",
+        "name": "Scoped NetBox",
+        "base_url": "https://netbox.example.com",
+        "auth_type": "token",
+        "auth_config": {"token": "abc"},
+    }
+
+    refused = client.post("/api/ipam/sources", json={**base, "sync_scope": "site=site-a, section=core"})
+    assert refused.status_code == 400
+    body = refused.json()
+    assert "unknown key 'section'" in body["error"]["message"]
+    # The message also comes per field, for the dialog to show under Sync Scope.
+    assert body["detail"]["fields"]["sync_scope"] == body["error"]["message"]
+
+    created = client.post("/api/ipam/sources", json={**base, "sync_scope": " site=site-a, within=192.0.2.0/24 "})
+    assert created.status_code == 201
+    source = created.json()["source"]
+    assert source["sync_scope"] == "site=site-a, within=192.0.2.0/24"
+
+    bad_cidr = client.put(f"/api/ipam/sources/{source['id']}", json={"sync_scope": "within=192.0.2.0/33"})
+    assert bad_cidr.status_code == 400
+    assert "'192.0.2.0/33' is not a valid CIDR" in bad_cidr.json()["error"]["message"]
+    # The stored scope is read with the new provider's keys: a site is no phpIPAM key.
+    moved = client.put(f"/api/ipam/sources/{source['id']}", json={"provider": "phpipam"})
+    assert moved.status_code == 400
+    assert "unknown key 'site'" in moved.json()["error"]["message"]
+
+    narrowed = client.put(f"/api/ipam/sources/{source['id']}", json={"sync_scope": "tenant=tenant-b"})
+    assert narrowed.status_code == 200
+    assert narrowed.json()["source"]["sync_scope"] == "tenant=tenant-b"
+    assert narrowed.json()["source"]["provider"] == "netbox"
+
+
+def test_ipam_sync_config_survives_a_restart(monkeypatch, request):
+    import asyncio
+
+    import netcontrol.routes.state as state_module
+
+    woken: list[bool] = []
+    monkeypatch.setattr(ipam_routes, "wake_ipam_sync", lambda: woken.append(True))
+    client = _auth_client(monkeypatch, request)
+    try:
+        saved = client.put("/api/ipam/sync-config", json={"enabled": False, "interval_seconds": 900})
+        assert saved.status_code == 200
+        assert woken == [True]
+        assert asyncio.run(db_module.get_auth_setting("ipam_sync")) == {"enabled": False, "interval_seconds": 900}
+
+        # A restart: memory back to the defaults, then the startup load.
+        state_module.IPAM_SYNC_CONFIG = dict(state_module.IPAM_SYNC_DEFAULTS)
+        asyncio.run(app_module._load_persisted_security_settings())
+        reloaded = client.get("/api/ipam/sync-config")
+        assert reloaded.json()["config"] == {"enabled": False, "interval_seconds": 900}
+    finally:
+        state_module.IPAM_SYNC_CONFIG = dict(state_module.IPAM_SYNC_DEFAULTS)
+
+
+@pytest.mark.asyncio
+async def test_ipam_sync_loop_applies_a_new_interval_at_once(monkeypatch):
+    import asyncio
+    import contextlib
+
+    import netcontrol.routes.state as state_module
+
+    ran = asyncio.Event()
+
+    async def _fake_pass():
+        # Back to a long wait, so the loop does not run again in the test.
+        state_module.IPAM_SYNC_CONFIG = {"enabled": True, "interval_seconds": 86400}
+        ran.set()
+
+    monkeypatch.setattr(app_module, "_ipam_sync_pass", _fake_pass)
+    monkeypatch.setattr(state_module, "IPAM_SYNC_MIN_INTERVAL", 0)
+    monkeypatch.setattr(state_module, "IPAM_SYNC_CONFIG", {"enabled": True, "interval_seconds": 86400})
+    loop_task = asyncio.create_task(app_module._ipam_sync_loop())
+    try:
+        await asyncio.sleep(0.05)
+        assert not ran.is_set()
+        # What PUT /api/ipam/sync-config does: a new schedule, then the wake.
+        state_module.IPAM_SYNC_CONFIG = {"enabled": True, "interval_seconds": 0}
+        ipam_routes.wake_ipam_sync()
+        await asyncio.wait_for(ran.wait(), timeout=5)
+    finally:
+        loop_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop_task

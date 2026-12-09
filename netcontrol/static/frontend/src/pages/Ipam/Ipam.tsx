@@ -1,6 +1,6 @@
 import { FormEvent, type ReactNode, useMemo, useRef, useState } from 'react';
 import { type UseQueryResult, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { groupLabel } from '@/api/inventory';
 import { StatusBadge } from '@/components/Badge';
@@ -15,6 +15,7 @@ import { PageHelp } from '@/components/PageHelp';
 import { ProgressBar } from '@/components/ProgressBar';
 import { ShowMoreButton } from '@/components/ShowMoreButton';
 import { SortableTh } from '@/components/SortableTh';
+import { StatGrid, StatTile } from '@/components/StatTile';
 import { QueryError } from '@/components/QueryError';
 import { TabBar } from '@/components/TabBar';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -66,6 +67,7 @@ import { DefineSubnetModal } from './DefineSubnetModal';
 import { DhcpServerModal } from './DhcpServerModal';
 import { AggregatesTab, NamespacesTab, RouteTargetsTab, VlanGroupsTab } from './IpamRecordsTabs';
 import { IpamSourceModal } from './IpamSourceModal';
+import { SnapshotScheduleBar } from './SnapshotScheduleBar';
 import { SubnetDrilldown } from './SubnetDrilldown';
 import { VlansTab } from './VlansTab';
 import { VrfsTab } from './VrfsTab';
@@ -73,13 +75,18 @@ import {
   driftBadgeClass,
   driftLabel,
   filterSubnetsByCustomData,
+  filterSubnetsByKind,
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
   overlapsOfSubnet,
   providerLabel,
+  SUBNET_KIND_LABELS,
+  type SubnetKind,
   searchSubnets,
+  subnetCapacity,
   usedByCounts,
+  vlanLink,
 } from './helpers';
 
 type DiffResolution = 'accept_plexus' | 'accept_ipam' | 'ignored';
@@ -126,9 +133,10 @@ const TABS = [
 type IpamTab = (typeof TABS)[number]['key'];
 const TAB_KEYS: readonly IpamTab[] = TABS.map((t) => t.key);
 
-const RECORD_TABS: Record<Exclude<IpamTab, 'subnets'>, () => ReactNode> = {
+const RECORD_TABS: Record<Exclude<IpamTab, 'subnets'>, (vid: string | null) => ReactNode> = {
   vrfs: () => <VrfsTab />,
-  vlans: () => <VlansTab />,
+  // ?vid= (a subnet's VLAN badge) opens that VLAN; the key reopens it on a new link.
+  vlans: (vid) => <VlansTab key={vid ?? ''} vid={vid} />,
   'vlan-groups': () => <VlanGroupsTab />,
   'route-targets': () => <RouteTargetsTab />,
   aggregates: () => <AggregatesTab />,
@@ -138,25 +146,30 @@ const RECORD_TABS: Record<Exclude<IpamTab, 'subnets'>, () => ReactNode> = {
 /** The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records. */
 export function Ipam() {
   const [tab, selectTab] = usePathTab<IpamTab>('/ipam', TAB_KEYS, 'subnets');
+  const [searchParams] = useSearchParams();
   const tabBar = <TabBar tabs={TABS} active={tab} onChange={selectTab} aria-label="IPAM sections" />;
   if (tab === 'subnets') return <SubnetsView tabBar={tabBar} />;
   return (
     <div>
       <PageHeader title="IP Address Management" />
       {tabBar}
-      {RECORD_TABS[tab]()}
+      {RECORD_TABS[tab](searchParams.get('vid'))}
     </div>
   );
 }
 
 function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [groupId, setGroupId] = useState<number | null>(null);
   const [includeCloud, setIncludeCloud] = useState(true);
   const [includeTopology, setIncludeTopology] = useState(true);
   // The /24 (or /64) guessed for inventory hosts that no subnet holds.
   const [includeInferred, setIncludeInferred] = useState(false);
+  // The subnet row drilled into: its CIDR and VRF ('' the global table), as
+  // the list has the same CIDR once per VRF.
   const [selectedSubnet, setSelectedSubnet] = useState<string>('');
+  const [selectedVrf, setSelectedVrf] = useState('');
   const [dataFilter, setDataFilter] = useState<CustomDataFilterValue>(EMPTY_CUSTOM_DATA_FILTER);
   // ?q= opens the page already searched, e.g. from a device's IPAM context.
   const [searchParams] = useSearchParams();
@@ -165,13 +178,16 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   // whether to subnets no other source holds.
   const [usedBy, setUsedBy] = useState('');
   const [usedByOnly, setUsedByOnly] = useState(false);
+  // The kind a summary tile narrowed the list to ("Cloud CIDRs"...).
+  const [kind, setKind] = useState<SubnetKind | ''>('');
   const [modal, setModal] = useState<ModalState>({ kind: 'none' });
   const drilldownRef = useRef<HTMLDivElement>(null);
   // Widened, the side cards go full width under the subnet list.
   const [wide, toggleWide] = useWideDetail();
 
-  const openDrilldown = (subnet: string) => {
+  const openDrilldown = (subnet: string, vrf: string) => {
     setSelectedSubnet(subnet);
+    setSelectedVrf(vrf);
     // The panel heads the right column (or sits under the list when widened);
     // from far down a long subnet list it is off screen, so bring it back.
     bringIntoView(drilldownRef.current);
@@ -189,6 +205,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
 
   const subnetDetail = useIpamSubnetDetail(
     selectedSubnet || null,
+    selectedVrf,
     groupId,
     includeCloud,
   );
@@ -196,13 +213,14 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const summary = overview.data?.summary ?? {};
   const allSubnets = overview.data?.subnets;
   const holders = useMemo(() => usedByCounts(allSubnets ?? []), [allSubnets]);
+  // The subnets of the source picked at the top, then those the list's filters keep.
+  const sourceSubnets = useMemo(
+    () => filterSubnetsBySource(allSubnets ?? [], usedBy, usedByOnly),
+    [allSubnets, usedBy, usedByOnly],
+  );
   const filteredSubnets = useMemo(
-    () =>
-      searchSubnets(
-        filterSubnetsBySource(filterSubnetsByCustomData(allSubnets ?? [], dataFilter), usedBy, usedByOnly),
-        search,
-      ),
-    [allSubnets, dataFilter, usedBy, usedByOnly, search],
+    () => searchSubnets(filterSubnetsByKind(filterSubnetsByCustomData(sourceSubnets, dataFilter), kind), search),
+    [sourceSubnets, dataFilter, kind, search],
   );
   const {
     rows: subnets,
@@ -215,26 +233,40 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     { firstDir: SUBNET_FIRST_DIR, tieBreak: subnetTieBreak },
   );
   const { visible: visibleSubnets, hiddenCount, showMore } = useShowMore(subnets);
-  const hasDataFilter = !isEmptyFilter(dataFilter) || usedBy !== '';
+  const hasDataFilter = !isEmptyFilter(dataFilter) || kind !== '';
   const hasSearch = search.trim() !== '';
   const isFiltered = hasDataFilter || hasSearch;
   const clearFilters = () => {
     setDataFilter(EMPTY_CUSTOM_DATA_FILTER);
-    setUsedBy('');
-    setUsedByOnly(false);
+    setKind('');
     setSearch('');
   };
-  const selectedRow = allSubnets?.find((s) => s.subnet === selectedSubnet);
+  // The Source picker: every subnet, an inventory group's ("g:<id>") or
+  // one holder's ("h:<name>"); the export takes the same.
+  const sourceValue = groupId ? `g:${groupId}` : usedBy ? `h:${usedBy}` : '';
+  const pickSource = (value: string) => {
+    setGroupId(value.startsWith('g:') ? Number(value.slice(2)) : null);
+    setUsedBy(value.startsWith('h:') ? value.slice(2) : '');
+    if (!value.startsWith('h:')) setUsedByOnly(false);
+  };
   const duplicates = overview.data?.duplicate_ips ?? [];
   const overlaps = overview.data?.overlaps ?? [];
   // The subnet whose overlap badge was clicked: the Overlapping Ranges card
   // lists only its pairs until "Show all".
   const [overlapSubnet, setOverlapSubnet] = useState<string | null>(null);
   const overlapsRef = useRef<HTMLDivElement>(null);
-  const showOverlapsOf = (subnet: string) => {
+  const showOverlapsOf = (subnet: string | null) => {
     setOverlapSubnet(subnet);
     overlapsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const listRef = useRef<HTMLDivElement>(null);
+  const duplicatesRef = useRef<HTMLDivElement>(null);
+  // A summary tile: narrow the subnet list to one kind (none: every subnet) and show it.
+  const showKind = (next: SubnetKind | '') => {
+    setKind(next);
+    listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+  const showCard = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   const sourceList = sources.data?.sources ?? [];
   const config = syncConfig.data?.config ?? { enabled: true, interval_seconds: 1800 };
   const overviewError = loadError(overview, 'IPAM overview');
@@ -253,51 +285,100 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     qc.invalidateQueries({ queryKey: ['dhcp-correlation'] });
   };
 
-  const summaryCards = [
-    { label: 'Tracked Hosts', value: summary.inventory_host_count ?? 0 },
-    { label: 'Total Subnets', value: summary.total_subnets ?? 0 },
-    { label: 'Cloud CIDRs', value: summary.cloud_subnets ?? 0 },
-    { label: 'Topology Subnets', value: summary.topology_subnets ?? 0 },
-    { label: 'External Subnets', value: summary.external_subnets ?? 0 },
+  // Each summary tile goes somewhere: a list of one kind, a card or a page.
+  type TileTarget = SubnetKind | 'all' | 'inventory-page' | 'duplicates' | 'overlaps';
+  const openTile = (target: TileTarget) => {
+    if (target === 'inventory-page') navigate('/inventory');
+    else if (target === 'duplicates') showCard(duplicatesRef.current);
+    else if (target === 'overlaps') showOverlapsOf(null);
+    else showKind(target === 'all' ? '' : target);
+  };
+  const summaryCards: Array<{
+    label: string;
+    value: number | undefined;
+    target: TileTarget;
+    tone?: 'danger' | 'warning';
+    title?: string;
+  }> = [
+    { label: 'Tracked Hosts', value: summary.inventory_host_count, target: 'inventory-page', title: 'Open the inventory' },
+    { label: 'Total Subnets', value: summary.total_subnets, target: 'all', title: 'List every subnet' },
+    { label: 'Cloud CIDRs', value: summary.cloud_subnets, target: 'cloud' },
+    { label: 'Topology Subnets', value: summary.topology_subnets, target: 'topology' },
+    { label: 'External Subnets', value: summary.external_subnets, target: 'external' },
     {
       label: 'Duplicate IPs',
-      value: summary.duplicate_ip_count ?? 0,
-      color: 'var(--danger)',
+      value: summary.duplicate_ip_count,
+      target: 'duplicates',
+      tone: 'danger',
+      title: 'Show the duplicate IP conflicts',
     },
-    { label: 'On-prem Subnets', value: summary.inventory_subnets ?? 0 },
-    { label: 'Local Subnets', value: summary.local_subnets ?? 0 },
-    { label: 'External Allocations', value: summary.external_allocation_count ?? 0 },
+    { label: 'On-prem Subnets', value: summary.inventory_subnets, target: 'inventory' },
+    { label: 'Local Subnets', value: summary.local_subnets, target: 'local' },
+    {
+      label: 'External Allocations',
+      value: summary.external_allocation_count,
+      target: 'external-allocations',
+      title: 'List only the subnets an external IPAM source allocates addresses in',
+    },
     {
       label: 'Inventory / Cloud Overlaps',
-      value: summary.exact_source_overlap_count ?? 0,
-      color: 'var(--warning)',
+      value: summary.exact_source_overlap_count,
+      target: 'inventory-cloud',
+      tone: 'warning',
+      title: 'List only the cloud CIDRs that on-prem hosts or device interfaces are in too',
     },
     {
       label: 'Overlapping Ranges',
-      value: summary.overlap_count ?? 0,
-      color: (summary.vpn_overlap_count ?? 0) > 0 ? 'var(--danger)' : 'var(--warning)',
+      value: summary.overlap_count,
+      target: 'overlaps',
+      tone: (summary.vpn_overlap_count ?? 0) > 0 ? 'danger' : 'warning',
+      title: 'Show every overlapping range',
     },
   ];
 
   return (
     <div>
       <PageHeader title="IP Address Management">
-        <label>
-          Inventory Group{' '}
+        <label title="Show and export the subnets of one inventory group, or those one source holds: the on-prem inventory, a cloud, a topology vendor (Meraki, Cato...), Plexus or an external IPAM system">
+          Source{' '}
           <select
             className="form-select"
-            value={groupId ?? ''}
-            onChange={(e) =>
-              setGroupId(e.target.value ? Number(e.target.value) : null)
-            }
+            value={sourceValue}
+            onChange={(e) => pickSource(e.target.value)}
           >
-            <option value="">All Groups</option>
-            {(groups.data ?? []).map((g) => (
-              <option key={g.id} value={g.id}>
-                {groupLabel(g) || `Group ${g.id}`}
-              </option>
-            ))}
+            <option value="">All sources</option>
+            {usedBy && !holders.some((h) => h.name === usedBy) && <option value={`h:${usedBy}`}>{usedBy} (0)</option>}
+            {holders.length > 0 && (
+              <optgroup label="Sources">
+                {holders.map((h) => (
+                  <option key={h.name} value={`h:${h.name}`}>
+                    {groupId ? h.name : `${h.name} (${formatCount(h.count)})`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {(groups.data ?? []).length > 0 && (
+              <optgroup label="Inventory groups">
+                {(groups.data ?? []).map((g) => (
+                  <option key={g.id} value={`g:${g.id}`}>
+                    {groupLabel(g) || `Group ${g.id}`}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+        </label>
+        <label
+          style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
+          title="Only the subnets no other source holds"
+        >
+          <input
+            type="checkbox"
+            checked={usedByOnly}
+            disabled={!usedBy}
+            onChange={(e) => setUsedByOnly(e.target.checked)}
+          />
+          Only there
         </label>
         <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
           <input
@@ -329,9 +410,9 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
         <CustomDataFilter objectType="prefix" value={dataFilter} onChange={setDataFilter} />
         <a
           className="btn btn-secondary"
-          href={ipamExportUrl(groupId, includeCloud, includeTopology, includeInferred)}
+          href={ipamExportUrl(groupId, includeCloud, includeTopology, includeInferred, usedBy, usedByOnly)}
           download
-          title="Download every subnet of the selected inventory group and sources as an Excel workbook, each with who uses it. The search box and the filters do not narrow it."
+          title="Download every subnet of the selected source as an Excel workbook, each with who uses it. The search box, the tag and field filter and the summary tiles do not narrow it."
         >
           Export to Excel
         </a>
@@ -356,31 +437,23 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
 
       {!overviewError && (
         <div style={{ marginBottom: '1rem' }}>
-          <div
-            className="stats-grid"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-              gap: '1rem',
-            }}
-          >
+          <StatGrid minTileWidth={180}>
             {summaryCards.map((card) => (
-              <div key={card.label} className="stat-card">
-                <div
-                  className="stat-value"
-                  style={card.color ? { color: card.color } : undefined}
-                >
-                  {String(card.value)}
-                </div>
-                <div className="stat-label">{card.label}</div>
-              </div>
+              <StatTile
+                key={card.label}
+                label={card.label}
+                value={formatCount(card.value ?? 0)}
+                tone={card.tone}
+                title={card.title ?? `List only the ${card.label.toLowerCase()}`}
+                onClick={() => openTile(card.target)}
+              />
             ))}
-          </div>
+          </StatGrid>
         </div>
       )}
 
       <div style={splitGridStyle(wide)}>
-        <div className="card" style={{ overflow: 'auto' }}>
+        <div className="card" ref={listRef} style={{ overflow: 'auto', scrollMarginTop: 'var(--space-4)' }}>
           <div
             style={{
               display: 'flex',
@@ -399,48 +472,28 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   style={{ fontSize: '0.88em', marginTop: '0.2rem' }}
                 >
                   {isFiltered
-                    ? `${formatCount(subnets.length)} of ${formatCount(allSubnets?.length ?? 0)} subnets match`
+                    ? `${formatCount(subnets.length)} of ${formatCount(sourceSubnets.length)} subnets match`
                     : `${formatCount(subnets.length)} subnet${subnets.length === 1 ? '' : 's'}`}
                   {groupId ? ' with hosts or device interfaces of this inventory group' : ''}
+                  {usedBy ? ` held by ${usedBy}${usedByOnly ? ' alone' : ''}` : ''}
                   {!includeInferred && (summary.unplaced_host_count ?? 0) > 0
                     ? ` · ${formatCount(summary.unplaced_host_count ?? 0)} inventory host${
                         summary.unplaced_host_count === 1 ? ' is' : 's are'
                       } in no known subnet`
                     : ''}
+                  {kind && (
+                    <>
+                      {' · '}
+                      {SUBNET_KIND_LABELS[kind]}{' '}
+                      <button type="button" className="btn-link" onClick={() => setKind('')}>
+                        Show all
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
             </div>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
-              <select
-                className="form-select form-select-sm"
-                aria-label="Used by"
-                title="Show the subnets one source holds: the on-prem inventory, a cloud, a topology vendor, Plexus or an external IPAM system."
-                value={usedBy}
-                onChange={(e) => {
-                  setUsedBy(e.target.value);
-                  if (!e.target.value) setUsedByOnly(false);
-                }}
-              >
-                <option value="">Used by: any source</option>
-                {usedBy && !holders.some((h) => h.name === usedBy) && <option value={usedBy}>{usedBy} (0)</option>}
-                {holders.map((h) => (
-                  <option key={h.name} value={h.name}>
-                    {h.name} ({formatCount(h.count)})
-                  </option>
-                ))}
-              </select>
-              <label
-                style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-1)', fontSize: '0.88em' }}
-                title="Only the subnets no other source holds"
-              >
-                <input
-                  type="checkbox"
-                  checked={usedByOnly}
-                  disabled={!usedBy}
-                  onChange={(e) => setUsedByOnly(e.target.checked)}
-                />
-                Only there
-              </label>
               <input
                 type="search"
                 className="form-input form-input-sm"
@@ -490,7 +543,13 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           ) : subnets.length === 0 ? (
             <EmptyState
               compact
-              message={groupId ? 'No subnets hold hosts or device interfaces of this inventory group.' : 'No subnets in this scope.'}
+              message={
+                groupId
+                  ? 'No subnets hold hosts or device interfaces of this inventory group.'
+                  : usedBy
+                    ? `${usedBy} holds no subnets${usedByOnly ? ' alone' : ''}.`
+                    : 'No subnets in this scope.'
+              }
               description="Back up device configurations, collect a topology or cloud account, connect an IPAM source, or define a subnet. Include Inferred Subnets lists a guessed /24 for hosts in no known subnet."
             />
           ) : (
@@ -523,10 +582,12 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   const sourceTypes = item.used_by ?? item.source_types ?? [];
                   const externals = item.external_source_names_preview ?? [];
                   const vlans = item.vlan_ids ?? [];
-                  const isSelected = selectedSubnet === item.subnet;
+                  const capacity = subnetCapacity(item);
+                  const rowVrf = item.vrf_name ?? '';
+                  const isSelected = selectedSubnet === item.subnet && selectedVrf === rowVrf;
                   return (
                     <tr
-                      key={item.subnet}
+                      key={`${item.subnet}|${rowVrf}`}
                       className={isSelected ? 'row-selected' : undefined}
                       aria-current={isSelected ? 'true' : undefined}
                     >
@@ -568,9 +629,11 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                               </span>
                             )}
                             {vlans.map((v) => (
-                              <span
+                              <Link
                                 key={String(v)}
+                                to={vlanLink(v)}
                                 className="badge"
+                                title={`Open VLAN ${v} on the VLANs tab`}
                                 style={{
                                   background: 'rgba(from var(--success) r g b / 0.15)',
                                   color: 'var(--success)',
@@ -579,28 +642,27 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                                 }}
                               >
                                 VLAN {v}
-                              </span>
+                              </Link>
                             ))}
                           </div>
                         )}
                       </td>
                       <td>
-                        <div>{formatCount(item.available_address_count)} available</div>
+                        <div>{capacity.inUse}</div>
                         <div className="text-muted" style={{ fontSize: '0.85em' }}>
-                          {formatCount(item.allocated_address_count)} allocated ·{' '}
-                          {formatCount(item.reserved_address_count)} reserved
+                          {capacity.breakdown}
                         </div>
                         <div
                           className="text-muted"
                           style={{ fontSize: '0.85em', display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}
                         >
                           <ProgressBar
-                            value={item.utilization_pct ?? 0}
-                            tone={utilizationTone(item.utilization_pct)}
+                            value={capacity.pct}
+                            tone={utilizationTone(capacity.pct)}
                             size="sm"
                             style={{ width: 64, flex: 'none' }}
                           />
-                          {item.utilization_pct ?? 0}% utilized
+                          {capacity.pct}% used
                         </div>
                       </td>
                       <td>
@@ -644,7 +706,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                           type="button"
                           className="btn btn-secondary btn-sm"
                           aria-pressed={isSelected}
-                          onClick={() => openDrilldown(item.subnet)}
+                          onClick={() => openDrilldown(item.subnet, rowVrf)}
                         >
                           {isSelected ? 'Selected' : 'Drilldown'}
                         </button>
@@ -672,7 +734,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
             {selectedSubnet ? (
               <SubnetDrilldown
                 subnet={selectedSubnet}
-                vrf={selectedRow?.vrf_name ?? ''}
+                vrf={selectedVrf}
                 detail={subnetDetail.data}
                 isLoading={subnetDetail.isPending}
                 loadError={loadError(subnetDetail, 'subnet detail')}
@@ -742,7 +804,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           )}
 
           {overview.data && (
-            <div className="card">
+            <div className="card" ref={duplicatesRef} style={{ scrollMarginTop: 'var(--space-4)' }}>
               <h3 style={{ margin: '0 0 0.75rem' }}>Duplicate IP Conflicts</h3>
               {duplicates.length === 0 ? (
                 <p className="text-muted" style={{ margin: 0 }}>
@@ -1154,6 +1216,7 @@ function SourcesCard({
           config={syncConfig}
         />
       )}
+      <SnapshotScheduleBar />
       {sourcesError ? (
         sourcesError
       ) : sources.length === 0 ? (

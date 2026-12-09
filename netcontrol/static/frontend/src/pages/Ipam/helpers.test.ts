@@ -1,17 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  connectionAuthConfig,
+  addressSighting,
   driftBadgeClass,
   driftLabel,
   filterSubnetsByCustomData,
+  filterSubnetsByKind,
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
   overlapsOfSubnet,
   providerLabel,
   searchSubnets,
+  subnetCapacity,
   usedByCounts,
   validateConnectionForm,
+  vlanLink,
 } from './helpers';
 
 describe('formatSubnetPreview', () => {
@@ -111,11 +116,33 @@ describe('driftBadgeClass', () => {
   });
 });
 
+describe('connectionAuthConfig', () => {
+  it('sends nothing for a blank secret, so the stored credentials stay', () => {
+    expect(connectionAuthConfig('token', '', '')).toBeUndefined();
+    expect(connectionAuthConfig('basic', '', 'svc-ipam')).toBeUndefined();
+  });
+
+  it('sends the token, or the username with the password', () => {
+    expect(connectionAuthConfig('token', 's3cret', 'ignored')).toEqual({ token: 's3cret' });
+    expect(connectionAuthConfig('basic', 'pw', ' svc-ipam ')).toEqual({ username: 'svc-ipam', password: 'pw' });
+  });
+});
+
 describe('validateConnectionForm', () => {
   it('accepts a complete form', () => {
     expect(
       validateConnectionForm({ provider: 'netbox', name: 'Lab', baseUrl: 'https://ipam.example.com' }),
     ).toEqual({});
+  });
+
+  it('asks for the password when Basic Auth has a username without one', () => {
+    const base = { provider: 'netbox', name: 'Lab', baseUrl: 'https://ipam.example.com', authType: 'basic' };
+    expect(validateConnectionForm({ ...base, username: 'svc-ipam', secret: '' })).toEqual({
+      secret: 'Enter the password too: the username is saved with it.',
+    });
+    expect(validateConnectionForm({ ...base, username: 'svc-ipam', secret: 'pw' })).toEqual({});
+    expect(validateConnectionForm({ ...base, username: '', secret: '' })).toEqual({});
+    expect(validateConnectionForm({ ...base, authType: 'token', username: 'svc-ipam', secret: '' })).toEqual({});
   });
 
   it('flags each missing field', () => {
@@ -251,5 +278,96 @@ describe('overlapsOfSubnet', () => {
   it('keeps every pair without a subnet and none for a subnet in no pair', () => {
     expect(overlapsOfSubnet(pairs, null)).toBe(pairs);
     expect(overlapsOfSubnet(pairs, '2001:db8::/32')).toEqual([]);
+  });
+});
+
+describe('filterSubnetsByKind', () => {
+  const subnets = [
+    { subnet: '192.0.2.0/24', source_types: ['inventory', 'cloud'] },
+    { subnet: '198.51.100.0/24', source_types: ['cloud'], inventory_host_count: 2 },
+    { subnet: '203.0.113.0/24', source_types: ['cloud'], vrf_name: 'blue', inventory_host_count: 1 },
+    { subnet: '203.0.113.128/25', source_types: ['topology', 'external'], external_allocation_count: 3 },
+  ];
+  const names = (rows: Array<{ subnet: string }>) => rows.map((r) => r.subnet);
+
+  it('returns the list unchanged with no kind', () => {
+    expect(filterSubnetsByKind(subnets, '')).toBe(subnets);
+  });
+
+  it('narrows to a source type', () => {
+    expect(names(filterSubnetsByKind(subnets, 'cloud'))).toEqual(['192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24']);
+    expect(names(filterSubnetsByKind(subnets, 'external'))).toEqual(['203.0.113.128/25']);
+    expect(filterSubnetsByKind(subnets, 'local')).toEqual([]);
+  });
+
+  it('narrows to subnets with external allocations', () => {
+    expect(names(filterSubnetsByKind(subnets, 'external-allocations'))).toEqual(['203.0.113.128/25']);
+  });
+
+  it('counts inventory / cloud overlaps as the summary does: cloud, no VRF, on-prem too or holding hosts', () => {
+    expect(names(filterSubnetsByKind(subnets, 'inventory-cloud'))).toEqual(['192.0.2.0/24', '198.51.100.0/24']);
+  });
+});
+
+describe('vlanLink', () => {
+  it('opens the VLAN on the VLANs tab', () => {
+    expect(vlanLink(10)).toBe('/ipam/vlans?vid=10');
+    expect(vlanLink('10 a')).toBe('/ipam/vlans?vid=10%20a');
+  });
+});
+
+describe('subnetCapacity', () => {
+  it('shows in use with what it is made of, and the share used', () => {
+    const out = subnetCapacity({
+      subnet: '192.0.2.0/24',
+      in_use_address_count: 12,
+      available_address_count: 240,
+      allocated_address_count: 9,
+      seen_address_count: 7,
+      unrecorded_address_count: 3,
+      reserved_address_count: 2,
+      utilization_pct: 4.7,
+    });
+    expect(out.inUse).toBe('12 in use · 240 available');
+    expect(out.breakdown).toBe('9 allocated · 7 seen · 3 unrecorded · 2 reserved');
+    expect(out.pct).toBe(4.7);
+  });
+
+  it('falls back to the allocated count from a server without seen addresses', () => {
+    const out = subnetCapacity({ subnet: '192.0.2.0/24', allocated_address_count: 5, available_address_count: 249 });
+    expect(out.inUse).toBe('5 in use · 249 available');
+    expect(out.breakdown).toBe('5 allocated · 0 seen · 0 unrecorded · 0 reserved');
+    expect(out.pct).toBe(0);
+  });
+});
+
+describe('addressSighting', () => {
+  const now = Date.parse('2026-07-07T12:00:00Z');
+
+  it('is null for an address not seen live', () => {
+    expect(addressSighting({ ip_address: '192.0.2.10', last_seen: null })).toBeNull();
+    expect(addressSighting({ ip_address: '192.0.2.10' })).toBeNull();
+  });
+
+  it('says when, with which MAC and on which switch port', () => {
+    const out = addressSighting(
+      {
+        ip_address: '192.0.2.10',
+        last_seen: '2026-07-07 10:00:00',
+        seen_via: ['arp'],
+        mac_address: '00:00:5e:00:53:01',
+        location: { host_id: 1, hostname: 'access-sw-01', port_name: 'Gi1/0/5', vlan: 10, last_seen: null },
+      },
+      now,
+    );
+    expect(out).toBe('Seen 2h ago · MAC 00:00:5e:00:53:01 · On access-sw-01 Gi1/0/5 (VLAN 10)');
+  });
+
+  it('names a DHCP lease and leaves out a MAC the caller may not see', () => {
+    const out = addressSighting(
+      { ip_address: '192.0.2.11', last_seen: '2026-07-06 12:00:00', seen_via: ['dhcp'], mac_address: '' },
+      now,
+    );
+    expect(out).toBe('Seen 1d ago (DHCP lease)');
   });
 });

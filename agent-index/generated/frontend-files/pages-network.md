@@ -14,18 +14,25 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 
 ## netcontrol/static/frontend/src/pages/Ipam/
 
-- `DefineSubnetModal.tsx`: exports DefineSubnetModal
+- `AddressHistoryModal.tsx`: The subnet drill-down's History dialog: who held an address, newest first, who held it at a chosen time, and every address a host name has…
+- `DefineSubnetModal.tsx`: + Define Subnet: a Plexus subnet from a CIDR the user types, or the next free block of a length inside a parent range (the subnets IPAM kno…
 - `DhcpServerModal.tsx`: exports DhcpServerModal
 - `Ipam.tsx` **[large: ~1k lines]**: The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records.
 - `IpamRecordsTabs.tsx`: The IPAM page's Namespaces, Route targets, VLAN groups and Aggregates tabs: catalogue records on the shared record section (read with IPAM…
 - `IpamSourceModal.tsx`: exports IpamSourceModal
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
 - `NetworkObjectParts.tsx`: Pieces the VRFs and VLANs tabs share.
+- `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…
+- `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
+- `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
 - `VlansTab.tsx`: The IPAM page's VLANs tab: the VLAN records by site, and the selected one's devices, ports and prefixes.
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
-- `helpers.ts`: exports overlapsOfSubnet, formatSubnetPreview, providerLabel, isCollectionFed, driftLabel, driftBadgeClass, ConnectionFieldErrors, validateConnectionForm, filterSubnetsByCustomData, usedByCounts (+2)
+- `addressHistory.ts`: The subnet drill-down's address history and utilization trend: labels, sentences and chart points (pure, so they are tested without renderi…
+- `helpers.ts`: exports addressSighting, subnetCapacity, overlapsOfSubnet, formatSubnetPreview, providerLabel, isCollectionFed, driftLabel, driftBadgeClass, ConnectionFieldErrors, validateConnectionForm (+9)
+- `snapshotSchedule.ts`: The bounds the server holds the snapshot schedule and fill alert thresholds to.
+- `sourceSave.ts`: What a failed save of the IPAM source dialog shows, worded by the server.
 
 ## netcontrol/static/frontend/src/pages/NetworkTools/
 

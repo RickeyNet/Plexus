@@ -253,6 +253,7 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="wireless_channel_util">Wireless Channel Utilization</option>
             <option value="wireless_ap_clients">Wireless AP Clients</option>
             <option value="dhcp_pool">DHCP Pool Utilization</option>
+            <option value="ipam_subnet_full">IPAM Subnet Filling</option>
             <option value="ups_on_battery">UPS On Battery</option>
             <option value="ups_battery">UPS Battery</option>
             <option value="ups_output">UPS Output Off / Bypass</option>

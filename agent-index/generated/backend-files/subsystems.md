@@ -64,6 +64,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `compliance.py`: Compliance tools: the latest scan result of every target, from every source.
 - `configs.py`: Config tools: search, read and compare stored configuration backups.
 - `inventory.py`: Inventory tools: groups, host search, one host.
+- `ipam.py`: IPAM tools: the next free subnet of a range or an aggregate.
 - `monitoring.py`: Monitoring tools: alerts, device health, SLA status and outages.
 - `overview.py`: ``plexus_overview``: what this token can read and how fresh the data is.
 - `software.py`: Software tools: versions per device and the advisories that affect them.

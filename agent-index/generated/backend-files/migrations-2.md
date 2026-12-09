@@ -31,5 +31,7 @@
 - `0175_server_agent_packages.py`: Migration 0175: the package inventory of a Linux server agent.
 - `0176_job_template_pin.py`: Migration 0176: pin a job's template text; record who saved templates and playbooks.
 - `0177_bigint_event_keys.py`: Migration 0177: 64-bit keys for the tables that grow with every poll or event.
+- `0178_ipam_subnet_alerts.py`: Migration 0178: subnet fill alerts; a time index on the utilization snapshots.
 - `0179_upgrade_cpld_status.py`: Migration 0179: a status column for the upgrade campaign's Firmware (CPLD) phase.
+- `0180_ipam_history_canonical_address.py`: Migration 0180: store IPAM address history under canonical addresses.
 - `0181_ipam_allocation_unique_per_vrf.py`: Migration 0181: an IPAM allocation is unique per source, VRF and address.

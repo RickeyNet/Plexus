@@ -13,7 +13,7 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_cloud_traffic_metric_sync_loop`: Periodically pull cloud traffic metrics for all enabled accounts. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_dhcp_sync_loop`: Periodically pull scope/lease snapshots for all enabled DHCP servers. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
 - `_idle_accounts_loop`: Disable the external accounts not used for ``external_idle_days`` (``netcontrol.idle_accounts``), o… · started: `netcontrol/app.py:lifespan` · sleeps: `idle_accounts.INTERVAL_SECONDS`
-- `_ipam_sync_loop`: Periodically sync all enabled external IPAM sources. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`
+- `_ipam_sync_loop`: Sync all enabled external IPAM sources every ``interval_seconds`` of ``state.IPAM_SYNC_CONFIG``. · started: `netcontrol/app.py:lifespan` · sleeps: —
 - `_job_retention_cleanup_loop` · started: `netcontrol/app.py:lifespan` · sleeps: `JOB_RETENTION_CLEANUP_INTERVAL_SECONDS`
 - `_ldap_recheck_loop`: Re-check the signed-in LDAP accounts against the directory every ``ldap.recheck_interval_minutes``… · started: `netcontrol/app.py:lifespan` · sleeps: `ldap_recheck.sleep_seconds(state.AUTH_CONFIG)`
 - `_meraki_alert_poll_loop`: Poll the Meraki organizations' assurance alerts on a short interval (``state.MERAKI_ALERTS_CONFIG``… · started: `netcontrol/app.py:lifespan` · sleeps: `max(state.MERAKI_ALERTS_MIN_INTERVAL, interval)`
@@ -29,6 +29,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/integrations/os_cves/sync.py
 
 - `os_cve_feed_loop`: Sync the due feeds every ``CHECK_INTERVAL_SECONDS`` while turned on. · started: `netcontrol/app.py:lifespan` · sleeps: `INITIAL_DELAY_SECONDS`, `CHECK_INTERVAL_SECONDS`
+
+## netcontrol/ipam_snapshots.py
+
+- `ipam_snapshot_loop`: Snapshot every subnet once per ``interval_hours`` of the setting while it is enabled (``scheduled_p… · started: `netcontrol/app.py:lifespan` · sleeps: —
 
 ## netcontrol/key_widening.py
 

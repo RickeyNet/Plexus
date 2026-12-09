@@ -22,7 +22,7 @@ from netcontrol.ipam_model import (
 )
 from starlette.testclient import TestClient
 
-from mcp_helpers import CsrfClient, admin_client, user_client
+from mcp_helpers import CsrfClient, admin_client, scope_rule_client, user_client
 
 API = "/api/ipam"
 
@@ -357,22 +357,6 @@ def test_writes_are_audited_and_change_tracked(admin):
 # ── Object scope ─────────────────────────────────────────────────────────────
 
 
-def _scoped_ipam_user(admin: CsrfClient, name: str, rules: list[dict]) -> CsrfClient:
-    """A user limited to selected inventory groups (none granted), reading
-    IPAM through per-model tenant and site rules."""
-    body = {"name": f"{name} access", "feature_keys": ["ipam"], "object_scope": "groups", "inventory_scopes": []}
-    group = _ok(admin.post("/api/admin/access-groups", json=body), 201)
-    _ok(admin.put(f"/api/admin/access-groups/{group['id']}/scope-rules", json={"rules": rules}))
-    _ok(
-        admin.post("/api/admin/users", json={"username": name, "password": "password123", "group_ids": [group["id"]]}),
-        201,
-    )
-    client = TestClient(app_module.app, raise_server_exceptions=False)
-    resp = client.post("/api/auth/login", json={"username": name, "password": "password123"})
-    assert resp.status_code == 200, resp.text
-    return CsrfClient(client, resp.json()["csrf_token"])
-
-
 def test_scoped_reader_sees_only_their_tenants_and_sites(admin):
     t_a = _ok(admin.post("/api/organization/tenants", json={"name": "east-co"}), 201)["id"]
     t_b = _ok(admin.post("/api/organization/tenants", json={"name": "west-co"}), 201)["id"]
@@ -398,7 +382,7 @@ def test_scoped_reader_sees_only_their_tenants_and_sites(admin):
     _ok(admin.post(f"{API}/prefixes", json={"subnet": "198.51.100.128/25", "tenant_id": t_b}), 201)
     lab = _ok(admin.post(f"{API}/namespaces", json={"name": "Lab"}), 201)
 
-    reader = _scoped_ipam_user(
+    reader = scope_rule_client(
         admin,
         "east-reader",
         [

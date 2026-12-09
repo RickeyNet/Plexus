@@ -59,8 +59,8 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 ## `ipam` (IPAM)
 
 - Registry: gateable, writable; in nav. Permissions: `ipam`, `ipam.write`.
-- Routes: `netcontrol/routes/bulk_import.py` 3 routes `/api/import` (`require_feature_method`); `netcontrol/routes/custom_fields.py` 2 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/dhcp.py` 11 routes `/api/dhcp` (`require_feature`); `netcontrol/routes/ipam.py` 35 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/ipam_model.py` 13 routes `/api/ipam` (`require_feature`); `netcontrol/routes/network_objects.py` 4 routes `/api/ipam` (`require_feature`)
-- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/graphql_api/models.py`: `Aggregate.rir`, `IpamModelQuery.aggregates`, `IpamModelQuery.namespaces`, `IpamModelQuery.rirs` +8 more; `netcontrol/graphql_api/schema.py`: `InventoryQuery.ip_addresses`, `InventoryQuery.prefix`, `InventoryQuery.prefixes`, `InventoryQuery.vlans` +4 more; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
+- Routes: `netcontrol/routes/bulk_import.py` 3 routes `/api/import` (`require_feature_method`); `netcontrol/routes/custom_fields.py` 2 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/dhcp.py` 11 routes `/api/dhcp` (`require_feature`); `netcontrol/routes/ipam.py` 37 routes `/api/ipam` (`require_feature_method`); `netcontrol/routes/ipam_model.py` 14 routes `/api/ipam` (`require_feature`); `netcontrol/routes/network_objects.py` 4 routes `/api/ipam` (`require_feature`)
+- Checks: `netcontrol/chatops/commands.py`: `(module)`; `netcontrol/graphql_api/models.py`: `Aggregate.rir`, `IpamModelQuery.aggregates`, `IpamModelQuery.namespaces`, `IpamModelQuery.rirs` +8 more; `netcontrol/graphql_api/schema.py`: `InventoryQuery.ip_addresses`, `InventoryQuery.prefix`, `InventoryQuery.prefixes`, `InventoryQuery.vlans` +4 more; `netcontrol/mcp/registry.py`: `CATEGORY_FEATURES`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`
 - Frontend: `components/Sidebar.tsx`: nav `/change-management`, nav `/ipam`
 
 ## `jobs` (Jobs)
