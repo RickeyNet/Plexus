@@ -60,6 +60,7 @@
 - `PageHelp.tsx`: exports PageHelp
 - `PageLoader.tsx`: exports PageLoader
 - `Pager.tsx`: Page controls for a server-paged list: "1-20 of 340" with a back and a forward button that move `offset` by `pageSize`.
+- `PathRedirect.tsx`: A retired path's route element: replaces the location with `to`, keeping the query string and hash of the old link (`<Navigate to>` alone d…
 - `PollIntervalField.tsx`: The monitoring poll interval override of an inventory group or host (`lib/pollInterval`).
 - `PolledByField.tsx`: exports PolledByField
 - `ProgressBar.tsx`: The one horizontal bar for progress and share-of-total meters.

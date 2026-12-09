@@ -67,6 +67,7 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `AlertFeedPanel.tsx`: One feed's alerts: raised on the server like other monitoring alerts, listed here with how Plexus alerted.
 - `AlertsTab.tsx`: exports AlertsTab
 - `AvailabilityTab.tsx`: exports AvailabilityTab
+- `AvailabilityViewsTab.tsx`: Monitoring -> Availability & SLA: the up and down history of the polled hosts and the integrations (/monitoring/availability) and the SLA f…
 - `CapacityTab.tsx`: exports CapacityTab
 - `CatoAlertsPanel.tsx`: Cato alerts from each account's events feed: site, link and Socket connectivity events, raised on the server and closed by their recovery e…
 - `CatoCheckPanel.tsx`: The findings of one server-side Cato check (Monitoring > Availability): a "Show resolved" toggle, a Run Check button and the findings table.
@@ -77,12 +78,15 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `CertificatesTab.tsx`: exports CertificatesTab
 - `ConfigureTab.tsx`: exports ConfigureTab
 - `DeviceCertificates.tsx`: exports DeviceCertificates
+- `DeviceViewsTab.tsx`: Monitoring -> Devices: the polled inventory hosts (/monitoring, also /monitoring/devices), the wireless access points (/monitoring/devices/…
 - `DevicesTab.tsx`: exports DevicesTab
 - `DhcpPoolsPanel.tsx`: The DHCP pools, most used first, each with its level; a selected pool's utilization history below.
+- `EventViewsTab.tsx`: Monitoring -> Events: the received syslog messages and SNMP traps (/monitoring/events) and the intrusion detection events integrations read…
 - `EventsTab.tsx`: exports EventsTab
 - `ManualCertificateModal.tsx`: exports ManualCertificateModal
 - `MerakiAlertsPanel.tsx`: Meraki alerts from the assurance-alert poll and the webhook receiver, deduplicated across both.
 - `Monitoring.tsx`: exports Monitoring
+- `MonitoringSubTabs.tsx`: A Monitoring tab that groups several views (Devices, Events, Availability & SLA): the sub-tab row, driven by the URL and gated like the top…
 - `OidProfileModal.tsx`: exports OidProfileModal
 - `OidProfilesTab.tsx`: exports OidProfilesTab
 - `PathHopsTable.tsx`: The hops of one path test run.
@@ -97,7 +101,7 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `RouteSnapshotsModal.tsx`: exports RouteSnapshotsModal
 - `RuleSettingsFields.tsx`: The fields every custom rule editor (syslog and SNMP trap rules) has: the name, the severity, and the threshold, auto-resolve and enabled s…
 - `RulesTab.tsx`: exports RulesTab, RuleFormModal
-- `SecurityTab.tsx`: Security events: the intrusion detection (Suricata) alerts of OPNsense firewalls, read by each collection of the source and, for a firewall…
+- `SecurityTab.tsx`: Monitoring -> Events -> Security (IDS): the intrusion detection (Suricata) alerts of OPNsense firewalls, read by each collection of the sou…
 - `ServiceDetailModal.tsx`: One service: its members by redundancy group, availability, daily uptime and status history.
 - `ServiceFormModal.tsx`: exports ServiceFormModal
 - `ServiceListTab.tsx`: exports ServiceListTab
@@ -119,12 +123,13 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `alertFeed.ts`: Shared by the alert feed panels (Meraki alerts, the vendor alert feeds such as the Cato events feed): one row shape for the table, its sear…
 - `alertOrigin.ts`: "What raised it" on the alert detail page: one plain line on where an alert came from, read from its metric, alert type and rule.
 - `capacity.ts`: exports CapacityMetric, CAPACITY_METRICS, formatCapacityValue, parseThreshold, fleetDailyAverage, fleetProjection, CapacityEstimate, thresholdEstimates
-- `certificates.ts`: Certificates (Monitoring -> Certificates, the device page's Certificates tab, Settings -> Monitoring): the list filters, the labels and ton…
+- `certificates.ts`: Certificates (Monitoring -> Devices -> Certificates, the device page's Certificates tab, Settings -> Monitoring): the list filters, the lab…
 - `configureTabs.ts`: Sub-tabs of Monitoring -> Configure, kept apart from ConfigureTab.tsx so the gating can be unit tested (component files may only export com…
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
 - `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, INACTIVE_OPACITY, formatUptimePct, formatUptime, formatMinutes, SLA_STATUS_BADGE, slaStatusBadge, ROUTE_CHURN (+26)
 - `interfaceRules.ts`: Per-interface alert rule metrics.
+- `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Events, Availability & SLA), and the paths those views had as top-level…
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
 - `pathTests.ts`: Path tests (Monitoring -> Services -> Path tests): the form (defaults, validation, request body) and the hop view (unanswered hops, which h…
 - `pollNowStore.ts`: exports PollProgressLine, PollProgress, STORAGE_KEY, bindQueryClient, getPollProgress, subscribePollProgress, isPollRunning, dismissPollProgress, clearPollProgress, startPollNow
@@ -138,7 +143,7 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `useAlertFeedFilter.ts`: The toolbar of an alert feed panel, shared by the Meraki and the vendor feed panels: the filter the panel shows (it narrows the rows loaded…
 - `useRuleRowActions.ts`: The row actions of a rule list (syslog or SNMP trap rules): enable / disable or change the severity of a built-in rule (its patch) or a cus…
 - `vendorAlertFeeds.ts`: The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in its alert panel (Monitoring > Availability) and its settings (T…
-- `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Wireless) and the device page's access point panel.
+- `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device page's access point panel.
 
 ## netcontrol/static/frontend/src/pages/Reports/
 

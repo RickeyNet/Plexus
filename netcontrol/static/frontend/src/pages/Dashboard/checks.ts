@@ -15,7 +15,7 @@ export const CHECK_LINKS: Record<CheckKey, string> = {
   services: '/monitoring/services',
   probes: '/monitoring/services/probes',
   path_tests: '/monitoring/services/path-tests',
-  sla: '/monitoring/sla',
+  sla: '/monitoring/availability/sla',
   software: '/software',
 };
 

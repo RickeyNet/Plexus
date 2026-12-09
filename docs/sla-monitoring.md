@@ -1,7 +1,9 @@
 # SLA Monitoring - Usage Guide
 
 Plexus reports uptime, latency, jitter and packet loss for every inventory host
-it polls (Monitoring, **SLA** tab) and checks them against SLA targets you
+it polls (**Monitoring > Availability & SLA > SLA**, path
+`/monitoring/availability/sla`; the old `/monitoring/sla` still opens it)
+and checks them against SLA targets you
 define. This page explains where the numbers come from, how long they are kept,
 and how targets are evaluated and alerted on.
 
@@ -24,7 +26,7 @@ the monitoring alerts of the period.
 ## Rollups and long windows
 
 Raw polls are deleted after the monitoring **retention** (`retention_days`,
-default 30 days). So that the SLA tab can still report 90 or 365 days, a
+default 30 days). So that the SLA view can still report 90 or 365 days, a
 background job rolls the polls up into `sla_metrics`:
 
 - **Hourly**: one row per host, metric (`uptime`, `latency`, `jitter`,
@@ -94,7 +96,7 @@ recorded.
 An administrator can run a pass at once with **Evaluate Now** on the SLA
 Targets tab (`POST /api/sla/evaluate`), for example after adding a target.
 
-The **SLA** tab shows a compliance strip (hosts per worst target status), a
+**Availability & SLA > SLA** shows a compliance strip (hosts per worst target status), a
 status badge per host and, in the host detail, each target's value, status and
 recent status changes.
 

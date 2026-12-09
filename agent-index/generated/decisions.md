@@ -425,6 +425,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `ROUTE_TO_PAGE`: Maps the sidebar's static route paths to their page chunk. Dynamic detail routes (/devices/:id, /dashboards/:id) are intentionally absent - they have no nav link to hover, so there is nothing to prefetch.
 
+## netcontrol/static/frontend/src/lib/tabPath.ts
+
+- `resolvePathTab`: The tab's own segment stays even for the default tab, whose bare path is `base`: `/page/<default>/<sub>` must not become `/page/<sub>`.
+
 ## netcontrol/static/frontend/src/lib/useShowMore.ts
 
 - `useShowMore`: The limit intentionally never auto-resets when `items` changes — interval refetches replace the array identity every cycle, and collapsing the user's expanded view on each poll would be worse than showing a longer list after a new search.

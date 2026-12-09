@@ -7,6 +7,7 @@ import { resetSessionExpiryFlag, setSessionExpiredHandler } from '@/api/client';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { PageLoader } from '@/components/PageLoader';
+import { PathRedirect } from '@/components/PathRedirect';
 import { StarfieldCanvas } from '@/components/StarfieldCanvas';
 import { IdleTimeoutWatcher } from '@/components/IdleTimeoutWatcher';
 import { Sidebar } from '@/components/Sidebar';
@@ -17,6 +18,7 @@ import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
 import { Login } from '@/pages/Login/Login';
+import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 
 // Route-level code splitting: each page becomes its own chunk so the initial
@@ -268,6 +270,12 @@ export function App() {
           <Route path="/monitoring/rules" element={<Navigate to="/monitoring/configure" replace />} />
           <Route path="/monitoring/suppressions" element={<Navigate to="/monitoring/configure/suppressions" replace />} />
           <Route path="/monitoring/oid-profiles" element={<Navigate to="/monitoring/configure/oid-profiles" replace />} />
+          {/* Views that became sub-tabs: Wireless and Certificates under Devices,
+              Security under Events, SLA under Availability & SLA. The query
+              string and hash of an old link are kept. */}
+          {MOVED_MONITORING_PATHS.map(({ from, to }) => (
+            <Route key={from} path={from} element={<PathRedirect to={to} />} />
+          ))}
           <Route path="/cloud-visibility/:tab?" element={<CloudVisibility />} />
           {/* Topology: the map. Its old Reachability and Summarize tabs are Network Tools tabs now. */}
           <Route path="/topology" element={<Topology />} />

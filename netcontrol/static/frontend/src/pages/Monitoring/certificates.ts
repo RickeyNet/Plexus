@@ -1,4 +1,4 @@
-// Certificates (Monitoring -> Certificates, the device page's Certificates
+// Certificates (Monitoring -> Devices -> Certificates, the device page's Certificates
 // tab, Settings -> Monitoring): the list filters, the labels and tones, the
 // manual entry form and the port list of the settings.
 

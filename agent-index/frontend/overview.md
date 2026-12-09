@@ -81,7 +81,12 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `prefetchRoute(path)` on hover via `ROUTE_TO_PAGE` in the same file.
 - Lazy sub-components inside a page: `lazyNamed(() => import('./FlowTab'), 'FlowTab')` (`lib/lazyNamed.ts`).
 - Tabbed pages use one route with optional segments: `/compliance/:tab?`, `/monitoring/:tab?/:sub?`.
-- Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`;
+- A detail page inside a tabbed section (`/monitoring/alerts/:alertId`, `AlertDetail`) is its own route; its static
+  prefix outranks the tab route. Add its path pattern to `DETAIL_ROUTES` in `lib/pageLoaders.ts` (early load) and
+  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has.
+- Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`, or
+  `<PathRedirect to="/new/tab" />` (`components/PathRedirect.tsx`) to keep the old link's query string and hash
+  (the Monitoring views that became sub-tabs: `MOVED_MONITORING_PATHS` in `pages/Monitoring/monitoringTabs.ts`);
   catch-all `*` -> `/`. Delegator (`Jobs.tsx`) maps several top-level paths to its tabs itself.
 - Breadcrumb labels: `LABELS` in `lib/breadcrumbs.ts` (`breadcrumbTrail`), not `App.tsx`. `/page/<tab>` falls back to `/page`.
 - Sidebar: `NAV` in `components/Sidebar.tsx`: Dashboard, groups Assets / Observe / Change, then Help, Settings;
@@ -96,6 +101,10 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
   `<TabBar>` and `auth ? shownTabs.map(t => t.key) : undefined` as `allowed` (see `pages/Compliance/Compliance.tsx`).
 - Sub-tabs: parent passes `nested: ['configure']`; the child calls `usePathTab('/monitoring/configure', …)`
   and renders `<TabBar size="sm">`. Examples: Monitoring Configure, Network Tools Traffic, Configuration Backups, Settings.
+  The default tab may be nested (Monitoring Devices: `/monitoring` shows its first sub-tab, `/monitoring/devices/<sub>`
+  the others; a sub-tab resolver on a path outside its base leaves the URL to the page). Monitoring's Devices, Events
+  and Availability & SLA share `MonitoringSubTabs` (sub-tab row, one-line description, lazy panels; lists in
+  `monitoringTabs.ts`).
 - Non-navigation toggles (list/canvas, open/resolved) are `<SegmentedControl>` + local state, not tabs.
 
 ## Permissions and feature gating (UI side only; the server enforces)

@@ -54,6 +54,9 @@ export interface PathTabResult<K extends string> {
  * allowed one; with none allowed the requested tab is kept (its API refuses
  * the data). The redirect makes the URL name the rendered tab canonically;
  * a `nested` tab keeps whatever follows its segment for its own resolver.
+ * A path outside `base` (a nested tab that is its page's default tab, shown
+ * at the page's own path) resolves to the default tab with no redirect: the
+ * page's resolver owns that URL.
  */
 export function resolvePathTab<K extends string>({
   pathname,
@@ -68,17 +71,21 @@ export function resolvePathTab<K extends string>({
   const legacy = params.get('tab');
   const hasLegacy = params.has('tab');
   params.delete('tab');
+  const outside = pathname !== base && !pathname.startsWith(`${base}/`);
 
   const requested =
-    legacy !== null && (tabs as readonly string[]).includes(legacy)
+    !outside && legacy !== null && (tabs as readonly string[]).includes(legacy)
       ? (legacy as K)
       : tabFromPath(pathname, base, tabs, defaultTab);
   const tab = !allowed || allowed.includes(requested) ? requested : (allowed[0] ?? requested);
+  if (outside) return { tab, redirect: null };
 
   let canonical = pathForTab(base, tab, defaultTab);
   const [first, ...trailing] = segmentsUnder(pathname, base);
   if (nested?.includes(tab) && first === tab && trailing.length) {
-    canonical = `${canonical}/${trailing.join('/')}`;
+    // The tab's own segment stays even for the default tab, whose bare path
+    // is `base`: `/page/<default>/<sub>` must not become `/page/<sub>`.
+    canonical = `${base}/${tab}/${trailing.join('/')}`;
   }
   if (canonical === pathname && !hasLegacy) return { tab, redirect: null };
   const rest = params.toString();

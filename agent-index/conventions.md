@@ -134,6 +134,7 @@ several things. Map the UI word here before grepping for it.
 | Software > Upgrades | IOS-XE upgrade campaigns: `netcontrol/routes/upgrades.py`, feature `upgrades` |
 | Path Mode (Topology) | path trace: `netcontrol/integrations/pathtrace/`, `pages/Topology/PathTracePanel.tsx` |
 | Network Tools | `pages/NetworkTools/`: MAC tracking, traffic analysis, reachability, summarize, AP planner (their old URLs redirect) |
+| Monitoring > Devices / Events / Availability & SLA (sub-tabs) | `pages/Monitoring/DeviceViewsTab.tsx` (`DevicesTab`, `WirelessTab`, `CertificatesTab`), `EventViewsTab.tsx` (Syslog & traps: `EventsTab`; Security (IDS): `SecurityTab`), `AvailabilityViewsTab.tsx` (`AvailabilityTab`, `SlaTab`); lists in `monitoringTabs.ts`, tab key `availability` |
 | Settings > AI Access | MCP: `netcontrol/mcp/`, `netcontrol/routes/mcp_tokens.py` |
 | Devices, groups | tables `hosts`, `inventory_groups` |
 

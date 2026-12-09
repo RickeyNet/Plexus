@@ -54,6 +54,25 @@ describe('breadcrumbTrail', () => {
     ]);
   });
 
+  it('names the Monitoring tab of a sub-tab', () => {
+    expect(breadcrumbTrail('/monitoring/devices/wireless')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Devices' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/events/security')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Events' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/availability/sla')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Availability & SLA' },
+    ]);
+    expect(breadcrumbTrail('/monitoring/services/probes')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Services' },
+    ]);
+  });
+
   it('parents detail routes under their list page', () => {
     expect(breadcrumbTrail('/devices/42')).toEqual([
       { label: 'Inventory', to: '/inventory' },

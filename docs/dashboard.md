@@ -208,7 +208,7 @@ Disabled sources and demo sources are not judged.
 | **Services down or degraded** | Enabled services whose status is down or degraded | A service is down | A service is degraded |
 | **Probes down** | Enabled synthetic probes that are down | A probe is down | |
 | **Path tests failing** | Enabled path tests that did not reach the target, or ended in an error | A target was not reached | A test ended in an error |
-| **Hosts breaching SLA** | Hosts whose worst SLA target status is breach, as on **Monitoring > SLA** | A host breaches | A host is at warning |
+| **Hosts breaching SLA** | Hosts whose worst SLA target status is breach, as on **Monitoring > Availability & SLA > SLA** | A host breaches | A host is at warning |
 | **Devices with open advisories** | Tracked devices with an unresolved software advisory alert | An advisory is critical or high | Any other open advisory |
 
 The line under each number gives the other counts, for example

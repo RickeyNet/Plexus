@@ -14,6 +14,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `PageHelp` | Dismissible help banner per page/tab. `pageKey`, `title`, `text`, `guide?` (`Page-Name#heading`), `variant: 'banner'\|'heading'` (heading for Settings tabs) |
 | `GuideLink` | Link to a Help guide. `guide`, `children` (default "Read the guide"); `tests/test_help_docs.py` validates `guide` |
 | `TabBar` | Page/section tab row. `tabs: {key,label,badge?,disabled?,title?}[]`, `active`, `onChange`, `size: 'md'\|'sm'` (sub-tabs), `trailing` (search/actions slot). State comes from `usePathTab` |
+| `PathRedirect` | Route element of a retired path: `to`; replaces the location keeping the old link's query string and hash (`<Navigate to>` drops them) |
 | `SegmentedControl` | Button group for a local view toggle. `options: {key,label,title?,disabled?}[]`, `value`, `onChange`, `size: 'sm'\|'xs'` |
 | `Disclosure` | Collapsible block (body stays mounted). `title`, `badge?`, `summary?`, `defaultOpen` |
 | `WidenToggle` | Widen a side panel to full width. `wide`, `onToggle`; pair with `useWideDetail` / `splitGridStyle` (`lib/wideDetail.ts`) |

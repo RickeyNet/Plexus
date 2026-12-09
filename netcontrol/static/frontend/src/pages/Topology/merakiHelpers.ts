@@ -389,7 +389,7 @@ export const OPNSENSE_OPTION_TOGGLES: {
   {
     key: "include_ids_alerts",
     label: "IDS alerts (Suricata)",
-    hint: "The intrusion detection alerts, when the IDS is enabled, kept as security events (Monitoring > Security). One alert per signature for priority 1 and 2 events. An inventory host is also read every monitoring poll. Needs the privilege Services: Intrusion Detection.",
+    hint: "The intrusion detection alerts, when the IDS is enabled, kept as security events (Monitoring > Events > Security (IDS)). One alert per signature for priority 1 and 2 events. An inventory host is also read every monitoring poll. Needs the privilege Services: Intrusion Detection.",
   },
   {
     key: "config_backup",

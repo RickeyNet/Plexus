@@ -15,7 +15,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { AccessPointTable } from './AccessPointTable';
 import { AP_STATE_FILTERS, VENDOR_LABELS, apStateCounts, filterAccessPoints, utilizationTone } from './wireless';
 
-// Monitoring -> Wireless: the controllers Plexus reads (Cisco and Aruba over
+// Monitoring -> Devices -> Wireless: the controllers Plexus reads (Cisco and Aruba over
 // SNMP, Meraki organizations) with their totals, and every access point with
 // its state, clients and channel use; a row opens the AP's history.
 export function WirelessTab() {

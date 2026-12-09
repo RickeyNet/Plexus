@@ -2,7 +2,9 @@
 
 Plexus keeps an inventory of the TLS certificates your devices use and
 alerts before they expire. It has three sources, shown in one list under
-**Monitoring > Certificates** and on each device's **Certificates** tab:
+**Monitoring > Devices > Certificates** (`/monitoring/devices/certificates`;
+the old `/monitoring/certificates` still opens it) and on each device's
+**Certificates** tab:
 
 - **Checked certificates.** On a schedule, Plexus makes a TLS handshake to
   the management address of every inventory host on a list of ports (443 by
@@ -19,7 +21,7 @@ alerts before they expire. It has three sources, shown in one list under
 
 | What | Where | Who |
 |------|-------|-----|
-| The list, the detail of a certificate | Monitoring > Certificates, a device's Certificates tab | `monitoring` |
+| The list, the detail of a certificate | Monitoring > Devices > Certificates, a device's Certificates tab | `monitoring` |
 | Check now, manual entries (add, edit, delete) | Same places | `monitoring.write` |
 | Ports, schedule, thresholds, findings that alert, per group and per device overrides | Settings > Monitoring > Certificates | admin |
 

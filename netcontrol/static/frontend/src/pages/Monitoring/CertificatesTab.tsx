@@ -13,7 +13,7 @@ import { CertificateTable } from './CertificateTable';
 import { CERTIFICATE_FILTERS, filterCounts, visibleCertificates, type CertificateFilter } from './certificates';
 import { ManualCertificateModal } from './ManualCertificateModal';
 
-// Monitoring -> Certificates: every certificate Plexus knows of, the
+// Monitoring -> Devices -> Certificates: every certificate Plexus knows of, the
 // checked ones of inventory hosts, manual entries and the OPNsense
 // firewalls' own, fewest days left first.
 export function CertificatesTab() {

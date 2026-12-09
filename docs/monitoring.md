@@ -17,10 +17,12 @@ Related guides: [SLA monitoring](sla-monitoring.md),
 ## Where it is and what you need
 
 - **Observe > Monitoring** in the sidebar. The tabs are **Devices**,
-  **Alerts**, **Events**, **SLA**, **Availability**, **Capacity** and
-  **Configure**. **Configure** has the sub-tabs **Alert Rules**,
-  **Suppressions**, **SLA Targets**, **OID Profiles**, **Graph Templates**,
-  **Host Templates** and **Graph Trees**.
+  **Alerts**, **Events**, **Availability & SLA**, **Services**, **Capacity**
+  and **Configure**; what each holds is in
+  [The tabs at a glance](#the-tabs-at-a-glance). **Configure** has the
+  sub-tabs **Alert Rules**, **Suppressions**, **Syslog Rules**, **SLA
+  Targets**, **OID Profiles**, **Graph Templates**, **Host Templates** and
+  **Graph Trees**.
 - You need the `monitoring` feature to see the page and `monitoring.write`
   to change anything on it; OID profiles are changed by admins only (see
   [Who can do what](#who-can-do-what)).
@@ -955,7 +957,7 @@ alert** (`wireless_down_summary_min`, 5).
 (APs down), `wireless_clients` (clients of all APs), and
 `wireless_max_channel_util` (the busiest radio), at each wireless read.
 
-**Where to see it.** Monitoring > **Wireless**: the controllers with their
+**Where to see it.** **Monitoring > Devices > Wireless**: the controllers with their
 AP and client totals, the AP table with state, clients, channel and
 utilization per radio, filtered by controller and state; a row opens the
 AP's client and utilization history and its uptime and outages over 30
@@ -1500,9 +1502,36 @@ an IDS alert reaches Plexus within one poll interval.
 
 ## Using the Monitoring page
 
+### The tabs at a glance
+
+A tab that groups several views has a row of sub-tabs; each view opens with
+a line that says what it shows.
+
+| Tab | Sub-tabs (path) | What it shows |
+|---|---|---|
+| **Devices** | **Devices** (`/monitoring`), **Wireless** (`/monitoring/devices/wireless`), **Certificates** (`/monitoring/devices/certificates`) | Each inventory host with its latest poll ([Devices](#devices)); the access points of the wireless controllers ([Wireless access points](#wireless-access-points)); the TLS certificates of the inventory ([Certificates](#certificates)) |
+| **Alerts** | none (`/monitoring/alerts`; one alert at `/monitoring/alerts/<id>`) | The alerts raised on inventory hosts by the polls, the alert, syslog and trap rules and the integrations ([Alerts](#alerts)) |
+| **Events** | **Syslog & traps** (`/monitoring/events`), **Security (IDS)** (`/monitoring/events/security`) | The syslog messages and SNMP traps received, as they arrived ([Events](#events)); the intrusion detection events of OPNsense firewalls and Cato ([Security](#security)) |
+| **Availability & SLA** | **Availability** (`/monitoring/availability`), **SLA** (`/monitoring/availability/sla`) | When each host and each integration or cloud entity was up or down, with its outages and the vendor alert feeds ([Availability](#availability)); uptime, latency, jitter and loss against the SLA targets ([SLA Monitoring](sla-monitoring.md)) |
+| **Services** | **Services**, **Probes**, **Path tests** (`/monitoring/services`, `/monitoring/services/probes`, `/monitoring/services/path-tests`) | Services built from hosts, interfaces and probes, the synthetic probes and the scheduled traceroutes ([Synthetic probes and services](#synthetic-probes-and-services), [Path tests](#path-tests)) |
+| **Capacity** | none (`/monitoring/capacity`) | Each host's trend of a metric projected to a threshold, and the DHCP pools ([Capacity](#capacity)) |
+| **Configure** | **Alert Rules**, **Suppressions**, **Syslog Rules**, **SLA Targets**, **OID Profiles**, **Graph Templates**, **Host Templates**, **Graph Trees** (`/monitoring/configure/...`) | The setup behind the other tabs |
+
+**Events, Security and Alerts.** **Syslog & traps** lists every message and
+trap as it arrived, most of which raise nothing; **Security (IDS)** lists
+what intrusion detection reported; **Alerts** lists only what a check or a
+rule turned into an alert, whatever its source. **Availability and SLA.**
+**Availability** is the history of up and down; **SLA** compares the
+measured figures with the targets set under **Configure > SLA Targets**.
+
+Wireless, Certificates, Security and SLA were tabs of their own before. Their
+old paths (`/monitoring/wireless`, `/monitoring/certificates`,
+`/monitoring/security`, `/monitoring/sla`) still work: they open the sub-tab
+with the same query string.
+
 ### Devices
 
-The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
+**Devices > Devices** (the page's first view). The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
 **VPN Up**, **VPN Down**, **Routes** and **Open Alerts**. Each host row
 shows its last poll and its poll interval with where it comes from (own,
 group's or global; see
@@ -1806,7 +1835,9 @@ by the retention cleanup.
 
 ### Events
 
-The syslog messages and SNMP traps Plexus received, filtered by
+**Events > Syslog & traps** lists the syslog messages and SNMP traps Plexus
+received, as they arrived (the alerts that rules raise from them are on the
+**Alerts** tab), filtered by
 **Severity**, **Type** (**Syslog** or **SNMP Trap**) and **Search**, with
 the counts **Total Events**, **Critical+**, **Errors** and **Warnings**. The
 receivers listen on UDP 1514 (syslog) and 10162 (traps). They are off until
@@ -1854,12 +1885,13 @@ alert family (metric `trap_<rule>`): see [SNMP Traps](snmp-traps.md).
 
 ### Security
 
-The security events integrations read from a device: today the intrusion
-detection (Suricata) alerts of OPNsense firewalls
-([IDS alerts](opnsense-topology.md#ids-alerts)), read with every
+**Events > Security (IDS)** lists the security events integrations read
+from a device: the intrusion detection (Suricata) alerts of OPNsense
+firewalls ([IDS alerts](opnsense-topology.md#ids-alerts)), read with every
 collection of the firewall's topology source, every monitoring poll of a
 firewall that is an inventory host, and right away when the firewall
-forwards a Suricata alert over syslog. Filter by **Window** (last hour,
+forwards a Suricata alert over syslog, and the IPS events of the Cato
+events feed ([IPS events](cato-alerts.md#ips-events)). Filter by **Window** (last hour,
 24 hours, 7 or 30 days), **Severity** (critical: priority 1, warning:
 priority 2, info: priority 3 and up, unknown), **Action** (**Blocked** or
 **Detected only**) and **Search** (signature, signature id, category or
@@ -1868,19 +1900,21 @@ were blocked. The list shows 100 events a page, newest first, and
 refreshes every minute.
 
 Alerting happens on the server, not in this list: one alert per firewall
-and signature for critical and warning events (alert type
+(for Cato, per account) and signature for critical and warning events (alert type
 `security_event`, metric `ids_alert`), on the firewall's host in the
 **Alerts** tab when it is an inventory host, else to the notification
 channels. It is counted on every read that brings new events of the
 signature, says whether the traffic was blocked or only detected, and
 resolves after an hour without a new event of the signature. A mute of the
-firewall in the Availability tab, or a suppression of its host (all
+firewall or Cato site under **Availability & SLA > Availability**, or a suppression of its host (all
 metrics or `ids_alert`), covers these alerts. Events older than the
 monitoring retention (**Retention days**) are deleted, and at most 50,000
 are kept per source.
 
 ### Availability
 
+**Availability & SLA > Availability** (the tab's first view; its other
+sub-tab, **SLA**, is described in [SLA Monitoring](sla-monitoring.md)).
 Choose the **Period** (**Last 24h**, **Last 7 days**, **Last 30 days**).
 **Polled hosts** shows **Hosts Tracked**, **Currently Up**, **Currently
 Down**, **Avg Uptime** and **Outages**, and the sub-tabs **Hosts**,
@@ -1975,7 +2009,7 @@ admins, services with `monitoring.write`. See
 
 ### Certificates
 
-The Certificates tab lists the TLS certificates of the inventory: the one
+**Devices > Certificates** lists the TLS certificates of the inventory: the one
 each host presents on its management ports (443 by default, more per group
 and per host), read by a scheduled TLS handshake (daily by default, nothing
 sent after the handshake, self-signed certificates read without

@@ -951,7 +951,7 @@ at most 50,000 per source) and alerted server-side: one alert per source and
 signature for critical and warning events, counted on repeat while open,
 resolved after an hour without a new event, covered by the mutes of the
 source's device (`netcontrol/routes/security_events.py`). Listed under
-Monitoring > Security (`GET /api/monitoring/security-events`).
+Monitoring > Events > Security (IDS) (`GET /api/monitoring/security-events`).
 
 | Vendor / source | Security event feed | Status | Notes |
 |---|---|---|---|

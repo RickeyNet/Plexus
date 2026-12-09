@@ -11,7 +11,8 @@ import { pathForTab, resolvePathTab } from './tabPath';
  * rendered tab. Pass `allowed` only once auth has loaded. Name tabs with
  * their own nested tab segments (`/page/<tab>/<sub>`) in `nested` so those
  * segments survive; the nested component resolves them with its own
- * `usePathTab`.
+ * `usePathTab`. The default tab may be nested too: `/page` shows its default
+ * sub-tab and `/page/<tab>/<sub>` the others.
  */
 export function usePathTab<K extends string>(
   base: string,

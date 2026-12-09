@@ -4,10 +4,10 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Conventions and gotchas: line 1, 154 lines, 10.0 KB
+- Conventions and gotchas: line 1, 155 lines, 10.4 KB
 - Rules: line 7, 12 lines, 1.4 KB
 - Security rules: line 19, 16 lines, 0.9 KB
 - Agent docs (checked): line 35, 43 lines, 2.8 KB
 - Working tree gotchas: line 78, 26 lines, 1.5 KB
 - Code gotchas: line 104, 19 lines, 1.1 KB
-- UI names and code names: line 123, 32 lines, 2.0 KB
+- UI names and code names: line 123, 33 lines, 2.4 KB

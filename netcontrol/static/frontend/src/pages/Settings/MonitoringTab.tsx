@@ -310,7 +310,7 @@ export function MonitoringTab() {
                   label="Wireless access points"
                   checked={draft.wireless_health_enabled}
                   onChange={(v) => setDraft({ ...draft, wireless_health_enabled: v })}
-                  help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Wireless). Off: not read, and the controllers' wireless alerts resolve."
+                  help="Read the access points of Cisco and Aruba wireless controllers over SNMP and alert on an AP down, a busy channel or a crowded AP (Monitoring > Devices > Wireless). Off: not read, and the controllers' wireless alerts resolve."
                 />
                 {num('Wireless read interval (s)', 'wireless_interval_seconds', 60, 'Time between reads of a controller (60 to 86400).')}
                 {num('Channel utilization alert %', 'wireless_util_threshold', 1)}

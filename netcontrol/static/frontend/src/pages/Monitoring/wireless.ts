@@ -1,4 +1,4 @@
-// Pure helpers of the Wireless tab (Monitoring -> Wireless) and the device
+// Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device
 // page's access point panel.
 import type { AccessPoint, AccessPointRadio, AccessPointSample, AccessPointState } from '@/api/wireless';
 import type { TimeSeries, TimeSeriesPoint } from '@/lib/echart';

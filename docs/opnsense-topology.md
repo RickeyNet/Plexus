@@ -646,7 +646,7 @@ informational warning says that certificate expiry is not tracked.
 With **IDS alerts** on (`include_ids_alerts`, the default), Plexus reads
 the alerts of the firewall's intrusion detection (**Services → Intrusion
 Detection**, Suricata) and keeps them as **security events**: listed under
-**Monitoring → Security**, and alerted through the normal alert pipeline.
+**Monitoring > Events > Security (IDS)**, and alerted through the normal alert pipeline.
 
 What is read (privilege **Services: Intrusion Detection**):
 

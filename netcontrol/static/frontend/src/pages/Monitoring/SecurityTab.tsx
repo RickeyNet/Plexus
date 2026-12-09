@@ -24,11 +24,11 @@ import {
 } from './securityEvents';
 
 /**
- * Security events: the intrusion detection (Suricata) alerts of OPNsense
- * firewalls, read by each collection of the source and, for a firewall that
- * is an inventory host, by every monitoring poll. Alerting happens on the
- * server (one alert per firewall and signature, see the Alerts tab); this
- * list is read-only.
+ * Monitoring -> Events -> Security (IDS): the intrusion detection (Suricata)
+ * alerts of OPNsense firewalls, read by each collection of the source and,
+ * for a firewall that is an inventory host, by every monitoring poll, and the
+ * IPS events of the Cato events feed. Alerting happens on the server (one
+ * alert per source and signature, see the Alerts tab); this list is read-only.
  */
 export function SecurityTab() {
   const fid = useId();
@@ -50,8 +50,9 @@ export function SecurityTab() {
     <div>
       <p className="text-muted" style={{ marginTop: 0, fontSize: '0.85em' }}>
         Intrusion detection alerts of OPNsense firewalls (Suricata), read over the API with the source&apos;s
-        collection and every monitoring poll of a firewall that is an inventory host. Priority 1 and 2 signatures
-        raise one alert per firewall and signature; it resolves after an hour without a new event.
+        collection and every monitoring poll of a firewall that is an inventory host, and the IPS events of the
+        Cato events feed. Critical and warning events raise one alert per firewall or Cato account and signature;
+        it resolves after an hour without a new event.
       </p>
       <div className="toolbar" style={{ alignItems: 'flex-end', flexWrap: 'wrap' }}>
         <div className="form-group" style={{ marginBottom: 0 }}>
@@ -118,7 +119,7 @@ export function SecurityTab() {
           description={
             filtered
               ? 'No event matches the filters.'
-              : 'Turn on the IDS of an OPNsense firewall and the "IDS alerts" option of its topology source.'
+              : 'Turn on the IDS of an OPNsense firewall and the "IDS alerts" option of its topology source, or "Keep IPS events as security events" in the Cato alerts settings.'
           }
         />
       ) : (

@@ -23,7 +23,7 @@ interface AccessPointTableProps {
   hideController?: boolean;
 }
 
-// The AP list of Monitoring -> Wireless and of a controller's device page:
+// The AP list of Monitoring -> Devices -> Wireless and of a controller's device page:
 // one row per AP, a click opens its history.
 export function AccessPointTable({ aps, utilThreshold, canWrite, hideController = false }: AccessPointTableProps) {
   const confirmDelete = useConfirmDelete();

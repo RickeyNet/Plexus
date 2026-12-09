@@ -344,7 +344,7 @@ export interface MonitoringConfig {
   dhcp_pool_min_size: number;
   /** Points below a threshold a pool must fall to leave its level. */
   dhcp_pool_hysteresis_pct: number;
-  /** Read wireless controllers' access points (Monitoring > Wireless). */
+  /** Read wireless controllers' access points (Monitoring > Devices > Wireless). */
   wireless_health_enabled: boolean;
   /** Seconds between reads of a wireless controller (60 to 86400). */
   wireless_interval_seconds: number;

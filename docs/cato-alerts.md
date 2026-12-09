@@ -147,7 +147,8 @@ the event sub-type and how Plexus alerted.
 ## IPS events
 
 Events of sub-type `IPS` are stored in the vendor-neutral security event store
-(kind `ids_alert`, provider `cato`) and listed under Monitoring > Security,
+(kind `ids_alert`, provider `cato`) and listed under Monitoring > Events >
+Security (IDS),
 like OPNsense's Suricata alerts:
 
 - one source name per site (`<account> / <site>`), with the site's inventory

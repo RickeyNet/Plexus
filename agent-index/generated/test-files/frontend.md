@@ -213,6 +213,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `AlertsTab.test.tsx`
 - `DevicesTab.test.tsx`
 - `Monitoring.test.tsx`
+- `MonitoringSubTabs.test.tsx`: The three Monitoring tabs that group views as sub-tabs (Devices, Events, Availability & SLA), rendered without a DOM at a URL; the views ar…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
 - `RulesTab.test.tsx`
@@ -227,6 +228,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `dhcpPools.test.ts`
 - `events.test.ts`
 - `interfaceRules.test.ts`
+- `monitoringRoutes.test.tsx`: The Monitoring routes of App.tsx: the old paths of the views that became sub-tabs redirect (PathRedirect), keeping the query string and has…
 - `oidProfiles.test.ts`
 - `pathTests.test.ts`
 - `pollNowStore.test.ts`

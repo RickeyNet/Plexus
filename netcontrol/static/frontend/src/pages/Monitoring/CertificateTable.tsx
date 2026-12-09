@@ -22,7 +22,7 @@ interface CertificateTableProps {
   hideHost?: boolean;
 }
 
-// The certificate list of Monitoring -> Certificates and of the device page:
+// The certificate list of Monitoring -> Devices -> Certificates and of the device page:
 // one row per certificate, a click opens its detail.
 export function CertificateTable({ certificates, canWrite, hideHost = false }: CertificateTableProps) {
   const confirmDelete = useConfirmDelete();
