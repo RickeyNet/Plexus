@@ -237,6 +237,8 @@ A value that is neither a number nor `none` gives `400`.
 
 ```
 GET    /api/dcim/device-types/{id}/components
+GET    /api/dcim/component-templates        ?device_type_id= (all device types without it)
+GET    /api/dcim/component-templates/{id}
 POST   /api/dcim/component-templates        {device_type_id, component_type, name, type?, positions?,
                                              rear_port_template_id?, rear_port_position?,
                                              maximum_draw?, allocated_draw?, description?}

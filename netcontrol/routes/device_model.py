@@ -552,6 +552,23 @@ async def list_device_type_components(device_type_id: int) -> dict:
     return {"device_type_id": device_type_id, "templates": await db.list_component_templates(device_type_id)}
 
 
+# The frontend's record hooks (``useDcimList``/``useDcimRecord`` in
+# ``api/dcim.ts``) read templates as one more record kind: a list with an
+# optional device type filter, and one record by id.
+@router.get(f"{PREFIX}/component-templates")
+async def list_component_templates(
+    device_type_id: int | None = Query(None), q: str = Query("", max_length=200)
+) -> list[dict]:
+    """Component templates, of one device type when ``device_type_id`` is
+    given, matching the search text ``q``."""
+    return await db.list_dcim_records("component_template", {"device_type_id": device_type_id}, q.strip())
+
+
+@router.get(f"{PREFIX}/component-templates/{{template_id}}")
+async def get_component_template(template_id: int) -> dict:
+    return _found(await db.get_dcim_record("component_template", template_id), "Component template")
+
+
 @admin_router.post(f"{PREFIX}/component-templates", status_code=201)
 async def create_component_template(body: ComponentTemplateCreate, request: Request) -> dict:
     _found(await db.get_device_type(body.device_type_id), "Device type")

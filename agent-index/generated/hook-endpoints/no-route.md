@@ -6,12 +6,10 @@ Requests no registered route serves, and totals. Each exported `src/api/` functi
 
 ## No registered route
 
-- `api/dcim.ts` `useDcimList`: `GET /api/dcim/component-templates`
-- `api/dcim.ts` `useDcimRecord`: `GET /api/dcim/component-templates/{id}`
 - `api/plugins.ts` `usePluginTable`: `GET /api/plugins/{plugin}/{source}`
 - `api/plugins.ts` `submitPluginForm`: `? /api/plugins/{plugin}/{submit}`
 
 ## Totals
 
-- 928 hooks and functions send 1072 requests: 1068 matched, 4 with no registered route, 0 unresolved
+- 928 hooks and functions send 1072 requests: 1070 matched, 2 with no registered route, 0 unresolved
 - 18 functions build `/api/` links; 11 requests and literals outside `src/api/`

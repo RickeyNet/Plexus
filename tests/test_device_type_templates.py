@@ -251,6 +251,25 @@ def test_templates_read_by_anyone_written_by_admins(admin):
     assert plain.post(f"/api/hosts/{host}/components/instantiate").status_code == 403
 
 
+def test_record_hooks_read_templates(admin):
+    """The device type's Component templates modal lists them through the
+    generic record hooks: by device type, all of them, and one by id."""
+    dt = _device_type(admin)
+    other = _device_type(admin, "EX-4400")
+    rear = _template(admin, dt, "rear_port", "Rear1", positions=2)
+    _template(admin, dt, "front_port", "Front1", rear_port_template_id=rear["id"], rear_port_position=1)
+    _template(admin, other, "interface", "eth0")
+    plain = user_client(admin, "plain-user")
+    mine = _ok(plain.get(TEMPLATES, params={"device_type_id": dt}))
+    assert {t["name"] for t in mine} == {"Rear1", "Front1"}
+    assert mine == _ok(plain.get(f"{DCIM}/device-types/{dt}/components"))["templates"]
+    assert {t["name"] for t in _ok(plain.get(TEMPLATES))} == {"Rear1", "Front1", "eth0"}
+    assert [t["name"] for t in _ok(plain.get(TEMPLATES, params={"device_type_id": dt, "q": "rear"}))] == ["Rear1"]
+    one = _ok(plain.get(f"{TEMPLATES}/{rear['id']}"))
+    assert (one["name"], one["device_type_id"]) == ("Rear1", dt)
+    assert plain.get(f"{TEMPLATES}/999999").status_code == 404
+
+
 def test_instantiation_respects_object_scope(admin):
     import test_object_scope_api as scope_helpers
 

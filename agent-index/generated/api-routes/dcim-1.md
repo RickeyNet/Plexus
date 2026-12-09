@@ -109,6 +109,8 @@ DCIM, device models, hardware lifecycle, circuits and virtualization (part 1 of 
 - `DELETE /api/dcim/manufacturers/{manufacturer_id}` → `delete_manufacturer` (admin_router) · deps: `require_admin`
 - `DELETE /api/dcim/roles/{role_id}` → `delete_role` (admin_router) · deps: `require_admin`
 - `DELETE /api/dcim/statuses/{status_id}` → `delete_status` (admin_router) · deps: `require_admin`
+- `GET /api/dcim/component-templates/{template_id}` → `get_component_template` · deps: `require_auth`
+- `GET /api/dcim/component-templates` → `list_component_templates` · deps: `require_auth`
 - `GET /api/dcim/device-types/{device_type_id}/components` → `list_device_type_components` · deps: `require_auth`
 - `GET /api/dcim/device-types` → `list_device_types` · deps: `require_auth`
 - `GET /api/dcim/manufacturers` → `list_manufacturers` · deps: `require_auth`
