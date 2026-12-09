@@ -24,10 +24,16 @@ opening dozens. It writes:
   normalised path), the registered handler serving them and the files
   importing it; requests outside ``src/api/`` and those no registered route
   serves (``agent_index_hooks``);
+- ``impact/``: per table, the query functions that name it, their direct
+  callers, a caller's route and the hooks requesting it, and candidate tests,
+  a file per table-name range (``agent_index_impact``);
 - ``backend-files/``, ``frontend-files/``, ``test-files/``: one line per
   source file, taken from its module docstring or leading comment, with a
-  marker on the files too big to read whole, a file per package, ``src/``
-  area or page group, or test area;
+  marker on the files too big to read whole or off the main path, a file per
+  package, ``src/`` area or page group, or test area;
+- ``status.md``: every file whose module docstring or leading comment has a
+  ``Status: leftover - <why>`` or ``Status: unwired - <why>`` line, by status
+  with its reason (any other value fails the build; no line means live);
 - ``decisions.md``: every comment or docstring (tests left out) that records
   a deliberate choice or an invariant ("deliberately", "must not", "keep in
   sync"...), under the function or class it belongs to;
@@ -46,8 +52,9 @@ Usage:
 
 Only files git tracks or would add (``git ls-files --cached --others
 --exclude-standard``) are read, so ignored scratch files never reach the index.
-The code maps hold no line numbers, so they go stale only when files, routes
-or tables come or go (or a file's summary changes); the section maps and the
+The code maps hold no line numbers, so they go stale when files, routes or
+tables come or go, a file's summary changes, or (``hook-endpoints/``,
+``impact/``) a request, call, import or test reference moves; the section maps and the
 folder READMEs carry lines and sizes, so editing a guide means a rerun. Sizes
 are counted with LF line endings, so a Windows checkout checks the same.
 """
@@ -66,7 +73,8 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from agent_index_features import FRONTEND, feature_lookup
-from agent_index_hooks import hook_endpoints
+from agent_index_hooks import hook_endpoints, scan
+from agent_index_impact import impact_maps
 from agent_index_routes import Route, parse, registered_routes
 from agent_index_runtime import runtime_maps
 from check_rules import (
@@ -119,39 +127,90 @@ def size_flag(text: str) -> str:
     return f" **[large: ~{lines // 1000}k lines]**" if lines >= LARGE_LINES else ""
 
 
+# A file off the main path says so on a line of its own in its module docstring
+# or leading comment, ``Status: <name> - <why>``; a file without one is live.
+STATUSES = {
+    "leftover": "still present and working, no longer the main path (a legacy migration path, a compatibility"
+    " shim, a redirect kept for old links). Touch it only when that path is in scope.",
+    "unwired": "named or filed but not wired in (an empty package, a stub, code nothing imports or calls)."
+    " Do not build on it.",
+}
+STATUS_LINE = re.compile(r"^[ \t]*Status:(.*)\n?", re.MULTILINE)
+Status = tuple[str, str]  # a ``STATUSES`` name and why
+
+
+def split_status(path: str, doc: str) -> tuple[str, Status | None]:
+    """``doc`` without its status line, and the status and reason that line declares."""
+    lines = STATUS_LINE.findall(doc)
+    if not lines:
+        return doc, None
+    forms = " or ".join(f"'Status: {name} - <why>'" for name in STATUSES)
+    if len(lines) > 1:
+        raise ValueError(f"{path}: more than one status line; write one, {forms}")
+    value = re.fullmatch(r"\s*(\w+)\s+-\s+(\S.*?)\s*", lines[0])
+    if not value or value[1] not in STATUSES:
+        raise ValueError(f"{path}: bad status line 'Status:{lines[0]}'; write {forms}, or none for a live file")
+    return STATUS_LINE.sub("", doc), (value[1], value[2])
+
+
+def status_flag(status: Status | None) -> str:
+    return f" **[{status[0]}]**" if status else ""
+
+
 # ── Python ────────────────────────────────────────────────────────────────
 
 
-def py_summary(path: str, text: str) -> str:
+def py_summary(path: str, text: str) -> tuple[str, Status | None]:
+    """The file's one-line summary and the status its module docstring declares."""
     try:
         tree = parse(text, path, keep=False)
     except SyntaxError:
-        return "(does not parse)"
-    doc = ast.get_docstring(tree)
-    if doc:
-        return one_line(doc)
+        return "(does not parse)", None
+    doc, status = split_status(path, ast.get_docstring(tree) or "")
+    if doc.strip():
+        return one_line(doc), status
     names = [
         n.name
         for n in tree.body
         if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and not n.name.startswith("_")
     ]
-    return "defines " + ", ".join(names[:8]) if names else ""
+    return ("defines " + ", ".join(names[:8]) if names else ""), status
 
 
 Block = tuple[str, list[str]]  # a ``##`` heading and its lines
 
 
 def file_catalogue(paths: list[str], summarize) -> list[Block]:
-    """One block per directory: a line per file, from ``summarize``."""
+    """One block per directory: a line per file, from ``summarize`` (its summary and status)."""
     by_dir: dict[str, list[str]] = defaultdict(list)
     for path in paths:
         text = read(path)
-        summary = summarize(path, text)
+        summary, status = summarize(path, text)
         name = path.rsplit("/", 1)[-1]
         by_dir[path.rsplit("/", 1)[0] if "/" in path else "."].append(
-            f"- `{name}`{size_flag(text)}" + (f": {summary}" if summary else "")
+            f"- `{name}`{size_flag(text)}{status_flag(status)}" + (f": {summary}" if summary else "")
         )
     return [(f"{directory}/", by_dir[directory]) for directory in sorted(by_dir)]
+
+
+def status_map(paths: Iterable[str]) -> str:
+    """Every file in ``paths`` that declares a status, by status, with the reason it gives."""
+    tagged: dict[str, list[str]] = {name: [] for name in STATUSES}
+    for path in sorted(paths):
+        text = read(path)
+        if "Status:" in text:
+            _, status = (py_summary if path.endswith(".py") else ts_summary)(path, text)
+            if status:
+                tagged[status[0]].append(f"- `{path}`: {status[1]}")
+    lines = [
+        "# File status\n",
+        "Files off the main path, from a `Status: <status> - <why>` line in the module docstring (Python)"
+        " or leading comment (TypeScript); the file maps mark them `**[<status>]**`. A file without one is live.\n",
+        *(f"- **{name}**: {meaning}" for name, meaning in STATUSES.items()),
+    ]
+    for name, rows in tagged.items():
+        lines += ["", f"## {name}", "", *(rows or ["None."])]
+    return "\n".join(lines) + "\n"
 
 
 def route_table(paths: list[str]) -> list[Block]:
@@ -171,12 +230,18 @@ def group_routes(routes: Iterable[tuple[str, Route]]) -> list[Block]:
 TABLE_REF = re.compile(r"(?=\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(\w+)\b)", re.IGNORECASE)
 
 
-def table_map() -> str:
+def table_origins() -> dict[str, list[str]]:
+    """Table -> where it is created: ``base schema``, then each migration (file stem) in order."""
     created = {name: ["base schema"] for name in schema_columns(schema_sql(read(DATABASE_PY)))}
     for path in tracked("routes/migrations/*.py"):
         names = {name for _, sql in migration_sql(read(path)) for name in schema_columns(sql)}
         for name in names:
             created.setdefault(name, []).append(Path(path).stem)
+    return created
+
+
+def table_map(created: dict[str, list[str]] | None = None) -> str:
+    created = table_origins() if created is None else created
     # One scan per module for every name after a table keyword (a lookahead, so
     # matches may overlap), instead of one case-insensitive regex per table.
     named = {
@@ -217,24 +282,28 @@ def clean_comment(raw: str) -> str:
     return "\n".join(line.strip() for line in raw.splitlines())
 
 
-def ts_summary(path: str, text: str) -> str:
+def ts_summary(path: str, text: str) -> tuple[str, Status | None]:
+    """The file's one-line summary and the status its leading comment declares."""
     match = TOP_COMMENT.match(text) or LEAD_COMMENT.match(text)
+    status = None
     if match and not match.group(1).lstrip().startswith(("// ──", "// --")):
-        summary = one_line(clean_comment(match.group(1)))
+        comment, status = split_status(path, clean_comment(match.group(1)))
+        summary = one_line(comment)
         if len(summary) > 15:
-            return summary
+            return summary, status
     names = list(dict.fromkeys(EXPORT_RE.findall(text)))
     # A file of many exports (an API hooks module) is better described by
     # their names than by the doc comment of whichever comes first.
     match = JSDOC_BEFORE_EXPORT.search(text) if len(names) <= 3 else None
     if match:
-        summary = one_line(clean_comment(match.group(1)))
+        # The same comment as above when the file starts with it: never its status line.
+        summary = one_line(STATUS_LINE.sub("", clean_comment(match.group(1))))
         if len(summary) > 15:
-            return summary
+            return summary, status
     if not names:
-        return ""
+        return "", status
     more = f" (+{len(names) - 10})" if len(names) > 10 else ""
-    return "exports " + ", ".join(names[:10]) + more
+    return "exports " + ", ".join(names[:10]) + more, status
 
 
 def frontend_route_entries() -> list[tuple[str, str, str]]:
@@ -659,7 +728,8 @@ def split_map(
     for area in [*areas, *sorted(set(by_area) - set(areas))]:
         if area not in by_area:
             continue
-        parts = pack(by_area[area], SPLIT_LIMIT - 1024)
+        # Room for the heading and intro each part repeats.
+        parts = pack(by_area[area], SPLIT_LIMIT - max(1024, len(intro.encode()) + 256))
         for number, part in enumerate(parts, 1):
             name = f"{area}.md" if len(parts) == 1 else f"{area}-{number}.md"
             label = areas.get(area, "Not in any named area") + (
@@ -766,7 +836,8 @@ def build() -> dict[str, str]:
     routes = list(registered_routes(tracked("netcontrol/*.py"), read))
     entries = frontend_route_entries()
     repository_files = set(tracked())
-    mig_lines = [f"- `{p.rsplit('/', 1)[-1]}`: {py_summary(p, read(p))}" for p in migrations]
+    tables = table_origins()
+    mig_lines = [line for _, lines in file_catalogue(migrations, py_summary) for line in lines]
     py_tests: list[tuple[str, Block]] = []
     for path in tracked("tests/*.py"):
         for block in file_catalogue([path], py_summary):
@@ -776,7 +847,7 @@ def build() -> dict[str, str]:
     for area, (_, lines) in py_tests:
         merged[area] += lines
     files = {
-        "db-tables.md": "# Database tables\n\n" + table_map(),
+        "db-tables.md": "# Database tables\n\n" + table_map(tables),
         "frontend-routes.md": "# Frontend routes\n\n" + frontend_routes(entries),
         "skills.md": skills_catalog(repository_files, set(guides())),
         "feature-lookup.md": feature_lookup(
@@ -788,9 +859,12 @@ def build() -> dict[str, str]:
         ),
         "decisions.md": "# Design decisions\n\n"
         + decisions([p for p in tracked("*.py") if not p.startswith("tests/") and "/static/" not in p] + frontend),
+        "status.md": status_map(backend + migrations + tracked("tests/*.py") + frontend + fe_tests),
     }
     files |= runtime_maps(routes, backend, frontend, read, one_line, split_map)
-    files |= hook_endpoints(routes, frontend, read, frontend_area, split_map)
+    hooks = scan(routes, frontend, read)
+    files |= hook_endpoints(routes, frontend, read, frontend_area, split_map, hooks)
+    files |= impact_maps(tables, routes, hooks, backend, tracked("tests/*.py"), read, TABLE_REF, split_map)
     files |= split_map(
         "api-routes",
         "API routes",

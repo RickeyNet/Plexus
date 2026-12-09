@@ -4,13 +4,13 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Database layer (Postgres via a SQLite-style dialect): line 1, 109 lines, 10.0 KB
-- Key files: line 8, 15 lines, 1.0 KB
-- The facade: how `db.<fn>` reaches `routes/db/*.py`: line 23, 8 lines, 0.8 KB
-- Dialect (translated per statement by `_plan_statement`, LRU-cached): line 31, 15 lines, 1.8 KB
-- Connections and transactions: line 46, 19 lines, 1.5 KB
-- Shared query helpers (reuse these): line 65, 15 lines, 1.4 KB
-- Schema and migrations: line 80, 12 lines, 1.6 KB
-- Retention: line 92, 5 lines, 0.4 KB
-- Recipes: add a table, column or query function: line 97, 4 lines, 0.1 KB
-- Gotchas: line 101, 9 lines, 0.9 KB
+- Database layer (Postgres via a SQLite-style dialect): line 1, 111 lines, 10.2 KB
+- Key files: line 10, 15 lines, 1.0 KB
+- The facade: how `db.<fn>` reaches `routes/db/*.py`: line 25, 8 lines, 0.8 KB
+- Dialect (translated per statement by `_plan_statement`, LRU-cached): line 33, 15 lines, 1.8 KB
+- Connections and transactions: line 48, 19 lines, 1.5 KB
+- Shared query helpers (reuse these): line 67, 15 lines, 1.4 KB
+- Schema and migrations: line 82, 12 lines, 1.6 KB
+- Retention: line 94, 5 lines, 0.4 KB
+- Recipes: add a table, column or query function: line 99, 4 lines, 0.1 KB
+- Gotchas: line 103, 9 lines, 0.9 KB

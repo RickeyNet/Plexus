@@ -11,6 +11,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `query_counter.py`: Count the SQL statements the app sends to the database.
 - `shell_harness.py`: Running the deploy scripts (bash) from the tests, on Linux and Windows.
 - `test_agent_index_hooks.py`: Check the hook-endpoints map: URL evaluation on small samples, and the real map against registered routes.
+- `test_agent_index_impact.py`: Check the change-impact map: query functions, callers, routes and tests on small samples, and the real map.
 - `test_agent_index_runtime.py`: Check the feature-key and background-loop maps of the agent index against source.
 - `test_batched_writes.py`: Bulk writes that used to run a statement per row (performance audit, batch 2): DHCP snapshots, interface addresses, host graphs from templa…
 - `test_bounded_map.py`: The size-capped tracker maps (login lockout, API rate limits, MCP throttle).

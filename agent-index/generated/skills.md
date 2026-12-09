@@ -94,6 +94,8 @@ Read the folder rules for each path you edit, even if the skill does not list th
   - Guides: [agent-index/known-issues.md](../../agent-index/known-issues.md)
 - [run-tests-locally](../../.claude/skills/run-tests-locally/SKILL.md) — Use when running the Plexus tests that cover a change on a dev box - picking the pytest or frontend test files, getting a test Postgres up, a venv that fails at import, or several agents or a reviewer testing at the same time.
   - Guides: [agent-index/testing-and-ci.md](../../agent-index/testing-and-ci.md)
+- [walk-test-agent-index](../../.claude/skills/walk-test-agent-index/SKILL.md) — Use when checking that the agent index still routes a cold agent - after moving, splitting or renaming a guide, adding an area, skill or generated map, or when asked for a walk test of the index.
+  - Guides: [AGENTS.md](../../AGENTS.md), [agent-index/conventions.md](../../agent-index/conventions.md), [agent-index/operations.md](../../agent-index/operations.md)
 - [work-todo-item](../../.claude/skills/work-todo-item/SKILL.md) — Use when asked to pick the next TODO item, work the backlog, do the next item of a TODO.md audit (Performance Audit, UI Spacing & UX Audit, SNMP trap and syslog coverage gaps), or finish, tick or close a TODO.md item.
   - Guides: [agent-index/README.md](../../agent-index/README.md), [agent-index/known-issues.md](../../agent-index/known-issues.md)
 - [write-changelog-entry](../../.claude/skills/write-changelog-entry/SKILL.md) — Use when writing a Plexus CHANGELOG.md entry or release notes, cutting a release section or folding Unreleased entries into one, or writing the commit message that ends every report of a repo change.

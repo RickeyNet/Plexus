@@ -388,6 +388,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: This module is intentionally underscore-prefixed so the playbook auto-loader in `__init__.py` skips it.
 
+## tools/agent_index_impact.py
+
+- `file_calls`: Both groups always exist; a name list that is empty matches nothing (`(?!)`). The name must not follow a word character or a dot, checked below: a leading lookbehind makes the scan twice as slow.
+
 ## tools/build_agent_index.py
 
 - `(module)`: It writes: - `api-routes/`: built-in FastAPI HTTP and WebSocket registrations, their full paths, handlers, modules and declared dependencies, a file per area; framework routes, ASGI mounts and runtime-loaded plugins are not indexed; - `db-tables.md`: tables declared in the base schema or migratio...

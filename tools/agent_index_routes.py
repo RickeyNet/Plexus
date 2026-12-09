@@ -69,10 +69,23 @@ def assignments(body: list[ast.stmt]) -> dict[str, ast.expr]:
     return values
 
 
+def dotted(path: str) -> str:
+    """The dotted module name of a repo-relative ``.py`` path."""
+    return path.removesuffix(".py").removesuffix("/__init__").replace("/", ".")
+
+
+def import_source(stmt: ast.ImportFrom, path: str) -> str:
+    """The dotted module a ``from ... import`` in ``path`` reads, a relative one resolved."""
+    module = stmt.module or ""
+    if stmt.level:
+        return resolve_name("." * stmt.level + module, path.rsplit("/", 1)[0].replace("/", "."))
+    return module
+
+
 class Sources:
     def __init__(self, paths: Iterable[str], read: Callable[[str], str]):
         self.read = read
-        self.modules = {p.removesuffix(".py").removesuffix("/__init__").replace("/", "."): p for p in paths}
+        self.modules = {dotted(p): p for p in paths}
         self.trees: dict[str, ast.Module] = {}
         self.values: dict[str, dict[str, ast.expr]] = {}
         self.imports: dict[str, dict[str, Router]] = {}
@@ -85,10 +98,7 @@ class Sources:
             imports = self.imports[path] = {}
             for stmt in tree.body:
                 if isinstance(stmt, ast.ImportFrom):
-                    module = stmt.module or ""
-                    if stmt.level:
-                        package = path.rsplit("/", 1)[0].replace("/", ".")
-                        module = resolve_name("." * stmt.level + module, package)
+                    module = import_source(stmt, path)
                     for name in stmt.names:
                         local = name.asname or name.name
                         if submodule := self.modules.get(f"{module}.{name.name}"):

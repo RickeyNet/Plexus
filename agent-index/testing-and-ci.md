@@ -84,7 +84,11 @@ pytest -n auto tests/test_a.py                      # xdist; only worth it for b
 - On Windows use `.venv\Scripts\pytest.exe`. `scripts/check.ps1 -Tests tests\test_foo.py` derives
   `PLEXUS_TEST_PG_URL` from `.env`, creates `plexus_test`, runs ruff + mypy + frontend checks + those files
   (via `python -m pytest`, same result given `pythonpath = .`).
-- `-q` is in addopts: a run prints dots and a short result line.
+- `-q` is in addopts: a run prints dots and a short result line (`2 passed in 0.5s`). Do not add `-q`:
+  `-qq` drops that line, so read the exit code (`; echo "exit=$?"`) rather than grepping for "passed".
+- Wait for a long run with the shell's background mode and its completion notice. Never a `sleep` loop
+  grepping its log: a pattern misses `FAILED` or the dropped result line, a background loop has no
+  timeout, and Git Bash has no `pgrep`.
 - `-n auto` locally needs more lock memory (CI sets `max_locks_per_transaction = 1024`, `max_connections = 300`),
   or workers cloning the template fail with "out of shared memory".
 - Run only the files covering the change; the full suite (~14 min with `-n 6`) and the coverage gate are CI's job.
@@ -153,7 +157,7 @@ schema needs no `CREATE EXTENSION`.
 | Size Postgres | backend | `ALTER SYSTEM SET max_locks_per_transaction = 1024`, `max_connections = 300`, restart |
 | Tests + coverage | backend | `pytest -n auto --cov=netcontrol --cov=routes --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=30` |
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
-| Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
+| Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
 | **publish-edge** | push to main, nothing failed/cancelled | amd64 image, `INSTALL_CLOUD_SDKS=true`, `PLEXUS_VERSION=<_FALLBACK_VERSION>+edge.<sha12>`, tags `:edge`, `:sha-<sha12>` on GHCR |
 

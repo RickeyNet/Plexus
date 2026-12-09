@@ -20,7 +20,7 @@ recipe, rules and covering checks; review the diff before reporting. Work
 directly if the harness cannot delegate. The model/tool split below is for
 Claude Code.
 
-- **Fable 5.1 does small fixes directly.** The main session (Fable 5.1)
+- **Fable 5.2 does small fixes directly.** The main session (Fable 5.2)
   implements a task itself when it is small and well understood: a bug fix or
   change touching roughly one to three files with a clear cause, a test
   addition, a doc or config edit, a lint/type fix, or a follow-up correction to
@@ -37,7 +37,7 @@ Claude Code.
   paths, constraints from this file, and the expected deliverable. Keep each
   worker's scope narrow and tell it which test files to run; do not ask a
   worker to run the whole suite.
-- **Fable 5.1 reviews worker output.** For every delegated task, read the
+- **Fable 5.2 reviews worker output.** For every delegated task, read the
   changed files, run the relevant tests/build, and check correctness, style
   consistency, and scope creep. Fix issues directly when they are small, or
   send the worker a follow-up with precise instructions for larger ones. Do
@@ -64,6 +64,11 @@ Claude Code.
   happens to pass. A change is not done until those steps pass locally.
   When a job cannot be reproduced (no Postgres, no gh auth), say so and use
   the unauthenticated GitHub REST API for run, job, step, and annotation data.
+- **Name your own files to `tools/verify.py` in a shared tree.** With no
+  paths it plans from `git status`, so when other sessions share the working
+  tree it tests their uncommitted work too, and their failures read as yours.
+  Pass the files you changed: `python tools/verify.py --strict <path>...`
+  (the index rebuild runs either way).
 - **New features update CI.** When a change adds a dependency, a test
   requirement (service, env var, system package, cloud SDK), a new package or
   directory that lint/type/coverage steps should cover, or a new tool, update

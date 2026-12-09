@@ -26,7 +26,7 @@ Architecture
 Failure model
 -------------
 This is "best effort with a memory of failure," not a durable outbox. The
-SQLite hash chain remains the source of truth: if an event was inserted but
+audit hash chain in the database remains the source of truth: if an event was inserted but
 never reached the SIEM (process crash, indefinite SIEM outage), the chain
 is intact and the events can be replayed manually from the database. We
 deliberately do not gate audit inserts on SIEM delivery - losing the

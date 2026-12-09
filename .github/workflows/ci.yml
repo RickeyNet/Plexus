@@ -314,7 +314,7 @@ jobs:
       # already run these tests in the full suite.
       - name: Index, docs and frontend source tests
         if: needs.changes.outputs.backend != 'true'
-        run: pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py
+        run: pytest tests/test_build_agent_index.py tests/test_agent_index_runtime.py tests/test_agent_index_hooks.py tests/test_agent_index_impact.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py
 
   frontend:
     needs: changes

@@ -3,7 +3,7 @@
 ## Start here (all agents)
 - Open [agent-index/README.md](agent-index/README.md) for the area guide and [the skill and folder-rule catalog](agent-index/generated/skills.md) for the recipe. Read the matching folder rules before editing, even if your harness does not load `CLAUDE.md`. Skills are plain Markdown and do not require a plugin.
 - **Never commit or push.** The user reviews and commits. End a report of repo changes with a ready-to-use commit message.
-- **Close every task with next steps** (1 is always `commit staging`, then 3 ranked suggestions tied to the work, each accepted by its number) per [the proactive-next-steps skill](.claude/skills/proactive-next-steps/SKILL.md).
+- **Close every task with next steps** (A is always `commit staging`, then up to 3 ranked suggestions tied to the work, each accepted by its letter) per [the proactive-next-steps skill](.claude/skills/proactive-next-steps/SKILL.md).
 - **Keep live environment data out of the repo**, including logs, fixtures, docs and commit messages; use invented identifiers, `example.com` and documentation address ranges. See [agent workflow](agent-index/agent-workflow.md) for the full rule.
 - If your harness supports delegation, workers inherit the same rules, receive a file scope and covering tests, and their changes need review. Claude-specific model and tool choices are in `CLAUDE.md`.
 

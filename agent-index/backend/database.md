@@ -3,7 +3,9 @@
 Read this when you write SQL, add a table/column/index, add a `db.<fn>` helper, write a migration,
 or touch retention. [../generated/db-tables.md](../generated/db-tables.md) indexes table definitions
 and direct SQL references (dynamically composed queries may be absent). Every `routes/db/*.py` module has a one-line
-summary in [../generated/backend-files/](../generated/backend-files/README.md). Ops view: `docs/database-backends.md`.
+summary in [../generated/backend-files/](../generated/backend-files/README.md). Before changing a table, grep
+[../generated/impact/](../generated/impact/README.md): its query functions, their callers, routes, hooks and
+candidate tests. Ops view: `docs/database-backends.md`.
 
 ## Key files
 

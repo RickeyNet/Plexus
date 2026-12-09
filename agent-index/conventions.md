@@ -59,8 +59,18 @@ and `AGENTS.md`; `tools/check_rules.py` checks them.
   guide with its first line, length and size; read one section with
   offset/limit. `python tools/outline.py <file>.md` prints the same live.
 - **Split maps:** `generated/api-routes/`, `backend-files/`, `frontend-files/`,
-  `test-files/`, `feature-keys/` and `hook-endpoints/` hold a file per area under ~16 KB (an area that outgrows
+  `test-files/`, `feature-keys/`, `hook-endpoints/` and `impact/` hold a file per area under ~16 KB (an area that outgrows
   it is written as numbered parts); grep the folder.
+- **`Status:` line:** a source file off the main path says so on a line of its
+  own in its module docstring (Python) or leading comment (TypeScript):
+  `Status: leftover - <why>` (still works but serves only a legacy path: a
+  migration tool, a shim, an old-link redirect; touch it only when that path
+  is in scope) or `Status: unwired - <why>` (filed but nothing imports,
+  registers or calls it; do not build on it). No line means live.
+  `tools/build_agent_index.py` marks these files in the file maps, lists them
+  in `generated/status.md` and fails on any other value. Tag only with
+  evidence: importers, registries and dynamic loads grepped, or the code or a
+  guide saying it serves only a legacy path.
 - **Affected docs:** `python tools/verify.py` lists the doc lines that name a
   changed source file (changed `.md` files are left out: `doc-name` checks
   links); check each is still true.
@@ -109,3 +119,36 @@ and `AGENTS.md`; `tools/check_rules.py` checks them.
   instead (see [frontend/overview.md](frontend/overview.md)).
 - Read-only users get masked secrets in responses; a new endpoint that returns
   config or credential text must apply the same masking.
+
+## UI names and code names
+
+The word on screen is often not the word in the code, and some words mean
+several things. Map the UI word here before grepping for it.
+
+| On screen | In the code |
+|-----------|-------------|
+| Delegator (sidebar) | `pages/Jobs/Jobs.tsx` under the assignments, approvals, tasks and instructions URLs; features `jobs`, `playbooks`, `templates` |
+| Delegator > Tasks / Instructions | playbooks (`templates/playbooks/`) / config templates (`routes/builtin_templates.py`) |
+| Changes (sidebar) | `pages/ChangeManagement/` (change-management URL); risk analysis, deployments, maintenance, change log |
+| Configuration | `pages/Configuration/`; features `config-backups`, `config-drift` |
+| Software > Upgrades | IOS-XE upgrade campaigns: `netcontrol/routes/upgrades.py`, feature `upgrades` |
+| Path Mode (Topology) | path trace: `netcontrol/integrations/pathtrace/`, `pages/Topology/PathTracePanel.tsx` |
+| Network Tools | `pages/NetworkTools/`: MAC tracking, traffic analysis, reachability, summarize, AP planner (their old URLs redirect) |
+| Settings > AI Access | MCP: `netcontrol/mcp/`, `netcontrol/routes/mcp_tokens.py` |
+| Devices, groups | tables `hosts`, `inventory_groups` |
+
+Words with several meanings:
+
+- **Audit:** Compliance > Audit is the network audit report engine
+  (`netcontrol/routes/audit.py`; tables `audit_runs`, `audit_findings`,
+  `audit_schedules`). The audit log is separate: table `audit_events`,
+  `routes/db/audit.py`.
+- **Sync:** the Sync page is the NetBox, Nautobot and ServiceNow framework
+  (`netcontrol/routes/sync.py`, `routes/db/sync.py`). Not the IPAM overview
+  sync from external providers (`netcontrol/routes/ipam_adapters.py`, table
+  `ipam_sources`), federation sync with other Plexus instances
+  (`netcontrol/routes/federation.py`), or the advisory feed download
+  (`netcontrol/integrations/os_cves/sync.py`).
+- **Source:** Add source (`components/AddSourceProvider.tsx`) connects a
+  vendor organization or a cloud account. IPAM sources, Git sources
+  (`netcontrol/git_sources.py`) and syslog listener sources are other things.

@@ -1281,14 +1281,17 @@ class RouteIndex:
             return [route for group in routes.values() for route in group]
         return routes.get(call[1], []) + routes.get("*", [])
 
-    def match(self, method: str, path: str) -> list[str]:
-        """``file:function`` of the routes serving ``method path``, best matches only."""
+    def match(self, method: str, path: str, *, loose: bool = True) -> list[str]:
+        """``file:function`` of the routes serving ``method path``, best matches only.
+
+        ``loose=False`` skips the last resort of a ``{param}`` of ``path`` matching a route literal.
+        """
         exact = self.handlers.get((method, path))
         if exact:
             return sorted(f"{module}:{handler}" for module, handler in exact)
         call = segments(path)
-        for loose in (False, True):
-            ranked = [(score(parts, call, loose), route) for parts, route in self.candidates(method, call, loose)]
+        for lax in (False, True) if loose else (False,):
+            ranked = [(score(parts, call, lax), route) for parts, route in self.candidates(method, call, lax)]
             ranked = [(s, route) for s, route in ranked if s is not None]
             if ranked:
                 best = max(s for s, _ in ranked)
@@ -1655,9 +1658,13 @@ def hook_endpoints(
     read: Callable[[str], str],
     frontend_area: Callable[[str], str],
     split_map: Callable[..., dict[str, str]],
+    result: Scan | None = None,
 ) -> dict[str, str]:
-    """The ``hook-endpoints/`` files, written by the builder's ``split_map``."""
-    return split_map(FOLDER, "Hook endpoints", INTRO, *hook_blocks(scan(routes, files, read), frontend_area))
+    """The ``hook-endpoints/`` files, written by the builder's ``split_map``; ``result`` is a ``scan`` of
+    the same ``routes`` and ``files`` already made (the impact map reuses it)."""
+    if result is None:
+        result = scan(routes, files, read)
+    return split_map(FOLDER, "Hook endpoints", INTRO, *hook_blocks(result, frontend_area))
 
 
 def hook_blocks(

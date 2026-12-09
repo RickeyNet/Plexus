@@ -135,6 +135,37 @@ pip, github-actions, npm (frontend), docker and docker-compose.
 - `RELEASE_NOTES.md` is an older free-form summary ("Unreleased changes after 1.0.2", `###` topic sections);
   nothing checks it. `deploy/airgap/RELEASE_NOTES_v1.0.0.md` belongs to the air-gap bundle.
 
+## Outside consumers (rename with care)
+
+Callers outside the repo hold these names, so grep and the generated maps never show them as used. Renaming or
+removing one breaks deployed installs silently: keep the old name working (a redirect, an alias, a legacy key) or
+mark the change as breaking in `CHANGELOG.md`.
+
+- **URLs registered with a third party:** OIDC callback `GET /api/auth/oidc/callback` and SAML ACS
+  `POST /api/auth/saml/acs` (set at the identity provider). Each install also stores the full OIDC
+  `redirect_uri`, which sign-in sends as stored, and the `oidc_tx` sign-in cookie only reaches paths under
+  `/api/auth/oidc` (`netcontrol/routes/auth.py`), so a callback moved outside it never gets the cookie.
+  ChatOps `POST /api/chatops/slack/commands`, `.../slack/interactivity`, `.../teams`, `.../webex`,
+  `.../matrix` (set in the chat app).
+- **Clients on other hosts:** server agents post to `POST /api/server-agent/v1/report`
+  (`deploy/systemd/plexus-server-agent@.service`); AI clients call the `/mcp` mount and its tool names; GraphQL
+  and API-token scripts call `/api/graphql` and `/api/...` routes, not only the SPA hooks.
+- **Other Plexus versions:** a federation sync (`netcontrol/routes/federation.py`) reads a peer's
+  `/api/inventory/groups`, `/api/inventory/hosts`, `/api/monitoring/alerts`, `/api/compliance/profiles` and
+  `/api/admin/capabilities`; the peer may run an older or newer release.
+- **Values stored in deployed databases:** feature keys, setting keys, provider keys, alert and notification type
+  names. A rename needs a migration and a legacy alias, as
+  `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py` did: `LEGACY_PROVIDERS` in
+  `netcontrol/integrations/provider_keys.py` reads `anyconnect` as `fmc` for the source routes, the
+  device import and the software tracker.
+- **Deploy and update names:** env var names in operators' `.env` files (section above), the key file paths,
+  image tags and the GitHub Releases lookup the updater uses (section "In-app updates"), listener ports devices
+  send syslog, traps and flows to (`deploy/FIREWALL.md`).
+- **Help and wiki page names:** `PAGES` in `netcontrol/docs_catalog.py` names the wiki page of each `docs/` file
+  (`tools/build_wiki.py`); the in-app Help and outside links open guides by that name (a page's `guide:` value), so
+  keep a published page name: page names have no alias, so a rename is a breaking change. Renaming the
+  `docs/` file only means updating its `PAGES` row and the relative links to it.
+
 ## Gotchas
 
 - Docker Desktop creates a directory named `netcontrol.key` if the file is missing when the dev override mounts it;
