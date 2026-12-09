@@ -1,8 +1,8 @@
 # Agent workflow rules
 
-The full text of the rules the root `CLAUDE.md` states in short. Read the
-section for the rule you are applying; the short form there wins on any
-conflict, and both change together.
+Shared workflow rules start in `AGENTS.md`. Read the relevant section here
+for details. Claude Code's model and tool choices do not apply to other
+harnesses.
 
 ## Git workflow
 
@@ -14,6 +14,11 @@ conflict, and both change together.
   code block so the user can review and commit without asking for one.
 
 ## Worker / reviewer model split
+
+All harnesses: if delegation is available, give workers the relevant paths,
+recipe, rules and covering checks; review the diff before reporting. Work
+directly if the harness cannot delegate. The model/tool split below is for
+Claude Code.
 
 - **Fable 5.1 does small fixes directly.** The main session (Fable 5.1)
   implements a task itself when it is small and well understood: a bug fix or

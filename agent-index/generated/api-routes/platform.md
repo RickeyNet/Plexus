@@ -2,137 +2,169 @@
 
 # API routes: platform
 
-App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports. Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself.
+App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/app.py
 
-- `GET /api/dashboard` → `dashboard` (app)
-- `GET /api/health` → `health` (app)
-- `GET /api/version` → `version` (app)
-- `GET /favicon.ico` → `favicon` (app)
-- `GET /frontend/{path:path}` → `redirect_legacy_frontend_prefix` (app)
-- `GET /frontend` → `redirect_legacy_frontend_prefix` (app)
+- `GET /` → `serve_react_frontend` (app) · deps: none declared
+- `GET /api/dashboard` → `dashboard` (app) · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/health` → `health` (app) · deps: none declared
+- `GET /api/version` → `version` (app) · deps: none declared
+- `GET /favicon.ico` → `favicon` (app) · deps: none declared
+- `GET /frontend/{path:path}` → `redirect_legacy_frontend_prefix` (app) · deps: none declared
+- `GET /frontend` → `redirect_legacy_frontend_prefix` (app) · deps: none declared
+- `GET /{path:path}` → `serve_react_frontend` (app) · deps: none declared
 
 ## netcontrol/routes/ansible_inventory.py
 
-- `GET /api/ansible/inventory/host/{hostname}` → `ansible_inventory_host` · gate: require_auth, require_feature_method(inventory'
-- `GET /api/ansible/inventory` → `ansible_inventory_list` · gate: require_auth, require_feature_method(inventory'
+- `GET /api/ansible/inventory/host/{hostname}` → `ansible_inventory_host` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/ansible/inventory` → `ansible_inventory_list` · deps: `require_auth`, `require_feature_method('inventory')`
 
 ## netcontrol/routes/bulk_import.py
 
-- `GET /api/import/inventory/{object_type}/template` → `inventory_template` · gate: require_auth, require_feature_method(inventory'
-- `GET /api/import/ipam/{object_type}/template` → `ipam_template` (ipam_router) · gate: require_auth, require_feature_method(ipam'
-- `POST /api/import/inventory/{object_type}/commit` → `inventory_commit` · gate: require_auth, require_feature_method(inventory'
-- `POST /api/import/inventory/{object_type}/preview` → `inventory_preview` · gate: require_auth, require_feature_method(inventory'
-- `POST /api/import/ipam/{object_type}/commit` → `ipam_commit` (ipam_router) · gate: require_auth, require_feature_method(ipam'
-- `POST /api/import/ipam/{object_type}/preview` → `ipam_preview` (ipam_router) · gate: require_auth, require_feature_method(ipam'
+- `GET /api/import/inventory/{object_type}/template` → `inventory_template` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/import/ipam/{object_type}/template` → `ipam_template` (ipam_router) · deps: `require_auth`, `require_feature_method('ipam')`
+- `POST /api/import/inventory/{object_type}/commit` → `inventory_commit` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/import/inventory/{object_type}/preview` → `inventory_preview` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/import/ipam/{object_type}/commit` → `ipam_commit` (ipam_router) · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `POST /api/import/ipam/{object_type}/preview` → `ipam_preview` (ipam_router) · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
 
 ## netcontrol/routes/chatops.py
 
-- `DELETE /api/admin/chatops/bots/{platform}` → `chatops_delete_bot` (admin_router) · gate: require_admin
-- `DELETE /api/admin/chatops/mappings/{mapping_id}` → `chatops_delete_mapping` (admin_router) · gate: require_admin
-- `DELETE /api/admin/chatops/presets/{preset_id}` → `chatops_delete_preset` (admin_router) · gate: require_admin
-- `GET /api/admin/chatops/log` → `chatops_command_log` (admin_router) · gate: require_admin
-- `GET /api/admin/chatops/mappings` → `chatops_list_mappings` (admin_router) · gate: require_admin
-- `GET /api/admin/chatops/presets` → `chatops_list_presets` (admin_router) · gate: require_admin
-- `GET /api/admin/chatops` → `chatops_overview` (admin_router) · gate: require_admin
-- `POST /api/admin/chatops/mappings` → `chatops_create_mapping` (admin_router) · gate: require_admin
-- `POST /api/admin/chatops/presets` → `chatops_create_preset` (admin_router) · gate: require_admin
-- `PUT /api/admin/chatops/bots/{platform}` → `chatops_update_bot` (admin_router) · gate: require_admin
-- `PUT /api/admin/chatops/presets/{preset_id}` → `chatops_update_preset` (admin_router) · gate: require_admin
+- `DELETE /api/admin/chatops/bots/{platform}` → `chatops_delete_bot` (admin_router) · deps: `require_admin`
+- `DELETE /api/admin/chatops/mappings/{mapping_id}` → `chatops_delete_mapping` (admin_router) · deps: `require_admin`
+- `DELETE /api/admin/chatops/presets/{preset_id}` → `chatops_delete_preset` (admin_router) · deps: `require_admin`
+- `GET /api/admin/chatops/log` → `chatops_command_log` (admin_router) · deps: `require_admin`
+- `GET /api/admin/chatops/mappings` → `chatops_list_mappings` (admin_router) · deps: `require_admin`
+- `GET /api/admin/chatops/presets` → `chatops_list_presets` (admin_router) · deps: `require_admin`
+- `GET /api/admin/chatops` → `chatops_overview` (admin_router) · deps: `require_admin`
+- `POST /api/admin/chatops/mappings` → `chatops_create_mapping` (admin_router) · deps: `require_admin`
+- `POST /api/admin/chatops/presets` → `chatops_create_preset` (admin_router) · deps: `require_admin`
+- `POST /api/chatops/matrix` → `matrix_webhook` (inbound_router) · deps: none declared
+- `POST /api/chatops/session` → `session_webhook` (inbound_router) · deps: none declared
+- `POST /api/chatops/slack/commands` → `slack_commands` (inbound_router) · deps: none declared
+- `POST /api/chatops/slack/interactivity` → `slack_interactivity` (inbound_router) · deps: none declared
+- `POST /api/chatops/teams` → `teams_webhook` (inbound_router) · deps: none declared
+- `POST /api/chatops/webex` → `webex_webhook` (inbound_router) · deps: none declared
+- `PUT /api/admin/chatops/bots/{platform}` → `chatops_update_bot` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/chatops/presets/{preset_id}` → `chatops_update_preset` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/custom_fields.py
 
-- `DELETE /api/computed-fields/{field_id}` → `delete_computed` (admin_router) · gate: require_admin
-- `DELETE /api/custom-fields/{field_id}` → `delete_field` (admin_router) · gate: require_admin
-- `DELETE /api/objects/{object_type}/{object_id}/relationships/{link_id}` → `delete_object_link` · gate: require_auth
-- `DELETE /api/relationships/{relationship_id}` → `delete_relationship` (admin_router) · gate: require_admin
-- `DELETE /api/tags/{tag_id}` → `delete_tag` (admin_router) · gate: require_admin
-- `GET /api/computed-fields` → `list_computed` · gate: require_auth
-- `GET /api/custom-fields` → `list_fields` · gate: require_auth
-- `GET /api/custom-object-types` → `list_object_types` · gate: require_auth
-- `GET /api/hosts/{host_id}/custom-data` → `get_host_data` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `GET /api/inventory/{group_id}/custom-data` → `get_group_data` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `GET /api/ipam/prefix-custom-data` → `get_prefix_data` (ipam_router) · gate: require_auth, require_feature_method(ipam'
-- `GET /api/objects/{object_type}/lookup` → `lookup_objects` · gate: require_auth
-- `GET /api/objects/{object_type}/{object_id}/custom-data` → `get_object_custom_data` · gate: require_auth
-- `GET /api/relationships` → `list_relationship_definitions` · gate: require_auth
-- `GET /api/tags` → `list_tags` · gate: require_auth
-- `POST /api/computed-fields/preview` → `preview_computed` (admin_router) · gate: require_admin
-- `POST /api/computed-fields` → `create_computed` (admin_router) · gate: require_admin
-- `POST /api/custom-fields` → `create_field` (admin_router) · gate: require_admin
-- `POST /api/hosts/bulk-tags` → `bulk_tag_hosts` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `POST /api/objects/{object_type}/{object_id}/relationships` → `add_object_link` · gate: require_auth
-- `POST /api/relationships` → `create_relationship` (admin_router) · gate: require_admin
-- `POST /api/tags` → `create_tag` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/computed-fields/{field_id}` → `update_computed` (admin_router) · gate: require_admin
-- `PUT /api/custom-fields/{field_id}` → `update_field` (admin_router) · gate: require_admin
-- `PUT /api/hosts/{host_id}/custom-data` → `put_host_data` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/inventory/{group_id}/custom-data` → `put_group_data` (inventory_router) · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/ipam/prefix-custom-data` → `put_prefix_data` (ipam_router) · gate: require_auth, require_feature_method(ipam'
-- `PUT /api/objects/{object_type}/{object_id}/custom-data` → `put_object_custom_data` · gate: require_auth
-- `PUT /api/relationships/{relationship_id}` → `update_relationship` (admin_router) · gate: require_admin
-- `PUT /api/tags/{tag_id}` → `update_tag` (admin_router) · gate: require_admin
+- `DELETE /api/computed-fields/{field_id}` → `delete_computed` (admin_router) · deps: `require_admin`
+- `DELETE /api/custom-fields/{field_id}` → `delete_field` (admin_router) · deps: `require_admin`
+- `DELETE /api/objects/{object_type}/{object_id}/relationships/{link_id}` → `delete_object_link` · deps: `require_auth`
+- `DELETE /api/relationships/{relationship_id}` → `delete_relationship` (admin_router) · deps: `require_admin`
+- `DELETE /api/tags/{tag_id}` → `delete_tag` (admin_router) · deps: `require_admin`
+- `GET /api/computed-fields` → `list_computed` · deps: `require_auth`
+- `GET /api/custom-fields` → `list_fields` · deps: `require_auth`
+- `GET /api/custom-object-types` → `list_object_types` · deps: `require_auth`
+- `GET /api/hosts/{host_id}/custom-data` → `get_host_data` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/inventory/{group_id}/custom-data` → `get_group_data` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/ipam/prefix-custom-data` → `get_prefix_data` (ipam_router) · deps: `require_auth`, `require_feature_method('ipam')`
+- `GET /api/objects/{object_type}/lookup` → `lookup_objects` · deps: `require_auth`
+- `GET /api/objects/{object_type}/{object_id}/custom-data` → `get_object_custom_data` · deps: `require_auth`
+- `GET /api/relationships` → `list_relationship_definitions` · deps: `require_auth`
+- `GET /api/tags` → `list_tags` · deps: `require_auth`
+- `POST /api/computed-fields/preview` → `preview_computed` (admin_router) · deps: `require_admin`
+- `POST /api/computed-fields` → `create_computed` (admin_router) · deps: `require_admin`
+- `POST /api/custom-fields` → `create_field` (admin_router) · deps: `require_admin`
+- `POST /api/hosts/bulk-tags` → `bulk_tag_hosts` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/objects/{object_type}/{object_id}/relationships` → `add_object_link` · deps: `require_auth`
+- `POST /api/relationships` → `create_relationship` (admin_router) · deps: `require_admin`
+- `POST /api/tags` → `create_tag` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/computed-fields/{field_id}` → `update_computed` (admin_router) · deps: `require_admin`
+- `PUT /api/custom-fields/{field_id}` → `update_field` (admin_router) · deps: `require_admin`
+- `PUT /api/hosts/{host_id}/custom-data` → `put_host_data` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/inventory/{group_id}/custom-data` → `put_group_data` (inventory_router) · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/ipam/prefix-custom-data` → `put_prefix_data` (ipam_router) · deps: `require_auth`, `require_feature_method('ipam')`, `admin_session`
+- `PUT /api/objects/{object_type}/{object_id}/custom-data` → `put_object_custom_data` · deps: `require_auth`
+- `PUT /api/relationships/{relationship_id}` → `update_relationship` (admin_router) · deps: `require_admin`
+- `PUT /api/tags/{tag_id}` → `update_tag` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/federation.py
 
-- `DELETE /api/federation/peers/{peer_id}` → `delete_peer` · gate: require_auth, require_feature(federation'
-- `GET /api/federation/overview` → `federation_overview` · gate: require_auth, require_feature(federation'
-- `GET /api/federation/peers/{peer_id}` → `get_peer` · gate: require_auth, require_feature(federation'
-- `GET /api/federation/peers` → `list_peers` · gate: require_auth, require_feature(federation'
-- `POST /api/federation/peers/{peer_id}/sync` → `sync_peer` · gate: require_auth, require_feature(federation'
-- `POST /api/federation/peers/{peer_id}/test` → `test_peer` · gate: require_auth, require_feature(federation'
-- `POST /api/federation/peers` → `create_peer` · gate: require_auth, require_feature(federation'
-- `PUT /api/federation/peers/{peer_id}` → `update_peer` · gate: require_auth, require_feature(federation'
+- `DELETE /api/federation/peers/{peer_id}` → `delete_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `GET /api/federation/overview` → `federation_overview` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `GET /api/federation/peers/{peer_id}` → `get_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `GET /api/federation/peers` → `list_peers` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `POST /api/federation/peers/{peer_id}/sync` → `sync_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `POST /api/federation/peers/{peer_id}/test` → `test_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `POST /api/federation/peers` → `create_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
+- `PUT /api/federation/peers/{peer_id}` → `update_peer` · deps: `require_auth`, `require_feature('federation')`, `admin_session`
 
 ## netcontrol/routes/graphql.py
 
-- `GET /settings` → `get_settings` (admin_router) · gate: require_admin
-- `PUT /settings` → `update_settings` (admin_router) · gate: require_admin
+- `GET /api/admin/graphql/settings` → `get_settings` (admin_router) · deps: `require_admin`
+- `GET /api/graphql` → `graphiql_page` · deps: `require_auth`, `require_feature('graphql')`
+- `POST /api/graphql` → `graphql_query` · deps: `require_auth`, `require_feature('graphql')`
+- `PUT /api/admin/graphql/settings` → `update_settings` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/object_changes.py
 
-- `GET /api/changes/{object_type}/{object_id}` → `object_history` · gate: require_auth
-- `GET /api/changes` → `list_changes` · gate: require_auth
+- `GET /api/changes/{object_type}/{object_id}` → `object_history` · deps: `require_auth`
+- `GET /api/changes` → `list_changes` · deps: `require_auth`
 
 ## netcontrol/routes/plugins.py
 
-- `GET /api/plugins` → `list_plugins` · gate: require_auth
+- `GET /api/plugins` → `list_plugins` · deps: `require_auth`
 
 ## netcontrol/routes/remote_pollers.py
 
-- `DELETE /api/admin/remote-pollers/{poller_id}` → `delete_poller` (admin_router) · gate: require_admin
-- `GET /api/admin/remote-pollers` → `list_pollers` (admin_router) · gate: require_admin
-- `GET /api/hosts/{host_id}/poller` → `get_host_poller` · gate: require_auth, require_feature_method(inventory'
-- `GET /api/inventory/{group_id}/poller` → `get_group_poller` · gate: require_auth, require_feature_method(inventory'
-- `GET /api/remote-pollers` → `poller_choices` · gate: require_auth, require_feature_method(inventory'
-- `POST /api/admin/remote-pollers/{poller_id}/token` → `rotate_poller_token` (admin_router) · gate: require_admin
-- `POST /api/admin/remote-pollers` → `create_poller` (admin_router) · gate: require_admin
-- `PUT /api/admin/remote-pollers/{poller_id}` → `update_poller` (admin_router) · gate: require_admin
-- `PUT /api/hosts/{host_id}/poller` → `set_host_poller` · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/inventory/{group_id}/poller` → `set_group_poller` · gate: require_auth, require_feature_method(inventory'
+- `DELETE /api/admin/remote-pollers/{poller_id}` → `delete_poller` (admin_router) · deps: `require_admin`
+- `GET /api/admin/remote-pollers` → `list_pollers` (admin_router) · deps: `require_admin`
+- `GET /api/hosts/{host_id}/poller` → `get_host_poller` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/inventory/{group_id}/poller` → `get_group_poller` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/poller/v1/work` → `poller_work` (poller_router) · deps: none declared
+- `GET /api/remote-pollers` → `poller_choices` · deps: `require_auth`, `require_feature_method('inventory')`
+- `POST /api/admin/remote-pollers/{poller_id}/token` → `rotate_poller_token` (admin_router) · deps: `require_admin`
+- `POST /api/admin/remote-pollers` → `create_poller` (admin_router) · deps: `require_admin`
+- `POST /api/poller/v1/results` → `poller_results` (poller_router) · deps: none declared
+- `PUT /api/admin/remote-pollers/{poller_id}` → `update_poller` (admin_router) · deps: `require_admin`
+- `PUT /api/hosts/{host_id}/poller` → `set_host_poller` · deps: `require_auth`, `require_feature_method('inventory')`, `admin_session`
+- `PUT /api/inventory/{group_id}/poller` → `set_group_poller` · deps: `require_auth`, `require_feature_method('inventory')`, `admin_session`
 
 ## netcontrol/routes/server_agents.py
 
-- `DELETE /{host_id}` → `revoke_agent` (admin_router) · gate: require_admin
-- `GET /{host_id}` → `agent_detail` (admin_router) · gate: require_admin
-- `GET ` → `list_agents` (admin_router) · gate: require_admin
-- `POST /{host_id}/token` → `rotate_agent` (admin_router) · gate: require_admin
-- `POST /{host_id}` → `enroll_agent` (admin_router) · gate: require_admin
+- `DELETE /api/admin/server-agents/{host_id}` → `revoke_agent` (admin_router) · deps: `require_admin`
+- `GET /api/admin/server-agents/{host_id}` → `agent_detail` (admin_router) · deps: `require_admin`
+- `GET /api/admin/server-agents` → `list_agents` (admin_router) · deps: `require_admin`
+- `POST /api/admin/server-agents/{host_id}/token` → `rotate_agent` (admin_router) · deps: `require_admin`
+- `POST /api/admin/server-agents/{host_id}` → `enroll_agent` (admin_router) · deps: `require_admin`
+- `POST /api/server-agent/v1/report` → `receive_report` (agent_router) · deps: none declared
 
 ## netcontrol/routes/source_import.py
 
-- `GET /api/sources/{org_ref}/importable-devices` → `importable_devices_api` · gate: require_auth, require_feature_method(topology', require_feature(inventory', require_admin
-- `POST /api/sources/link-inventory-hosts` → `link_inventory_hosts_api` · gate: require_auth, require_feature_method(topology', require_feature(inventory', require_admin
-- `POST /api/sources/{org_ref}/import-devices` → `import_devices_api` · gate: require_auth, require_feature_method(topology', require_feature(inventory', require_admin
+- `GET /api/sources/{org_ref}/importable-devices` → `importable_devices_api` · deps: `require_auth`, `require_feature_method('topology')`, `require_feature('inventory')`, `require_admin`
+- `POST /api/sources/link-inventory-hosts` → `link_inventory_hosts_api` · deps: `require_auth`, `require_feature_method('topology')`, `require_feature('inventory')`, `require_admin`
+- `POST /api/sources/{org_ref}/import-devices` → `import_devices_api` · deps: `require_auth`, `require_feature_method('topology')`, `require_feature('inventory')`, `require_admin`
+
+## netcontrol/routes/sync.py
+
+- `DELETE /api/sync/connections/{connection_id}` → `delete_connection` (admin_router) · deps: `require_admin`
+- `DELETE /api/sync/jobs/{job_id}` → `delete_job` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/catalog` → `get_catalog` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/connections/{connection_id}` → `get_connection` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/connections` → `list_connections` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/jobs/{job_id}` → `get_job` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/jobs` → `list_jobs` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/runs/{run_id}/entries` → `list_run_entries` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/runs/{run_id}` → `get_run` · deps: `require_auth`, `require_feature_method('sync')`
+- `GET /api/sync/runs` → `list_runs` · deps: `require_auth`, `require_feature_method('sync')`
+- `POST /api/sync/connections/{connection_id}/test` → `test_connection` (admin_router) · deps: `require_admin`
+- `POST /api/sync/connections` → `create_connection` (admin_router) · deps: `require_admin`
+- `POST /api/sync/jobs/{job_id}/run` → `run_job` · deps: `require_auth`, `require_feature_method('sync')`
+- `POST /api/sync/jobs` → `create_job` · deps: `require_auth`, `require_feature_method('sync')`
+- `PUT /api/sync/connections/{connection_id}` → `update_connection` (admin_router) · deps: `require_admin`
+- `PUT /api/sync/jobs/{job_id}` → `update_job` · deps: `require_auth`, `require_feature_method('sync')`
 
 ## netcontrol/routes/webhooks.py
 
-- `DELETE /api/admin/webhooks/{webhook_id}` → `delete_webhook_api` · gate: require_admin
-- `GET /api/admin/webhooks/{webhook_id}/deliveries` → `list_deliveries_api` · gate: require_admin
-- `GET /api/admin/webhooks/{webhook_id}` → `get_webhook_api` · gate: require_admin
-- `GET /api/admin/webhooks` → `list_webhooks_api` · gate: require_admin
-- `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` → `redeliver_api` · gate: require_admin
-- `POST /api/admin/webhooks/{webhook_id}/test` → `test_webhook_api` · gate: require_admin
-- `POST /api/admin/webhooks` → `create_webhook_api` · gate: require_admin
-- `PUT /api/admin/webhooks/{webhook_id}` → `update_webhook_api` · gate: require_admin
+- `DELETE /api/admin/webhooks/{webhook_id}` → `delete_webhook_api` · deps: `require_admin`
+- `GET /api/admin/webhooks/{webhook_id}/deliveries` → `list_deliveries_api` · deps: `require_admin`
+- `GET /api/admin/webhooks/{webhook_id}` → `get_webhook_api` · deps: `require_admin`
+- `GET /api/admin/webhooks` → `list_webhooks_api` · deps: `require_admin`
+- `POST /api/admin/webhooks/{webhook_id}/deliveries/{row_id}/redeliver` → `redeliver_api` · deps: `require_admin`
+- `POST /api/admin/webhooks/{webhook_id}/test` → `test_webhook_api` · deps: `require_admin`
+- `POST /api/admin/webhooks` → `create_webhook_api` · deps: `require_admin`
+- `PUT /api/admin/webhooks/{webhook_id}` → `update_webhook_api` · deps: `require_admin`

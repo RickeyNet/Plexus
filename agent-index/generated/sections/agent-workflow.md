@@ -4,10 +4,10 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Agent workflow rules: line 1, 122 lines, 7.3 KB
+- Agent workflow rules: line 1, 127 lines, 7.5 KB
 - Git workflow: line 7, 9 lines, 0.4 KB
-- Worker / reviewer model split: line 16, 32 lines, 2.1 KB
-- CI compliance: line 48, 29 lines, 1.8 KB
-- Code reuse: line 77, 21 lines, 1.3 KB
-- No real environment data in the repo: line 98, 18 lines, 1.1 KB
-- Vendor monitoring parity: line 116, 7 lines, 0.4 KB
+- Worker / reviewer model split: line 16, 37 lines, 2.3 KB
+- CI compliance: line 53, 29 lines, 1.8 KB
+- Code reuse: line 82, 21 lines, 1.3 KB
+- No real environment data in the repo: line 103, 18 lines, 1.1 KB
+- Vendor monitoring parity: line 121, 7 lines, 0.4 KB

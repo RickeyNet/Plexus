@@ -10,7 +10,8 @@ description: Use when adding or changing a Plexus backend HTTP endpoint or route
 - `agent-index/backend/app-and-auth.md`: "Auth dependencies", "Features and access groups",
   "Object scope", "Secrets in responses", "Errors", "Audit and change events"
   (line ranges: `agent-index/generated/sections/backend-app-and-auth.md`).
-- Maps: `agent-index/generated/api-routes/`, `agent-index/generated/backend-files/routes-http.md`.
+- Maps: `agent-index/generated/api-routes/`, `agent-index/generated/backend-files/routes-http.md`,
+  `agent-index/generated/feature-keys/` (what a key gates), `agent-index/generated/hook-endpoints/` (callers).
 - Code: `netcontrol/app.py` (router mounts), `netcontrol/routes/tool_history.py`
   (model module), `tests/mcp_helpers.py`.
 

@@ -16,7 +16,9 @@ description: Use when the user reports a bug seen on their deployed Plexus - a w
 
 ## Steps
 
-1. Root cause before fix: follow the systematic-debugging skill.
+1. Root cause before fix: reproduce the symptom, trace where the first wrong
+   value or state appears, and check one hypothesis at a time. Turn that
+   evidence into a regression test before changing code.
 2. Check if it is known: grep `agent-index/known-issues.md` and
    `agent-index/generated/decisions.md`; it may be tracked or deliberate.
 3. Check if it is fixed: ask for the running version (Settings > System, or

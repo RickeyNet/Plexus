@@ -2,40 +2,40 @@
 
 # API routes: cloud
 
-Cloud visibility. Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself.
+Cloud visibility. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/cloud_visibility.py
 
-- `DELETE /api/cloud/accounts/{account_id}` → `delete_cloud_account_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/accounts/{account_id}/discover/progress` → `cloud_discovery_progress_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/accounts` → `cloud_accounts_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/connections` → `cloud_connections_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/discovery-sync/config` → `get_cloud_discovery_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-logs/overview` → `cloud_flow_overview_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-logs/summary` → `cloud_flow_summary_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-logs/timeline` → `cloud_flow_timeline_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-logs/top-talkers` → `cloud_flow_top_talkers_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-sync/config` → `get_cloud_flow_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/flow-sync/cursors` → `get_cloud_flow_sync_cursors_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/hybrid-links` → `cloud_hybrid_links_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/policies/effective` → `cloud_policy_effective_views_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/policies/rules` → `cloud_policy_rules_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/providers` → `cloud_providers_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/resources` → `cloud_resources_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/topology` → `cloud_topology_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/traffic-metrics/summary` → `cloud_traffic_metric_summary_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/traffic-metrics/timeline` → `cloud_traffic_metric_timeline_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/traffic-metrics/top-resources` → `cloud_traffic_metric_top_resources_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/traffic-sync/config` → `get_cloud_traffic_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `GET /api/cloud/traffic-sync/cursors` → `get_cloud_traffic_sync_cursors_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/accounts/{account_id}/discover` → `discover_cloud_account_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/accounts/{account_id}/flow-logs/ingest` → `ingest_cloud_flow_logs_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest` → `ingest_cloud_traffic_metrics_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/accounts/{account_id}/validate` → `validate_cloud_account_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/accounts` → `create_cloud_account_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/flow-sync/pull` → `trigger_cloud_flow_sync_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `POST /api/cloud/traffic-sync/pull` → `trigger_cloud_traffic_sync_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `PUT /api/cloud/accounts/{account_id}` → `update_cloud_account_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `PUT /api/cloud/discovery-sync/config` → `update_cloud_discovery_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `PUT /api/cloud/flow-sync/config` → `update_cloud_flow_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
-- `PUT /api/cloud/traffic-sync/config` → `update_cloud_traffic_sync_config_api` · gate: require_auth, require_feature_method(cloud-visibility'
+- `DELETE /api/cloud/accounts/{account_id}` → `delete_cloud_account_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `GET /api/cloud/accounts/{account_id}/discover/progress` → `cloud_discovery_progress_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `GET /api/cloud/accounts` → `cloud_accounts_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/connections` → `cloud_connections_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/discovery-sync/config` → `get_cloud_discovery_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-logs/overview` → `cloud_flow_overview_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-logs/summary` → `cloud_flow_summary_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-logs/timeline` → `cloud_flow_timeline_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-logs/top-talkers` → `cloud_flow_top_talkers_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-sync/config` → `get_cloud_flow_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/flow-sync/cursors` → `get_cloud_flow_sync_cursors_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `GET /api/cloud/hybrid-links` → `cloud_hybrid_links_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/policies/effective` → `cloud_policy_effective_views_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/policies/rules` → `cloud_policy_rules_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/providers` → `cloud_providers_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/resources` → `cloud_resources_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/topology` → `cloud_topology_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/traffic-metrics/summary` → `cloud_traffic_metric_summary_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/traffic-metrics/timeline` → `cloud_traffic_metric_timeline_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/traffic-metrics/top-resources` → `cloud_traffic_metric_top_resources_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/traffic-sync/config` → `get_cloud_traffic_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`
+- `GET /api/cloud/traffic-sync/cursors` → `get_cloud_traffic_sync_cursors_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/accounts/{account_id}/discover` → `discover_cloud_account_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/accounts/{account_id}/flow-logs/ingest` → `ingest_cloud_flow_logs_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest` → `ingest_cloud_traffic_metrics_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/accounts/{account_id}/validate` → `validate_cloud_account_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/accounts` → `create_cloud_account_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/flow-sync/pull` → `trigger_cloud_flow_sync_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `POST /api/cloud/traffic-sync/pull` → `trigger_cloud_traffic_sync_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `PUT /api/cloud/accounts/{account_id}` → `update_cloud_account_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `PUT /api/cloud/discovery-sync/config` → `update_cloud_discovery_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `PUT /api/cloud/flow-sync/config` → `update_cloud_flow_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`
+- `PUT /api/cloud/traffic-sync/config` → `update_cloud_traffic_sync_config_api` · deps: `require_auth`, `require_feature_method('cloud-visibility')`, `admin_session`

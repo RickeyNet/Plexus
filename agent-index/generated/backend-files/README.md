@@ -13,4 +13,4 @@ One line per tracked Python file outside `tests/`, from its module docstring. On
 | [database.md](database.md) | `routes/` and `routes/db/`: the database facade and query modules | 9.3 |
 | [migrations-1.md](migrations-1.md) | `routes/migrations/`: every migration, in order (part 1 of 2) | 14.9 |
 | [migrations-2.md](migrations-2.md) | `routes/migrations/`: every migration, in order (part 2 of 2) | 3.1 |
-| [other.md](other.md) | Playbooks, tools, scripts, examples | 2.4 |
+| [other.md](other.md) | Playbooks, tools, scripts, examples | 2.9 |

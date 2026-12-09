@@ -3,8 +3,8 @@
 Read this when you touch the inventory poll, SNMP/ICMP/SSH health reads, alert
 rules/suppressions, SLA targets and rollups, SNMP traps, syslog rules, the flow
 collector, notification channels/webhooks/SIEM, remote pollers or retention.
-API-collected vendors (Meraki, Cato, clouds...) feed the separate topology
-tracker: see [integrations.md](integrations.md). Route list and gates:
+For SLA or availability changes, start with the [inventory and topology SLA workflows](#inventory-and-topology-sla-workflows).
+For vendor collection setup, see [integrations.md](integrations.md). Route list and gates:
 [../generated/api-routes/](../generated/api-routes/README.md); tables:
 [../generated/db-tables.md](../generated/db-tables.md).
 
@@ -60,9 +60,6 @@ _monitoring_poll_loop (app.py background loop; every poll_sleep, enabled flag)
     remote_pollers.evaluate_offline; _resolve_expired_poll_events; retention (throttled)
 create_monitoring_alert NEW row only -> _alert_created_hook = notification_channels.on_alert_created  NOTIFY
     -> per-channel bounded queue (email, PagerDuty, webhook, Teams, Slack/Webex, Matrix/Session)
-_sla_rollup_loop -> run_sla_cycle: rollup_sla_metrics (hourly/daily sla_metrics)
-    -> evaluate_sla_targets (hosts) + topology_sla.evaluate_topology_sla_targets (provider targets)
-    -> record status/history -> sla_breach alerts; met resolves them
 _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_after_minutes)
 ```
 
@@ -78,6 +75,32 @@ community/USM check) -> `trap_rules.process_trap_batch` / `syslog_rules.process_
 -> alerts `alert_type` `trap`/`syslog`, metric `trap_<key>`/`syslog_<key>`, plus
 config-backup/drift trigger and `monitoring_repoll`. Custom trap and syslog rules both
 live in `syslog_alert_rules`.
+
+## Inventory and topology SLA workflows
+
+**Shared schedule.** `lifespan` in `netcontrol/app.py` starts `_sla_rollup_loop`
+(`netcontrol/routes/monitoring.py`). While monitoring is enabled it calls `run_sla_cycle`
+on `sla_rollup_interval_seconds` (default 3,600 plus jitter; setting in `netcontrol/routes/state.py`).
+`POST /api/sla/evaluate` runs the same pass on demand (admin only). That pass rolls up host
+polls, then evaluates host and topology targets. Both classify values with `classify_sla_value`:
+`met`, `warn`, `breach`, or `no_data`. A target's `provider` decides which evaluator handles it.
+
+| Stage | Inventory hosts (poll results) | Topology entities (vendor state) |
+|---|---|---|
+| Ingest | `_process_poll_result` in `netcontrol/routes/monitoring.py` accepts central, manual and remote poll results; the inventory FDM loop also calls it. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
+| Persist | `create_monitoring_poll` in `routes/db/monitoring.py` writes `monitoring_polls`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` in `routes/db/metrics.py`. | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full collections also call `record_topology_entity_metrics` for reported measurements. |
+| Read the window | `get_sla_host_metrics` in `routes/db/monitoring.py` combines polls with hourly/daily `sla_metrics` from `rollup_sla_metrics`. **SLA uptime is successful polls divided by total polls.** The separate Availability summary (`get_availability_summary` in `routes/db/metrics.py`) calculates duration from transitions. | `get_topology_availability_summary` and `topology_uptime` in `routes/db/topology_availability.py` calculate **time-weighted uptime**: degraded counts as available; unknown time is excluded. `get_topology_entity_metric_values` reads latency, jitter and loss from available vendor samples and daily rollups. |
+| Retain | `_run_retention_cleanup_throttled` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | The same cleanup calls `purge_topology_availability` with the **raw** `retention_days`. Transitions and stale entities are pruned at that cutoff. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`; those rollups do **not** preserve uptime transitions. See the [known SLA retention gap](../known-issues.md#bugs-and-parity-gaps). |
+| Evaluate and record | `evaluate_sla_targets` in `netcontrol/routes/monitoring.py` evaluates enabled targets without a provider, for eligible host/group members, and writes `sla_target_status` and `sla_target_status_history`. | `evaluate_topology_sla_targets` in `netcontrol/routes/topology_sla.py` evaluates enabled provider targets, optionally narrowed by source and entity type/ID. It writes `topology_sla_target_status` and `topology_sla_target_status_history`. |
+| Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows use the `on_alert_created` hook in `netcontrol/routes/notification_channels.py`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` in `netcontrol/routes/topology_availability.py` stores a monitoring alert for a matched inventory host; otherwise it calls `on_alert_created` directly. This evaluator has no host-style `met` resolution pass. |
+
+**Start with these tests**, not the whole monitoring suite:
+
+| Question | Tests |
+|---|---|
+| Host rollups, alerts, and retention | `tests/test_sla_evaluation.py` (`test_summary_spans_polls_purged_by_retention`, `test_evaluation_alerts_dedup_escalate_and_record_history`); `tests/test_monitoring.py` for host/interface transitions. |
+| Topology state, uptime, retention, and alerting | `tests/test_topology_availability.py` (`test_uptime_is_time_weighted_and_ignores_unknown_time`, `test_monitoring_retention_cleanup_purges_topology_availability`, `test_reported_metrics_are_stored_and_outlive_the_raw_retention`, `test_topology_sla_targets_are_evaluated_and_alert_once`); `tests/test_source_status_read.py` for status-only ingestion. |
+| Notification selection or delivery | `tests/test_notification_channels.py` (severity, channel selection, queue, retry). |
 
 ## Retention: raw vs rollups
 
@@ -111,11 +134,9 @@ Steps: the `add-monitoring-metric-or-alert` skill (`.claude/skills/add-monitorin
 - The notification hook fires only on a NEW alert row; dedup bumps and reopen-within-cooldown never notify.
 - A value the poll did not read must resolve nothing: check `_metric_read_from_poll`, `vpn_read`, `routes_read`, empty `if_details`.
 - Rule streaks (`_RULE_STREAKS`) and CLI cadence state are in memory: reset on restart.
-- SLA targets with a `provider` are skipped by `evaluate_sla_targets` and handled by `topology_sla`; host alert suppressions do not apply to topology targets.
 - Hosts in mode `source`/`off`, hosts awaiting address confirmation, and hosts assigned to a remote poller are never polled centrally; they are not "down".
 - Remote pollers do SNMP + ping only, never SSH, and never poll API vendors.
 - Trap/syslog/flow receivers accept only inventory-host sources by default (`listener_sources`); a test sender must be an inventory host or in `extra_cidrs`.
-- Topology availability transitions are purged at `retention_days`, unlike host transitions (see [integrations.md](integrations.md)).
 - `metrics_engine.py` hosts the trap and syslog receivers despite its name.
 
 Related: [integrations.md](integrations.md), [other-subsystems.md](other-subsystems.md),

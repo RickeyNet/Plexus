@@ -489,5 +489,40 @@ def test_doc_size_counts_lf_line_endings():
 # ── the repository ───────────────────────────────────────────────────────────
 
 
+def test_relative_agent_doc_links():
+    known = check_rules.Known(frozenset({".claude/skills/change-item/SKILL.md"}), frozenset())
+    text = _src("""
+        [recipe](../.claude/skills/change-item/SKILL.md#steps)
+        [web](https://example.com/missing)
+        [here](#heading)
+        [missing](missing.md "title")
+        [`outside`](../../missing.md)
+        `ignore [inline example](ignored.md)`
+        <!-- [ignored](missing.md) -->
+        ```md
+        [ignored](missing.md)
+        ```
+    """)
+    assert _rules(check_rules.check_doc_links("agent-index/README.md", text, known)) == [
+        (4, "doc-link"),
+        (5, "doc-link"),
+    ]
+
+
+def test_skill_metadata_and_references():
+    path = ".claude/skills/change-item/SKILL.md"
+    frontmatter = "---\nname: change-item\ndescription: Use for an item change.\n---\n"
+    assert check_rules.skill_description(path, frontmatter) == "Use for an item change."
+    for bad in (
+        frontmatter.replace("name: change-item", "name: change-other"),
+        frontmatter.replace("Use for an item change.", ""),
+        frontmatter.replace("description:", "name:"),
+        "# Missing frontmatter",
+    ):
+        assert _rules(check_rules.check_skills(path, bad, {"change-item"})) == [(1, "skill-frontmatter")]
+    text = frontmatter + "Read the `change-item` skill.\nUse the missing-item skill.\n```\nother-item skill\n```\n"
+    assert _rules(check_rules.check_skills(path, text, {"change-item"})) == [(6, "skill-ref")]
+
+
 def test_repository_follows_the_rules(capsys):
     assert check_rules.main([]) == 0, capsys.readouterr().out

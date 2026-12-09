@@ -36,6 +36,10 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 
 ## tools/
 
+- `agent_index_features.py`: Curated workflows joining the route, hook, backend logic and test maps.
+- `agent_index_hooks.py` **[large: ~1k lines]**: Map each frontend API hook to the backend handler that serves it (``generated/hook-endpoints/``).
+- `agent_index_routes.py`: Read Plexus's built-in FastAPI registrations without importing the application.
+- `agent_index_runtime.py`: Feature-key and background-loop maps for the agent index.
 - `build_agent_index.py`: Build the generated half of the agent index (``agent-index/generated/``).
 - `build_wiki.py`: Build the GitHub wiki from the documentation in this repository.
 - `check_release_consistency.py`: Validate release consistency between version constant, changelog, and tag.

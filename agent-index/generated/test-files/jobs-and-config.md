@@ -2,7 +2,7 @@
 
 # Test files: jobs-and-config
 
-Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab. Backend tests (`tests/`, pytest on Postgres) by the area they cover, and frontend tests (vitest). Run only the files that cover a change.
+Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## tests/
 

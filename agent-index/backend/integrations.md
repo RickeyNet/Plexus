@@ -73,6 +73,9 @@ and is not tracked.
 
 ## Software tracking
 
+Recipe: [change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md).
+Start from the Software tab or endpoint in the [feature lookup](../generated/feature-lookup.md).
+
 - `PLATFORMS` in `versions.py`: one key per OS; `"psirt"` is the openVuln OSType or `None`.
 - Inventory hosts: `classify_host(device_type, model, raw_version)` via `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
 - Snapshots: `snapshot_platform(provider, node)` + `snapshot_devices(snapshot, provider)`; version is read from a node kv row named in `VERSION_ROW_KEYS` (`Firmware`, `Software`, `Socket version`, `Version`). Device key `snapshot_device_key` = `<provider>:<org_ref>:<serial|node id>`.
@@ -117,7 +120,7 @@ Steps: the `add-vendor-integration` skill (`.claude/skills/add-vendor-integratio
 - Cloud snapshots are not stored per account: fixed `org_ref` `AWS_ORG_REF=-1`, `AZURE_ORG_REF=-2`, `GCP_ORG_REF=-3`, rebuilt from Cloud Visibility rows.
 - A first-seen entity is a baseline (no alert). An entity down behind another down entity raises none (root cause).
 - `record_snapshot_states` and the post-store hooks are best-effort: they log and never fail the build. Check logs, not job status.
-- Topology availability transitions are purged with the raw `retention_days` (`purge_topology_availability`), unlike host transitions (`sla_retention_days`); daily metric rollups do live `sla_retention_days`.
+- For availability ingestion, retention and alert dispatch, see [inventory and topology SLA workflows](monitoring.md#inventory-and-topology-sla-workflows).
 - `snapshot_devices` returns nothing for AWS/Azure/GCP: clouds have no software tracking yet (documented gap).
 - Status reads exist only for Meraki, Cato, AWS, Azure (`source_status.py`); GCP, FMC, Panorama, Appgate, OPNsense change state per collection only.
 - `cisco_fdm` hosts are inventory hosts polled by `fdm_poll_loop`, not topology sources.

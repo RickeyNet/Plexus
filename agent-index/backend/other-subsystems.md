@@ -4,10 +4,14 @@ Read this when a task lands in a feature that is not inventory, jobs, monitoring
 vendor integrations: AI access (MCP), ChatOps, GraphQL, sync, plugins, external
 secrets, federation, lab mode, path trace/tests, IPAM/DCIM/circuits, compliance and
 intended config, reports, change management, upgrade campaigns. One row per subsystem; the per-file
-list is [../generated/backend-files/](../generated/backend-files/README.md), routes and
-auth gates [../generated/api-routes/](../generated/api-routes/README.md).
+list is [../generated/backend-files/](../generated/backend-files/README.md); built-in FastAPI routes
+and declared dependencies are in [../generated/api-routes/](../generated/api-routes/README.md).
 
 ## Key files
+
+DCIM or Circuits changes: [change-dcim-or-circuits](../../.claude/skills/change-dcim-or-circuits/SKILL.md).
+Use the [feature lookup](../generated/feature-lookup.md) for IPAM or for DCIM rack placement, cable traces,
+and circuit A/Z terminations. It links the UI, handler, backend rules and candidate tests.
 
 | Subsystem | Purpose | Entry files | DB module | Doc |
 |---|---|---|---|---|

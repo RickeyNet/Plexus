@@ -38,6 +38,8 @@ named exports only (no `export default`).
 
 ## API layer
 
+Which hook calls a URL, and which handler serves it: grep `agent-index/generated/hook-endpoints/`.
+
 ### `src/api/client.ts`
 - `apiRequest<T>(endpoint, { method, body, headers, signal, … })`: prefixes `/api`, `credentials: 'include'`,
   `Accept: application/json`; JSON-encodes object bodies (`FormData`/string pass through); adds
@@ -108,6 +110,7 @@ named exports only (no `export default`).
 - Object scope: `lib/objectScope.ts` (`useObjectScope`, `useCanWriteGroup`, `canWriteHost`, `READ_ONLY_GROUP_REASON`);
   page example `pages/Configuration/scopeGating.ts` (`writeControl(canWrite)` -> `{disabled, title}`).
 - Feature keys are defined server-side (`FEATURE_FLAGS` / `FEATURE_VISIBILITY_CATALOG` in `netcontrol/routes/state.py`).
+  What each key gates, server and UI: `agent-index/generated/feature-keys/`.
 
 ## Styling
 

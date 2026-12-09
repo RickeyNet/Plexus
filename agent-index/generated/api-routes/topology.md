@@ -2,130 +2,126 @@
 
 # API routes: topology
 
-Topology, path tests, MAC tracking, firewall objects and rules, wireless. Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself.
+Topology, path tests, MAC tracking, firewall objects and rules, wireless. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/cato_egress_check.py
 
-- `GET /api/monitoring/cato-egress/findings` → `list_cato_egress_findings_api` · gate: require_auth, require_feature_method(monitoring'
-- `POST /api/monitoring/cato-egress/run` → `run_cato_egress_check_api` · gate: require_auth, require_feature_method(monitoring'
+- `GET /api/monitoring/cato-egress/findings` → `list_cato_egress_findings_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/cato-egress/run` → `run_cato_egress_check_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 
 ## netcontrol/routes/cato_shared_host_check.py
 
-- `GET /api/monitoring/cato-shared-hosts/findings` → `list_cato_shared_host_findings_api` · gate: require_auth, require_feature_method(monitoring'
-- `POST /api/monitoring/cato-shared-hosts/run` → `run_cato_shared_host_check_api` · gate: require_auth, require_feature_method(monitoring'
+- `GET /api/monitoring/cato-shared-hosts/findings` → `list_cato_shared_host_findings_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/cato-shared-hosts/run` → `run_cato_shared_host_check_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 
 ## netcontrol/routes/graph_export.py
 
-- `GET /api/graph-image/{host_graph_id}.svg` → `get_graph_svg_stub` · gate: require_auth, require_feature(reports'
-- `GET /api/graphs/{host_graph_id}/config` → `get_graph_config` · gate: require_auth, require_feature(reports'
-- `GET /api/graphs/{host_graph_id}/embed` → `get_graph_embed` · gate: require_auth, require_feature(reports'
+- `GET /api/graph-image/{host_graph_id}.svg` → `get_graph_svg_stub` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/graphs/{host_graph_id}/config` → `get_graph_config` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/graphs/{host_graph_id}/embed` → `get_graph_embed` · deps: `require_auth`, `require_feature('reports')`
 
 ## netcontrol/routes/host_dependencies.py
 
-- `GET /api/hosts/{host_id}/dependencies` → `get_host_dependencies` · gate: require_auth, require_feature_method(inventory'
-- `GET /api/inventory/{group_id}/dependencies` → `get_group_dependencies` · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/hosts/{host_id}/dependencies` → `set_host_dependencies` · gate: require_auth, require_feature_method(inventory'
-- `PUT /api/inventory/{group_id}/dependencies` → `set_group_dependencies` · gate: require_auth, require_feature_method(inventory'
+- `GET /api/hosts/{host_id}/dependencies` → `get_host_dependencies` · deps: `require_auth`, `require_feature_method('inventory')`
+- `GET /api/inventory/{group_id}/dependencies` → `get_group_dependencies` · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/hosts/{host_id}/dependencies` → `set_host_dependencies` · deps: `require_auth`, `require_feature_method('inventory')`
+- `PUT /api/inventory/{group_id}/dependencies` → `set_group_dependencies` · deps: `require_auth`, `require_feature_method('inventory')`
 
 ## netcontrol/routes/mac_tracking.py
 
-- `GET /api/mac-tracking/by-host` → `mac_tracking_by_host` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/collect/jobs/{job_id}` → `get_mac_collection_job` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/history/{mac_address:path}` → `get_mac_movement_history` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/host/{host_id}` → `get_host_mac_arp` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/moves/summary` → `mac_move_event_summary` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/moves/{event_id}/history` → `mac_move_event_history` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/moves` → `list_mac_move_events` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/port/{host_id}/{port_name:path}` → `get_port_macs` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/search` → `search_mac` · gate: require_auth, require_feature(mac-tracking'
-- `GET /api/mac-tracking/stats` → `mac_tracking_stats` · gate: require_auth, require_feature(mac-tracking'
-- `POST /api/mac-tracking/cleanup` → `cleanup_stale_entries` · gate: require_auth, require_feature(mac-tracking'
-- `POST /api/mac-tracking/collect` → `trigger_mac_collection` · gate: require_auth, require_feature(mac-tracking'
-- `POST /api/mac-tracking/moves/acknowledge-all` → `acknowledge_all_mac_move_events` · gate: require_auth, require_feature(mac-tracking'
-- `POST /api/mac-tracking/moves/{event_id}/acknowledge` → `acknowledge_mac_move_event` · gate: require_auth, require_feature(mac-tracking'
+- `GET /api/mac-tracking/by-host` → `mac_tracking_by_host` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/collect/jobs/{job_id}` → `get_mac_collection_job` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/history/{mac_address:path}` → `get_mac_movement_history` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/host/{host_id}` → `get_host_mac_arp` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/moves/summary` → `mac_move_event_summary` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/moves/{event_id}/history` → `mac_move_event_history` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/moves` → `list_mac_move_events` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/port/{host_id}/{port_name:path}` → `get_port_macs` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/search` → `search_mac` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `GET /api/mac-tracking/stats` → `mac_tracking_stats` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `POST /api/mac-tracking/cleanup` → `cleanup_stale_entries` · deps: `require_auth`, `require_feature('mac-tracking')`, `admin_session`
+- `POST /api/mac-tracking/collect` → `trigger_mac_collection` · deps: `require_auth`, `require_feature('mac-tracking')`, `_require_inventory_write`
+- `POST /api/mac-tracking/moves/acknowledge-all` → `acknowledge_all_mac_move_events` · deps: `require_auth`, `require_feature('mac-tracking')`
+- `POST /api/mac-tracking/moves/{event_id}/acknowledge` → `acknowledge_mac_move_event` · deps: `require_auth`, `require_feature('mac-tracking')`
 
 ## netcontrol/routes/meraki_topology.py
 
-- `DELETE /api/sources/snapshots/{snapshot_id}` → `delete_meraki_snapshot_api` · gate: require_auth, require_feature_method(topology'
-- `DELETE /api/sources/{org_ref}` → `delete_meraki_org_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/aws/reachability` → `aws_reachability_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/azure/reachability` → `azure_reachability_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/builds/{job_id}` → `get_meraki_build_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/gcp/reachability` → `gcp_reachability_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/nodes` → `get_meraki_node_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/schedule` → `get_source_schedule_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/snapshots/{snapshot_id}/data` → `get_meraki_snapshot_data_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/snapshots/{snapshot_id}/warnings` → `get_meraki_snapshot_warnings_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/snapshots/{snapshot_id}` → `get_meraki_snapshot_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/snapshots` → `list_meraki_snapshots_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources/subnets` → `list_meraki_subnets_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/sources` → `list_meraki_orgs_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/export.html` → `export_topology_html_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/path/apps` → `topology_path_apps_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/path` → `topology_path_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/reachability` → `topology_reachability_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/search/deep` → `topology_deep_search_api` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/sources` → `list_topology_sources_api` · gate: require_auth, require_feature_method(topology'
-- `POST /api/sources/sample` → `build_sample_topology_api` · gate: require_auth, require_feature_method(topology'
-- `POST /api/sources/{org_ref}/build` → `build_meraki_topology_api` · gate: require_auth, require_feature_method(topology'
-- `POST /api/sources/{org_ref}/validate` → `validate_meraki_org_api` · gate: require_auth, require_feature_method(topology'
-- `POST /api/sources` → `create_meraki_org_api` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/summarize` → `topology_summarize_api` · gate: require_auth, require_feature_method(topology'
-- `PUT /api/sources/schedule` → `update_source_schedule_api` · gate: require_auth, require_feature_method(topology'
-- `PUT /api/sources/{org_ref}` → `update_meraki_org_api` · gate: require_auth, require_feature_method(topology'
-
-## netcontrol/routes/network_objects.py
-
-- `GET /api/hosts/{host_id}/interface-addresses` → `host_interface_addresses` (host_router) · gate: require_auth, require_feature(reports'
+- `DELETE /api/sources/snapshots/{snapshot_id}` → `delete_meraki_snapshot_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `DELETE /api/sources/{org_ref}` → `delete_meraki_org_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
+- `GET /api/sources/aws/reachability` → `aws_reachability_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/azure/reachability` → `azure_reachability_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/builds/{job_id}` → `get_meraki_build_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/gcp/reachability` → `gcp_reachability_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/nodes` → `get_meraki_node_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/schedule` → `get_source_schedule_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
+- `GET /api/sources/snapshots/{snapshot_id}/data` → `get_meraki_snapshot_data_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/snapshots/{snapshot_id}/warnings` → `get_meraki_snapshot_warnings_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/snapshots/{snapshot_id}` → `get_meraki_snapshot_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/snapshots` → `list_meraki_snapshots_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources/subnets` → `list_meraki_subnets_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/sources` → `list_meraki_orgs_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/export.html` → `export_topology_html_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/path/apps` → `topology_path_apps_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/path` → `topology_path_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/reachability` → `topology_reachability_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/search/deep` → `topology_deep_search_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/sources` → `list_topology_sources_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/sources/sample` → `build_sample_topology_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/sources/{org_ref}/build` → `build_meraki_topology_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/sources/{org_ref}/validate` → `validate_meraki_org_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
+- `POST /api/sources` → `create_meraki_org_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
+- `POST /api/topology/summarize` → `topology_summarize_api` · deps: `require_auth`, `require_feature_method('topology')`
+- `PUT /api/sources/schedule` → `update_source_schedule_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
+- `PUT /api/sources/{org_ref}` → `update_meraki_org_api` · deps: `require_auth`, `require_feature_method('topology')`, `admin_session`
 
 ## netcontrol/routes/opnsense_rules.py
 
-- `GET /api/opnsense/hosts/{host_id}/rules/diff` → `get_host_rules_diff` · gate: require_auth, require_feature_method(config-backups'
-- `GET /api/opnsense/hosts/{host_id}/rules` → `get_host_rules` · gate: require_auth, require_feature_method(config-backups'
+- `GET /api/opnsense/hosts/{host_id}/rules/diff` → `get_host_rules_diff` · deps: `require_auth`, `require_feature_method('config-backups')`
+- `GET /api/opnsense/hosts/{host_id}/rules` → `get_host_rules` · deps: `require_auth`, `require_feature_method('config-backups')`
 
 ## netcontrol/routes/path_tests.py
 
-- `DELETE /api/monitoring/path-tests/{test_id}` → `delete_path_test` (admin_router) · gate: require_admin
-- `GET /api/monitoring/path-tests/{test_id}/runs` → `list_path_test_runs` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/monitoring/path-tests` → `list_path_tests` · gate: require_auth, require_feature_method(monitoring'
-- `POST /api/monitoring/path-tests/{test_id}/run` → `run_path_test_now` (admin_router) · gate: require_admin
-- `POST /api/monitoring/path-tests` → `create_path_test` (admin_router) · gate: require_admin
-- `PUT /api/monitoring/path-tests/{test_id}` → `update_path_test` (admin_router) · gate: require_admin
+- `DELETE /api/monitoring/path-tests/{test_id}` → `delete_path_test` (admin_router) · deps: `require_admin`
+- `GET /api/monitoring/path-tests/{test_id}/runs` → `list_path_test_runs` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/path-tests` → `list_path_tests` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/path-tests/{test_id}/run` → `run_path_test_now` (admin_router) · deps: `require_admin`
+- `POST /api/monitoring/path-tests` → `create_path_test` (admin_router) · deps: `require_admin`
+- `PUT /api/monitoring/path-tests/{test_id}` → `update_path_test` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/topology.py
 
-- `DELETE /api/admin/topology-stp-root-policies/{policy_id}` → `admin_delete_topology_stp_root_policy` (admin_router) · gate: require_admin
-- `DELETE /api/topology/positions` → `delete_topology_positions` · gate: require_auth, require_feature_method(topology'
-- `GET /api/admin/topology-discovery` → `admin_get_topology_discovery_config` (admin_router) · gate: require_admin
-- `GET /api/admin/topology-stp-discovery` → `admin_get_topology_stp_discovery_config` (admin_router) · gate: require_admin
-- `GET /api/admin/topology-stp-root-policies` → `admin_get_topology_stp_root_policies` (admin_router) · gate: require_admin
-- `GET /api/topology/changes` → `get_topology_changes` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/host/{host_id}` → `get_host_topology` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/overlay/status` → `topology_overlay_status` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/positions` → `get_topology_positions` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/search/hosts-by-vlan` → `search_hosts_by_vlan` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/stp/events` → `get_topology_stp_events` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/stp` → `get_topology_stp_state` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/utilization/stream` → `stream_topology_utilization` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology/utilization` → `get_topology_utilization` · gate: require_auth, require_feature_method(topology'
-- `GET /api/topology` → `get_topology` · gate: require_auth, require_feature_method(topology'
-- `POST /api/admin/topology-discovery/run-now` → `admin_run_topology_discovery_now` (admin_router) · gate: require_admin
-- `POST /api/admin/topology-stp-discovery/run-now` → `admin_run_topology_stp_discovery_now` (admin_router) · gate: require_admin
-- `POST /api/topology/changes/acknowledge` → `acknowledge_topology_changes` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/discover/stream` → `discover_topology_stream` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/discover/{group_id}/stream` → `discover_topology_for_group_stream` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/discover/{group_id}` → `discover_topology_for_group` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/discover` → `discover_topology_all` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/stp/discover` → `discover_topology_stp` · gate: require_auth, require_feature_method(topology'
-- `POST /api/topology/stp/events/acknowledge` → `acknowledge_topology_stp_events` · gate: require_auth, require_feature_method(topology'
-- `PUT /api/admin/topology-discovery` → `admin_update_topology_discovery_config` (admin_router) · gate: require_admin
-- `PUT /api/admin/topology-stp-discovery` → `admin_update_topology_stp_discovery_config` (admin_router) · gate: require_admin
-- `PUT /api/admin/topology-stp-root-policies` → `admin_upsert_topology_stp_root_policy` (admin_router) · gate: require_admin
-- `PUT /api/topology/positions` → `save_topology_positions` · gate: require_auth, require_feature_method(topology'
+- `DELETE /api/admin/topology-stp-root-policies/{policy_id}` → `admin_delete_topology_stp_root_policy` (admin_router) · deps: `require_admin`
+- `DELETE /api/topology/positions` → `delete_topology_positions` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/admin/topology-discovery` → `admin_get_topology_discovery_config` (admin_router) · deps: `require_admin`
+- `GET /api/admin/topology-stp-discovery` → `admin_get_topology_stp_discovery_config` (admin_router) · deps: `require_admin`
+- `GET /api/admin/topology-stp-root-policies` → `admin_get_topology_stp_root_policies` (admin_router) · deps: `require_admin`
+- `GET /api/topology/changes` → `get_topology_changes` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/host/{host_id}` → `get_host_topology` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/overlay/status` → `topology_overlay_status` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/positions` → `get_topology_positions` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/search/hosts-by-vlan` → `search_hosts_by_vlan` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/stp/events` → `get_topology_stp_events` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/stp` → `get_topology_stp_state` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/utilization/stream` → `stream_topology_utilization` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology/utilization` → `get_topology_utilization` · deps: `require_auth`, `require_feature_method('topology')`
+- `GET /api/topology` → `get_topology` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/admin/topology-discovery/run-now` → `admin_run_topology_discovery_now` (admin_router) · deps: `require_admin`
+- `POST /api/admin/topology-stp-discovery/run-now` → `admin_run_topology_stp_discovery_now` (admin_router) · deps: `require_admin`
+- `POST /api/topology/changes/acknowledge` → `acknowledge_topology_changes` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/discover/stream` → `discover_topology_stream` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/discover/{group_id}/stream` → `discover_topology_for_group_stream` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/discover/{group_id}` → `discover_topology_for_group` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/discover` → `discover_topology_all` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/stp/discover` → `discover_topology_stp` · deps: `require_auth`, `require_feature_method('topology')`
+- `POST /api/topology/stp/events/acknowledge` → `acknowledge_topology_stp_events` · deps: `require_auth`, `require_feature_method('topology')`
+- `PUT /api/admin/topology-discovery` → `admin_update_topology_discovery_config` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/topology-stp-discovery` → `admin_update_topology_stp_discovery_config` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/topology-stp-root-policies` → `admin_upsert_topology_stp_root_policy` (admin_router) · deps: `require_admin`
+- `PUT /api/topology/positions` → `save_topology_positions` · deps: `require_auth`, `require_feature_method('topology')`
 
 ## netcontrol/routes/wireless.py
 
-- `DELETE /api/monitoring/wireless/access-points/{ap_id}` → `wireless_ap_forget` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/monitoring/wireless/access-points/{ap_id}/history` → `wireless_ap_history` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/monitoring/wireless/hosts/{host_id}/access-points` → `wireless_host_access_points` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/monitoring/wireless` → `wireless_overview` · gate: require_auth, require_feature_method(monitoring'
+- `DELETE /api/monitoring/wireless/access-points/{ap_id}` → `wireless_ap_forget` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/wireless/access-points/{ap_id}/history` → `wireless_ap_history` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/wireless/hosts/{host_id}/access-points` → `wireless_host_access_points` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/wireless` → `wireless_overview` · deps: `require_auth`, `require_feature_method('monitoring')`

@@ -1,5 +1,12 @@
 # Plexus - Agent Context
 
+## Start here (all agents)
+- Open [agent-index/README.md](agent-index/README.md) for the area guide and [the skill and folder-rule catalog](agent-index/generated/skills.md) for the recipe. Read the matching folder rules before editing, even if your harness does not load `CLAUDE.md`. Skills are plain Markdown and do not require a plugin.
+- **Never commit or push.** The user reviews and commits. End a report of repo changes with a ready-to-use commit message.
+- **Close every task with next steps** (1 is always `commit staging`, then 3 ranked suggestions tied to the work, each accepted by its number) per [the proactive-next-steps skill](.claude/skills/proactive-next-steps/SKILL.md).
+- **Keep live environment data out of the repo**, including logs, fixtures, docs and commit messages; use invented identifiers, `example.com` and documentation address ranges. See [agent workflow](agent-index/agent-workflow.md) for the full rule.
+- If your harness supports delegation, workers inherit the same rules, receive a file scope and covering tests, and their changes need review. Claude-specific model and tool choices are in `CLAUDE.md`.
+
 ## Project Overview
 Plexus is a network automation platform built with FastAPI (Python) + a React/TypeScript SPA.
 It manages network device inventory, topology discovery, config management, monitoring,
@@ -16,7 +23,7 @@ and IOS-XE upgrades via SNMP, Netmiko, and Ansible.
 
 ## Key Patterns
 - All SQL uses parameterized queries (`?` placeholders, auto-converted to `$N` for Postgres)
-- Route modules use late-binding init functions (`init_jobs()`, `init_auth()`, etc.) to avoid circular imports
+- A few older route modules take helpers from `app.py` through late-binding init functions (`init_auth()`, `init_admin()`, `init_meraki_topology()`) to avoid circular imports; new modules gate at mount time instead
 - Frontend renders user data through React (JSX auto-escapes); avoid `dangerouslySetInnerHTML`
 - `{{secret.NAME}}` syntax in config templates resolves encrypted variables at job execution time
 - Secret values are redacted from job logs via one `SecretScrubber` per job (`routes/secret_resolver.py`, used by `_JobOutputScrubber` in `netcontrol/routes/jobs.py`)
@@ -87,12 +94,11 @@ vendors are Cisco, Cato, AWS and Azure; a gap there is a bug, not a backlog item
 - CI: GitHub Actions (`.github/workflows/ci.yml`)
 
 ## Agent Index
-- Start with `agent-index/README.md`: a short map that routes each kind of task to one area guide, plus generated maps of every API route (with its auth gate), table, source file and test file under `agent-index/generated/`, and each guide's headings with line ranges under `agent-index/generated/sections/`
+- Start with `agent-index/README.md`: a short map that routes each kind of task to one area guide, plus generated maps of built-in FastAPI routes (with declared dependencies), table definitions, source files and test files under `agent-index/generated/`, and each guide's headings with line ranges under `agent-index/generated/sections/`
 - Grep the generated maps instead of reading them whole
 - Check `agent-index/known-issues.md` (tracked bugs and stale docs) and `agent-index/generated/decisions.md` (deliberate choices) before reporting or "fixing" something
-- Folder rules live in a `CLAUDE.md` in each high-risk folder (`routes/migrations/`, `routes/db/`, `netcontrol/routes/`, `netcontrol/integrations/`, `netcontrol/drivers/`, `templates/playbooks/`, `netcontrol/static/frontend/`); step-by-step recipes are in `.claude/skills/*/SKILL.md`. Read the ones for the folder you change
-- `python tools/outline.py <file>` outlines a large file with line ranges; `python tools/verify.py` runs the CI checks covering the changed files
-- After adding, renaming or removing a file, route or table, run `python tools/build_agent_index.py` (CI runs `--check`); fix a hand-written guide in the same change when the change makes it wrong
+- `python tools/outline.py <file>` outlines a large file with line ranges. `python tools/verify.py --list` previews targeted checks; `--strict` fails if a planned check was skipped. Check `.github/workflows/ci.yml` for gates outside that plan.
+- After adding, renaming or removing a file, route, table or skill, or editing an indexed guide or skill trigger, run `python tools/build_agent_index.py` (CI runs `--check`); fix a hand-written guide in the same change when the change makes it wrong
 
 ## File Size Warning
 - `routes/database.py` is ~4,000 lines (most of it the base `SCHEMA`; queries live in `routes/db/*.py`) - use offset/limit when reading; `agent-index/generated/backend-files/` flags the other large files

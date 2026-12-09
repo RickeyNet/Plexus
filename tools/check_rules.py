@@ -26,6 +26,8 @@ message`` and the exit status is 1 when there is any. Rules:
   or a dotted ``module.name``) the Python and TypeScript code never uses.
   Placeholders (``<name>``), globs, git-ignored paths, commands, flags, URLs,
   ALL_CAPS words, plain snake_case words and struck-through ~~`names`~~ pass.
+- ``doc-link``: a relative inline Markdown link in an agent doc names no repo path.
+- ``skill-frontmatter`` / ``skill-ref``: invalid recipe metadata or a reference to a missing recipe.
 - ``doc-size``: an agent doc over its byte limit (LF line endings): root
   ``CLAUDE.md`` 4096, any other ``CLAUDE.md`` 2048, a ``SKILL.md`` 3072, an
   ``agent-index`` guide 20480.
@@ -51,8 +53,9 @@ from pathlib import Path
 from typing import NamedTuple
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "tools"))  # for outline when this file is imported, not run
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT)]  # also when this file is imported, not run
 
+from netcontrol.docs_catalog import EXTERNAL, LINK, resolve_repo_link  # noqa: E402
 from outline import mask  # noqa: E402
 
 DATABASE_PY = "routes/database.py"
@@ -279,7 +282,10 @@ def schema_columns(schema_sql: str) -> dict[str, set[str]]:
                 items.append(sql[start:index])
                 start = index + 1
         items.append(sql[start:end])
-        columns = tables.setdefault(match.group(1).lower(), set())
+        table = match.group(1).lower()
+        if table == _UNRESOLVED:
+            continue  # a migration f-string whose table name is not statically known
+        columns = tables.setdefault(table, set())
         for item in items:
             words = item.split()
             if words and words[0].upper() not in _CONSTRAINT_WORDS:
@@ -296,10 +302,9 @@ def _module_constants(tree: ast.Module) -> dict[str, object]:
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
             target, value = node.target, node.value
         if isinstance(target, ast.Name) and value is not None:
-            try:
-                consts[target.id] = ast.literal_eval(value)
-            except ValueError:
-                pass
+            literal = _literal(value, consts)
+            if literal is not None:
+                consts[target.id] = literal
     return consts
 
 
@@ -309,6 +314,12 @@ def _literal(node: ast.expr, consts: dict[str, object]) -> object:
     try:
         return ast.literal_eval(node)
     except ValueError:
+        # Keep static fields in a sequence even when its other fields are
+        # dynamic (e.g. a table name next to f-string column definitions).
+        if isinstance(node, ast.Tuple):
+            return tuple(_literal(item, consts) for item in node.elts)
+        if isinstance(node, ast.List):
+            return [_literal(item, consts) for item in node.elts]
         return None
 
 
@@ -360,7 +371,7 @@ def _render(node: ast.JoinedStr, scope: list[ast.stmt], consts: dict[str, object
             options.append([str(part.value)])
         elif isinstance(part, ast.FormattedValue):
             values = _values_of(part.value.id, scope, consts) if isinstance(part.value, ast.Name) else None
-            options.append([str(v) for v in values] if values else [_UNRESOLVED])
+            options.append([_UNRESOLVED if v is None else str(v) for v in values] if values else [_UNRESOLVED])
     return ["".join(combo) for combo in itertools.islice(itertools.product(*options), _MAX_RENDERINGS)]
 
 
@@ -450,7 +461,8 @@ def check_migrations(migrations: dict[str, str], schema_sql: str, legacy: range 
     return hits
 
 
-def _schema_sql(source: str) -> str:
+def schema_sql(source: str) -> str:
+    """The database module's base SCHEMA, without importing database code."""
     for node in ast.parse(source).body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "SCHEMA" for t in node.targets):
             value = ast.literal_eval(node.value)
@@ -472,6 +484,9 @@ GUIDE_LIMIT = 20480
 _FENCE_RE = re.compile(r"[ \t]{0,3}(```|~~~)")
 _TICK_RE = re.compile(r"(`+)(.+?)(?<!`)\1(?!`)")
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
+_SKILL_PATH_RE = re.compile(r"\.claude/skills/([^/]+)/SKILL\.md")
+_SKILL_SLUG = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
+_SKILL_REF_RE = re.compile(rf"(?<![\w/-])({_SKILL_SLUG})`?\s+skill\b", re.IGNORECASE)
 _FILE_EXT_RE = re.compile(
     r"\.(?:py|pyi|ts|tsx|js|mjs|cjs|jsx|md|json|ya?ml|toml|txt|css|sh|ps1|ini|cfg|html|j2|sql|lock|csv|xlsx)$"
 )
@@ -496,13 +511,9 @@ class DocToken(NamedTuple):
     struck: bool  # written ~~`like this`~~: a name that is gone on purpose
 
 
-def backtick_tokens(text: str) -> list[DocToken]:
-    """Every inline code span of a Markdown text outside fenced blocks and HTML comments.
-
-    Shared by the ``doc-name`` rule and ``tools/verify.py`` (docs that name a changed file).
-    """
+def doc_lines(text: str) -> Iterator[tuple[int, str]]:
+    """Numbered Markdown lines, outside fences and with HTML comments blanked out."""
     text = _HTML_COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group()), text)
-    tokens: list[DocToken] = []
     fence = ""
     for number, line in enumerate(text.split("\n"), 1):
         opened = _FENCE_RE.match(line)
@@ -513,6 +524,13 @@ def backtick_tokens(text: str) -> list[DocToken]:
         if opened:
             fence = opened.group(1)
             continue
+        yield number, line
+
+
+def backtick_tokens(text: str) -> list[DocToken]:
+    """Inline code spans, shared by ``doc-name`` and ``tools/verify.py``."""
+    tokens: list[DocToken] = []
+    for number, line in doc_lines(text):
         for match in _TICK_RE.finditer(line):
             token = match.group(2).strip()
             if token:
@@ -529,7 +547,7 @@ def doc_files(paths: Iterable[str]) -> list[str]:
         if (
             (path.startswith("agent-index/") and path.endswith(".md") and not path.startswith(GENERATED_DIR))
             or name == "CLAUDE.md"
-            or re.fullmatch(r"\.claude/skills/[^/]+/SKILL\.md", path)
+            or _SKILL_PATH_RE.fullmatch(path)
             or path == "AGENTS.md"
         ):
             docs.append(path)
@@ -728,6 +746,57 @@ def check_doc_names(path: str, text: str, known: Known) -> list[Hit]:
     return hits
 
 
+def check_doc_links(path: str, text: str, known: Known) -> list[Hit]:
+    """Check relative inline link destinations, not external URLs or fragment IDs."""
+    hits = []
+    for number, line in doc_lines(text):
+        for match in LINK.finditer(_TICK_RE.sub("", line)):
+            # Ignore link labels; these may contain code spans. Check the destination only.
+            dest = match[1].partition("#")[0]
+            if dest and not EXTERNAL.match(dest) and resolve_repo_link(dest, path) not in known.paths:
+                hits.append(Hit(path, number, "doc-link", f"link to missing repo path {match[1]!r}"))
+    return hits
+
+
+def skill_name(path: str) -> str | None:
+    match = _SKILL_PATH_RE.fullmatch(path)
+    return match[1] if match else None
+
+
+def skill_description(path: str, text: str) -> str:
+    """Read the repo's flat skill frontmatter, raising on an invalid name or description."""
+    name = skill_name(path)
+    lines = text.splitlines()
+    if not lines or lines[0] != "---" or "---" not in lines[1:]:
+        raise ValueError("expected opening and closing --- for skill frontmatter")
+    fields: dict[str, str] = {}
+    for line in lines[1 : lines.index("---", 1)]:
+        key, sep, value = line.partition(": ")
+        if not sep or key not in {"name", "description"} or key in fields:
+            raise ValueError("expected one name and one single-line description")
+        fields[key] = value.strip()
+    if not name or not re.fullmatch(_SKILL_SLUG, name) or fields.get("name") != name:
+        raise ValueError("skill name must match its lowercase kebab-case folder")
+    description = fields.get("description", "")
+    if not description or description[0] in "|>!&*[]{}#'\"%@`" or re.search(r"\s#|:\s|:$", description):
+        raise ValueError("expected a non-empty plain single-line description")
+    return description
+
+
+def check_skills(path: str, text: str, names: set[str]) -> list[Hit]:
+    hits = []
+    if skill_name(path) is not None:
+        try:
+            skill_description(path, text)
+        except ValueError as exc:
+            hits.append(Hit(path, 1, "skill-frontmatter", str(exc)))
+    for number, line in doc_lines(text):
+        for match in _SKILL_REF_RE.finditer(line):
+            if match[1] not in names:
+                hits.append(Hit(path, number, "skill-ref", f"no recipe named {match[1]!r}"))
+    return hits
+
+
 def doc_size_limit(path: str) -> int | None:
     name = path.rsplit("/", 1)[-1]
     if path == "CLAUDE.md":
@@ -768,14 +837,17 @@ def run() -> list[Hit]:
         for path, source in sources.items()
         if path.startswith(MIGRATIONS_DIR) and re.match(r"\d+_", Path(path).name)
     }
-    hits += check_migrations(migrations, _schema_sql(sources[DATABASE_PY]))
+    hits += check_migrations(migrations, schema_sql(sources[DATABASE_PY]))
     files = tracked()
     docs = doc_files(files)
     if docs:
         known = known_names(files)
+        skills = {name for path in docs if (name := skill_name(path)) is not None}
         for path in docs:
             sources[path] = _read(path)
             hits += check_doc_names(path, sources[path], known)
+            hits += check_doc_links(path, sources[path], known)
+            hits += check_skills(path, sources[path], skills)
             hits += check_doc_size(path, sources[path])
     return [hit for hit in hits if not allowed(sources[hit.path].splitlines(), hit.line, hit.rule)]
 

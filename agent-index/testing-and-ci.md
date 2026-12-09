@@ -65,8 +65,11 @@ each other's databases mid-test (masses of asyncpg errors).
 2. Names follow features, not modules: `netcontrol/routes/config_backups.py` → `tests/test_config_backups_api.py`,
    `tests/test_config_backup_search.py`, `tests/test_config_backup_secrets.py`. Grep for the import too:
    `grep -l "routes.config_backups\|config_backups import" tests/*.py`.
-3. `tools/coverage_gate.py` comments often name the test file for a module.
-4. Cross-cutting: `tests/test_schema_index_order.py` (base schema vs migrations), and
+3. For IPAM, Software, DCIM or Circuits, [feature lookup](generated/feature-lookup.md) joins selected UI actions,
+   endpoints and explicit test candidates. `verify.py` adds those backend candidates and labels them
+   separately from reference and filename matches.
+4. `tools/coverage_gate.py` comments often name the test file for a module.
+5. Cross-cutting: `tests/test_schema_index_order.py` (base schema vs migrations), and
    `tests/test_build_wiki.py`, `tests/test_help_docs.py`, `tests/test_aws_services.py` (read docs / frontend).
 
 ### Running tests
@@ -121,8 +124,8 @@ schema needs no `CREATE EXTENSION`.
 - `frontend=true` if any file is under `netcontrol/static/frontend/`.
 - `backend=true` if any file is **outside** the frontend **and not `*.md`**.
 - Both true if `.github/workflows/ci.yml` itself changed, or there is no usable base commit.
-- So a Markdown-only change runs only setup, the wiki and agent index checks and three doc-reading tests in
-  `build-test`; frontend-only adds the `frontend` job.
+- A Markdown-only change runs setup, the wiki and agent index checks and the index/docs/frontend source tests in
+  `build-test`, plus the repo rule check for agent docs. Frontend-only also runs the `frontend` job.
 
 ### `ci.yml` jobs and steps
 
@@ -150,7 +153,7 @@ schema needs no `CREATE EXTENSION`.
 | Size Postgres | backend | `ALTER SYSTEM SET max_locks_per_transaction = 1024`, `max_connections = 300`, restart |
 | Tests + coverage | backend | `pytest -n auto --cov=netcontrol --cov=routes --cov-report=term-missing --cov-report=json:coverage.json --cov-fail-under=30` |
 | Critical module gate | backend | `python tools/coverage_gate.py coverage.json` |
-| Doc-reading tests | **not** backend | `pytest tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
+| Index, docs and frontend source tests | **not** backend | `pytest tests/test_build_agent_index.py tests/test_check_rules.py tests/test_build_wiki.py tests/test_help_docs.py tests/test_aws_services.py` |
 | **frontend** (if frontend; Node 26; cwd `netcontrol/static/frontend`) | | `npm ci`; `npm run audit:gate` (`node scripts/audit-gate.mjs --audit-level=high`, minus `audit-allowlist.json`); `npm run lint`; `npm run typecheck`; `npm test`; `npm run build` (`tsc --noEmit && vite build && vite build -c vite.viewer.config.ts`) |
 | **publish-edge** | push to main, nothing failed/cancelled | amd64 image, `INSTALL_CLOUD_SDKS=true`, `PLEXUS_VERSION=<_FALLBACK_VERSION>+edge.<sha12>`, tags `:edge`, `:sha-<sha12>` on GHCR |
 
@@ -189,7 +192,8 @@ Start with `python tools/verify.py`: ruff on the changed Python files,
 modules (skipped without `PLEXUS_TEST_PG_URL`), frontend lint, typecheck and
 `vitest related`, the wiki and rule checks, and an agent index rebuild (it
 rewrites `agent-index/generated/`; CI runs `--check`). `--list` shows the plan,
-`--full` adds `npm run build`. Test selection is a heuristic: a module imported
+`--full` adds `npm run build`, and `--strict` exits nonzero if any planned step is skipped.
+A strict pass is not a full CI pass. Test selection is a heuristic: a module imported
 by many tests (`routes.database`, `conftest.py`) is left to CI, and a test that
 reaches the module only through the API can be missed; add those by name. The
 table covers what it does not (bandit, coverage gates).

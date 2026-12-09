@@ -2,7 +2,7 @@
 
 # Test files: platform
 
-Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, pytest on Postgres) by the area they cover, and frontend tests (vitest). Run only the files that cover a change.
+Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## tests/
 
@@ -10,8 +10,11 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `pg_raw.py`: Raw asyncpg access to the per-test Postgres database, bypassing the app facade.
 - `query_counter.py`: Count the SQL statements the app sends to the database.
 - `shell_harness.py`: Running the deploy scripts (bash) from the tests, on Linux and Windows.
+- `test_agent_index_hooks.py`: Check the hook-endpoints map: URL evaluation on small samples, and the real map against registered routes.
+- `test_agent_index_runtime.py`: Check the feature-key and background-loop maps of the agent index against source.
 - `test_batched_writes.py`: Bulk writes that used to run a statement per row (performance audit, batch 2): DHCP snapshots, interface addresses, host graphs from templa…
 - `test_bounded_map.py`: The size-capped tracker maps (login lockout, API rate limits, MCP throttle).
+- `test_build_agent_index.py`: Check agent-index content against registered routes and source, not just freshness.
 - `test_build_wiki.py`: Tests for tools/build_wiki.py, the GitHub wiki generator.
 - `test_check_rules.py`: tools/check_rules.py: each repo rule on small samples, and the repo itself clean.
 - `test_client_cache.py`: Bounded client caches (``netcontrol.client_cache``) and the cloud SDK sessions built on them (``netcontrol.cloud_sdk``).
@@ -40,6 +43,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_stage_tool.py`: tools/stage.py: batch staging on throwaway git repos (never the real one).
 - `test_task_supervision.py`: Fire-and-forget tasks (``netcontrol.task_supervision.supervise_task``).
 - `test_tool_history.py`: Tool history: each user's last Path Mode traces, reachability sweeps and summaries (``netcontrol.routes.tool_history``, ``routes.db.tool_hi…
+- `test_verify.py`: Targeted verification: explain candidates and report skipped planned checks.
 - `test_week2_app.py`: defines DummyRequest, test_validate_startup_config_requires_token, test_extract_api_token_prefers_x_api_token_header, test_extract_api_token_uses_bearer_fallback
 - `test_week3_release.py`: defines test_fastapi_metadata_uses_shared_app_version
 - `test_week5_reliability.py`: Week 5 - Reliability and Observability tests.

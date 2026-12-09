@@ -191,7 +191,7 @@ def page_title(name: str) -> str:
     return name.replace("-", " ")
 
 
-def _resolve(target: str, source: str) -> str:
+def resolve_repo_link(target: str, source: str) -> str:
     """Repo-relative path a link in ``source`` points at ("" if outside)."""
     if target.startswith("/"):
         path = posixpath.normpath(target.lstrip("/"))
@@ -239,7 +239,7 @@ def rewrite_links(
         if EXTERNAL.match(target) or target.startswith("#"):
             return match.group(0)
         path_part, _, anchor = target.partition("#")
-        path = _resolve(path_part, source)
+        path = resolve_repo_link(path_part, source)
         suffix = f"#{anchor}" if anchor else ""
         if path in pages:
             return f"]({page_link(pages[path])}{suffix}{title})"

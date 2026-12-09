@@ -2,120 +2,120 @@
 
 # API routes: metrics-and-reports
 
-Metrics engine, graph templates, CDEF, dashboards, reports. Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself.
+Metrics engine, graph templates, CDEF, dashboards, reports. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/cdef_engine.py
 
-- `DELETE /api/cdefs/{cdef_id}` → `delete_cdef` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/data-sources/{ds_id}` → `delete_data_source` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/cdefs/{cdef_id}` → `get_cdef` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/cdefs` → `list_cdefs` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/hosts/{host_id}/data-sources` → `list_data_sources` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/cdefs/evaluate` → `evaluate_cdef` (read_router) · gate: require_auth, require_feature(graph-templates'
-- `POST /api/cdefs` → `create_cdef` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/hosts/{host_id}/data-sources/discover` → `discover_data_sources` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/cdefs/{cdef_id}` → `update_cdef` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/data-sources/{ds_id}` → `update_data_source` · gate: require_auth, require_feature_method(graph-templates'
+- `DELETE /api/cdefs/{cdef_id}` → `delete_cdef` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/data-sources/{ds_id}` → `delete_data_source` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/cdefs/{cdef_id}` → `get_cdef` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/cdefs` → `list_cdefs` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/hosts/{host_id}/data-sources` → `list_data_sources` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/cdefs/evaluate` → `evaluate_cdef` (read_router) · deps: `require_auth`, `require_feature('graph-templates')`
+- `POST /api/cdefs` → `create_cdef` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/hosts/{host_id}/data-sources/discover` → `discover_data_sources` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/cdefs/{cdef_id}` → `update_cdef` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/data-sources/{ds_id}` → `update_data_source` · deps: `require_auth`, `require_feature_method('graph-templates')`
 
 ## netcontrol/routes/dashboards.py
 
-- `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` → `delete_panel_api` · gate: require_auth, require_feature(dashboard'
-- `DELETE /api/dashboards/{dashboard_id}` → `delete_dashboard_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/annotations` → `get_annotations_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/dashboard/checks` → `dashboard_checks_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/dashboard/top-interface-errors` → `dashboard_top_interface_errors_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/dashboard/top-interfaces` → `dashboard_top_interfaces_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/dashboards/{dashboard_id}` → `get_dashboard_api` · gate: require_auth, require_feature(dashboard'
-- `GET /api/dashboards` → `list_dashboards_api` · gate: require_auth, require_feature(dashboard'
-- `POST /api/dashboards/{dashboard_id}/panels` → `create_panel_api` · gate: require_auth, require_feature(dashboard'
-- `POST /api/dashboards` → `create_dashboard_api` · gate: require_auth, require_feature(dashboard'
-- `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` → `update_panel_api` · gate: require_auth, require_feature(dashboard'
-- `PUT /api/dashboards/{dashboard_id}` → `update_dashboard_api` · gate: require_auth, require_feature(dashboard'
+- `DELETE /api/dashboards/{dashboard_id}/panels/{panel_id}` → `delete_panel_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `DELETE /api/dashboards/{dashboard_id}` → `delete_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/annotations` → `get_annotations_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/checks` → `dashboard_checks_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interface-errors` → `dashboard_top_interface_errors_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboard/top-interfaces` → `dashboard_top_interfaces_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboards/{dashboard_id}` → `get_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `GET /api/dashboards` → `list_dashboards_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `POST /api/dashboards/{dashboard_id}/panels` → `create_panel_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `POST /api/dashboards` → `create_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `PUT /api/dashboards/{dashboard_id}/panels/{panel_id}` → `update_panel_api` · deps: `require_auth`, `require_feature('dashboard')`
+- `PUT /api/dashboards/{dashboard_id}` → `update_dashboard_api` · deps: `require_auth`, `require_feature('dashboard')`
 
 ## netcontrol/routes/graph_templates.py
 
-- `DELETE /api/data-source-profiles/{profile_id}` → `delete_data_source_profile_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/graph-templates/{template_id}/items/{item_id}` → `delete_graph_template_item_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/graph-templates/{template_id}` → `delete_graph_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/graph-trees/{tree_id}/nodes/{node_id}` → `delete_graph_tree_node_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/graph-trees/{tree_id}` → `delete_graph_tree_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/host-graphs/{host_graph_id}` → `delete_host_graph_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` → `unlink_graph_from_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `DELETE /api/host-templates/{template_id}` → `delete_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/data-source-profiles/{profile_id}` → `get_data_source_profile_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/data-source-profiles` → `list_data_source_profiles_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/graph-templates/{template_id}` → `get_graph_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/graph-templates` → `list_graph_templates_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/graph-trees/{tree_id}` → `get_graph_tree_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/graph-trees` → `list_graph_trees_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/host-graphs/{host_graph_id}` → `get_host_graph_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/host-graphs` → `list_host_graphs_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/host-templates/{template_id}` → `get_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `GET /api/host-templates` → `list_host_templates_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/data-source-profiles` → `create_data_source_profile_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/graph-templates/{template_id}/items` → `create_graph_template_item_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/graph-templates` → `create_graph_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/graph-trees/{tree_id}/nodes` → `create_graph_tree_node_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/graph-trees` → `create_graph_tree_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/host-graphs` → `create_host_graph_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` → `link_graph_to_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/host-templates` → `create_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `POST /api/hosts/{host_id}/apply-graph-templates` → `apply_templates_to_host_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/data-source-profiles/{profile_id}` → `update_data_source_profile_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/graph-templates/{template_id}/items/{item_id}` → `update_graph_template_item_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/graph-templates/{template_id}` → `update_graph_template_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/graph-trees/{tree_id}/nodes/{node_id}` → `update_graph_tree_node_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/graph-trees/{tree_id}` → `update_graph_tree_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/host-graphs/{host_graph_id}` → `update_host_graph_api` · gate: require_auth, require_feature_method(graph-templates'
-- `PUT /api/host-templates/{template_id}` → `update_host_template_api` · gate: require_auth, require_feature_method(graph-templates'
+- `DELETE /api/data-source-profiles/{profile_id}` → `delete_data_source_profile_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/graph-templates/{template_id}/items/{item_id}` → `delete_graph_template_item_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/graph-templates/{template_id}` → `delete_graph_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/graph-trees/{tree_id}/nodes/{node_id}` → `delete_graph_tree_node_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/graph-trees/{tree_id}` → `delete_graph_tree_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/host-graphs/{host_graph_id}` → `delete_host_graph_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/host-templates/{template_id}/graph-templates/{graph_template_id}` → `unlink_graph_from_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `DELETE /api/host-templates/{template_id}` → `delete_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/data-source-profiles/{profile_id}` → `get_data_source_profile_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/data-source-profiles` → `list_data_source_profiles_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/graph-templates/{template_id}` → `get_graph_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/graph-templates` → `list_graph_templates_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/graph-trees/{tree_id}` → `get_graph_tree_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/graph-trees` → `list_graph_trees_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/host-graphs/{host_graph_id}` → `get_host_graph_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/host-graphs` → `list_host_graphs_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/host-templates/{template_id}` → `get_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `GET /api/host-templates` → `list_host_templates_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/data-source-profiles` → `create_data_source_profile_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/graph-templates/{template_id}/items` → `create_graph_template_item_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/graph-templates` → `create_graph_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/graph-trees/{tree_id}/nodes` → `create_graph_tree_node_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/graph-trees` → `create_graph_tree_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/host-graphs` → `create_host_graph_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/host-templates/{template_id}/graph-templates/{graph_template_id}` → `link_graph_to_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/host-templates` → `create_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `POST /api/hosts/{host_id}/apply-graph-templates` → `apply_templates_to_host_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/data-source-profiles/{profile_id}` → `update_data_source_profile_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/graph-templates/{template_id}/items/{item_id}` → `update_graph_template_item_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/graph-templates/{template_id}` → `update_graph_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/graph-trees/{tree_id}/nodes/{node_id}` → `update_graph_tree_node_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/graph-trees/{tree_id}` → `update_graph_tree_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/host-graphs/{host_graph_id}` → `update_host_graph_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
+- `PUT /api/host-templates/{template_id}` → `update_host_template_api` · deps: `require_auth`, `require_feature_method('graph-templates')`
 
 ## netcontrol/routes/metrics_engine.py
 
-- `DELETE /api/admin/metrics/receivers/tls` → `admin_delete_syslog_tls` (admin_router) · gate: require_admin
-- `DELETE /api/metrics/vendor-oids/{entry_id}` → `vendor_oids_delete` (admin_router) · gate: require_admin
-- `GET /api/admin/metrics/receivers/config` → `admin_get_event_receiver_config` (admin_router) · gate: require_admin
-- `GET /api/admin/metrics/receivers/tls` → `admin_get_syslog_tls` (admin_router) · gate: require_admin
-- `GET /api/metrics/capacity-planning` → `capacity_planning` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/metrics/events` → `trap_syslog_events` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/metrics/interfaces/{host_id}` → `interface_timeseries` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/metrics/names` → `metrics_names` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/metrics/query` → `metrics_query` · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/metrics/vendor-oids` → `vendor_oids_list` · gate: require_auth, require_feature_method(monitoring'
-- `POST /api/admin/metrics/receivers/start` → `admin_start_receivers` (admin_router) · gate: require_admin
-- `POST /api/admin/metrics/receivers/stop` → `admin_stop_receivers` (admin_router) · gate: require_admin
-- `POST /api/admin/metrics/receivers/tls/generate` → `admin_generate_syslog_tls` (admin_router) · gate: require_admin
-- `POST /api/admin/metrics/retention-cleanup` → `admin_retention_cleanup` (admin_router) · gate: require_admin
-- `POST /api/admin/metrics/rollup/daily` → `admin_trigger_daily_rollup` (admin_router) · gate: require_admin
-- `POST /api/admin/metrics/rollup/hourly` → `admin_trigger_hourly_rollup` (admin_router) · gate: require_admin
-- `POST /api/metrics/vendor-oids` → `vendor_oids_create` (admin_router) · gate: require_admin
-- `PUT /api/admin/metrics/receivers/config` → `admin_update_event_receiver_config` (admin_router) · gate: require_admin
-- `PUT /api/admin/metrics/receivers/tls` → `admin_update_syslog_tls` (admin_router) · gate: require_admin
+- `DELETE /api/admin/metrics/receivers/tls` → `admin_delete_syslog_tls` (admin_router) · deps: `require_admin`
+- `DELETE /api/metrics/vendor-oids/{entry_id}` → `vendor_oids_delete` (admin_router) · deps: `require_admin`
+- `GET /api/admin/metrics/receivers/config` → `admin_get_event_receiver_config` (admin_router) · deps: `require_admin`
+- `GET /api/admin/metrics/receivers/tls` → `admin_get_syslog_tls` (admin_router) · deps: `require_admin`
+- `GET /api/metrics/capacity-planning` → `capacity_planning` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/events` → `trap_syslog_events` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/interfaces/{host_id}` → `interface_timeseries` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/names` → `metrics_names` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/query` → `metrics_query` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/metrics/vendor-oids` → `vendor_oids_list` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/admin/metrics/receivers/start` → `admin_start_receivers` (admin_router) · deps: `require_admin`
+- `POST /api/admin/metrics/receivers/stop` → `admin_stop_receivers` (admin_router) · deps: `require_admin`
+- `POST /api/admin/metrics/receivers/tls/generate` → `admin_generate_syslog_tls` (admin_router) · deps: `require_admin`
+- `POST /api/admin/metrics/retention-cleanup` → `admin_retention_cleanup` (admin_router) · deps: `require_admin`
+- `POST /api/admin/metrics/rollup/daily` → `admin_trigger_daily_rollup` (admin_router) · deps: `require_admin`
+- `POST /api/admin/metrics/rollup/hourly` → `admin_trigger_hourly_rollup` (admin_router) · deps: `require_admin`
+- `POST /api/metrics/vendor-oids` → `vendor_oids_create` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/metrics/receivers/config` → `admin_update_event_receiver_config` (admin_router) · deps: `require_admin`
+- `PUT /api/admin/metrics/receivers/tls` → `admin_update_syslog_tls` (admin_router) · deps: `require_admin`
 
 ## netcontrol/routes/reporting.py
 
-- `DELETE /api/oid-profiles/{profile_id}` → `delete_oid_profile` (oid_profiles_admin_router) · gate: require_admin
-- `DELETE /api/reports/{report_id}` → `delete_report` · gate: require_auth, require_feature(reports'
-- `GET /api/oid-profiles/{profile_id}` → `get_oid_profile` (oid_profiles_router) · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/oid-profiles` → `list_oid_profiles` (oid_profiles_router) · gate: require_auth, require_feature_method(monitoring'
-- `GET /api/reports/artifacts/{artifact_id}` → `download_report_artifact` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/availability` → `export_availability_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/compliance` → `export_compliance_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/interface` → `export_interface_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/ipam_forecast.pdf` → `export_ipam_forecast_pdf` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/ipam_forecast` → `export_ipam_forecast_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/ipam_history` → `export_ipam_history_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/ipam_utilization.pdf` → `export_ipam_utilization_pdf` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/ipam_utilization` → `export_ipam_utilization_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/network_documentation.drawio` → `export_network_documentation_drawio` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/network_documentation.pdf` → `export_network_documentation_pdf` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/network_documentation.svg` → `export_network_documentation_svg` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/export/network_documentation` → `export_network_documentation_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/runs/{run_id}/artifacts` → `list_report_run_artifacts` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/runs/{run_id}/csv` → `export_report_run_csv` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/runs/{run_id}` → `get_report_run_detail` · gate: require_auth, require_feature(reports'
-- `GET /api/reports/runs` → `list_report_runs` · gate: require_auth, require_feature(reports'
-- `GET /api/reports` → `list_reports` · gate: require_auth, require_feature(reports'
-- `POST /api/oid-profiles` → `create_oid_profile` (oid_profiles_admin_router) · gate: require_admin
-- `POST /api/reports/generate` → `generate_report` · gate: require_auth, require_feature(reports'
-- `POST /api/reports` → `create_report` · gate: require_auth, require_feature(reports'
-- `PUT /api/oid-profiles/{profile_id}` → `update_oid_profile` (oid_profiles_admin_router) · gate: require_admin
+- `DELETE /api/oid-profiles/{profile_id}` → `delete_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
+- `DELETE /api/reports/{report_id}` → `delete_report` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/oid-profiles/{profile_id}` → `get_oid_profile` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/oid-profiles` → `list_oid_profiles` (oid_profiles_router) · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/reports/artifacts/{artifact_id}` → `download_report_artifact` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/availability` → `export_availability_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/compliance` → `export_compliance_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/interface` → `export_interface_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/ipam_forecast.pdf` → `export_ipam_forecast_pdf` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/ipam_forecast` → `export_ipam_forecast_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/ipam_history` → `export_ipam_history_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/ipam_utilization.pdf` → `export_ipam_utilization_pdf` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/ipam_utilization` → `export_ipam_utilization_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/network_documentation.drawio` → `export_network_documentation_drawio` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/network_documentation.pdf` → `export_network_documentation_pdf` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/network_documentation.svg` → `export_network_documentation_svg` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/export/network_documentation` → `export_network_documentation_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/runs/{run_id}/artifacts` → `list_report_run_artifacts` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/runs/{run_id}/csv` → `export_report_run_csv` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/runs/{run_id}` → `get_report_run_detail` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports/runs` → `list_report_runs` · deps: `require_auth`, `require_feature('reports')`
+- `GET /api/reports` → `list_reports` · deps: `require_auth`, `require_feature('reports')`
+- `POST /api/oid-profiles` → `create_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`
+- `POST /api/reports/generate` → `generate_report` · deps: `require_auth`, `require_feature('reports')`
+- `POST /api/reports` → `create_report` · deps: `require_auth`, `require_feature('reports')`
+- `PUT /api/oid-profiles/{profile_id}` → `update_oid_profile` (oid_profiles_admin_router) · deps: `require_admin`

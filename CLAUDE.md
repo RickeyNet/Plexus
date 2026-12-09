@@ -1,19 +1,19 @@
 # Claude Code Project Rules
 
-Short forms. The full text and reasons: `agent-index/agent-workflow.md`.
+Shared rules for all agents: `AGENTS.md`. Details: `agent-index/agent-workflow.md`.
 
 ## Agent index
 
 - **Start at `agent-index/README.md`.** It routes each task to one guide and
-  to generated maps (routes with auth gates, tables, files, tests). Grep
+  to generated maps (routes with declared dependencies, tables, files, tests). Grep
   `agent-index/generated/` instead of opening files; read guides and big files
   by section (`agent-index/generated/sections/`, `python tools/outline.py <file>`).
 - **Check what is known** before "fixing": `agent-index/known-issues.md` and
   `agent-index/generated/decisions.md`.
-- Folder `CLAUDE.md` files (rules) and `.claude/skills/` (change recipes) load
-  on their own.
-- **Verify** with `python tools/verify.py`: the CI checks for the changed
-  files, an index rebuild, and the docs that name them.
+- Use `agent-index/generated/skills.md` for task triggers, recipes and folder
+  rules; read matching files even when not auto-loaded.
+- **Verify** with `python tools/verify.py --strict`: targeted checks, an index
+  rebuild, and the docs that name changed files. Read CI for other gates.
 - **Keep it true.** After adding, renaming or removing a file, route or table,
   or editing a guide, rebuild the index (`verify.py` does it). A change that makes a guide, folder
   rule or skill wrong fixes it in the same change. A user's correction on a repo
@@ -22,9 +22,9 @@ Short forms. The full text and reasons: `agent-index/agent-workflow.md`.
 
 ## Git
 
-- **Never `git commit` or `git push`**, even when asked to "finish up" or "ship
-  it"; the user commits. End every report of a repo change with a commit
-  message in a code block.
+- Follow `AGENTS.md`: never `git commit` or `git push`; the user commits.
+  End every report of a repo change with a commit message in a code block.
+- Every final report ends with ranked next steps per the proactive-next-steps skill.
 
 ## Workers
 

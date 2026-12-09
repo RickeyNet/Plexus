@@ -4,18 +4,18 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Testing and CI: line 1, 216 lines, 18.0 KB
-- Backend test suite (`tests/`): line 7, 98 lines, 7.0 KB
+- Testing and CI: line 1, 220 lines, 18.5 KB
+- Backend test suite (`tests/`): line 7, 101 lines, 7.3 KB
   - How `tests/conftest.py` builds the database: line 16, 23 lines, 1.9 KB
   - Test style and reusable helpers: line 39, 22 lines, 1.9 KB
-  - Finding the tests that cover a module: line 61, 11 lines, 0.8 KB
-  - Running tests: line 72, 17 lines, 1.0 KB
-  - A scratch Postgres: line 89, 16 lines, 0.7 KB
-- CI (`.github/workflows/`): line 105, 80 lines, 7.5 KB
-  - Workflows and triggers: line 107, 10 lines, 1.4 KB
-  - Change classification (`ci.yml` job `changes`): line 117, 10 lines, 0.5 KB
-  - `ci.yml` jobs and steps: line 127, 30 lines, 3.4 KB
-  - Gates in detail: line 157, 20 lines, 1.7 KB
-  - Reproducing CI from a dev box: line 177, 8 lines, 0.5 KB
-- Before you report a change, run…: line 185, 22 lines, 2.6 KB
-- Gotchas: line 207, 10 lines, 0.7 KB
+  - Finding the tests that cover a module: line 61, 14 lines, 1.0 KB
+  - Running tests: line 75, 17 lines, 1.0 KB
+  - A scratch Postgres: line 92, 16 lines, 0.7 KB
+- CI (`.github/workflows/`): line 108, 80 lines, 7.6 KB
+  - Workflows and triggers: line 110, 10 lines, 1.4 KB
+  - Change classification (`ci.yml` job `changes`): line 120, 10 lines, 0.6 KB
+  - `ci.yml` jobs and steps: line 130, 30 lines, 3.5 KB
+  - Gates in detail: line 160, 20 lines, 1.7 KB
+  - Reproducing CI from a dev box: line 180, 8 lines, 0.5 KB
+- Before you report a change, run…: line 188, 23 lines, 2.7 KB
+- Gotchas: line 211, 10 lines, 0.7 KB

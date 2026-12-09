@@ -1,8 +1,8 @@
 # Conventions and gotchas
 
 Read this before your first edit in a session. These are the repository's
-rules (from `CLAUDE.md` and `AGENTS.md`) and the mistakes that cost agents
-the most time. `CLAUDE.md` wins on any conflict.
+rules and the mistakes that cost agents the most time. `AGENTS.md` is the
+common entry point; Claude-specific tooling rules live in `CLAUDE.md`.
 
 ## Rules
 
@@ -11,7 +11,7 @@ the most time. `CLAUDE.md` wins on any conflict.
 | Never commit | No `git commit` / `git push`. End your report with a ready commit message in a code block. |
 | No live environment data | Code, tests, fixtures, docs, comments and commit messages hold no real hostnames, IPs, company, user, account or resource names. Use invented names, `example.com` and `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`, `2001:db8::/32`. Grep your changed files for live identifiers you saw before reporting. |
 | Reuse before writing | Grep `netcontrol/`, `routes/`, `templates/` and frontend `src/` (or `generated/*-files/`) for an existing helper first. Shared logic lives in one module and is imported. |
-| Verify the way CI does | `python tools/verify.py` runs the CI commands that cover the changed files, with CI's flags (details: [testing-and-ci.md](testing-and-ci.md)). The full suite is CI's job. |
+| Verify the way CI does | `python tools/verify.py --strict` runs targeted checks and fails for skipped planned checks. Use the CI workflow for gates outside that plan (details: [testing-and-ci.md](testing-and-ci.md)). |
 | New things update CI | A new dependency, service, tool or code area updates `.github/workflows/ci.yml`, the requirements/lock files and `tools/coverage_gate.py` in the same change. |
 | Vendor parity | Monitoring, SLA, software and integration changes meet the bar in `AGENTS.md` and keep `docs/vendor-monitoring-coverage.md` true. See [backend/integrations.md](backend/integrations.md). |
 | Changelog | A user-visible change adds an entry under Unreleased in `CHANGELOG.md`. Feature docs in `docs/` change with the feature. |
@@ -46,14 +46,20 @@ and `AGENTS.md`; `tools/check_rules.py` checks them.
   as `auth.json` are not checked. Write placeholders as `<name>`; strike a name
   gone on purpose (~~`old`~~); a real exception takes
   `<!-- rules: allow doc-name -- reason -->` on its line or the line above.
+- **`doc-link`:** a relative inline Markdown link must resolve to a repo path;
+  URL and fragment checks are out of scope.
+- **Skills:** start each `SKILL.md` with `---`, one `name:` matching the lowercase
+  kebab-case folder and one plain single-line `description:` used as the trigger,
+  then `---`. A reference to a named repo skill must resolve (`skill-frontmatter`,
+  `skill-ref`). Prefer a relative link to the recipe for navigation.
 - **`doc-size`** (bytes, LF endings): root `CLAUDE.md` 4096, any other
   `CLAUDE.md` 2048, a `SKILL.md` 3072, an `agent-index` guide 20480. Over it:
   tighten or split the text without dropping a rule.
 - **Section maps:** `generated/sections/<guide>.md` lists each heading of a
   guide with its first line, length and size; read one section with
   offset/limit. `python tools/outline.py <file>.md` prints the same live.
-- **Split maps:** `generated/api-routes/`, `backend-files/`, `frontend-files/`
-  and `test-files/` hold a file per area under ~16 KB (an area that outgrows
+- **Split maps:** `generated/api-routes/`, `backend-files/`, `frontend-files/`,
+  `test-files/`, `feature-keys/` and `hook-endpoints/` hold a file per area under ~16 KB (an area that outgrows
   it is written as numbered parts); grep the folder.
 - **Affected docs:** `python tools/verify.py` lists the doc lines that name a
   changed source file (changed `.md` files are left out: `doc-name` checks

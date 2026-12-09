@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/require-next-steps.js\" \"commit staging\"",
+            "timeout": 10,
+            "statusMessage": "Checking next steps"
+          }
+        ]
+      }
+    ]
+  }
+}

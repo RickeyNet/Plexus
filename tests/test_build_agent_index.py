@@ -1,0 +1,256 @@
+"""Check agent-index content against registered routes and source, not just freshness.
+
+No database: run with ``pytest --noconftest tests/test_build_agent_index.py``.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+from textwrap import dedent
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def builder(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "tools"))
+    import build_agent_index
+
+    return build_agent_index
+
+
+def _runtime_routes():
+    """Read FastAPI's effective registrations in a child process, without starting lifespan."""
+    from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
+    from netcontrol.app import app
+
+    routes = []
+    for ctx in iter_route_contexts(app.routes):
+        if not isinstance(ctx.original_route, APIRoute | APIWebSocketRoute):
+            continue
+        endpoint = ctx.endpoint
+        deps = []
+        for dep in ctx.dependant.dependencies:
+            call = dep.call
+            if call.__qualname__ in {
+                "require_feature.<locals>._dependency",
+                "require_feature_method.<locals>._dependency",
+            }:
+                key = inspect.getclosurevars(call).nonlocals["feature_key"]
+                deps.append(f"{call.__qualname__.split('.')[0]}({key!r})")
+            else:
+                deps.append(call.__name__)
+        for method in ctx.methods or ["WS"]:
+            module = endpoint.__module__.replace(".", "/") + ".py"
+            routes.append([module, method, ctx.path, endpoint.__name__, sorted(deps)])
+    return routes
+
+
+def test_api_index_matches_fastapi_registrations(builder, tmp_path):
+    """Check all methods, full paths, handlers and declared dependencies, including WS."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("APP_", "PLEXUS_"))}
+    env.update(
+        PYTHONPATH=str(ROOT),
+        PLEXUS_PLUGINS="",
+        APP_DB_ENGINE="postgres",
+        APP_DATABASE_URL="postgresql://unused@127.0.0.1:1/unused_test",
+        APP_SESSION_KEY_FILE=str(tmp_path / "session.key"),
+        APP_ENCRYPTION_KEY_FILE=str(tmp_path / "encryption.key"),
+    )
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).resolve())],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    expected = Counter(
+        (mod, method, path, handler, tuple(deps)) for mod, method, path, handler, deps in json.loads(result.stdout)
+    )
+    indexed = Counter()
+    for module, rows in builder.route_table(builder.tracked("netcontrol/*.py")):
+        for row in rows:
+            match = re.fullmatch(r"- `([A-Z]+) ([^`]+)` → `([^`]+)`(?: \(\w+\))? · deps: (.+)", row)
+            assert match, row
+            method, path, handler, deps = match.groups()
+            indexed[module, method, path, handler, tuple(sorted(re.findall(r"`([^`]+)`", deps)))] += 1
+    assert indexed == expected, f"missing: {expected - indexed}\nunexpected: {indexed - expected}"
+
+
+def test_route_index_composes_prefixes_and_dependencies_at_each_mount(builder):
+    sources = {
+        "netcontrol/app.py": """
+            from netcontrol.routes import parent
+            app = FastAPI(dependencies=[Depends(global_gate)])
+            app.include_router(parent.router, prefix='/one', dependencies=[Depends(one)])
+            app.include_router(parent.router, prefix='/two', dependencies=[Depends(two)])
+        """,
+        "netcontrol/routes/parent.py": """
+            from .child import router as child
+            router = APIRouter(prefix='/parent', dependencies=[Depends(parent)])
+            router.include_router(child, prefix='/nest', dependencies=[Depends(nest)])
+        """,
+        "netcontrol/routes/child.py": """
+            from netcontrol.constants import RESOURCE
+            router = APIRouter(prefix='/child', dependencies=[Depends(child)])
+            @router.api_route(path=f'/{RESOURCE}/{{id}}', methods=['PUT', 'PATCH'], dependencies=[Depends(write)])
+            async def update(id, user=Depends(session)): ...
+        """,
+        "netcontrol/constants.py": "RESOURCE = 'things'",
+    }
+    indexed = list(builder.registered_routes(list(sources), lambda path: dedent(sources[path])))
+    assert len(indexed) == 4
+    assert {(route.method, route.path, route.dependencies) for _, route in indexed} == {
+        (
+            method,
+            f"/{mount}/parent/nest/child/things/{{id}}",
+            ("global_gate", mount, "parent", "nest", "child", "write", "session"),
+        )
+        for method in ("PUT", "PATCH")
+        for mount in ("one", "two")
+    }
+
+
+def test_db_table_map_reads_ddl_not_prose_and_resolves_registry(builder, monkeypatch):
+    migration = "routes/migrations/0001_example.py"
+    files = {
+        builder.DATABASE_PY: '''
+            """CREATE TABLE fake_doc (name TEXT)."""
+            # Run CREATE TABLE statements (if needed).
+            SCHEMA = """
+            -- CREATE TABLE fake_sql_comment (name TEXT);
+            CREATE TABLE IF NOT EXISTS real_table (name TEXT);
+            """
+        ''',
+        migration: '''
+            # CREATE TABLE fake_comment (name TEXT)
+            STAMPS = "created_at TEXT"
+            TABLES = (("a", f"{STAMPS}, id INTEGER"), ("b", f"{STAMPS}, id BIGINT"))
+
+            async def up(db):
+                """CREATE TABLE fake_migration_doc (name TEXT)."""
+                for table, columns in TABLES:
+                    await db.execute(f"CREATE TABLE IF NOT EXISTS {table} ({columns})")
+        ''',
+        "routes/db/example.py": "SQL = 'SELECT name FROM real_table'",
+    }
+    monkeypatch.setattr(builder, "read", lambda path: dedent(files[path]))
+    monkeypatch.setattr(
+        builder, "tracked", lambda pattern: [migration] if "migrations" in pattern else ["routes/db/example.py"]
+    )
+    assert builder.table_map().splitlines()[2:] == [
+        "- `a`: created in 0001_example",
+        "- `b`: created in 0001_example",
+        "- `real_table`: created in base schema; used by db/example",
+    ]
+
+
+def test_frontend_paths_and_modules_are_indexed(builder):
+    result = builder.frontend_routes()
+    paths = re.findall(r"<Route\b[^>]*\bpath\s*=\s*['\"]([^'\"]+)['\"]", builder.read(builder.APP_TSX))
+    assert paths
+    assert re.findall(r"^- `([^`]+)`", result, re.MULTILINE) == paths
+    assert "- `/` → `Dashboard` (`@/pages/Dashboard/Dashboard`)" in result
+    assert "- `/upgrades` → redirect to `/software/upgrades`" in result
+    for line in result.splitlines():
+        if not line.startswith("- ") or "redirect to" in line:
+            continue
+        match = re.search(r" \(`([^`]+)`\)$", line)
+        assert match, line
+        specifier = match[1]
+        source = ROOT / builder.FRONTEND / specifier.removeprefix("@/")
+        assert any(
+            path.is_file()
+            for path in (
+                source,
+                source.with_suffix(".ts"),
+                source.with_suffix(".tsx"),
+                source / "index.ts",
+                source / "index.tsx",
+            )
+        ), line
+
+
+def test_skill_catalog_with_direct_links(builder):
+    index = builder.skills_catalog(builder.tracked(), set(builder.guides()))
+    assert "[change-software-tracking](../../.claude/skills/change-software-tracking/SKILL.md)" in index
+    assert "[change-dcim-or-circuits](../../.claude/skills/change-dcim-or-circuits/SKILL.md)" in index
+    ipam = index.split("- [change-ipam]", 1)[1].split("\n- [", 1)[0]
+    assert "Use when changing Plexus IPAM" in ipam
+    assert "../../agent-index/backend/other-subsystems.md" in ipam
+    assert "../../netcontrol/routes/CLAUDE.md" in ipam
+
+
+def test_feature_lookup_connects_routes_hooks_and_explicit_tests(builder):
+    index = builder.build()["feature-lookup.md"]
+    vlan = index.split("`GET /api/ipam/vlans`", 1)[1].split("\n##", 1)[0]
+    assert "`/ipam/vlans`" in vlan
+    assert "`useVlans`" in vlan
+    assert "`netcontrol/routes/network_objects.py` (`list_vlans`)" in vlan
+    assert "Candidate tests (explicit): `tests/test_network_objects_api.py`" in vlan
+    settings = index.split("`PUT /api/software/settings`", 1)[1].split("\n###", 1)[0]
+    assert "`useSaveSoftwareSettings`" in settings
+    assert "`update_settings_api`" in settings
+    assert "`tests/test_software_lifecycle.py`" in settings
+
+    rack = index.split("`PUT /api/dcim/hosts/{host_id}/placement`", 1)[1].split("\n###", 1)[0]
+    assert "`/dcim/racks`" in rack
+    assert "`usePlaceHost`" in rack
+    assert "`place_host`" in rack
+    assert "`routes/db/dcim.py` (`set_host_placement`)" in rack
+    assert "rack lock" in rack
+    assert "`tests/test_dcim.py`" in rack
+
+    trace = index.split("`GET /api/dcim/trace`", 1)[1].split("\n##", 1)[0]
+    assert "`/dcim/cables`" in trace
+    assert "`useTrace`" in trace
+    assert "`trace_endpoint`" in trace
+    assert "`routes/db/dcim_cables.py` (`trace_cable_endpoint`)" in trace
+    assert "`tests/test_object_scope_features.py`" in trace
+
+    circuit = index.split("`PUT /api/circuits/circuits/{circuit_id}`", 1)[1].split("\n##", 1)[0]
+    assert "`/circuits/circuits`" in circuit
+    assert "`useSaveCircuit`" in circuit
+    assert "`update_circuit`" in circuit
+    assert "`routes/db/circuits.py` (`update_circuit_termination`)" in circuit
+    assert "`tests/test_circuits.py`" in circuit
+
+
+def test_feature_lookup_requires_registered_endpoint(builder):
+    with pytest.raises(ValueError, match="GET /api/ipam/overview must resolve to one handler"):
+        builder.feature_lookup(
+            [], {"/ipam/:tab?": "@/pages/Ipam/Ipam"}, {".claude/skills/change-ipam/SKILL.md"}, list, list
+        )
+
+
+def test_feature_lookup_rejects_missing_backend_symbol(builder, monkeypatch):
+    import agent_index_features as features
+
+    dcim = next(feature for feature in features.FEATURES if feature.page == "/dcim/:tab?")
+    rack = dcim.workflows[0]
+    monkeypatch.setattr(features, "FEATURES", (dcim._replace(workflows=(rack,)),))
+    route = features.Route(rack.method, rack.endpoint, "place_host", "router", ())
+    with pytest.raises(ValueError, match="no longer defines set_host_placement"):
+        builder.feature_lookup(
+            [(rack.backend, route)],
+            {dcim.page: "@/pages/Dcim/Dcim"},
+            set(builder.tracked()),
+            lambda _: [rack.hook],
+            lambda _: [],
+        )
+
+
+if __name__ == "__main__":
+    print(json.dumps(_runtime_routes(), ensure_ascii=True))

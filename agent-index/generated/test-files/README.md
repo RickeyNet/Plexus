@@ -2,7 +2,7 @@
 
 # Test files
 
-Backend tests (`tests/`, pytest on Postgres) by the area they cover, and frontend tests (vitest). Run only the files that cover a change. One file per area; grep the folder (`grep -r <word> agent-index/generated/test-files/`) rather than reading files whole.
+Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map. One file per area; grep the folder (`grep -r <word> agent-index/generated/test-files/`) rather than reading files whole.
 
 | File | Area | KB |
 |------|------|----|
@@ -10,6 +10,6 @@ Backend tests (`tests/`, pytest on Postgres) by the area they cover, and fronten
 | [auth-and-security.md](auth-and-security.md) | Sign-in, accounts, sessions, credentials, secrets, scopes, audit, HTTP hardening | 12.5 |
 | [jobs-and-config.md](jobs-and-config.md) | Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab | 9.1 |
 | [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 10.7 |
-| [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 7.0 |
-| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 4.3 |
-| [frontend.md](frontend.md) | Frontend tests (vitest), next to their sources | 7.2 |
+| [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 7.1 |
+| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 4.8 |
+| [frontend.md](frontend.md) | Frontend tests (vitest), next to their sources | 7.3 |

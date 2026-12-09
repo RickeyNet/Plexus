@@ -40,8 +40,9 @@ description: Use when fixing or refactoring an existing Plexus frontend page, ta
    (`PAGES` in `netcontrol/docs_catalog.py`), the `PageHelp` text and its
    `guide` anchor (`tests/test_help_docs.py`). Move a finished UI audit item
    from `TODO.md` to `DONE.md`.
-9. UX: apply the VectorLab skills viewports, surfaces, forms, errors and
-   empty-states; run ux-audit before finishing.
+9. UX: use the optional VectorLab audit if available; otherwise use
+   `FRONTEND_STYLE.md` and check narrow and wide viewports, form focus,
+   validation, and loading/error/empty states.
 10. Tests: a co-located `*.test.tsx` (node, `renderToStaticMarkup`). In
     `netcontrol/static/frontend` run `npx vitest related --run <files>`,
     `npm run lint`, `npm run typecheck`; `npm run build` is CI's job unless

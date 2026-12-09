@@ -4,55 +4,55 @@
 
 Every route in `App.tsx`, the element it renders and where that component is imported from.
 
-- `/` → `Dashboard`
-- `/dashboards` → `CustomDashboards`
-- `/dashboards/:id` → `DashboardViewer`
-- `/devices/:hostId` → `DeviceDetail`
-- `/lab` → `Lab`
-- `/network-tools/:tab?/:sub?` → `NetworkTools`
+- `/` → `Dashboard` (`@/pages/Dashboard/Dashboard`)
+- `/dashboards` → `CustomDashboards` (`@/pages/Dashboard/CustomDashboards`)
+- `/dashboards/:id` → `DashboardViewer` (`@/pages/Dashboard/DashboardViewer`)
+- `/devices/:hostId` → `DeviceDetail` (`@/pages/DeviceDetail/DeviceDetail`)
+- `/lab` → `Lab` (`@/pages/Lab`)
+- `/network-tools/:tab?/:sub?` → `NetworkTools` (`@/pages/NetworkTools/NetworkTools`)
 - `/mac-tracking` → redirect to `/network-tools`
 - `/traffic-analysis` → redirect to `/network-tools/traffic`
-- `/federation` → `Federation`
-- `/floor-plan` → `FloorPlan`
-- `/inventory` → `Inventory`
-- `/hardware/:tab?` → `Hardware`
-- `/ipam/:tab?` → `Ipam`
-- `/virtualization/:tab?` → `Virtualization`
-- `/organization/:tab?` → `Organization`
-- `/routing/:tab?` → `Routing`
-- `/circuits/:tab?` → `Circuits`
-- `/dcim/:tab?` → `Dcim`
-- `/sync/:tab?` → `Sync`
-- `/software/:tab?` → `Software`
+- `/federation` → `Federation` (`@/pages/Federation/Federation`)
+- `/floor-plan` → `FloorPlan` (`@/pages/FloorPlan/FloorPlan`)
+- `/inventory` → `Inventory` (`@/pages/Inventory/Inventory`)
+- `/hardware/:tab?` → `Hardware` (`@/pages/Hardware/Hardware`)
+- `/ipam/:tab?` → `Ipam` (`@/pages/Ipam/Ipam`)
+- `/virtualization/:tab?` → `Virtualization` (`@/pages/Virtualization/Virtualization`)
+- `/organization/:tab?` → `Organization` (`@/pages/Organization/Organization`)
+- `/routing/:tab?` → `Routing` (`@/pages/Routing/Routing`)
+- `/circuits/:tab?` → `Circuits` (`@/pages/Circuits/Circuits`)
+- `/dcim/:tab?` → `Dcim` (`@/pages/Dcim/Dcim`)
+- `/sync/:tab?` → `Sync` (`@/pages/Sync/Sync`)
+- `/software/:tab?` → `Software` (`@/pages/Software/Software`)
 - `/upgrades` → redirect to `/software/upgrades`
-- `/compliance/:tab?` → `Compliance`
-- `/configuration/:tab?/:sub?` → `Configuration`
-- `/change-management/:tab?` → `ChangeManagement`
-- `/reports/:tab?` → `Reports`
+- `/compliance/:tab?` → `Compliance` (`@/pages/Compliance/Compliance`)
+- `/configuration/:tab?/:sub?` → `Configuration` (`@/pages/Configuration/Configuration`)
+- `/change-management/:tab?` → `ChangeManagement` (`@/pages/ChangeManagement/ChangeManagement`)
+- `/reports/:tab?` → `Reports` (`@/pages/Reports/Reports`)
 - `/audit` → redirect to `/compliance/audit`
 - `/risk-analysis` → redirect to `/change-management`
 - `/deployments` → redirect to `/change-management/deployments`
 - `/maintenance-windows` → redirect to `/change-management/maintenance`
 - `/graph-templates` → redirect to `/monitoring/configure/graph-templates`
 - `/configuration/search` → redirect to `/configuration/backups`
-- `/assignments` → `Jobs`
-- `/approvals` → `Jobs`
-- `/tasks` → `Jobs`
-- `/instructions` → `Jobs`
+- `/assignments` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/approvals` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/tasks` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/instructions` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/credentials` → redirect to `/settings/auth`
-- `/jobs` → `Jobs`
-- `/playbooks` → `Jobs`
-- `/templates` → `Jobs`
-- `/monitoring/:tab?/:sub?` → `Monitoring`
+- `/jobs` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/playbooks` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/templates` → `Jobs` (`@/pages/Jobs/Jobs`)
+- `/monitoring/:tab?/:sub?` → `Monitoring` (`@/pages/Monitoring/Monitoring`)
 - `/monitoring/routes` → redirect to `/monitoring/alerts`
 - `/monitoring/rules` → redirect to `/monitoring/configure`
 - `/monitoring/suppressions` → redirect to `/monitoring/configure/suppressions`
 - `/monitoring/oid-profiles` → redirect to `/monitoring/configure/oid-profiles`
-- `/cloud-visibility/:tab?` → `CloudVisibility`
-- `/topology` → `Topology`
+- `/cloud-visibility/:tab?` → `CloudVisibility` (`@/pages/CloudVisibility/CloudVisibility`)
+- `/topology` → `Topology` (`@/pages/Topology/Topology`)
 - `/topology/reachability` → redirect to `/network-tools/reachability`
 - `/topology/summarize` → redirect to `/network-tools/summarize`
-- `/settings/:tab?/:sub?` → `Settings`
-- `/help/:page?` → `Help`
-- `/plugins/:name/:pageId` → `PluginPage`
+- `/settings/:tab?/:sub?` → `Settings` (`@/pages/Settings/Settings`)
+- `/help/:page?` → `Help` (`@/pages/Help/Help`)
+- `/plugins/:name/:pageId` → `PluginPage` (`@/pages/Plugins/PluginPage`)
 - `*` → redirect to `/`

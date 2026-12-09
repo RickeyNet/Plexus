@@ -390,7 +390,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## tools/build_agent_index.py
 
-- `(module)`: It writes: - `api-routes/`: every HTTP and WebSocket route, its handler, its module and the dependencies `netcontrol/app.py` mounts the router with (the auth / feature gate), a file per area of router modules; - `db-tables.md`: every table, where it is created (base schema or a migration) and the...
+- `(module)`: It writes: - `api-routes/`: built-in FastAPI HTTP and WebSocket registrations, their full paths, handlers, modules and declared dependencies, a file per area; framework routes, ASGI mounts and runtime-loaded plugins are not indexed; - `db-tables.md`: tables declared in the base schema or migratio...
 - `decisions`: A lint waiver's reason (`# noqa: BLE001 - one host must not ...`) is not a decision.
 
 ## tools/check_rules.py

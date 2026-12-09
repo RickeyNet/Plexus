@@ -2,53 +2,53 @@
 
 # API routes: lab
 
-Lab devices, topologies, runtime and drift. Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself.
+Lab devices, topologies, runtime and drift. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
 ## netcontrol/routes/lab.py
 
-- `DELETE /api/lab/devices/{device_id}` → `delete_device` · gate: require_auth, require_feature_method(lab'
-- `DELETE /api/lab/environments/{env_id}` → `delete_environment` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/devices/{device_id}/runs` → `list_runs` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/devices/{device_id}` → `get_device` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/environments/{env_id}/devices` → `list_devices` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/environments/{env_id}` → `get_environment` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/environments` → `list_environments` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/runs/{run_id}` → `get_run` · gate: require_auth, require_feature_method(lab'
-- `PATCH /api/lab/devices/{device_id}` → `update_device` · gate: require_auth, require_feature_method(lab'
-- `PATCH /api/lab/environments/{env_id}` → `update_environment` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/simulate` → `simulate` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/environments/{env_id}/clone-host` → `clone_host` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/environments/{env_id}/devices` → `create_device` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/environments` → `create_environment` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/runs/{run_id}/apply-to-device` → `apply_run_to_device` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/runs/{run_id}/promote` → `promote_run` · gate: require_auth, require_feature_method(lab'
+- `DELETE /api/lab/devices/{device_id}` → `delete_device` · deps: `require_auth`, `require_feature_method('lab')`
+- `DELETE /api/lab/environments/{env_id}` → `delete_environment` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/devices/{device_id}/runs` → `list_runs` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/devices/{device_id}` → `get_device` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/environments/{env_id}/devices` → `list_devices` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/environments/{env_id}` → `get_environment` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/environments` → `list_environments` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/runs/{run_id}` → `get_run` · deps: `require_auth`, `require_feature_method('lab')`
+- `PATCH /api/lab/devices/{device_id}` → `update_device` · deps: `require_auth`, `require_feature_method('lab')`
+- `PATCH /api/lab/environments/{env_id}` → `update_environment` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/simulate` → `simulate` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/environments/{env_id}/clone-host` → `clone_host` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/environments/{env_id}/devices` → `create_device` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/environments` → `create_environment` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/runs/{run_id}/apply-to-device` → `apply_run_to_device` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/runs/{run_id}/promote` → `promote_run` · deps: `require_auth`, `require_feature_method('lab')`
 
 ## netcontrol/routes/lab_drift.py
 
-- `GET /api/lab/devices/{device_id}/drift/latest` → `latest_drift_run_endpoint` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/devices/{device_id}/drift/runs` → `list_drift_runs_endpoint` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/drift/runs/{run_id}` → `get_drift_run_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/drift/check` → `drift_check_endpoint` · gate: require_auth, require_feature_method(lab'
+- `GET /api/lab/devices/{device_id}/drift/latest` → `latest_drift_run_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/devices/{device_id}/drift/runs` → `list_drift_runs_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/drift/runs/{run_id}` → `get_drift_run_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/drift/check` → `drift_check_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
 
 ## netcontrol/routes/lab_runtime.py
 
-- `GET /api/lab/devices/{device_id}/runtime/events` → `events_endpoint` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/runtime` → `runtime_status_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/runtime/deploy` → `deploy_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/runtime/destroy` → `destroy_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/runtime/refresh` → `refresh_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/devices/{device_id}/simulate-live` → `simulate_live_endpoint` · gate: require_auth, require_feature_method(lab'
+- `GET /api/lab/devices/{device_id}/runtime/events` → `events_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/runtime` → `runtime_status_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/runtime/deploy` → `deploy_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/runtime/destroy` → `destroy_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/runtime/refresh` → `refresh_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/devices/{device_id}/simulate-live` → `simulate_live_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
 
 ## netcontrol/routes/lab_topology.py
 
-- `DELETE /api/lab/topologies/{topology_id}/devices/{device_id}` → `remove_member_endpoint` · gate: require_auth, require_feature_method(lab'
-- `DELETE /api/lab/topologies/{topology_id}/links/{link_id}` → `remove_link_endpoint` · gate: require_auth, require_feature_method(lab'
-- `DELETE /api/lab/topologies/{topology_id}` → `delete_topology_endpoint` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/environments/{env_id}/topologies` → `list_topologies_endpoint` · gate: require_auth, require_feature_method(lab'
-- `GET /api/lab/topologies/{topology_id}` → `get_topology_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/environments/{env_id}/topologies` → `create_topology_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/topologies/{topology_id}/deploy` → `deploy_topology_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/topologies/{topology_id}/destroy` → `destroy_topology_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/topologies/{topology_id}/devices` → `add_member_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/topologies/{topology_id}/links` → `add_link_endpoint` · gate: require_auth, require_feature_method(lab'
-- `POST /api/lab/topologies/{topology_id}/refresh` → `refresh_topology_endpoint` · gate: require_auth, require_feature_method(lab'
+- `DELETE /api/lab/topologies/{topology_id}/devices/{device_id}` → `remove_member_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `DELETE /api/lab/topologies/{topology_id}/links/{link_id}` → `remove_link_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `DELETE /api/lab/topologies/{topology_id}` → `delete_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/environments/{env_id}/topologies` → `list_topologies_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `GET /api/lab/topologies/{topology_id}` → `get_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/environments/{env_id}/topologies` → `create_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/topologies/{topology_id}/deploy` → `deploy_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/topologies/{topology_id}/destroy` → `destroy_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/topologies/{topology_id}/devices` → `add_member_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/topologies/{topology_id}/links` → `add_link_endpoint` · deps: `require_auth`, `require_feature_method('lab')`
+- `POST /api/lab/topologies/{topology_id}/refresh` → `refresh_topology_endpoint` · deps: `require_auth`, `require_feature_method('lab')`

@@ -2,17 +2,23 @@
 
 # API routes
 
-Each line: method, path, handler (router variable when not `router`), and the dependencies `netcontrol/app.py` mounts the router with. `none (gate in handler)` means the handler checks auth itself. One file per area; grep the folder (`grep -r <word> agent-index/generated/api-routes/`) rather than reading files whole.
+Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted. One file per area; grep the folder (`grep -r <word> agent-index/generated/api-routes/`) rather than reading files whole.
 
 | File | Area | KB |
 |------|------|----|
-| [admin-and-auth.md](admin-and-auth.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing | 12.1 |
-| [config-and-jobs.md](config-and-jobs.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows | 14.9 |
-| [compliance-and-software.md](compliance-and-software.md) | Compliance, software versions, end of life, CVE feeds | 9.4 |
-| [inventory-and-ipam.md](inventory-and-ipam.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation | 15.0 |
-| [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.0 |
-| [monitoring.md](monitoring.md) | Polling, alerts, flows, routes, probes, certificates, services | 14.8 |
-| [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 12.7 |
-| [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 4.8 |
-| [cloud.md](cloud.md) | Cloud visibility | 4.7 |
-| [platform.md](platform.md) | App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports | 10.1 |
+| [admin-and-auth-1.md](admin-and-auth-1.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 1 of 2) | 15.3 |
+| [admin-and-auth-2.md](admin-and-auth-2.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 2 of 2) | 0.9 |
+| [config-and-jobs-1.md](config-and-jobs-1.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 1 of 2) | 14.6 |
+| [config-and-jobs-2.md](config-and-jobs-2.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 2 of 2) | 6.0 |
+| [compliance-and-software.md](compliance-and-software.md) | Compliance, software versions, end of life, CVE feeds | 10.1 |
+| [inventory-and-ipam-1.md](inventory-and-ipam-1.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 1 of 2) | 12.0 |
+| [inventory-and-ipam-2.md](inventory-and-ipam-2.md) | Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 2) | 12.4 |
+| [dcim-1.md](dcim-1.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 1 of 2) | 13.4 |
+| [dcim-2.md](dcim-2.md) | DCIM, device models, hardware lifecycle, circuits and virtualization (part 2 of 2) | 6.5 |
+| [topology.md](topology.md) | Topology, path tests, MAC tracking, firewall objects and rules, wireless | 12.5 |
+| [monitoring-1.md](monitoring-1.md) | Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2) | 13.8 |
+| [monitoring-2.md](monitoring-2.md) | Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2) | 4.0 |
+| [metrics-and-reports.md](metrics-and-reports.md) | Metrics engine, graph templates, CDEF, dashboards, reports | 13.3 |
+| [lab.md](lab.md) | Lab devices, topologies, runtime and drift | 5.1 |
+| [cloud.md](cloud.md) | Cloud visibility | 5.3 |
+| [platform.md](platform.md) | App-level routes, custom fields, webhooks, GraphQL, ChatOps, federation, plugins, pollers, imports | 13.9 |

@@ -2,7 +2,7 @@
 
 # Test files: integrations
 
-Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers. Backend tests (`tests/`, pytest on Postgres) by the area they cover, and frontend tests (vitest). Run only the files that cover a change.
+Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federation, pollers. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## tests/
 

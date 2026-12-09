@@ -24,7 +24,8 @@ backticked path names a changed file, so the agent checks that line is still tru
 Changed Markdown files are left out: a doc naming another doc is a link, and the
 ``doc-name`` rule already checks that it resolves.
 
-Every step runs even after a failure; the exit code is 1 when any failed.
+Every step runs even after a failure. Exit 1 for failures, or with ``--strict``
+for failures or skipped planned steps. This is a targeted plan, not all of CI.
 
 Usage:
     python tools/verify.py                  # verify the working tree changes
@@ -46,6 +47,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+from agent_index_features import explicit_backend_tests
 
 ROOT = Path(__file__).resolve().parent.parent
 FRONTEND = "netcontrol/static/frontend/"
@@ -120,22 +123,32 @@ def select_tests(changed: list[str]) -> tuple[list[str], list[str]]:
         if path == CONFTEST:
             notes.append(f"{path}: changes every test; the full suite is CI's job")
         elif path in tests:
-            chosen.setdefault(path, "changed")
+            chosen[path] = "changed test"
         elif path.endswith(".py") and not path.startswith(FRONTEND):
-            hits = [t for t, text in tests.items() if any(p.search(text) for p in module_patterns(path))]
+            explicit = explicit_backend_tests(path)
+            for test in sorted(explicit):
+                if test in tests:
+                    chosen.setdefault(test, f"{path} (explicit feature lookup)")
+                else:
+                    notes.append(f"{path}: explicit test is missing: {test} (update the feature lookup)")
+            patterns = module_patterns(path)
+            hits = [t for t, text in tests.items() if any(p.search(text) for p in patterns)]
             cross_cutting = len(hits) > MAX_TESTS_PER_MODULE
             if cross_cutting:
-                notes.append(f"{path}: imported by {len(hits)} test files (cross-cutting, CI runs them all)")
+                notes.append(f"{path}: referenced by {len(hits)} test files (cross-cutting, CI runs them all)")
                 hits = []
+            for test in hits:
+                chosen.setdefault(test, f"{path} (module reference)")
             stem = Path(path).stem
             # routes/db modules are reached through the routes.database facade,
             # so their tests rarely import them: match on the name as well.
+            named = []
             if (not hits or path.startswith("routes/db/")) and stem not in ("__init__", "app"):
-                hits += [t for t in tests if stem in Path(t).stem]
-            for t in hits:
-                chosen.setdefault(t, path)
-            if not hits and not cross_cutting:
-                notes.append(f"{path}: no test imports it or is named after it")
+                named = [t for t in tests if stem in Path(t).stem]
+                for test in named:
+                    chosen.setdefault(test, f"{path} (filename)")
+            if not (hits or named or explicit or cross_cutting):
+                notes.append(f"{path}: no test references it or is named after it")
         elif not path.startswith(FRONTEND):
             if path.endswith(".md") and (path.startswith("docs/") or "/" not in path):
                 for t in DOC_TESTS:
@@ -146,7 +159,7 @@ def select_tests(changed: list[str]) -> tuple[list[str], list[str]]:
             ref = re.compile(rf"(?<![\w.-]){re.escape(tail)}\b" if "/" in tail else rf"[\"']{re.escape(tail)}[\"']")
             for t, text in tests.items():
                 if ref.search(text):
-                    chosen.setdefault(t, path)
+                    chosen.setdefault(t, f"{path} (path reference)")
     selected = sorted(chosen)
     notes += [f"{t}  <- {chosen[t]}" for t in selected]
     return selected, notes
@@ -267,12 +280,29 @@ def show(argv: list[str]) -> str:
     return " ".join(Path(argv[0]).stem if i == 0 else a for i, a in enumerate(argv))
 
 
+def summarize(results: list[tuple[str, str, float]], *, strict: bool) -> int:
+    print("\nSummary")
+    width = max((len(n) for n, _, _ in results), default=0)
+    for name, status, secs in results:
+        print(f"  {name:<{width}}  {status:<9} {secs:6.1f}s")
+    failed = [n for n, s, _ in results if s.startswith("FAIL")]
+    skipped = [n for n, s, _ in results if s == "SKIP"]
+    if failed:
+        print(f"\nFAILED: {', '.join(failed)}")
+    if skipped:
+        print(f"\nINCOMPLETE: not run: {', '.join(skipped)}" + (" (--strict)" if strict else ""))
+    if not failed and not skipped:
+        print("\nAll planned steps passed")
+    return 1 if failed or (strict and skipped) else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("paths", nargs="*", help="verify only these files (default: git status)")
     parser.add_argument("--base", help="also include files changed since this git ref")
     parser.add_argument("--list", action="store_true", help="print the plan without running it")
     parser.add_argument("--full", action="store_true", help="also run npm run build")
+    parser.add_argument("--strict", action="store_true", help="fail if a planned step was skipped")
     args = parser.parse_args()
     sys.stdout.reconfigure(line_buffering=True)  # type: ignore[union-attr]  # keep order with child output
     # Paths are taken from the current directory (``npm run verify -- src/x.tsx`` works too).
@@ -307,17 +337,7 @@ def main() -> int:
         results.append((name, status, time.monotonic() - start))
     if args.list:
         return 0
-    print("\nSummary")
-    width = max(len(n) for n, _, _ in results)
-    for name, status, secs in results:
-        print(f"  {name:<{width}}  {status:<9} {secs:6.1f}s")
-    failed = [n for n, s, _ in results if s.startswith("FAIL")]
-    skipped = [n for n, s, _ in results if s == "SKIP"]
-    if failed:
-        print(f"\nFAILED: {', '.join(failed)}")
-    else:
-        print("\nAll steps passed" + (f" (not run: {', '.join(skipped)})" if skipped else ""))
-    return 1 if failed else 0
+    return summarize(results, strict=args.strict)
 
 
 if __name__ == "__main__":
