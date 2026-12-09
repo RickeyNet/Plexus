@@ -7,7 +7,7 @@ description: Use when writing or updating a Plexus user guide in docs/ - a new f
 
 ## Inputs
 
-- `agent-index/operations.md`: "`scripts/` and `tools/`"
+- `agent-index/operations.md`: "`scripts/` and `tools/`", "Outside consumers"
   (`agent-index/generated/sections/operations.md`).
 - `agent-index/conventions.md`: the "Changelog" and "Vendor parity" rows.
 - Files: `netcontrol/docs_catalog.py`, `netcontrol/routes/help_docs.py`,
@@ -38,8 +38,11 @@ description: Use when writing or updating a Plexus user guide in docs/ - a new f
    A doc not for readers goes in `NOT_PUBLISHED`. Link it from `wiki/Home.md`
    when it is a start point. `.dockerignore` must not exclude it.
 7. Anchors: `PageHelp` and `GuideLink` (`guide="Page-Name#heading"`) and the
-   other guides link to headings. Before renaming a heading, grep `docs/`
-   and `netcontrol/static/frontend/src` for its anchor and update every link.
+   other guides link to headings. Before renaming a heading, grep `docs/`,
+   `deploy/`, `README.md` and `netcontrol/static/frontend/src` for its anchor
+   (skip `node_modules/` and `dist/`) and update every link.
+   Keep a published page name: outside links use it (`agent-index/operations.md`,
+   "Outside consumers").
 8. Monitoring, SLA, software or integration work also keeps
    `docs/vendor-monitoring-coverage.md` true.
 9. Add a `- Docs:` or area bullet per the write-changelog-entry skill.

@@ -18,8 +18,10 @@ description: Use when updating Plexus Python or npm dependencies, merging or rep
 
 1. Edit `requirements.txt` (runtime), `requirements-dev.txt` (tools, mypy
    stubs) or `requirements-cloud.txt`. A transitive pin raised for an advisory
-   gets a floor in `requirements.txt` with a comment naming the advisory.
-   pip-audit has no ignore list: fix it, never excuse it.
+   gets a floor with a comment naming the advisory: in `requirements.txt`
+   when the app pulls it in, in `requirements-dev.txt` when only a dev tool
+   does (`pygments`, for pytest). pip-audit has no ignore list: fix it, never
+   excuse it.
 2. Regenerate `requirements-lock.txt`, then `requirements-cloud-lock.txt`, with
    the commands in their headers (also in `DEVSETUP.md`). uv keeps existing
    pins; pass `--upgrade-package <name>` to move one.

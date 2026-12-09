@@ -8,8 +8,8 @@ description: Use when building Plexus sign-in or authorization features - a prov
 ## Inputs
 
 - `agent-index/backend/app-and-auth.md`: "Auth dependencies", "Sessions and
-  CSRF", "Features and access groups", "Object scope", "Gotchas"
-  (`agent-index/generated/sections/backend-app-and-auth.md`).
+  CSRF", "Features and access groups", "Object scope", "Gotchas".
+- `agent-index/operations.md`: "Outside consumers".
 - Folder rules: `netcontrol/routes/CLAUDE.md`.
 - Code: `netcontrol/routes/auth.py` (`_identify_login`), `netcontrol/oidc.py`,
   `netcontrol/saml.py`, `netcontrol/routes/state.py`, `netcontrol/object_scope.py`,
@@ -22,18 +22,18 @@ the `add-api-endpoint` skill.
 ## Steps
 
 1. Providers fail closed: an ambiguous directory match, an empty user or bind
-   password, or a bad config is a reject or error, never a guess. Keep the
+   password or a bad config rejects, never guesses. Keep the
    `fallback_to_local` / `fallback_on_reject` matrix in `_identify_login`.
 2. Secure transport is the default (LDAPS, RADIUS Message-Authenticator). A
-   weaker mode needs an explicit opt-in; a save without the field keeps
+   weaker mode needs an opt-in; a save without the field keeps
    the stored value. Mask secrets with `merge_secret_fields`.
 3. External accounts re-sync role and groups on every sign-in
    (`resync_external_account`); never let a provider adopt a local account.
 4. New feature key or Modify level: `_FEATURE_CATALOG` (`writable` adds
    `<key>.write`), router gate `require_feature_method`, `object_scope._ENFORCED_READ`
    (and `_NO_WRITE`) or scoped users lose it, frontend `canWriteFeature` from
-   `useAuthStatus` to hide write buttons. Existing groups gain nothing
-   automatically; say who to grant in the changelog.
+   `useAuthStatus` to hide write buttons. Existing groups gain nothing;
+   say who to grant in the changelog.
 5. Object scope filters rows on the server (`filter_rows`, `sql_condition`),
    404 outside read scope; the UI helpers in `lib/objectScope.ts` only hide
    buttons.
@@ -43,6 +43,7 @@ the `add-api-endpoint` skill.
 8. A default that tightens keeps working settings on upgrade where safe, warns
    in the security check, and adds `Upgrade guidance:` to `CHANGELOG.md`.
 9. Update `AUTHORIZATION_MATRIX.md` and the docs (`write-user-docs` skill).
+   Never rename a shipped feature key or SSO callback path.
 10. Tests, invented data: the fallback matrix (`tests/test_auth_ldap.py`,
     `tests/test_auth_radius.py`, `tests/test_sign_in_transport_defaults.py`),
     OIDC (`tests/test_oidc_login_api.py`),

@@ -10,7 +10,8 @@ description: Use when adding or changing a Plexus MCP tool (AI access), a ChatOp
 - `agent-index/backend/other-subsystems.md`: "Key files", "Gotchas, one per
   subsystem", "Reuse, don't rewrite"
   (`agent-index/generated/sections/backend-other-subsystems.md`).
-- Code: `netcontrol/mcp/registry.py`, `netcontrol/mcp/dispatch.py`,
+- Code: `netcontrol/mcp/registry.py`, `netcontrol/mcp/dispatch.py` (`page_args`),
+  `netcontrol/mcp/auth.py`, `netcontrol/mcp/tools/_common.py` (`schema`),
   `netcontrol/chatops/commands.py`, `netcontrol/graphql_api/models.py`,
   `netcontrol/graphql_api/limits.py`, `netcontrol/object_scope.py`.
 - REST routes: the `add-api-endpoint` skill.
@@ -23,7 +24,7 @@ description: Use when adding or changing a Plexus MCP tool (AI access), a ChatOp
    (closed), page with `page_args`, raise `ToolError` for safe messages.
    Return plain data: `call_tool` masks secrets, caps size and audits.
    A new category goes in `CATEGORIES` (`auth.py`), `CATEGORY_FEATURES`
-   and `CATEGORY_HELP` (`pages/Settings/aiAccess.ts`). Reuse a route's read
+   (`registry.py`) and `CATEGORY_HELP` (`pages/Settings/aiAccess.ts`). Reuse a route's read
    through a function taking a request or an `ObjectScope`, and pass
    `owner_scope(ctx)` (`ipam.py` calls `find_next_prefixes`).
 2. Every MCP tool is read-only: call no `db` write function. Device text

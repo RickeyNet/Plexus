@@ -10,8 +10,10 @@ description: Use when adding a Plexus monitored metric (a value read during a po
 - `agent-index/backend/monitoring.md`: "Data flow", "Retention: raw vs rollups",
   "Reuse, don't rewrite", "Gotchas" (`agent-index/generated/sections/backend-monitoring.md`).
 - SLA and availability: [inventory and topology SLA workflows](../../../agent-index/backend/monitoring.md#inventory-and-topology-sla-workflows) and the Vendor Monitoring Parity Standard in `AGENTS.md`.
-- Code: `netcontrol/routes/monitoring.py` (outline it), `netcontrol/routes/metrics_engine.py`,
-  `netcontrol/remote_poller_protocol.py`.
+- Code: `netcontrol/routes/monitoring.py` and `netcontrol/routes/metrics_engine.py`
+  (outline both), `netcontrol/remote_poller_protocol.py`.
+- Folder rules: `netcontrol/routes/CLAUDE.md`, `tests/CLAUDE.md`,
+  `netcontrol/static/frontend/CLAUDE.md`.
 
 ## A metric
 

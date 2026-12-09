@@ -17,19 +17,20 @@ description: Use when running the Plexus tests that cover a change on a dev box 
 ## Steps
 
 1. Run the fewest tests: the files covering the change, once. Full suite,
-   coverage gate, bandit and `npm run build` are CI's job; report what you
+   coverage gate, bandit and `npm run build` are CI's job; report them as
    left to CI.
 2. Check the venv: `python -c "import fastapi"`. A half-upgraded venv fails
-   every test at import. Else make a fresh one with uv: `uv venv <scratch>/venv`,
+   every test at import; make a fresh one with uv: `uv venv <scratch>/venv`,
    then `uv pip install -r requirements-dev.txt`.
 3. Use the venv's `pytest`, `ruff` and `mypy` console scripts, as CI does.
-   Useful flags: -p no:cacheprovider -rfE.
+   Useful flags: -p no:cacheprovider -rfE. No extra `-q` (hides the
+   result line); never poll a run's log in a sleep loop.
 4. Give each run its own database: `PLEXUS_TEST_PG_URL` ends in `_test`
    (plexus_<topic>_test). conftest drops and re-clones it, so two runs on one
    name break each other with mass asyncpg errors.
 5. Postgres needs max_locks_per_transaction=1024 and max_connections=300, as
-   CI. Use `-n 4` at most, never `-n auto`. Several agents running `-n` at
-   once can exhaust memory; run single-process when others are testing.
+   CI. Use `-n 4` at most, never `-n auto`. Several agents on `-n` at once can
+   exhaust memory: run single-process when others test.
 6. Reuse a running server with a new database name; never stop a server
    another agent started. Else start a throwaway one: Docker
    `postgres:16-alpine` with `--tmpfs /var/lib/postgresql/data` and the two
@@ -45,7 +46,7 @@ description: Use when running the Plexus tests that cover a change on a dev box 
    `git -c core.autocrlf=false archive HEAD` into <scratch>, apply your patch
    and run there.
 9. Git Bash: a /c/... path inside a Python option (`--cov-report=json:<file>`,
-   COVERAGE_FILE) lands under C:\c\; convert it with `cygpath -w`.
+   COVERAGE_FILE) lands under C:\c\; convert with `cygpath -w`.
 10. A 500 logs only "Unhandled error on <path>"; the traceback is DEBUG on
     logger `plexus.app`.
 11. Frontend, in `netcontrol/static/frontend`: `npx vitest related --run

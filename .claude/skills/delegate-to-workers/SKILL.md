@@ -23,7 +23,9 @@ description: Use when a Plexus task is large - a feature, a multi-file refactor,
    covering files, `ruff check`, `mypy netcontrol templates`, and in the
    frontend `npm run lint`, `npm run typecheck`, `npm test`.
 4. Tests: its own database name (plexus_<topic>_test), as conftest drops and
-   re-clones it; single-process runs only; the `run-tests-locally` skill.
+   re-clones it; single-process runs only; the `run-tests-locally` skill. It
+   waits for a run in the foreground or for the background notice, never a
+   sleep loop polling the log (no timeout applies there).
 5. Add the reuse rule with the shared modules to grep, the no-live-data rule
    with the documentation ranges, and the vendor parity standard where it
    applies. Share live data only as far as the task needs; none goes in the

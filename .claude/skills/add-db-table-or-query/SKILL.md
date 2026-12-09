@@ -14,6 +14,18 @@ description: Use when adding a Plexus database table, column, index or migration
 - Map: `agent-index/generated/db-tables.md`. Code: `SCHEMA` in `routes/database.py`
   (outline it), the `routes/db/<domain>.py` module you extend.
 
+## What a change breaks
+
+Grep ``^## `<table>`$`` (`-A40`) in `agent-index/generated/impact/`. A large
+table's entry (`hosts`) is just counts; for it, or one column:
+
+1. Grep the name in `routes/db/`: query functions.
+2. Grep `<function>(` in `netcontrol/`, `routes/`, `templates/`: callers (a
+   helper's callers: one grep more).
+3. Grep `` → `<handler>` `` in `agent-index/generated/api-routes/`: its route.
+4. Grep the path in `agent-index/generated/hook-endpoints/`: hook and pages.
+5. Tests naming a function or path above.
+
 ## A table or column
 
 1. Grep `agent-index/generated/db-tables.md`: it may already exist.

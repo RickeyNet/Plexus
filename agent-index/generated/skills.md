@@ -40,19 +40,20 @@ Read the folder rules for each path you edit, even if the skill does not list th
   - Guides: [agent-index/backend/other-subsystems.md](../../agent-index/backend/other-subsystems.md)
 - [add-monitoring-metric-or-alert](../../.claude/skills/add-monitoring-metric-or-alert/SKILL.md) — Use when adding a Plexus monitored metric (a value read during a poll, SNMP or CLI health check, time series) or a new alert type, or changing SLA or availability evaluation.
   - Guides: [agent-index/backend/monitoring.md](../../agent-index/backend/monitoring.md), [AGENTS.md](../../AGENTS.md)
+  - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md), [tests/CLAUDE.md](../../tests/CLAUDE.md), [netcontrol/static/frontend/CLAUDE.md](../../netcontrol/static/frontend/CLAUDE.md)
 - [add-playbook-or-driver](../../.claude/skills/add-playbook-or-driver/SKILL.md) — Use when adding a Plexus playbook in templates/playbooks/ or an SSH device driver in netcontrol/drivers/, or adding vendor-specific device commands.
   - Guides: [agent-index/backend/jobs-and-playbooks.md](../../agent-index/backend/jobs-and-playbooks.md)
   - Folder rules: [templates/playbooks/CLAUDE.md](../../templates/playbooks/CLAUDE.md), [netcontrol/drivers/CLAUDE.md](../../netcontrol/drivers/CLAUDE.md)
 - [add-syslog-rule-or-source](../../.claude/skills/add-syslog-rule-or-source/SKILL.md) — Use when adding a Plexus built-in syslog alert rule or trigger for a vendor message form, a new vendor syslog format, a syslog receiver transport or setting (UDP/TCP/TLS), or SNMP trap naming or trap rules.
   - Guides: [agent-index/backend/monitoring.md](../../agent-index/backend/monitoring.md)
   - Folder rules: [netcontrol/integrations/CLAUDE.md](../../netcontrol/integrations/CLAUDE.md)
-- [add-vendor-integration](../../.claude/skills/add-vendor-integration/SKILL.md) — Use when adding a Plexus vendor API integration (a new netcontrol/integrations/<vendor>/ package) or adding a field, status or version to an existing vendor's collection, topology, availability or software tracking.
-  - Guides: [agent-index/backend/integrations.md](../../agent-index/backend/integrations.md)
+- [add-vendor-integration](../../.claude/skills/add-vendor-integration/SKILL.md) — Use when adding a Plexus vendor API integration (a new netcontrol/integrations/<vendor>/ package) or adding a field, status or version to an existing vendor's collection, topology, availability or software tracking, or renaming a provider key.
+  - Guides: [agent-index/backend/integrations.md](../../agent-index/backend/integrations.md), [agent-index/operations.md](../../agent-index/operations.md)
   - Folder rules: [netcontrol/integrations/CLAUDE.md](../../netcontrol/integrations/CLAUDE.md)
 - [bump-dependencies](../../.claude/skills/bump-dependencies/SKILL.md) — Use when updating Plexus Python or npm dependencies, merging or replacing a Dependabot pull request, answering a pip-audit or npm audit failure, or bumping a GitHub Action, base image or Node/Python version.
   - Guides: [agent-index/operations.md](../../agent-index/operations.md), [agent-index/testing-and-ci.md](../../agent-index/testing-and-ci.md)
 - [change-auth-or-permissions](../../.claude/skills/change-auth-or-permissions/SKILL.md) — Use when building Plexus sign-in or authorization features - a provider (local, LDAP, RADIUS, TACACS+, OIDC, SAML), session or password rules, a feature key or Modify level, access groups, object scope, the API token, or the secret variable Usable by rule.
-  - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md)
+  - Guides: [agent-index/backend/app-and-auth.md](../../agent-index/backend/app-and-auth.md), [agent-index/operations.md](../../agent-index/operations.md)
   - Folder rules: [netcontrol/routes/CLAUDE.md](../../netcontrol/routes/CLAUDE.md)
 - [change-config-management](../../.claude/skills/change-config-management/SKILL.md) — Use when changing Plexus configuration management - config backups, restore or capture, drift baselines, snapshots, events or revert, intended config templates, contexts or remediation, deployments and rollback, change approvals, maintenance windows, job command templates or data validation rules.
   - Guides: [agent-index/backend/jobs-and-playbooks.md](../../agent-index/backend/jobs-and-playbooks.md)
