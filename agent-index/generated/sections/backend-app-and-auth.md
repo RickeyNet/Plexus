@@ -17,5 +17,5 @@ Each heading with its first line, its length in lines (subsections included) and
 - Audit and change events: line 95, 5 lines, 0.5 KB
 - Security rules from AGENTS.md, in code: line 100, 7 lines, 0.7 KB
 - Recipe: add an API endpoint / router: line 107, 4 lines, 0.1 KB
-- Reuse, don't rewrite: line 111, 4 lines, 0.7 KB
+- Reuse, don't rewrite: line 111, 4 lines, 0.8 KB
 - Gotchas: line 115, 8 lines, 0.7 KB

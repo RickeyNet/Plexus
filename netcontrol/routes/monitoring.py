@@ -101,7 +101,7 @@ from netcontrol.routes.route_capture import (  # re-exported: tests and callers 
     read_full_route_tables,
     store_route_snapshot,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, fan_out
+from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, fan_out, time_param
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
     SNMP_TIMEOUT_ERROR,
@@ -3803,12 +3803,14 @@ async def availability_transitions_api(
     days: int | None = Query(default=None, ge=1, le=365),
     limit: int = Query(default=500, ge=1, le=10000),
 ):
+    """Host and interface state changes, newest first. ``start`` and ``end``
+    are ISO 8601 times (both kept; no offset: UTC); 400 for anything else."""
     return {
         "transitions": await db.get_availability_transitions(
             host_id=host_id,
             entity_type=entity_type,
-            start=start,
-            end=end,
+            start=time_param(start, "start") if start else None,
+            end=time_param(end, "end") if end else None,
             limit=limit,
             group_id=group_id,
             days=days,

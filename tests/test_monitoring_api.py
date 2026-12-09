@@ -375,6 +375,60 @@ def test_availability_transitions_filter_by_group_and_days(monkeypatch, request)
     assert [t["hostname"] for t in in_b] == ["avail-b"]
 
 
+def test_availability_transitions_start_and_end_compare_as_times(monkeypatch, request):
+    """``transition_at`` holds the ``NOW()`` default's text
+    (``2026-01-02 10:00:00.5+00``); ``start`` and ``end`` are times in any
+    ISO 8601 form, so a row on the boundary day is kept or left out by its
+    time, not by how the two texts sort."""
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> int:
+        conn = await pg_raw.connect()
+        try:
+            group_id = await conn.fetchval("INSERT INTO inventory_groups (name) VALUES ('avail-window') RETURNING id")
+            host_id = await conn.fetchval(
+                "INSERT INTO hosts (group_id, hostname, ip_address) VALUES ($1, 'avail-window', '192.0.2.21') RETURNING id",
+                group_id,
+            )
+            for at, state in (
+                ("2026-01-01 23:30:00.25+00", "down"),
+                ("2026-01-02 10:00:00.5+00", "up"),
+                ("2026-01-03 01:00:00.75+00", "down"),
+            ):
+                await conn.execute(
+                    """INSERT INTO availability_transitions (host_id, entity_type, old_state, new_state, transition_at)
+                       VALUES ($1, 'host', 'unknown', $2, $3)""",
+                    host_id,
+                    state,
+                    at,
+                )
+            return host_id
+        finally:
+            await conn.close()
+
+    host_id = asyncio.run(_seed())
+
+    def times(**window: str) -> list[str]:
+        resp = client.get("/api/availability/transitions", params={"host_id": host_id, **window})
+        assert resp.status_code == 200, resp.text
+        return [t["transition_at"][:10] for t in resp.json()["transitions"]]
+
+    # The boundary day is inside a start at its midnight, with a T and a Z.
+    assert times(start="2026-01-02T00:00:00Z") == ["2026-01-03", "2026-01-02"]
+    assert times(end="2026-01-02T23:59:59Z") == ["2026-01-02", "2026-01-01"]
+    # An offset counts: 11:00+02:00 is 09:00 UTC, before the 10:00 row.
+    assert times(start="2026-01-02T11:00:00+02:00") == ["2026-01-03", "2026-01-02"]
+    assert times(end="2026-01-02T11:00:00+02:00") == ["2026-01-01"]
+    assert times(start="2026-01-02T13:00:00+02:00", end="2026-01-03T00:00:00Z") == []
+    # A space for the T, and no offset (UTC).
+    assert times(start="2026-01-02 09:00:00", end="2026-01-02 11:00:00") == ["2026-01-02"]
+
+    for name in ("start", "end"):
+        resp = client.get("/api/availability/transitions", params={"host_id": host_id, name: "yesterday"})
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"]["message"] == f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
+
+
 def test_suppression_active_only_filter(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     active = client.post(

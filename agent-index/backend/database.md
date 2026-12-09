@@ -1,8 +1,8 @@
 # Database layer (Postgres via a SQLite-style dialect)
 
 Read this when you write SQL, add a table/column/index, add a `db.<fn>` helper, write a migration,
-or touch retention. Every table, where it is created and the modules that query it, is in
-[../generated/db-tables.md](../generated/db-tables.md); every `routes/db/*.py` module has a one-line
+or touch retention. [../generated/db-tables.md](../generated/db-tables.md) indexes table definitions
+and direct SQL references (dynamically composed queries may be absent). Every `routes/db/*.py` module has a one-line
 summary in [../generated/backend-files/](../generated/backend-files/README.md). Ops view: `docs/database-backends.md`.
 
 ## Key files
@@ -40,6 +40,7 @@ Do not read `routes/database.py` whole: grep `^def \|^async def \|^class ` or re
 
 - Postgres-native SQL is fine too (`NOW()`, `::int`, `INTERVAL`, `RETURNING`, `LATERAL`, `ON CONFLICT ... DO UPDATE`, `jsonb`).
 - Most legacy timestamp columns are `TEXT` (ISO strings); newer ones are `TIMESTAMPTZ`. Compare a `TIMESTAMPTZ` column with `_dbcore._now_minus_expr("hours")` (one bound int param), not `datetime('now', ...)` (that yields text).
+- A `TEXT` time column filled by a `NOW()` default holds `2026-01-02 03:04:05.6+00`, which sorts before an ISO `2026-01-02T...` of the same day: compare it with a Python moment through `_time_compare(col, ">=", moment)` (SQL and two params; compares as times, keeps the column's index usable), not `col >= ?` with ISO text. A route reads that moment from a query parameter with `netcontrol.routes.shared.time_param` (400 when it is no time).
 - Other expression helpers in `routes/database.py`: `_minute_bucket_expr(col, n)`, `_minutes_between_expr(a, b)`, `_safe_dynamic_update(table, ["col = ?"...], values, where, val)` (validates column names).
 
 ## Connections and transactions

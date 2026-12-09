@@ -325,7 +325,7 @@ API. The full list is in [API reference](api-reference.md).
 | `GET /api/dashboard/top-interface-errors?range=6h&limit=5` | The interfaces with the highest average error rate (in plus out, per second); `range` 1h, 6h or 24h; `limit` 1-20 |
 | `GET /api/dashboard/checks` | Counts per state of services, synthetic probes and path tests, SLA compliance by host, and devices with open advisories. A section whose feature the caller lacks (`monitoring`; `software`) is left out |
 | `POST /api/monitoring/alerts/{alert_id}/acknowledge` | Acknowledge one alert (**Acknowledge** in Active Alerts) |
-| `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers |
+| `GET /api/annotations?start=&end=&categories=deployment,config,alert` | Events for the feed and chart markers. `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
 | `GET /api/dashboards`, `POST`, `GET/PUT/DELETE /api/dashboards/{id}` | Custom dashboards |
 | `POST /api/dashboards/{id}/panels`, `PUT/DELETE /api/dashboards/{id}/panels/{panel_id}` | Panels |
 | `GET /api/metrics/query?metric=&host=&range=&step=&group=` | The data of a panel |

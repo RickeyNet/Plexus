@@ -24,6 +24,7 @@ from routes.database import (
     _is_unique_violation,
     _now_minus_expr,
     _safe_dynamic_update,
+    _time_compare,
     row_to_dict,
     rows_to_list,
 )
@@ -1653,7 +1654,7 @@ async def get_top_interfaces_by_errors(
     for row in rows:
         try:
             labels = json.loads(row.pop("labels_json") or "{}")
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             labels = {}
         if not isinstance(labels, dict):
             labels = {}
@@ -2076,10 +2077,13 @@ async def delete_dashboard_panel(dashboard_id: int, panel_id: int) -> bool:
 
 async def get_annotations_in_range(
     host_id: int | None = None,
-    start: str | None = None,
-    end: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
     categories: list[str] | None = None,
 ) -> list[dict]:
+    """Deployment, config and alert audit events, newest first, from
+    ``start`` to ``end`` (both kept; no zone: UTC; compared with the stored
+    text as times, ``_time_compare``)."""
     db = await _dbcore.get_db()
     try:
         results = []
@@ -2106,12 +2110,11 @@ async def get_annotations_in_range(
         if any(c in cats for c in ["deployment", "config", "alert"]):
             where = ["1=1"]
             params: list = []
-            if start:
-                where.append("timestamp >= ?")
-                params.append(start)
-            if end:
-                where.append("timestamp <= ?")
-                params.append(end)
+            for op, moment in ((">=", start), ("<=", end)):
+                if moment is not None:
+                    clause, args = _time_compare("timestamp", op, moment)
+                    where.append(clause)
+                    params.extend(args)
             cat_filter = []
             if "deployment" in cats:
                 cat_filter.append("category LIKE '%deploy%'")
@@ -2405,8 +2408,8 @@ async def record_availability_transitions_batch(
 async def get_availability_transitions(
     host_id: int | None = None,
     entity_type: str | None = None,
-    start: str | None = None,
-    end: str | None = None,
+    start: datetime | None = None,
+    end: datetime | None = None,
     limit: int = 500,
     group_id: int | None = None,
     days: int | None = None,
@@ -2416,7 +2419,8 @@ async def get_availability_transitions(
     """State transitions, newest first. ``group_id`` keeps the hosts of one
     inventory group and ``days`` the last N days, the same filters as
     ``get_outage_history``; ``group_ids`` the hosts of those inventory
-    groups (object scope)."""
+    groups (object scope). ``start`` and ``end`` (both kept; no zone: UTC)
+    are compared with the stored text as times (``_time_compare``)."""
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses = ["1=1"]
@@ -2437,12 +2441,11 @@ async def get_availability_transitions(
         if entity_type:
             clauses.append("a.entity_type = ?")
             params.append(entity_type)
-        if start:
-            clauses.append("a.transition_at >= ?")
-            params.append(start)
-        if end:
-            clauses.append("a.transition_at <= ?")
-            params.append(end)
+        for op, moment in ((">=", start), ("<=", end)):
+            if moment is not None:
+                clause, args = _time_compare("a.transition_at", op, moment)
+                clauses.append(clause)
+                params.extend(args)
         where = " AND ".join(clauses)
         params.append(limit)
         cursor = await db.execute(

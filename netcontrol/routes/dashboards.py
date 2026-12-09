@@ -23,7 +23,7 @@ from netcontrol.object_scope import (
     scope_exempt,
     scoped,
 )
-from netcontrol.routes.shared import _session_user, caller_is_admin, require_owner_or_admin
+from netcontrol.routes.shared import _session_user, caller_is_admin, require_owner_or_admin, time_param
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -314,7 +314,11 @@ async def get_annotations_api(
 ):
     """Deployment, config and alert events from the audit log (of one host
     with ``host_id``). A caller limited to selected inventory groups gets the
-    events of one host it may read only: the fleet-wide feed is empty."""
+    events of one host it may read only: the fleet-wide feed is empty.
+    ``start`` and ``end`` are ISO 8601 times (both kept; no offset: UTC);
+    400 for anything else."""
+    since = time_param(start, "start") if start else None
+    until = time_param(end, "end") if end else None
     if (await request_scope(request)).restricted:
         if host_id is None:
             return {"annotations": []}
@@ -322,8 +326,8 @@ async def get_annotations_api(
     cat_list = [c.strip() for c in categories.split(",") if c.strip()]
     annotations = await db.get_annotations_in_range(
         host_id=host_id,
-        start=start,
-        end=end,
+        start=since,
+        end=until,
         categories=cat_list,
     )
     return {"annotations": annotations}

@@ -1,12 +1,16 @@
 """Dashboard panel edits stay inside the dashboard named in the URL
 (``netcontrol.routes.dashboards``, ``routes.db.metrics``): the owner check
-runs on that dashboard, so a panel id from another dashboard must miss."""
+runs on that dashboard, so a panel id from another dashboard must miss.
+Also the annotation feed's ``start``/``end`` window, compared as times."""
 
 from __future__ import annotations
+
+import asyncio
 
 import pytest
 import routes.database as db
 
+import pg_raw
 from mcp_helpers import CsrfClient, admin_client
 
 
@@ -75,3 +79,40 @@ def test_a_new_dashboard_belongs_to_its_creator(admin) -> None:
     stranger = user_client(admin, "dash-stranger", features=["dashboard"])
     assert stranger.get(f"/api/dashboards/{created.json()['id']}").status_code == 403
     assert admin.get(f"/api/dashboards/{created.json()['id']}").status_code == 200
+
+
+def test_annotations_start_and_end_compare_as_times(admin) -> None:
+    """Audit events store ``2026-01-02 10:00:00`` (UTC, a space); ``start``
+    and ``end`` are times in any ISO 8601 form (the dashboard sends
+    ``toISOString()``), so an event on the boundary day is kept or left out
+    by its time, not by how the two texts sort."""
+    for at, action in (
+        ("2026-01-01 23:30:00", "annotation-before"),
+        ("2026-01-02 10:00:00", "annotation-boundary"),
+        ("2026-01-03 01:00:00", "annotation-after"),
+    ):
+        asyncio.run(
+            pg_raw.execute(
+                "INSERT INTO audit_events (timestamp, category, action, detail) VALUES ($1, 'config', $2, '')",
+                at,
+                action,
+            )
+        )
+
+    def actions(**window: str) -> list[str]:
+        resp = admin.get("/api/annotations", params={"categories": "config", **window})
+        assert resp.status_code == 200, resp.text
+        return [a["title"] for a in resp.json()["annotations"] if a["title"].startswith("annotation-")]
+
+    # The boundary day is inside a start at its midnight (toISOString form).
+    assert actions(start="2026-01-02T00:00:00.000Z", end="2026-01-02T23:59:59.999Z") == ["annotation-boundary"]
+    # An offset counts: 11:00+02:00 is 09:00 UTC, before the 10:00 event.
+    assert actions(start="2026-01-02T11:00:00+02:00", end="2026-01-03T00:00:00Z") == ["annotation-boundary"]
+    assert actions(start="2026-01-01T00:00:00Z", end="2026-01-02T11:00:00+02:00") == ["annotation-before"]
+    # A space for the T, and no offset (UTC).
+    assert actions(start="2026-01-02 09:00:00", end="2026-01-02 11:00:00") == ["annotation-boundary"]
+
+    for name in ("start", "end"):
+        resp = admin.get("/api/annotations", params={name: "yesterday"})
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["error"]["message"] == f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"

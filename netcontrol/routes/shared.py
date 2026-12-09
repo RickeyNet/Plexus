@@ -14,6 +14,7 @@ import os
 import re
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -29,6 +30,7 @@ from netcontrol import authz_cache
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.mcp.redact import redact_config_text
 from netcontrol.routes import opnsense_masking
+from netcontrol.service_status import parse_utc
 from netcontrol.sso import single_line
 from netcontrol.task_supervision import supervise_task as supervise_task  # re-exported for route modules
 from netcontrol.telemetry import configure_logging
@@ -323,6 +325,23 @@ def resolve_state_root() -> str | None:
 def _corr_id(request) -> str:
     """Extract the correlation ID attached by correlation_id_middleware."""
     return getattr(request.state, "correlation_id", "") if hasattr(request, "state") else ""
+
+
+def time_param(value: str, name: str) -> datetime:
+    """A time query parameter as an aware UTC datetime: ISO 8601 with a
+    ``T`` or a space, ``Z`` or an offset (none: UTC). Anything else is a
+    400 naming the parameter, as is a time in year 1 or 9999 (a day
+    bound of ``routes.database._time_compare``, which compares it with a
+    stored time, would fall outside Python's dates)."""
+    try:
+        moment = parse_utc(value)
+    except OverflowError:
+        moment = None
+    if moment is None or not datetime.min.year < moment.year < datetime.max.year:
+        raise HTTPException(
+            status_code=400, detail=f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
+        )
+    return moment
 
 
 async def read_bounded_body(request, max_bytes: int) -> bytes | None:

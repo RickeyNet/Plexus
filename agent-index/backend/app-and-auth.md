@@ -110,7 +110,7 @@ Steps: the `add-api-endpoint` skill (`.claude/skills/add-api-endpoint/SKILL.md`)
 
 ## Reuse, don't rewrite
 
-`shared._audit`, `shared._corr_id`, `shared.request_session`, `shared.admin_session`, `shared._session_user(_id)`, `shared.caller_features`, `shared.require_any_feature`, `shared.require_owner_or_admin`, `shared.require_credential_access`, `shared.read_bounded_body`, `shared.uploaded_file`, `shared.ActiveLimit` (`DISCOVERY_RUNS`, `LIVE_STREAMS`) + `limit_websocket`, `shared.fan_out`, `supervise_task`, `object_scope.*` helpers, `config_visibility.mask_config_record/rows`, `secret_fields.*`, `telemetry.redact_value`, `db_errors.client_error_for`, `netcontrol.executors.run_long_blocking`, `netcontrol/payload_cache.py` (`PayloadCache`, `json_response`), `netcontrol/routes/background_jobs.py` (poll-style long tasks).
+`shared._audit`, `shared._corr_id`, `shared.request_session`, `shared.admin_session`, `shared._session_user(_id)`, `shared.caller_features`, `shared.require_any_feature`, `shared.require_owner_or_admin`, `shared.require_credential_access`, `shared.read_bounded_body`, `shared.uploaded_file`, `shared.time_param` (a time query parameter as aware UTC, 400 otherwise), `shared.ActiveLimit` (`DISCOVERY_RUNS`, `LIVE_STREAMS`) + `limit_websocket`, `shared.fan_out`, `supervise_task`, `object_scope.*` helpers, `config_visibility.mask_config_record/rows`, `secret_fields.*`, `telemetry.redact_value`, `db_errors.client_error_for`, `netcontrol.executors.run_long_blocking`, `netcontrol/payload_cache.py` (`PayloadCache`, `json_response`), `netcontrol/routes/background_jobs.py` (poll-style long tasks).
 
 ## Gotchas
 

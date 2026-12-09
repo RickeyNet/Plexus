@@ -286,6 +286,34 @@ def _now_minus_expr(unit: str) -> str:
     return f"(NOW() - make_interval({unit} => CAST(? AS INTEGER)))"
 
 
+_TIME_COMPARE_OPS = frozenset({"<", "<=", ">", ">="})
+
+
+def _time_compare(column: str, op: str, moment: datetime) -> tuple[str, tuple[str, str]]:
+    """SQL for ``column <op> moment`` compared as times, not as text, and
+    its two parameters.
+
+    ``column`` (a trusted name) is TEXT holding any time PostgreSQL reads
+    (the ``NOW()`` default's ``2026-01-02 03:04:05.6+00``, ISO 8601 with a
+    ``T``; no offset means UTC, the session zone) or TIMESTAMPTZ. Compared
+    as text, two forms of one day sort wrong (``2026-01-02 ...`` before
+    ``2026-01-02T...``). ``moment`` without a zone is UTC. A whole-day text
+    bound a day or two wide of ``moment`` comes first, so an index on the
+    column still narrows the rows before the exact check (dates sort alike
+    on their digits in every form and collation)."""
+    if op not in _TIME_COMPARE_OPS:
+        raise ValueError(f"unsupported time comparison: {op!r}")
+    utc = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+    if op.startswith(">"):
+        bound_op, bound = ">=", utc.date() - timedelta(days=1)
+    else:
+        bound_op, bound = "<", utc.date() + timedelta(days=2)
+    return (
+        f"({column} {bound_op} ? AND {column}::timestamptz {op} ?::timestamptz)",
+        (bound.isoformat(), utc.isoformat()),
+    )
+
+
 def _safe_dynamic_update(
     table: str, field_exprs: list[str], values: list, where_clause: str, where_val
 ) -> tuple[str, tuple]:
