@@ -513,6 +513,23 @@ def test_snapshot_subnets_name_their_default_route(snapshot):
     assert ["10.10.0.0/16", "cr-hub", "us-central1", "169.254.0.2", "VPN tunnel tunnel-hq-0", "100"] in routes
 
 
+def test_snapshot_lists_the_ipv6_range_of_a_subnet(snapshot):
+    """A dual-stack subnet has a row for its IPv6 range on the VLANs tab,
+    without what belongs to the IPv4 range (Cloud NAT, Private Google
+    Access, addresses in use), and the subnet index places it on the
+    network."""
+    v6 = "2001:db8:241:20::/64"
+    prod = next(s for s in snapshot["sites"] if s["id"] == PROD)
+    rows = [row for row in _section(prod["sections"], "Subnets")["rows"] if row[1] == "db"]
+    assert [row[0] for row in rows] == ["10.241.20.0/24", v6]
+    assert rows[0][6] == "Yes" and rows[0][7]
+    assert rows[1][2] == rows[0][2] and rows[1][3:] == ["", "None", "", "", ""]
+    assert [row[0] for row in _section(prod["sections"], "Subnets")["rows"] if row[1] == "app"] == ["10.241.10.0/24"]
+    index = {row["cidr"]: row for row in subnet_index(snapshot)}
+    assert index[v6]["node_id"] == index["10.241.20.0/24"]["node_id"] == f"vpc:{PROD}"
+    assert index[v6]["kind"] == "subnet"
+
+
 def test_subnet_index_places_subnets_on_the_network_router(snapshot):
     index = {row["cidr"]: row for row in subnet_index(snapshot)}
     assert index["10.241.20.0/24"]["node_id"] == f"vpc:{PROD}"

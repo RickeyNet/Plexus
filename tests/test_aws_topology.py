@@ -524,7 +524,7 @@ def _section(entity: dict, title: str) -> dict:
 
 def test_snapshot_has_a_site_per_vpc_and_a_transit_box(snapshot):
     assert snapshot["provider"] == "aws" and snapshot["generated_at"] == ACCOUNT["last_sync_at"]
-    assert snapshot["summary"]["sites"] == 3 and snapshot["summary"]["vlans"] == 7
+    assert snapshot["summary"]["sites"] == 3 and snapshot["summary"]["vlans"] == 8
     names = {s["id"]: s["name"] for s in snapshot["sites"]}
     assert names["vpc-0c0re00001"] == "prod-core-vpc (us-east-1)"
     assert TRANSIT_SITE_ID in names
@@ -641,6 +641,39 @@ def test_snapshot_subnets_name_their_default_route(snapshot):
     assert rows["edge-inside-a"][4:6] == ["edge-inside", "Appliance interface"]
 
 
+def test_snapshot_lists_every_range_of_a_subnet(snapshot):
+    """A dual-stack subnet has a row per range on the VLANs tab (its free
+    addresses on the first, the default route of each address family), and
+    the subnet index places each on the VPC."""
+    v6 = "2001:db8:200:10::/64"
+    core = next(s for s in snapshot["sites"] if s["id"] == "vpc-0c0re00001")
+    rows = [r for r in _section(core, "Subnets")["rows"] if r[1] == "core-app-a"]
+    assert [(r[0], r[3], r[6], r[7]) for r in rows] == [
+        ("10.200.10.0/24", "subnet-0c0re0a", "180", "core-default"),
+        (v6, "subnet-0c0re0a", "", "core-default"),
+    ]
+    assert rows[0][4] == rows[1][4] and rows[0][5] and not rows[1][5]
+    assert [r[0] for r in _section(core, "Subnets")["rows"] if r[1] == "core-db-a"] == ["10.200.20.0/24"]
+    index = {row["cidr"]: row for row in subnet_index(snapshot)}
+    assert index[v6]["node_id"] == index["10.200.10.0/24"]["node_id"] == "vpc:vpc-0c0re00001"
+    assert (index[v6]["kind"], index[v6]["name"]) == ("subnet", "core-app-a (us-east-1a)")
+
+
+def test_subnet_rows_name_the_ipv6_default_route():
+    """The IPv6 row of a subnet names where ``::/0`` leads, its IPv4 row
+    where ``0.0.0.0/0`` does."""
+    resources, connections = _records()
+    for resource in resources:
+        if resource["resource_type"] == "route_table":
+            routes = [*resource["metadata"]["routes"], {"destination": "::/0", "target": "eigw-0c0re01"}]
+            resource["metadata"] = {**resource["metadata"], "routes": routes}
+    snap = build_snapshot([ACCOUNT], resources, connections)
+    core = next(s for s in snap["sites"] if s["id"] == "vpc-0c0re00001")
+    rows = [r for r in _section(core, "Subnets")["rows"] if r[1] == "core-app-a"]
+    assert rows[0][5] and rows[0][5] != "Egress-only internet gateway"
+    assert (rows[1][0], rows[1][5]) == ("2001:db8:200:10::/64", "Egress-only internet gateway")
+
+
 def test_snapshot_lists_network_acls_and_transit_gateway_routes(snapshot):
     core = next(s for s in snapshot["sites"] if s["id"] == "vpc-0c0re00001")
     rows = {r[1]: r for r in _section(core, "Subnets")["rows"]}
@@ -655,7 +688,10 @@ def test_snapshot_lists_network_acls_and_transit_gateway_routes(snapshot):
 
 def test_subnet_index_places_subnets_on_the_vpc_router(snapshot):
     index = {s["cidr"]: s for s in subnet_index(snapshot)}
-    assert len([s for s in index.values() if s["kind"] != "host"]) == 7
+    # The eight subnets and the IPv6 range of core-app-a.
+    assert len([s for s in index.values() if s["kind"] != "host"]) == 9
+    # A subnet in the secondary range of prod-core-vpc is on that VPC's router too.
+    assert index["10.201.0.0/20"]["node_id"] == "vpc:vpc-0c0re00001"
     inside = index["10.210.1.0/24"]
     # An instance's private address is an entry of its own, on the VPC's router.
     host = index["10.210.2.11/32"]
@@ -665,6 +701,30 @@ def test_subnet_index_places_subnets_on_the_vpc_router(snapshot):
     # The VPC's router owns the subnet even though the VPC holds firewalls.
     assert inside["node_id"] == "vpc:vpc-0ed9e00002" and inside["kind"] == "subnet"
     assert inside["name"] == "edge-inside-a (us-east-1a)" and inside["site_name"] == "edge-security-vpc (us-east-1)"
+
+
+def test_snapshot_shows_every_cidr_block_of_a_vpc(snapshot):
+    """A VPC's details list every IPv4 range it holds (``cidr_blocks``), the
+    primary one first, on the node and in the site's overview; a VPC whose
+    blocks were not kept (discovered before they were) shows its ``cidr``."""
+    core = _node(snapshot, "vpc:vpc-0c0re00001")
+    assert core["model"] == "AWS VPC 10.200.0.0/16, 10.201.0.0/16"
+    assert dict(_section(core, "Overview")["rows"])["CIDR"] == "10.200.0.0/16, 10.201.0.0/16"
+    site = next(s for s in snapshot["sites"] if s["id"] == "vpc-0c0re00001")
+    assert dict(_section(site, "VPC overview")["rows"])["CIDR"] == "10.200.0.0/16, 10.201.0.0/16"
+    # Its IPv6 range has a row of its own; a VPC without one has no such row.
+    assert dict(_section(core, "Overview")["rows"])["IPv6 CIDR"] == "2001:db8:200::/56"
+    assert dict(_section(site, "VPC overview")["rows"])["IPv6 CIDR"] == "2001:db8:200::/56"
+    # One block: shown once.
+    assert _node(snapshot, "vpc:vpc-0ed9e00002")["model"] == "AWS VPC 10.210.0.0/16"
+    assert "IPv6 CIDR" not in dict(_section(_node(snapshot, "vpc:vpc-0ed9e00002"), "Overview")["rows"])
+
+    resources, connections = _records()
+    for resource in resources:
+        if resource["resource_type"] == "vpc":
+            resource["metadata"] = {k: v for k, v in resource["metadata"].items() if k != "cidr_blocks"}
+    older = build_snapshot([ACCOUNT], resources, connections)
+    assert _node(older, "vpc:vpc-0c0re00001")["model"] == "AWS VPC 10.200.0.0/16"
 
 
 def test_search_finds_an_instance_that_is_not_a_node(snapshot):
@@ -1152,6 +1212,41 @@ def test_reachability_leaves_and_enters_aws_over_the_vpn(reach):
     assert inbound["steps"][0]["text"].startswith("Enters AWS over VPN")
 
 
+def test_reachability_reaches_a_vpcs_secondary_range(reach):
+    """core-pods-a is in the secondary range of prod-core-vpc. The transit
+    gateway's route for that range carries the datacenter there and back,
+    and the VPC's local route for it joins the VPC's other subnets."""
+    pods = "10.201.0.10"
+    inbound = reach.check("10.10.5.9", pods, protocol="tcp", port=443)
+    assert inbound["verdict"] == "allowed"
+    texts = [s["text"] for s in inbound["steps"]]
+    assert texts[0].startswith("Enters AWS over VPN")
+    assert any(t.startswith("10.201.0.0/16 via attachment tgw-attach-0c0re") for t in texts)
+    assert any("leaves AWS over VPN" in t for t in texts)
+    local = reach.check(APP, pods, protocol="tcp", port=443)
+    assert local["verdict"] == "allowed"
+    assert local["steps"][0]["text"].startswith("10.201.0.0/16 via local")
+    # apps-west routes each range of prod-core-vpc to the peering.
+    peered = reach.check("10.220.1.10", pods, protocol="icmp")
+    assert peered["verdict"] == "allowed"
+    assert peered["steps"][0]["text"].startswith("10.201.0.0/16 via pcx-0c0re0a99")
+
+
+def test_reachability_over_a_peering_needs_a_route_for_each_range():
+    """A peering route covers only the ranges it names: without its route
+    for the secondary range of prod-core-vpc, apps-west reaches only the
+    primary one."""
+    resources, connections = _records()
+    table = next(r for r in resources if r["name"] == "apps-main")
+    routes = table["metadata"]["routes"]
+    table["metadata"]["routes"] = [r for r in routes if r["destination"] != "10.201.0.0/16"]
+    assert len(table["metadata"]["routes"]) == len(routes) - 1
+    reach = Reachability(resources, connections)
+    peered = reach.check("10.220.1.10", "10.201.0.10", protocol="icmp")
+    assert peered["verdict"] == "blocked" and "No route to 10.201.0.10" in peered["summary"]
+    assert reach.check("10.220.1.10", "10.200.11.0/24", protocol="icmp")["verdict"] == "allowed"
+
+
 def test_reachability_stops_when_every_tunnel_of_the_vpn_is_down():
     resources, connections = _records()
     vpn = next(r for r in resources if r["resource_type"] == "vpn_connection")
@@ -1590,7 +1685,26 @@ class _StubClient:
 
 
 _EC2_ANSWERS = {
-    "describe_vpcs": {"Vpcs": [{"VpcId": "vpc-1", "CidrBlock": "10.1.0.0/16", "State": "available"}]},
+    "describe_vpcs": {
+        "Vpcs": [
+            {
+                "VpcId": "vpc-1",
+                "CidrBlock": "10.1.0.0/16",
+                "State": "available",
+                # A secondary range, and one being removed.
+                "CidrBlockAssociationSet": [
+                    {"CidrBlock": "10.1.0.0/16", "CidrBlockState": {"State": "associated"}},
+                    {"CidrBlock": "198.51.100.0/24", "CidrBlockState": {"State": "associated"}},
+                    {"CidrBlock": "203.0.113.0/24", "CidrBlockState": {"State": "disassociating"}},
+                ],
+                # An IPv6 range, and one being removed.
+                "Ipv6CidrBlockAssociationSet": [
+                    {"Ipv6CidrBlock": "2001:db8:100::/56", "Ipv6CidrBlockState": {"State": "associated"}},
+                    {"Ipv6CidrBlock": "2001:db8:200::/56", "Ipv6CidrBlockState": {"State": "disassociated"}},
+                ],
+            }
+        ]
+    },
     "describe_transit_gateways": {"TransitGateways": [{"TransitGatewayId": "tgw-1", "State": "available"}]},
     "describe_transit_gateway_attachments": {
         "TransitGatewayAttachments": [
@@ -1697,6 +1811,10 @@ def test_live_collector_output_builds_the_map(monkeypatch):
     )
     assert "TOP-SECRET-PSK" not in json.dumps([resources, connections])
     assert not any(r["resource_type"] == collect.WARNING_TYPE for r in resources)
+    # Every range of the VPC, for IPAM: the primary and the secondary ones associated.
+    [vpc_resource] = [r for r in resources if r["resource_type"] == "vpc"]
+    assert vpc_resource["metadata"]["cidr_blocks"] == ["10.1.0.0/16", "198.51.100.0/24"]
+    assert vpc_resource["metadata"]["ipv6_cidr_blocks"] == ["2001:db8:100::/56"]
 
     snap = build_snapshot(
         [ACCOUNT],

@@ -655,10 +655,18 @@ class _Builder:
     def _subnet_rows(
         self, subnets: list[dict], routes: list[dict], routers: list[dict], instances: list[dict]
     ) -> list[list[Any]]:
-        defaults = [r for r in routes if _text(r.get("cidr")) == "0.0.0.0/0"]
-        untagged = [r for r in defaults if not r["meta"].get("tags")]
-        untagged.sort(key=lambda r: r["meta"].get("priority") if isinstance(r["meta"].get("priority"), int) else 1000)
-        default = next_hop_name(untagged[0]["meta"]) if untagged else ("Tagged instances only" if defaults else "None")
+        def default_route(destination: str) -> str:
+            """Where the default route of an address family leads."""
+            defaults = [r for r in routes if _text(r.get("cidr")) == destination]
+            untagged = [r for r in defaults if not r["meta"].get("tags")]
+            untagged.sort(
+                key=lambda r: r["meta"].get("priority") if isinstance(r["meta"].get("priority"), int) else 1000
+            )
+            if untagged:
+                return next_hop_name(untagged[0]["meta"])
+            return "Tagged instances only" if defaults else "None"
+
+        default, default_v6 = default_route("0.0.0.0/0"), default_route("::/0")
         in_use: dict[str, int] = {}
         for instance in instances:
             for interface in instance["meta"].get("interfaces") or []:
@@ -688,6 +696,25 @@ class _Builder:
                     in_use.get(subnet["rid"], ""),
                 ]
             )
+            # A dual-stack subnet has a row for its IPv6 range too
+            # (``ipv6_cidr``), so the subnet index (``meraki.subnets``),
+            # which reads the first cell of each row, places it on the
+            # network. Cloud NAT, Private Google Access and the addresses
+            # in use are the IPv4 range's: on its row only.
+            ipv6 = _text(meta.get("ipv6_cidr"))
+            if ipv6 and ipv6 != _text(subnet.get("cidr")):
+                rows.append(
+                    [
+                        ipv6,
+                        subnet.get("name") or _short(subnet["rid"]),
+                        subnet.get("region"),
+                        [],
+                        default_v6,
+                        [],
+                        "",
+                        "",
+                    ]
+                )
         return rows
 
     def _instance_nodes(

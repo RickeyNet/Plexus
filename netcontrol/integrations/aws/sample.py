@@ -2,7 +2,8 @@
 
 The records have the shape the Cloud Visibility AWS collector returns, so
 sample discovery exercises the same path to the Topology map as a live one:
-three VPCs in two regions, a transit gateway with its route table, a VPC
+three VPCs in two regions (one with a secondary range and a subnet in
+it), a transit gateway with its route table, a VPC
 peering, a firewall pair that forwards traffic (and a Palo Alto VM-Series
 firewall the Panorama sample manages), a site-to-site VPN with one
 tunnel down, a Direct Connect (both with their CloudWatch traffic), the network ACLs and security groups that
@@ -52,7 +53,7 @@ def _conn(source: str, target: str, kind: str, state: str = "available", **meta:
     }
 
 
-def _subnet(subnet_id: str, name: str, vpc: str, cidr: str, zone: str, region: str = _R1) -> dict:
+def _subnet(subnet_id: str, name: str, vpc: str, cidr: str, zone: str, region: str = _R1, ipv6: str = "") -> dict:
     return _res(
         f"subnet:{subnet_id}",
         "subnet",
@@ -64,7 +65,7 @@ def _subnet(subnet_id: str, name: str, vpc: str, cidr: str, zone: str, region: s
         availability_zone=zone,
         available_ips=180,
         map_public_ip=False,
-        ipv6_cidrs=[],
+        ipv6_cidrs=[ipv6] if ipv6 else [],
     )
 
 
@@ -623,12 +624,42 @@ def build_sample() -> tuple[list[dict], list[dict]]:
     sg_db = ("sg-0c0re0d1", "core-db")
     sg_sql = ("sg-0ed9e0s1", "sql-public")
     resources = [
-        _res(f"vpc:{core}", "vpc", "prod-core-vpc", _R1, cidr="10.200.0.0/16", is_default=False),
-        _res(f"vpc:{edge}", "vpc", "edge-security-vpc", _R1, cidr="10.210.0.0/16", is_default=False),
-        _res(f"vpc:{apps}", "vpc", "apps-west-vpc", _R2, cidr="10.220.0.0/16", is_default=False),
-        _subnet("subnet-0c0re0a", "core-app-a", core, "10.200.10.0/24", "us-east-1a"),
+        # prod-core-vpc has a secondary range, as the collector lists it
+        # (``cidr_blocks``: every associated block, the primary one first),
+        # and an IPv6 range (``ipv6_cidr_blocks``) that core-app-a is in.
+        _res(
+            f"vpc:{core}",
+            "vpc",
+            "prod-core-vpc",
+            _R1,
+            cidr="10.200.0.0/16",
+            is_default=False,
+            cidr_blocks=["10.200.0.0/16", "10.201.0.0/16"],
+            ipv6_cidr_blocks=["2001:db8:200::/56"],
+        ),
+        _res(
+            f"vpc:{edge}",
+            "vpc",
+            "edge-security-vpc",
+            _R1,
+            cidr="10.210.0.0/16",
+            is_default=False,
+            cidr_blocks=["10.210.0.0/16"],
+        ),
+        _res(
+            f"vpc:{apps}",
+            "vpc",
+            "apps-west-vpc",
+            _R2,
+            cidr="10.220.0.0/16",
+            is_default=False,
+            cidr_blocks=["10.220.0.0/16"],
+        ),
+        _subnet("subnet-0c0re0a", "core-app-a", core, "10.200.10.0/24", "us-east-1a", ipv6="2001:db8:200:10::/64"),
         _subnet("subnet-0c0re0b", "core-app-b", core, "10.200.11.0/24", "us-east-1b"),
         _subnet("subnet-0c0re0d", "core-db-a", core, "10.200.20.0/24", "us-east-1a"),
+        # In the VPC's secondary range.
+        _subnet("subnet-0c0re0p", "core-pods-a", core, "10.201.0.0/20", "us-east-1a"),
         _subnet("subnet-0ed9e0o", "edge-outside-a", edge, "10.210.0.0/24", "us-east-1a"),
         _subnet("subnet-0ed9e0i", "edge-inside-a", edge, "10.210.1.0/24", "us-east-1a"),
         _subnet("subnet-0ed9e0m", "edge-mgmt-a", edge, "10.210.2.0/24", "us-east-1a"),
@@ -654,13 +685,15 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             _R1,
             status="active",
             vpc_id=core,
-            route_count=4,
-            association_count=3,
-            associated_subnet_ids=["subnet-0c0re0a", "subnet-0c0re0b", "subnet-0c0re0d"],
+            route_count=5,
+            association_count=4,
+            associated_subnet_ids=["subnet-0c0re0a", "subnet-0c0re0b", "subnet-0c0re0d", "subnet-0c0re0p"],
             main=True,
             propagating_vgws=[],
             routes=[
                 _route("10.200.0.0/16", "local"),
+                # Each range of the VPC has its local route.
+                _route("10.201.0.0/16", "local"),
                 _route("10.0.0.0/8", tgw),
                 _route("10.220.0.0/16", peering),
                 _route("0.0.0.0/0", "nat-0c0re0a"),
@@ -673,12 +706,18 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             _R2,
             status="active",
             vpc_id=apps,
-            route_count=2,
+            route_count=3,
             association_count=1,
             associated_subnet_ids=[],
             main=True,
             propagating_vgws=[],
-            routes=[_route("10.220.0.0/16", "local"), _route("10.200.0.0/16", peering)],
+            routes=[
+                _route("10.220.0.0/16", "local"),
+                # A peering route covers only the ranges it names: one for
+                # each range of prod-core-vpc.
+                _route("10.200.0.0/16", peering),
+                _route("10.201.0.0/16", peering),
+            ],
         ),
         _res(
             "route_table:rtb-0ed9e0o",
@@ -852,7 +891,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         # Only the application servers reach the database.
         _group(sg_db, core, [("tcp", "5432", f"sg:{sg_app[0]}")]),
         _group(sg_sql, edge, [("tcp", "1433", "192.0.2.101/32"), ("tcp", "1433", "192.0.2.102/32")]),
-        _acl("acl-0c0re0001", "core-default", core, ["subnet-0c0re0a", "subnet-0c0re0b"]),
+        _acl("acl-0c0re0001", "core-default", core, ["subnet-0c0re0a", "subnet-0c0re0b", "subnet-0c0re0p"]),
         _acl(
             "acl-0c0re0db1",
             "core-db",
@@ -880,6 +919,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
             truncated=False,
             routes=[
                 _tgw_route("10.200.0.0/16", "tgw-attach-0c0re", "vpc", core),
+                _tgw_route("10.201.0.0/16", "tgw-attach-0c0re", "vpc", core),
                 _tgw_route("10.210.0.0/16", "tgw-attach-0ed9e", "vpc", edge),
                 # The datacenter behind the VPN, learned over BGP.
                 _tgw_route("10.10.0.0/16", "tgw-attach-0d4c0", "vpn", "vpn-0d4c0001"),
@@ -922,7 +962,7 @@ def build_sample() -> tuple[list[dict], list[dict]]:
         _conn(f"vpc:{edge}", "internet_gateway:igw-0ed9e", "internet_gateway_attachment"),
         _conn(f"vpc:{core}", "internet_gateway:igw-0c0re", "internet_gateway_attachment"),
         _conn(f"vpc:{core}", "nat_gateway:nat-0c0re0a", "nat_gateway_attachment"),
-        _conn(f"vpc:{core}", "route_table:rtb-0c0re", "route_table_association", "attached", association_count=3),
+        _conn(f"vpc:{core}", "route_table:rtb-0c0re", "route_table_association", "attached", association_count=4),
         _conn(f"vpc:{edge}", "route_table:rtb-0ed9e0o", "route_table_association", "attached", association_count=1),
         _conn(f"vpc:{edge}", "route_table:rtb-0ed9e0i", "route_table_association", "attached", association_count=2),
         _conn("route_table:rtb-0c0re", "nat_gateway:nat-0c0re0a", "route_next_hop", "active", destination="0.0.0.0/0"),

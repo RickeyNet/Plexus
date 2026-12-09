@@ -1309,7 +1309,23 @@ def _collect_aws(account: dict, progress: ProgressCallback | None = None) -> tup
                         region=region,
                         cidr=str(vpc.get("CidrBlock") or ""),
                         status=str(vpc.get("State") or ""),
-                        metadata={"is_default": bool(vpc.get("IsDefault", False))},
+                        metadata={
+                            "is_default": bool(vpc.get("IsDefault", False)),
+                            # Every IPv4 range of the VPC (CidrBlock is the primary one), for IPAM.
+                            "cidr_blocks": [
+                                str(item.get("CidrBlock") or "")
+                                for item in vpc.get("CidrBlockAssociationSet") or []
+                                if str((item.get("CidrBlockState") or {}).get("State") or "") == "associated"
+                                and item.get("CidrBlock")
+                            ],
+                            # Its IPv6 ranges, kept apart: the IPv4 blocks are what the map routes by.
+                            "ipv6_cidr_blocks": [
+                                str(item.get("Ipv6CidrBlock") or "")
+                                for item in vpc.get("Ipv6CidrBlockAssociationSet") or []
+                                if str((item.get("Ipv6CidrBlockState") or {}).get("State") or "") == "associated"
+                                and item.get("Ipv6CidrBlock")
+                            ],
+                        },
                     )
                 )
         except (BotoCoreError, ClientError) as exc:

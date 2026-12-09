@@ -175,12 +175,25 @@ Click a VPC network for its tabs:
   balancers and Private Service Connect endpoints and service attachments,
   and their service endpoints
 - **VLANs**: the subnets (primary range, region, secondary ranges, where the
-  default route goes, Cloud NAT, Private Google Access, addresses in use)
+  default route goes, Cloud NAT, Private Google Access, addresses in use).
+  A dual-stack subnet has a row for its IPv6 range too, with where `::/0`
+  goes; Cloud NAT, Private Google Access and the addresses in use are on
+  the row of its primary range
 - **Routing**: every route of the network with its priority, next hop and
   network tags (the subnet routes first), the dynamic routes its Cloud
   Routers learned, and its peerings
 - **Firewall**: every VPC firewall rule in priority order, with the two
   implied rules last
+
+**Subnet ranges in IPAM.** A VPC network has no range of its own, so IPAM
+checks the ranges of its subnets, the secondary ranges included: a site's
+range that uses the addresses of a subnet is a finding under
+**Overlapping Ranges** that names the subnet, and a site whose ranges are
+all subnets of the network (a vMX or a Cato vSocket there) sits in it (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). IPAM lists each subnet
+under its primary range, under each secondary range (the pod and service
+ranges of a GKE cluster) and under its IPv6 range (`ipv6_cidr` in the
+subnet's `metadata`), so the next free subnet never lies in one of them.
 
 A Cloud Router lists its interfaces, BGP sessions (peer, ASN, state) and
 learned routes; an HA VPN gateway and an external VPN gateway list their

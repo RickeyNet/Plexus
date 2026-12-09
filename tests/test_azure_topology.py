@@ -899,6 +899,35 @@ def test_snapshot_subnets_name_their_default_route(snapshot):
     assert any(row[0] == "nsg-db" and "AllowPostgresFromApp" not in row for row in rules["rows"])
 
 
+def test_snapshot_lists_every_prefix_of_a_subnet(snapshot):
+    """A subnet with more than one address prefix (dual-stack) has a row per
+    prefix on the VLANs tab, its addresses in use on the first, is named with
+    them all, and the subnet index places each on the VNet. One discovered
+    before the prefixes were kept shows its ``cidr``."""
+    v6 = "2001:db8:231:10::/64"
+
+    def subnet_rows(snap: dict, name: str) -> list[list[str]]:
+        site = next(s for s in snap["sites"] if s["id"] == PROD)
+        return [row for sec in site["sections"] if sec["title"] == "Subnets" for row in sec["rows"] if row[1] == name]
+
+    batch = subnet_rows(snapshot, "batch")
+    assert [(row[0], row[4], row[7]) for row in batch] == [("10.233.0.0/24", "nsg-app", "0"), (v6, "nsg-app", "")]
+    assert [row[0] for row in subnet_rows(snapshot, "app")] == ["10.231.10.0/24"]
+    vnet = next(n for n in snapshot["nodes"] if n["id"] == f"vnet:{PROD}")
+    assert vnet["model"] == "Azure VNet 10.231.0.0/16, 10.233.0.0/16, 2001:db8:231::/48"
+    assert f"batch (10.233.0.0/24, {v6})" in json.dumps(snapshot)
+    index = {row["cidr"]: row for row in subnet_index(snapshot)}
+    assert index[v6]["node_id"] == index["10.233.0.0/24"]["node_id"] == f"vnet:{PROD}"
+    assert index[v6]["kind"] == "subnet"
+
+    resources, connections = build_sample()
+    for resource in resources:
+        if resource["resource_type"] == "subnet":
+            resource["metadata"] = {k: v for k, v in resource["metadata"].items() if k != "address_prefixes"}
+    older = build_snapshot([ACCOUNT], resources, connections)
+    assert [row[0] for row in subnet_rows(older, "batch")] == ["10.233.0.0/24"]
+
+
 def test_subnet_index_places_subnets_on_the_vnet_router(snapshot):
     index = {row["cidr"]: row for row in subnet_index(snapshot)}
     assert index["10.231.20.0/24"]["node_id"] == f"vnet:{PROD}"
@@ -1158,6 +1187,15 @@ def test_reachability_follows_peerings_only_between_their_vnets(reach):
     # The hub is not peered with the west VNet.
     result = _check(reach, "10.230.2.5", "10.232.1.11", port=443)
     assert result["verdict"] in ("blocked", "unknown")
+
+
+def test_reachability_reaches_a_second_address_space_over_a_peering(reach):
+    """prod-vnet has two address spaces; a peering carries both, so the batch
+    subnet in the second one is reached from either peered VNet."""
+    assert _check(reach, "10.232.1.11", "10.233.0.10", port=443)["verdict"] == "allowed"
+    assert _check(reach, "10.230.2.5", "10.233.0.10", port=22)["verdict"] == "allowed"
+    # The subnet's network security group still applies.
+    assert _check(reach, "10.232.1.11", "10.233.0.10", port=22)["verdict"] == "blocked"
 
 
 def test_reachability_honours_a_route_that_drops_traffic(reach):

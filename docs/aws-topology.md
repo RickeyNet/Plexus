@@ -410,7 +410,9 @@ Click a VPC for its tabs:
   endpoints, EFS file systems, ElastiCache, OpenSearch domains, MSK
   clusters, Redshift) and the Service endpoints table
 - **VLANs**: the subnets (CIDR, name, availability zone, route table, where
-  the default route goes, free addresses, network ACL)
+  the default route goes, free addresses, network ACL). A dual-stack subnet
+  has a row for each IPv6 range too, with where `::/0` goes; its free
+  addresses are on the IPv4 row
 - **Routing**: every route of every route table of the VPC
 - **Firewall**: the security group rules and the network ACL rules
 
@@ -468,7 +470,12 @@ incomplete, with the reason, in both directions.
   route out of AWS for an address that is in a VPC, and a private address
   sent to an internet or NAT gateway are blocks.
 - **VPC peerings.** The peering must be active and lead to the VPC that
-  holds the address; a peering carries nothing beyond its two VPCs.
+  holds the address; a peering carries nothing beyond its two VPCs. A
+  peering route covers only the range it names: when the peer VPC has
+  secondary CIDR blocks, the route table needs a route to the peering for
+  each of its ranges. An address in a range with no such route is blocked
+  with *No route to* that address, though the VPC's primary range is
+  reached.
 - **Transit gateways.** The route table associated with the attachment the
   traffic arrives on decides where it goes: to a VPC, out over a VPN (not
   when every tunnel is down) or Direct Connect, or on to a peered transit
@@ -563,6 +570,23 @@ Direct Connect (a Direct Connect is the edge of the map). The subnets also
 appear in IPAM's cloud CIDR view, where each VPC's range is checked against
 the ranges of every Meraki, Cato and Cisco FMC site under **Overlapping
 Ranges** (see the [Meraki guide](meraki-topology.md#ipam)).
+
+**Secondary CIDR blocks.** A VPC can hold more than one IPv4 range.
+Discovery keeps every associated block of a VPC, the primary one first, as
+`cidr_blocks` in the VPC's `metadata` (`GET /api/cloud/resources`); its
+`cidr` is the primary block, and a block being removed is left out. The
+VPC's details on the map list every block under **CIDR**, the primary one
+first. IPAM lists each of these ranges as a subnet row and
+checks each, not only the primary one: a site's range in a
+secondary block is compared with the subnets of that VPC (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). The IPv6 blocks of a
+VPC are kept apart, as `ipv6_cidr_blocks` (a block being removed is left
+out), and shown under **IPv6 CIDR**; the IPv6 ranges of a subnet are its
+`ipv6_cidrs`. IPAM lists and checks them the same way. A subnet in a secondary
+block is drawn on its VPC like any other, and the path check routes it by
+the VPC's local route for that block. A route to a peering covers only the
+range it names, so each block of the peer VPC needs its own route (see
+[The AWS check of a path](#the-aws-check-of-a-path)).
 
 ## Virtual machines
 

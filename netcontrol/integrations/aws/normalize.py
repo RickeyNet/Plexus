@@ -514,6 +514,12 @@ class _Builder:
             region = _text(vpc.get("region"))
             account = self._account(vpc)
             owned = by_vpc.get(uid, {})
+            # Every IPv4 range of the VPC, the primary one first; a VPC
+            # discovered before the blocks were kept has its ``cidr`` only.
+            primary = _text(vpc.get("cidr"))
+            listed = [_text(block) for block in vpc["meta"].get("cidr_blocks") or []]
+            blocks = list(dict.fromkeys(block for block in (primary, *listed) if block))
+            ipv6_blocks = [_text(block) for block in vpc["meta"].get("ipv6_cidr_blocks") or []]
             node = self._node(
                 uid,
                 f"vpc:{vpc['rid']}",
@@ -521,7 +527,7 @@ class _Builder:
                 name,
                 site_id,
                 _status(vpc.get("status")),
-                model=f"AWS VPC {_text(vpc.get('cidr'))}".strip(),
+                model=f"AWS VPC {', '.join(blocks)}".strip(),
                 site_sections=True,
             )
             _add(
@@ -531,7 +537,8 @@ class _Builder:
                     [
                         ("VPC", name),
                         ("VPC ID", vpc["rid"]),
-                        ("CIDR", vpc.get("cidr")),
+                        ("CIDR", blocks),
+                        ("IPv6 CIDR", ipv6_blocks),
                         ("Region", region),
                         ("Account", account),
                         ("State", vpc.get("status")),
@@ -551,7 +558,8 @@ class _Builder:
                     [
                         ("VPC", name),
                         ("VPC ID", vpc["rid"]),
-                        ("CIDR", vpc.get("cidr")),
+                        ("CIDR", blocks),
+                        ("IPv6 CIDR", ipv6_blocks),
                         ("Region", region),
                         ("Account", account),
                         ("State", vpc.get("status")),
@@ -691,22 +699,31 @@ class _Builder:
         rows = []
         for subnet in subnets:
             subnet_table = explicit.get(subnet["rid"]) or main
-            default = ""
+            # The default route of each address family ("::/0" for IPv6).
+            defaults: dict[str, str] = {}
             for route in (subnet_table["meta"].get("routes") if subnet_table else None) or []:
-                if isinstance(route, dict) and _text(route.get("destination")) == "0.0.0.0/0":
-                    default = _default_route_via(_text(route.get("target")))
-            rows.append(
-                [
-                    subnet.get("cidr"),
-                    subnet.get("name") or subnet["rid"],
-                    subnet["meta"].get("availability_zone"),
-                    subnet["rid"],
-                    (subnet_table.get("name") or subnet_table["rid"]) if subnet_table else "",
-                    default,
-                    subnet["meta"].get("available_ips"),
-                    acl_names.get(subnet["rid"], ""),
-                ]
-            )
+                if isinstance(route, dict) and _text(route.get("destination")) in ("0.0.0.0/0", "::/0"):
+                    defaults[_text(route.get("destination"))] = _default_route_via(_text(route.get("target")))
+            # A row per range (a dual-stack subnet has IPv6 ranges beside its
+            # IPv4 one: ``ipv6_cidrs``), so the subnet index
+            # (``meraki.subnets``), which reads the first cell of each row,
+            # places every range on the VPC. The free addresses are the IPv4
+            # range's: on the first row only.
+            ipv6 = [_text(cidr) for cidr in subnet["meta"].get("ipv6_cidrs") or []]
+            ranges = list(dict.fromkeys(cidr for cidr in (_text(subnet.get("cidr")), *ipv6) if cidr))
+            for position, cidr in enumerate(ranges or [""]):
+                rows.append(
+                    [
+                        cidr,
+                        subnet.get("name") or subnet["rid"],
+                        subnet["meta"].get("availability_zone"),
+                        subnet["rid"],
+                        (subnet_table.get("name") or subnet_table["rid"]) if subnet_table else "",
+                        defaults.get("::/0" if ":" in cidr else "0.0.0.0/0", ""),
+                        "" if position else subnet["meta"].get("available_ips"),
+                        acl_names.get(subnet["rid"], ""),
+                    ]
+                )
         return rows
 
     def _fsx_sections(

@@ -134,6 +134,23 @@ Click a VNet for its tabs:
 - **Firewall**: the rules of every network security group, default rules
   included
 
+**Address prefixes.** A VNet's address space can hold more than one
+prefix. Discovery keeps every prefix as `address_prefixes` in the VNet's
+`metadata` (`GET /api/cloud/resources`); its `cidr` is the first one. The
+VNet's overview lists them all under **Address space**, and the path check
+treats each as the VNet's own address space (see
+[The Azure check of a path](#the-azure-check-of-a-path)). IPAM checks each
+of them, not only the first: a site's range in any prefix of a VNet is
+compared with the subnets of that VNet (see
+[Overlapping ranges](ipam.md#overlapping-ranges)). IPAM lists the VNet
+under each of its prefixes, IPv6 ones included. A subnet with more than
+one prefix (a dual-stack subnet has an IPv4 and an IPv6 one) keeps them
+the same way: the path check and IPAM read every prefix, the **VLANs** tab
+has a row per prefix (the subnet's **Addresses in use** on the first), and
+wherever the details name the subnet they give every prefix: "batch
+(198.51.100.0/24, 2001:db8:10::/64)". Path Mode finds the VNet from an
+address in any of them.
+
 A VPN gateway and a local network gateway list their connections (status,
 BGP or static, bytes in and out, remote address space). An ExpressRoute
 circuit lists its provider, bandwidth and peerings. An Azure Firewall lists
