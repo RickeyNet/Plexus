@@ -36,6 +36,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_report_definition_delete.py`: A saved report definition is listed for every user with ``reports`` and deleted only by the user who saved it or by an admin.
 - `test_reporting_network_docs.py`: Network documentation reporting tests.
 - `test_reports_write_level.py`: ``reports`` shows reports, the audit and billing; ``reports.write`` starts audit runs, changes audit schedules and overrides and changes bi…
+- `test_run_banner.py`: templates/run.py: the startup banner on a console with and without box-drawing characters.
 - `test_sample_timestamptz.py`: Native time and BIGINT keys for the sample tables (migration 0144).
 - `test_schema_index_order.py`: The base schema runs before the migrations on every startup.
 - `test_seed.py`: The demo seed runs once per database (``routes.seed``).

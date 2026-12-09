@@ -129,6 +129,41 @@ def ignore_connection_reset_error(func):
     return wrapper
 
 
+_BANNER_WIDTH = 54
+# Box-drawing characters as ASCII, for a console that cannot encode them.
+_BOX_ASCII = str.maketrans({"╔": "+", "╗": "+", "╚": "+", "╝": "+", "═": "=", "║": "|"})
+
+
+def startup_banner(protocol: str, port: int, bind_host: str, https: bool, dev_bootstrap: bool) -> str:
+    """The box printed before the server starts."""
+    access_note = "network" if bind_host == "0.0.0.0" else "localhost only"  # nosec B104 - string compare for the banner
+    rows = [
+        "Plexus Automation Hub".center(_BANNER_WIDTH - 6),
+        "",
+        f"URL:     {protocol}://localhost:{port}",
+        f"Docs:    {protocol}://localhost:{port}/docs",
+        f"Bind:    {bind_host} ({access_note})",
+        f"HTTPS:   {'Enabled' if https else 'Disabled (use --https)'}",
+        "",
+        "Default login:  admin / netcontrol" if dev_bootstrap else "First boot: admin password printed to stderr",
+    ]
+    edge = "═" * _BANNER_WIDTH
+    lines = [f"╔{edge}╗", *(f"║   {row:<{_BANNER_WIDTH - 3}}║" for row in rows), f"╚{edge}╝"]
+    return "\n" + "\n".join(lines) + "\n"
+
+
+def console_safe(text: str, encoding: str | None) -> str:
+    """``text`` as a stream of ``encoding`` can write it: unchanged when the
+    encoding holds every character, else with the box drawn in ASCII and
+    any other character it lacks as ``?``. Output redirected on Windows is
+    written in the ANSI code page, which has no box-drawing characters."""
+    try:
+        text.encode(encoding or "ascii")
+        return text
+    except UnicodeEncodeError, LookupError:
+        return text.translate(_BOX_ASCII).encode("ascii", errors="replace").decode("ascii")
+
+
 if os.name == "nt":
     original_shutdown = socket.socket.shutdown
     socket.socket.shutdown = ignore_connection_reset_error(original_shutdown)
@@ -166,31 +201,13 @@ if __name__ == "__main__":
         cert_file, key_file = generate_self_signed_cert()
         ssl_kwargs = {"ssl_certfile": cert_file, "ssl_keyfile": key_file}
 
-    access_note = "network" if bind_host == "0.0.0.0" else "localhost only"  # nosec B104 - string compare for the banner
-
     dev_bootstrap = _env_flag("PLEXUS_DEV_BOOTSTRAP", False) or os.getenv("APP_ENV", "").strip().lower() in {
         "dev",
         "development",
         "local",
     }
-    login_note = (
-        "║   Default login:  admin / netcontrol                 ║"
-        if dev_bootstrap
-        else "║   First boot: admin password printed to stderr      ║"
-    )
-
-    print(f"""
-╔══════════════════════════════════════════════════════╗
-║            Plexus Automation Hub                     ║
-║                                                      ║
-║   URL:     {protocol}://localhost:{args.port:<5}                  ║
-║   Docs:    {protocol}://localhost:{args.port:<5}/docs             ║
-║   Bind:    {bind_host:<15} ({access_note})           ║
-║   HTTPS:   {"Enabled" if args.https else "Disabled (use --https)":42}║
-║                                                      ║
-{login_note}
-╚══════════════════════════════════════════════════════════╝
-    """)
+    banner = startup_banner(protocol, args.port, bind_host, args.https, dev_bootstrap)
+    print(console_safe(banner, getattr(sys.stdout, "encoding", None)))
 
     uvicorn.run(
         "netcontrol.app:app",
