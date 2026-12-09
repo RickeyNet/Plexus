@@ -2570,7 +2570,7 @@ CREATE TABLE IF NOT EXISTS ipam_allocations (
     discovered_at   TEXT    NOT NULL DEFAULT (datetime('now')),
     vrf_name        TEXT    NOT NULL DEFAULT '',
     vlan_id         TEXT    NOT NULL DEFAULT '',
-    UNIQUE(source_id, address)
+    UNIQUE(source_id, vrf_name, address)
 );
 CREATE INDEX IF NOT EXISTS idx_ipam_allocations_source_prefix
     ON ipam_allocations (source_id, prefix_subnet, address);

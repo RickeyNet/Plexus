@@ -150,11 +150,18 @@ Written to the built-in Plexus IPAM source.
 |---|---|
 | Address | Required. |
 | Prefix | An IPAM prefix (of the row's VRF) that contains the address. Empty: the most specific such prefix. A prefix must exist first. |
-| VRF | A VRF record's name. |
+| VRF | A VRF record's name; empty for the global table. |
 | DNS Name | |
 | Description | |
 
-Match key: `address`.
+Match key: `address` (the address and its VRF). An address can be allocated
+once in each VRF, so the same address in two VRFs is two rows (and the same
+address and VRF twice in one file is an error). A row whose VRF does not hold
+the address creates it there and leaves the other VRFs' allocations alone; an
+update never moves an allocation to another VRF. A file without the VRF
+column matches the address in the one VRF that holds it; an address held in
+several VRFs then needs the column, and an address held in none is created
+in the global table.
 
 ### VLANs
 

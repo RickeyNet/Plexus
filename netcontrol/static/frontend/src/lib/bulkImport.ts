@@ -30,7 +30,7 @@ export const IMPORT_TYPES: Record<ImportType, ImportTypeInfo> = {
   },
   groups: { label: 'Inventory groups', family: 'inventory', matchKeys: [{ key: 'path', label: 'Group path' }] },
   prefixes: { label: 'IPAM prefixes', family: 'ipam', matchKeys: [{ key: 'prefix', label: 'Prefix and VRF' }] },
-  addresses: { label: 'IP addresses', family: 'ipam', matchKeys: [{ key: 'address', label: 'Address' }] },
+  addresses: { label: 'IP addresses', family: 'ipam', matchKeys: [{ key: 'address', label: 'Address and VRF' }] },
   vlans: { label: 'VLANs', family: 'ipam', matchKeys: [{ key: 'vid', label: 'VLAN id and site' }] },
   vrfs: { label: 'VRFs', family: 'ipam', matchKeys: [{ key: 'name', label: 'Name' }] },
 };

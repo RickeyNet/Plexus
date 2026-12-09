@@ -565,6 +565,97 @@ def test_vrfs_vlans_prefixes_and_addresses(admin):
     assert dns["rows"][0]["changes"] == {"DNS Name": {"before": "", "after": "b.example.com"}}
 
 
+def test_addresses_match_on_address_and_vrf(admin):
+    """An address is allocated once per VRF: rows match on the address and
+    the row's VRF (an empty cell is the global table); a VRF column left out
+    matches the address in the one VRF that holds it."""
+    import asyncio
+
+    def allocs() -> dict[tuple[str, str], dict]:
+        return {(a["address"], a["vrf_name"] or ""): a for a in asyncio.run(db.list_ipam_allocation_records())}
+
+    _ok(_commit(admin, "vrfs", _csv([["Name"], ["blue"], ["red"]]), family=IPAM))
+    prefixes = _csv([["Prefix", "VRF"], ["192.0.2.0/24", "blue"], ["192.0.2.0/25", "red"], ["198.51.100.0/24", ""]])
+    assert _ok(_commit(admin, "prefixes", prefixes, family=IPAM))["applied"] == 3
+
+    head = ["Address", "VRF", "Description"]
+    both = _csv([head, ["192.0.2.10", "blue", "b1"], ["192.0.2.10", "RED", "r1"]])
+    created = _ok(_commit(admin, "addresses", both, family=IPAM))
+    assert created["applied"] == 2, created
+    assert [r["key"] for r in created["rows"]] == ["192.0.2.10 (VRF blue)", "192.0.2.10 (VRF red)"]
+    before = allocs()
+    assert before[("192.0.2.10", "blue")]["description"] == "b1"
+    assert before[("192.0.2.10", "red")]["description"] == "r1"
+
+    # Re-importing matches each row to its own VRF's allocation.
+    again = _csv([head, ["192.0.2.10", "blue", "b2"], ["192.0.2.10", "red", "r2"]])
+    updated = _ok(_commit(admin, "addresses", again, family=IPAM, mode="upsert"))
+    assert [r["action"] for r in updated["rows"]] == ["update", "update"], updated
+    assert [r["changes"] for r in updated["rows"]] == [
+        {"Description": {"before": "b1", "after": "b2"}},
+        {"Description": {"before": "r1", "after": "r2"}},
+    ]
+    after = allocs()
+    assert len(after) == len(before)
+    assert after[("192.0.2.10", "blue")]["id"] == before[("192.0.2.10", "blue")]["id"]
+    assert after[("192.0.2.10", "blue")]["description"] == "b2"
+    assert after[("192.0.2.10", "red")]["description"] == "r2"
+
+    # A row naming another VRF creates the address there and leaves the
+    # first VRF's allocation alone.
+    _ok(_commit(admin, "addresses", _csv([head, ["192.0.2.20", "blue", "only blue"]]), family=IPAM))
+    other = _ok(_commit(admin, "addresses", _csv([head, ["192.0.2.20", "red", "red too"]]), family=IPAM, mode="upsert"))
+    assert [r["action"] for r in other["rows"]] == ["create"], other
+    now = allocs()
+    assert now[("192.0.2.20", "blue")]["description"] == "only blue"
+    assert now[("192.0.2.20", "blue")]["prefix_subnet"] == "192.0.2.0/24"
+    assert now[("192.0.2.20", "red")]["description"] == "red too"
+    assert now[("192.0.2.20", "red")]["prefix_subnet"] == "192.0.2.0/25"
+    # Update mode does not find an address in a VRF that does not hold it;
+    # an empty VRF cell is the global table.
+    _ok(_commit(admin, "addresses", _csv([head, ["192.0.2.50", "red", ""]]), family=IPAM))
+    missing = _ok(_preview(admin, "addresses", _csv([head, ["192.0.2.50", "blue", "x"]]), family=IPAM, mode="update"))
+    assert missing["rows"][0]["errors"][0]["message"] == "No existing IP address matches."
+    _ok(_commit(admin, "addresses", _csv([head, ["198.51.100.5", "", "global"]]), family=IPAM))
+    blank = _ok(_preview(admin, "addresses", _csv([head, ["198.51.100.5", "", "g2"]]), family=IPAM, mode="update"))
+    assert blank["rows"][0]["action"] == "update" and blank["rows"][0]["key"] == "198.51.100.5"
+
+    # The same address and VRF twice in one file is a duplicate; the same
+    # address in two VRFs is not.
+    dup = _ok(
+        _preview(
+            admin,
+            "addresses",
+            _csv([head, ["192.0.2.40", "blue", ""], ["192.0.2.40", "red", ""], ["192.0.2.40", "Blue", ""]]),
+            family=IPAM,
+        )
+    )
+    assert [r["action"] for r in dup["rows"]] == ["create", "create", "error"]
+    assert dup["rows"][2]["errors"] == [{"field": "address", "message": "Row 2 has the same address."}]
+
+    # A file without the VRF column (a sync update sends only the changed
+    # fields) matches the address in the one VRF that holds it, and an
+    # update never moves an allocation to another VRF.
+    solo = _ok(
+        _preview(admin, "addresses", _csv([["Address", "DNS Name"], ["192.0.2.10", "x.example.com"]]), family=IPAM)
+    )
+    assert solo["rows"][0]["action"] == "error"
+    assert solo["rows"][0]["errors"][0]["message"] == "Matches 2 IP addresses; add the VRF column."
+    kept = _ok(
+        _commit(
+            admin,
+            "addresses",
+            _csv([["Address", "DNS Name"], ["192.0.2.50", "y.example.com"]]),
+            family=IPAM,
+            mode="update",
+        )
+    )
+    assert kept["rows"][0]["key"] == "192.0.2.50 (VRF red)"
+    assert kept["rows"][0]["changes"] == {"DNS Name": {"before": "", "after": "y.example.com"}}
+    final = allocs()
+    assert final[("192.0.2.50", "red")]["dns_name"] == "y.example.com" and ("192.0.2.50", "") not in final
+
+
 def test_validation_rules_apply_to_imported_rows(admin):
     from netcontrol import data_validation
 

@@ -447,7 +447,14 @@ class Adapter:
     label = ""  # one object, for messages: "host"
     columns: tuple[Column, ...] = ()
     match_keys: tuple[str, ...] = ()
+    # What to do when a row's key matches several objects.
+    ambiguous = "match on another key"
     custom_type: str | None = None  # custom fields and tags apply
+
+    @property
+    def plural(self) -> str:
+        """``label`` in the plural, for messages: hosts, prefixes, IP addresses."""
+        return self.label + ("es" if self.label.endswith(("s", "x")) else "s")
 
     def template_header(self, fields: list[dict]) -> list[str]:
         return [c.header for c in self.columns] + [f["label"] for f in fields]
@@ -510,7 +517,7 @@ class Adapter:
             for name, value in nested.items():
                 f = columns.get(column_key(name))
                 if f is None:
-                    res.error("custom_fields", f"{name} is not a custom field of {self.label}s.")
+                    res.error("custom_fields", f"{name} is not a custom field of {self.plural}.")
                     continue
                 raw_fields[f["key"]] = value
         if "tags" not in given and not raw_fields:
@@ -1011,15 +1018,31 @@ class GroupAdapter(Adapter):
 # ── IPAM prefixes ────────────────────────────────────────────────────────────
 
 
-def _resolve_vrf(ctx: ImportContext, values: dict[str, Any], res: RowResult) -> str:
+def _row_vrf(ctx: ImportContext, values: dict[str, Any]) -> str:
+    """The VRF a row names, spelled as its VRF record (by name, ignoring
+    case; the text as given when no record has it); "" for the global table."""
     vrf = _first(values, "vrf")
-    if not vrf:
-        return ""
-    record = ctx.data["vrfs"].get(vrf.lower())
-    if record is None:
+    record = ctx.data["vrfs"].get(vrf.lower()) if vrf else None
+    return str(record["name"]) if record else vrf
+
+
+def _resolve_vrf(ctx: ImportContext, values: dict[str, Any], res: RowResult) -> str:
+    """``_row_vrf``; a name no VRF record has is a row error."""
+    vrf = _row_vrf(ctx, values)
+    if vrf and vrf.lower() not in ctx.data["vrfs"]:
         res.error("vrf", f"No VRF {vrf!r}.")
-        return vrf
-    return str(record["name"])
+    return vrf
+
+
+def _vrf_key(text: str, vrf: str) -> str:
+    """A row's key when it matches per VRF: ``192.0.2.0/24 (VRF blue)``."""
+    return f"{text} (VRF {vrf})" if vrf else text
+
+
+def _allocation_vrf(row: dict) -> str:
+    """The VRF of a stored allocation: ``vrf_name`` trimmed, "" (or NULL)
+    the global table (the rule of ``_vrf_of`` in ``routes/db/ipam.py``)."""
+    return str(row.get("vrf_name") or "").strip()
 
 
 def _clean(res: RowResult, column: str, fn: Callable[[Any], Any], raw: Any) -> Any:
@@ -1065,11 +1088,9 @@ class PrefixAdapter(Adapter):
             subnet = str(ipaddress.ip_network(text, strict=False))
         except ValueError:
             return text, []
-        vrf = _first(values, "vrf")
-        record = ctx.data["vrfs"].get(vrf.lower())
-        vrf = str(record["name"]) if record else vrf
+        vrf = _row_vrf(ctx, values)
         found = ctx.data["prefixes"].get((subnet, vrf))
-        return f"{subnet} (VRF {vrf})" if vrf else subnet, [found] if found else []
+        return _vrf_key(subnet, vrf), [found] if found else []
 
     async def build(self, ctx: ImportContext, values: dict[str, Any], given: set[str], res: RowResult) -> None:
         cur = res.existing
@@ -1168,14 +1189,18 @@ class AddressAdapter(Adapter):
         Column("Description", "description"),
     )
     match_keys = ("address",)
+    ambiguous = "add the VRF column"
 
     async def load(self, ctx: ImportContext) -> None:
         source = await db.get_or_create_builtin_ipam_source()
         ctx.data["source_id"] = int(source["id"])
-        allocations = await db.list_ipam_allocation_records()
-        ctx.data["allocations"] = {
-            _canonical_ip(str(a["address"])): a for a in allocations if int(a["source_id"]) == ctx.data["source_id"]
-        }
+        # Allocations by address, then by VRF: an address is allocated once
+        # per source and VRF (migration 0181).
+        held: dict[str, dict[str, dict]] = {}
+        for a in await db.list_ipam_allocation_records():
+            if int(a["source_id"]) == ctx.data["source_id"]:
+                held.setdefault(_canonical_ip(str(a["address"])), {})[_allocation_vrf(a)] = a
+        ctx.data["allocations"] = held
         prefixes = []
         for r in await db.list_ipam_prefix_records():
             try:
@@ -1186,11 +1211,23 @@ class AddressAdapter(Adapter):
         ctx.data["vrfs"] = _lookup(await db.list_vrfs())
 
     def match(self, ctx: ImportContext, values: dict[str, Any]) -> tuple[Any, list[dict]]:
+        """The allocation of the row's address in the VRF its VRF column
+        names (an empty cell: the global table). A row without the column
+        (a sync update sends only changed fields) matches the address in the
+        one VRF that holds it; held in several, the row is an error, held in
+        none, it creates a global allocation."""
         text = _first(values, "address")
         if not text:
             return None, []
-        found = ctx.data["allocations"].get(_canonical_ip(text))
-        return _canonical_ip(text), [found] if found else []
+        address = _canonical_ip(text)
+        held: dict[str, dict] = ctx.data["allocations"].get(address, {})
+        if "vrf" in values:
+            vrf = _row_vrf(ctx, values)
+            found = [held[vrf]] if vrf in held else []
+        else:
+            found = list(held.values())
+            vrf = _allocation_vrf(found[0]) if len(found) == 1 else ""
+        return _vrf_key(address, vrf), found
 
     async def build(self, ctx: ImportContext, values: dict[str, Any], given: set[str], res: RowResult) -> None:
         cur = res.existing
@@ -1200,7 +1237,9 @@ class AddressAdapter(Adapter):
         except ValueError:
             res.error("address", f"{text!r} is not an IP address.")
             return
-        vrf = _resolve_vrf(ctx, values, res) if "vrf" in given or cur is None else str(cur.get("vrf_name") or "")
+        # An update keeps the allocation in the VRF it was matched in: a row
+        # naming another VRF matches (or creates) that VRF's allocation.
+        vrf = _resolve_vrf(ctx, values, res) if cur is None else _allocation_vrf(cur)
         prefix_text = _first(values, "prefix")
         subnet: str | None = None
         if prefix_text:
@@ -1215,7 +1254,7 @@ class AddressAdapter(Adapter):
                 elif (net, vrf) not in ctx.data["prefixes"]:
                     res.error("prefix", f"No IPAM prefix {net}{' in VRF ' + vrf if vrf else ''}.")
                 subnet = str(net)
-        elif cur is None or "vrf" in given:
+        elif cur is None:
             inside = [n for n, v in ctx.data["prefixes"] if v == vrf and n.version == address.version and address in n]
             if not inside:
                 res.error(
@@ -1237,7 +1276,6 @@ class AddressAdapter(Adapter):
                 cur.get("prefix_subnet") or "",
                 subnet if subnet is not None else cur.get("prefix_subnet"),
             )
-            _diff(res, "VRF", cur.get("vrf_name") or "", vrf)
             for column, header, value in (
                 ("dns_name", "DNS Name", dns_name),
                 ("description", "Description", description),
@@ -1282,7 +1320,6 @@ class AddressAdapter(Adapter):
                 dns_name=plan["dns_name"],
                 description=plan["description"],
                 prefix_subnet=plan["prefix"],
-                vrf_name=plan["vrf"],
             )
 
 
@@ -1503,7 +1540,7 @@ def _normalise(
             ignored.setdefault(key, "Secrets cannot be imported.")
             continue
         if not kind:
-            ignored.setdefault(key, f"Not a column of {adapter.label}s.")
+            ignored.setdefault(key, f"Not a column of {adapter.plural}.")
             continue
         if kind == "readonly":
             ignored.setdefault(key, "Read from the device; not imported.")
@@ -1555,7 +1592,7 @@ async def plan_import(
             continue
         ctx.seen[dedupe] = rec.row
         if len(found) > 1:
-            res.error(column_key(match_key), f"Matches {len(found)} {adapter.label}s; match on another key.")
+            res.error(column_key(match_key), f"Matches {len(found)} {adapter.plural}; {adapter.ambiguous}.")
             continue
         res.existing = found[0] if found else None
         if res.existing is not None and mode == "create":
