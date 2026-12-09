@@ -119,9 +119,10 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_group_poller`
-- Callers (10):
+- Callers (11):
   - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
+  - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
   - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
   - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
   - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`

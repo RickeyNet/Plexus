@@ -78,6 +78,7 @@ __all__ = [
     "get_alerts_for_escalation",
     "escalate_alert",
     "bulk_acknowledge_alerts",
+    "acknowledge_matching_alerts",
     "get_sla_targets",
     "get_sla_target",
     "create_sla_target",
@@ -1527,6 +1528,42 @@ async def bulk_acknowledge_alerts(
         )
         await db.commit()
         return cursor.rowcount
+    finally:
+        await db.close()
+
+
+async def acknowledge_matching_alerts(
+    acknowledged_by: str,
+    *,
+    host_id: int | None = None,
+    severity: str | None = None,
+    search: str = "",
+    metric: str | None = None,
+    source: str = "",
+    group_ids: Iterable[int] | None = None,
+) -> int:
+    """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
+    lists with these filters, on every page (``_alerts_where``, so the list,
+    its count and this update agree on what matches); ``group_ids`` keeps
+    the alerts of hosts in those inventory groups (object scope). Returns
+    how many were acknowledged."""
+    where, params = _alerts_where(host_id, False, severity, group_ids, search, metric, None, None, source)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE monitoring_alerts
+                SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now')
+                WHERE acknowledged = 0 AND id IN (
+                    SELECT a.id FROM monitoring_alerts a
+                    JOIN hosts h ON h.id = a.host_id
+                    WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
+            (acknowledged_by, *params),
+        )
+        await db.commit()
+        return cursor.rowcount
+    except Exception:
+        await db.rollback()
+        raise
     finally:
         await db.close()
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,11 +9,14 @@ import { AlertsTab } from './AlertsTab';
 import {
   ALERT_SOURCES,
   ROUTE_CHURN,
+  ackAllMatchingMessage,
+  alertMatchFilter,
   alertsAckParam,
   alertsFilter,
   alertsSourceLink,
   defaultAlertsAck,
   hostAlertsLink,
+  offersAckAllMatching,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
@@ -21,13 +25,19 @@ import {
 } from './helpers';
 
 // Rendered without a DOM, at a URL: the offset hook stands in for the
-// pager's last click and the Pager mock records the props the tab gives it.
+// pager's last click, the Pager and BusyButton mocks record the props the
+// tab gives them (a recorded onClick stands in for a click).
 const state = vi.hoisted(() => ({
   offset: 0,
   setOffset: vi.fn(),
   alertArgs: [] as unknown[],
   pager: null as null | Record<string, unknown>,
   alerts: null as null | MonitoringAlert[],
+  total: 450,
+  buttons: [] as { children?: unknown; onClick?: () => void }[],
+  confirm: vi.fn(),
+  alert: vi.fn(),
+  ackMatching: vi.fn(),
 }));
 
 vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
@@ -37,7 +47,15 @@ vi.mock('@/components/Pager', () => ({
     return null;
   },
 }));
-vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }) }));
+vi.mock('@/components/BusyButton', () => ({
+  BusyButton: (props: { children?: ReactNode; onClick?: () => void }) => {
+    state.buttons.push(props);
+    return <button type="button">{props.children}</button>;
+  },
+}));
+vi.mock('@/components/DialogProvider-context', () => ({
+  useDialogs: () => ({ alert: state.alert, confirm: state.confirm }),
+}));
 
 // Invented alert in the shape of GET /api/monitoring/alerts.
 const ALERT: MonitoringAlert = {
@@ -58,12 +76,21 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     ...real,
     useMonitoringAlerts: (q: unknown) => {
       state.alertArgs.push(q);
-      return { data: { alerts: state.alerts ?? [ALERT], total: 450 }, isPending: false, error: null };
+      return { data: { alerts: state.alerts ?? [ALERT], total: state.total }, isPending: false, error: null };
     },
     useAcknowledgeAlert: () => idle,
     useBulkAcknowledgeAlerts: () => idle,
+    useAcknowledgeMatchingAlerts: () => ({ ...idle, mutateAsync: state.ackMatching }),
   };
 });
+
+function buttonText(children: unknown): string {
+  return Array.isArray(children) ? children.join('') : String(children ?? '');
+}
+
+function button(label: string) {
+  return state.buttons.find((b) => buttonText(b.children).startsWith(label));
+}
 
 function render(url = '/monitoring/alerts') {
   return renderToStaticMarkup(
@@ -82,6 +109,11 @@ beforeEach(() => {
   state.alertArgs = [];
   state.pager = null;
   state.alerts = null;
+  state.total = 450;
+  state.buttons = [];
+  state.confirm.mockReset().mockResolvedValue(true);
+  state.alert.mockReset();
+  state.ackMatching.mockReset().mockResolvedValue({ ok: true, acknowledged: 449 });
 });
 
 describe('AlertsTab', () => {
@@ -189,5 +221,83 @@ describe('AlertsTab', () => {
     expect(parseAlertsHost('0')).toBeNull();
     expect(parseAlertsHost('12x')).toBeNull();
     expect(hostAlertsLink(12)).toBe('/monitoring/alerts?host=12');
+  });
+
+  it("links each row's host and metric, and a Details link, to the alert's page", () => {
+    const html = render();
+    // The host name and metric, then the Details link in the actions.
+    expect(html.match(/href="\/monitoring\/alerts\/11"/g)).toHaveLength(2);
+    expect(html).toContain('>Details</a>');
+    // The checkbox and Acknowledge stay outside the links.
+    expect(html).toMatch(/<input type="checkbox" aria-label="Select alert: edge-rtr-02.example.com route_churn"/);
+    expect(html).toContain('<button type="button">Acknowledge</button>');
+  });
+
+  it('offers to acknowledge every matching alert only when more match than the page shows', () => {
+    let html = render();
+    expect(html).toContain('Acknowledge page (1)');
+    expect(html).toContain('Acknowledge all matching (450)');
+    state.total = 1;
+    html = render();
+    expect(html).not.toContain('Acknowledge all matching');
+    state.total = 450;
+    // Not with the Acknowledged-only filter; with All, without a count.
+    expect(render('/monitoring/alerts?ack=ack')).not.toContain('Acknowledge all matching');
+    html = render('/monitoring/alerts?ack=all');
+    expect(html).toContain('>Acknowledge all matching</button>');
+    expect(offersAckAllMatching('open', 450, 200)).toBe(true);
+    expect(offersAckAllMatching('open', 200, 200)).toBe(false);
+    expect(offersAckAllMatching('ack', 450, 200)).toBe(false);
+  });
+
+  it('confirms with the total, then acknowledges with the filters of the list', async () => {
+    // A host's alerts open with All; ack=open asks for the unacknowledged ones, so the count is known.
+    render('/monitoring/alerts?host=7&ack=open&q=edge&severity=critical&source=meraki&churn=1');
+    button('Acknowledge all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.ackMatching).toHaveBeenCalledTimes(1));
+    expect(state.confirm.mock.calls[0][0]).toMatchObject({
+      title: 'Acknowledge all matching alerts',
+      message: expect.stringContaining('Acknowledge all 450 unacknowledged alerts matching the current filters?'),
+      confirmLabel: 'Acknowledge all matching',
+    });
+    // The same filters the list request sent, without the acknowledgement filter.
+    expect(state.ackMatching).toHaveBeenCalledWith({
+      host_id: 7,
+      severity: 'critical',
+      q: 'edge',
+      metric: ROUTE_CHURN,
+      source: 'meraki',
+    });
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalledTimes(1));
+    expect(state.alert.mock.calls[0][0]).toMatchObject({ message: '449 alerts were acknowledged.' });
+  });
+
+  it('acknowledges nothing when the confirmation is cancelled, and reports a failure', async () => {
+    state.confirm.mockResolvedValue(false);
+    render();
+    button('Acknowledge all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.confirm).toHaveBeenCalledTimes(1));
+    expect(state.ackMatching).not.toHaveBeenCalled();
+
+    state.confirm.mockResolvedValue(true);
+    state.ackMatching.mockRejectedValue(new Error('Forbidden'));
+    state.buttons = [];
+    render();
+    button('Acknowledge all matching')?.onClick?.();
+    await vi.waitFor(() => expect(state.alert).toHaveBeenCalledWith({ message: 'Forbidden', variant: 'error' }));
+  });
+
+  it('says plainly when no filter is set, and when the count is not known', () => {
+    const none = alertMatchFilter({ severity: '', q: '', metric: '', source: '' });
+    expect(none).toEqual({ host_id: null, severity: '', q: '', metric: '', source: '' });
+    expect(ackAllMatchingMessage('open', 5123, none)).toBe(
+      'Acknowledge all 5,123 unacknowledged alerts? No search or filter is set, so this is every open alert, on every page.',
+    );
+    expect(ackAllMatchingMessage('all', 5123, { ...none, severity: 'warning' })).toMatch(
+      /^Acknowledge every unacknowledged alert matching the current filters\?/,
+    );
+    expect(ackAllMatchingMessage('open', 201, { ...none, host_id: 7 })).toMatch(
+      /^Acknowledge all 201 unacknowledged alerts matching the current filters\?/,
+    );
   });
 });

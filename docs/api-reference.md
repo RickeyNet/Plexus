@@ -668,6 +668,14 @@ The per-host and per-link state behind the topology map's **Status Overlay**, in
 
 `GET /api/monitoring/alerts` takes `host_id` (the alerts of one host); the Alerts tab reads it from `?host=<id>`. `source` (`meraki`, `cato`, `aws`, `azure`, `topology`) keeps the alerts that integration raised: their metric starts with it and a space.
 
+### Monitoring alerts
+One alert in full, and acknowledging every alert a filter matches. See [monitoring.md](monitoring.md#alerts).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/monitoring/alerts/{alert_id}` | `monitoring` feature and read access to the alert's host. `{"alert": {...}, "host": {...}, "rule": {...}}`. `alert`: the stored row as the alert list gives it (`alert_type`, `metric`, `severity`, `original_severity`, `message`, `value`, `threshold`, `dedup_key`, `acknowledged`, `acknowledged_by`, `acknowledged_at`, `occurrence_count`, `created_at`, `last_seen_at`, `cleared_at`, `still_active`, `escalated`, `escalated_at`, `escalation_count`, `rule_id`, `hostname`, `ip_address`, ...). `host`: `{host_id, hostname, ip_address, device_type, group_id, group_name, monitoring_mode, effective_monitoring_mode, monitoring_mode_source, source_linked, monitored_by, poller, source}`; `poller` (`{id, name, ...}`) for a host a remote poller polls, else null; `source` the stored state of the linked integration device whatever the host's mode (`{provider, org_ref, org_name, device_id, name, state, raw_status, state_since, last_collected_at, missing}`), null when the host is not linked or its state could not be read. `rule`: `{id, name, metric, operator, value, severity}`, null when the alert has no rule, the rule was deleted or it is on a group the caller cannot read. `404` for an unknown alert and for one of a host outside the caller's scope (the same answer); `422` for an id that is not a number |
+| POST   | `/api/monitoring/alerts/acknowledge-matching` | `monitoring.write`. Body (each optional): `host_id`, `severity` (up to 32 characters), `q` (up to 200, hostname, message or metric), `metric` (up to 200, exact), `source` (`[a-z0-9_-]`, up to 32), read as `GET /api/monitoring/alerts` reads them. Acknowledges every unacknowledged alert matching all of them, on any page and past the 1000 of `bulk-acknowledge`, on hosts the caller may change; `{}` acknowledges every open alert the caller may change. `{"ok": true, "acknowledged": 1205}`; `422` for a value out of bounds. Audited (`monitoring` / `alerts.matching_acknowledged`, the count and the filters used) |
+
 ### IPsec peers
 The peers the Cisco IPsec tunnel read tracks on a host. See [monitoring.md](monitoring.md#cisco-ipsec-tunnels).
 

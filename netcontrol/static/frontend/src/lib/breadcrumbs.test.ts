@@ -64,6 +64,11 @@ describe('breadcrumbTrail', () => {
       { label: 'Dashboard' },
     ]);
     expect(breadcrumbTrail('/plugins/example/spares')).toEqual([{ label: 'Plugins' }]);
+    expect(breadcrumbTrail('/monitoring/alerts/42')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts', to: '/monitoring/alerts' },
+      { label: 'Alert Detail' },
+    ]);
   });
 
   it('names a help guide under Help', () => {

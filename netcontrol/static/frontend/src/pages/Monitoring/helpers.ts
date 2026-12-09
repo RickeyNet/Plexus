@@ -1,4 +1,5 @@
-import type { MonitoringPoll, SlaStatus } from '@/api/monitoring';
+import type { AlertMatchFilter, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
+import { countLabel } from '@/lib/formatCount';
 import type { Tone } from '@/lib/severity';
 
 import { VENDOR_ALERT_FEEDS } from './vendorAlertFeeds';
@@ -103,6 +104,31 @@ export function hostAlertsLink(hostId: number): string {
   return `/monitoring/alerts?${ALERTS_HOST_PARAM}=${hostId}`;
 }
 
+/** The detail page of one alert (route `/monitoring/alerts/:alertId`). */
+export function alertDetailLink(alertId: number): string {
+  return `/monitoring/alerts/${alertId}`;
+}
+
+/** The alert id of the detail page's path segment; null when not a positive whole number. */
+export function parseAlertId(value: string | null | undefined): number | null {
+  if (!value || !/^\d+$/.test(value)) return null;
+  const id = Number(value);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Where an alert stands: `Cleared` once its source saw the condition gone,
+ * `Acknowledged` (with `stillActive` while the condition is still there),
+ * else `Open`.
+ */
+export function alertState(
+  alert: Pick<MonitoringAlert, 'acknowledged' | 'cleared_at' | 'still_active'>,
+): { label: 'Open' | 'Acknowledged' | 'Cleared'; tone: Tone; stillActive: boolean } {
+  if (alert.cleared_at) return { label: 'Cleared', tone: 'success', stillActive: false };
+  if (alert.acknowledged) return { label: 'Acknowledged', tone: 'neutral', stillActive: Boolean(alert.still_active) };
+  return { label: 'Open', tone: 'warning', stillActive: false };
+}
+
 /**
  * The Alerts tab filtered to the alerts one integration raised on inventory
  * hosts (an ``ALERT_SOURCES`` key), acknowledged ones too.
@@ -180,4 +206,48 @@ export function alertsFilter(controls: {
     metric: controls.routeChurnOnly ? ROUTE_CHURN : '',
     source: controls.source,
   };
+}
+
+/**
+ * What "Acknowledge all matching" sends: the list request's own filters
+ * (the host, search, severity, source and the route churn metric), without
+ * the acknowledgement filter and paging.
+ */
+export function alertMatchFilter(
+  filter: Omit<ReturnType<typeof alertsFilter>, 'acknowledged'> & { host_id?: number | null },
+): AlertMatchFilter {
+  return {
+    host_id: filter.host_id ?? null,
+    severity: filter.severity,
+    q: filter.q,
+    metric: filter.metric,
+    source: filter.source,
+  };
+}
+
+/**
+ * Whether "Acknowledge all matching" is offered: more alerts match than the
+ * page shows, and some of them may be unacknowledged (not with the
+ * Acknowledged-only filter).
+ */
+export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown: number): boolean {
+  return ackFilter !== 'ack' && total > shown;
+}
+
+/**
+ * The confirmation text of "Acknowledge all matching". With the
+ * Unacknowledged filter the count is `total`; with All the number of
+ * unacknowledged ones among them is not known. With no search or filter
+ * set, it says this is every open alert.
+ */
+export function ackAllMatchingMessage(ackFilter: AlertsAck, total: number, filter: AlertMatchFilter): string {
+  const filtered = Boolean(filter.host_id != null || filter.severity || filter.q || filter.metric || filter.source);
+  const what =
+    ackFilter === 'open'
+      ? `all ${countLabel(total, 'unacknowledged alert', 'unacknowledged alerts')}`
+      : 'every unacknowledged alert';
+  if (!filtered) {
+    return `Acknowledge ${what}? No search or filter is set, so this is every open alert, on every page.`;
+  }
+  return `Acknowledge ${what} matching the current filters? This covers every page, not only the alerts shown.`;
 }

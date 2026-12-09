@@ -72,6 +72,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/interfaces/{host_id}/port/{if_index}` → `port_detail_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/interfaces/{host_id}/summary` → `interface_utilization_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/ipsec-peers` → `get_ipsec_peers` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -90,6 +91,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/sla/targets` → `sla_targets_list` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/admin/monitoring/run-now` → `admin_run_monitoring_now` (admin_router) · deps: `require_admin`
 - `POST /api/availability/topology/mutes` → `create_topology_mute_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now/stream` → `monitoring_poll_now_stream` · deps: `require_auth`, `require_feature_method('monitoring')`

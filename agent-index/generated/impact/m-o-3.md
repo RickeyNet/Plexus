@@ -7,23 +7,23 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (23):
-  - `routes/db/monitoring.py` (18): `_continue_closed_alert`, `acknowledge_monitoring_alert`, `bulk_acknowledge_alerts` (+15)
+- Queries (24):
+  - `routes/db/monitoring.py` (19): `_continue_closed_alert`, `acknowledge_matching_alerts`, `acknowledge_monitoring_alert` (+16)
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - `routes/db/metrics.py`: `get_monitoring_alerts_in_range`
   - `routes/db/security_events.py`: `resolve_security_event_alerts`
-- Callers (66 in 30 files):
-  - `netcontrol/routes/monitoring.py` (19): `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `_evaluate_interface_rule` (+16)
+- Callers (68 in 30 files):
+  - `netcontrol/routes/monitoring.py` (21): `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `_evaluate_interface_rule` (+18)
   - `netcontrol/routes/topology_availability.py` (4): `_resolve_expiry`, `deliver_alert`, `finish_removal` (+1)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/syslog_rules.py`: `apply_actions`, `resolve_expired_rule_alerts`, `resolve_rule_alerts`
   - `netcontrol/ipam_snapshots.py`: `_resolve`, `evaluate_fill_alerts`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
   - (+24 files)
-- Routes (14): `PUT /api/admin/host-monitor/settings`, `DELETE /api/admin/server-agents/{host_id}`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/bulk-acknowledge`, `POST /api/monitoring/alerts/{alert_id}/acknowledge` (+8)
-- Requested by (15): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/ipsecPeers.ts:useForgetIpsecPeer`, `api/monitoring.ts:useAcknowledgeAlert` (+9)
-- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_sla_evaluation.py`, `tests/test_correlation_windows.py`, `tests/test_host_reachability.py` (+50)
+- Routes (16): `PUT /api/admin/host-monitor/settings`, `DELETE /api/admin/server-agents/{host_id}`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching`, `POST /api/monitoring/alerts/bulk-acknowledge` (+10)
+- Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/ipsecPeers.ts:useForgetIpsecPeer`, `api/monitoring.ts:useAcknowledgeAlert` (+11)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py`, `tests/test_sla_evaluation.py`, `tests/test_correlation_windows.py`, `tests/test_host_reachability.py` (+50)
 
 ## `monitoring_polls`
 

@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { Badge, SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -6,6 +7,7 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import {
   MONITORING_PAGE_SIZE,
   useAcknowledgeAlert,
+  useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
   useMonitoringAlerts,
   type MonitoringAlert,
@@ -14,6 +16,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Pager } from '@/components/Pager';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { countLabel, formatCount } from '@/lib/formatCount';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
@@ -29,9 +32,13 @@ import {
   ALERTS_SOURCE_PARAM,
   ALERT_SOURCES,
   ROUTE_CHURN,
+  ackAllMatchingMessage,
+  alertDetailLink,
+  alertMatchFilter,
   alertsAckParam,
   alertsFilter,
   defaultAlertsAck,
+  offersAckAllMatching,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
@@ -72,11 +79,14 @@ export function AlertsTab() {
   const alerts = useMonitoringAlerts({ ...filter, offset });
   const ackMut = useAcknowledgeAlert();
   const bulkMut = useBulkAcknowledgeAlerts();
+  const matchingMut = useAcknowledgeMatchingAlerts();
   const pendingAcks = usePendingKeys<number>();
 
   const rows = useMemo(() => alerts.data?.alerts ?? [], [alerts.data]);
   const total = alerts.data?.total ?? 0;
   const unackedIds = useMemo(() => rows.filter((a) => !a.acknowledged).map((a) => a.id), [rows]);
+  // More alerts match than this page shows: offer to acknowledge them all.
+  const showAckMatching = Boolean(alerts.data) && offersAckAllMatching(ackFilter, total, rows.length);
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
     return [...selected].filter((id) => set.has(id));
@@ -115,12 +125,35 @@ export function AlertsTab() {
           `${others === 1 ? 'is' : 'are'} not changed.`
         : `Acknowledge all ${count} unacknowledged alert${plural} shown by the current filters?`;
     const ok = await confirm({
-      title: 'Acknowledge all alerts',
+      title: 'Acknowledge this page',
       message,
-      confirmLabel: 'Acknowledge all',
+      confirmLabel: 'Acknowledge page',
       confirmVariant: 'primary',
     });
     if (ok) bulkAck(unackedIds);
+  }
+
+  // Every unacknowledged alert the list's filters match, on every page
+  // (the host, search, severity, source and route churn of the request).
+  async function ackAllMatching() {
+    const match = alertMatchFilter(filter);
+    const ok = await confirm({
+      title: 'Acknowledge all matching alerts',
+      message: ackAllMatchingMessage(ackFilter, total, match),
+      confirmLabel: 'Acknowledge all matching',
+      confirmVariant: 'primary',
+    });
+    if (!ok) return;
+    try {
+      const result = await matchingMut.mutateAsync(match);
+      setSelected(new Set());
+      void alert({
+        title: 'Alerts acknowledged',
+        message: `${countLabel(result.acknowledged, 'alert was', 'alerts were')} acknowledged.`,
+      });
+    } catch (e) {
+      void alert({ message: (e as Error).message, variant: 'error' });
+    }
   }
 
   function ackOne(id: number) {
@@ -204,31 +237,45 @@ export function AlertsTab() {
         </div>
       )}
 
-      {unackedIds.length > 0 && (
+      {(unackedIds.length > 0 || showAckMatching) && (
         <div className="toolbar">
-          <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', fontSize: '0.9em' }}>
-            <input
-              type="checkbox"
-              checked={visibleSelected.length > 0 && visibleSelected.length === unackedIds.length}
-              onChange={(e) => toggleSelectAll(e.target.checked)}
-            />
-            Select all ({unackedIds.length})
-          </label>
-          <BusyButton
-            className="btn btn-sm btn-primary"
-            busy={bulkMut.isPending}
-            disabled={visibleSelected.length === 0}
-            onClick={() => bulkAck(visibleSelected)}
-          >
-            Acknowledge Selected ({visibleSelected.length})
-          </BusyButton>
-          <BusyButton
-            className="btn btn-sm btn-secondary"
-            busy={bulkMut.isPending}
-            onClick={() => void ackAll()}
-          >
-            Acknowledge All ({unackedIds.length})
-          </BusyButton>
+          {unackedIds.length > 0 && (
+            <>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.3rem', cursor: 'pointer', fontSize: '0.9em' }}>
+                <input
+                  type="checkbox"
+                  checked={visibleSelected.length > 0 && visibleSelected.length === unackedIds.length}
+                  onChange={(e) => toggleSelectAll(e.target.checked)}
+                />
+                Select all ({unackedIds.length})
+              </label>
+              <BusyButton
+                className="btn btn-sm btn-primary"
+                busy={bulkMut.isPending}
+                disabled={visibleSelected.length === 0}
+                onClick={() => bulkAck(visibleSelected)}
+              >
+                Acknowledge Selected ({visibleSelected.length})
+              </BusyButton>
+              <BusyButton
+                className="btn btn-sm btn-secondary"
+                busy={bulkMut.isPending}
+                onClick={() => void ackAll()}
+              >
+                Acknowledge page ({unackedIds.length})
+              </BusyButton>
+            </>
+          )}
+          {showAckMatching && (
+            <BusyButton
+              className="btn btn-sm btn-secondary"
+              busy={matchingMut.isPending}
+              title="Acknowledge every unacknowledged alert the current filters match, on every page"
+              onClick={() => void ackAllMatching()}
+            >
+              {ackFilter === 'open' ? `Acknowledge all matching (${formatCount(total)})` : 'Acknowledge all matching'}
+            </BusyButton>
+          )}
         </div>
       )}
 
@@ -302,10 +349,19 @@ function AlertRow({
               {occurrences}x
             </Badge>
           )}
-          <strong>{alert.hostname}</strong>
-          <span className="text-muted" style={{ fontSize: '0.85em' }}>{alert.metric}</span>
+          <Link
+            to={alertDetailLink(alert.id)}
+            title="Open this alert's details"
+            style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.4rem' }}
+          >
+            <strong>{alert.hostname}</strong>
+            <span className="text-muted" style={{ fontSize: '0.85em' }}>{alert.metric}</span>
+          </Link>
         </div>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+          <Link className="btn btn-sm btn-ghost" to={alertDetailLink(alert.id)}>
+            Details
+          </Link>
           {onRouteHistory && (
             <button className="btn btn-sm btn-secondary" onClick={onRouteHistory}>Route history</button>
           )}

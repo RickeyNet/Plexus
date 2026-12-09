@@ -63,6 +63,7 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 
 - `AccessPointHistoryModal.tsx`: One AP over a period: its clients and the channel utilization of each radio, with its 30-day uptime and outages.
 - `AccessPointTable.tsx`: exports AccessPointTable
+- `AlertDetail.tsx`: Monitoring > Alerts > one alert (/monitoring/alerts/:alertId): everything known about an alert (GET /api/monitoring/alerts/{id}): its facts…
 - `AlertFeedPanel.tsx`: One feed's alerts: raised on the server like other monitoring alerts, listed here with how Plexus alerted.
 - `AlertsTab.tsx`: exports AlertsTab
 - `AvailabilityTab.tsx`: exports AvailabilityTab
@@ -116,12 +117,13 @@ Monitoring, dashboard, reports and graph pages. One line per source file under `
 - `WirelessApsPanel.tsx`: The access points of a wireless controller on its device page; renders nothing for a host that has none.
 - `WirelessTab.tsx`: exports WirelessTab
 - `alertFeed.ts`: Shared by the alert feed panels (Meraki alerts, the vendor alert feeds such as the Cato events feed): one row shape for the table, its sear…
+- `alertOrigin.ts`: "What raised it" on the alert detail page: one plain line on where an alert came from, read from its metric, alert type and rule.
 - `capacity.ts`: exports CapacityMetric, CAPACITY_METRICS, formatCapacityValue, parseThreshold, fleetDailyAverage, fleetProjection, CapacityEstimate, thresholdEstimates
 - `certificates.ts`: Certificates (Monitoring -> Certificates, the device page's Certificates tab, Settings -> Monitoring): the list filters, the labels and ton…
 - `configureTabs.ts`: Sub-tabs of Monitoring -> Configure, kept apart from ConfigureTab.tsx so the gating can be unit tested (component files may only export com…
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, INACTIVE_OPACITY, formatUptimePct, formatUptime, formatMinutes, SLA_STATUS_BADGE, slaStatusBadge, ROUTE_CHURN (+20)
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, INACTIVE_OPACITY, formatUptimePct, formatUptime, formatMinutes, SLA_STATUS_BADGE, slaStatusBadge, ROUTE_CHURN (+26)
 - `interfaceRules.ts`: Per-interface alert rule metrics.
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
 - `pathTests.ts`: Path tests (Monitoring -> Services -> Path tests): the form (defaults, validation, request body) and the hop view (unanswered hops, which h…

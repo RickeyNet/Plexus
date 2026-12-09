@@ -10,6 +10,7 @@
 - `AccessRuleChecks.tsx`: One `{roles, groups}` rule: the user role and the access groups allowed.
 - `AddSourceProvider-context.ts`: The app-wide Add source action: one dialog, opened from the sidebar and the Dashboard.
 - `AddSourceProvider.tsx`: Holds the one Add source dialog of the app, so the sidebar and any page can open it (useAddSource) without leaving the page they are on.
+- `AlertCorrelationLists.tsx`: What an alert correlates with (GET /api/monitoring/alerts/{id}/correlation): the alerts tied to it through a dead device, the deployments a…
 - `AlertDialog.tsx`: exports AlertDialogProps, AlertDialog
 - `ApprovalSection.tsx`: exports ApprovalSectionProps, ApprovalSection
 - `Badge.tsx`: exports BadgeProps, Badge, SeverityBadge, StatusBadge

@@ -24,6 +24,7 @@ import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 // and codemirror (Jobs/Configuration editors) up front. The import() thunks
 // live in pageLoaders so the sidebar can prefetch the exact same chunk on
 // hover; here we just reshape each named export into { default } for lazy().
+const AlertDetail = lazy(() => pageLoaders.alertDetail().then(m => ({ default: m.AlertDetail })));
 const Compliance = lazy(() => pageLoaders.compliance().then(m => ({ default: m.Compliance })));
 const Configuration = lazy(() => pageLoaders.configuration().then(m => ({ default: m.Configuration })));
 const CustomDashboards = lazy(() => pageLoaders.customDashboards().then(m => ({ default: m.CustomDashboards })));
@@ -255,9 +256,11 @@ export function App() {
           <Route path="/jobs" element={<Jobs />} />
           <Route path="/playbooks" element={<Jobs />} />
           <Route path="/templates" element={<Jobs />} />
-          {/* Monitoring: /monitoring/<tab>, and /monitoring/configure/<sub>
-              for the Configure tab's sub-tabs. */}
+          {/* Monitoring: /monitoring/<tab>, and /monitoring/<tab>/<sub> for the
+              sub-tabs of Devices, Events, Availability & SLA, Services and Configure. */}
           <Route path="/monitoring/:tab?/:sub?" element={<Monitoring />} />
+          {/* One alert's detail page; its static prefix outranks /monitoring/:tab?/:sub?. */}
+          <Route path="/monitoring/alerts/:alertId" element={<AlertDetail />} />
           {/* Route Churn is now a filter on the Alerts tab. */}
           <Route path="/monitoring/routes" element={<Navigate to="/monitoring/alerts" replace />} />
           {/* Configuration tabs that moved under Configure. Alert Rules is

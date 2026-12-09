@@ -87,8 +87,8 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
   - `routes/db/remote_pollers.py` (12): `create_remote_poller`, `delete_remote_poller`, `get_poller_assignment_rows` (+9)
-- Callers (23 in 4 files):
-  - `netcontrol/monitored_hosts.py`: `apply_to_dashboard`, `backfill_source_links`, `not_polled_summary`
+- Callers (24 in 4 files):
+  - `netcontrol/monitored_hosts.py` (4): `apply_to_dashboard`, `backfill_source_links`, `host_context` (+1)
   - `netcontrol/remote_pollers.py`: `poller_plan`, `split_remote_targets`
   - `netcontrol/routes/remote_pollers.py` (17): `_authenticate`, `_check_in`, `_check_name` (+14)
   - `netcontrol/routes/source_import.py`: `_link_hosts`

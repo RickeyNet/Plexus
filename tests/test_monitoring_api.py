@@ -3,7 +3,8 @@
 Covers:
   * alert rules CRUD + validation (name/metric required, operator allowlist)
   * alert suppressions CRUD + active_only filtering
-  * alert acknowledge / bulk-acknowledge
+  * alert acknowledge / bulk-acknowledge / acknowledge-matching
+  * the alert detail (its host, source link and rule; object scope)
   * auth gate on the router
 
 Complements tests/test_monitoring.py, which exercises the poll-cycle logic
@@ -16,8 +17,11 @@ import asyncio
 
 import netcontrol.app as app_module
 import pytest
+import routes.database as db
+from netcontrol import monitored_hosts
 
 import pg_raw
+from mcp_helpers import user_client
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -498,6 +502,283 @@ def test_monitoring_summary_shape(monkeypatch, request):
     resp = client.get("/api/monitoring/summary")
     assert resp.status_code == 200
     assert isinstance(resp.json(), dict)
+
+
+# ── Acknowledge every matching alert ─────────────────────────────────────────
+
+
+def _alert_rows() -> dict[int, dict]:
+    rows = asyncio.run(pg_raw.fetch("SELECT id, acknowledged, acknowledged_by, acknowledged_at FROM monitoring_alerts"))
+    return {int(r["id"]): dict(r) for r in rows}
+
+
+def _match_world() -> dict[str, int]:
+    """Groups east and west; hosts core-sw and branch-sw (east) and
+    west-sw (west); alerts a1..a6 of every filter kind, a4 acknowledged by
+    an operator already."""
+
+    async def _seed() -> dict[str, int]:
+        w: dict[str, int] = {}
+        w["east"] = await db.create_group("match-east")
+        w["west"] = await db.create_group("match-west")
+        w["core"] = await db.add_host(w["east"], "core-sw.example.com", "192.0.2.31")
+        w["branch"] = await db.add_host(w["east"], "branch-sw.example.com", "192.0.2.32")
+        w["westhost"] = await db.add_host(w["west"], "west-sw.example.com", "198.51.100.33")
+        alerts = {
+            "a1": ("core", "cpu", "warning", "CPU at 91%"),
+            "a2": ("core", "memory", "critical", "Memory at 97%"),
+            "a3": ("branch", "meraki wireless", "warning", "Access point offline"),
+            "a4": ("branch", "cpu", "warning", "CPU at 93%"),
+            "a5": ("branch", "route_churn", "info", "Route table changed by 40 routes"),
+            "a6": ("westhost", "cpu", "warning", "CPU at 92%"),
+        }
+        for key, (host, metric, severity, message) in alerts.items():
+            w[key] = await db.create_monitoring_alert(
+                w[host], None, "threshold", metric, message, severity, dedup_key=f"match:{key}", notify=False
+            )
+        await db.acknowledge_monitoring_alert(w["a4"], "night-shift")
+        return w
+
+    return asyncio.run(_seed())
+
+
+_OPEN_KEYS = {"a1", "a2", "a3", "a5", "a6"}
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"severity": "critical"}, {"a2"}),
+        ({"source": "meraki"}, {"a3"}),
+        ({"metric": "route_churn"}, {"a5"}),
+        ({"q": "core-sw"}, {"a1", "a2"}),
+        ({"q": "offline"}, {"a3"}),
+        ({"host_id": "branch"}, {"a3", "a5"}),
+        ({"severity": "warning", "metric": "cpu"}, {"a1", "a6"}),
+        ({}, _OPEN_KEYS),
+    ],
+)
+def test_acknowledge_matching_honours_each_filter(monkeypatch, request, body, expected):
+    client = _auth_client(monkeypatch, request)
+    w = _match_world()
+    if "host_id" in body:
+        body = {**body, "host_id": w[body["host_id"]]}
+    before = _alert_rows()
+
+    resp = client.post("/api/monitoring/alerts/acknowledge-matching", json=body)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"ok": True, "acknowledged": len(expected)}
+
+    after = _alert_rows()
+    for key in ("a1", "a2", "a3", "a4", "a5", "a6"):
+        row = after[w[key]]
+        if key in expected:
+            assert row["acknowledged"] == 1 and row["acknowledged_by"] == "admin", key
+        else:
+            # Not matched, or acknowledged before: untouched.
+            assert row == before[w[key]], key
+    assert after[w["a4"]]["acknowledged_by"] == "night-shift"
+
+
+def test_acknowledge_matching_covers_more_than_one_page_and_the_bulk_limit(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+
+    async def _more() -> None:
+        conn = await pg_raw.connect()
+        try:
+            host_id = await conn.fetchval("SELECT host_id FROM monitoring_alerts WHERE id = $1", alert_id)
+            await conn.execute(
+                """INSERT INTO monitoring_alerts
+                   (host_id, alert_type, metric, message, severity, original_severity, dedup_key)
+                   SELECT $1, 'threshold', 'cpu', 'cpu high ' || g, 'warning', 'warning', 'many:' || g
+                   FROM generate_series(1, 1204) g""",
+                host_id,
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_more())
+    page = client.get("/api/monitoring/alerts?acknowledged=false&with_total=true").json()
+    assert page["total"] == 1205 and len(page["alerts"]) == 200
+
+    resp = client.post("/api/monitoring/alerts/acknowledge-matching", json={"metric": "cpu"})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["acknowledged"] == 1205
+    assert client.get("/api/monitoring/alerts?acknowledged=false&with_total=true").json()["total"] == 0
+    # Nothing left to acknowledge: the count is exact.
+    assert client.post("/api/monitoring/alerts/acknowledge-matching", json={}).json()["acknowledged"] == 0
+
+
+def test_acknowledge_matching_refuses_bad_filters(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    assert (
+        client.post("/api/monitoring/alerts/acknowledge-matching", json={"source": "Not A Source"}).status_code == 422
+    )
+    assert client.post("/api/monitoring/alerts/acknowledge-matching", json={"q": "x" * 201}).status_code == 422
+
+
+def test_acknowledge_matching_skips_hosts_the_caller_cannot_change(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    writer = user_client(
+        admin, "match-east-writer", features=["monitoring", "monitoring.write"], write_groups=[w["east"]]
+    )
+    reader = user_client(
+        admin, "match-east-reader", features=["monitoring", "monitoring.write"], read_groups=[w["east"]]
+    )
+
+    # Read-only on east, nothing writable: nothing acknowledged.
+    resp = reader.post("/api/monitoring/alerts/acknowledge-matching", json={})
+    assert resp.status_code == 200 and resp.json()["acknowledged"] == 0
+
+    resp = writer.post("/api/monitoring/alerts/acknowledge-matching", json={"metric": "cpu"})
+    assert resp.status_code == 200 and resp.json()["acknowledged"] == 1
+    rows = _alert_rows()
+    assert rows[w["a1"]]["acknowledged_by"] == "match-east-writer"
+    # The west host's cpu alert is outside the writer's groups: left open.
+    assert rows[w["a6"]]["acknowledged"] == 0
+    # A filter on a host outside the scope matches nothing.
+    resp = writer.post("/api/monitoring/alerts/acknowledge-matching", json={"host_id": w["westhost"]})
+    assert resp.json()["acknowledged"] == 0 and _alert_rows()[w["a6"]]["acknowledged"] == 0
+
+
+# ── Alert detail ─────────────────────────────────────────────────────────────
+
+
+def _detail_world() -> dict[str, int]:
+    """Groups east and west. edge-linked (east) is linked to a Cato site
+    with a stored state, edge-plain (east) has no link, edge-west (west).
+    A global rule and a rule on the west group; alerts on each host."""
+
+    async def _seed() -> dict[str, int]:
+        w: dict[str, int] = {}
+        w["east"] = await db.create_group("detail-east")
+        w["west"] = await db.create_group("detail-west")
+        w["linked"] = await db.add_host(w["east"], "edge-linked.example.com", "192.0.2.21")
+        w["plain"] = await db.add_host(w["east"], "edge-plain.example.com", "192.0.2.22")
+        w["westhost"] = await db.add_host(w["west"], "edge-west.example.com", "198.51.100.23")
+        await db.set_host_source_link(w["linked"], "cato", 9, "site:41")
+        await db.apply_topology_entity_states(
+            "cato",
+            9,
+            [{"entity_type": "device", "entity_id": "site:41", "name": "Branch 41", "state": "up"}],
+            org_name="Example account",
+        )
+        w["rule"] = await db.create_alert_rule("CPU high", "cpu", operator=">=", value=85, severity="critical")
+        w["west_rule"] = await db.create_alert_rule("West memory", "memory", value=90, group_id=w["west"])
+        w["ruled"] = await db.create_monitoring_alert(
+            w["linked"],
+            None,
+            "threshold",
+            "cpu",
+            "Rule 'CPU high': cpu = 92.0 >= 85.0",
+            "critical",
+            value=92.0,
+            threshold=85.0,
+            rule_id=w["rule"],
+            dedup_key="detail:ruled",
+            notify=False,
+        )
+        w["plain_alert"] = await db.create_monitoring_alert(
+            w["plain"], None, "status", "host_down", "Host is down", "critical", dedup_key="detail:down", notify=False
+        )
+        w["west_ruled"] = await db.create_monitoring_alert(
+            w["plain"],
+            None,
+            "threshold",
+            "memory",
+            "memory high",
+            rule_id=w["west_rule"],
+            dedup_key="detail:west",
+            notify=False,
+        )
+        w["west_alert"] = await db.create_monitoring_alert(
+            w["westhost"], None, "threshold", "cpu", "cpu high", dedup_key="detail:westhost", notify=False
+        )
+        return w
+
+    return asyncio.run(_seed())
+
+
+def test_alert_detail_gives_the_alert_its_host_and_its_rule(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _detail_world()
+
+    resp = client.get(f"/api/monitoring/alerts/{w['ruled']}")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["alert"]["id"] == w["ruled"] and body["alert"]["hostname"] == "edge-linked.example.com"
+    assert body["alert"]["value"] == 92.0 and body["alert"]["threshold"] == 85.0
+    assert body["rule"] == {
+        "id": w["rule"],
+        "name": "CPU high",
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 85.0,
+        "severity": "critical",
+    }
+    host = body["host"]
+    assert host["host_id"] == w["linked"] and host["ip_address"] == "192.0.2.21"
+    assert host["group_id"] == w["east"] and host["group_name"] == "detail-east"
+    # A full-mode host keeps its source link: shown whatever the mode.
+    assert host["monitoring_mode"] is None and host["effective_monitoring_mode"] == "full"
+    assert host["monitoring_mode_source"] == "group" and host["monitored_by"] == "poll"
+    assert host["source_linked"] is True and host["poller"] is None
+    source = host["source"]
+    assert source["provider"] == "cato" and source["org_name"] == "Example account"
+    assert source["device_id"] == "site:41" and source["name"] == "Branch 41" and source["state"] == "up"
+
+    # A host with no link, an alert with no rule.
+    body = client.get(f"/api/monitoring/alerts/{w['plain_alert']}").json()
+    assert body["rule"] is None and body["alert"]["metric"] == "host_down"
+    assert body["host"]["source_linked"] is False and body["host"]["source"] is None
+
+    # A deleted rule clears the alert's rule_id: no rule.
+    asyncio.run(db.delete_alert_rule(w["rule"]))
+    assert client.get(f"/api/monitoring/alerts/{w['ruled']}").json()["rule"] is None
+
+
+def test_alert_detail_survives_a_failed_source_state_read(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    w = _detail_world()
+
+    async def boom(_keys):
+        raise RuntimeError("entity store offline")
+
+    monkeypatch.setattr(monitored_hosts, "entity_states", boom)
+    resp = client.get(f"/api/monitoring/alerts/{w['ruled']}")
+    assert resp.status_code == 200, resp.text
+    host = resp.json()["host"]
+    assert host["source_linked"] is True and host["source"] is None
+
+
+def test_alert_detail_of_an_unknown_alert_is_404(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.get("/api/monitoring/alerts/987654")
+    assert resp.status_code == 404
+    assert "Alert not found" in resp.text
+    assert client.get("/api/monitoring/alerts/not-a-number").status_code == 422
+
+
+def test_alert_detail_follows_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _detail_world()
+    scoped = user_client(admin, "detail-east-reader", features=["monitoring"], read_groups=[w["east"]])
+
+    # A host outside the caller's groups: the same 404 as an unknown alert.
+    hidden = scoped.get(f"/api/monitoring/alerts/{w['west_alert']}")
+    unknown = scoped.get("/api/monitoring/alerts/987654")
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json() == unknown.json()
+
+    # Its own host: shown; a rule on a group it cannot read is left out.
+    resp = scoped.get(f"/api/monitoring/alerts/{w['west_ruled']}")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["alert"]["rule_id"] == w["west_rule"] and resp.json()["rule"] is None
+    assert admin.get(f"/api/monitoring/alerts/{w['west_ruled']}").json()["rule"]["name"] == "West memory"
+    # A global rule is read by everyone.
+    assert scoped.get(f"/api/monitoring/alerts/{w['ruled']}").json()["rule"]["name"] == "CPU high"
 
 
 # ── One fleet poll at a time ─────────────────────────────────────────────────

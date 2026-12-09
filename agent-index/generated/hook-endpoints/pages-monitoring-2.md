@@ -10,6 +10,7 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
 - `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
 - `useAlertSuppressions`: `GET /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:list_alert_suppressions` · used by `pages/Monitoring/SuppressionsTab.tsx`
@@ -22,8 +23,9 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityTab.tsx`
 - `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityTab.tsx`
 - `useCapacityPlanning`: `GET /api/metrics/capacity-planning` → `netcontrol/routes/metrics_engine.py:capacity_planning` · used by `pages/Monitoring/CapacityTab.tsx`
-- `useAcknowledgeAlert`: `POST /api/monitoring/alerts/{alertId}/acknowledge` → `netcontrol/routes/monitoring.py:acknowledge_alert` · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertsTab.tsx`
+- `useAcknowledgeAlert`: `POST /api/monitoring/alerts/{alertId}/acknowledge` → `netcontrol/routes/monitoring.py:acknowledge_alert` · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
 - `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useCreateAlertRule`: `POST /api/monitoring/rules` → `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useUpdateAlertRule`: `PUT /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useDeleteAlertRule`: `DELETE /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:delete_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`

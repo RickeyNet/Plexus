@@ -70,8 +70,9 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (5):
   - `routes/db/monitoring.py`: `create_alert_rule`, `delete_alert_rule`, `get_alert_rule`, `get_alert_rules`, `update_alert_rule`
-- Callers (10):
+- Callers (11):
   - `netcontrol/integrations/cisco_fdm/collector.py:run_fdm_poll_once` uses `get_alert_rules`
+  - `netcontrol/routes/monitoring.py:_alert_rule_summary` uses `get_alert_rule`
   - `netcontrol/routes/monitoring.py:_run_alert_escalation` uses `get_alert_rules`
   - `netcontrol/routes/monitoring.py:_run_monitoring_poll_once` uses `get_alert_rules`
   - `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` uses `create_alert_rule` · `POST /api/monitoring/rules` ← `api/monitoring.ts:useCreateAlertRule` (used by `pages/Monitoring/RulesTab.tsx`)
@@ -81,7 +82,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` uses `get_alert_rules` · `POST /api/monitoring/poll-now/stream` ← `api/monitoring.ts:streamPollNow` (used by `pages/Monitoring/pollNowStore.ts`)
   - `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` uses `get_alert_rule`, `update_alert_rule` · `PUT /api/monitoring/rules/{rule_id}` ← `api/monitoring.ts:useUpdateAlertRule` (used by `pages/Monitoring/RulesTab.tsx`)
   - `netcontrol/routes/remote_pollers.py:_store_results` uses `get_alert_rules`
-- Candidate tests: `tests/test_interface_rules.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_object_scope_features.py`, `tests/test_apc_ups.py`, `tests/test_cisco_fdm_collector.py` (+7)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_object_scope_features.py`, `tests/test_apc_ups.py`, `tests/test_cisco_fdm_collector.py` (+7)
 
 ## `alert_suppressions`
 

@@ -208,6 +208,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Monitoring/
 
+- `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
 - `AlertFeedPanel.test.tsx`
 - `AlertsTab.test.tsx`
 - `DevicesTab.test.tsx`
@@ -219,6 +220,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `ServicesTab.test.tsx`
 - `SourceReadTimes.test.tsx`
 - `alertFeed.test.ts`
+- `alertOrigin.test.ts`: alertOrigin: the "What raised it" line of the alert detail page.
 - `capacity.test.ts`
 - `certificates.test.ts`
 - `closedModals.test.tsx`

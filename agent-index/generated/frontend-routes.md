@@ -44,6 +44,7 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/playbooks` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/templates` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/monitoring/:tab?/:sub?` → `Monitoring` (`@/pages/Monitoring/Monitoring`)
+- `/monitoring/alerts/:alertId` → `AlertDetail` (`@/pages/Monitoring/AlertDetail`)
 - `/monitoring/routes` → redirect to `/monitoring/alerts`
 - `/monitoring/rules` → redirect to `/monitoring/configure`
 - `/monitoring/suppressions` → redirect to `/monitoring/configure/suppressions`

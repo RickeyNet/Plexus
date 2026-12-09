@@ -67,6 +67,7 @@ from netcontrol.object_scope import (
     HOST_NOT_FOUND,
     READ_ONLY_DETAIL,
     ScopeModel,
+    can_access,
     filter_rows,
     group_filter,
     readable_host_ids,
@@ -2871,6 +2872,40 @@ async def acknowledge_alert(alert_id: int, request: Request):
     return {"ok": True}
 
 
+# The fields of the rule that raised an alert the alert detail page shows.
+_ALERT_RULE_FIELDS = ("id", "name", "metric", "operator", "value", "severity")
+
+
+async def _alert_rule_summary(request: Request, rule_id: Any) -> dict | None:
+    """The rule that raised an alert, when it still exists and the caller
+    may read it (the check of ``get_alert_rule_endpoint``); else None."""
+    if not rule_id:
+        return None
+    rule = await db.get_alert_rule(int(rule_id))
+    if rule is None or not await can_access(request, MONITORING_RULE.name, rule):
+        return None
+    return {key: rule.get(key) for key in _ALERT_RULE_FIELDS}
+
+
+@router.get("/api/monitoring/alerts/{alert_id}")
+@scoped("alert")
+async def get_alert_detail(alert_id: int, request: Request):
+    """One alert with its host (``monitored_hosts.host_context``) and the
+    rule that raised it (None when it has none or the caller cannot read
+    it): the alert detail page. An alert of a host the caller cannot read
+    is a 404, as an unknown one."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await require_object_host(request, alert.get("host_id"), not_found=_ALERT_NOT_FOUND)
+    host_id = alert.get("host_id")
+    return {
+        "alert": alert,
+        "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
+        "rule": await _alert_rule_summary(request, alert.get("rule_id")),
+    }
+
+
 @router.get("/api/monitoring/alerts/{alert_id}/correlation")
 @scoped("alert")
 async def get_alert_correlation(alert_id: int, request: Request):
@@ -3547,6 +3582,48 @@ async def bulk_acknowledge_alerts_endpoint(body: dict, request: Request):
         "alerts.bulk_acknowledged",
         user=user,
         detail=f"count={count} ids={alert_ids[:10]}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "acknowledged": count}
+
+
+class AlertMatchFilter(BaseModel):
+    """The filters of the alert list (``GET /api/monitoring/alerts``) an
+    acknowledge-matching request applies; every one optional."""
+
+    host_id: int | None = None
+    severity: str | None = Field(default=None, max_length=32)
+    q: str = Field(default="", max_length=200)
+    metric: str | None = Field(default=None, max_length=200)
+    source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
+
+
+@router.post("/api/monitoring/alerts/acknowledge-matching")
+@scoped("hosts")
+async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: Request):
+    """Acknowledge every unacknowledged alert the list's filters match, on
+    every page (``bulk-acknowledge`` takes the ids of one page). A caller
+    limited by object scope acknowledges only the alerts of hosts it may
+    change; the others are skipped and not counted. No filter: every open
+    alert the caller may change (the UI confirms first)."""
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    filters = body.model_dump()
+    count = await db.acknowledge_matching_alerts(
+        user,
+        host_id=body.host_id,
+        severity=body.severity or None,
+        search=body.q,
+        metric=body.metric or None,
+        source=body.source,
+        **await group_filter(request, write=True),
+    )
+    used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
+    await _audit(
+        "monitoring",
+        "alerts.matching_acknowledged",
+        user=user,
+        detail=f"count={count} filters: {used or 'none'}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "acknowledged": count}

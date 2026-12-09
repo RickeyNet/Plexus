@@ -16,6 +16,10 @@ to an entity no longer stored, is treated as ``off``.
 the dashboard counts: an ``off`` host (and a ``source`` host with no state)
 is dropped, a ``source`` host gets one row from its entity.
 
+**One host.** ``host_context`` is what the alert detail page shows of an
+alert's host: its inventory record, its mode, what monitors it, and the
+topology source device it is linked to (any mode, not only ``source``).
+
 **Links.** The source import links each host it adds or finds
 (``netcontrol.routes.source_import``). ``backfill_source_links`` links the
 hosts added before links existed, best effort, to a device entity of the
@@ -33,7 +37,7 @@ from typing import Any
 
 import routes.database as db
 
-from netcontrol import monitoring_mode as modes
+from netcontrol import monitoring_mode as modes, remote_pollers
 from netcontrol.telemetry import configure_logging, redact_value
 
 LOGGER = configure_logging("plexus.monitored_hosts")
@@ -210,6 +214,46 @@ async def apply_to_dashboard(polls: list[dict], *, group_ids: Iterable[int] | No
         out.append(row)
     out.sort(key=lambda r: (str(r.get("hostname") or ""), int(r.get("host_id") or 0)))
     return out
+
+
+async def host_context(host_id: int) -> dict[str, Any] | None:
+    """One inventory host as the alert detail page shows it, or None when
+    the host row is gone: ``host_id``, ``hostname``, ``ip_address``,
+    ``device_type``, ``group_id``, ``group_name``, the fields of
+    ``describe``, ``monitored_by``, ``poller`` (the remote poller that
+    polls it, ``remote_pollers.annotate_polls``; None: none) and ``source``
+    (``source_view`` of the topology device it is linked to, whatever its
+    mode; None with no link or no stored state). A failure reading the
+    entity state leaves ``source`` None."""
+    rows = await db.get_monitoring_mode_hosts(host_ids=[int(host_id)])
+    if not rows:
+        return None
+    row = rows[0]
+    mode = describe(row)
+    remote = bool(row.get("remote"))
+    host: dict[str, Any] = {
+        "host_id": int(row["host_id"]),
+        "hostname": row.get("hostname"),
+        "ip_address": row.get("ip_address"),
+        "device_type": row.get("device_type"),
+        "group_id": row.get("group_id"),
+        "group_name": row.get("group_name"),
+        **mode,
+        "monitored_by": modes.monitored_by(mode["effective_monitoring_mode"], remote=remote),
+        "poller": None,
+        "source": None,
+    }
+    key = modes.source_key(row)
+    if key is not None:
+        try:
+            states = await entity_states([key])
+        except Exception as exc:  # noqa: BLE001 - the host is shown without its source state
+            LOGGER.warning("monitored hosts: reading the source state failed: %s", redact_value(str(exc)))
+            states = {}
+        host["source"] = source_view(states.get(key))
+    if remote:
+        await remote_pollers.annotate_polls([host])
+    return host
 
 
 async def not_polled_summary(host_ids: Iterable[int] | None = None) -> dict[str, Any]:

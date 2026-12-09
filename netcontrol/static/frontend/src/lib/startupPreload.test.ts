@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   dashboard: vi.fn(),
   monitoring: vi.fn(),
   deviceDetail: vi.fn(),
+  alertDetail: vi.fn(),
 }));
 
 vi.mock('@/api/client', () => ({
@@ -26,6 +27,7 @@ vi.mock('@/lib/pageLoaders', async (importOriginal) => {
     dashboard: mocks.dashboard,
     monitoring: mocks.monitoring,
     deviceDetail: mocks.deviceDetail,
+    alertDetail: mocks.alertDetail,
   });
   return actual;
 });
@@ -40,7 +42,7 @@ describe('startEarlyLoads', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.apiRequest.mockResolvedValue({ authenticated: true, username: 'alice', csrf_token: 'tok' });
-    for (const loader of [mocks.dashboard, mocks.monitoring, mocks.deviceDetail]) {
+    for (const loader of [mocks.dashboard, mocks.monitoring, mocks.deviceDetail, mocks.alertDetail]) {
       loader.mockResolvedValue({});
     }
   });
@@ -75,6 +77,10 @@ describe('startEarlyLoads', () => {
     startEarlyLoads(client(), '/devices/12');
     expect(mocks.monitoring).toHaveBeenCalledTimes(1);
     expect(mocks.deviceDetail).toHaveBeenCalledTimes(1);
+    // An alert's detail page is its own chunk, not the Monitoring tabs.
+    startEarlyLoads(client(), '/monitoring/alerts/42');
+    expect(mocks.alertDetail).toHaveBeenCalledTimes(1);
+    expect(mocks.monitoring).toHaveBeenCalledTimes(1);
   });
 
   it('loads no page chunk on the login path', () => {

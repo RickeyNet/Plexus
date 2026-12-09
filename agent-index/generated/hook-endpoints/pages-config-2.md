@@ -10,7 +10,7 @@ Modules imported mostly by `pages-config` files (part 2 of 3). Each exported `sr
 - `useDeployments`: `GET /api/deployments` → `netcontrol/routes/deployments.py:list_deployments` · used by `pages/Deployments/Deployments.tsx`
 - `useDeployment`: `GET /api/deployments/{id}` → `netcontrol/routes/deployments.py:get_deployment_detail` · used by `pages/Deployments/DeploymentDetailModal.tsx`
 - `useDeploymentCorrelation`: `GET /api/deployments/{id}/correlation` → `netcontrol/routes/deployments.py:get_deployment_correlation` · used by `pages/Deployments/DeploymentCorrelationModal.tsx`
-- `useAlertCorrelation`: `GET /api/monitoring/alerts/{alertId}/correlation` → `netcontrol/routes/monitoring.py:get_alert_correlation` · used by `pages/DeviceDetail/AlertCorrelationModal.tsx`
+- `useAlertCorrelation`: `GET /api/monitoring/alerts/{alertId}/correlation` → `netcontrol/routes/monitoring.py:get_alert_correlation` · used by `pages/DeviceDetail/AlertCorrelationModal.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useCreateDeployment`: `POST /api/deployments` → `netcontrol/routes/deployments.py:create_deployment` · used by `pages/Deployments/NewDeploymentModal.tsx`
 - `useExecuteDeployment`: `POST /api/deployments/{id}/execute` → `netcontrol/routes/deployments.py:execute_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`, `pages/Deployments/Deployments.tsx`
 - `useRollbackDeployment`: `POST /api/deployments/{id}/rollback` → `netcontrol/routes/deployments.py:rollback_deployment` · used by `pages/Deployments/DeploymentDetailModal.tsx`, `pages/Deployments/Deployments.tsx`

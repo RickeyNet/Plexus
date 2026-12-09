@@ -8,6 +8,7 @@
 type Loader = () => Promise<Record<string, unknown>>;
 
 export const pageLoaders = {
+  alertDetail: () => import('@/pages/Monitoring/AlertDetail'),
   compliance: () => import('@/pages/Compliance/Compliance'),
   configuration: () => import('@/pages/Configuration/Configuration'),
   customDashboards: () => import('@/pages/Dashboard/CustomDashboards'),
@@ -110,9 +111,15 @@ const SECTION_TO_PAGE: Record<string, PageKey> = {
   plugins: 'pluginPage',
 };
 
+// Detail routes inside a section whose page is not the section's own
+// (/monitoring/alerts/42 is the alert detail page, not the Monitoring tabs).
+const DETAIL_ROUTES: [RegExp, PageKey][] = [[/^\/monitoring\/alerts\/[^/]+$/, 'alertDetail']];
+
 function pageForPath(path: string): PageKey | undefined {
   const exact = ROUTE_TO_PAGE[path];
   if (exact) return exact;
+  const detail = DETAIL_ROUTES.find(([pattern]) => pattern.test(path));
+  if (detail) return detail[1];
   const section = path.split('/')[1];
   return section ? SECTION_TO_PAGE[section] : undefined;
 }

@@ -97,21 +97,71 @@ export interface MonitoringAlert {
   host_id: number;
   hostname?: string | null;
   ip_address?: string | null;
+  /** What kind of check raised it: `threshold`, `status`, `trap`, `syslog`, `sla_breach`, … */
+  alert_type?: string;
   metric: string;
   severity: AlertSeverity | string;
   message: string;
+  /** The value read, and the limit it was compared with, when the check has them. */
+  value?: number | null;
+  threshold?: number | null;
+  /** The key the same condition is counted under while the alert is open. */
+  dedup_key?: string;
   acknowledged: boolean;
   acknowledged_by?: string | null;
+  acknowledged_at?: string | null;
   created_at?: string | null;
   last_seen_at?: string | null;
   occurrence_count?: number;
   escalated?: boolean;
+  escalated_at?: string | null;
+  escalation_count?: number;
   original_severity?: string | null;
   rule_id?: number | null;
   /** When the source saw the condition gone; null while it is still there. */
   cleared_at?: string | null;
   /** 1: acknowledged, but the condition is still there (the alert is held until it clears). */
   still_active?: number | boolean;
+}
+
+/** The inventory host of an alert as the alert detail shows it (`monitored_hosts.host_context`). */
+export interface AlertHostContext {
+  host_id: number;
+  hostname?: string | null;
+  ip_address?: string | null;
+  device_type?: string | null;
+  group_id?: number | null;
+  group_name?: string | null;
+  /** The host's own mode; null inherits its group's. */
+  monitoring_mode: MonitoringMode | null;
+  effective_monitoring_mode: MonitoringMode;
+  monitoring_mode_source: 'host' | 'group';
+  monitored_by: MonitoredBy;
+  /** The remote poller that polls it; null when polled centrally or not polled. */
+  poller: PollRowPoller | null;
+  /** Whether the host is linked to a topology source device. */
+  source_linked: boolean;
+  /** The linked source device's stored state, whatever the mode; null with no link or no stored state. */
+  source: MonitoringSource | null;
+}
+
+/** The alert rule that raised an alert (`alert_rules` columns). */
+export interface AlertRuleSummary {
+  id: number;
+  name: string;
+  metric: string;
+  operator: string;
+  value: number;
+  severity: string;
+}
+
+/** GET /api/monitoring/alerts/{id}: one alert, its host and the rule that raised it. */
+export interface MonitoringAlertDetail {
+  alert: MonitoringAlert;
+  /** Null when the host row is gone. */
+  host: AlertHostContext | null;
+  /** Null with no rule, or one the caller cannot read. */
+  rule: AlertRuleSummary | null;
 }
 
 export interface MonitoringRouteSnapshot {
@@ -499,6 +549,20 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   });
 }
 
+/** Query key of one alert's detail: under `['monitoring-alerts']`, so acknowledging refreshes it. */
+export function monitoringAlertKey(alertId: number | null) {
+  return ['monitoring-alerts', 'detail', alertId] as const;
+}
+
+/** One alert with its host and rule (the alert detail page); off while `alertId` is null. */
+export function useMonitoringAlert(alertId: number | null) {
+  return useQuery<MonitoringAlertDetail>({
+    queryKey: monitoringAlertKey(alertId),
+    queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/${alertId}`, { signal }),
+    enabled: alertId != null,
+  });
+}
+
 export function useMonitoringRouteSnapshots(hostId: number | null, limit = 10) {
   return useQuery<MonitoringRouteSnapshot[]>({
     queryKey: ['monitoring-route-snapshots', hostId, limit],
@@ -649,6 +713,37 @@ export function useBulkAcknowledgeAlerts() {
       apiRequest('/monitoring/alerts/bulk-acknowledge', {
         method: 'POST',
         body: { alert_ids: alertIds },
+      }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/**
+ * The Alerts tab's filters an acknowledge-matching request applies (the
+ * list's own, without the acknowledgement filter and paging).
+ */
+export interface AlertMatchFilter {
+  host_id?: number | null;
+  severity?: string;
+  q?: string;
+  metric?: string;
+  source?: string;
+}
+
+/** Acknowledge every unacknowledged alert the filters match, on every page. */
+export function useAcknowledgeMatchingAlerts() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean; acknowledged: number }, Error, AlertMatchFilter>({
+    mutationFn: (filter) =>
+      apiRequest('/monitoring/alerts/acknowledge-matching', {
+        method: 'POST',
+        body: {
+          host_id: filter.host_id ?? null,
+          severity: filter.severity || null,
+          q: filter.q ?? '',
+          metric: filter.metric || null,
+          source: filter.source ?? '',
+        },
       }),
     onSuccess: () => invalidateAlerts(qc),
   });

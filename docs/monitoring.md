@@ -1541,15 +1541,54 @@ shows the progress per host. The tab refreshes every 60 seconds.
    an alert feed panel under [Availability](#availability) opens
    `?source=<feed>&ack=all`.
 2. Click **Acknowledge** on an alert, or tick alerts and use **Acknowledge
-   Selected** or **Acknowledge All** (the unacknowledged alerts on the page
+   Selected** or **Acknowledge page** (the unacknowledged alerts on the page
    shown; with more pages, the confirmation says the alerts on the other
    pages are not changed).
+3. When more alerts match than one page shows, **Acknowledge all matching**
+   acknowledges every unacknowledged alert the filters match, on every page:
+   the search, source, severity, **Route churn** and the `host` of the
+   address. With **Unacknowledged** the button and its confirmation give
+   the count; with **All** the confirmation says every unacknowledged alert
+   matching the filters; with no search and no filter it says this is every
+   open alert. It is not offered with **Acknowledged**. Alerts of hosts you
+   may not change are left as they are; the message after it gives the
+   number acknowledged.
 
 A row shows the severity, **Escalated** when it was escalated, **Nx** when
 the same condition was seen N times, the host, the metric, the message,
 **Created**, **Last seen** and **Cleared** (when the condition went away),
 the rule number when a rule raised it, and **Still active** on an
-acknowledged alert whose condition is still there.
+acknowledged alert whose condition is still there. Click the host and
+metric, or **Details**, to open the alert's page.
+
+**The alert page** (`/monitoring/alerts/<id>`) shows one alert in full:
+
+- **The header**: the severity, the state (**Open**, **Acknowledged** with
+  **Still active** while the condition is there, or **Cleared**),
+  **Escalated**, the host, the metric and the whole message. **Acknowledge**
+  (on an open alert), **All alerts of this host** (the Alerts tab with
+  `?host=<id>`) and **Open device**.
+- **What raised it**: the poller's host down or unreachable check, the alert
+  rule and its condition (only the rule number when the rule is on a group
+  you cannot see), a trap or syslog rule, the SLA evaluation, the
+  availability of a device an integration collects, or a Meraki, Cato, AWS
+  or Azure alert feed. Any other alert shows its alert type.
+- **Alert**: type, metric, value and threshold, severity (and the severity
+  before an escalation), occurrences, created, last seen, cleared,
+  acknowledged by and at, escalated at and how many times, the rule, the id
+  and the dedup key.
+- **Host**: the inventory name (a link to the device page), IP address,
+  device type, inventory group, [monitoring mode](#monitoring-mode-per-group-and-host)
+  (**from the group** when the group sets it), who monitors it, and, when
+  the host is linked to a device an integration collects, that device: its
+  provider, source, name, state, state since and last collection.
+- **Related**: the alerts linked to this one, the deployments within 30
+  minutes of it and the related config drift, as the device page's alert
+  correlation shows them.
+
+An alert that does not exist, was removed by retention or belongs to a host
+outside your inventory groups shows **Alert not found** with a link back to
+the Alerts tab.
 
 Alerts come from these sources:
 
@@ -2068,7 +2107,8 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Graph templates, host templates and graph trees | `graph-templates` |
 | Device detail **Compliance** and **Flow** tabs | `compliance`, `traffic-analysis` |
 
-Acknowledging, rules, suppressions, critical interface flags (the host id
+Acknowledging (**Acknowledge all matching**: `alerts.matching_acknowledged`,
+the count and the filters), rules, suppressions, critical interface flags (the host id
 and the count), watched prefixes (`route_watches.updated`, the host or
 group id and the count), OID profiles, Poll Now and settings changes are written to
 the audit log under `monitoring`.
@@ -2083,7 +2123,9 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/polls?group_id=&q=&limit=&offset=&with_total=` | The latest poll per host, by hostname. `q` (up to 200 characters) matches hostname or IP address; `limit` defaults to 200. The answer is a JSON array; with `with_total=true` it is `{"polls": [...], "total": n}`, `total` counting every matching host |
 | `GET /api/monitoring/polls/{host_id}/history?limit=` | Poll history of one host |
 | `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null) and `still_active` (1: acknowledged, but the condition is still there) |
+| `GET /api/monitoring/alerts/{id}` | One alert for [the alert page](#alerts): `{"alert", "host", "rule"}`. `host` is the inventory host with its monitoring mode, `monitored_by` and `source` (the linked integration device's stored state, or null); `rule` is `{id, name, metric, operator, value, severity}`, or null when there is none or it is on a group you cannot see. `404` for an unknown alert or one of a host outside your scope |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
+| `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |

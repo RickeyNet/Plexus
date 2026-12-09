@@ -55,22 +55,22 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
 ## `hosts`
 
 - Created in: base schema
-- Queries (246):
+- Queries (247):
   - `routes/db/topology.py` (33): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+30)
   - `routes/db/inventory.py` (29): `_groups_with_hosts_from_rows`, `add_host`, `bulk_delete_hosts` (+26)
-  - `routes/db/monitoring.py` (22): `_sla_compliance`, `_sla_host_aggregates`, `count_latest_monitoring_polls` (+19)
+  - `routes/db/monitoring.py` (23): `_sla_compliance`, `_sla_host_aggregates`, `acknowledge_matching_alerts` (+20)
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/metrics.py` (15): `_top_interfaces_from_rollups`, `create_trap_syslog_events_batch`, `get_availability_summary` (+12)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
   - (+37 files)
-- Callers (505 in 116 files):
-  - `netcontrol/routes/monitoring.py` (39): `_awaiting_confirmation_hosts`, `_build_poll_targets`, `_current_host_reachability` (+36)
+- Callers (509 in 116 files):
+  - `netcontrol/routes/monitoring.py` (42): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+39)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
   - `netcontrol/routes/routing.py` (23): `_check_host`, `_instance_for_write`, `_instance_values` (+20)
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
   - (+110 files)
-- Routes (224): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+218)
-- Requested by (197): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+191)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py`, `tests/test_object_scope_api.py` (+322)
+- Routes (226): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+220)
+- Requested by (199): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+193)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_network_objects_db.py` (+322)

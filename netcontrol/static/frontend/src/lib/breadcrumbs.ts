@@ -86,6 +86,13 @@ export function breadcrumbTrail(pathname: string): Crumb[] {
   if (!label && pathname.startsWith('/devices/')) {
     return [{ label: 'Inventory', to: '/inventory' }, { label: 'Device Detail' }];
   }
+  if (!label && /^\/monitoring\/alerts\/[^/]+$/.test(pathname)) {
+    return [
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts', to: '/monitoring/alerts' },
+      { label: 'Alert Detail' },
+    ];
+  }
   if (!label && pathname.startsWith('/help/')) {
     return [{ label: 'Help', to: '/help' }, { label: decodeURIComponent(pathname.slice('/help/'.length)).replace(/-/g, ' ') }];
   }
