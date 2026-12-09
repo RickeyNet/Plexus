@@ -100,7 +100,6 @@ except Exception:
 
 _require_auth = None
 _generate_csrf_token = None
-_validate_csrf_token = None
 _hash_password_fn = None
 _verify_user_fn = None
 _create_session_token_fn = None
@@ -123,7 +122,6 @@ def init_auth(
     *,
     require_auth_fn,
     generate_csrf_token_fn,
-    validate_csrf_token_fn,
     hash_password_fn,
     verify_user_fn,
     create_session_token_fn,
@@ -131,12 +129,11 @@ def init_auth(
     app_https_enabled: bool,
 ):
     """Called from app.py after helpers are defined."""
-    global _require_auth, _generate_csrf_token, _validate_csrf_token
+    global _require_auth, _generate_csrf_token
     global _hash_password_fn, _verify_user_fn, _create_session_token_fn
     global _SESSION_MAX_AGE, _APP_HTTPS_ENABLED
     _require_auth = require_auth_fn
     _generate_csrf_token = generate_csrf_token_fn
-    _validate_csrf_token = validate_csrf_token_fn
     _hash_password_fn = hash_password_fn
     _verify_user_fn = verify_user_fn
     _create_session_token_fn = create_session_token_fn

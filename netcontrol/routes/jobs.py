@@ -63,6 +63,7 @@ from netcontrol.object_scope import (
     scoped,
     ws_scope,
 )
+from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_visibility import RAW_CONFIG_FEATURE, has_raw_config_feature
 from netcontrol.routes.host_identity import host_ip_problem
 from netcontrol.routes.playbooks import effective_input_schema, playbook_permissions, playbook_supports_dry_run
@@ -103,22 +104,6 @@ router = APIRouter()
 # its own (not with jobs.write), so mounted with the plain jobs feature.
 approvals_router = APIRouter()
 ws_router = APIRouter()  # WebSocket routes - registered without HTTP auth dependency
-
-# ── Late-binding auth dependencies ────────────────────────────────────────────
-
-_require_auth = None
-_require_feature = None
-_verify_session_token = None
-_get_user_features = None
-
-
-def init_jobs(require_auth_fn, require_feature_fn, verify_session_token_fn, get_user_features_fn):
-    global _require_auth, _require_feature, _verify_session_token, _get_user_features
-    _require_auth = require_auth_fn
-    _require_feature = require_feature_fn
-    _verify_session_token = verify_session_token_fn
-    _get_user_features = get_user_features_fn
-
 
 # ── Module-level state ────────────────────────────────────────────────────────
 
@@ -1612,10 +1597,6 @@ async def _run_job(
 
 
 # ── Job REST routes ──────────────────────────────────────────────────────────
-
-
-def _jobs_deps():
-    return [Depends(_require_auth), Depends(_require_feature("jobs"))]
 
 
 @router.get("/api/jobs")

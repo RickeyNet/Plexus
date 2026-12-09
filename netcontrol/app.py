@@ -145,7 +145,6 @@ from netcontrol.routes.compliance import (
     _evaluate_rule,
     _run_compliance_check_once,
     admin_router as compliance_admin_router,
-    init_compliance,
     router as compliance_router,
 )
 from netcontrol.routes.compliance_remediation import router as compliance_remediation_router
@@ -162,7 +161,6 @@ from netcontrol.routes.config_drift import (
     _config_drift_check_loop,
     _run_config_drift_check_once,
     admin_router as config_drift_admin_router,
-    init_config_drift,
     router as config_drift_router,
     ws_router as config_drift_ws_router,
 )
@@ -186,7 +184,6 @@ from netcontrol.routes.deployments import (
     _finish_deploy_job,
     _run_deployment_job,
     _run_rollback_job,
-    init_deployments,
     router as deployments_router,
     ws_router as deployments_ws_router,
 )
@@ -266,7 +263,6 @@ from netcontrol.routes.jobs import (
     _process_job_queue,
     approvals_router as jobs_approvals_router,
     drain_running_jobs,
-    init_jobs,
     reap_and_resume_jobs,
     router as jobs_router,
     ws_router as jobs_ws_router,
@@ -2306,7 +2302,6 @@ app = FastAPI(
 init_auth(
     require_auth_fn=require_auth,
     generate_csrf_token_fn=_generate_csrf_token,
-    validate_csrf_token_fn=_validate_csrf_token,
     hash_password_fn=_hash_password,
     verify_user_fn=verify_user,
     create_session_token_fn=create_session_token,
@@ -2835,12 +2830,8 @@ async def dashboard(request: Request) -> dict:
 # ═════════════════════════════════════════════════════════════════════════════
 
 # Initialize late-binding dependencies for modules that need them
-init_jobs(require_auth, require_feature, verify_session_token, _get_user_features)
-init_config_drift(verify_session_token, _get_user_features)
-init_compliance(require_auth, require_feature, require_admin)
-init_deployments(verify_session_token, _get_user_features)
 init_meraki_topology(_has_feature)
-init_upgrades(verify_session_token, _get_user_features)
+init_upgrades()
 
 # Jobs
 app.include_router(

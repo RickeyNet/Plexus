@@ -2,8 +2,8 @@
 
 Read this when you add or change an API endpoint, a router mount, a background loop, a
 permission/feature key, object-scope enforcement, or anything that returns secrets or errors.
-Every route with its gate is listed in [../generated/api-routes/](../generated/api-routes/README.md)
-(grep it); this file explains how the gates work and what to reuse.
+Grep [../generated/api-routes/](../generated/api-routes/README.md) for built-in FastAPI URLs and their
+explicit dependencies. For checks inside middleware or handlers, read the source; this guide explains what to reuse.
 
 ## Key files
 
@@ -36,8 +36,8 @@ Every route with its gate is listed in [../generated/api-routes/](../generated/a
 
 Older route modules cannot import `netcontrol.app` (circular). They hold module globals and `app.py` injects
 callables at import time: `shared.init_shared(verify_session_token)`, `init_auth(...)`, `init_admin(...)`,
-`init_jobs(require_auth, require_feature, verify_session_token, _get_user_features)`, `init_config_drift`,
-`init_compliance`, `init_deployments`, `init_meraki_topology`, `init_upgrades`.
+`init_meraki_topology(_has_feature)`. A feature lookup outside an HTTP request (a WebSocket) imports
+`_get_user_features` from `netcontrol.routes.auth`; `init_upgrades()` only makes the images folder.
 **New modules should not add an `init_*`:** gate the router at mount time and use
 `netcontrol.routes.shared` helpers (`request_session`, `_session_user`, `_session_user_id`,
 `admin_session`, `caller_features`, `caller_is_admin`, `require_any_feature`) inside handlers.

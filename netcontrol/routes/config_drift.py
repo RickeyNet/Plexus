@@ -37,6 +37,7 @@ from netcontrol.object_scope import (
     ws_scope,
 )
 from netcontrol.routes import opnsense_masking
+from netcontrol.routes.auth import _get_user_features
 from netcontrol.routes.config_visibility import (
     mask_commands,
     mask_config_record,
@@ -68,20 +69,6 @@ LOGGER = configure_logging("plexus.config_drift")
 router = APIRouter()
 admin_router = APIRouter()  # /api/admin/* routes - registered with require_admin
 ws_router = APIRouter()  # WebSocket routes - registered without HTTP auth dependency
-
-# ── Late-binding auth dependencies (injected by app.py) ──────────────────────
-# Route-level auth comes from app.py's include_router dependencies; only the
-# WebSocket session check needs late-bound callables here.
-
-_verify_session_token = None
-_get_user_features = None
-
-
-def init_config_drift(verify_session_token_fn, get_user_features_fn):
-    global _verify_session_token, _get_user_features
-    _verify_session_token = verify_session_token_fn
-    _get_user_features = get_user_features_fn
-
 
 # ── Pydantic Models ──────────────────────────────────────────────────────────
 

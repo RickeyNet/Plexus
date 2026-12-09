@@ -76,28 +76,6 @@ _ASSIGNMENT_SCAN_RUNNING = "A compliance scan is already running for this assign
 # the global device semaphore on top of this.
 _BULK_ASSIGNMENT_CONCURRENCY = 4
 
-# ── Late-binding auth dependencies (injected by app.py) ──────────────────────
-
-_require_auth = None
-_require_feature = None
-_require_admin = None
-
-
-def init_compliance(require_auth, require_feature, require_admin):
-    global _require_auth, _require_feature, _require_admin
-    _require_auth = require_auth
-    _require_feature = require_feature
-    _require_admin = require_admin
-
-
-def _compliance_deps():
-    return [Depends(_require_auth), Depends(_require_feature("compliance"))]
-
-
-def _admin_deps():
-    return [Depends(_require_admin)]
-
-
 # ── Models ────────────────────────────────────────────────────────────────────
 
 

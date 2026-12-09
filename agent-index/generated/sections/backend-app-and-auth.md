@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- App startup, routing and auth: line 1, 122 lines, 12.5 KB
+- App startup, routing and auth: line 1, 122 lines, 12.6 KB
 - Key files: line 8, 14 lines, 1.1 KB
 - Startup (`lifespan` in `netcontrol/app.py`): line 22, 13 lines, 1.7 KB
 - Late-binding `init_*()`: line 35, 10 lines, 0.7 KB
