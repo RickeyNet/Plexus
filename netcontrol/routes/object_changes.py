@@ -106,6 +106,7 @@ TYPE_FEATURES: dict[str, str] = {
     "rir": "ipam",
     "aggregate": "ipam",
     "console_port": "dcim",
+    "ipam_reach_rule": "ipam",
 }
 # Types whose rows carry the inventory group they belong to; the only ones a
 # caller limited to selected groups may see.
@@ -120,6 +121,7 @@ _LABEL_FIELDS: dict[str, tuple[str, ...]] = {
     "group": ("name",),
     "device_type": ("model",),
     "prefix": ("subnet",),
+    "ipam_reach_rule": ("subnet",),
     "ip_address": ("address",),
     "vrf": ("name",),
     "credential": ("name",),

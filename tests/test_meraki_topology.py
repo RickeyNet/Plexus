@@ -607,6 +607,114 @@ def test_subnet_index_lists_the_local_networks_a_site_advertises_into_the_vpn():
     assert subnets_containing(index, "10.1.1.1") == [] and subnets_containing(index, "guest") == []
 
 
+def _vpn_nat_snapshot() -> dict:
+    """A branch whose Data VLAN is advertised into the VPN under VPN subnet
+    translation (and whose Guest VLAN would be, were it in the VPN), and a
+    site of an older snapshot whose VLANs table has no VPN NAT column."""
+    columns = ["VLAN", "Name", "Subnet", "Appliance IP", "DHCP", "DNS", "Group policy", "VPN NAT subnet"]
+    return {
+        "sites": [
+            {
+                "id": "N1",
+                "name": "Branch",
+                "sections": [
+                    {
+                        "title": "VLANs",
+                        "kind": "table",
+                        "columns": columns,
+                        "rows": [
+                            ["10", "Data", "198.51.100.0/26", "198.51.100.1", "", "", "", "203.0.113.70/26"],
+                            ["20", "Voice", "198.51.100.64/26", "198.51.100.65", "", "", "", ""],
+                            ["30", "Guest", "198.51.100.128/26", "198.51.100.129", "", "", "", "203.0.113.128/26"],
+                        ],
+                    },
+                    {
+                        "title": "VPN local subnets",
+                        "kind": "table",
+                        "columns": ["Subnet", "In VPN", "Name"],
+                        "rows": [
+                            ["198.51.100.0/26", "Yes", "Data"],
+                            ["198.51.100.64/26", "Yes", "Voice"],
+                            ["198.51.100.128/26", "No", "Guest"],
+                        ],
+                    },
+                ],
+            },
+            {
+                "id": "N2",
+                "name": "Older",
+                "sections": [
+                    {
+                        "title": "VLANs",
+                        "kind": "table",
+                        "columns": ["VLAN", "Name", "Subnet"],
+                        "rows": [["10", "Data", "192.0.2.0/26"]],
+                    }
+                ],
+            },
+        ],
+        "nodes": [
+            {"id": "mx-1", "kind": "appliance", "site": "N1", "label": "branch-mx"},
+            {"id": "mx-2", "kind": "appliance", "site": "N2", "label": "older-mx"},
+        ],
+    }
+
+
+def test_subnet_index_gives_a_vlan_its_vpn_nat_subnet():
+    index = subnet_index(_vpn_nat_snapshot())
+    assert [(e["cidr"], e["kind"], e["in_vpn"], e["vpn_nat_subnet"]) for e in index] == [
+        # The older snapshot has no column: no translation.
+        ("192.0.2.0/26", "vlan", None, ""),
+        ("198.51.100.0/26", "vlan", True, "203.0.113.64/26"),
+        ("198.51.100.64/26", "vlan", True, ""),
+        ("198.51.100.128/26", "vlan", False, "203.0.113.128/26"),
+    ]
+    # The translated range has no entry: Path Mode reads it from the appliance.
+    assert not any(e["cidr"].startswith("203.0.113.") for e in index)
+    # The snapshot's own VLANs table carries the column.
+    raw = build_sample_raw(branches=1)
+    raw["networks_detail"]["N_1002"]["vlans"][0]["vpnNatSubnet"] = "203.0.113.0/24"
+    snap = build_snapshot(raw)
+    translated = [e["vpn_nat_subnet"] for e in subnet_index(snap) if e["kind"] == "vlan" and e["vpn_nat_subnet"]]
+    assert translated == ["203.0.113.0/24"]
+
+
+async def test_ipam_lists_the_range_a_vlan_is_translated_into_the_vpn_as(monkeypatch):
+    import netcontrol.routes.meraki_topology as routes_module
+
+    index = subnet_index(_vpn_nat_snapshot())
+
+    async def entries():
+        return [(5, {"snapshot": {"provider": "meraki", "org": {"name": "Example Org"}}, "subnets": index})]
+
+    monkeypatch.setattr(routes_module, "_latest_entries", entries)
+    rows = await routes_module.ipam_subnets()
+    assert "vpn_nat" in routes_module.IPAM_SUBNET_KINDS
+    # Every VLAN is listed; the Data VLAN, translated into the VPN, also as
+    # the range the VPN carries for it. The Guest VLAN is not in the VPN.
+    assert [(r["cidr"], r["kind"]) for r in rows] == [
+        ("192.0.2.0/26", "vlan"),
+        ("198.51.100.0/26", "vlan"),
+        ("203.0.113.64/26", "vpn_nat"),
+        ("198.51.100.64/26", "vlan"),
+        ("198.51.100.128/26", "vlan"),
+    ]
+    assert rows[2] == {
+        "org_ref": 5,
+        "org_name": "Example Org",
+        "provider": "meraki",
+        "cidr": "203.0.113.64/26",
+        "name": "VPN NAT of VLAN 10 Data (198.51.100.0/26)",
+        "kind": "vpn_nat",
+        "site_id": "N1",
+        "site_name": "Branch",
+        "node_id": "mx-1",
+        "in_vpn": True,
+        "nat_of": "198.51.100.0/26",
+    }
+    assert rows[1]["vpn_nat_subnet"] == "203.0.113.64/26"
+
+
 def test_vpn_local_subnets_merge_the_settings_with_what_the_status_exports():
     raw = build_sample_raw(branches=1)
     status = next(s for s in raw["org"]["vpn_statuses"] if s["networkId"] == "N_1000")

@@ -187,6 +187,8 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `IpamSourceModal.test.tsx`
 - `NetworkObjectModals.test.tsx`
 - `NextFreePrefix.test.tsx`
+- `OverlapsCard.test.tsx`
+- `ReachRulesTab.test.tsx`
 - `SnapshotScheduleBar.test.tsx`
 - `SubnetDrilldown.test.tsx`
 - `VlansTab.test.tsx`

@@ -1608,6 +1608,40 @@ def test_api_aws_sample_is_a_cloud_visibility_account(api):
     assert api.get("/api/sources").json()["orgs"] == []
 
 
+def test_api_ipam_reads_every_range_of_a_sample_vpc(api, monkeypatch):
+    """IPAM reads every range of a VPC (its ``cidr_blocks``), not only the
+    primary one. In the secondary range of prod-core-vpc, a branch range on
+    the subnet core-pods-a is a finding naming it; one in address space no
+    subnet uses is not."""
+    import netcontrol.routes.ipam as ipam_routes
+
+    assert api.post("/api/sources/sample?provider=aws").status_code == 201
+    site = {"org_ref": 7, "org_name": "Example Org", "provider": "meraki", "site_id": "N_1", "site_name": "Branch 1"}
+    rows = [
+        {**site, "cidr": "10.201.5.0/24", "kind": "vlan", "name": "VLAN 5 Data", "in_vpn": True},
+        {**site, "cidr": "10.201.64.0/24", "kind": "vlan", "name": "VLAN 6 Guest", "in_vpn": True},
+        # A LAN outside every VPC: the branch does not sit in prod-core-vpc.
+        {**site, "cidr": "192.0.2.0/26", "kind": "vlan", "name": "VLAN 10 Voice", "in_vpn": True},
+    ]
+
+    async def topology() -> list[dict]:
+        return rows
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", topology)
+    body = api.get("/api/ipam/overview").json()
+    [pair] = [p for p in body["overlaps"] if p["b"]["subnet"] == "10.201.5.0/24"]
+    assert pair["a"]["subnet"] == "10.201.0.0/16" and pair["kind"] == "overlap"
+    assert pair["cloud_subnet"] == {"subnet": "10.201.0.0/20", "name": "core-pods-a"}
+    unused = [(e["kind"], e["network"]["subnet"]) for e in body["cloud_ranges"]]
+    assert unused == [("cloud_space", "10.201.0.0/16")]
+    assert [e["site"]["subnet"] for e in body["cloud_ranges"]] == ["10.201.64.0/24"]
+    # Every range of the VPC is a row of the subnet list: the secondary
+    # block, its IPv6 block and the IPv6 range of the subnet core-app-a.
+    listed = {s["subnet"]: s["used_by"] for s in body["subnets"]}
+    for cidr in ("10.200.0.0/16", "10.201.0.0/16", "2001:db8:200::/56", "2001:db8:200:10::/64"):
+        assert listed[cidr] == ["AWS"], cidr
+
+
 def test_api_sources_lists_everything_that_feeds_the_map(api):
     def sources() -> dict[str, dict]:
         response = api.get("/api/topology/sources")

@@ -4,6 +4,25 @@
 
 Tables from i to l (part 3 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `ipam_reservations`
+
+- Created in: base schema, 0018_add_ipam_sync_tables
+- Queries (8):
+  - `routes/db/ipam.py`: `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
+- Callers (11):
+  - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
+  - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
+  - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
+  - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
+  - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
+  - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
+  - `netcontrol/routes/ipam.py:ipam_reservations_api` uses `list_ipam_reservations` · `GET /api/ipam/subnets/{subnet:path}/reservations`
+  - `netcontrol/routes/ipam.py:ipam_subnet_detail_api` uses `get_ipam_subnet_detail` · `GET /api/ipam/subnets/{subnet:path}` ← `api/ipam.ts:useIpamSubnetDetail`
+  - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
+  - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
+  - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
+- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam.py`, `tests/test_ipam_history.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+8)
+
 ## `ipam_sources`
 
 - Created in: base schema, 0018_add_ipam_sync_tables
@@ -146,35 +165,3 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab.py:simulate` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate` ← `api/lab.ts:useSimulate` (used by `pages/Lab.tsx`)
   - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `create_lab_run` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
 - Candidate tests: `tests/test_lab.py`, `tests/test_deployment_lab_access.py`, `tests/test_lab_runtime.py`, `tests/test_api_token_credential_routes.py`, `tests/test_config_text_readers_masking.py`, `tests/test_lab_drift.py` (+6)
-
-## `lab_runtime_events`
-
-- Created in: base schema, 0030_add_lab_runtime
-- Queries (2):
-  - `routes/db/lab.py`: `add_lab_runtime_event`, `list_lab_runtime_events`
-- Callers (9):
-  - `netcontrol/routes/lab_runtime.py:deploy_lab_device` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_runtime.py:destroy_lab_device` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_runtime.py:events_endpoint` uses `list_lab_runtime_events` · `GET /api/lab/devices/{device_id}/runtime/events` ← `api/lab.ts:useRuntimeEvents` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_runtime.py:reap_idle_runtimes` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_runtime.py:reconcile_running_labs` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_runtime.py:refresh_lab_device` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_runtime.py:simulate_live_endpoint` uses `add_lab_runtime_event` · `POST /api/lab/devices/{device_id}/simulate-live` ← `api/lab.ts:useSimulateLive` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_topology.py:deploy_topology` uses `add_lab_runtime_event`
-  - `netcontrol/routes/lab_topology.py:destroy_topology` uses `add_lab_runtime_event`
-- Candidate tests: `tests/test_lab_runtime.py`, `tests/test_key_widening.py`
-
-## `lab_topologies`
-
-- Created in: base schema, 0031_add_lab_topologies
-- Queries (6):
-  - `routes/db/lab.py`: `create_lab_topology`, `delete_lab_topology`, `get_lab_topology`, `list_lab_topologies`, `list_running_lab_topologies`, `update_lab_topology_status`
-- Callers (7):
-  - `netcontrol/routes/lab_topology.py:_resolve_topology_or_403` uses `get_lab_topology`
-  - `netcontrol/routes/lab_topology.py:create_topology_endpoint` uses `create_lab_topology` · `POST /api/lab/environments/{env_id}/topologies` ← `api/lab.ts:useCreateTopology` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_topology.py:delete_topology_endpoint` uses `delete_lab_topology` · `DELETE /api/lab/topologies/{topology_id}` ← `api/lab.ts:useDeleteTopology` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_topology.py:deploy_topology` uses `update_lab_topology_status`
-  - `netcontrol/routes/lab_topology.py:destroy_topology` uses `update_lab_topology_status`
-  - `netcontrol/routes/lab_topology.py:list_topologies_endpoint` uses `list_lab_topologies` · `GET /api/lab/environments/{env_id}/topologies` ← `api/lab.ts:useTopologies` (used by `pages/Lab.tsx`)
-  - `netcontrol/routes/lab_topology.py:refresh_topology` uses `update_lab_topology_status`
-- Candidate tests: `tests/test_lab_topology.py`, `tests/test_lab_image_allowlist.py`, `tests/test_lab_mgmt_subnet.py`

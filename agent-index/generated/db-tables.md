@@ -134,6 +134,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `ipam_namespaces`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects
 - `ipam_pending_allocations`: created in base schema, 0026_add_ipam_pending_allocations; used by db/ipam
 - `ipam_prefixes`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam, db/ipam_model, db/network_objects
+- `ipam_reach_rules`: created in base schema, 0182_ipam_reach_rules; used by db/ipam_reach
 - `ipam_reconciliation_diffs`: created in base schema, 0023_add_ipam_reconciliation; used by db/ipam
 - `ipam_reconciliation_runs`: created in base schema, 0023_add_ipam_reconciliation; used by db/ipam
 - `ipam_reservations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam

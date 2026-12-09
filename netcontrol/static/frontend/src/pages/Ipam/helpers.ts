@@ -1,4 +1,16 @@
-import type { IpamAllocation, IpamOverlap, IpamSubnet } from '@/api/ipam';
+import type {
+  IpamAllocation,
+  IpamCloudRange,
+  IpamCloudResource,
+  IpamCloudSubnet,
+  IpamOverlap,
+  IpamOverlapKind,
+  IpamOverlapSide,
+  IpamRangeGroup,
+  IpamReachCounts,
+  IpamSubnet,
+} from '@/api/ipam';
+import { cloudProviderTerms } from '@/lib/cloudProviderTerms';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { formatRelativeTime } from '@/lib/datetime';
 import { formatCount } from '@/lib/formatCount';
@@ -43,6 +55,156 @@ export function subnetCapacity(item: IpamSubnet): { inUse: string; breakdown: st
 export function overlapsOfSubnet(overlaps: IpamOverlap[], subnet: string | null): IpamOverlap[] {
   if (!subnet) return overlaps;
   return overlaps.filter((pair) => pair.a.subnet === subnet || pair.b.subnet === subnet);
+}
+
+/** The range group of ``subnet`` (none or one); every group when ``subnet``
+ * is null. With ``overlapsOfSubnet`` it lists what a subnet's overlap
+ * count and reach badge count. */
+export function rangeGroupsOfSubnet(groups: IpamRangeGroup[], subnet: string | null): IpamRangeGroup[] {
+  if (!subnet) return groups;
+  return groups.filter((group) => group.subnet === subnet);
+}
+
+/** The site ranges inside a cloud network that are not findings, of
+ * ``subnet`` (the site's range or the network's); every one when
+ * ``subnet`` is null. */
+export function cloudRangesOfSubnet(entries: IpamCloudRange[], subnet: string | null): IpamCloudRange[] {
+  if (!subnet) return entries;
+  return entries.filter((entry) => entry.site.subnet === subnet || entry.network.subnet === subnet);
+}
+
+/** The words a reach split names each reach by, in its order (as the export's Reach column). */
+const REACH_SPLIT_WORDS: Array<[keyof IpamReachCounts, string]> = [
+  ['local', 'local'],
+  ['nat', 'VPN NAT'],
+  ['routed', 'routed'],
+  ['unknown', 'unknown'],
+];
+
+/** How the sites and VPCs that hold a range reach it: "local at 38 · routed at 2"; '' when none holds it. */
+export function reachSplit(counts: Partial<IpamReachCounts> | undefined): string {
+  return REACH_SPLIT_WORDS.filter(([reach]) => (counts?.[reach] ?? 0) > 0)
+    .map(([reach, word]) => `${word} at ${formatCount(counts?.[reach])}`)
+    .join(' · ');
+}
+
+/** How many sites and VPCs hold a range (the sum of its reach counts). */
+export function reachHolderCount(counts: Partial<IpamReachCounts> | undefined): number {
+  return Object.values(counts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
+}
+
+export const OVERLAP_KIND_LABELS: Record<IpamOverlapKind, string> = {
+  vpn_conflict: 'VPN conflict',
+  shadowed: 'Shadowed',
+  overlap: 'Overlap',
+  shared_local: 'Shared local',
+};
+
+/** The badge class of an overlap kind: a VPN conflict red, a shadowed range or an overlap yellow, a shared local range neutral. */
+export function overlapKindBadge(kind: IpamOverlapKind): string {
+  if (kind === 'vpn_conflict') return 'badge-danger';
+  if (kind === 'shared_local') return 'badge-secondary';
+  return 'badge-warning';
+}
+
+/** A nested pair's kind; a server from before range groups only says whether it is a VPN conflict. */
+export function pairKind(pair: IpamOverlap): Exclude<IpamOverlapKind, 'shared_local'> {
+  return pair.kind ?? (pair.vpn_conflict ? 'vpn_conflict' : 'overlap');
+}
+
+/** "A", "A and B", "A, B and C", "A, B, C and 4 more". */
+function joinNames(names: string[], max = 3): string {
+  if (names.length <= 1) return names[0] ?? '';
+  if (names.length <= max) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  return `${names.slice(0, max).join(', ')} and ${formatCount(names.length - max)} more`;
+}
+
+/** The owners of a group with a reach, by name (only the listed ones). */
+function ownersWith(group: IpamRangeGroup, reach: string): string[] {
+  return group.owners.filter((side) => side.reach === reach).map((side) => side.owner || 'an unnamed holder');
+}
+
+/** What a range several sites or VPCs hold amounts to, in one sentence. */
+export function rangeGroupExplanation(group: IpamRangeGroup): string {
+  const routed = ownersWith(group, 'routed');
+  switch (group.kind) {
+    case 'vpn_conflict':
+      return `Advertised into the VPN at ${joinNames(routed)}: traffic for it reaches only one of them.`;
+    case 'shadowed':
+      return `Advertised into the VPN at ${joinNames(routed)}; sites that keep it local can't reach it there.`;
+    case 'overlap': {
+      const unknown = ownersWith(group, 'unknown');
+      if (unknown.length === 0) return 'Whether some of its holders advertise it into the VPN is not known.';
+      return `Whether ${joinNames(unknown)} advertise${unknown.length === 1 ? 's' : ''} it into the VPN is not known.`;
+    }
+    default:
+      return 'Kept local at every site that holds it: the expected reuse of a site template.';
+  }
+}
+
+/** What a nested pair (``a`` holds ``b``) amounts to, in one sentence. */
+export function pairExplanation(pair: IpamOverlap): string {
+  switch (pairKind(pair)) {
+    case 'vpn_conflict':
+      return 'Both ranges are advertised into the VPN: traffic for the inner one can reach the wrong site.';
+    case 'shadowed':
+      return 'One range is advertised into the VPN, the other kept local: the site that keeps it local can\'t reach the other there.';
+    default:
+      return 'Two owners hold these addresses and the reach of one is not known.';
+  }
+}
+
+/** "VNet hub (Example Sub)": a VPC or VNet side in its provider's word for it. */
+function cloudNetworkName(side: IpamOverlapSide): string {
+  return `${cloudProviderTerms(side.provider).network} ${side.owner || 'unnamed'}`;
+}
+
+/** "cloud subnet app (198.51.100.0/26)"; its range is left out when it is ``range``. */
+function cloudSubnetName(cloudSubnet: IpamCloudSubnet, range = ''): string {
+  if (!cloudSubnet.name) return `cloud subnet ${cloudSubnet.subnet}`;
+  if (cloudSubnet.subnet === range) return `cloud subnet ${cloudSubnet.name}`;
+  return `cloud subnet ${cloudSubnet.name} (${cloudSubnet.subnet})`;
+}
+
+/** What a pair or range group says about the subnet of a VPC or VNet
+ * (``network``, the cloud side) whose addresses its range uses: "Uses the
+ * addresses of cloud subnet app (198.51.100.0/26) of VNet hub."; '' when it
+ * names none. */
+export function cloudSubnetUse(cloudSubnet: IpamCloudSubnet | null | undefined, network?: IpamOverlapSide): string {
+  if (!cloudSubnet) return '';
+  return `Uses the addresses of ${cloudSubnetName(cloudSubnet)}${network ? ` of ${cloudNetworkName(network)}` : ''}.`;
+}
+
+/** A site's range inside a VPC or VNet that is not a finding, in words
+ * after the range: "at Site A sits in VNet hub · cloud subnet app", or "at
+ * Branch-01 lies in the address space of VPC core; no subnet of it uses
+ * these addresses". */
+export function cloudRangeText(entry: IpamCloudRange): string {
+  const site = `at ${entry.site.owner || 'an unnamed site'}`;
+  const network = cloudNetworkName(entry.network);
+  if (entry.kind === 'cloud_space') {
+    return `${site} lies in the address space of ${network}; no subnet of it uses these addresses`;
+  }
+  const used = entry.cloud_subnet ? ` · ${cloudSubnetName(entry.cloud_subnet, entry.site.subnet)}` : '';
+  return `${site} sits in ${network}${used}`;
+}
+
+/** A side's reach in words: "in VPN", "local", "VPN NAT as 203.0.113.0/26",
+ * "reach unknown", with "(reach rule)" when a rule set it and a note when a
+ * rule disagrees with what the platform reports. */
+export function sideReachText(side: IpamOverlapSide): string {
+  if (!side.reach) return side.in_vpn ? 'in VPN' : '';
+  const words =
+    side.reach === 'routed'
+      ? 'in VPN'
+      : side.reach === 'local'
+        ? 'local'
+        : side.reach === 'nat'
+          ? `VPN NAT as ${side.nat_subnet || 'another range'}`
+          : 'reach unknown';
+  const source = side.reach_source === 'rule' ? ' (reach rule)' : '';
+  const disagree = side.rule_disagrees ? ' · a reach rule says otherwise' : '';
+  return `${words}${source}${disagree}`;
 }
 
 export function formatSubnetPreview(item: IpamSubnet): string {
@@ -114,6 +276,19 @@ export function providerLabel(provider: string | undefined): string {
     default:
       return provider ?? '';
   }
+}
+
+const CLOUD_RESOURCE_TYPES: Record<string, string> = { vpc: 'VPC', vnet: 'VNet', subnet: 'subnet' };
+
+/**
+ * A cloud network or subnet that holds a range, as the subnet drill-down
+ * names it: "AWS VPC prod-core-vpc (Example Account)".
+ */
+export function cloudResourceLabel(item: IpamCloudResource): string {
+  const type = (item.resource_type ?? '').toLowerCase();
+  const words = [providerLabel(item.provider) || 'Cloud', CLOUD_RESOURCE_TYPES[type] ?? type, item.name];
+  const label = words.filter(Boolean).join(' ');
+  return item.account_name ? `${label} (${item.account_name})` : label;
 }
 
 /**

@@ -2,37 +2,98 @@
 
 # Hook endpoints: pages-admin
 
-Modules imported mostly by `pages-admin` files (part 2 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
+Modules imported mostly by `pages-admin` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
-## netcontrol/static/frontend/src/api/plugins.ts
+## netcontrol/static/frontend/src/api/settings.ts
 
-- `usePluginManifest`: `GET /api/plugins` → `netcontrol/routes/plugins.py:list_plugins` · used by `components/Sidebar.tsx`, `pages/Plugins/PluginPage.tsx`, `pages/Settings/PluginsTab.tsx`
-- `usePluginTable`: `GET /api/plugins/{plugin}/{source}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
-- `submitPluginForm`: `? /api/plugins/{plugin}/{submit}` → no registered route · used by `pages/Plugins/PluginPage.tsx`
+- `useAdminCapabilities`: `GET /api/admin/capabilities` → `netcontrol/routes/admin.py:admin_capabilities` · used by `pages/Settings/Settings.tsx`
+- `useSecurityCheck`: `GET /api/admin/security-check` → `netcontrol/routes/admin.py:admin_security_check` · used by `pages/Settings/SecurityCheckTab.tsx`
+- `useAdminUsers`: `GET /api/admin/users` → `netcontrol/routes/admin.py:admin_list_users` · used by `pages/Settings/ChatOpsMappings.tsx`, `pages/Settings/McpTokenModal.tsx`, `pages/Settings/UsersTab.tsx`
+- `useAccessGroups`: `GET /api/admin/access-groups` → `netcontrol/routes/admin.py:admin_list_access_groups` · used by `pages/Jobs/PlaybookFormModal.tsx`, `pages/Settings/AccessGroupsTab.tsx`, `pages/Settings/AuthTab.tsx` (+2)
+- `useCreateAdminUser`: `POST /api/admin/users` → `netcontrol/routes/admin.py:admin_create_user` · used by `pages/Settings/UserModals.tsx`
+- `useUpdateAdminUser`: `PUT /api/admin/users/{id}` → `netcontrol/routes/admin.py:admin_update_user` · used by `pages/Settings/UserModals.tsx`
+- `useResetAdminUserPassword`: `PUT /api/admin/users/{id}/password` → `netcontrol/routes/admin.py:admin_reset_user_password` · used by `pages/Settings/UserModals.tsx`
+- `useSetAdminUserGroups`: `PUT /api/admin/users/{id}/groups` → `netcontrol/routes/admin.py:admin_set_user_groups` · used by `pages/Settings/UserModals.tsx`
+- `useDeleteAdminUser`: `DELETE /api/admin/users/{id}` → `netcontrol/routes/admin.py:admin_delete_user` · used by `pages/Settings/UsersTab.tsx`
+- `useCreateAccessGroup`: `POST /api/admin/access-groups` → `netcontrol/routes/admin.py:admin_create_access_group` · used by `pages/Settings/AccessGroupModal.tsx`
+- `useUpdateAccessGroup`: `PUT /api/admin/access-groups/{id}` → `netcontrol/routes/admin.py:admin_update_access_group` · used by `pages/Settings/AccessGroupModal.tsx`
+- `useDeleteAccessGroup`: `DELETE /api/admin/access-groups/{id}` → `netcontrol/routes/admin.py:admin_delete_access_group` · used by `pages/Settings/AccessGroupsTab.tsx`
+- `useLoginRules`: `GET /api/admin/login-rules` → `netcontrol/routes/admin.py:admin_get_login_rules` · used by `pages/Settings/AuthTab.tsx`
+- `useUpdateLoginRules`: `PUT /api/admin/login-rules` → `netcontrol/routes/admin.py:admin_update_login_rules` · used by `pages/Settings/AuthTab.tsx`
+- `useAuthConfig`: `GET /api/admin/auth-config` → `netcontrol/routes/admin.py:admin_get_auth_config` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Settings/AuthTab.tsx`, `pages/Settings/JobRetentionSection.tsx`
+- `useUpdateAuthConfig`: `PUT /api/admin/auth-config` → `netcontrol/routes/admin.py:admin_update_auth_config` · used by `pages/Settings/AuthTab.tsx`, `pages/Settings/JobRetentionSection.tsx`
+- `testOidcConnection`: `POST /api/admin/auth-config/oidc/test` → `netcontrol/routes/admin.py:admin_test_oidc`
+- `useTestOidcConnection`: `POST /api/admin/auth-config/oidc/test` → `netcontrol/routes/admin.py:admin_test_oidc` · used by `pages/Settings/AuthTab.tsx`
+- `useSamlSpInfo`: `GET /api/admin/auth-config/saml/sp` → `netcontrol/routes/admin.py:admin_saml_sp_info` · used by `pages/Settings/AuthTab.tsx`
+- `importSamlMetadata`: `POST /api/admin/auth-config/saml/metadata` → `netcontrol/routes/admin.py:admin_saml_import_metadata`
+- `useImportSamlMetadata`: `POST /api/admin/auth-config/saml/metadata` → `netcontrol/routes/admin.py:admin_saml_import_metadata` · used by `pages/Settings/AuthTab.tsx`
+- `useSyslogConfig`: `GET /api/admin/syslog-config` → `netcontrol/routes/admin.py:admin_get_syslog_config` · used by `pages/Settings/LoggingTab.tsx`
+- `useUpdateSyslogConfig`: `PUT /api/admin/syslog-config` → `netcontrol/routes/admin.py:admin_update_syslog_config` · used by `pages/Settings/LoggingTab.tsx`
+- `useTestSyslog`: `POST /api/admin/syslog-config/test` → `netcontrol/routes/admin.py:admin_test_syslog_config` · used by `pages/Settings/LoggingTab.tsx`
+- `useSiemSinks`: `GET /api/admin/siem-sinks` → `netcontrol/routes/admin.py:admin_list_siem_sinks` · used by `pages/Settings/SiemTab.tsx`
+- `useCreateSiemSink`: `POST /api/admin/siem-sinks` → `netcontrol/routes/admin.py:admin_create_siem_sink` · used by `pages/Settings/SiemTab.tsx`
+- `useUpdateSiemSink`: `PUT /api/admin/siem-sinks/{id}` → `netcontrol/routes/admin.py:admin_update_siem_sink` · used by `pages/Settings/SiemTab.tsx`
+- `useDeleteSiemSink`: `DELETE /api/admin/siem-sinks/{id}` → `netcontrol/routes/admin.py:admin_delete_siem_sink` · used by `pages/Settings/SiemTab.tsx`
+- `useTestSiemSink`: `POST /api/admin/siem-sinks/{id}/test` → `netcontrol/routes/admin.py:admin_test_siem_sink` · used by `pages/Settings/SiemTab.tsx`
+- `useNotificationChannels`: `GET /api/admin/notification-channels` → `netcontrol/routes/admin.py:admin_list_notification_channels` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Monitoring/RulesTab.tsx`, `pages/Settings/NotificationsTab.tsx`
+- `useCreateNotificationChannel`: `POST /api/admin/notification-channels` → `netcontrol/routes/admin.py:admin_create_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
+- `useUpdateNotificationChannel`: `PUT /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_update_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
+- `useDeleteNotificationChannel`: `DELETE /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_delete_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
+- `useTestNotificationChannel`: `POST /api/admin/notification-channels/{id}/test` → `netcontrol/routes/admin.py:admin_test_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
+- `useSetNotificationDefaults`: `PUT /api/admin/notification-channels-defaults` → `netcontrol/routes/admin.py:admin_set_notification_defaults` · used by `pages/Settings/NotificationsTab.tsx`
+- `usePublicUrl`: `GET /api/admin/public-url` → `netcontrol/routes/admin.py:admin_get_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
+- `useUpdatePublicUrl`: `PUT /api/admin/public-url` → `netcontrol/routes/admin.py:admin_set_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
+- `useUpdateFeatureVisibility`: `PUT /api/admin/feature-visibility` → `netcontrol/routes/admin.py:admin_update_feature_visibility` · used by `pages/Settings/FeaturesTab.tsx`
+- `useTopologyDiscoveryConfig`: `GET /api/admin/topology-discovery` → `netcontrol/routes/topology.py:admin_get_topology_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useUpdateTopologyDiscoveryConfig`: `PUT /api/admin/topology-discovery` → `netcontrol/routes/topology.py:admin_update_topology_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useRunTopologyDiscovery`: `POST /api/admin/topology-discovery/run-now` → `netcontrol/routes/topology.py:admin_run_topology_discovery_now` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useStpDiscoveryConfig`: `GET /api/admin/topology-stp-discovery` → `netcontrol/routes/topology.py:admin_get_topology_stp_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useUpdateStpDiscoveryConfig`: `PUT /api/admin/topology-stp-discovery` → `netcontrol/routes/topology.py:admin_update_topology_stp_discovery_config` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useRunStpDiscovery`: `POST /api/admin/topology-stp-discovery/run-now` → `netcontrol/routes/topology.py:admin_run_topology_stp_discovery_now` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useStpRootPolicies`: `GET /api/admin/topology-stp-root-policies` → `netcontrol/routes/topology.py:admin_get_topology_stp_root_policies` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useUpsertStpRootPolicy`: `PUT /api/admin/topology-stp-root-policies` → `netcontrol/routes/topology.py:admin_upsert_topology_stp_root_policy` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useDeleteStpRootPolicy`: `DELETE /api/admin/topology-stp-root-policies/{policyId}` → `netcontrol/routes/topology.py:admin_delete_topology_stp_root_policy` · used by `pages/Settings/DiscoveryTab.tsx`
+- `useMonitoringConfig`: `GET /api/admin/monitoring` → `netcontrol/routes/monitoring.py:admin_get_monitoring_config` · used by `pages/Dashboard/SetupGuideCard.tsx`, `pages/Dashboard/useSetupGuide.ts`, `pages/Settings/MonitoringTab.tsx` (+1)
+- `useUpdateMonitoringConfig`: `PUT /api/admin/monitoring` → `netcontrol/routes/monitoring.py:admin_update_monitoring_config` · used by `pages/Dashboard/SetupGuideCard.tsx`, `pages/Settings/MonitoringTab.tsx`, `pages/Topology/ImportDevicesStep.tsx`
+- `useRunMonitoringPoll`: `POST /api/admin/monitoring/run-now` → `netcontrol/routes/monitoring.py:admin_run_monitoring_now` · used by `pages/Settings/MonitoringTab.tsx`
+- `useFlowCollectorConfig`: `GET /api/admin/flows/config` → `netcontrol/routes/flow_collector.py:api_get_flow_config` · used by `pages/Settings/NetFlowTab.tsx`
+- `useUpdateFlowCollectorConfig`: `PUT /api/admin/flows/config` → `netcontrol/routes/flow_collector.py:api_update_flow_config` · used by `pages/Settings/NetFlowTab.tsx`
+- `useEventReceiverConfig`: `GET /api/admin/metrics/receivers/config` → `netcontrol/routes/metrics_engine.py:admin_get_event_receiver_config` · used by `pages/Settings/EventReceiversTab.tsx`
+- `useUpdateEventReceiverConfig`: `PUT /api/admin/metrics/receivers/config` → `netcontrol/routes/metrics_engine.py:admin_update_event_receiver_config` · used by `pages/Settings/EventReceiversTab.tsx`
+- `useListenerSources`: `GET /api/admin/listener-sources` → `netcontrol/routes/admin.py:admin_get_listener_sources` · used by `pages/Settings/ListenerSourcesTab.tsx`
+- `useUpdateListenerSources`: `PUT /api/admin/listener-sources` → `netcontrol/routes/admin.py:admin_update_listener_sources` · used by `pages/Settings/ListenerSourcesTab.tsx`
+- `useLabImageAllowlist`: `GET /api/admin/lab-image-allowlist` → `netcontrol/routes/admin.py:admin_get_lab_image_allowlist` · used by `pages/Settings/LabImagesTab.tsx`
+- `useUpdateLabImageAllowlist`: `PUT /api/admin/lab-image-allowlist` → `netcontrol/routes/admin.py:admin_update_lab_image_allowlist` · used by `pages/Settings/LabImagesTab.tsx`
+- `useSyslogTls`: `GET /api/admin/metrics/receivers/tls` → `netcontrol/routes/metrics_engine.py:admin_get_syslog_tls` · used by `pages/Settings/EventReceiversTab.tsx`
+- `useSaveSyslogTls`: `PUT /api/admin/metrics/receivers/tls` → `netcontrol/routes/metrics_engine.py:admin_update_syslog_tls` · used by `pages/Settings/SyslogTlsSection.tsx`
+- `useGenerateSyslogTls`: `POST /api/admin/metrics/receivers/tls/generate` → `netcontrol/routes/metrics_engine.py:admin_generate_syslog_tls` · used by `pages/Settings/SyslogTlsSection.tsx`
+- `useDeleteSyslogTls`: `DELETE /api/admin/metrics/receivers/tls` → `netcontrol/routes/metrics_engine.py:admin_delete_syslog_tls` · used by `pages/Settings/SyslogTlsSection.tsx`
+- `useMcpSettings`: `GET /api/admin/mcp/settings` → `netcontrol/routes/mcp_tokens.py:get_settings` · used by `pages/Settings/AiAccessTab.tsx`
+- `useUpdateMcpSettings`: `PUT /api/admin/mcp/settings` → `netcontrol/routes/mcp_tokens.py:update_settings` · used by `pages/Settings/AiAccessTab.tsx`
+- `useMcpTokens`: `GET /api/admin/mcp/tokens` → `netcontrol/routes/mcp_tokens.py:list_tokens` · used by `pages/Settings/AiAccessTab.tsx`
+- `useCreateMcpToken`: `POST /api/admin/mcp/tokens` → `netcontrol/routes/mcp_tokens.py:create_token` · used by `pages/Settings/McpTokenModal.tsx`
+- `useRevokeMcpToken`: `DELETE /api/admin/mcp/tokens/{id}` → `netcontrol/routes/mcp_tokens.py:revoke_token` · used by `pages/Settings/AiAccessTab.tsx`
+- `useUpdateMcpTokenExpiry`: `PUT /api/admin/mcp/tokens/{id}` → `netcontrol/routes/mcp_tokens.py:change_token_expiry` · used by `pages/Settings/McpTokenExpiryModal.tsx`
+- `useCredentialsList`: `GET /api/credentials` → `netcontrol/routes/credentials.py:list_credentials` · used by `lib/useCredentialChoice.ts`, `pages/Settings/AuthTab.tsx`
+- `useServiceCredentialsList`: `GET /api/credentials/service` → `netcontrol/routes/credentials.py:list_service_credentials` · used by `lib/useCredentialChoice.ts`, `pages/Configuration/BackupPolicyModal.tsx`, `pages/Settings/AuthTab.tsx` (+2)
+- `useCreateServiceCredential`: `POST /api/credentials/service` → `netcontrol/routes/credentials.py:create_service_credential` · used by `pages/Settings/AuthTab.tsx`
+- `useUpdateServiceCredential`: `PUT /api/credentials/service/{id}` → `netcontrol/routes/credentials.py:update_service_credential` · used by `pages/Settings/AuthTab.tsx`
+- `useDeleteServiceCredential`: `DELETE /api/credentials/service/{id}` → `netcontrol/routes/credentials.py:delete_service_credential` · used by `pages/Settings/AuthTab.tsx`
+- `useObjectScopeModels`: `GET /api/admin/object-scope/models` → `netcontrol/routes/scope_rules.py:list_object_scope_models` · used by `pages/Settings/ScopeRulesEditor.tsx`
+- `useAccessGroupScopeRules`: `GET /api/admin/access-groups/{groupId}/scope-rules` → `netcontrol/routes/scope_rules.py:get_access_group_scope_rules` · used by `pages/Settings/AccessGroupModal.tsx`
+- `useSaveAccessGroupScopeRules`: `PUT /api/admin/access-groups/{groupId}/scope-rules` → `netcontrol/routes/scope_rules.py:put_access_group_scope_rules` · used by `pages/Settings/AccessGroupModal.tsx`
 
-## netcontrol/static/frontend/src/api/remotePollers.ts
+## netcontrol/static/frontend/src/api/sync.ts
 
-- `useRemotePollers`: `GET /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:list_pollers` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useCreateRemotePoller`: `POST /api/admin/remote-pollers` → `netcontrol/routes/remote_pollers.py:create_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useUpdateRemotePoller`: `PUT /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:update_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useRotateRemotePollerToken`: `POST /api/admin/remote-pollers/{id}/token` → `netcontrol/routes/remote_pollers.py:rotate_poller_token` · used by `pages/Settings/RemotePollersSection.tsx`
-- `useDeleteRemotePoller`: `DELETE /api/admin/remote-pollers/{id}` → `netcontrol/routes/remote_pollers.py:delete_poller` · used by `pages/Settings/RemotePollersSection.tsx`
-- `usePollerChoices`: `GET /api/remote-pollers` → `netcontrol/routes/remote_pollers.py:poller_choices` · used by `lib/usePolledByDraft.ts`
-- `useHostPoller`: `GET /api/hosts/{hostId}/poller` → `netcontrol/routes/remote_pollers.py:get_host_poller` · used by `lib/usePolledByDraft.ts`
-- `useGroupPoller`: `GET /api/inventory/{groupId}/poller` → `netcontrol/routes/remote_pollers.py:get_group_poller` · used by `lib/usePolledByDraft.ts`
-- `useSavePolledBy`: `PUT /api/inventory/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_group_poller`; `PUT /api/hosts/{id}/poller` → `netcontrol/routes/remote_pollers.py:set_host_poller` · used by `lib/usePolledByDraft.ts`
-
-## netcontrol/static/frontend/src/api/secretsProviders.ts
-
-- `useSecretsProviders`: `GET /api/secrets-providers` → `netcontrol/routes/secrets_providers.py:list_providers` · used by `pages/Settings/SecretsProvidersTab.tsx`
-- `useReferenceProviders`: `GET /api/credentials/secrets-providers` → `netcontrol/routes/credentials.py:list_reference_providers` · used by `pages/Settings/AuthTab.tsx`, `pages/Settings/CredentialsList.tsx`, `pages/Settings/SecretVariablesList.tsx`
-- `useCreateSecretsProvider`: `POST /api/secrets-providers` → `netcontrol/routes/secrets_providers.py:create_provider` · used by `pages/Settings/SecretsProviderModal.tsx`
-- `useUpdateSecretsProvider`: `PUT /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:update_provider` · used by `pages/Settings/SecretsProviderModal.tsx`
-- `useDeleteSecretsProvider`: `DELETE /api/secrets-providers/{id}` → `netcontrol/routes/secrets_providers.py:delete_provider` · used by `pages/Settings/SecretsProvidersTab.tsx`
-- `useTestSecretsProvider`: `POST /api/secrets-providers/{id}/test` → `netcontrol/routes/secrets_providers.py:test_reference` · used by `pages/Settings/SecretsProvidersTab.tsx`
-
-## netcontrol/static/frontend/src/api/serverAgents.ts
-
-- `useServerAgents`: `GET /api/admin/server-agents` → `netcontrol/routes/server_agents.py:list_agents` · used by `pages/Settings/ServerAgentsSection.tsx`
-- `useServerAgent`: `GET /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:agent_detail` · used by `pages/Settings/ServerAgentsSection.tsx`
-- `useChangeServerAgent`: `DELETE /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:revoke_agent`; `POST /api/admin/server-agents/{hostId}/token` → `netcontrol/routes/server_agents.py:rotate_agent`; `POST /api/admin/server-agents/{hostId}` → `netcontrol/routes/server_agents.py:enroll_agent` · used by `pages/Settings/ServerAgentsSection.tsx`
+- `useSyncCatalog`: `GET /api/sync/catalog` → `netcontrol/routes/sync.py:get_catalog` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`
+- `useSyncConnections`: `GET /api/sync/connections` → `netcontrol/routes/sync.py:list_connections` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`, `pages/Sync/JobsTab.tsx`
+- `useSyncJobs`: `GET /api/sync/jobs` → `netcontrol/routes/sync.py:list_jobs` · used by `pages/Sync/JobsTab.tsx`, `pages/Sync/RunDetailModal.tsx`, `pages/Sync/RunsTab.tsx`
+- `useSyncRuns`: `GET /api/sync/runs` → `netcontrol/routes/sync.py:list_runs` · used by `pages/Sync/RunsTab.tsx`
+- `useSyncRun`: `GET /api/sync/runs/{id}` → `netcontrol/routes/sync.py:get_run` · used by `pages/Sync/RunDetailModal.tsx`
+- `useSyncRunEntries`: `GET /api/sync/runs/{id}/entries` → `netcontrol/routes/sync.py:list_run_entries` · used by `pages/Sync/RunDetailModal.tsx`
+- `useSaveSyncConnection`: `POST /api/sync/connections` → `netcontrol/routes/sync.py:create_connection`; `PUT /api/sync/connections/{id}` → `netcontrol/routes/sync.py:update_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useDeleteSyncConnection`: `DELETE /api/sync/connections/{id}` → `netcontrol/routes/sync.py:delete_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useTestSyncConnection`: `POST /api/sync/connections/{id}/test` → `netcontrol/routes/sync.py:test_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useSaveSyncJob`: `POST /api/sync/jobs` → `netcontrol/routes/sync.py:create_job`; `PUT /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:update_job` · used by `pages/Sync/JobModal.tsx`
+- `useDeleteSyncJob`: `DELETE /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:delete_job` · used by `pages/Sync/JobsTab.tsx`
+- `useRunSyncJob`: `POST /api/sync/jobs/{id}/run` → `netcontrol/routes/sync.py:run_job` · used by `pages/Sync/JobsTab.tsx`

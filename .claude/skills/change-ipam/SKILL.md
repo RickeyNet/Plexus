@@ -29,10 +29,10 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
 3. Holders: `used_by` names them (`PROVIDER_LABELS`,
    `get_ipam_provider_catalog`); add the badge to the holders table in
    `docs/ipam.md`.
-4. Overlaps: `find_subnet_overlaps` pairs ranges of different owners, only
-   cloud VPCs/VNets and `_TOPOLOGY_OWNED_KINDS` (not firewall `connected`
-   subnets). Only VRF-less rows get `overlap_count`. The badge list
-   uses `overlapsOfSubnet` in `pages/Ipam/helpers.ts`.
+4. Overlaps (`find_subnet_overlaps`): VPCs/VNets, GCP subnets,
+   `_TOPOLOGY_OWNED_KINDS`, classed by reach (`netcontrol/ipam_reach.py`;
+   rules: `routes/db/ipam_reach.py`): `range_groups`, nested `overlaps`,
+   `cloud_ranges`. UI: `pages/Ipam/OverlapsCard.tsx`, `helpers.ts`.
 5. VRF/VLAN: parsing is `bindings_from_config`, stored by
    `sync_host_bindings`; records in `routes/db/network_objects.py`. See
    `docs/vrfs-and-vlans.md`.

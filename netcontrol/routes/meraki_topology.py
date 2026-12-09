@@ -497,14 +497,35 @@ async def _subnets_of(entry: dict[str, Any]) -> list[dict[str, Any]]:
 # interface (an FTD of a Cisco FMC, a Panorama or OPNsense firewall); a Cato
 # or Appgate network range (of a Cato site whose configuration was read, only
 # its configured ranges); a remote access VPN address pool (Cato's: the
-# ranges of its dynamic IP allocation policy).
-IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool")
+# ranges of its dynamic IP allocation policy); the range a Meraki VLAN is
+# advertised into the VPN as under VPN subnet translation (``vpn_nat``).
+IPAM_SUBNET_KINDS = ("vlan", "lan", "svi", "connected", "range", "pool", "vpn_nat")
+
+
+def _vpn_nat_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    """The translated range of a VLAN advertised into the VPN under VPN
+    subnet translation (its ``vpn_nat_subnet``), as an IPAM row of the same
+    site: the address space the VPN carries for it. ``None`` for any other
+    row. ``nat_of`` is the VLAN's own range, which stays local."""
+    translated = str(row.get("vpn_nat_subnet") or "")
+    if row.get("kind") != "vlan" or not translated or row.get("in_vpn") is not True:
+        return None
+    return {
+        **{k: v for k, v in row.items() if k != "vpn_nat_subnet"},
+        "cidr": translated,
+        "kind": "vpn_nat",
+        "name": f"VPN NAT of {row.get('name') or 'VLAN'} ({row.get('cidr')})",
+        "in_vpn": True,
+        "nat_of": row.get("cidr"),
+    }
 
 
 async def ipam_subnets() -> list[dict[str, Any]]:
     """The subnets of the latest snapshot of every organization and account,
     for the IPAM overview: the ``subnet_index`` rows of the
-    ``IPAM_SUBNET_KINDS``, with their organization and provider.
+    ``IPAM_SUBNET_KINDS``, with their organization and provider, and for a
+    VLAN advertised into the VPN under VPN subnet translation a ``vpn_nat``
+    row of its translated range (address space in use, held by the site).
 
     The other kinds only refer to addresses and are left out: a static
     route and the subnets behind a VPN peer are routes to someone else's
@@ -521,13 +542,16 @@ async def ipam_subnets() -> list[dict[str, Any]]:
         org = snapshot.get("org") or {}
         provider = str(snapshot.get("provider") or PROVIDER_MERAKI)
         org_name = str(org.get("name") or "")
-        rows.extend(
-            {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
-            for subnet in await _subnets_of(entry)
+        for subnet in await _subnets_of(entry):
             # A Cato range the site's configuration does not list is a
             # network the site only presents (``configured`` False).
-            if subnet.get("kind") in IPAM_SUBNET_KINDS and subnet.get("configured", True)
-        )
+            if subnet.get("kind") not in IPAM_SUBNET_KINDS or not subnet.get("configured", True):
+                continue
+            row = {"org_ref": org_ref, "org_name": org_name, "provider": provider, **subnet}
+            rows.append(row)
+            translated = _vpn_nat_row(row)
+            if translated is not None:
+                rows.append(translated)
     return rows
 
 

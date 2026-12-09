@@ -1,5 +1,5 @@
-"""IPAM namespaces, route targets, VLAN groups, RIRs, aggregates and the
-next free subnet.
+"""IPAM namespaces, route targets, VLAN groups, RIRs, aggregates, the next
+free subnet and reach rules.
 
 Two routers, registered in ``app.py`` next to the VRF and VLAN routers (and
 like them before the IPAM router, whose greedy
@@ -20,12 +20,20 @@ every subnet IPAM knows (``known_subnets``), like the address space they
 describe. Writes are admin only. The MCP tool ``ipam_next_prefix``
 (``netcontrol.mcp.tools.ipam``) reads the next free subnet through
 ``find_next_prefixes``, as the route does.
+
+Reach rules (``/api/ipam/reach-rules``) say whether a range is routed
+across the network or stays local at a site, for the sources that do not
+report it (``netcontrol.ipam_reach``; storage ``routes.db.ipam_reach``).
+A rule names a topology site (an owner key of the Topology collections) or
+every site; topology sites belong to no inventory group or tenant, so, as
+in the IPAM overview, a scoped caller reads only the rules for every site
+and no sites.
 Errors: 404 unknown record, 409 a taken name or a record in use, 422 a value
 a rule refuses (``{"message", "fields"}`` for a field), 400 an unknown
 tenant or site id (the device model's contract). Every write is audited
 (category ``ipam_model``) and recorded in the change log by the storage
-layer. Rules: ``netcontrol.ipam_model``; storage: ``routes.db.ipam_model``;
-docs: ``docs/ipam.md``, ``docs/vrfs-and-vlans.md``.
+layer. Rules: ``netcontrol.ipam_model``; storage:
+``routes.db.ipam_model``; docs: ``docs/ipam.md``, ``docs/vrfs-and-vlans.md``.
 """
 
 from __future__ import annotations
@@ -52,6 +60,7 @@ from netcontrol.ipam_model import (
     clean_route_target,
     clean_vid_range,
 )
+from netcontrol.ipam_reach import RULE_REACHES, topology_owner_key
 from netcontrol.network_objects import clean_vrf_name
 from netcontrol.object_scope import ObjectScope, filter_rows, request_scope, require_row, scoped
 from netcontrol.prefix_index import Network, free_prefixes
@@ -66,6 +75,9 @@ PREFIX = "/api/ipam"
 _RAW_MAX = 200
 # Most route targets one side of a VRF takes.
 VRF_RT_MAX = 500
+# Longest site key and site name, and note, of a reach rule.
+REACH_SITE_MAX = 200
+REACH_NOTE_MAX = 500
 
 
 # ── Request bodies ───────────────────────────────────────────────────────────
@@ -163,6 +175,18 @@ class NextPrefixBody(_Strict):
     namespace_id: int | None = None
     description: str = Field(default="", max_length=255)
     tenant_id: int | None = None
+
+
+class ReachRuleBody(_Strict):
+    """A reach rule, whole (create and update): ``site_key`` ``""`` is
+    every site, ``site_label`` the site's name to show (looked up when left
+    out), ``reach`` one of ``RULE_REACHES``."""
+
+    subnet: str = Field(max_length=_RAW_MAX)
+    site_key: str = Field(default="", max_length=REACH_SITE_MAX)
+    site_label: str = Field(default="", max_length=REACH_SITE_MAX)
+    reach: str = Field(max_length=20)
+    note: str = Field(default="", max_length=REACH_NOTE_MAX)
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
@@ -885,3 +909,105 @@ async def define_next_prefix(body: NextPrefixBody, request: Request) -> dict:
         f" namespace_id={prefix.get('namespace_id')}",
     )
     return {"ok": True, **target.answer(), "prefix": prefix}
+
+
+# ── Reach rules ──────────────────────────────────────────────────────────────
+
+
+async def reach_rule_sites() -> list[dict]:
+    """The sites of the latest Topology collections (``ipam_subnets``), each
+    once: ``site_key`` (``netcontrol.ipam_reach.topology_owner_key``),
+    ``label`` (its name, else its id), ``provider`` and ``org_name``, by
+    label. A row with neither name nor id names no site."""
+    sites: dict[str, dict] = {}
+    for row in await topology_subnets():
+        label = str(row.get("site_name") or row.get("site_id") or "").strip()
+        key = topology_owner_key(row)
+        if not label or key in sites:
+            continue
+        sites[key] = {
+            "site_key": key,
+            "label": label,
+            "provider": str(row.get("provider") or ""),
+            "org_name": str(row.get("org_name") or ""),
+        }
+    return sorted(sites.values(), key=lambda s: (s["label"].lower(), s["org_name"].lower(), s["site_key"]))
+
+
+async def _reach_rule_values(body: ReachRuleBody) -> dict[str, str]:
+    """The stored values of a rule: the subnet in canonical CIDR form (422
+    for one that does not parse or is one address), the reach (422 outside
+    ``RULE_REACHES``), the site's name (looked up when left out; none for
+    every site) and the note, trimmed."""
+    try:
+        network = ipaddress.ip_network(body.subnet.strip(), strict=False)
+    except ValueError as exc:
+        raise _invalid("Enter a subnet in CIDR form, such as 192.0.2.0/24.", "subnet") from exc
+    if network.prefixlen == network.max_prefixlen:
+        raise _invalid(f"{network} is one address, not a subnet.", "subnet")
+    reach = body.reach.strip().lower()
+    if reach not in RULE_REACHES:
+        raise _invalid("The reach must be " + " or ".join(RULE_REACHES) + ".", "reach")
+    site_key = body.site_key.strip()
+    site_label = body.site_label.strip() if site_key else ""
+    if site_key and not site_label:
+        known = {s["site_key"]: s["label"] for s in await reach_rule_sites()}
+        site_label = known.get(site_key, "")
+    return {
+        "subnet": str(network),
+        "site_key": site_key,
+        "site_label": site_label,
+        "reach": reach,
+        "note": body.note.strip(),
+    }
+
+
+def _describe_rule(rule: dict) -> str:
+    site = rule["site_key"] or "*"
+    return f"id={rule['id']} subnet={rule['subnet']} site={site} reach={rule['reach']}"
+
+
+@router.get(f"{PREFIX}/reach-rules")
+@scoped("list")
+async def list_reach_rules(request: Request) -> dict:
+    """Every reach rule, by subnet then site. A scoped caller reads the
+    rules for every site only: the sites are topology sites, outside any
+    object scope (the overview leaves their subnets out too)."""
+    rules = await db.list_ipam_reach_rules()
+    if (await request_scope(request)).restricted:
+        rules = [r for r in rules if not r["site_key"]]
+    return {"rules": rules}
+
+
+@router.get(f"{PREFIX}/reach-rules/sites")
+@scoped("list")
+async def list_reach_rule_sites(request: Request) -> dict:
+    """The sites a reach rule may name (``reach_rule_sites``); none for a
+    scoped caller."""
+    if (await request_scope(request)).restricted:
+        return {"sites": []}
+    return {"sites": await reach_rule_sites()}
+
+
+@admin_router.post(f"{PREFIX}/reach-rules", status_code=201)
+async def create_reach_rule(body: ReachRuleBody, request: Request) -> dict:
+    values = await _reach_rule_values(body)
+    rule = await _write(db.create_ipam_reach_rule(**values, user=_session_user(request)))
+    await _audit_write(request, "reach_rule_create", _describe_rule(rule))
+    return rule
+
+
+@admin_router.put(f"{PREFIX}/reach-rules/{{rule_id}}")
+async def update_reach_rule(rule_id: int, body: ReachRuleBody, request: Request) -> dict:
+    _found(await db.get_ipam_reach_rule(rule_id), "Reach rule")
+    values = await _reach_rule_values(body)
+    rule = _found(await _write(db.update_ipam_reach_rule(rule_id, **values, user=_session_user(request))), "Reach rule")
+    await _audit_write(request, "reach_rule_update", _describe_rule(rule))
+    return rule
+
+
+@admin_router.delete(f"{PREFIX}/reach-rules/{{rule_id}}")
+async def delete_reach_rule(rule_id: int, request: Request) -> dict:
+    rule = _found(await db.delete_ipam_reach_rule(rule_id), "Reach rule")
+    await _audit_write(request, "reach_rule_delete", _describe_rule(rule))
+    return {"ok": True}

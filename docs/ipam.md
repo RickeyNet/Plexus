@@ -17,8 +17,8 @@ a subnet are described in [Custom fields and tags](custom-fields-and-tags.md).
   Management**.
 - You need the `ipam` feature to see the page.
 - Every change on this page (defining subnets, reservations, allocations,
-  utilization snapshots, sources, DHCP servers, reconciliation) needs an
-  admin.
+  utilization snapshots, sources, DHCP servers, reconciliation, reach
+  rules) needs an admin.
 - To add an external IPAM source you need its base URL and an API token or
   a user name and password. Supported systems are NetBox, phpIPAM and
   Infoblox.
@@ -35,8 +35,8 @@ badge per holder:
 |---|---|
 | **On-prem** | An inventory device with an interface address in the subnet: a VLAN interface (SVI) or a routed port of a router or switch, read from its backed-up configuration. |
 | **On-prem (inferred)** | Nothing. The /24 (IPv6: /64) is only guessed from inventory hosts that no subnet holds. Listed with **Include Inferred Subnets** only. |
-| **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one. |
-| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
+| **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one, with a row for each range it holds: every address prefix of an Azure VNet or subnet, every CIDR block of an AWS VPC, the primary and secondary ranges of a GCP subnet, and the IPv6 ranges of each. |
+| **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, the range a VLAN is advertised into the VPN as under VPN subnet translation (its **VPN NAT subnet**), or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
 | **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. An OPNsense firewall's pools are read from its `config.xml` (collected with **Config backup** on): the tunnel networks of its OpenVPN servers, the tunnel addresses of its WireGuard instances and its IPsec mobile pools. |
 | **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range the dynamic IP allocation policy hands remote users (a VPN pool). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
 | **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
@@ -51,8 +51,8 @@ Only configured address space is a subnet. A range that something only
 refers to is never one:
 
 - Of a cloud account only networks (a VPC, a VNet) and their subnets are
-  listed, not the destination of a route or a rule of a security group or
-  of a network ACL.
+  listed, each with every range it holds (IPv4 and IPv6), not the
+  destination of a route or a rule of a security group or of a network ACL.
 - Of a topology collection, static routes, the subnets behind a VPN peer
   and local networks that are only advertised into a VPN are not listed.
   They stay available to the Topology search and Path Mode.
@@ -131,12 +131,16 @@ every column and columns as wide as their text.
   reserved and available addresses, the percent used, the
   inventory groups and host count, every cloud resource and every topology
   site that holds the range (the page previews three), the IPAM sources with
-  their status and site, the external allocations, the overlaps, the tags,
+  their status and site, the external allocations, the overlaps, the
+  **Reach** of the sites and VPCs that hold the range ("local at 38, routed
+  at 2"; see [Overlapping ranges](#overlapping-ranges)), the tags,
   and one column per custom field. A cell lists 50 names at most and then
   says how many more there are.
 - **Summary** says when the export was made, what it covers, the counts
-  of the tiles, the addresses seen in the last 7 days and how many of them
-  nothing records.
+  of the tiles (overlapping ranges, VPN conflicts, shadowed ranges, and the
+  shared local ranges and ranges inside cloud networks that are not
+  findings), the addresses seen in the
+  last 7 days and how many of them nothing records.
 
 The export covers the **Source** (with **Only there**), **Include Cloud
 CIDRs**, **Include Topology Subnets** and **Include Inferred Subnets**
@@ -224,6 +228,63 @@ addresses its utilization does not count. An admin can enter a **VRF** and
 as a Plexus subnet in one step. Reservations and allocations do not matter
 (see [Take the next free block of a range](#take-the-next-free-block-of-a-range)).
 
+## Reach rules
+
+The **reach** of a range a site holds says whether other sites get to it:
+
+| Reach | Meaning |
+|---|---|
+| **Routed** | The site advertises the range into the site-to-site VPN; other sites route to it. |
+| **Local** | The range stays at the site; no other site reaches it. |
+| **VPN NAT** | The site advertises the range into the VPN under a translated range (VPN subnet translation). Only the platform reports it. |
+| **Unknown** | Nothing says. |
+
+Branches built from one template reuse the same VLANs and subnets at every
+site. Those ranges overlap by design while each stays local; IPAM reads the
+reach of each side to tell them from a range that is really advertised from
+two places.
+
+The platform's own report wins: where it says whether a site advertises a
+range into the VPN (a Meraki network's site-to-site VPN settings), that is
+the range's reach, whatever a rule says. A **reach rule** fills in where the
+platform says nothing: firewall ranges, VPN address pools, and sites whose
+VPN settings were not collected.
+
+A rule names a subnet, **Every site** or one site, and the reach (**Local**
+or **Routed**):
+
+- A rule covers its subnet and every range inside it, so one rule on the
+  template's larger range (`192.0.2.0/24`) covers every VLAN in it
+  (`192.0.2.0/26`, `192.0.2.64/26` ...).
+- A rule for every site is the template default; a rule naming a site is
+  that site's exception. Of the rules that cover a range, one naming the
+  site wins over one for every site, then the one with the most specific
+  subnet.
+- One rule per subnet and site.
+
+For example, `192.0.2.0/24` **Local** for every site and `192.0.2.64/26`
+**Routed** at Branch 7 make `192.0.2.64/26` routed at Branch 7 and every
+other range of the `/24` local at every site.
+
+The **Reach rules** tab lists the rules with their subnet, site, reach and
+note. An admin selects **Add reach rule** and enters:
+
+- **Subnet**: a network in CIDR form. Host bits are dropped
+  (`192.0.2.5/24` is saved as `192.0.2.0/24`); one address (a `/32` or
+  `/128`) is refused.
+- **Site**: **Every site**, or a site of the latest Topology collections
+  (Meraki networks, Cato sites, firewalls ...). The rule keeps the site's
+  name from when it was saved, and a site that leaves the collections keeps
+  its rules.
+- **Reach**: **Local** or **Routed**.
+- **Note** (optional).
+
+**Edit** changes a rule; **Delete** asks first, naming the rule. Seeing the
+rules needs the `ipam` feature; adding, changing and deleting them needs an
+admin. An account limited to selected inventory groups sees only the rules
+for every site: topology sites belong to no inventory group, and the subnet
+list leaves their subnets out for such an account too.
+
 ## Inspect a subnet
 
 Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
@@ -259,8 +320,14 @@ subnet holds its addresses in every VRF's drill-down.
   allocation lists.
 - **Utilization trend**: the subnet's use over time, from its utilization
   snapshots. See [Utilization trend](#utilization-trend).
-- **External Prefix Context** and **Cloud Resources** when the subnet comes
-  from those sources.
+- **Prefix records**: the prefix records of the subnet in this VRF, of
+  Plexus and of each external IPAM source, with their tenant.
+- **Cloud Resources**: the cloud networks and subnets that hold exactly
+  this range, such as "AWS VPC prod-core-vpc (Prod)": the provider, VPC,
+  VNet or subnet, its name and its account. Any range of one counts (a
+  secondary CIDR block, another address prefix, an IPv6 range), as in the
+  list. Not shown in a named VRF, nor to a user limited to inventory
+  groups.
 - The aggregate that holds the subnet and how much of it is used, under
   the address counts.
 
@@ -347,7 +414,7 @@ refreshes. Without a snapshot the section says "No snapshots yet."
 
 | Column | Meaning |
 |---|---|
-| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids and the number of overlaps; click the overlaps badge to see them, or a VLAN badge to open that VLAN on the **VLANs** tab. |
+| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids, the number of overlap findings (**2 overlaps**) and, for a range several sites or VPCs hold, their reach (**local at 38 · routed at 2**); click the overlaps or reach badge to see them in [Overlapping ranges](#overlapping-ranges), or a VLAN badge to open that VLAN on the **VLANs** tab. |
 | **Capacity** | Addresses in use and available; then allocated, seen, unrecorded and reserved; and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
 | **Used by** | Who holds the subnet (see above). |
@@ -400,24 +467,101 @@ The tiles at the top of the page. Click one to go to what it counts:
 | **Duplicate IPs** (red) | Addresses used by hosts in more than one inventory group in the same VRF. | Scrolls to **Duplicate IP Conflicts**. |
 | **External Allocations** | Allocations synced from external sources. | Lists the subnets that hold them. |
 | **Inventory / Cloud Overlaps** (yellow) | Cloud CIDRs that inventory hosts or a device interface are in too. | Lists those subnets. |
-| **Overlapping Ranges** | Pairs of ranges two owners hold. Red when a pair is a VPN conflict. | Scrolls to **Overlapping Ranges** with every pair. |
+| **Overlapping Ranges** | Overlap findings: VPN conflicts, shadowed ranges and overlaps. Ranges every site keeps local, and site ranges in a VPC or VNet that are no finding, are not counted. Red when one is a VPN conflict. | Scrolls to **Overlapping Ranges** with every finding. |
 
 A tile that narrows the list names the kind above it; **Show all** lists
 every subnet again. The search box and filters still apply.
 
 ### Overlapping ranges
 
-The **Overlapping Ranges** panel lists pairs of ranges held by two sites, or
-by a site and a VPC or VNet. Each pair says whether one range "is the same
-range as" or "contains" the other. A pair is marked **VPN conflict** (red)
-when both ranges are advertised into a VPN, so traffic for one goes to the
-wrong site. Other pairs are marked **Overlap** (yellow). The subnets of
-firewall interfaces are listed but not checked. The panel shows at most 500
-pairs.
+The **Overlapping Ranges** panel lists the ranges that two or more sites, or
+a site and a VPC or VNet, both hold, by the reach of each holder (see
+[Reach rules](#reach-rules)): **routed** when the site advertises the range
+into the site-to-site VPN, **local** when it keeps it at the site, **VPN
+NAT** when it keeps it local and advertises a translated range in its
+place, **unknown** when nothing says. A reach rule sets the reach where the
+platform reports none.
 
-Click a subnet's overlaps badge (**2 overlaps**) in the subnet list to jump
-to the panel with only that subnet's pairs listed. **Show all** lists every
-pair again.
+Branches built from one template hold the same ranges by design: the same
+VLAN 10 range at 40 sites is one entry, not a pair for every two sites.
+Each range several holders share is one row with its kind, the reach of
+its holders (**local at 38 · routed at 2**), a sentence saying what it
+means, and **Holders** to list each holder with its reach (a VPN NAT
+holder names its translated range). The kinds, the first that applies:
+
+| Kind | When | Means |
+|---|---|---|
+| **VPN conflict** (red) | Two or more holders advertise the range into the VPN. | Traffic for the range reaches only one of them. |
+| **Shadowed** (yellow) | One holder advertises it and others keep it local. | The sites that keep it local route it to themselves and can't reach the advertised range. |
+| **Overlap** (yellow) | The reach of a holder is unknown. | Plexus can't tell whether the reuse is safe; a reach rule settles it. |
+| **Shared local** (grey) | Every holder keeps it local (or translates it with VPN NAT). | Template reuse, not a finding. |
+
+After those rows come the ranges inside another holder's range (a
+site's `/26` inside another site's `/24`, or a VPC's `/16`: see below),
+each pair with the same kinds: both advertised is a **VPN conflict**, one
+advertised and one local is **Shadowed**, an unknown reach is an
+**Overlap**, and two local ranges are not listed. The panel lists at most
+500 such pairs, VPN conflicts first, then shadowed, then overlaps, so the
+cap never hides a conflict.
+
+**Cloud networks and their subnets.** The range of a VPC or VNet is
+address space; its subnets are what uses it. A site's range inside a VPC
+or VNet (each of its ranges: every address prefix of an Azure VNet, every
+CIDR block of an AWS VPC, IPv4 and IPv6) is compared with the subnets of
+that network (an AWS subnet's VPC, an Azure subnet's VNet). A GCP VPC
+network has no range of its own: its ranges are those of its subnets, each
+subnet's primary range, its secondary ranges and its IPv6 range, so a
+site's range is compared with a GCP network only where one of its subnets
+uses the addresses:
+
+| The site's range | Listed as |
+|---|---|
+| The site **sits in** the network: every LAN range it holds lies inside the network (its VPN pools and VPN NAT ranges aside), as for a Cato vSocket or Appgate site there, whose ranges are the network's subnets. | Not a finding: "198.51.100.0/26 at Site A sits in VNet hub · cloud subnet app". |
+| The site does not sit in it and the range overlaps a subnet of the network. | A finding of the kinds above, naming the subnet: "Uses the addresses of cloud subnet app (198.51.100.0/26) of VNet hub." |
+| No subnet of the network uses the range. | Not a finding: "... lies in the address space of VPC core; no subnet of it uses these addresses". |
+
+A site that sits in a network stands for it: the network is no holder of a
+range that site holds too (the network's whole range, say), and another
+site's range that overlaps one of that site's ranges is compared with the
+site's range only, not again with the network. Two sites are always
+compared with each other, even when both sit in one large network, and so
+are two networks, and a site's range that holds a whole network (for a GCP
+network: one that holds a whole subnet range). A GCP legacy network has a
+range and no subnets; a site's range inside it is a finding.
+
+Every range checked here is also a row of the subnet list, held by its
+network or subnet: the other address prefixes of a VNet or of an Azure
+subnet, the secondary CIDR blocks of a VPC, the secondary ranges of a GCP
+subnet (the pod and service ranges of a GKE cluster) and the IPv6 ranges.
+Each counts as used in aggregates, utilization snapshots and the next free
+subnet, so a suggested block never lies in one. A finding on a secondary
+range of a GCP subnet names the subnet with that range: "cloud subnet app
+(203.0.113.0/24)". The IPv6 blocks of an AWS VPC are read from the next
+discovery of the account on.
+
+The shared local ranges are listed last, under **Shared local ranges (N)**,
+closed: the expected reuse of a site template. After them, under **Ranges
+inside cloud networks (N)**, closed, come the site ranges in a VPC or VNet
+that are not findings. Only the other kinds count in the **Overlapping
+Ranges** tile and the overlaps badges.
+
+**VPN NAT.** A Meraki VLAN with a **VPN NAT subnet** keeps its own range
+local and advertises the translated range into the VPN. Two sites that
+translate the same VLAN range into different ranges do not conflict. The
+translated range is listed as a subnet of its own (held by **Meraki**,
+named "VPN NAT of VLAN 10 Data (192.0.2.0/26)"), counts as address space in
+use (aggregates, the next free subnet), and is a finding only where another
+holder's range overlaps it.
+
+Only owned ranges are checked: VLANs, single LANs, switch SVIs, network
+ranges, VPN address pools, translated VLAN ranges and cloud networks. The
+subnets of firewall interfaces are listed but not checked, and the same
+range listed twice by one site (its VLAN and the switch SVI) is one holder.
+
+Click a subnet's overlaps badge (**2 overlaps**) or reach badge in the
+subnet list to jump to the panel with only that subnet's findings, shared
+range and ranges inside cloud networks listed. **Show all** lists
+everything again.
 
 ### Duplicate IP conflicts
 
@@ -677,12 +821,17 @@ After each scheduled pass Plexus judges every subnet:
 | Change a subnet's tags and custom fields | Admin |
 | See namespaces, RIRs and aggregates | The `ipam` feature |
 | Add, change or delete namespaces, RIRs and aggregates; move a prefix to another namespace | Admin |
+| See reach rules | The `ipam` feature |
+| Add, change or delete reach rules | Admin |
 
 Changes are written to the audit log under the `ipam` and `dhcp`
 categories (a change of the snapshot setting as `update_snapshot_config`
-under `ipam`); namespaces, RIRs and aggregates under `ipam_model`, and a next
+under `ipam`); namespaces, RIRs and aggregates under `ipam_model`, a next
 free subnet defined as `next_prefix_define` under `ipam_model` (with the
-parent it came from).
+parent it came from), and reach rules as `reach_rule_create`,
+`reach_rule_update` and `reach_rule_delete` under `ipam_model`. Each reach
+rule's history is in the change log too (object type `ipam_reach_rule`,
+[change-log.md](change-log.md)).
 
 ## API
 
@@ -740,6 +889,11 @@ PUT    /api/ipam/aggregates/{id}            {prefix?, rir_id?, date_added?, tena
 DELETE /api/ipam/aggregates/{id}
 GET    /api/ipam/next-prefix?length=&(parent=<cidr>|aggregate_id=)[&vrf=&namespace_id=&count=]
 POST   /api/ipam/next-prefix                {length, parent | aggregate_id, vrf?, namespace_id?, description?, tenant_id?}
+GET    /api/ipam/reach-rules
+GET    /api/ipam/reach-rules/sites
+POST   /api/ipam/reach-rules                {subnet, reach, site_key?, site_label?, note?}
+PUT    /api/ipam/reach-rules/{rule_id}      {subnet, reach, site_key?, site_label?, note?}
+DELETE /api/ipam/reach-rules/{rule_id}
 ```
 
 Each subnet of the overview carries `used_by` (the names of the **Used by**
@@ -751,14 +905,29 @@ inventory hosts that no subnet holds. A subnet's `allocated_address_count`
 counts its inventory host addresses, `seen_address_count`,
 `unrecorded_address_count` and `in_use_address_count` the
 [seen addresses](#addresses-seen-on-the-network); `utilization_pct` and
-`available_address_count` follow the in-use count. The drill-down
+`available_address_count` follow the in-use count. A subnet with no VRF
+carries `reach_counts` (`routed`, `local`, `nat`, `unknown`: the holders of
+exactly that range) and `overlap_count` (the findings it is part of).
+`range_groups` lists each range several holders share, once (`subnet`,
+`kind`: `vpn_conflict`, `shadowed`, `overlap` or `shared_local`,
+`owner_count`, `reach_counts`, the first 200 `owners` and
+`owners_truncated`); `overlaps` lists the first 500 ranges inside another
+holder's range that are findings (`kind`, `vpn_conflict`, `a` holding `b`).
+Each holder has `owner`, `owner_key`, `in_vpn`, `reach`, `reach_source`
+(`discovered`, `rule` or empty), `nat_subnet` and `rule_disagrees` (a reach
+rule says otherwise than the platform). `summary.overlap_count` counts the
+findings, `vpn_overlap_count` and `shadowed_overlap_count` those kinds, and
+`shared_local_count` the shared local ranges. The drill-down
 (`/api/ipam/subnets/{subnet}`) reads one VRF, `vrf` (left out or empty: the
 global table), and answers it as `vrf_name`: the inventory hosts,
 allocations, device `interfaces`, ARP sightings and `prefixes` of that VRF,
 DHCP leases only in the global table, and the subnet's reserved ranges
 (they have no VRF); its summary counts what the overview row of the same
 subnet and VRF counts. A scoped user reads the VRF's subnet only when their
-overview lists it. The drill-down's address rows carry `last_seen`,
+overview lists it. `cloud_resources` names the cloud networks and subnets
+that hold exactly the range (`provider`, `resource_type` `vpc`, `vnet` or
+`subnet`, `name`, `account_name`); it is empty in a named VRF, with
+`include_cloud=false` and for a scoped user. The drill-down's address rows carry `last_seen`,
 `seen_via` (`arp`, `dhcp`), `mac_address` and `location` (`hostname`,
 `port_name`, `vlan`; MAC and location only when `mac_visible` is true), and
 `/api/ipam/address/{ip}` answers `seen` for the address. Host and
@@ -925,6 +1094,33 @@ AI clients get the same lookup from the read-only MCP tool
 `ipam_next_prefix` (a token with the `ipam` category; see
 [AI access](ai-access.md#tool-reference)); defining the block stays with
 this route.
+
+A reach rule (see [Reach rules](#reach-rules)); writes are admin only:
+
+```json
+POST /api/ipam/reach-rules
+{ "subnet": "192.0.2.0/24", "site_key": "", "reach": "local", "note": "Branch template LANs" }
+
+{
+  "id": 3, "subnet": "192.0.2.0/24", "site_key": "", "site_label": "", "reach": "local",
+  "note": "Branch template LANs", "created_by": "admin", "updated_by": "admin",
+  "created_at": "2026-12-01 09:00:00", "updated_at": "2026-12-01 09:00:00"
+}
+```
+
+`site_key` is a site's key from `/api/ipam/reach-rules/sites`, or empty
+(left out) for every site; `site_label` is the name shown for it (left out:
+the site's current name). `reach` is `routed` or `local`. The subnet is
+saved in canonical form (host bits dropped). Create answers `201` with the
+rule, update (every field again) the rule, delete `{"ok": true}`. A subnet
+that is no CIDR or is one address (`/32`, `/128`), another `reach`, or a
+`site_key` or `site_label` over 200 characters or a `note` over 500 gives
+`422`; a subnet and site that have a rule already `409`; an unknown
+`rule_id` `404`. The list answers `{"rules": [...]}` by subnet then site;
+the sites `{"sites": [{"site_key", "label", "provider", "org_name"}]}`, each
+site of the latest Topology collections once, by name. An account limited
+to selected inventory groups gets only the rules for every site and no
+sites.
 
 Resolve a drift:
 

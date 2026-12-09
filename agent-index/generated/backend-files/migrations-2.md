@@ -35,3 +35,4 @@
 - `0179_upgrade_cpld_status.py`: Migration 0179: a status column for the upgrade campaign's Firmware (CPLD) phase.
 - `0180_ipam_history_canonical_address.py`: Migration 0180: store IPAM address history under canonical addresses.
 - `0181_ipam_allocation_unique_per_vrf.py`: Migration 0181: an IPAM allocation is unique per source, VRF and address.
+- `0182_ipam_reach_rules.py`: Migration 0182: IPAM reach rules.

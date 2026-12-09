@@ -51,6 +51,7 @@
 - `inventory.py`: Inventory persistence helpers.
 - `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
+- `ipam_reach.py`: IPAM reach rules: whether a range is routed across the network or stays local at a site, for the sources that do not report it.
 - `jobs.py`: Jobs persistence helpers.
 - `lab.py`: Lab persistence helpers.
 - `latest_rows.py`: Shared SQL for "newest row per key" reads.

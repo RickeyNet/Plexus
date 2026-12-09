@@ -115,6 +115,8 @@ _OBJECT_TABLES: dict[str, str] = {
     "rir": "rirs",
     "aggregate": "aggregates",
     "console_port": "console_ports",
+    # IPAM reach rules (migration 0182).
+    "ipam_reach_rule": "ipam_reach_rules",
 }
 CHANGE_OBJECT_TYPES: tuple[str, ...] = tuple(_OBJECT_TABLES)
 CHANGE_ACTIONS: tuple[str, ...] = ("create", "update", "delete")

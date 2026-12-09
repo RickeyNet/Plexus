@@ -107,6 +107,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `(module)`: Address space that is never routed on the internet. The documentation ranges are left out on purpose: samples and examples use them as public addresses.
 
+## netcontrol/ipam_reach.py
+
+- `(module)`: Those ranges overlap by design while each stays local; only a range advertised into the site-to-site VPN reaches the other sites.
+
 ## netcontrol/ipsec_health.py
 
 - `(module)`: * **Stopped tracking** (`forget_peer`): an operator removed a peer on purpose.

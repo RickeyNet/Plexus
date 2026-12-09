@@ -22,7 +22,6 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { KebabMenu, MenuItem, MenuSeparator } from '@/components/Menu';
 import { TagChips } from '@/components/TagChips';
 import { WidenToggle } from '@/components/WidenToggle';
-import { cloudProviderTerms } from '@/lib/cloudProviderTerms';
 import { type CustomDataFilterValue, EMPTY_CUSTOM_DATA_FILTER, isEmptyFilter } from '@/lib/customData';
 import { formatCount } from '@/lib/formatCount';
 import { compareIpText } from '@/lib/ipNetwork';
@@ -35,8 +34,6 @@ import { bringIntoView, splitGridStyle, useWideDetail } from '@/lib/wideDetail';
 
 import {
   type DhcpServer,
-  type IpamOverlap,
-  type IpamOverlapSide,
   type IpamSource,
   type IpamSubnet,
   type IpamSyncConfig,
@@ -67,6 +64,8 @@ import { DefineSubnetModal } from './DefineSubnetModal';
 import { DhcpServerModal } from './DhcpServerModal';
 import { AggregatesTab, NamespacesTab, RouteTargetsTab, VlanGroupsTab } from './IpamRecordsTabs';
 import { IpamSourceModal } from './IpamSourceModal';
+import { OverlapsCard } from './OverlapsCard';
+import { ReachRulesTab } from './ReachRulesTab';
 import { SnapshotScheduleBar } from './SnapshotScheduleBar';
 import { SubnetDrilldown } from './SubnetDrilldown';
 import { VlansTab } from './VlansTab';
@@ -79,8 +78,9 @@ import {
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
-  overlapsOfSubnet,
   providerLabel,
+  reachHolderCount,
+  reachSplit,
   SUBNET_KIND_LABELS,
   type SubnetKind,
   searchSubnets,
@@ -129,6 +129,7 @@ const TABS = [
   { key: 'route-targets', label: 'Route targets' },
   { key: 'aggregates', label: 'Aggregates' },
   { key: 'namespaces', label: 'Namespaces' },
+  { key: 'reach-rules', label: 'Reach rules' },
 ] as const;
 type IpamTab = (typeof TABS)[number]['key'];
 const TAB_KEYS: readonly IpamTab[] = TABS.map((t) => t.key);
@@ -141,6 +142,7 @@ const RECORD_TABS: Record<Exclude<IpamTab, 'subnets'>, (vid: string | null) => R
   'route-targets': () => <RouteTargetsTab />,
   aggregates: () => <AggregatesTab />,
   namespaces: () => <NamespacesTab />,
+  'reach-rules': () => <ReachRulesTab />,
 };
 
 /** The IPAM page: subnets (the address space), and the VRF, VLAN, VLAN group, route target, aggregate and namespace records. */
@@ -251,8 +253,10 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   };
   const duplicates = overview.data?.duplicate_ips ?? [];
   const overlaps = overview.data?.overlaps ?? [];
-  // The subnet whose overlap badge was clicked: the Overlapping Ranges card
-  // lists only its pairs until "Show all".
+  const rangeGroups = overview.data?.range_groups ?? [];
+  const cloudRanges = overview.data?.cloud_ranges ?? [];
+  // The subnet whose overlap or reach badge was clicked: the Overlapping
+  // Ranges card lists only its range group and pairs until "Show all".
   const [overlapSubnet, setOverlapSubnet] = useState<string | null>(null);
   const overlapsRef = useRef<HTMLDivElement>(null);
   const showOverlapsOf = (subnet: string | null) => {
@@ -332,7 +336,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
       value: summary.overlap_count,
       target: 'overlaps',
       tone: (summary.vpn_overlap_count ?? 0) > 0 ? 'danger' : 'warning',
-      title: 'Show every overlapping range',
+      title:
+        'Show the overlap findings: VPN conflicts, shadowed ranges and overlaps. Ranges every site keeps local are not counted.',
     },
   ];
 
@@ -585,6 +590,8 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   const capacity = subnetCapacity(item);
                   const rowVrf = item.vrf_name ?? '';
                   const isSelected = selectedSubnet === item.subnet && selectedVrf === rowVrf;
+                  // Held by several sites or VPCs: how each reaches it.
+                  const reach = reachHolderCount(item.reach_counts) > 1 ? reachSplit(item.reach_counts) : '';
                   return (
                     <tr
                       key={`${item.subnet}|${rowVrf}`}
@@ -602,17 +609,28 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                             <TagChips tags={item.tags} max={3} />
                           </div>
                         )}
-                        {(item.vrf_name || vlans.length > 0 || (item.overlap_count ?? 0) > 0) && (
+                        {(item.vrf_name || vlans.length > 0 || (item.overlap_count ?? 0) > 0 || reach) && (
                           <div style={{ marginTop: '0.25rem' }}>
                             {(item.overlap_count ?? 0) > 0 && (
                               <button
                                 type="button"
                                 className="badge badge-warning"
                                 style={{ fontSize: '0.7em', marginRight: '0.3rem' }}
-                                title="This range is also held by another site or cloud network: show its overlaps"
+                                title="This range overlaps a range another site or cloud network holds: show its findings"
                                 onClick={() => showOverlapsOf(item.subnet)}
                               >
                                 {item.overlap_count} overlap{item.overlap_count === 1 ? '' : 's'}
+                              </button>
+                            )}
+                            {reach && (
+                              <button
+                                type="button"
+                                className="badge badge-secondary"
+                                style={{ fontSize: '0.7em', marginRight: '0.3rem' }}
+                                title="Several sites or cloud networks hold this range; whether each advertises it into the VPN: show them"
+                                onClick={() => showOverlapsOf(item.subnet)}
+                              >
+                                {reach}
                               </button>
                             )}
                             {item.vrf_name && (
@@ -794,8 +812,11 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
             <div ref={overlapsRef} style={{ scrollMarginTop: 'var(--space-4)' }}>
               <OverlapsCard
                 overlaps={overlaps}
+                groups={rangeGroups}
+                cloudRanges={cloudRanges}
                 total={summary.overlap_count ?? 0}
                 vpnTotal={summary.vpn_overlap_count ?? 0}
+                shadowedTotal={summary.shadowed_overlap_count ?? 0}
                 includeTopology={includeTopology}
                 subnet={overlapSubnet}
                 onShowAll={() => setOverlapSubnet(null)}
@@ -909,7 +930,9 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                 Panorama and OPNsense firewall (interface subnets and VPN
                 address pools) on the Topology page. Static routes and the
                 subnets behind a VPN peer are not listed. Overlapping Ranges
-                lists the ranges two sites, or a site and a VPC, both hold.
+                lists the ranges two sites, or a site and a VPC, both hold,
+                by whether each advertises its range into the VPN; a range
+                every site keeps local is template reuse, not a finding.
               </div>
               <div>
                 Available-address calculations subtract reserved ranges before
@@ -943,105 +966,6 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           server={modal.server}
           onClose={() => setModal({ kind: 'none' })}
         />
-      )}
-    </div>
-  );
-}
-
-interface OverlapsCardProps {
-  overlaps: IpamOverlap[];
-  total: number;
-  vpnTotal: number;
-  includeTopology: boolean;
-  /** Only the pairs of this subnet (its overlap badge was clicked). */
-  subnet: string | null;
-  onShowAll: () => void;
-}
-
-function OverlapSide({ side }: { side: IpamOverlapSide }) {
-  const cloudNetwork = side.provider ? cloudProviderTerms(side.provider).network : 'cloud network';
-  const where = side.source === 'cloud' ? cloudNetwork : 'site';
-  return (
-    <div style={{ lineHeight: 1.45 }}>
-      <strong style={{ color: 'var(--text)' }}>{side.subnet}</strong>
-      <span className="text-muted">
-        {' '}
-        {side.name ? `${side.name} at ` : `${where} `}
-        {side.owner || 'unknown'}
-        {side.provider ? ` (${providerLabel(side.provider)})` : ''}
-        {side.in_vpn ? ' · in VPN' : ''}
-      </span>
-    </div>
-  );
-}
-
-function OverlapsCard({ overlaps, total, vpnTotal, includeTopology, subnet, onShowAll }: OverlapsCardProps) {
-  const shown = overlapsOfSubnet(overlaps, subnet);
-  return (
-    <div className="card">
-      <h3 style={{ margin: '0 0 0.75rem' }}>Overlapping Ranges</h3>
-      {subnet && (
-        <div className="text-muted" style={{ fontSize: '0.9em', marginBottom: '0.5rem' }}>
-          {shown.length} pair{shown.length === 1 ? '' : 's'} with <strong style={{ color: 'var(--text)' }}>{subnet}</strong>{' '}
-          <button type="button" className="btn-link" onClick={onShowAll}>
-            Show all
-          </button>
-        </div>
-      )}
-      {overlaps.length === 0 ? (
-        <p className="text-muted" style={{ margin: 0 }}>
-          {includeTopology
-            ? 'No range is held by two sites or cloud networks.'
-            : 'Topology subnets are excluded; include them to check sites against each other.'}
-        </p>
-      ) : (
-        <>
-          {!subnet && (
-          <div className="text-muted" style={{ fontSize: '0.9em', marginBottom: '0.5rem' }}>
-            {total} overlapping pair{total === 1 ? '' : 's'}
-            {vpnTotal > 0
-              ? `, ${vpnTotal} between ranges both advertised into a VPN`
-              : ''}
-            {total > overlaps.length ? ` (first ${overlaps.length} shown)` : ''}
-          </div>
-          )}
-          {shown.map((pair, i) => (
-            <div
-              key={`${pair.a.subnet}-${pair.a.owner}-${pair.b.subnet}-${pair.b.owner}-${i}`}
-              style={{
-                padding: '0.8rem 0',
-                borderBottom: '1px solid var(--border)',
-              }}
-            >
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  gap: '0.75rem',
-                  alignItems: 'flex-start',
-                }}
-              >
-                <div style={{ display: 'grid', gap: '0.3rem' }}>
-                  <OverlapSide side={pair.a} />
-                  <div className="text-muted" style={{ fontSize: '0.85em' }}>
-                    {pair.relation === 'same' ? 'is the same range as' : 'contains'}
-                  </div>
-                  <OverlapSide side={pair.b} />
-                </div>
-                <span
-                  className={`badge ${pair.vpn_conflict ? 'badge-danger' : 'badge-warning'}`}
-                  title={
-                    pair.vpn_conflict
-                      ? 'Both ranges are advertised into a VPN: traffic for one of them is routed to the wrong site'
-                      : 'Two owners claim this range'
-                  }
-                >
-                  {pair.vpn_conflict ? 'VPN conflict' : 'Overlap'}
-                </span>
-              </div>
-            </div>
-          ))}
-        </>
       )}
     </div>
   );

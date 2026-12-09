@@ -23,6 +23,8 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 - `NetworkObjectModals.tsx`: Creates a VRF, or edits one's route distinguisher and description (the name cannot change).
 - `NetworkObjectParts.tsx`: Pieces the VRFs and VLANs tabs share.
 - `NextFreePrefix.tsx`: The next free subnet of an aggregate or a parent range: the free blocks a lookup found (shared with the Define Subnet modal), and the aggre…
+- `OverlapsCard.tsx`: The Overlapping Ranges panel of the IPAM page: range groups, nested ranges, shared local ranges and the site ranges inside cloud networks.
+- `ReachRulesTab.tsx`: The IPAM page's Reach rules tab: whether a range is routed across the network or stays local at a site, for the sources that do not report…
 - `SnapshotScheduleBar.tsx`: The utilization snapshot schedule and the subnet fill alert thresholds (`ipam_snapshot`), shown beside the sync schedule.
 - `SubnetDrilldown.tsx`: exports SubnetDrilldown
 - `UtilizationTrend.tsx`: The subnet drill-down's Utilization trend: the percent used of each snapshot of the subnet in its VRF over time, and (admins) Take snapshot.
@@ -30,7 +32,7 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 - `VrfRouteTargetsModal.tsx`: Picks the route targets a VRF imports and exports from every route target.
 - `VrfsTab.tsx`: The IPAM page's VRFs tab: the VRF records, and the selected one's devices, addresses and prefixes.
 - `addressHistory.ts`: The subnet drill-down's address history and utilization trend: labels, sentences and chart points (pure, so they are tested without renderi…
-- `helpers.ts`: exports addressSighting, subnetCapacity, overlapsOfSubnet, formatSubnetPreview, providerLabel, isCollectionFed, driftLabel, driftBadgeClass, ConnectionFieldErrors, validateConnectionForm (+9)
+- `helpers.ts`: exports addressSighting, subnetCapacity, overlapsOfSubnet, rangeGroupsOfSubnet, cloudRangesOfSubnet, reachSplit, reachHolderCount, OVERLAP_KIND_LABELS, overlapKindBadge, pairKind (+22)
 - `snapshotSchedule.ts`: The bounds the server holds the snapshot schedule and fill alert thresholds to.
 - `sourceSave.ts`: What a failed save of the IPAM source dialog shows, worded by the server.
 

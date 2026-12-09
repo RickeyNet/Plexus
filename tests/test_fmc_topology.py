@@ -1613,10 +1613,18 @@ def test_api_ipam_overview_lists_the_fmc_subnets(api):
     vpc = subnets["10.220.0.0/16"]
     assert vpc["source_types"] == ["cloud"] and vpc["topology_count"] == 0
     assert vpc["used_by"] == ["AWS"]
-    # The demo pools are carved out of the apps VPC: an overlap, not a VPN one.
+    # The demo pools are carved out of the apps VPC: the one on its subnet
+    # apps-web-a is an overlap, not a VPN one; the one in address space no
+    # subnet of the VPC uses is no finding.
     pairs = [(p["a"]["subnet"], p["b"]["subnet"], p["relation"], p["vpn_conflict"]) for p in body["overlaps"]]
     assert ("10.220.0.0/16", "10.220.0.0/22", "contains", False) in pairs
-    assert ("10.220.0.0/16", "10.220.8.0/24", "contains", False) in pairs
+    [pool] = [p for p in body["overlaps"] if p["b"]["subnet"] == "10.220.0.0/22"]
+    assert pool["cloud_subnet"] == {"subnet": "10.220.1.0/24", "name": "apps-web-a"}
+    assert not any(b == "10.220.8.0/24" for _a, b, _r, _v in pairs)
+    unused = [
+        (e["kind"], e["network"]["subnet"]) for e in body["cloud_ranges"] if e["site"]["subnet"] == "10.220.8.0/24"
+    ]
+    assert unused == [("cloud_space", "10.220.0.0/16")]
     # Connected subnets are not owned ranges: no overlap of their own.
     assert not any("10.60.20.0/24" in (a, b) for a, b, _r, _v in pairs)
 

@@ -21,6 +21,7 @@ fields that changed, and it can be read per object.
 | IP address | `ip_address` | A Plexus allocation is created, edited or deleted |
 | VLAN | `vlan` | Created, edited, deleted |
 | VRF | `vrf` | Created, edited, deleted |
+| IPAM reach rule | `ipam_reach_rule` | Created, edited, deleted ([ipam.md](ipam.md#reach-rules)) |
 | Credential | `credential` | Created, edited, deleted (name and username only) |
 | Config backup | `config_backup` | Captured, deleted (metadata only) |
 | Job | `job` | Launched, started, finished, cancelled |
@@ -63,7 +64,7 @@ A user sees the changes of the object types they can read elsewhere:
 | Object types | Needs |
 |---|---|
 | Hosts, inventory groups | `inventory` |
-| Prefixes, IP addresses, VLANs, VRFs | `ipam` |
+| Prefixes, IP addresses, VLANs, VRFs, reach rules | `ipam` |
 | Config backups | `config-backups` |
 | Jobs | `jobs` |
 | Regions, sites, tenant groups, tenants | `organization` |

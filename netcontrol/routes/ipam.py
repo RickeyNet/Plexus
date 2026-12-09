@@ -346,9 +346,15 @@ async def ipam_overview_api(
     IPAM prefixes and, with ``include_topology``, the subnets of the latest
     Topology collections (Meraki VLANs, LANs and SVIs, Cato and Appgate
     network ranges, the connected subnets of FMC, Panorama and OPNsense
-    firewalls, VPN address pools), with the ranges two sites or VPCs both
-    claim listed under ``overlaps``. ``include_inferred`` adds the /24 (or
-    /64) guessed for inventory hosts that no subnet holds.
+    firewalls, VPN address pools, the ranges Meraki VLANs are advertised
+    into the VPN as). The ranges sites and VPCs hold that overlap are
+    classified by reach (routed, local, VPN NAT; a reach rule sets it where
+    the platform reports none): ``range_groups`` lists each range several
+    of them hold once, ``overlaps`` the ranges inside another's range, and
+    ``cloud_ranges`` the site ranges inside a VPC or VNet that are no
+    finding (a site that sits in the network; address space no subnet of
+    it uses). ``include_inferred`` adds the /24 (or /64) guessed for inventory hosts
+    that no subnet holds.
 
     Each subnet names who holds it (``used_by``: "On-prem", "AWS",
     "Meraki", "Plexus", "NetBox"...). ``group_id`` lists only the subnets
@@ -399,6 +405,8 @@ async def _read_overview(
         include_external=include_external,
         topology_subnets=await topology_subnets() if include_topology else None,
         include_inferred=include_inferred,
+        # Only the ranges of sites and cloud networks have a reach.
+        reach_rules=await db.list_ipam_reach_rules() if include_cloud or include_topology else None,
         **filters,
     )
     subnets = overview.get("subnets", [])
@@ -572,7 +580,9 @@ async def ipam_subnet_detail_api(
     ``interfaces`` of that VRF whose address is inside it (at most
     ``SUBNET_INTERFACES_LIMIT``). Each address row says when it was last
     seen live; its MAC address and switch port only for a caller who has
-    MAC Tracking (``mac_visible``)."""
+    MAC Tracking (``mac_visible``). ``cloud_resources``: the cloud networks
+    and subnets that hold the range (``include_cloud``; never for a scoped
+    caller or in a named VRF)."""
     if group_id is not None and group_id <= 0:
         raise HTTPException(status_code=400, detail="Invalid inventory group id")
     vrf = vrf.strip()
@@ -583,6 +593,10 @@ async def ipam_subnet_detail_api(
     view = await subnet_scope(request)
     if view is not None and not view.has_subnet(subnet, vrf):
         filters.update(group_ids=frozenset(), allocation_scope=("1 = 0", ()), reservations=False)
+    if view is not None:
+        # Cloud subnets belong to no inventory group or tenant: a scoped
+        # caller reads none, as in the overview (``_read_overview``).
+        include_cloud = False
     mac_visible = await sees_mac_tracking(request)
     try:
         detail = await db.get_ipam_subnet_detail(

@@ -129,7 +129,9 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     address. ``in_vpn`` is whether the site advertises the
     subnet into the VPN (``None`` when the snapshot does not say). A host
     listed with a DNS name (an FSx or service endpoint) also has
-    ``dns_names``, lower case.
+    ``dns_names``, lower case. A VLAN has ``vpn_nat_subnet``: the range it
+    is advertised into the VPN as under Meraki VPN subnet translation
+    (``""`` when none).
     """
     nodes = [n for n in snapshot.get("nodes") or [] if isinstance(n, dict)]
     gateways = site_gateways(nodes)
@@ -169,9 +171,18 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         def advertised(cidr: str, known: dict[str, bool] = in_vpn) -> bool | None:
             return known.get(cidr) if known else None
 
+        # A VLAN's "VPN NAT subnet" (Meraki VPN subnet translation): the
+        # range the VPN carries for it in its place. By name: older
+        # snapshots have no such column. Path Mode reads the translation
+        # from the appliance's forwarding block, so the translated range
+        # gets no entry of its own here.
+        vlan_columns = _table(sections, "VLANs")[0]
         for row in _rows(sections, "VLANs"):
             cidr = _cidr(_cell(row, 2))
             add(cidr, gateway, site["id"], "vlan", f"VLAN {_cell(row, 0)} {_cell(row, 1)}", advertised(cidr))
+            entry = entries.get((cidr, gateway))
+            if entry is not None and entry["kind"] == "vlan":
+                entry["vpn_nat_subnet"] = _cidr(_named(row, vlan_columns, "VPN NAT subnet"))
         # A Cato site: the cloud routes every range of every site. When the
         # site's configuration was read, ``configured`` says whether a range
         # is one of its configured ranges (IPAM lists only those).

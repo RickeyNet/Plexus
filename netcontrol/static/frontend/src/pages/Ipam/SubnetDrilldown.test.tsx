@@ -88,12 +88,12 @@ function snap(id: number, capturedAt: string, pct: number): IpamUtilizationSnaps
   };
 }
 
-function drilldown(vrf = ''): string {
+function drilldown(vrf = '', detail: IpamSubnetDetail = DETAIL): string {
   return renderToStaticMarkup(
     <SubnetDrilldown
       subnet="192.0.2.0/24"
       vrf={vrf}
-      detail={DETAIL}
+      detail={detail}
       isLoading={false}
       loadError={null}
       onRefresh={() => {}}
@@ -128,6 +128,14 @@ describe('SubnetDrilldown address rows', () => {
 
   it('has a Utilization trend section', () => {
     expect(drilldown()).toContain('Utilization trend');
+  });
+
+  it('names the cloud resources that hold the range', () => {
+    expect(drilldown()).not.toContain('Cloud Resources');
+    const held = [{ provider: 'aws', resource_type: 'vpc', name: 'core', account_name: 'Example Account' }];
+    const html = drilldown('', { ...DETAIL, cloud_resources: held });
+    expect(html).toContain('Cloud Resources');
+    expect(html).toContain('AWS VPC core (Example Account)');
   });
 
   it('names the VRF it lists under the subnet', () => {

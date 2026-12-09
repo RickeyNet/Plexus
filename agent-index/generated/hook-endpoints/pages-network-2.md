@@ -4,6 +4,33 @@
 
 Modules imported mostly by `pages-network` files (part 2 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/meraki.ts
+
+- `topologyExportUrl`: `/api/topology/export.html` (link) → `netcontrol/routes/meraki_topology.py:export_topology_html_api` · used by `pages/Topology/Topology.tsx`
+- `useMerakiNodeDetails`: `GET /api/sources/nodes` → `netcontrol/routes/meraki_topology.py:get_meraki_node_api` · used by `pages/Topology/MerakiDetails.tsx`, `pages/Topology/NodeDetails.tsx`
+- `useMerakiSubnets`: `GET /api/sources/subnets` → `netcontrol/routes/meraki_topology.py:list_meraki_subnets_api` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
+- `usePathTrace`: `GET /api/topology/path` → `netcontrol/routes/meraki_topology.py:topology_path_api` · used by `pages/Topology/PathTracePanel.tsx`
+- `usePathAppSuggestions`: `GET /api/topology/path/apps` → `netcontrol/routes/meraki_topology.py:topology_path_apps_api` · used by `pages/Topology/Topology.tsx`
+- `reachabilityFileUrl`: `/api/topology/reachability` (link) → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
+- `useReachability`: `GET /api/topology/reachability` → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
+- `useSummarize`: `POST /api/topology/summarize` → `netcontrol/routes/meraki_topology.py:topology_summarize_api` · used by `pages/Topology/Summarize.tsx`
+- `useTopologyDeepSearch`: `GET /api/topology/search/deep` → `netcontrol/routes/meraki_topology.py:topology_deep_search_api` · used by `pages/Topology/Topology.tsx`
+- `useMerakiOrgs`: `GET /api/sources` → `netcontrol/routes/meraki_topology.py:list_meraki_orgs_api` · used by `pages/Topology/AddSourceDialog.tsx`, `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
+- `useTopologySources`: `GET /api/topology/sources` → `netcontrol/routes/meraki_topology.py:list_topology_sources_api` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Topology/ImportDevicesStep.tsx`, `pages/Topology/Reachability.tsx` (+3)
+- `useSourceSchedule`: `GET /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:get_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
+- `useUpdateSourceSchedule`: `PUT /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:update_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
+- `useMerakiSnapshots`: `GET /api/sources/snapshots` → `netcontrol/routes/meraki_topology.py:list_meraki_snapshots_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useSnapshotWarnings`: `GET /api/sources/snapshots/{snapshotId}/warnings` → `netcontrol/routes/meraki_topology.py:get_meraki_snapshot_warnings_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useMerakiBuildJob`: `GET /api/sources/builds/{jobId}` → `netcontrol/routes/meraki_topology.py:get_meraki_build_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
+- `useCreateMerakiOrg`: `POST /api/sources` → `netcontrol/routes/meraki_topology.py:create_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
+- `useUpdateMerakiOrg`: `PUT /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:update_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
+- `useDeleteMerakiOrg`: `DELETE /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useValidateMerakiOrg`: `POST /api/sources/{id}/validate` → `netcontrol/routes/meraki_topology.py:validate_meraki_org_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
+- `useStartMerakiBuild`: `POST /api/sources/{id}/build` → `netcontrol/routes/meraki_topology.py:build_meraki_topology_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
+- `useStartInventoryCollection`: `POST /api/topology/inventory/collect` → `netcontrol/routes/inventory_collection.py:collect_inventory_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useBuildMerakiSample`: `POST /api/sources/sample` → `netcontrol/routes/meraki_topology.py:build_sample_topology_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useDeleteMerakiSnapshot`: `DELETE /api/sources/snapshots/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_snapshot_api` · used by `pages/Topology/SourcesModal.tsx`
+
 ## netcontrol/static/frontend/src/api/networkObjects.ts
 
 - `useVrfs`: `GET /api/ipam/vrfs` → `netcontrol/routes/network_objects.py:list_vrfs` · used by `pages/Inventory/HostModal.tsx`, `pages/Ipam/VrfsTab.tsx`, `pages/Routing/RoutingModals.tsx` (+1)
@@ -47,39 +74,3 @@ Modules imported mostly by `pages-network` files (part 2 of 3). Each exported `s
 
 - `useOpnsenseRules`: `GET /api/opnsense/hosts/{hostId}/rules` → `netcontrol/routes/opnsense_rules.py:get_host_rules` · used by `pages/Topology/OpnsenseRulesTab.tsx`
 - `useOpnsenseRulesDiff`: `GET /api/opnsense/hosts/{hostId}/rules/diff` → `netcontrol/routes/opnsense_rules.py:get_host_rules_diff` · used by `pages/Topology/OpnsenseRulesTab.tsx`
-
-## netcontrol/static/frontend/src/api/routing.ts
-
-- `useAutonomousSystems`: `GET /api/routing/autonomous-systems` → `netcontrol/routes/routing.py:list_autonomous_systems` · used by `pages/Routing/AutonomousSystemsTab.tsx`, `pages/Routing/RoutingParts.tsx`
-- `useAutonomousSystem`: `GET /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:get_autonomous_system` · used by `pages/Routing/AutonomousSystemsTab.tsx`
-- `useRoutingInstances`: `GET /api/routing/instances` → `netcontrol/routes/routing.py:list_routing_instances` · used by `pages/DeviceDetail/BgpIntentSection.tsx`, `pages/Routing/InstancesTab.tsx`, `pages/Routing/RoutingModals.tsx`
-- `useRoutingInstance`: `GET /api/routing/instances/{id}` → `netcontrol/routes/routing.py:get_routing_instance` · used by `pages/Routing/InstancesTab.tsx`
-- `useBgpPeerGroups`: `GET /api/routing/peer-groups` → `netcontrol/routes/routing.py:list_bgp_peer_groups` · used by `pages/Routing/PeeringsTab.tsx`, `pages/Routing/RoutingModals.tsx`
-- `useBgpPeerings`: `GET /api/routing/peerings` → `netcontrol/routes/routing.py:list_bgp_peerings` · used by `pages/DeviceDetail/BgpIntentSection.tsx`, `pages/Routing/PeeringsTab.tsx`
-- `useBgpPeering`: `GET /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:get_bgp_peering` · used by `pages/Routing/PeeringsTab.tsx`
-- `useRoutingCompliance`: `GET /api/routing/compliance` → `netcontrol/routes/routing.py:compliance` · used by `pages/DeviceDetail/BgpIntentSection.tsx`, `pages/Routing/ComplianceTab.tsx`
-- `useRoutingSuggestions`: `GET /api/routing/suggestions` → `netcontrol/routes/routing.py:suggestions` · used by `pages/Routing/SuggestDialog.tsx`
-- `useCreateAutonomousSystem`: `POST /api/routing/autonomous-systems` → `netcontrol/routes/routing.py:create_autonomous_system`; `PUT /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:update_autonomous_system`; `DELETE /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:delete_autonomous_system` · used by `pages/Routing/RoutingModals.tsx`
-- `useUpdateAutonomousSystem`: `POST /api/routing/autonomous-systems` → `netcontrol/routes/routing.py:create_autonomous_system`; `PUT /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:update_autonomous_system`; `DELETE /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:delete_autonomous_system` · used by `pages/Routing/RoutingModals.tsx`
-- `useDeleteAutonomousSystem`: `POST /api/routing/autonomous-systems` → `netcontrol/routes/routing.py:create_autonomous_system`; `PUT /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:update_autonomous_system`; `DELETE /api/routing/autonomous-systems/{id}` → `netcontrol/routes/routing.py:delete_autonomous_system` · used by `pages/Routing/AutonomousSystemsTab.tsx`
-- `useCreateRoutingInstance`: `POST /api/routing/instances` → `netcontrol/routes/routing.py:create_routing_instance`; `PUT /api/routing/instances/{id}` → `netcontrol/routes/routing.py:update_routing_instance`; `DELETE /api/routing/instances/{id}` → `netcontrol/routes/routing.py:delete_routing_instance` · used by `pages/Routing/RoutingModals.tsx`
-- `useUpdateRoutingInstance`: `POST /api/routing/instances` → `netcontrol/routes/routing.py:create_routing_instance`; `PUT /api/routing/instances/{id}` → `netcontrol/routes/routing.py:update_routing_instance`; `DELETE /api/routing/instances/{id}` → `netcontrol/routes/routing.py:delete_routing_instance` · used by `pages/Routing/RoutingModals.tsx`
-- `useDeleteRoutingInstance`: `POST /api/routing/instances` → `netcontrol/routes/routing.py:create_routing_instance`; `PUT /api/routing/instances/{id}` → `netcontrol/routes/routing.py:update_routing_instance`; `DELETE /api/routing/instances/{id}` → `netcontrol/routes/routing.py:delete_routing_instance` · used by `pages/Routing/InstancesTab.tsx`
-- `useCreatePeerGroup`: `POST /api/routing/peer-groups` → `netcontrol/routes/routing.py:create_bgp_peer_group`; `PUT /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:update_bgp_peer_group`; `DELETE /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:delete_bgp_peer_group` · used by `pages/Routing/RoutingModals.tsx`
-- `useUpdatePeerGroup`: `POST /api/routing/peer-groups` → `netcontrol/routes/routing.py:create_bgp_peer_group`; `PUT /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:update_bgp_peer_group`; `DELETE /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:delete_bgp_peer_group` · used by `pages/Routing/RoutingModals.tsx`
-- `useDeletePeerGroup`: `POST /api/routing/peer-groups` → `netcontrol/routes/routing.py:create_bgp_peer_group`; `PUT /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:update_bgp_peer_group`; `DELETE /api/routing/peer-groups/{id}` → `netcontrol/routes/routing.py:delete_bgp_peer_group` · used by `pages/Routing/PeeringsTab.tsx`
-- `useCreatePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/RoutingModals.tsx`
-- `useUpdatePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/RoutingModals.tsx`
-- `useDeletePeering`: `POST /api/routing/peerings` → `netcontrol/routes/routing.py:create_bgp_peering`; `PUT /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:update_bgp_peering`; `DELETE /api/routing/peerings/{id}` → `netcontrol/routes/routing.py:delete_bgp_peering` · used by `pages/Routing/PeeringsTab.tsx`
-- `useAcceptSuggestions`: `POST /api/routing/suggestions/accept` → `netcontrol/routes/routing.py:accept_suggestions` · used by `pages/Routing/SuggestDialog.tsx`
-
-## netcontrol/static/frontend/src/api/sourceImport.ts
-
-- `useImportableDevices`: `GET /api/sources/{orgRef}/importable-devices` → `netcontrol/routes/source_import.py:importable_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
-- `useImportSourceDevices`: `POST /api/sources/{orgRef}/import-devices` → `netcontrol/routes/source_import.py:import_devices_api` · used by `pages/Topology/ImportDevicesStep.tsx`
-
-## netcontrol/static/frontend/src/api/toolHistory.ts
-
-- `useToolHistory`: `GET /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:list_tool_history` · used by `pages/Topology/HistoryMenu.tsx`
-- `useRecordToolHistory`: `POST /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:record_tool_history` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
-- `useDeleteToolHistory`: `DELETE /api/topology/history/{kind}` → `netcontrol/routes/tool_history.py:clear_tool_history`; `DELETE /api/topology/history/{kind}/{id}` → `netcontrol/routes/tool_history.py:delete_tool_history` · used by `pages/Topology/HistoryMenu.tsx`

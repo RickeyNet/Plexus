@@ -47,6 +47,14 @@ Tables:
                              wireless_controllers, wireless_ap_samples, wireless_ap_transitions (migration 0162)
     dhcp_pools             - DHCP pool size, use and alert level per pool, with dhcp_pool_samples (migration 0163)
     ipam_subnet_alerts     - the fill alert level of each IPAM subnet and VRF in alert (migration 0178)
+    ipam_reach_rules       - whether a range is routed or local, for every site or one site (migration 0182)
+    geo_ap_placements      - Wi-Fi access points on floor plans (AP planner): position, planned and observed
+                             radios; floors gain a size, georeferenced corners and a vendor_ref (migration 0183);
+                             needs_review (migration 0184)
+    geo_ap_sources         - the Meraki networks imported into a site by the AP planner, their Sync and
+                             auto-sync settings and last outcome (migration 0184)
+    geo_ap_alerts          - the open "access points need a location" alert of a site (AP planner;
+                             migration 0184)
     synthetic_probes       - scheduled HTTP/TCP/DNS/ICMP checks, with synthetic_probe_results and
                              synthetic_probe_daily (migration 0155)
     tls_certificates       - certificate inventory: the certificate on each checked port of an inventory host
@@ -2806,6 +2814,23 @@ CREATE TABLE IF NOT EXISTS ipam_subnet_alerts (
     PRIMARY KEY (subnet, vrf_name)
 );
 
+-- 0182: IPAM reach rules (netcontrol/ipam_reach.py, routes/db/ipam_reach.py):
+-- whether a range is routed across the network or stays local at a site,
+-- for the sources that do not report it. site_key '' is every site.
+CREATE TABLE IF NOT EXISTS ipam_reach_rules (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    subnet          TEXT    NOT NULL,
+    site_key        TEXT    NOT NULL DEFAULT '',
+    site_label      TEXT    NOT NULL DEFAULT '',
+    reach           TEXT    NOT NULL,
+    note            TEXT    NOT NULL DEFAULT '',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    updated_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT '',
+    updated_at      TEXT    NOT NULL DEFAULT '',
+    UNIQUE (subnet, site_key)
+);
+
 -- 0028: per-user inventory group ordering
 CREATE TABLE IF NOT EXISTS user_inventory_group_order (
     user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -3995,6 +4020,7 @@ from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
+from routes.db.ipam_reach import *  # noqa: E402,F403
 from routes.db.jobs import *  # noqa: E402,F403
 from routes.db.lab import *  # noqa: E402,F403
 from routes.db.mac_tracking import *  # noqa: E402,F403

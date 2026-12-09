@@ -48,6 +48,7 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 
 - `DELETE /api/ipam/aggregates/{aggregate_id}` → `delete_aggregate` (admin_router) · deps: `require_admin`
 - `DELETE /api/ipam/namespaces/{namespace_id}` → `delete_namespace` (admin_router) · deps: `require_admin`
+- `DELETE /api/ipam/reach-rules/{rule_id}` → `delete_reach_rule` (admin_router) · deps: `require_admin`
 - `DELETE /api/ipam/rirs/{rir_id}` → `delete_rir` (admin_router) · deps: `require_admin`
 - `DELETE /api/ipam/route-targets/{rt_id}` → `delete_route_target` (admin_router) · deps: `require_admin`
 - `DELETE /api/ipam/vlan-groups/{vlan_group_id}` → `delete_vlan_group` (admin_router) · deps: `require_admin`
@@ -57,6 +58,8 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `GET /api/ipam/namespaces/{namespace_id}` → `get_namespace` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/namespaces` → `list_namespaces` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/next-prefix` → `next_prefix` · deps: `require_auth`, `require_feature('ipam')`
+- `GET /api/ipam/reach-rules/sites` → `list_reach_rule_sites` · deps: `require_auth`, `require_feature('ipam')`
+- `GET /api/ipam/reach-rules` → `list_reach_rules` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/rirs/{rir_id}` → `get_rir` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/rirs` → `list_rirs` · deps: `require_auth`, `require_feature('ipam')`
 - `GET /api/ipam/route-targets/{rt_id}` → `get_route_target` · deps: `require_auth`, `require_feature('ipam')`
@@ -68,12 +71,14 @@ Inventory, device models, hardware, IPAM, DHCP, geolocation, routing (part 2 of 
 - `POST /api/ipam/aggregates` → `create_aggregate` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/namespaces` → `create_namespace` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/next-prefix` → `define_next_prefix` (admin_router) · deps: `require_admin`
+- `POST /api/ipam/reach-rules` → `create_reach_rule` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/rirs` → `create_rir` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/route-targets` → `create_route_target` (admin_router) · deps: `require_admin`
 - `POST /api/ipam/vlan-groups` → `create_vlan_group` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/aggregates/{aggregate_id}` → `update_aggregate` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/namespaces/{namespace_id}` → `update_namespace` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/prefixes/{prefix_id}/namespace` → `set_prefix_namespace` (admin_router) · deps: `require_admin`
+- `PUT /api/ipam/reach-rules/{rule_id}` → `update_reach_rule` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/rirs/{rir_id}` → `update_rir` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/route-targets/{rt_id}` → `update_route_target` (admin_router) · deps: `require_admin`
 - `PUT /api/ipam/vlan-groups/{vlan_group_id}` → `update_vlan_group` (admin_router) · deps: `require_admin`

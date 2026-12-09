@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
+import type { IpamCloudRange, IpamOverlapSide, IpamRangeGroup } from '@/api/ipam';
+
 import {
+  cloudRangesOfSubnet,
+  cloudRangeText,
+  cloudSubnetUse,
   connectionAuthConfig,
   addressSighting,
   driftBadgeClass,
@@ -10,8 +15,17 @@ import {
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
+  overlapKindBadge,
   overlapsOfSubnet,
+  pairExplanation,
+  pairKind,
+  cloudResourceLabel,
   providerLabel,
+  rangeGroupExplanation,
+  rangeGroupsOfSubnet,
+  reachHolderCount,
+  reachSplit,
+  sideReachText,
   searchSubnets,
   subnetCapacity,
   usedByCounts,
@@ -80,6 +94,17 @@ describe('providerLabel', () => {
     expect(providerLabel('aws')).toBe('AWS');
     expect(providerLabel('other')).toBe('other');
     expect(providerLabel(undefined)).toBe('');
+  });
+});
+
+describe('cloudResourceLabel', () => {
+  it('names the provider, the kind of resource, its name and its account', () => {
+    expect(
+      cloudResourceLabel({ provider: 'aws', resource_type: 'vpc', name: 'core', account_name: 'Example Account' }),
+    ).toBe('AWS VPC core (Example Account)');
+    expect(cloudResourceLabel({ provider: 'azure', resource_type: 'vnet', name: 'hub' })).toBe('Azure VNet hub');
+    expect(cloudResourceLabel({ provider: 'gcp', resource_type: 'subnet', name: 'db' })).toBe('GCP subnet db');
+    expect(cloudResourceLabel({})).toBe('Cloud');
   });
 });
 
@@ -278,6 +303,135 @@ describe('overlapsOfSubnet', () => {
   it('keeps every pair without a subnet and none for a subnet in no pair', () => {
     expect(overlapsOfSubnet(pairs, null)).toBe(pairs);
     expect(overlapsOfSubnet(pairs, '2001:db8::/32')).toEqual([]);
+  });
+});
+
+describe('range groups and reach', () => {
+  const owner = (name: string, reach: IpamOverlapSide['reach'], extra: Partial<IpamOverlapSide> = {}): IpamOverlapSide => ({
+    subnet: '198.51.100.0/24',
+    owner: name,
+    source: 'topology',
+    provider: 'meraki',
+    name: 'VLAN 10 Data',
+    reach,
+    reach_source: reach === 'unknown' ? '' : 'discovered',
+    ...extra,
+  });
+  const group = (kind: IpamRangeGroup['kind'], owners: IpamOverlapSide[], subnet = '198.51.100.0/24'): IpamRangeGroup => ({
+    subnet,
+    kind,
+    owner_count: owners.length,
+    reach_counts: {
+      routed: owners.filter((o) => o.reach === 'routed').length,
+      local: owners.filter((o) => o.reach === 'local').length,
+      nat: owners.filter((o) => o.reach === 'nat').length,
+      unknown: owners.filter((o) => o.reach === 'unknown').length,
+    },
+    owners,
+    owners_truncated: 0,
+  });
+
+  it('keeps the group of a subnet, or every group', () => {
+    const groups = [group('shared_local', []), group('vpn_conflict', [], '203.0.113.0/24')];
+    expect(rangeGroupsOfSubnet(groups, '203.0.113.0/24')).toEqual([groups[1]]);
+    expect(rangeGroupsOfSubnet(groups, null)).toBe(groups);
+    expect(rangeGroupsOfSubnet(groups, '192.0.2.0/24')).toEqual([]);
+  });
+
+  it('says how the holders of a range reach it', () => {
+    expect(reachSplit({ routed: 2, local: 38, nat: 0, unknown: 0 })).toBe('local at 38 · routed at 2');
+    expect(reachSplit({ nat: 1, unknown: 3 })).toBe('VPN NAT at 1 · unknown at 3');
+    expect(reachSplit(undefined)).toBe('');
+    expect(reachHolderCount({ routed: 2, local: 38, nat: 1, unknown: 0 })).toBe(41);
+    expect(reachHolderCount(undefined)).toBe(0);
+  });
+
+  it('colours a VPN conflict red, a shadowed range or an overlap yellow, a shared local range neutral', () => {
+    expect(overlapKindBadge('vpn_conflict')).toBe('badge-danger');
+    expect(overlapKindBadge('shadowed')).toBe('badge-warning');
+    expect(overlapKindBadge('overlap')).toBe('badge-warning');
+    expect(overlapKindBadge('shared_local')).toBe('badge-secondary');
+  });
+
+  it('explains each kind of group by its holders', () => {
+    const shadowed = group('shadowed', [owner('Branch-07', 'routed'), owner('Branch-01', 'local')]);
+    expect(rangeGroupExplanation(shadowed)).toBe(
+      "Advertised into the VPN at Branch-07; sites that keep it local can't reach it there.",
+    );
+    const conflict = group('vpn_conflict', ['A', 'B', 'C', 'D', 'E'].map((n) => owner(`Branch-${n}`, 'routed')));
+    expect(rangeGroupExplanation(conflict)).toBe(
+      'Advertised into the VPN at Branch-A, Branch-B, Branch-C and 2 more: traffic for it reaches only one of them.',
+    );
+    const unknown = group('overlap', [owner('Branch-01', 'unknown'), owner('Branch-02', 'local')]);
+    expect(rangeGroupExplanation(unknown)).toBe('Whether Branch-01 advertises it into the VPN is not known.');
+    expect(rangeGroupExplanation(group('shared_local', [owner('Branch-01', 'local')]))).toMatch(/site template/);
+  });
+
+  it("names each side's reach, a rule's and a translated range", () => {
+    expect(sideReachText(owner('Branch-01', 'routed'))).toBe('in VPN');
+    expect(sideReachText(owner('Branch-01', 'local', { reach_source: 'rule' }))).toBe('local (reach rule)');
+    expect(sideReachText(owner('Branch-01', 'nat', { nat_subnet: '203.0.113.0/24' }))).toBe('VPN NAT as 203.0.113.0/24');
+    expect(sideReachText(owner('Branch-01', 'unknown'))).toBe('reach unknown');
+    expect(sideReachText(owner('Branch-01', 'routed', { rule_disagrees: true }))).toBe(
+      'in VPN · a reach rule says otherwise',
+    );
+    // A server from before reach: only in_vpn.
+    expect(sideReachText({ subnet: '192.0.2.0/24', owner: 'A', source: 'topology', in_vpn: true })).toBe('in VPN');
+    expect(sideReachText({ subnet: '192.0.2.0/24', owner: 'A', source: 'topology', in_vpn: null })).toBe('');
+  });
+
+  it('gives a nested pair its kind, from vpn_conflict on an older server', () => {
+    const a = owner('Branch-01', 'routed');
+    const b = owner('Branch-02', 'local', { subnet: '198.51.100.0/25' });
+    expect(pairKind({ relation: 'contains', kind: 'shadowed', vpn_conflict: false, a, b })).toBe('shadowed');
+    expect(pairKind({ relation: 'contains', vpn_conflict: true, a, b })).toBe('vpn_conflict');
+    expect(pairKind({ relation: 'same', vpn_conflict: false, a, b })).toBe('overlap');
+    expect(pairExplanation({ relation: 'contains', kind: 'shadowed', vpn_conflict: false, a, b })).toMatch(/kept local/);
+  });
+});
+
+describe('ranges inside cloud networks', () => {
+  const side = (subnet: string, owner: string, extra: Partial<IpamOverlapSide> = {}): IpamOverlapSide => ({
+    subnet,
+    owner,
+    source: 'topology',
+    provider: 'cato',
+    name: '',
+    ...extra,
+  });
+  const vnet = side('198.51.100.0/24', 'hub (Example Sub)', { source: 'cloud', provider: 'azure', name: 'vnet' });
+  const vpc = side('192.0.2.0/24', 'core', { source: 'cloud', provider: 'aws', name: 'vpc' });
+  const app = { subnet: '198.51.100.0/26', name: 'app' };
+  const inVnet: IpamCloudRange = { kind: 'cloud_network', site: side('198.51.100.0/26', 'Site A'), network: vnet, cloud_subnet: app };
+  const unused: IpamCloudRange = { kind: 'cloud_space', site: side('192.0.2.128/26', 'Branch-01'), network: vpc, cloud_subnet: null };
+
+  it("says why a range in a VPC or VNet is not a finding, in the provider's words", () => {
+    expect(cloudRangeText(inVnet)).toBe('at Site A sits in VNet hub (Example Sub) · cloud subnet app');
+    expect(cloudRangeText(unused)).toBe(
+      'at Branch-01 lies in the address space of VPC core; no subnet of it uses these addresses',
+    );
+    // A cloud subnet that is not the range itself, one without a name, or none.
+    const wide = { ...inVnet, site: side('198.51.100.0/24', 'Site A') };
+    expect(cloudRangeText(wide)).toBe('at Site A sits in VNet hub (Example Sub) · cloud subnet app (198.51.100.0/26)');
+    expect(cloudRangeText({ ...wide, cloud_subnet: { subnet: '198.51.100.0/26', name: '' } })).toBe(
+      'at Site A sits in VNet hub (Example Sub) · cloud subnet 198.51.100.0/26',
+    );
+    expect(cloudRangeText({ ...inVnet, cloud_subnet: null })).toBe('at Site A sits in VNet hub (Example Sub)');
+  });
+
+  it('names the cloud subnet a finding uses the addresses of', () => {
+    expect(cloudSubnetUse(app, vnet)).toBe('Uses the addresses of cloud subnet app (198.51.100.0/26) of VNet hub (Example Sub).');
+    expect(cloudSubnetUse({ subnet: '192.0.2.0/26', name: '' })).toBe('Uses the addresses of cloud subnet 192.0.2.0/26.');
+    expect(cloudSubnetUse(null, vnet)).toBe('');
+    expect(cloudSubnetUse(undefined)).toBe('');
+  });
+
+  it("keeps a subnet's entries by the site's range or the network's", () => {
+    const entries = [inVnet, unused];
+    expect(cloudRangesOfSubnet(entries, null)).toBe(entries);
+    expect(cloudRangesOfSubnet(entries, '198.51.100.0/26')).toEqual([inVnet]);
+    expect(cloudRangesOfSubnet(entries, '192.0.2.0/24')).toEqual([unused]);
+    expect(cloudRangesOfSubnet(entries, '203.0.113.0/24')).toEqual([]);
   });
 });
 

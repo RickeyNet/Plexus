@@ -56,6 +56,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
 - `ipam_forecast.py`: Subnet utilization forecast: when a subnet's percent reaches a target.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates: the limits and rules, with no I/O.
+- `ipam_reach.py`: The reach of a range a site holds: routed across the network, local to the site, or translated (VPN NAT) into the VPN under another range.
 - `ipam_scope.py`: The Sync Scope of an external IPAM source: which part of the provider a sync pulls, and which addresses a scoped source covers.
 - `ipam_snapshots.py`: IPAM utilization snapshots on a schedule, the forecast of a subnet, and subnet fill alerts.
 - `ipsec_health.py`: Cisco IPsec tunnel state read by the monitoring poll over SNMP.

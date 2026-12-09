@@ -1314,3 +1314,109 @@ def test_api_azure_sample_and_sources(api):
     prod = sources[f"azure:{account['id']}"]
     assert (prod["status"], prod["can_collect"], prod["enabled"]) == ("never", True, True)
     assert "hunter2" not in api.get("/api/topology/sources").text
+
+
+def test_api_ipam_reads_every_address_space_of_a_sample_vnet(api, monkeypatch):
+    """IPAM reads every address space of a VNet, not only the first. In the
+    second space of prod-vnet, a branch range on the subnet batch is a
+    finding naming it; one in address space no subnet uses is not."""
+    import netcontrol.routes.ipam as ipam_routes
+
+    assert api.post("/api/sources/sample?provider=azure").status_code == 201
+    site = {"org_ref": 7, "org_name": "Example Org", "provider": "meraki", "site_id": "N_1", "site_name": "Branch 1"}
+    rows = [
+        {**site, "cidr": "10.233.0.0/25", "kind": "vlan", "name": "VLAN 5 Data", "in_vpn": True},
+        {**site, "cidr": "10.233.64.0/24", "kind": "vlan", "name": "VLAN 6 Guest", "in_vpn": True},
+        # A LAN outside every VNet: the branch does not sit in prod-vnet.
+        {**site, "cidr": "192.0.2.0/26", "kind": "vlan", "name": "VLAN 10 Voice", "in_vpn": True},
+    ]
+
+    async def topology() -> list[dict]:
+        return rows
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", topology)
+    body = api.get("/api/ipam/overview").json()
+    [pair] = [p for p in body["overlaps"] if p["b"]["subnet"] == "10.233.0.0/25"]
+    assert pair["a"]["subnet"] == "10.233.0.0/16" and pair["kind"] == "overlap"
+    assert pair["cloud_subnet"] == {"subnet": "10.233.0.0/24", "name": "batch"}
+    assert [(e["kind"], e["network"]["subnet"], e["site"]["subnet"]) for e in body["cloud_ranges"]] == [
+        ("cloud_space", "10.233.0.0/16", "10.233.64.0/24")
+    ]
+    # Every address space of the VNet and every prefix of its subnet batch
+    # is a row of the subnet list, the IPv6 ones included.
+    listed = {s["subnet"]: s["used_by"] for s in body["subnets"]}
+    for cidr in ("10.231.0.0/16", "10.233.0.0/16", "2001:db8:231::/48", "10.233.0.0/24", "2001:db8:231:10::/64"):
+        assert listed[cidr] == ["Azure"], cidr
+
+
+def test_api_ipam_matches_a_range_to_the_network_of_its_own_provider(api, monkeypatch):
+    """With the AWS, the Azure and the GCP sample loaded together, a branch
+    range is compared with the VPC or VNet that holds it and with that
+    network's own subnets: never with a subnet or the address space of
+    another provider's network. A GCP network has no range of its own: it
+    holds the ranges of its subnets (the secondary ranges too), so a branch
+    range on one of them is a finding and one beside them is compared with
+    no network."""
+    import netcontrol.routes.ipam as ipam_routes
+    from netcontrol.integrations.gcp import sample as gcp_sample
+
+    for provider in ("aws", "azure", "gcp"):
+        assert api.post(f"/api/sources/sample?provider={provider}").status_code == 201
+    site = {"org_ref": 7, "org_name": "Example Org", "provider": "meraki", "site_id": "N_1", "site_name": "Branch 1"}
+    rows = [
+        # On the subnet core-pods-a of prod-core-vpc (AWS).
+        {**site, "cidr": "10.201.5.0/24", "kind": "vlan", "name": "VLAN 5 Data", "in_vpn": True},
+        # On the subnet batch of prod-vnet (Azure).
+        {**site, "cidr": "10.233.0.0/25", "kind": "vlan", "name": "VLAN 6 Batch", "in_vpn": True},
+        # In address space no subnet uses, one range in each network.
+        {**site, "cidr": "10.201.64.0/24", "kind": "vlan", "name": "VLAN 7 Guest", "in_vpn": True},
+        {**site, "cidr": "10.233.64.0/24", "kind": "vlan", "name": "VLAN 8 Lab", "in_vpn": True},
+        # On the subnet app of prod-vpc (GCP), on its secondary range pods, and
+        # beside that network's subnets.
+        {**site, "cidr": "10.241.10.0/25", "kind": "vlan", "name": "VLAN 9 App", "in_vpn": True},
+        {**site, "cidr": "10.241.130.0/24", "kind": "vlan", "name": "VLAN 12 Pods", "in_vpn": True},
+        {**site, "cidr": "10.241.64.0/24", "kind": "vlan", "name": "VLAN 11 Test", "in_vpn": True},
+        # A LAN outside every VPC and VNet: the branch sits in neither.
+        {**site, "cidr": "192.0.2.0/26", "kind": "vlan", "name": "VLAN 10 Voice", "in_vpn": True},
+    ]
+
+    async def topology() -> list[dict]:
+        return rows
+
+    monkeypatch.setattr(ipam_routes, "topology_subnets", topology)
+    body = api.get("/api/ipam/overview").json()
+    vpc, vnet = "cloud:aws:aws:vpc:vpc-0c0re00001", f"cloud:azure:azure:vnet:{PROD}"
+    gcp_vpc = f"cloud:gcp:gcp:vpc:{gcp_sample.PROD}"
+    findings = [
+        (p["a"]["provider"], p["a"]["owner_key"], p["a"]["subnet"], p["b"]["subnet"], p["cloud_subnet"])
+        for p in body["overlaps"]
+    ]
+    assert findings == [
+        ("aws", vpc, "10.201.0.0/16", "10.201.5.0/24", {"subnet": "10.201.0.0/20", "name": "core-pods-a"}),
+        ("azure", vnet, "10.233.0.0/16", "10.233.0.0/25", {"subnet": "10.233.0.0/24", "name": "batch"}),
+        ("gcp", gcp_vpc, "10.241.10.0/24", "10.241.10.0/25", {"subnet": "10.241.10.0/24", "name": "app"}),
+        ("gcp", gcp_vpc, "10.241.128.0/20", "10.241.130.0/24", {"subnet": "10.241.128.0/20", "name": "app"}),
+    ]
+    unused = [
+        (e["kind"], e["network"]["provider"], e["network"]["owner_key"], e["network"]["subnet"], e["site"]["subnet"])
+        for e in body["cloud_ranges"]
+    ]
+    assert unused == [
+        ("cloud_space", "aws", vpc, "10.201.0.0/16", "10.201.64.0/24"),
+        ("cloud_space", "azure", vnet, "10.233.0.0/16", "10.233.64.0/24"),
+    ]
+    assert body["range_groups"] == []
+    summary = body["summary"]
+    assert (summary["overlap_count"], summary["cloud_range_count"]) == (4, 2)
+    # The subnets of prod-vpc and the branch ranges among them are listed,
+    # each with its own holder; the range beside the subnets is no finding,
+    # and the secondary range and the IPv6 range of a subnet are listed too.
+    listed = {s["subnet"]: (s["used_by"], s["overlap_count"]) for s in body["subnets"]}
+    assert listed["10.241.10.0/24"] == (["GCP"], 1)
+    assert listed["10.241.10.0/25"] == (["Meraki"], 1)
+    assert listed["10.241.130.0/24"] == (["Meraki"], 1)
+    assert listed["10.241.64.0/24"] == (["Meraki"], 0)
+    assert listed["10.241.128.0/20"] == (["GCP"], 1)
+    assert listed["2001:db8:241:20::/64"] == (["GCP"], 0)
+    # Each provider's subnets keep their own provider beside the other two.
+    assert listed["10.201.0.0/20"][0] == ["AWS"] and listed["10.233.0.0/24"][0] == ["Azure"]

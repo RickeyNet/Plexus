@@ -120,6 +120,19 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 - Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
 - Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+25)
 
+## `ipam_reach_rules`
+
+- Created in: base schema, 0182_ipam_reach_rules
+- Queries (5):
+  - `routes/db/ipam_reach.py`: `create_ipam_reach_rule`, `delete_ipam_reach_rule`, `get_ipam_reach_rule`, `list_ipam_reach_rules`, `update_ipam_reach_rule`
+- Callers (5):
+  - `netcontrol/routes/ipam.py:_read_overview` uses `list_ipam_reach_rules`
+  - `netcontrol/routes/ipam_model.py:create_reach_rule` uses `create_ipam_reach_rule` · `POST /api/ipam/reach-rules` ← `api/ipamReach.ts:useCreateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:delete_reach_rule` uses `delete_ipam_reach_rule` · `DELETE /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useDeleteReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:list_reach_rules` uses `list_ipam_reach_rules` · `GET /api/ipam/reach-rules` ← `api/ipamReach.ts:useReachRules` (used by `pages/Ipam/ReachRulesTab.tsx`)
+  - `netcontrol/routes/ipam_model.py:update_reach_rule` uses `get_ipam_reach_rule`, `update_ipam_reach_rule` · `PUT /api/ipam/reach-rules/{rule_id}` ← `api/ipamReach.ts:useUpdateReachRule` (used by `pages/Ipam/ReachRulesTab.tsx`)
+- Candidate tests: `tests/test_ipam_reach_rules.py`
+
 ## `ipam_reconciliation_diffs`
 
 - Created in: base schema, 0023_add_ipam_reconciliation
@@ -141,22 +154,3 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `mark_reconciliation_diff_resolved`
   - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `create_reconciliation_run`, `finalize_reconciliation_run`
 - Candidate tests: `tests/test_ipam_reconciliation.py`
-
-## `ipam_reservations`
-
-- Created in: base schema, 0018_add_ipam_sync_tables
-- Queries (8):
-  - `routes/db/ipam.py`: `_occupied_ips_for_subnet`, `capture_subnet_utilization`, `create_ipam_reservation`, `delete_ipam_reservation`, `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_reservations`, `snapshot_subnet_utilization`
-- Callers (11):
-  - `netcontrol/chatops/commands.py:_ip` uses `get_ipam_subnet_detail`
-  - `netcontrol/ipam_snapshots.py:run_snapshot_pass` uses `capture_subnet_utilization`
-  - `netcontrol/routes/ipam.py:_read_overview` uses `get_ipam_overview`
-  - `netcontrol/routes/ipam.py:create_ipam_reservation_api` uses `create_ipam_reservation` · `POST /api/ipam/subnets/{subnet:path}/reservations` ← `api/ipam.ts:useCreateIpamReservation`
-  - `netcontrol/routes/ipam.py:delete_ipam_reservation_api` uses `delete_ipam_reservation` · `DELETE /api/ipam/reservations/{reservation_id}` ← `api/ipam.ts:useDeleteIpamReservation`
-  - `netcontrol/routes/ipam.py:ipam_address_context_api` uses `get_ipam_overview` · `GET /api/ipam/address/{ip}` ← `api/deviceDetail.ts:useIpamAddressContext`
-  - `netcontrol/routes/ipam.py:ipam_reservations_api` uses `list_ipam_reservations` · `GET /api/ipam/subnets/{subnet:path}/reservations`
-  - `netcontrol/routes/ipam.py:ipam_subnet_detail_api` uses `get_ipam_subnet_detail` · `GET /api/ipam/subnets/{subnet:path}` ← `api/ipam.ts:useIpamSubnetDetail`
-  - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
-  - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam_history.py`, `tests/test_ipam.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+8)

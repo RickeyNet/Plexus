@@ -13,10 +13,11 @@ import json
 import os
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from netcontrol import ipam_reach
 from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
 from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
@@ -410,79 +411,493 @@ _CLOUD_CONTAINER_TYPES = ("vpc", "vnet")
 # (a route's destination, a rule of a security group or a network ACL) only
 # refers to addresses and is never listed.
 _CLOUD_SUBNET_TYPES = (*_CLOUD_CONTAINER_TYPES, "subnet")
+# Per provider, the metadata key of a cloud subnet that names its network and
+# the resource UID prefix of that network. The overlap check tells a range in
+# a subnet of these networks from one in their unused address space.
+_CLOUD_NETWORK_OF_SUBNET = {
+    "aws": ("vpc_id", "aws:vpc:"),
+    "azure": ("vnet_id", "azure:vnet:"),
+    "gcp": ("network_id", "gcp:vpc:"),
+}
+# Providers whose networks have no range of their own: the ranges of a
+# network are those of its subnets, so each subnet range is held by its
+# network in the overlap check. A GCP legacy network (a range, no subnets)
+# is compared as it is, like a VPC without subnets before it.
+_CLOUD_SUBNETS_HOLD_RANGES = ("gcp",)
+# The metadata keys of a cloud network or subnet that hold its ranges beside
+# its ``cidr`` (``_cloud_ranges``): a list of ranges, a list of
+# ``{"name", "cidr"}`` or one range.
+_CLOUD_RANGE_KEYS = (
+    "address_prefixes",
+    "cidr_blocks",
+    "ipv6_cidr_blocks",
+    "ipv6_cidrs",
+    "secondary_ranges",
+    "ipv6_cidr",
+)
 # Topology subnet kinds that are address space a site owns. Static routes and
 # the subnets behind a VPN peer are routes to someone else's space and are
 # listed but not checked for overlaps (a hub's summary route legitimately
-# covers its spokes' VLANs).
-_TOPOLOGY_OWNED_KINDS = ("vlan", "lan", "svi", "range", "pool", "subnet")
+# covers its spokes' VLANs). ``vpn_nat``: the range a Meraki VLAN is
+# advertised into the VPN as (VPN subnet translation).
+_TOPOLOGY_OWNED_KINDS = ("vlan", "lan", "svi", "range", "pool", "subnet", "vpn_nat")
+# Owned kinds that are no LAN of the site: a VPN address pool and the range a
+# VLAN is advertised into the VPN as. Whether a site sits in a cloud network
+# is decided by its LAN ranges alone.
+_NOT_LAN_KINDS = ("pool", "vpn_nat")
 _VLAN_IN_NAME = re.compile(r"\bVLAN (\d+)\b")
 _PREVIEW = 3
+# The nested pairs the overview lists (the range groups are not capped).
 OVERLAP_LIMIT = 500
+# The owners a range group lists; ``owners_truncated`` counts the rest.
+RANGE_GROUP_OWNER_LIMIT = 200
+# The owners of a range group, the ones that make it a finding first.
+_OWNER_ORDER = {
+    ipam_reach.REACH_ROUTED: 0,
+    ipam_reach.REACH_UNKNOWN: 1,
+    ipam_reach.REACH_NAT: 2,
+    ipam_reach.REACH_LOCAL: 3,
+}
 
 
-def find_subnet_overlaps(entries: list[dict], limit: int = OVERLAP_LIMIT) -> tuple[list[dict], int, int]:
-    """Pairs of ranges with different owners that overlap: the same network,
-    or one inside the other.
+def _known_in_vpn(current: bool | None, other: Any) -> bool | None:
+    """The VPN participation of a range one owner lists twice (a VLAN and
+    its switch SVI): a known value wins over none, advertised over not."""
+    if other is None:
+        return current
+    return bool(other) if current is None else current or bool(other)
+
+
+def _network_of(raw: Any) -> _Network | None:
+    try:
+        return ipaddress.ip_network(str(raw or "").strip(), strict=False)
+    except ValueError:
+        return None
+
+
+def _canonical_network(raw: Any) -> str:
+    net = _network_of(raw)
+    return str(net) if net is not None else ""
+
+
+def _inside(inner: _Network, outer: _Network) -> bool:
+    """``inner`` lies inside ``outer`` (or is it); never across IP versions."""
+    return inner.version == outer.version and inner.subnet_of(outer)
+
+
+def _cloud_metadata(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``metadata_json`` of a cloud resource row as a dict (``{}`` when unreadable)."""
+    raw = row.get("metadata_json")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        value = json.loads(str(raw or "{}"))
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _cloud_ranges(cidr: str, metadata: Mapping[str, Any]) -> list[str]:
+    """The ranges of a cloud network or subnet, each once, its ``cidr``
+    first, then the others its metadata lists: ``address_prefixes`` of an
+    Azure VNet or subnet (IPv4 and IPv6), ``cidr_blocks`` and
+    ``ipv6_cidr_blocks`` of an AWS VPC, ``ipv6_cidrs`` of an AWS subnet,
+    the ``cidr`` of each of the ``secondary_ranges`` of a GCP subnet and its
+    ``ipv6_cidr``. The subnet list, the known subnets and the overlap check
+    all read these, so a range is listed where it is checked."""
+    candidates: list[Any] = [cidr]
+    for key in _CLOUD_RANGE_KEYS:
+        listed = metadata.get(key)
+        if isinstance(listed, list):
+            candidates.extend(item.get("cidr") if isinstance(item, dict) else item for item in listed)
+        elif isinstance(listed, str):
+            candidates.append(listed)
+    found: dict[str, None] = {}
+    for raw in candidates:
+        net = _network_of(raw)
+        if net is not None and net.prefixlen > 0:
+            found[str(net)] = None
+    return list(found)
+
+
+def _cloud_held_ranges(
+    ranges: Iterable[str], owner: str, name: str, account: str, provider: str, resource_type: str
+) -> list[dict[str, Any]]:
+    """The overlap check entries (``find_subnet_overlaps``) of the ranges a
+    cloud network holds: ``owner`` its owner key, ``name`` its name,
+    ``account`` the name of its cloud account, ``resource_type`` what it is
+    (``vpc``, ``vnet``)."""
+    return [
+        {
+            "cidr": cidr,
+            "owner": owner,
+            "label": f"{name} ({account})" if account else name,
+            "source": "cloud",
+            "provider": provider,
+            "name": resource_type,
+            "in_vpn": None,
+        }
+        for cidr in ranges
+    ]
+
+
+def _cloud_network_uid(provider: str, metadata: Mapping[str, Any]) -> str:
+    """The resource UID of the network a cloud subnet belongs to, as the
+    collectors build it (``aws:vpc:<vpc_id>``, ``azure:vnet:<vnet_id>``,
+    ``gcp:vpc:<network_id>``); ``""`` when it names none or its provider is not in
+    ``_CLOUD_NETWORK_OF_SUBNET``."""
+    key, prefix = _CLOUD_NETWORK_OF_SUBNET.get(provider, ("", ""))
+    network_id = str(metadata.get(key) or "") if key else ""
+    return f"{prefix}{network_id}" if network_id else ""
+
+
+class _CloudNetworks:
+    """The cloud networks (VPCs, VNets) of the overlap check by owner key,
+    each with its ranges and its subnets, and the ranges every owner holds
+    (``held``; ``lans``: its LAN ranges), to tell a range in one of a
+    network's subnets from one in its unused address space and from a site
+    that sits in the network."""
+
+    def __init__(
+        self,
+        networks: Mapping[str, Mapping[str, Any]],
+        lans: Mapping[str, list[_Network]],
+        held: Mapping[str, list[_Network]],
+    ) -> None:
+        self._ranges: dict[str, PrefixIndex[_Network]] = {}
+        self._subnets: dict[str, list[tuple[_Network, dict[str, str]]]] = {}
+        self._holding: dict[str, PrefixIndex[dict[str, str]]] = {}
+        for key, network in networks.items():
+            ranges = [net for net in map(_network_of, network.get("ranges") or ()) if net is not None]
+            subnets: list[tuple[_Network, dict[str, str]]] = []
+            for item in network.get("subnets") or ():
+                net = _network_of(item.get("subnet"))
+                if net is not None:
+                    subnets.append((net, {"subnet": str(net), "name": str(item.get("name") or "")}))
+            subnets.sort(key=lambda s: (s[0].version, int(s[0].network_address), s[0].prefixlen))
+            self._ranges[key] = PrefixIndex((net, net) for net in ranges)
+            self._subnets[key] = subnets
+            self._holding[key] = PrefixIndex(subnets)
+        self._lans = lans
+        self._held = held
+        self._sits: dict[tuple[str, str], bool] = {}
+        self._sites_in: dict[str, list[_Network]] = {}
+
+    def __contains__(self, owner_key: object) -> bool:
+        return owner_key in self._ranges
+
+    def sits_in(self, owner_key: str, network: str) -> bool:
+        """Every LAN range ``owner_key`` holds lies inside a range of
+        ``network``, and it holds at least one."""
+        key = (owner_key, network)
+        if key not in self._sits:
+            lans = self._lans.get(owner_key) or []
+            ranges = self._ranges[network]
+            self._sits[key] = bool(lans) and all(ranges.match(lan) is not None for lan in lans)
+        return self._sits[key]
+
+    def subnet_at(self, network: str, net: _Network) -> dict[str, str] | None:
+        """The subnet of ``network`` (``subnet``, ``name``) that holds
+        ``net``, the most specific; else the first inside it; ``None`` when
+        none of its subnets uses these addresses."""
+        holder = self._holding[network].match(net)
+        if holder is not None:
+            return holder
+        return next((item for sub, item in self._subnets[network] if _inside(sub, net)), None)
+
+    def covered(self, network: str, net: _Network) -> bool:
+        """A site that sits in ``network`` holds a range that overlaps
+        ``net``: it stands for the network there, so the range is compared
+        with that site's, not with the network's address space."""
+        if network not in self._sites_in:
+            self._sites_in[network] = [
+                held
+                for owner, ranges in self._held.items()
+                if owner not in self._ranges and self.sits_in(owner, network)
+                for held in ranges
+            ]
+        return any(_inside(held, net) or _inside(net, held) for held in self._sites_in[network])
+
+
+def _settle_cloud_group(
+    held: list[dict[str, Any]],
+    net: _Network,
+    cloud: _CloudNetworks,
+    record: Callable[[str, dict[str, Any], dict[str, Any], dict[str, str] | None], None],
+) -> tuple[list[dict[str, Any]], dict[str, str] | None]:
+    """The holders of one exact range (``net``, in group order) that make a
+    finding with each other, and the cloud subnet whose addresses the range
+    uses (``None``: none).
+
+    A cloud network (VPC, VNet) among them is left out when a site that sits
+    in it holds the range too (the site stands for it; a site stands for one
+    network only, so two networks holding the range still conflict), or,
+    when it is the only network: when a site that sits in it holds a range
+    that overlaps this one elsewhere (``_CloudNetworks.covered``), or when
+    none of its subnets uses the range (address space only). Each site that
+    sits in a network left out is recorded as ``cloud_network``, each site
+    beside a network that holds the range as address space only as
+    ``cloud_space``."""
+    containers = [side for side in held if side["owner_key"] in cloud]
+    if not containers:
+        return held, None
+    sites = [side for side in held if side["owner_key"] not in cloud]
+    dropped: set[str] = set()
+    standing_in: set[str] = set()
+    cloud_subnet: dict[str, str] | None = None
+    for network in containers:
+        key = network["owner_key"]
+        used = cloud.subnet_at(key, net)
+        inside = [site for site in sites if cloud.sits_in(site["owner_key"], key)]
+        stand_in = next((site for site in inside if site["owner_key"] not in standing_in), None)
+        if stand_in is not None:
+            standing_in.add(stand_in["owner_key"])
+            dropped.add(key)
+            for site in inside:
+                record(ipam_reach.CLOUD_RANGE_NETWORK, site, network, used)
+        elif len(containers) > 1:
+            # Another network holds the range too: a finding between them.
+            continue
+        elif cloud.covered(key, net):
+            dropped.add(key)
+        elif used is not None:
+            cloud_subnet = used
+        else:
+            for site in sites:
+                record(ipam_reach.CLOUD_RANGE_SPACE, site, network, None)
+            dropped.add(key)
+    return [side for side in held if side["owner_key"] not in dropped], cloud_subnet
+
+
+def find_subnet_overlaps(
+    entries: list[dict],
+    limit: int = OVERLAP_LIMIT,
+    reach_rules: Iterable[Mapping[str, Any]] = (),
+    cloud_networks: Mapping[str, Mapping[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """The ranges owners hold that overlap another owner's range, classified
+    by the reach of each side (``netcontrol.ipam_reach``).
 
     Each entry is ``{"cidr", "owner", "label", "source", "provider", "name",
-    "in_vpn"}``; ``owner`` identifies who holds the range (a site, a VPC), so
-    the same range listed twice by one site (its VLAN and the switch SVI) is
-    not a pair. Returns the first ``limit`` pairs, the total count, and how
-    many pairs have both sides advertised into a VPN, which is when two sites
-    sharing a range breaks routing.
+    "in_vpn", "nat_subnet", "kind"}``; ``owner`` is the owner key (a site of a
+    Topology collection, a VPC), so the same range listed twice by one owner
+    (its VLAN and the switch SVI) is one side, ``nat_subnet`` the range a
+    VLAN is advertised into the VPN as, ``kind`` the topology kind of the
+    range (a ``pool`` or ``vpn_nat`` range is no LAN of its site). A side's
+    reach is what the platform reports, else what a rule of ``reach_rules``
+    sets (``ipam_reach.resolve_reach``).
+
+    ``cloud_networks`` names the cloud networks (VPCs, VNets) among the
+    owners: owner key -> ``{"ranges": [cidr, ...], "subnets": [{"subnet",
+    "name"}, ...]}``, its ranges (``entries`` lists each of them too) and the
+    subnets carved out of them. A site's range inside a network's range, or
+    the same range, is then a finding only when the site does not sit in the
+    network (some LAN range it holds lies outside the network's ranges, or
+    it holds none) and the range overlaps a subnet of the network: the pair
+    or group carries that ``cloud_subnet`` (``subnet``, ``name``: the one
+    that holds the range, else the first inside it). The others are listed
+    in ``cloud_ranges``, except a range that overlaps a range of a site
+    that sits in the network: that site stands for the network, so the two
+    sites' ranges are compared instead. A site never stands for another
+    site, and two networks, or a site's range that holds a network's,
+    compare as before.
+
+    Returns:
+
+    - ``range_groups``: each exact range two or more owners hold, once
+      (``subnet``, ``kind``, ``owner_count``, ``reach_counts``, the first
+      ``RANGE_GROUP_OWNER_LIMIT`` ``owners``, routed first,
+      ``owners_truncated`` and ``cloud_subnet``), VPN conflicts first, then
+      shadowed, overlap, shared local, then by address. A network a site
+      that holds the range sits in is no holder (the site stands for it).
+    - ``overlaps``: ranges inside another owner's range (``relation``
+      "contains", ``a`` holds ``b``) that are a finding (two local sides are
+      not), each with its ``kind``, ``vpn_conflict`` and ``cloud_subnet``;
+      the first ``limit``, VPN conflicts, then shadowed, then overlaps, by
+      address.
+    - ``cloud_ranges``: each site range in a cloud network that is not a
+      finding (``kind`` ``ipam_reach.CLOUD_RANGE_NETWORK`` when the site sits
+      in the network, ``CLOUD_RANGE_SPACE`` when none of its subnets uses
+      the range; ``site`` and ``network`` sides, ``cloud_subnet`` or
+      ``None``), by address.
+    - The counts: ``overlap_count`` (findings: the groups that are not
+      shared local and every nested pair, before the limit),
+      ``vpn_overlap_count``, ``shadowed_overlap_count``,
+      ``shared_local_count`` (shared local groups) and ``cloud_range_count``
+      (not findings).
+    - Per range: ``subnet_reach_counts`` (the reach of its distinct owners)
+      and ``subnet_overlap_counts`` (the findings listed that it is part of,
+      a group once).
     """
-    nets: list[tuple[int, int, int, int, dict]] = []
-    seen: dict[tuple[str, str], dict] = {}
+    rules = list(reach_rules)
+    owned: dict[tuple[str, str], dict[str, Any]] = {}
+    networks: dict[str, _Network] = {}
+    # The ranges of each owner, and its LAN ranges, for whether a site sits
+    # in a cloud network.
+    held_ranges: dict[str, list[_Network]] = {}
+    lans: dict[str, list[_Network]] = {}
     for entry in entries:
-        try:
-            net = ipaddress.ip_network(str(entry.get("cidr") or "").strip(), strict=False)
-        except ValueError:
-            continue
-        if net.prefixlen == 0:
+        net = _network_of(entry.get("cidr"))
+        if net is None or net.prefixlen == 0:
             continue
         key = (str(net), str(entry.get("owner") or ""))
-        if key in seen:
-            if entry.get("in_vpn"):
-                seen[key]["in_vpn"] = True
+        held_ranges.setdefault(key[1], []).append(net)
+        if str(entry.get("kind") or "") not in _NOT_LAN_KINDS:
+            lans.setdefault(key[1], []).append(net)
+        nat_subnet = _canonical_network(entry.get("nat_subnet"))
+        found = owned.get(key)
+        if found is not None:
+            found["in_vpn"] = _known_in_vpn(found["in_vpn"], entry.get("in_vpn"))
+            found["nat_subnet"] = found["nat_subnet"] or nat_subnet
             continue
-        side = {
-            "subnet": str(net),
+        networks[key[0]] = net
+        owned[key] = {
+            "subnet": key[0],
             "owner": str(entry.get("label") or entry.get("owner") or ""),
             "source": str(entry.get("source") or ""),
             "provider": str(entry.get("provider") or ""),
             "name": str(entry.get("name") or ""),
-            "in_vpn": entry.get("in_vpn"),
-            "_owner": key[1],
+            "in_vpn": _known_in_vpn(None, entry.get("in_vpn")),
+            "owner_key": key[1],
+            "nat_subnet": nat_subnet,
         }
-        seen[key] = side
-        nets.append((net.version, int(net.network_address), int(net.broadcast_address), net.prefixlen, side))
-    # Sorted by start address then by size (largest first), a range overlaps
-    # exactly the earlier ranges whose end has not been passed; CIDR blocks
-    # never partially overlap, so each pair is "same" or "contains".
-    nets.sort(key=lambda t: (t[0], t[1], t[3]))
-    active: list[tuple[int, int, int, int, dict]] = []
-    pairs: list[dict] = []
-    total = vpn_total = 0
+    cloud = _CloudNetworks(cloud_networks or {}, lans, held_ranges)
+
+    by_subnet: dict[str, list[dict[str, Any]]] = {}
+    for side in owned.values():
+        reach = ipam_reach.resolve_reach(side["subnet"], side["owner_key"], side["in_vpn"], side["nat_subnet"], rules)
+        side.update(
+            reach=reach["reach"],
+            reach_source=reach["reach_source"],
+            nat_subnet=reach["nat_subnet"],
+            rule_disagrees=reach["rule_disagrees"],
+        )
+        by_subnet.setdefault(side["subnet"], []).append(side)
+
+    def address(subnet: str) -> tuple[int, int, int]:
+        net = networks[subnet]
+        return (net.version, int(net.network_address), net.prefixlen)
+
+    # Site ranges in a cloud network that are not findings.
+    cloud_ranges: list[dict[str, Any]] = []
+
+    def record(kind: str, site: dict[str, Any], network: dict[str, Any], cloud_subnet: dict[str, str] | None) -> None:
+        cloud_ranges.append({"kind": kind, "site": site, "network": network, "cloud_subnet": cloud_subnet})
+
+    # The same range held by several owners: one group, not a pair per two owners.
+    groups: list[dict[str, Any]] = []
+    for subnet, held in by_subnet.items():
+        if len(held) < 2:
+            continue
+        ordered = sorted(held, key=lambda s: (_OWNER_ORDER.get(s["reach"], 9), s["owner"].lower(), s["owner_key"]))
+        ordered, group_subnet = _settle_cloud_group(ordered, networks[subnet], cloud, record)
+        if len(ordered) < 2:
+            continue
+        reaches = [side["reach"] for side in ordered]
+        groups.append(
+            {
+                "subnet": subnet,
+                "kind": ipam_reach.group_kind(reaches),
+                "owner_count": len(ordered),
+                "reach_counts": ipam_reach.reach_counts(reaches),
+                "owners": ordered[:RANGE_GROUP_OWNER_LIMIT],
+                "owners_truncated": max(0, len(ordered) - RANGE_GROUP_OWNER_LIMIT),
+                "cloud_subnet": group_subnet,
+            }
+        )
+    groups.sort(key=lambda g: (ipam_reach.overlap_rank(g["kind"]), address(g["subnet"])))
+
+    # A range inside another owner's range. Sorted by start address then by
+    # size (largest first), a range overlaps exactly the earlier ranges whose
+    # end has not been passed; CIDR blocks never partially overlap, so an
+    # earlier range of another length holds the current one.
+    nets = sorted(
+        (
+            (net.version, int(net.network_address), net.prefixlen, int(net.broadcast_address), side)
+            for side in owned.values()
+            for net in (networks[side["subnet"]],)
+        ),
+        key=lambda t: t[:3],
+    )
+    active: list[tuple[int, int, int, int, dict[str, Any]]] = []
+    pairs: list[dict[str, Any]] = []
+    # (network, range, site) of each site range already set against a cloud network.
+    in_cloud: set[tuple[str, str, str]] = set()
     for current in nets:
-        version, start, _end, prefixlen, side = current
-        active = [a for a in active if a[0] == version and a[2] >= start]
-        for other in active:
-            if other[4]["_owner"] == side["_owner"]:
+        version, start, prefixlen, _end, side = current
+        active = [a for a in active if a[0] == version and a[3] >= start]
+        for _version, _start, other_len, _other_end, other in active:
+            if other_len == prefixlen or other["owner_key"] == side["owner_key"]:
                 continue
-            total += 1
-            vpn_conflict = bool(other[4]["in_vpn"]) and bool(side["in_vpn"])
-            vpn_total += int(vpn_conflict)
-            if len(pairs) < limit:
-                pairs.append(
-                    {
-                        "relation": "same" if other[3] == prefixlen else "contains",
-                        "vpn_conflict": vpn_conflict,
-                        "a": {k: v for k, v in other[4].items() if k != "_owner"},
-                        "b": {k: v for k, v in side.items() if k != "_owner"},
-                    }
-                )
+            cloud_subnet: dict[str, str] | None = None
+            if other["owner_key"] in cloud and side["owner_key"] not in cloud:
+                # A site's range inside a cloud network's address space.
+                mark = (other["owner_key"], side["subnet"], side["owner_key"])
+                if mark in in_cloud:
+                    continue
+                in_cloud.add(mark)
+                cloud_subnet = cloud.subnet_at(other["owner_key"], networks[side["subnet"]])
+                if cloud.sits_in(side["owner_key"], other["owner_key"]):
+                    record(ipam_reach.CLOUD_RANGE_NETWORK, side, other, cloud_subnet)
+                    continue
+                if cloud.covered(other["owner_key"], networks[side["subnet"]]):
+                    # Compared with the range of a site in the network instead.
+                    continue
+                if cloud_subnet is None:
+                    record(ipam_reach.CLOUD_RANGE_SPACE, side, other, None)
+                    continue
+            kind = ipam_reach.pair_kind(other["reach"], side["reach"])
+            if kind is None:
+                continue
+            pairs.append(
+                {
+                    "relation": "contains",
+                    "kind": kind,
+                    "vpn_conflict": kind == ipam_reach.OVERLAP_VPN_CONFLICT,
+                    "a": other,
+                    "b": side,
+                    "cloud_subnet": cloud_subnet,
+                }
+            )
         active.append(current)
-    return pairs, total, vpn_total
+    # Stable: by kind, each kind by address. The limit never drops a more
+    # serious pair while a lesser one is listed.
+    pairs.sort(key=lambda pair: ipam_reach.overlap_rank(pair["kind"]))
+    listed = pairs[:limit]
+    cloud_ranges.sort(
+        key=lambda item: (
+            address(item["site"]["subnet"]),
+            item["site"]["owner"].lower(),
+            item["network"]["owner"].lower(),
+            address(item["network"]["subnet"]),
+        )
+    )
+
+    findings = [g for g in groups if g["kind"] != ipam_reach.OVERLAP_SHARED_LOCAL]
+    subnet_overlap_counts: dict[str, int] = {}
+    for group in findings:
+        subnet_overlap_counts[group["subnet"]] = subnet_overlap_counts.get(group["subnet"], 0) + 1
+    for pair in listed:
+        for sn in (pair["a"]["subnet"], pair["b"]["subnet"]):
+            subnet_overlap_counts[sn] = subnet_overlap_counts.get(sn, 0) + 1
+
+    def tally(kind: str) -> int:
+        return sum(1 for g in groups if g["kind"] == kind) + sum(1 for p in pairs if p["kind"] == kind)
+
+    return {
+        "range_groups": groups,
+        "overlaps": listed,
+        "cloud_ranges": cloud_ranges,
+        "overlap_count": len(findings) + len(pairs),
+        "vpn_overlap_count": tally(ipam_reach.OVERLAP_VPN_CONFLICT),
+        "shadowed_overlap_count": tally(ipam_reach.OVERLAP_SHADOWED),
+        "shared_local_count": len(groups) - len(findings),
+        "cloud_range_count": len(cloud_ranges),
+        "subnet_reach_counts": {
+            subnet: ipam_reach.reach_counts(side["reach"] for side in held) for subnet, held in by_subnet.items()
+        },
+        "subnet_overlap_counts": subnet_overlap_counts,
+    }
 
 
 async def get_ipam_overview(
@@ -497,6 +912,7 @@ async def get_ipam_overview(
     preview: int | None = _PREVIEW,
     include_inferred: bool = True,
     seen: bool = True,
+    reach_rules: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict:
     """Return a merged IPAM overview across inventory, cloud, external and
     topology sources.
@@ -521,11 +937,26 @@ async def get_ipam_overview(
     prefixes (alias ``p``) and allocations (alias ``a``) kept.
 
     ``topology_subnets`` are the rows of the topology subnet index (Meraki
-    VLANs, single LANs and SVIs, Cato and Appgate network ranges, the
+    VLANs, single LANs and SVIs, the ranges Meraki VLANs are advertised into
+    the VPN as (``vpn_nat``), Cato and Appgate network ranges, the
     connected subnets of FMC, Panorama and OPNsense firewalls and VPN address
     pools), each with
     ``org_ref``, ``org_name`` and ``provider``; ``None`` leaves topology out.
     They have no VRF and are keyed with vrf="", like cloud resources.
+
+    Overlaps (``find_subnet_overlaps``): the cloud networks (VPCs, VNets;
+    every range of one: an Azure VNet's address prefixes, an AWS VPC's CIDR
+    blocks) and the topology ranges sites own, each with its reach (routed,
+    local, VPN NAT, unknown: ``netcontrol.ipam_reach``); ``reach_rules``
+    (rule dicts as ``ipam_reach`` documents them) set the reach where the
+    platform reports none. ``range_groups`` lists each range several owners
+    hold once, ``overlaps`` the ranges inside another owner's range that are
+    a finding. A site range in a cloud network is a finding only when it
+    uses the addresses of a subnet of the network (an AWS subnet's
+    ``vpc_id``, an Azure subnet's ``vnet_id``) and the site does not sit in
+    the network; ``cloud_ranges`` lists the others (``summary.cloud_range_count``).
+    A subnet row without a VRF has ``reach_counts`` (its owners by reach)
+    and ``overlap_count`` (the findings it is part of).
 
     Of the cloud resources only networks (a VPC, a VNet) and their subnets
     are listed; each subnet names the ``cloud_providers``,
@@ -636,19 +1067,18 @@ async def get_ipam_overview(
         cloud_providers: dict[tuple[str, str], set[str]] = {}
         # Ranges checked for overlaps: cloud containers and owned topology subnets.
         owned_ranges: list[dict] = []
+        # Each cloud container by owner key: its ranges and its subnets, so the
+        # check tells a range in one of its subnets from one in its unused
+        # address space (find_subnet_overlaps).
+        cloud_networks: dict[str, dict[str, list]] = {}
 
         if include_cloud:
-            cursor = await db.execute(
-                """SELECT cr.cidr, cr.name, cr.provider, cr.resource_type, cr.resource_uid,
-                          a.name AS account_name
-                   FROM cloud_resources cr
-                   LEFT JOIN cloud_accounts a ON a.id = cr.account_id
-                   WHERE cr.cidr != '' AND cr.cidr IS NOT NULL
-                   ORDER BY cr.provider, cr.name"""
-            )
-            cloud_rows = rows_to_list(await cursor.fetchall())
+            cloud_rows = await _cloud_subnet_resources(db)
+            # (owner key of its network, ranges, name) of each cloud subnet.
+            subnets_of_networks: list[tuple[str, list[str], str]] = []
             for row in cloud_rows:
-                if str(row.get("resource_type") or "").lower() not in _CLOUD_SUBNET_TYPES:
+                resource_type = str(row.get("resource_type") or "").lower()
+                if resource_type not in _CLOUD_SUBNET_TYPES:
                     continue
                 cidr = str(row.get("cidr") or "").strip()
                 try:
@@ -656,28 +1086,42 @@ async def get_ipam_overview(
                     sn = str(net)
                 except ValueError:
                     continue
-                k = (sn, "")
-                cloud_keys.add(k)
-                subnet_cloud_count[k] = subnet_cloud_count.get(k, 0) + 1
                 name = str(row.get("name") or row.get("resource_uid") or "").strip()
-                if name:
-                    cloud_names.setdefault(k, []).append(name)
                 provider = str(row.get("provider") or "")
-                if provider:
-                    cloud_providers.setdefault(k, set()).add(provider)
-                if str(row.get("resource_type") or "").lower() in _CLOUD_CONTAINER_TYPES:
-                    account = str(row.get("account_name") or "")
-                    owned_ranges.append(
-                        {
-                            "cidr": sn,
-                            "owner": f"cloud:{provider}:{row.get('resource_uid') or name}",
-                            "label": f"{name} ({account})" if account else name,
-                            "source": "cloud",
-                            "provider": provider,
-                            "name": str(row.get("resource_type") or ""),
-                            "in_vpn": None,
-                        }
+                metadata = _cloud_metadata(row)
+                # Every range of the resource (an Azure VNet's address
+                # prefixes, an AWS VPC's CIDR blocks, a GCP subnet's secondary
+                # ranges, the IPv6 ranges), not only its first one: each is a
+                # row of the list and is checked for overlaps.
+                ranges = _cloud_ranges(sn, metadata)
+                for k in dict.fromkeys((r, "") for r in (sn, *ranges)):
+                    cloud_keys.add(k)
+                    subnet_cloud_count[k] = subnet_cloud_count.get(k, 0) + 1
+                    if name:
+                        cloud_names.setdefault(k, []).append(name)
+                    if provider:
+                        cloud_providers.setdefault(k, set()).add(provider)
+                account = str(row.get("account_name") or "")
+                if resource_type in _CLOUD_CONTAINER_TYPES:
+                    owner = ipam_reach.cloud_owner_key(provider, str(row.get("resource_uid") or name))
+                    if provider in _CLOUD_NETWORK_OF_SUBNET and provider not in _CLOUD_SUBNETS_HOLD_RANGES:
+                        cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
+                    owned_ranges.extend(
+                        _cloud_held_ranges(ranges, owner, name, account, provider, str(row.get("resource_type") or ""))
                     )
+                elif network_uid := _cloud_network_uid(provider, metadata):
+                    owner = ipam_reach.cloud_owner_key(provider, network_uid)
+                    subnets_of_networks.append((owner, ranges, name))
+                    if provider in _CLOUD_SUBNETS_HOLD_RANGES:
+                        # The network has no range of its own: it holds the
+                        # ranges of its subnets (a GCP subnet's primary and
+                        # secondary ranges).
+                        network_name = str(metadata.get("network_name") or network_uid.rsplit(":", 1)[-1])
+                        cloud_networks.setdefault(owner, {"ranges": [], "subnets": []})["ranges"].extend(ranges)
+                        owned_ranges.extend(_cloud_held_ranges(ranges, owner, network_name, account, provider, "vpc"))
+            for owner, ranges, name in subnets_of_networks:
+                if owner in cloud_networks:
+                    cloud_networks[owner]["subnets"].extend({"subnet": cidr_text, "name": name} for cidr_text in ranges)
 
         # ── 2b. Topology subnets (Meraki, Cato, FMC, Panorama; vrf="") ─────
         topology_keys: set[tuple[str, str]] = set()
@@ -715,23 +1159,22 @@ async def get_ipam_overview(
                 owned_ranges.append(
                     {
                         "cidr": sn,
-                        "owner": f"topology:{row.get('org_ref')}:{row.get('site_id')}",
+                        "owner": ipam_reach.topology_owner_key(row),
                         "label": site,
                         "source": "topology",
                         "provider": provider,
                         "name": name,
                         "in_vpn": row.get("in_vpn"),
+                        # A Meraki VLAN advertised into the VPN as another range.
+                        "nat_subnet": row.get("vpn_nat_subnet") or "",
+                        "kind": kind,
                     }
                 )
 
-        overlaps, overlap_total, vpn_overlap_total = find_subnet_overlaps(owned_ranges)
-        subnet_overlap_count: dict[str, int] = {}
-        for pair in overlaps:
-            for side in ("a", "b"):
-                sn = pair[side]["subnet"]
-                subnet_overlap_count[sn] = subnet_overlap_count.get(sn, 0) + 1
-            if pair["a"]["subnet"] == pair["b"]["subnet"]:
-                subnet_overlap_count[pair["a"]["subnet"]] -= 1
+        overlap_found = find_subnet_overlaps(owned_ranges, reach_rules=reach_rules or (), cloud_networks=cloud_networks)
+        subnet_overlap_count: dict[str, int] = overlap_found["subnet_overlap_counts"]
+        subnet_reach_counts: dict[str, dict[str, int]] = overlap_found["subnet_reach_counts"]
+        no_owners = ipam_reach.reach_counts(())
 
         # ── 3. External IPAM prefixes (carry their own VRF) ─────────────────
         external_keys: set[tuple[str, str]] = set()
@@ -961,6 +1404,8 @@ async def get_ipam_overview(
                     "topology_preview_truncated": len(topology_all) - len(topology_preview),
                     "topology_providers": sorted(topology_providers.get(k, set())),
                     "overlap_count": subnet_overlap_count.get(sn, 0) if vrf == "" else 0,
+                    # The owners (sites, VPCs) of exactly this range by reach.
+                    "reach_counts": {**no_owners, **(subnet_reach_counts.get(sn, {}) if vrf == "" else {})},
                     "external_prefix_count": subnet_ext_prefix_count.get(k, 0),
                     "external_providers": sorted(p for p in external_providers.get(k, set()) if p),
                     "external_allocation_count": subnet_ext_alloc_count.get(k, 0),
@@ -1009,8 +1454,14 @@ async def get_ipam_overview(
             "external_subnets": len(external_keys),
             "duplicate_ip_count": len(duplicates_out),
             "exact_source_overlap_count": len(exact_overlaps),
-            "overlap_count": overlap_total,
-            "vpn_overlap_count": vpn_overlap_total,
+            # Findings: range groups that are not shared local and nested pairs.
+            "overlap_count": overlap_found["overlap_count"],
+            "vpn_overlap_count": overlap_found["vpn_overlap_count"],
+            "shadowed_overlap_count": overlap_found["shadowed_overlap_count"],
+            # Ranges several sites hold, each keeping it local (not findings).
+            "shared_local_count": overlap_found["shared_local_count"],
+            # Site ranges in a VPC or VNet that are not findings (cloud_ranges).
+            "cloud_range_count": overlap_found["cloud_range_count"],
             "external_allocation_count": total_ext_allocs,
             "vrf_names": distinct_vrfs,
             "vrf_count": len(distinct_vrfs),
@@ -1026,12 +1477,35 @@ async def get_ipam_overview(
             "summary": summary,
             "subnets": subnets_out,
             "duplicate_ips": duplicates_out,
-            # Ranges held by two owners (sites, VPCs): the first OVERLAP_LIMIT
-            # pairs, VPN conflicts first; summary.overlap_count has the total.
-            "overlaps": sorted(overlaps, key=lambda pair: not pair["vpn_conflict"]),
+            # Each range several owners (sites, VPCs) hold, once, the findings first.
+            "range_groups": overlap_found["range_groups"],
+            # Ranges inside another owner's range: the first OVERLAP_LIMIT
+            # findings, VPN conflicts first; summary.overlap_count counts them
+            # with the range groups.
+            "overlaps": overlap_found["overlaps"],
+            # Site ranges in a VPC or VNet that are not findings: the site sits
+            # in the network, or no subnet of it uses the range.
+            "cloud_ranges": overlap_found["cloud_ranges"],
         }
     finally:
         await db.close()
+
+
+async def _cloud_subnet_resources(db: Any) -> list[dict]:
+    """The cloud networks and subnets that have a range
+    (``_CLOUD_SUBNET_TYPES``), by provider and name, each with its
+    ``account_name``: what the overview lists and the drill-down names."""
+    marks = ", ".join("?" * len(_CLOUD_SUBNET_TYPES))
+    cursor = await db.execute(
+        f"""SELECT cr.cidr, cr.name, cr.provider, cr.resource_type, cr.resource_uid, cr.metadata_json,
+                   a.name AS account_name
+            FROM cloud_resources cr
+            LEFT JOIN cloud_accounts a ON a.id = cr.account_id
+            WHERE cr.cidr != '' AND cr.cidr IS NOT NULL AND lower(cr.resource_type) IN ({marks})
+            ORDER BY cr.provider, cr.name""",  # nosec B608 - placeholders only
+        _CLOUD_SUBNET_TYPES,
+    )
+    return rows_to_list(await cursor.fetchall())
 
 
 async def get_ipam_subnet_detail(
@@ -1064,6 +1538,12 @@ async def get_ipam_subnet_detail(
     allocations (alias ``a``) kept; ``reservations=False`` leaves the
     reserved ranges out. Host and allocation rows carry their ``vrf_name``
     (the VRF their address history is kept under).
+
+    ``cloud_resources``: with ``include_cloud``, the cloud networks and
+    subnets (a VPC, a VNet, a subnet of one) that hold exactly this range,
+    as the overview counts them (``cloud_resource_count``): matched on
+    every range of the resource (``_cloud_ranges``), not only its ``cidr``.
+    Cloud resources have no VRF, so a named ``vrf`` has none.
 
     Addresses seen live (``SEEN_WINDOW_DAYS``): every address row gains
     ``last_seen``, ``seen_via``, ``mac_address`` and ``location`` (the switch
@@ -1364,10 +1844,28 @@ async def get_ipam_subnet_detail(
             if _in_vrf(r, vrf, "vrf")
         ]
 
+        # ── Cloud networks and subnets that hold exactly this range ─────────
+        # (keyed with vrf="" in the overview: none in a named VRF).
+        cloud_out: list[dict] = []
+        if include_cloud and not vrf:
+            for row in await _cloud_subnet_resources(db):
+                primary = _canonical_network(row.get("cidr"))
+                if not primary or net_str not in (primary, *_cloud_ranges(primary, _cloud_metadata(row))):
+                    continue
+                cloud_out.append(
+                    {
+                        "provider": str(row.get("provider") or ""),
+                        "name": str(row.get("name") or row.get("resource_uid") or "").strip(),
+                        "resource_type": str(row.get("resource_type") or "").lower(),
+                        "account_name": str(row.get("account_name") or ""),
+                    }
+                )
+
         return {
             "subnet": net_str,
             "summary": summary_out,
             "prefixes": prefixes_out,
+            "cloud_resources": cloud_out,
             "allocations": allocations_out,
             "reservations": reservations_out,
             "available_preview": available_preview,
@@ -1381,8 +1879,11 @@ async def list_ipam_known_subnets(topology_subnets: list[dict] | None) -> list[d
     ``get_ipam_overview`` lists by default, without their counts. The
     networks inventory devices have an interface address in and the network
     of a host address stored with its prefix (never a /32 or /128), the
-    cloud networks and their subnets, the ``topology_subnets`` rows (as for
-    the overview; ``None`` leaves topology out) and the prefixes of every
+    cloud networks and their subnets with every range of each
+    (``_cloud_ranges``: a VNet's other address prefixes, a VPC's secondary
+    CIDR blocks, a GCP subnet's secondary ranges, the IPv6 ranges), the
+    ``topology_subnets`` rows (as for the overview; ``None`` leaves topology
+    out) and the prefixes of every
     IPAM source, Plexus's own included. A subnet only guessed from host
     addresses (``inferred``) is not one.
 
@@ -1423,11 +1924,13 @@ async def list_ipam_known_subnets(topology_subnets: list[dict] | None) -> list[d
                 continue
             add(stated, row.get("vrf_name"), one_address=False)
         cursor = await db.execute(
-            "SELECT cidr, resource_type FROM cloud_resources WHERE cidr != '' AND cidr IS NOT NULL"
+            "SELECT cidr, resource_type, metadata_json FROM cloud_resources WHERE cidr != '' AND cidr IS NOT NULL"
         )
         for row in rows_to_list(await cursor.fetchall()):
             if str(row.get("resource_type") or "").lower() in _CLOUD_SUBNET_TYPES:
                 add(row.get("cidr"), "")
+                for extra in _cloud_ranges(str(row.get("cidr") or ""), _cloud_metadata(row)):
+                    add(extra, "")
         for row in topology_subnets or []:
             if isinstance(row, dict):
                 add(row.get("cidr"), "", one_address=False)

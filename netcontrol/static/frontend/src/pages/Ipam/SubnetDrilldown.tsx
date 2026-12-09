@@ -40,7 +40,7 @@ import { StatGrid, StatTile } from '@/components/StatTile';
 
 import { AddressHistoryModal } from './AddressHistoryModal';
 import { historyVrf, vrfLabel } from './addressHistory';
-import { addressSighting } from './helpers';
+import { addressSighting, cloudResourceLabel } from './helpers';
 import { UtilizationTrend } from './UtilizationTrend';
 
 /** Inline form buttons: Cancel then the primary action, right-aligned like a modal footer. */
@@ -80,7 +80,6 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
   const reservations = detail.reservations ?? [];
   const allocations = detail.allocations ?? [];
   const cloudResources = detail.cloud_resources ?? [];
-  const externalPrefixes = detail.external_prefixes ?? [];
   const availablePreview = detail.available_preview ?? [];
   const interfaces = detail.interfaces ?? [];
 
@@ -149,45 +148,20 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
 
       <UtilizationTrend subnet={detail.subnet || subnet} vrf={vrf ?? ''} />
 
-      {(externalPrefixes.length > 0 || cloudResources.length > 0) && (
-        <div style={{ display: 'grid', gap: '0.75rem' }}>
-          {externalPrefixes.length > 0 && (
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
-                External Prefix Context
-              </div>
-              <div
-                className="text-muted"
-                style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
-              >
-                {externalPrefixes.map((item, i) => (
-                  <div key={i}>
-                    {item.source_name || item.provider || 'External IPAM'}:{' '}
-                    {item.description || item.status || 'Tracked prefix'}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-          {cloudResources.length > 0 && (
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
-                Cloud Resources
-              </div>
-              <div
-                className="text-muted"
-                style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
-              >
-                {cloudResources.map((item, i) => (
-                  <div key={i}>
-                    {item.provider || 'cloud'}:{' '}
-                    {item.name || item.resource_type || 'resource'}
-                    {item.account_name ? ` (${item.account_name})` : ''}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
+      {/* The cloud networks and subnets that hold exactly this range. */}
+      {cloudResources.length > 0 && (
+        <div>
+          <div style={{ fontWeight: 600, marginBottom: '0.45rem' }}>
+            Cloud Resources
+          </div>
+          <div
+            className="text-muted"
+            style={{ display: 'grid', gap: '0.35rem', lineHeight: 1.45 }}
+          >
+            {cloudResources.map((item, i) => (
+              <div key={i}>{cloudResourceLabel(item)}</div>
+            ))}
+          </div>
         </div>
       )}
 

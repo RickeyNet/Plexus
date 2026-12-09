@@ -62,6 +62,7 @@ def test_rows_are_by_address_and_carry_the_prefix_records():
             "topology_providers": ["cato", "meraki"],
             "external_allocation_count": 4,
             "overlap_count": 1,
+            "reach_counts": {"routed": 2, "local": 38, "nat": 0, "unknown": 0},
             "tags": [{"id": 1, "name": "prod"}, {"id": 2, "name": "pci"}],
             "custom_fields": {"owner": "Network team", "zones": ["dmz", "lab"]},
         },
@@ -106,6 +107,9 @@ def test_rows_are_by_address_and_carry_the_prefix_records():
     assert row["Topology sites"] == "Branch-A (VLAN 10), Branch-B (VLAN 10)"
     assert row["Topology providers"] == "cato, meraki"
     assert (row["External allocations"], row["Overlaps"]) == (4, 1)
+    assert row["Reach"] == "local at 38, routed at 2"
+    # A subnet no site or VPC holds has no reach.
+    assert _column(rows, "Reach")[0] == ""
     assert row["Tags"] == "prod, pci"
     assert (row["Owner"], row["Zones"], row["Unset"]) == ("Network team", "dmz, lab", None)
     # The same range in a VRF takes only that VRF's record.
@@ -163,6 +167,9 @@ def test_summary_names_the_selection_and_the_counts():
                 "inventory_subnets": 6,
                 "overlap_count": 2,
                 "vpn_overlap_count": 1,
+                "shadowed_overlap_count": 1,
+                "shared_local_count": 7,
+                "cloud_range_count": 5,
                 "vrf_count": 3,
             },
             generated_at="2026-01-01 00:00:00",
@@ -178,6 +185,9 @@ def test_summary_names_the_selection_and_the_counts():
     assert (summary["Hosts in no known subnet"], summary["On-prem subnets"]) == (4, 6)
     assert (summary["Subnets in this export"], summary["Tracked hosts"], summary["VRFs"]) == (40, 12, 3)
     assert (summary["Overlapping ranges"], summary["Overlapping ranges both in a VPN"]) == (2, 1)
+    assert summary["Ranges advertised at one site, local at another"] == 1
+    assert summary["Shared local ranges (not findings)"] == 7
+    assert summary["Ranges inside cloud networks (not findings)"] == 5
     assert summary["External subnets"] == 0
     assert dict(summary_rows({}, generated_at="x", exported=0))["Inventory group"] == "All groups"
 
@@ -300,6 +310,9 @@ def test_export_lists_every_subnet_with_every_name(admin, address_space):
     assert users["Topology sites"] == ", ".join(f"Branch-{n} (VLAN 10 Users)" for n in range(1, 6))
     assert users["Topology providers"] == "meraki" and users["VLANs"] == "10"
     assert users["Used by"] == "Meraki"
+    # Five sites keep the same range local: a shared local range, no finding.
+    assert (users["Reach"], users["Overlaps"]) == ("local at 5", "0")
+    assert summary["Shared local ranges (not findings)"] == "1" and summary["Overlapping ranges"] == "0"
     overview = {s["subnet"]: s for s in admin.get("/api/ipam/overview").json()["subnets"]}
     assert len(overview["192.168.10.0/24"]["topology_sites_preview"]) == 3
     assert overview["192.168.10.0/24"]["topology_preview_truncated"] == 2

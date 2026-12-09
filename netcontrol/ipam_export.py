@@ -8,6 +8,9 @@ filter on that column finds the subnets of one source or of one alone.
 **Allocated** counts the inventory host addresses, **Seen** the addresses
 seen live (ARP, NDP, DHCP leases), **Unrecorded** those of them nothing
 records, and **In use** the union, on which **Utilization %** is based.
+**Overlaps** counts the overlap findings a subnet is part of, **Reach**
+says how the sites and VPCs that hold it reach it ("local at 38, routed
+at 2").
 ``summary_rows`` turns the overview's counts into Metric / Value rows. ``subnets_workbook``
 lays both out as tabs, **Subnets** then **Summary**, in the layout of every
 Plexus workbook (``netcontrol.xlsx``).
@@ -20,6 +23,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from netcontrol import xlsx
+from netcontrol.ipam_reach import reach_split_text
 
 # Names (cloud resources, sites, descriptions...) listed in one cell; the
 # cell then says how many more there are.
@@ -57,6 +61,7 @@ SUBNET_COLUMNS = (
     "Site",
     "External allocations",
     "Overlaps",
+    "Reach",
     "Tags",
 )
 SUMMARY_COLUMNS = ("Metric", "Value")
@@ -149,6 +154,7 @@ def subnet_rows(
                 _names(r.get("site") for r in held),
                 int(subnet.get("external_allocation_count") or 0),
                 int(subnet.get("overlap_count") or 0),
+                reach_split_text(subnet.get("reach_counts") or {}),
                 _names(t.get("name") for t in subnet.get("tags") or [] if isinstance(t, dict)),
                 *(_field_text(fields.get(f.get("key"))) for f in custom_fields),
             ]
@@ -199,6 +205,9 @@ def summary_rows(
         ["Inventory / cloud overlaps", count("exact_source_overlap_count")],
         ["Overlapping ranges", count("overlap_count")],
         ["Overlapping ranges both in a VPN", count("vpn_overlap_count")],
+        ["Ranges advertised at one site, local at another", count("shadowed_overlap_count")],
+        ["Shared local ranges (not findings)", count("shared_local_count")],
+        ["Ranges inside cloud networks (not findings)", count("cloud_range_count")],
     ]
 
 

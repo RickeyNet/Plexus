@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import ipaddress
+import json
 from types import SimpleNamespace
 
 import netcontrol.app as app_module
@@ -171,7 +172,9 @@ def _interface(network: str, vrf: str = "", host_id: int = 501) -> None:
     )
 
 
-def _cloud(cidr: str, kind: str = "vpc") -> None:
+def _cloud(cidr: str, kind: str = "vpc", **metadata) -> None:
+    """A cloud network or subnet on ``cidr``; ``metadata`` as discovery
+    stores it (the other ranges it holds)."""
     _sql(
         (
             "INSERT INTO cloud_accounts (id, provider, name, account_identifier, enabled) "
@@ -180,8 +183,8 @@ def _cloud(cidr: str, kind: str = "vpc") -> None:
         ),
         (
             """INSERT INTO cloud_resources (account_id, provider, resource_uid, resource_type, name, region, cidr, metadata_json)
-               VALUES (7, 'aws', ?, ?, ?, 'us-east-1', ?, '{}')""",
-            (f"{kind}-{cidr}", kind, f"lab-{kind}", cidr),
+               VALUES (7, 'aws', ?, ?, ?, 'us-east-1', ?, ?)""",
+            (f"{kind}-{cidr}", kind, f"lab-{kind}", cidr, json.dumps(metadata)),
         ),
     )
 
@@ -212,6 +215,8 @@ def test_every_known_subnet_of_the_vrf_takes_space_in_a_parent(admin, topology):
     _define(admin, "198.51.100.0/27")
     _interface("198.51.100.64/27")  # on-prem
     topology.append({"cidr": "198.51.100.96/28", "kind": "vlan", "provider": "meraki", "org_ref": "o1"})
+    # The range a VLAN is advertised into the VPN as (VPN NAT) is in use too.
+    topology.append({"cidr": "198.51.100.112/28", "kind": "vpn_nat", "provider": "meraki", "org_ref": "o1"})
     _external("198.51.100.128/27")  # NetBox
     _cloud("198.51.100.160/28", "subnet")  # a cloud subnet
     _define(admin, "198.51.100.192/26", vrf="RED")  # another VRF: no block
@@ -224,7 +229,7 @@ def test_every_known_subnet_of_the_vrf_takes_space_in_a_parent(admin, topology):
         "length": 28,
         "vrf": "",
         "namespace_id": 1,
-        "prefixes": ["198.51.100.32/28", "198.51.100.48/28", "198.51.100.112/28", "198.51.100.176/28"]
+        "prefixes": ["198.51.100.32/28", "198.51.100.48/28", "198.51.100.176/28"]
         + [f"198.51.100.{n}/28" for n in range(192, 256, 16)],
     }
     assert _next(admin, parent="198.51.100.0/24", length=26) == ["198.51.100.192/26"]
@@ -238,6 +243,23 @@ def test_every_known_subnet_of_the_vrf_takes_space_in_a_parent(admin, topology):
     _interface("203.0.113.1/32", host_id=503)
     _cloud("203.0.113.0/24")
     assert _next(admin, parent="203.0.113.0/25", length=30) == ["203.0.113.0/30"]
+
+
+def test_every_range_of_a_cloud_network_takes_space(admin, topology):
+    """Not only the first range: the secondary ranges of a GCP subnet (the
+    pod range of a GKE cluster), the secondary and IPv6 blocks of an AWS VPC
+    and the IPv6 range of a subnet are in use too."""
+    _cloud(
+        "198.51.100.0/26",
+        "subnet",
+        secondary_ranges=[{"name": "pods", "cidr": "198.51.100.128/25"}],
+        ipv6_cidr="2001:db8:0:10::/64",
+    )
+    _cloud("203.0.113.0/26", cidr_blocks=["203.0.113.0/26", "203.0.113.64/26"], ipv6_cidr_blocks=["2001:db8:1::/56"])
+    assert _next(admin, parent="198.51.100.0/24", length=26, count=4) == ["198.51.100.64/26"]
+    assert _next(admin, parent="203.0.113.0/24", length=26, count=4) == ["203.0.113.128/26", "203.0.113.192/26"]
+    assert _next(admin, parent="2001:db8:0:10::/63", length=64, count=4) == ["2001:db8:0:11::/64"]
+    assert _next(admin, parent="2001:db8:1::/55", length=56, count=4) == ["2001:db8:1:100::/56"]
 
 
 def test_a_namespace_has_its_own_space(admin, topology):

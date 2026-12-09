@@ -26,10 +26,16 @@ export interface IpamSummary {
   local_subnets?: number;
   external_allocation_count?: number;
   exact_source_overlap_count?: number;
-  /** Pairs of ranges two sites or VPCs both hold (same range, or one inside the other). */
+  /** Overlap findings: ranges several sites or VPCs hold (one per range) that are not shared local, and ranges inside another owner's range. */
   overlap_count?: number;
-  /** Of those, pairs where both sides are advertised into a VPN. */
+  /** Of those, the VPN conflicts: both sides advertised into the VPN. */
   vpn_overlap_count?: number;
+  /** Of those, the shadowed ones: advertised at one site, kept local at another. */
+  shadowed_overlap_count?: number;
+  /** Ranges several sites hold, each keeping it local (template reuse, not findings). */
+  shared_local_count?: number;
+  /** Site ranges inside a VPC or VNet that are not findings (`cloud_ranges`). */
+  cloud_range_count?: number;
   /** The days an address counts as seen after an ARP, NDP or DHCP lease sighting. */
   seen_window_days?: number;
   /** Addresses seen live in the subnets listed. */
@@ -82,8 +88,10 @@ export interface IpamSubnet {
   topology_sites_preview?: string[];
   topology_preview_truncated?: number;
   topology_providers?: string[];
-  /** Overlap pairs this subnet takes part in. */
+  /** Overlap findings this subnet takes part in (a range group once, each nested pair). */
   overlap_count?: number;
+  /** The sites and VPCs that hold exactly this range, by reach (no VRF only). */
+  reach_counts?: IpamReachCounts;
   vrf_name?: string | null;
   vlan_ids?: Array<string | number>;
   /** The prefix's tags (inline from the overview). */
@@ -92,7 +100,19 @@ export interface IpamSubnet {
   custom_fields?: Record<string, CustomValue>;
 }
 
-/** One side of an overlap: the range and who holds it. */
+/**
+ * How a site or VPC reaches a range it holds: advertised into the VPN
+ * (routed), kept at the site (local), kept local and advertised translated
+ * (nat: Meraki VPN NAT), or not known.
+ */
+export type IpamReach = 'routed' | 'local' | 'nat' | 'unknown';
+
+export type IpamReachCounts = Record<IpamReach, number>;
+
+/** What overlapping ranges amount to, the most serious first; shared_local is template reuse, not a finding. */
+export type IpamOverlapKind = 'vpn_conflict' | 'shadowed' | 'overlap' | 'shared_local';
+
+/** One side of an overlap: the range, who holds it and its reach. */
 export interface IpamOverlapSide {
   subnet: string;
   owner: string;
@@ -100,13 +120,65 @@ export interface IpamOverlapSide {
   provider?: string;
   name?: string;
   in_vpn?: boolean | null;
+  /** Who holds the range: "topology:<org>:<site>" or "cloud:<provider>:<resource>". */
+  owner_key?: string;
+  reach?: IpamReach;
+  /** "discovered" (the platform), "rule" (a reach rule), "" (unknown). */
+  reach_source?: 'discovered' | 'rule' | '';
+  /** The range a VPN NAT range is advertised into the VPN as. */
+  nat_subnet?: string;
+  /** A reach rule matched but the platform reports another reach. */
+  rule_disagrees?: boolean;
 }
 
+/** A subnet of a VPC or VNet whose addresses a range uses: the one that holds the range, else the first inside it. */
+export interface IpamCloudSubnet {
+  subnet: string;
+  name: string;
+}
+
+/** A range inside another owner's range (`a` holds `b`). */
 export interface IpamOverlap {
   relation: 'same' | 'contains';
+  /** Absent on a server from before range groups. */
+  kind?: Exclude<IpamOverlapKind, 'shared_local'>;
   vpn_conflict: boolean;
   a: IpamOverlapSide;
   b: IpamOverlapSide;
+  /** A site's range inside a VPC or VNet (`a`): the subnet of it whose addresses the range uses. */
+  cloud_subnet?: IpamCloudSubnet | null;
+}
+
+/** One exact range several sites or VPCs hold. */
+export interface IpamRangeGroup {
+  subnet: string;
+  kind: IpamOverlapKind;
+  owner_count: number;
+  reach_counts: IpamReachCounts;
+  /** The first 200 owners, routed first. */
+  owners: IpamOverlapSide[];
+  /** Owners not listed. */
+  owners_truncated: number;
+  /** A VPC or VNet among the owners: the subnet of it whose addresses the range uses. */
+  cloud_subnet?: IpamCloudSubnet | null;
+}
+
+/**
+ * Why a site's range inside a VPC or VNet is not a finding: the site sits in
+ * the network (every LAN range it holds lies inside it), or no subnet of the
+ * network uses the range.
+ */
+export type IpamCloudRangeKind = 'cloud_network' | 'cloud_space';
+
+/** A site's range inside a cloud network (VPC, VNet) that is not a finding. */
+export interface IpamCloudRange {
+  kind: IpamCloudRangeKind;
+  /** The site's range. */
+  site: IpamOverlapSide;
+  /** The network's range it lies in. */
+  network: IpamOverlapSide;
+  /** The network's subnet that holds the range (else the first inside it); null when none uses it. */
+  cloud_subnet: IpamCloudSubnet | null;
 }
 
 export interface IpamDuplicateHost {
@@ -126,8 +198,12 @@ export interface IpamOverview {
   summary?: IpamSummary;
   subnets?: IpamSubnet[];
   duplicate_ips?: IpamDuplicate[];
-  /** The first 500 overlap pairs, VPN conflicts first; summary.overlap_count has the total. */
+  /** Each range several sites or VPCs hold, once: VPN conflicts, shadowed, overlaps, then shared local ranges. */
+  range_groups?: IpamRangeGroup[];
+  /** The first 500 ranges inside another owner's range that are findings, VPN conflicts first; summary.overlap_count counts them with the range groups. */
   overlaps?: IpamOverlap[];
+  /** Site ranges inside a VPC or VNet that are not findings, by address. */
+  cloud_ranges?: IpamCloudRange[];
 }
 
 export interface IpamReservation {
@@ -199,6 +275,13 @@ export interface IpamSubnetDetailSummary {
   seen_window_days?: number;
 }
 
+export interface IpamCloudResource {
+  provider?: string;
+  name?: string;
+  resource_type?: string;
+  account_name?: string;
+}
+
 export interface IpamSubnetDetail {
   subnet?: string;
   /** The VRF the drill-down lists ('' the global table; absent on older servers). */
@@ -209,18 +292,12 @@ export interface IpamSubnetDetail {
   /** Prefix records of the subnet in its VRF with their tenant (absent on older servers). */
   prefixes?: IpamPrefixRecord[];
   allocations?: IpamAllocation[];
-  cloud_resources?: Array<{
-    provider?: string;
-    name?: string;
-    resource_type?: string;
-    account_name?: string;
-  }>;
-  external_prefixes?: Array<{
-    source_name?: string;
-    provider?: string;
-    description?: string;
-    status?: string;
-  }>;
+  /**
+   * The cloud networks and subnets (`resource_type` vpc, vnet or subnet)
+   * that hold exactly this range; none in a named VRF or for a scoped
+   * caller (absent on older servers).
+   */
+  cloud_resources?: IpamCloudResource[];
   available_preview?: string[];
   /** Whether the caller sees MAC addresses and switch ports (the MAC Tracking feature). */
   mac_visible?: boolean;

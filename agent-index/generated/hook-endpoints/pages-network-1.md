@@ -4,6 +4,33 @@
 
 Modules imported mostly by `pages-network` files (part 1 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/customData.ts
+
+- Request helpers (the URL comes from the caller): `detailRequest`
+- `useTags`: `GET /api/tags` → `netcontrol/routes/custom_fields.py:list_tags` · used by `components/CustomDataFilter.tsx`, `components/TagPicker.tsx`, `pages/Settings/CustomDataTab.tsx`
+- `useCustomFields`: `GET /api/custom-fields` → `netcontrol/routes/custom_fields.py:list_fields` · used by `components/CustomDataFilter.tsx`, `components/CustomFieldsForm.tsx`, `components/ObjectDataPanel.tsx` (+3)
+- `useObjectData`: `GET /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_host_data`; `GET /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_group_data`; `GET /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:get_prefix_data`; `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `lib/useCustomDataDraft.ts`, `pages/Ipam/SubnetDrilldown.tsx`
+- `useSaveObjectData`: `PUT /api/hosts/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_host_data`; `PUT /api/inventory/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_group_data`; `PUT /api/ipam/prefix-custom-data` → `netcontrol/routes/custom_fields.py:put_prefix_data`; `PUT /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:put_object_custom_data` · used by `components/ObjectDataPanel.tsx`, `lib/useCustomDataDraft.ts`, `pages/Inventory/GroupModal.tsx` (+2)
+- `useBulkTagHosts`: `POST /api/hosts/bulk-tags` → `netcontrol/routes/custom_fields.py:bulk_tag_hosts` · used by `pages/Inventory/BulkTagModal.tsx`
+- `useCreateTag`: `POST /api/tags` → `netcontrol/routes/custom_fields.py:create_tag` · used by `components/TagPicker.tsx`, `pages/Settings/TagModal.tsx`
+- `useUpdateTag`: `PUT /api/tags/{id}` → `netcontrol/routes/custom_fields.py:update_tag` · used by `pages/Settings/TagModal.tsx`
+- `useDeleteTag`: `DELETE /api/tags/{id}` → `netcontrol/routes/custom_fields.py:delete_tag` · used by `pages/Settings/CustomDataTab.tsx`
+- `useCreateCustomField`: `POST /api/custom-fields` → `netcontrol/routes/custom_fields.py:create_field` · used by `pages/Settings/CustomFieldModal.tsx`
+- `useUpdateCustomField`: `PUT /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:update_field` · used by `pages/Settings/CustomFieldModal.tsx`
+- `useDeleteCustomField`: `DELETE /api/custom-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_field` · used by `pages/Settings/CustomDataTab.tsx`
+- `useObjectTypes`: `GET /api/custom-object-types` → `netcontrol/routes/custom_fields.py:list_object_types` · used by `components/ObjectDataPanel.tsx`
+- `useFullObjectData`: `GET /api/objects/{type}/{id}/custom-data` → `netcontrol/routes/custom_fields.py:get_object_custom_data` · used by `components/ObjectDataPanel.tsx`
+- `useObjectLookup`: `GET /api/objects/{type}/lookup` → `netcontrol/routes/custom_fields.py:lookup_objects` · used by `components/ObjectDataPanel.tsx`
+- `useAddObjectLink`: `POST /api/objects/{type}/{id}/relationships` → `netcontrol/routes/custom_fields.py:add_object_link` · used by `components/ObjectDataPanel.tsx`
+- `useDeleteObjectLink`: `DELETE /api/objects/{type}/{id}/relationships/{linkId}` → `netcontrol/routes/custom_fields.py:delete_object_link` · used by `components/ObjectDataPanel.tsx`
+- `useComputedFields`: `GET /api/computed-fields` → `netcontrol/routes/custom_fields.py:list_computed` · used by `components/ObjectDataPanel.tsx`, `pages/Settings/ComputedRelationshipSections.tsx`
+- `useSaveComputedField`: `POST /api/computed-fields` → `netcontrol/routes/custom_fields.py:create_computed`; `PUT /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:update_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useDeleteComputedField`: `DELETE /api/computed-fields/{id}` → `netcontrol/routes/custom_fields.py:delete_computed` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `usePreviewComputedField`: `POST /api/computed-fields/preview` → `netcontrol/routes/custom_fields.py:preview_computed`
+- `useRelationships`: `GET /api/relationships` → `netcontrol/routes/custom_fields.py:list_relationship_definitions` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useSaveRelationship`: `POST /api/relationships` → `netcontrol/routes/custom_fields.py:create_relationship`; `PUT /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:update_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+- `useDeleteRelationship`: `DELETE /api/relationships/{id}` → `netcontrol/routes/custom_fields.py:delete_relationship` · used by `pages/Settings/ComputedRelationshipSections.tsx`
+
 ## netcontrol/static/frontend/src/api/floorPlan.ts
 
 - `floorImageUrl`: `/api/geo/floors/{floorId}/image` (link) → `netcontrol/routes/geolocation.py:get_floor_image_api` · used by `pages/FloorPlan/FloorCanvas.tsx`
@@ -69,29 +96,10 @@ Modules imported mostly by `pages-network` files (part 1 of 3). Each exported `s
 - `useDeleteDhcpServer`: `DELETE /api/dhcp/servers/{id}` → `netcontrol/routes/dhcp.py:delete_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
 - `useSyncDhcpServer`: `POST /api/dhcp/servers/{id}/sync` → `netcontrol/routes/dhcp.py:sync_dhcp_server_api` · used by `pages/Ipam/Ipam.tsx`
 
-## netcontrol/static/frontend/src/api/meraki.ts
+## netcontrol/static/frontend/src/api/ipamReach.ts
 
-- `topologyExportUrl`: `/api/topology/export.html` (link) → `netcontrol/routes/meraki_topology.py:export_topology_html_api` · used by `pages/Topology/Topology.tsx`
-- `useMerakiNodeDetails`: `GET /api/sources/nodes` → `netcontrol/routes/meraki_topology.py:get_meraki_node_api` · used by `pages/Topology/MerakiDetails.tsx`, `pages/Topology/NodeDetails.tsx`
-- `useMerakiSubnets`: `GET /api/sources/subnets` → `netcontrol/routes/meraki_topology.py:list_meraki_subnets_api` · used by `pages/Topology/Reachability.tsx`, `pages/Topology/Summarize.tsx`, `pages/Topology/Topology.tsx`
-- `usePathTrace`: `GET /api/topology/path` → `netcontrol/routes/meraki_topology.py:topology_path_api` · used by `pages/Topology/PathTracePanel.tsx`
-- `usePathAppSuggestions`: `GET /api/topology/path/apps` → `netcontrol/routes/meraki_topology.py:topology_path_apps_api` · used by `pages/Topology/Topology.tsx`
-- `reachabilityFileUrl`: `/api/topology/reachability` (link) → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
-- `useReachability`: `GET /api/topology/reachability` → `netcontrol/routes/meraki_topology.py:topology_reachability_api` · used by `pages/Topology/Reachability.tsx`
-- `useSummarize`: `POST /api/topology/summarize` → `netcontrol/routes/meraki_topology.py:topology_summarize_api` · used by `pages/Topology/Summarize.tsx`
-- `useTopologyDeepSearch`: `GET /api/topology/search/deep` → `netcontrol/routes/meraki_topology.py:topology_deep_search_api` · used by `pages/Topology/Topology.tsx`
-- `useMerakiOrgs`: `GET /api/sources` → `netcontrol/routes/meraki_topology.py:list_meraki_orgs_api` · used by `pages/Topology/AddSourceDialog.tsx`, `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useTopologySources`: `GET /api/topology/sources` → `netcontrol/routes/meraki_topology.py:list_topology_sources_api` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Topology/ImportDevicesStep.tsx`, `pages/Topology/Reachability.tsx` (+3)
-- `useSourceSchedule`: `GET /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:get_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
-- `useUpdateSourceSchedule`: `PUT /api/sources/schedule` → `netcontrol/routes/meraki_topology.py:update_source_schedule_api` · used by `pages/Topology/SourceScheduleBar.tsx`, `pages/Topology/SourceSetupModal.tsx`
-- `useMerakiSnapshots`: `GET /api/sources/snapshots` → `netcontrol/routes/meraki_topology.py:list_meraki_snapshots_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useSnapshotWarnings`: `GET /api/sources/snapshots/{snapshotId}/warnings` → `netcontrol/routes/meraki_topology.py:get_meraki_snapshot_warnings_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useMerakiBuildJob`: `GET /api/sources/builds/{jobId}` → `netcontrol/routes/meraki_topology.py:get_meraki_build_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useCreateMerakiOrg`: `POST /api/sources` → `netcontrol/routes/meraki_topology.py:create_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
-- `useUpdateMerakiOrg`: `PUT /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:update_meraki_org_api` · used by `pages/Topology/SourceFormModal.tsx`
-- `useDeleteMerakiOrg`: `DELETE /api/sources/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useValidateMerakiOrg`: `POST /api/sources/{id}/validate` → `netcontrol/routes/meraki_topology.py:validate_meraki_org_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useStartMerakiBuild`: `POST /api/sources/{id}/build` → `netcontrol/routes/meraki_topology.py:build_meraki_topology_api` · used by `pages/Topology/SourceSetupModal.tsx`, `pages/Topology/SourcesModal.tsx`
-- `useStartInventoryCollection`: `POST /api/topology/inventory/collect` → `netcontrol/routes/inventory_collection.py:collect_inventory_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useBuildMerakiSample`: `POST /api/sources/sample` → `netcontrol/routes/meraki_topology.py:build_sample_topology_api` · used by `pages/Topology/SourcesModal.tsx`
-- `useDeleteMerakiSnapshot`: `DELETE /api/sources/snapshots/{id}` → `netcontrol/routes/meraki_topology.py:delete_meraki_snapshot_api` · used by `pages/Topology/SourcesModal.tsx`
+- `useReachRules`: `GET /api/ipam/reach-rules` → `netcontrol/routes/ipam_model.py:list_reach_rules` · used by `pages/Ipam/ReachRulesTab.tsx`
+- `useReachRuleSites`: `GET /api/ipam/reach-rules/sites` → `netcontrol/routes/ipam_model.py:list_reach_rule_sites` · used by `pages/Ipam/ReachRulesTab.tsx`
+- `useCreateReachRule`: `POST /api/ipam/reach-rules` → `netcontrol/routes/ipam_model.py:create_reach_rule` · used by `pages/Ipam/ReachRulesTab.tsx`
+- `useUpdateReachRule`: `PUT /api/ipam/reach-rules/{id}` → `netcontrol/routes/ipam_model.py:update_reach_rule` · used by `pages/Ipam/ReachRulesTab.tsx`
+- `useDeleteReachRule`: `DELETE /api/ipam/reach-rules/{id}` → `netcontrol/routes/ipam_model.py:delete_reach_rule` · used by `pages/Ipam/ReachRulesTab.tsx`
