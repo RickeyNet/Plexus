@@ -109,6 +109,73 @@ async def test_alerts_by_source_and_search():
     assert is_error is True
 
 
+def _feed_event(key: str, **fields) -> dict:
+    """An invented open vendor alert feed event."""
+    return {
+        "key": key,
+        "state": "open",
+        "org_ref": 7,
+        "org_name": "Example Org A",
+        "entity_type": "site",
+        "entity_name": "Branch-Austin",
+        "site": "Branch-Austin",
+        "event_type": "Connectivity",
+        "title": "Site disconnected",
+        "severity": "warning",
+        "started_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
+        **fields,
+    }
+
+
+async def test_alerts_include_the_vendor_feeds():
+    ids = await _hosts()
+    await _seed_alerts(ids)
+    await db.apply_vendor_alert_events("cato", [_feed_event("c1", condition="site_disconnected")])
+    await db.apply_vendor_alert_events(
+        "aws",
+        [
+            _feed_event(
+                "a1",
+                org_name="Example AWS",
+                entity_type="instance",
+                entity_name="web-01",
+                site="us-east-1",
+                title="Instance status check failed",
+                severity="critical",
+            ),
+            _feed_event("a2", org_name="Example AWS", entity_name="db-01", site="us-east-1", title="Volume degraded"),
+        ],
+    )
+    await db.apply_vendor_alert_events("aws", [{"key": "a2", "state": "resolved"}])
+    # The Cato alert was raised on an inventory host.
+    await pg_raw.execute("UPDATE vendor_alerts SET host_id = $1 WHERE alert_key = 'c1'", ids["sw"])
+    ctx = await db_ctx()
+
+    data, is_error = await call(ctx, "list_alerts", {})
+    assert is_error is False
+    feeds = {r["source"]: r for r in data["items"] if r["source"] in ("cato", "aws", "azure")}
+    # Active only: the resolved AWS alert is left out.
+    assert set(feeds) == {"cato", "aws"}
+    assert feeds["aws"]["entity"] == "web-01" and feeds["aws"]["severity"] == "critical"
+    assert feeds["cato"]["type"] == "site_disconnected" and feeds["cato"]["host_id"] == ids["sw"]
+    assert feeds["cato"]["site"] == "Branch-Austin" and feeds["cato"]["organization"] == "Example Org A"
+
+    data, _ = await call(ctx, "list_alerts", {"source": "aws", "state": "all"})
+    assert sorted((r["entity"], r["status"]) for r in data["items"]) == [("db-01", "resolved"), ("web-01", "open")]
+    data, _ = await call(ctx, "list_alerts", {"source": "azure"})
+    assert data["items"] == []
+
+    # Search, severity and device reach the feed records too.
+    data, _ = await call(ctx, "list_alerts", {"search": "branch-austin"})
+    assert [r["source"] for r in data["items"]] == ["cato"]
+    data, _ = await call(ctx, "list_alerts", {"severity": "critical", "source": "aws"})
+    assert [r["entity"] for r in data["items"]] == ["web-01"]
+    data, _ = await call(ctx, "list_alerts", {"host": "core-sw-01"})
+    assert [r["source"] for r in data["items"]] == ["cato"]
+    data, _ = await call(ctx, "list_alerts", {"source": "meraki"})
+    assert {r["source"] for r in data["items"]} == {"meraki"}
+
+
 async def test_alert_window_is_read_in_sql(monkeypatch):
     import netcontrol.mcp.tools.monitoring as monitoring_tools
 

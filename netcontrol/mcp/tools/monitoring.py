@@ -31,6 +31,9 @@ _POLL_DETAIL_COLUMNS = ("if_details", "vpn_details", "route_snapshot")
 # each alert they raise starts with the key and a space (``topology`` is the
 # availability of what the integrations collect), as the Alerts tab's Source.
 _ALERT_SOURCES = ("meraki", "cato", "aws", "azure", "topology")
+# The vendor alert feeds stored by provider in ``vendor_alerts`` (the Cato
+# events feed, AWS and Azure alerts), listed beside the Meraki alerts.
+_FEED_PROVIDERS = ("cato", "aws", "azure")
 
 
 def _inventory_alert(alert: dict[str, Any]) -> dict[str, Any]:
@@ -70,6 +73,26 @@ def _meraki_alert(alert: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _vendor_alert(alert: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": alert.get("id"),
+        "entity": alert.get("entity_name") or alert.get("entity_id") or None,
+        "entity_type": alert.get("entity_type") or None,
+        "site": alert.get("site") or None,
+        "organization": alert.get("org_name") or None,
+        "host_id": alert.get("host_id"),
+        "severity": alert.get("severity"),
+        "type": alert.get("condition") or alert.get("event_type") or None,
+        "message": alert.get("title") or alert.get("message"),
+        "status": alert.get("status"),
+        "occurrences": alert.get("occurrences"),
+        "started_at": alert.get("started_at") or alert.get("first_seen"),
+        "resolved_at": alert.get("resolved_at") or None,
+        "last_seen": alert.get("last_seen"),
+        "source": alert.get("provider"),
+    }
+
+
 async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
     active_only = str(args.get("state") or "active") == "active"
     bounded = bool(args.get("since") or args.get("until")) or not active_only
@@ -93,24 +116,28 @@ async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
         **filters, limit=_ROWS, seen_since=since if bounded else None, seen_until=until if bounded else None
     )
     rows = [_inventory_alert(alert) for alert in inventory]
-    # The Meraki alert records, unless another source was asked for; the
-    # search looks in their name, message, device, network, organization
-    # and alert type.
-    meraki = []
+    # The alert feeds' own records, unless another source was asked for:
+    # Meraki, then Cato, AWS and Azure. Severity, device and search are
+    # applied in SQL before the cap; the search looks in their name,
+    # message, device or entity, site or network, organization and type.
+    feed_filters: dict[str, Any] = {
+        "include_resolved": not active_only,
+        "limit": _ROWS,
+        "search": search,
+        "severity": severity or "",
+        "host_ids": None if host_id is None else [host_id],
+    }
     if source in ("", "meraki"):
-        meraki = await db.list_meraki_alerts(include_resolved=not active_only, limit=_ROWS, search=search)
-    for alert in meraki:
-        if severity and str(alert.get("severity") or "").lower() != severity:
-            continue
-        if host_id is not None and alert.get("host_id") != host_id:
-            continue
-        rows.append(_meraki_alert(alert))
+        rows.extend(_meraki_alert(alert) for alert in await db.list_meraki_alerts(**feed_filters))
+    if source == "" or source in _FEED_PROVIDERS:
+        vendor = await db.list_vendor_alerts(provider=source or None, **feed_filters)
+        rows.extend(_vendor_alert(alert) for alert in vendor)
     if not rows and not await db.get_latest_monitoring_polls(limit=1):
         # No data only when no alert matches outside the window either.
         if not bounded or not await db.count_monitoring_alerts(**filters):
             return no_data("monitoring")
     if bounded:
-        # The exact instants, for both sources: Meraki alert times are
+        # The exact instants, for every source: Meraki alert times are
         # stored as the dashboard sent them and are read here only.
         rows = [row for row in rows if in_window(row["last_seen"] or row["started_at"], since, until)]
     rows.sort(key=lambda row: str(row.get("last_seen") or row.get("started_at") or ""), reverse=True)
@@ -221,12 +248,13 @@ register(
     Tool(
         name="list_alerts",
         description=(
-            "Lists monitoring alerts: threshold and anomaly alerts on inventory devices, and Meraki "
-            "dashboard alerts; each row names its source. By default only active alerts (unacknowledged "
-            "or open) of any age. state 'all' adds acknowledged and resolved alerts, limited to the time "
-            "range (default: the last 24 hours). Filter by device and severity; 'source' keeps the alerts "
-            "one integration raised (meraki, cato, aws, azure, or topology for the availability of what "
-            "the integrations collect), and 'search' matches the device name, message or alert type."
+            "Lists monitoring alerts: threshold and anomaly alerts on inventory devices, and the alert "
+            "feeds' own records (Meraki dashboard alerts, Cato events, AWS and Azure alerts); each row "
+            "names its source. By default only active alerts (unacknowledged or open) of any age. state "
+            "'all' adds acknowledged and resolved alerts, limited to the time range (default: the last 24 "
+            "hours). Filter by device and severity; 'source' keeps the alerts one integration raised "
+            "(meraki, cato, aws, azure, or topology for the availability of what the integrations "
+            "collect), and 'search' matches the device or entity name, site, message or alert type."
         ),
         category="monitoring",
         input_schema=schema(
