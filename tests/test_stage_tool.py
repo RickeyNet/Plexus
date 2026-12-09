@@ -502,6 +502,19 @@ def test_survey_symbols_markdown_headings(tmp_path, capsys):
     assert symbol_lines(capsys.readouterr().out, "docs/guide.md") == ["~## Setup, +## Usage, -## Legacy"]
 
 
+def test_survey_symbols_file_without_declarations_or_headings(tmp_path, capsys):
+    """A .ts of statements only and a .md without headings are one (top) block."""
+    root = make_repo(tmp_path, {"web/setup.ts": "start(1);\n", "notes.md": "Plain text.\n"})
+    write(root, "web/setup.ts", "start(2);\n")
+    write(root, "notes.md", "Other text.\n")
+    write(root, "web/fresh.ts", "start(3);\n")
+    assert tool(root, "survey", "--symbols") == 0
+    out = capsys.readouterr().out
+    assert symbol_lines(out, "web/setup.ts") == ["~(top)"]
+    assert symbol_lines(out, "notes.md") == ["~(top)"]
+    assert symbol_lines(out, "web/fresh.ts") == []
+
+
 def test_survey_symbols_line_endings_only_and_deleted(tmp_path, capsys):
     root = make_repo(tmp_path, {"a.py": PY_BASE, "b.txt": "b\n"})
     write(root, "a.py", PY_BASE, crlf=True)
