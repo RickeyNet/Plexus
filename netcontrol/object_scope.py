@@ -109,10 +109,12 @@ _ENFORCED_READ = (
     "secrets-providers",
 )
 # Read-only catalog keys (no ``.write``): dashboard, mac-tracking,
-# traffic-analysis, organization, graphql, chatops, secrets-providers.
+# traffic-analysis, organization, graphql, chatops, secrets-providers, and
+# federation (every federation route is admin only).
 _NO_WRITE = frozenset(
     {
         "dashboard",
+        "federation",
         "mac-tracking",
         "traffic-analysis",
         "organization",

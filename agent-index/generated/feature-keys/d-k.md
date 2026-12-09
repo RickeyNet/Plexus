@@ -27,7 +27,8 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 
 ## `federation` (Federation)
 
-- Registry: gateable, writable; in nav, hidden by default. Permissions: `federation`, `federation.write`.
+- Registry: gateable, read only (no `.write`); in nav, hidden by default. Permissions: `federation`.
+- Note: Every federation route is admin only (docs/federation.md), so there is no federation.write to grant.
 - Routes: `netcontrol/routes/federation.py` 8 routes `/api/federation` (`require_feature`)
 - Frontend: `components/Sidebar.tsx`: nav `/federation`
 

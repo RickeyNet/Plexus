@@ -687,7 +687,9 @@ _FEATURE_CATALOG = [
     },
     {"key": "upgrades", "label": "Software Upgrades", "gateable": True, "writable": True, "visible_in_nav": True},
     {"key": "deployments", "label": "Deployments", "gateable": True, "writable": True, "visible_in_nav": True},
-    {"key": "federation", "label": "Federation", "gateable": True, "writable": True, "visible_in_nav": True},
+    # Every federation route is admin only (docs/federation.md), so there is no
+    # federation.write to grant.
+    {"key": "federation", "label": "Federation", "gateable": True, "writable": False, "visible_in_nav": True},
     {"key": "floor-plan", "label": "Floor Plans", "gateable": True, "writable": True, "visible_in_nav": True},
     {"key": "lab", "label": "Lab / Digital Twin", "gateable": True, "writable": True, "visible_in_nav": True},
     # Regions, sites and tenants (docs/locations-and-tenancy.md): read with

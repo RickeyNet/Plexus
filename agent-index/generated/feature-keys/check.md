@@ -6,4 +6,4 @@ Mismatches between the registry and the places that check it. What each feature 
 
 ## Check
 
-- `federation.write` is in `FEATURE_FLAGS` but no route dependency or backend check uses it.
+No mismatches found.
