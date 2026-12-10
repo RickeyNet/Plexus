@@ -21,6 +21,13 @@ import math
 from typing import Any
 
 from netcontrol.floor_geometry import EARTH_RADIUS_M, pct_to_latlng
+from netcontrol.integrations.meraki.wireless import (
+    CLIENTS_KEY,
+    OVERRIDES_KEY,
+    RF_ASSIGNMENTS_KEY,
+    RF_PROFILES_KEY,
+    UTILIZATION_KEY,
+)
 
 SAMPLE_ORG_ID = "sample"
 
@@ -508,6 +515,8 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
                 },
             ],
         }
+        if SAMPLE_RF_PROFILE_AP in aps:
+            detail[RF_PROFILES_KEY] = [_SAMPLE_RF_PROFILE]
         if is_hub:
             detail["stacks"] = [{"id": f"stack-{idx}", "name": f"{name}-core-stack", "serials": switches[:2]}]
             detail["bgp"] = {
@@ -672,6 +681,7 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
         "devices": devices,
         "org": {
             "device_statuses": statuses,
+            **_sample_wireless_reads(devices, {s["serial"] for s in statuses if s["status"] != "offline"}),
             "uplink_statuses": uplinks,
             "uplink_loss_latency": uplink_loss_latency(uplinks),
             "vpn_statuses": vpn_statuses,
@@ -840,6 +850,89 @@ def _sample_radios(n: int) -> list[dict[str, Any]]:
         radios.append({"band": "6", "channel": {"value": 37 + 16 * (n - 5), "width": 160}, "power": {"transmit": 21}})
         radios[-1]["status"] = "UP"
     return radios
+
+
+# The AP of the floor plan network whose 2.4 GHz radio a person set to Off on
+# the dashboard's Radio settings page: its radio status still says UP.
+SAMPLE_RADIO_OFF_AP = 2
+
+
+# The AP whose RF profile turns its 2.4 GHz radio off, and that profile.
+SAMPLE_RF_PROFILE_AP = "Q2AP-0002-0001"
+_SAMPLE_RF_PROFILE: dict[str, Any] = {
+    "id": "sample-rf-3",
+    "networkId": "N_1002",
+    "name": "5 GHz only",
+    "bandSelectionType": "ap",
+    "apBandSettings": {"bandOperationMode": "5ghz", "bands": {"enabled": ["5"]}, "bandSteeringEnabled": False},
+    "transmission": {"enabled": True},
+}
+
+
+def _sample_wireless_reads(devices: list[dict], online: set[str]) -> dict[str, Any]:
+    """The organization wireless reads (``wireless.py``) of the sample's
+    access points: clients and channel utilization of the online ones, one
+    AP with a radio set to Off and one whose RF profile turns a band off."""
+
+    def share(wifi: int, other: int) -> dict[str, Any]:
+        return {
+            "wifi": {"percentage": wifi},
+            "nonWifi": {"percentage": other},
+            "total": {"percentage": wifi + other},
+        }
+
+    clients: list[dict[str, Any]] = []
+    utilization: list[dict[str, Any]] = []
+    for n, ap in enumerate(d for d in devices if d["productType"] == "wireless"):
+        if ap["serial"] not in online:
+            continue
+        network = {"id": ap["networkId"]}
+        clients.append({"serial": ap["serial"], "network": network, "counts": {"byStatus": {"online": 4 + n * 7 % 29}}})
+        utilization.append(
+            {
+                "serial": ap["serial"],
+                "mac": ap["mac"],
+                "network": network,
+                "byBand": [
+                    {"band": "2.4", **share(18 + n * 7 % 30, 3 + n % 5)},
+                    {"band": "5", **share(8 + n * 5 % 25, 1 + n % 3)},
+                ],
+            }
+        )
+    return {
+        CLIENTS_KEY: clients,
+        UTILIZATION_KEY: utilization,
+        OVERRIDES_KEY: _sample_radio_overrides(SAMPLE_FLOOR_NETWORK_ID),
+        RF_ASSIGNMENTS_KEY: [
+            {
+                "serial": SAMPLE_RF_PROFILE_AP,
+                "network": {"id": _SAMPLE_RF_PROFILE["networkId"]},
+                "rfProfile": {"id": _SAMPLE_RF_PROFILE["id"], "name": _SAMPLE_RF_PROFILE["name"]},
+            }
+        ],
+    }
+
+
+def _sample_radio_overrides(network_id: str) -> list[dict[str, Any]]:
+    """The radio overrides of the floor plan network, in the shape of the
+    organization radio overrides by device: one AP with 2.4 GHz off."""
+    return [
+        {
+            "serial": _ap_serial(SAMPLE_RADIO_OFF_AP),
+            "network": {"id": network_id},
+            "rfProfile": {"id": "sample-rf-2"},
+            "radios": [
+                {
+                    "enabled": False,
+                    "index": "0",
+                    "band": "2.4",
+                    "channel": None,
+                    "channelWidth": None,
+                    "targetPower": -1,
+                }
+            ],
+        }
+    ]
 
 
 def _add_sample_network_aps(raw: dict[str, Any], network_id: str, name: str) -> None:

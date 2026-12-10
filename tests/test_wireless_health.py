@@ -15,11 +15,15 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import httpx
 import netcontrol.routes.state as state
 import pytest
 import routes.database as db
 from netcontrol import wireless_health as wh
-from netcontrol.integrations.meraki import wireless as meraki_wireless
+from netcontrol.integrations.meraki import radios, wireless as meraki_wireless
+from netcontrol.integrations.meraki.client import MerakiClient
+from netcontrol.integrations.meraki.collector import collect_organization
+from netcontrol.integrations.meraki.sample import SAMPLE_RF_PROFILE_AP, build_sample_raw
 
 from mcp_helpers import admin_client, user_client
 
@@ -52,6 +56,7 @@ def cisco_walk(aps: dict[str, dict], *, oper: bool = True) -> dict[str, dict[str
             wh.BSN_AP_LOCATION,
             wh.BSN_IF_TYPE,
             wh.BSN_IF_CHANNEL,
+            wh.BSN_IF_OPER,
             wh.BSN_LOAD_UTIL,
             wh.BSN_LOAD_CLIENTS,
             wh.CLAP_JOIN_UPTIME,
@@ -72,6 +77,8 @@ def cisco_walk(aps: dict[str, dict], *, oper: bool = True) -> dict[str, dict[str
             cols[wh.BSN_IF_CHANNEL][f"{wh.BSN_IF_CHANNEL}.{radio}"] = channel
             cols[wh.BSN_LOAD_UTIL][f"{wh.BSN_LOAD_UTIL}.{radio}"] = util
             cols[wh.BSN_LOAD_CLIENTS][f"{wh.BSN_LOAD_CLIENTS}.{radio}"] = clients
+        for slot, status in ap.get("radio_oper", {}).items():
+            cols[wh.BSN_IF_OPER][f"{wh.BSN_IF_OPER}.{index}.{slot}"] = status
     return cols
 
 
@@ -122,6 +129,38 @@ def test_parse_catalyst_9800_without_operation_status():
     assert ap.state == wh.UP and ap.raw_status == "joined" and ap.clients == 5
 
 
+def test_parse_cisco_reads_a_radio_that_is_off():
+    """A radio turned off still has a channel and the load of its last
+    reading: it is off, and its load does not count."""
+    radios = [(0, 1, 6, 91, 0), (1, 2, 36, 20, 5)]
+    cols = cisco_walk({AP1: {"name": "ap-a", "radios": radios, "radio_oper": {0: 1, 1: 2}}})
+    (ap_a,) = wh.parse_cisco(by_index(cols))
+    off, on = ap_a.radios
+    assert (off["band"], off["enabled"], off["utilization"]) == ("2.4 GHz", False, None)
+    assert (on["band"], on["enabled"], on["utilization"]) == ("5 GHz", True, 20.0)
+    assert ap_a.max_utilization == 20.0 and ap_a.clients == 5
+    # A controller that does not answer the status: not known, as read.
+    (ap_a,) = wh.parse_cisco(by_index(cisco_walk({AP1: {"name": "ap-a", "radios": radios}})))
+    assert [r["enabled"] for r in ap_a.radios] == [None, None] and ap_a.max_utilization == 91.0
+    assert wh.BSN_IF_OPER in wh.CISCO_TABLES.optional
+
+
+def test_parse_aruba_radio_on_no_channel_is_off():
+    base, radio = wh.ARUBA_AP, wh.ARUBA_RADIO
+    cols = {
+        wh.ARUBA_AP_NAME: {f"{base}.3.{AP1}": "ap-east"},
+        wh.ARUBA_AP_STATUS: {f"{base}.19.{AP1}": 1},
+        wh.ARUBA_RADIO_CHANNEL: {f"{radio}.3.{AP1}.1": 36, f"{radio}.3.{AP1}.2": 0},
+        wh.ARUBA_RADIO_UTIL: {f"{radio}.6.{AP1}.1": 55, f"{radio}.6.{AP1}.2": 0},
+        wh.ARUBA_RADIO_CLIENTS: {f"{radio}.7.{AP1}.1": 9, f"{radio}.7.{AP1}.2": 0},
+    }
+    (ap_east,) = wh.parse_aruba(by_index(cols))
+    assert [(r["band"], r["channel"], r["utilization"], r["enabled"]) for r in ap_east.radios] == [
+        ("5 GHz", 36, 55.0, None),
+        ("", None, None, False),
+    ]
+
+
 def test_parse_aruba():
     base, radio = wh.ARUBA_AP, wh.ARUBA_RADIO
     cols = {
@@ -135,6 +174,32 @@ def test_parse_aruba():
     assert aps["ap-east"].state == wh.UP and aps["ap-east"].clients == 13
     assert sorted(r["band"] for r in aps["ap-east"].radios) == ["2.4 GHz", "5 GHz"]
     assert aps["ap-west"].state == wh.DOWN
+
+
+def test_parse_aruba_reads_the_band_from_the_radio_type():
+    """A 6 GHz channel number is a 2.4 or 5 GHz one too, so the radio type
+    names the band; the channel does for a type that names none."""
+    base, radio = wh.ARUBA_AP, wh.ARUBA_RADIO
+    # slot: (ArubaPhyType, channel)
+    radios = {1: (1, 149), 2: (3, 6), 3: (6, 5), 4: (6, 37), 5: (4, 11), 6: (None, 36), 7: (6, 0)}
+    cols = {
+        wh.ARUBA_AP_NAME: {f"{base}.3.{AP1}": "ap-east"},
+        wh.ARUBA_AP_STATUS: {f"{base}.19.{AP1}": 1},
+        wh.ARUBA_RADIO_TYPE: {f"{radio}.2.{AP1}.{n}": kind for n, (kind, _) in radios.items() if kind},
+        wh.ARUBA_RADIO_CHANNEL: {f"{radio}.3.{AP1}.{n}": channel for n, (_, channel) in radios.items()},
+    }
+    (ap_east,) = wh.parse_aruba(by_index(cols))
+    assert [(r["slot"], r["band"], r["channel"]) for r in ap_east.radios] == [
+        ("1", "5 GHz", 149),
+        ("2", "2.4 GHz", 6),
+        ("3", "6 GHz", 5),
+        ("4", "6 GHz", 37),
+        ("5", "2.4 GHz", 11),
+        ("6", "5 GHz", 36),
+        ("7", "6 GHz", None),
+    ]
+    assert ap_east.radios[6]["enabled"] is False
+    assert wh.ARUBA_RADIO_TYPE in wh.ARUBA_TABLES.optional
 
 
 async def test_read_vendor_stops_at_an_empty_name_column_and_skips_inventory():
@@ -462,6 +527,169 @@ def test_meraki_section_from_the_organization_reads():
     reads = {a.name: a for a in wh.meraki_reads(section)}
     assert reads["mr-lobby"].state == wh.UP and reads["mr-lobby"].max_utilization == 35.0
     assert reads["mr-cafe"].state == wh.DOWN
+
+
+def test_meraki_radio_set_to_off_reads_off():
+    """The utilization read lists the band of a radio a person set to Off
+    like any other; the radio overrides say it is off."""
+    raw = meraki_raw(util=35.0)
+    raw["devices"][1]["serial"] = "q2aa-aaaa-0002"  # matched whatever the case
+    raw["org"]["device_statuses"].append({"serial": "q2aa-aaaa-0002", "status": "online"})
+    raw["org"][meraki_wireless.OVERRIDES_KEY] = [
+        {"serial": "Q2AA-AAAA-0001", "radios": [{"enabled": False, "band": "5"}, {"enabled": True, "band": "2.4"}]},
+        {"serial": "Q2AA-AAAA-0002", "radios": [{"enabled": False, "band": "2.4"}]},
+    ]
+    reads = {a.name: a for a in wh.meraki_reads(meraki_wireless.access_points(raw))}
+    lobby = reads["mr-lobby"]
+    assert [(r["band"], r["enabled"], r["utilization"]) for r in lobby.radios] == [
+        ("2.4 GHz", None, 23.0),
+        ("5 GHz", False, None),
+    ]
+    assert lobby.max_utilization == 23.0
+    # A band the utilization read lacks is listed, off.
+    assert [(r["band"], r["enabled"]) for r in reads["mr-cafe"].radios] == [("2.4 GHz", False)]
+
+
+@pytest.mark.parametrize(
+    ("profile", "off"),
+    [
+        # One band choice for the whole AP.
+        ({"bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["5"]}}}, {"2.4", "6"}),
+        ({"bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["2.4", "5", "6"]}}}, set()),
+        ({"bandSelectionType": "ap", "apBandSettings": {"bandOperationMode": "5ghz"}}, {"2.4", "6"}),
+        # "dual" is older than 6 GHz, and "multi" names no band: neither says one is off.
+        ({"bandSelectionType": "ap", "apBandSettings": {"bandOperationMode": "dual"}}, set()),
+        ({"bandSelectionType": "ap", "apBandSettings": {"bandOperationMode": "multi"}}, set()),
+        ({"bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["disabled"]}}}, set()),
+        # The choice of the other kind is not in use.
+        (
+            {"bandSelectionType": "ssid", "apBandSettings": {"bands": {"enabled": ["5"]}}, "perSsidSettings": {}},
+            set(),
+        ),
+        # A choice per SSID: a band no enabled SSID (0 and 1) is on. SSID 2 is disabled.
+        (
+            {
+                "bandSelectionType": "ssid",
+                "perSsidSettings": {
+                    "0": {"bands": {"enabled": ["5"]}},
+                    "1": {"bands": {"enabled": ["5", "6"]}},
+                    "2": {"bands": {"enabled": ["2.4"]}},
+                },
+            },
+            {"2.4"},
+        ),
+        # An enabled SSID the profile does not list may be on any band.
+        ({"bandSelectionType": "ssid", "perSsidSettings": {"0": {"bands": {"enabled": ["5"]}}}}, set()),
+        # No radio transmits at all.
+        ({"bandSelectionType": "ap", "transmission": {"enabled": False}}, {"2.4", "5", "6"}),
+        (None, set()),
+        ({"bandSelectionType": "ap", "apBandSettings": None}, set()),
+    ],
+)
+def test_bands_an_rf_profile_turns_off(profile, off):
+    ssids = [
+        {"number": 0, "enabled": True},
+        {"number": 1, "enabled": True},
+        {"number": 2, "enabled": False},
+    ]
+    assert radios.rf_profile_bands_off(profile, ssids) == off
+
+
+def test_rf_profile_without_the_ssids_or_an_enabled_one_turns_nothing_off():
+    profile = {"bandSelectionType": "ssid", "perSsidSettings": {"0": {"bands": {"enabled": ["5"]}}}}
+    assert radios.rf_profile_bands_off(profile, None) == set()
+    assert radios.rf_profile_bands_off(profile, [{"number": 0, "enabled": False}]) == set()
+
+
+def test_meraki_band_turned_off_by_the_rf_profile_reads_off():
+    """The utilization read lists a band the RF profile of the AP turns off
+    like any other. A band the read does not list is not added: the profile
+    also leaves out the bands the AP has no radio for."""
+    raw = meraki_raw(util=35.0)
+    raw["org"]["device_statuses"][1]["status"] = "online"
+    raw["org"][meraki_wireless.RF_ASSIGNMENTS_KEY] = [
+        {"serial": "q2aa-aaaa-0001", "network": {"id": "N_1"}, "rfProfile": {"id": "501", "name": "5 GHz only"}},
+        {"serial": "Q2AA-AAAA-0002", "network": {"id": "N_1"}, "rfProfile": {"id": "999", "name": "Basic"}},
+    ]
+    raw["networks_detail"] = {
+        "N_1": {
+            meraki_wireless.RF_PROFILES_KEY: [
+                {"id": "501", "bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["5"]}}},
+            ]
+        }
+    }
+    reads = {a.name: a for a in wh.meraki_reads(meraki_wireless.access_points(raw))}
+    assert [(r["band"], r["enabled"], r["utilization"]) for r in reads["mr-lobby"].radios] == [
+        ("2.4 GHz", False, None),
+        ("5 GHz", None, 35.0),
+    ]
+    # Its profile is not among those read (a built-in one): nothing is known to be off.
+    assert reads["mr-cafe"].radios == []
+    # Over a band a person set to Off on the AP, which is listed either way.
+    raw["org"][meraki_wireless.OVERRIDES_KEY] = [
+        {"serial": "Q2AA-AAAA-0001", "radios": [{"enabled": False, "band": "5"}]},
+    ]
+    (lobby,) = [a for a in wh.meraki_reads(meraki_wireless.access_points(raw)) if a.name == "mr-lobby"]
+    assert [r["enabled"] for r in lobby.radios] == [False, False] and lobby.max_utilization is None
+
+
+async def test_meraki_collection_reads_the_rf_profiles_of_the_networks_that_use_them():
+    calls: list[str] = []
+
+    def network(n: int) -> dict:
+        return {"id": f"N_{n}", "name": f"Branch {n}", "productTypes": ["wireless"]}
+
+    payloads = {
+        "organizations/1": {"id": "1", "name": "Example Org"},
+        "organizations/1/networks": [network(1), network(2)],
+        "organizations/1/devices": [
+            {"serial": f"Q2AA-AAAA-000{n}", "model": "MR46", "networkId": f"N_{n}", "productType": "wireless"}
+            for n in (1, 2)
+        ],
+        "organizations/1/wireless/rfProfiles/assignments/byDevice": {
+            "items": [
+                {"serial": "Q2AA-AAAA-0001", "network": {"id": "N_1"}, "rfProfile": {"id": "501", "name": "Floor"}},
+                {"serial": "Q2AA-AAAA-0002", "network": {"id": "N_2"}, "rfProfile": {"id": None, "name": None}},
+            ]
+        },
+        "networks/N_1/wireless/rfProfiles": [{"id": "501", "bandSelectionType": "ap"}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path.removeprefix("/api/v1/")
+        calls.append(path)
+        if path == "networks/N_1/wireless/rfProfiles":
+            # A network bound to a template may use a profile of the template.
+            assert request.url.params["includeTemplateProfiles"] == "true"
+        if path in payloads:
+            return httpx.Response(200, json=payloads[path])
+        return httpx.Response(404, json={"errors": ["n/a"]})
+
+    def client() -> MerakiClient:
+        return MerakiClient("test-key", transport=httpx.MockTransport(handler), requests_per_second=10, max_retries=0)
+
+    async with client() as meraki:
+        raw = await collect_organization(meraki, "1")
+    assert raw["networks_detail"]["N_1"][meraki_wireless.RF_PROFILES_KEY][0]["id"] == "501"
+    assert "networks/N_2/wireless/rfProfiles" not in calls
+
+    # With the Wireless option off, neither read.
+    calls.clear()
+    async with client() as meraki:
+        await collect_organization(meraki, "1", {"include_wireless": False})
+    assert not [c for c in calls if "rfProfiles" in c]
+
+
+def test_meraki_sample_has_a_band_turned_off_by_its_rf_profile():
+    section = {a["serial"]: a for a in meraki_wireless.access_points(build_sample_raw())}
+    bands = {serial: {b["band"]: b["enabled"] for b in ap["bands"]} for serial, ap in section.items()}
+    assert bands[SAMPLE_RF_PROFILE_AP] == {"2.4": False, "5": None}
+    # The radio a person set to Off, and an AP with neither.
+    assert bands["Q2AP-0000-0002"] == {"2.4": False, "5": None}
+    assert bands["Q2AP-0000-0001"] == {"2.4": None, "5": None}
+    assert section["Q2AP-0000-0001"]["clients"] > 0
+    # None of the demo radios is busy enough for a utilization alert.
+    assert max(b["utilization"] or 0 for ap in section.values() for b in ap["bands"]) < wh.Settings().util_threshold
 
 
 async def test_meraki_snapshot_is_recorded_and_alerts_on_change(monkeypatch):

@@ -434,7 +434,7 @@ security advisories. See [software-versions.md](software-versions.md).
 | Switch ports (VLAN, trunk, PoE, STP guard), optional live status | Organization switch ports, per-switch port statuses |
 | Switch SVIs, static routes, OSPF, stacks, STP priorities | Switch routing and network switch settings |
 | SSIDs (auth mode, VLAN) | Wireless SSIDs (pre-shared keys are never collected) |
-| MR access points: clients online now, channel utilization per band over the last hour (option *Wireless*, `include_wireless`) | Organization wireless clients overview and channel utilization by device, two calls (see [below](#wireless-access-points)) |
+| MR access points: clients online now, channel utilization per band over the last hour, radios set to Off or turned off by the RF profile (option *Wireless*, `include_wireless`) | Organization wireless clients overview, channel utilization, radio overrides and RF profile assignments by device, four calls, and the RF profiles of each network that uses one (see [below](#wireless-access-points)) |
 | DHCP subnets of the appliances, used and free counts (option *DHCP subnets*, `include_dhcp_subnets`, on by default) | `GET /devices/{serial}/appliance/dhcp/subnets`, one call per appliance network (the warm spare primary, at most 500 per collection); kept as [DHCP pools](monitoring.md#dhcp-pool-utilization) with history and exhaustion alerts. Not checked against a live organization |
 
 Meraki has no API for an appliance's live routing table, so the *Effective
@@ -787,7 +787,8 @@ organization.
 
 With the **Wireless** option (`include_wireless`, on by default) and at
 least one MR (or CW) access point in the organization, each collection
-makes two more organization calls, never one per AP:
+makes four more organization calls and one per network with an RF profile
+in use, never one per AP:
 
 - `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
   (`getOrganizationWirelessClientsOverviewByDevice`, `perPage` 1000):
@@ -796,10 +797,34 @@ makes two more organization calls, never one per AP:
   (`getOrganizationWirelessDevicesChannelUtilizationByDevice`, `perPage`
   1000, `timespan` 3600, `interval` 3600): per AP and band (`2.4`, `5`,
   `6`) the Wi-Fi, non-Wi-Fi and total utilization in percent, averaged
-  over the last hour.
+  over the last hour;
+- `GET /organizations/{organizationId}/wireless/radio/overrides/byDevice`
+  (`getOrganizationWirelessRadioOverridesByDevice`, `perPage` 100, so one
+  call per 100 APs): per AP the radios a person set to **Off** on the
+  dashboard (**Wireless > Radio settings**). The utilization call lists
+  such a band like any other; with this one it shows as off;
+- `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
+  (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
+  1000): the RF profile of each AP, and then for each network where an AP
+  is on one, `GET /networks/{networkId}/wireless/rfProfiles`
+  (`getNetworkWirelessRfProfiles`, `includeTemplateProfiles` true).
 
-Both need the `wireless:telemetry:read` scope (any API key with read
-access). A refused call is one collection warning (scope *org*). Each AP
+A band the utilization call lists shows as off when the AP's RF profile
+turns it off:
+
+| RF profile | Bands that are off |
+|---|---|
+| `transmission.enabled` false | all |
+| Band selection for all SSIDs (`bandSelectionType` `ap`) | the ones not in `apBandSettings.bands.enabled`; without that list, the ones `bandOperationMode` (`2.4ghz`, `5ghz`, `6ghz`) leaves out |
+| Band selection per SSID (`bandSelectionType` `ssid`) | the ones no enabled SSID of the network is on, by its `perSsidSettings` |
+
+A built-in (basic) profile is not in the list and turns no band off; an
+SSID limited to some APs by tag counts for all of them.
+
+The first two need the `wireless:telemetry:read` scope and the RF
+profiles `wireless:config:read` (any API key with read access); the
+reference names none for the third. A refused call is one collection
+warning (scope *org*, or the network). Each AP
 is kept with its device status (online / alerting: joined, offline: down,
 dormant: unknown), clients and the total utilization of each band under
 Monitoring > [Wireless](monitoring.md#wireless-access-points), with a

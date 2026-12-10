@@ -72,7 +72,13 @@ export function AccessPointTable({ aps, utilThreshold, canWrite, hideController 
                   ? '-'
                   : ap.radios.map((r) => (
                       <div key={r.slot}>
-                        <Badge tone={utilizationTone(r.utilization, utilThreshold)} size="sm">{radioText(r)}</Badge>
+                        <Badge
+                          tone={utilizationTone(r.utilization, utilThreshold)}
+                          size="sm"
+                          title={r.enabled === false ? 'This radio is not transmitting: turned off, or not running' : undefined}
+                        >
+                          {radioText(r)}
+                        </Badge>
                       </div>
                     ))}
               </td>

@@ -503,10 +503,10 @@ controller or organization.
 
 | Vendor / platform | Source | AP state | Clients | Channel utilization | Notes |
 |---|---|---|---|---|---|
-| Cisco AireOS WLC | SNMP: AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB | Yes (oper / admin status, absent = down) | Yes, per radio | Yes, per radio | |
+| Cisco AireOS WLC | SNMP: AIRESPACE-WIRELESS-MIB, CISCO-LWAPP-AP-MIB | Yes (oper / admin status, absent = down) | Yes, per radio | Yes, per radio | A radio that is off shows as off (`bsnAPIfOperStatus`). |
 | Cisco Catalyst 9800 (IOS XE) | SNMP: the same tables | Yes (listed = joined, absent = down) | Yes if the load table answers | Yes if the load table answers | Which AIRESPACE tables each 9800 release answers is not confirmed. |
-| Cisco Meraki MR / CW | Organization wireless clients overview and channel utilization by device, in each collection | Yes (device status; down alerts through availability tracking) | Yes, per AP | Yes, per band (hour average) | Connection failure statistics not read. |
-| HPE Aruba ArubaOS controller | SNMP: WLSX-WLAN-MIB | Yes (up / down) | Yes, per radio | Yes, per radio | 6 GHz radios read as 2.4 / 5 GHz (band told from the channel). |
+| Cisco Meraki MR / CW | Organization wireless clients overview, channel utilization, radio overrides and RF profiles by device, in each collection | Yes (device status; down alerts through availability tracking) | Yes, per AP | Yes, per band (hour average) | A radio set to Off on the AP, or turned off by its RF profile, shows as off. Connection failure statistics not read. |
+| HPE Aruba ArubaOS controller | SNMP: WLSX-WLAN-MIB | Yes (up / down) | Yes, per radio | Yes, per radio | Band of each radio (2.4, 5, 6 GHz) from its type. No radio on/off column in the MIB: only a radio on channel 0 shows as off. |
 | Aruba Instant, Aruba Central | n/a | Gap | Gap | Gap | Not read (no virtual controller MIB read, no Central API integration). |
 | Juniper Mist, Fortinet FortiAP, Ubiquiti, others | n/a | Gap | Gap | Gap | No integration. |
 | Cato, AWS, Azure, GCP | n/a | n/a | n/a | n/a | No wireless. |

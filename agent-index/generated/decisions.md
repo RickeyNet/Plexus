@@ -319,6 +319,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `parse_semver`: This is intentionally lenient: callers need a consistent ordering ("is there a newer version?", "is this plugin compatible?"), not full SemVer 2.0 precedence rules.
 
+## netcontrol/wireless_health.py
+
+- `(module)`: A radio that is off has no utilization: the one its table still holds is not on the air and must not alert.
+
 ## routes/builtin_compliance_profiles.py
 
 - `(module)`: Only indented continuation lines may sit between "line con 0" and the login directive - crossing into the next top-level section (e.g. "line vty 0 4") must not count as console auth.

@@ -2,7 +2,7 @@
 
 # Backend files: integrations
 
-`netcontrol/integrations/`: vendor API integrations. One line per tracked Python file outside `tests/`, from its module docstring.
+`netcontrol/integrations/`: vendor API integrations (part 1 of 2). One line per tracked Python file outside `tests/`, from its module docstring.
 
 ## netcontrol/integrations/
 
@@ -125,6 +125,7 @@
 - `html_export.py`: Render a topology snapshot as one self-contained interactive HTML file.
 - `normalize.py` **[large: ~1k lines]**: Turn raw Meraki payloads into a positioned, self-describing topology snapshot.
 - `payload_cache.py`: Dashboard API payloads a topology collection read, kept for a compliance scan.
+- `radios.py`: What the Meraki wireless reads share: the numbers, bands and rows of their answers, and the radios that are turned off on an access point.
 - `sample.py`: Deterministic sample organization in raw-collector shape.
 - `subnets.py`: Subnet index of a topology snapshot: which device owns which subnet.
 - `unified.py`: Join Meraki snapshots with the Plexus topology graph.
@@ -204,8 +205,3 @@
 - `lifecycle.py`: Software end of life: the release series of a version and whether that series still gets security fixes, with no I/O.
 - `psirt.py`: Cisco PSIRT openVuln API client - paced, read-only.
 - `versions.py`: Software versions: parsing, ordering, platform classification and advisory matching.
-
-## netcontrol/integrations/synology/
-
-- `__init__.py`: Synology NAS (DSM) monitored over SNMP: ``snmp`` reads the Synology MIBs.
-- `snmp.py`: Synology NAS (DSM) state over SNMP (Synology MIBs, enterprise 6574).

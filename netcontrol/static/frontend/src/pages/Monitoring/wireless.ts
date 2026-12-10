@@ -64,8 +64,9 @@ export function apStateCounts(aps: AccessPoint[]): Record<AccessPointState | '',
   return counts;
 }
 
-/** "5 GHz ch 36: 42%" (parts left out when not read). */
+/** "5 GHz ch 36: 42%" (parts left out when not read); "5 GHz: off" for a radio that is off. */
 export function radioText(radio: AccessPointRadio): string {
+  if (radio.enabled === false) return `${radio.band || `Radio ${radio.slot}`}: off`;
   const where = [radio.band, radio.channel != null ? `ch ${radio.channel}` : ''].filter(Boolean).join(' ');
   const util = radio.utilization != null ? `${Math.round(radio.utilization)}%` : '';
   if (where && util) return `${where}: ${util}`;

@@ -74,6 +74,9 @@ describe('wireless helpers', () => {
     expect(radioText({ slot: '1', band: '5 GHz', channel: 36, utilization: 41.6, clients: 3 })).toBe('5 GHz ch 36: 42%');
     expect(radioText({ slot: '5', band: '5 GHz', channel: null, utilization: null, clients: null })).toBe('5 GHz');
     expect(radioText({ slot: '1', band: '', channel: null, utilization: null, clients: null })).toBe('-');
+    expect(radioText({ slot: '0', band: '2.4 GHz', channel: 6, utilization: null, clients: 0, enabled: false })).toBe('2.4 GHz: off');
+    expect(radioText({ slot: '2', band: '', channel: null, utilization: null, clients: 0, enabled: false })).toBe('Radio 2: off');
+    expect(radioText({ slot: '1', band: '5 GHz', channel: 36, utilization: 12, clients: 3, enabled: true })).toBe('5 GHz ch 36: 12%');
     expect(stateDetail(APS[0])).toBe('');
     expect(stateDetail(APS[1])).toBe('not joined (absent from the controller)');
   });

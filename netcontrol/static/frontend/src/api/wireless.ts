@@ -20,6 +20,8 @@ export interface AccessPointRadio {
   /** Channel utilization in % (null: not read). */
   utilization: number | null;
   clients: number | null;
+  /** Off when false; null or absent (a sample of an earlier version): not known. */
+  enabled?: boolean | null;
 }
 
 export interface AccessPoint {

@@ -757,13 +757,14 @@ def test_meraki_import_of_the_demo_network(api):
     # The 5 GHz radio of AP3 is turned off.
     assert next(r for r in aps["HQ-DataCenter-AP3"]["observed"] if r["band"] == "5")["enabled"] is False
     # Live state from the newest topology snapshot of the source.
-    assert ap1["status"] == "online" and ap1["clients"] is None and ap1["utilization"] == []
+    assert ap1["status"] == "online" and ap1["clients"] == 4
+    assert [(u["band"], u["utilization"]) for u in ap1["utilization"]] == [("2.4", 21), ("5", 9)]
 
     first = next(f for f in floors if f["name"] == "First Floor")
     ap6 = _aps(api, first["id"])["HQ-DataCenter-AP6"]
     assert [r["band"] for r in ap6["radios"]] == ["2.4", "5", "6"]
     # Every AP of the import is in the topology snapshot: live state too.
-    assert ap6["status"] == "online" and ap6["utilization"] == []
+    assert ap6["status"] == "online" and [u["band"] for u in ap6["utilization"]] == ["2.4", "5"]
 
 
 def test_meraki_reimport_is_idempotent_and_keeps_locked_aps(api):

@@ -424,8 +424,8 @@ async def collect_organization(
             )
         )
     if opts["include_wireless"] and meraki_wireless.has_wireless(devices):
-        # Clients and channel utilization of every MR, two organization
-        # calls (netcontrol/integrations/meraki/wireless.py).
+        # Clients, channel utilization, radios turned off and RF profile of
+        # every MR, organization calls (netcontrol/integrations/meraki/wireless.py).
         org_jobs.append(
             (
                 org_data,
@@ -451,6 +451,30 @@ async def collect_organization(
                 ),
             )
         )
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.OVERRIDES_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.OVERRIDES_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.OVERRIDES_PER_PAGE,
+                ),
+            )
+        )
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.RF_ASSIGNMENTS_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.RF_ASSIGNMENTS_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.PER_PAGE,
+                ),
+            )
+        )
     await col.run(org_jobs)
 
     # ── Phase 2b: uplink loss and latency history ───────────────────────────
@@ -469,6 +493,7 @@ async def collect_organization(
 
     # ── Phase 3: per-network configuration ─────────────────────────────────
     col.phase = "networks"
+    rf_profile_networks = meraki_wireless.rf_profile_networks(raw)
     net_jobs: list[tuple[dict, str, Awaitable[Any]]] = []
     for net in networks:
         net_id = net.get("id")
@@ -506,6 +531,18 @@ async def collect_organization(
                 add("switch_acl", "switch/accessControlLists")
         if "wireless" in products and opts["include_wireless"]:
             add("ssids", "wireless/ssids")
+            if net_id in rf_profile_networks:
+                net_jobs.append(
+                    (
+                        detail,
+                        meraki_wireless.RF_PROFILES_KEY,
+                        col.optional(
+                            scope,
+                            f"{base}/{meraki_wireless.RF_PROFILES_PATH}",
+                            params=meraki_wireless.RF_PROFILES_PARAMS,
+                        ),
+                    )
+                )
         if opts["include_clients"]:
             net_jobs.append(
                 (

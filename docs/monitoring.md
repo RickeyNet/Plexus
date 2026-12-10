@@ -904,9 +904,9 @@ not inventory hosts: each is listed under its controller.
 
 | Source | How | Per AP |
 |---|---|---|
-| Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`; `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
-| ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
-| Meraki MR | The Meraki collection, two organization calls (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour |
+| Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`, `bsnAPIfOperStatus` (radio on or off); `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
+| ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioType` (band), `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
+| Meraki MR | The Meraki collection, four organization calls and one per network with an RF profile in use (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour, the bands set to **Off** on the AP or turned off by its RF profile |
 
 **Which hosts are asked.** A host whose category is `wlc`, whose device
 type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe` or `aruba_os`, or that
@@ -928,6 +928,19 @@ many reads in a row a radio was busy, which alert an AP is down under) is
 the AP's row in the database, so a restart forgets nothing. An AP absent
 from every read for 7 days is forgotten, and an AP that was disabled or
 never joined is forgotten when it leaves the controller.
+
+**Radios that are off.** A radio that is off shows as "2.4 GHz: off" and
+has no utilization: the value its source may still report is left out of
+**Busiest radio**, the history and the utilization alert.
+
+| Source | A radio reads off when |
+|---|---|
+| Cisco | `bsnAPIfOperStatus` is down: an operator disabled the radio or its band, or it is not running |
+| ArubaOS | its channel is 0. `wlsxWlanRadioTable` has no status column, so a radio turned off that keeps a channel shows as before |
+| Meraki | a person set it to **Off** for that AP (**Wireless > Radio settings**), or the AP's RF profile turns its band off: the profile's band selection leaves the band out, for all SSIDs or for every enabled SSID, or the profile's radios do not transmit. The built-in profiles turn none off |
+
+When the source does not say (a controller that does not answer
+`bsnAPIfOperStatus`, a refused Meraki call), the radio shows as before.
 
 | Alert | When | Severity | Resolves |
 |---|---|---|---|
@@ -967,19 +980,22 @@ read is kept for the monitoring **Retention** days, the state changes (the
 uptime and outages) for the SLA retention.
 
 **Cost.** A read of a Cisco controller is three walks (name, operation
-and admin status) and five of the radio and join columns, plus three
-every 6 hours; Aruba one plus five, plus three. A non-controller costs one
+and admin status) and six of the radio and join columns, plus three
+every 6 hours; Aruba one plus six, plus three. A non-controller costs one
 walk of each name column a day. Per AP and radio each walk returns one
 row, so a controller with 1,000 APs is about 10,000 rows per read.
 
 Not covered: rogue AP detection, interference (non-Wi-Fi utilization is
 read from Meraki but not alerted), an AP map overlay on the topology,
-Aruba Instant (virtual controller) and Aruba Central, 6 GHz radios of
-Aruba controllers (the band is told from the channel number; a 6 GHz
-channel reads as 2.4 or 5 GHz), AP software versions. The OIDs were
+Aruba Instant (virtual controller) and Aruba Central, AP software
+versions. The band of an Aruba radio comes from `wlanAPRadioType` (6 GHz
+is `dot11ax6ghz`); a controller that does not answer it, or answers
+`dot11ag`, has it told from the channel number, and a 6 GHz channel then
+reads as 2.4 or 5 GHz. The OIDs were
 checked against the MIB texts (AIRESPACE-WIRELESS-MIB,
-CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB; `wlanAPStatus` up(1) / down(2) from
-the ARUBA-TC values seen in vendor community answers, not the TC text),
+CISCO-LWAPP-AP-MIB, WLSX-WLAN-MIB, the radio types of ARUBA-TC;
+`wlanAPStatus` up(1) / down(2) from the values seen in vendor community
+answers, not the TC text),
 and the Meraki fields against the Dashboard API reference; nothing was
 checked against a live controller or organization. Which AIRESPACE tables
 a given 9800 release answers is not confirmed (Cisco documents

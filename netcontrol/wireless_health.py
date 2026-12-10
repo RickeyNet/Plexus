@@ -14,7 +14,10 @@ Two sources feed one store (``routes.db.wireless``) and one set of rules:
 
 Per AP: its state (``up`` joined, ``down``, ``disabled`` by an operator,
 ``joining`` while it downloads its image, ``unknown``), its clients and its
-radios (band, channel, channel utilization, clients). The memory the rules
+radios (band, channel, channel utilization, clients, and whether it is on:
+``enabled`` True, False, or None when the source does not say). A radio that
+is off has no utilization: the one its table still holds is not on the air
+and must not alert. The memory the rules
 need (an AP seen joined, how many reads in a row a radio was busy, which
 alert an AP is down under) is the AP row itself, in the database: a
 restart forgets nothing.
@@ -51,7 +54,9 @@ Sources, checked against the MIB texts (see docs/monitoring.md
     .37 bsnAPAdminStatus enable(1) disable(2)
   bsnAPIfTable .2.2.2.1, indexed by MAC.bsnAPIfSlotId: .2 bsnAPIfType
     dot11b(1) dot11a(2) uwb(4) dot116ghz(6) dot11xor56ghz(7),
-    .4 bsnAPIfPhyChannelNumber
+    .4 bsnAPIfPhyChannelNumber .12 bsnAPIfOperStatus down(1) up(2) (down for
+    a radio an operator disabled; the radio's own admin status, .34, is
+    deprecated and not read)
   bsnAPIfLoadParametersTable .2.2.13.1, indexed by MAC.slot:
     .3 bsnAPIfLoadChannelUtilization (0..100) .4 bsnAPIfLoadNumOfClients
   CISCO-LWAPP-AP-MIB cLApTable 1.3.6.1.4.1.9.9.513.1.1.1.1, indexed by
@@ -61,9 +66,12 @@ Sources, checked against the MIB texts (see docs/monitoring.md
     by wlanAPMacAddress: .3 wlanAPName .6 wlanAPSerialNumber .12
     wlanAPUpTime .13 wlanAPModelName .14 wlanAPLocation .19 wlanAPStatus
     up(1) down(2)
-  wlsxWlanRadioTable .5.1, indexed by MAC.wlanAPRadioNumber: .3
-    wlanAPRadioChannel .6 wlanAPRadioUtilization (percent) .7
-    wlanAPRadioNumAssociatedClients
+  wlsxWlanRadioTable .5.1, indexed by MAC.wlanAPRadioNumber: .2
+    wlanAPRadioType (ARUBA-TC ArubaPhyType) dot11a(1) dot11b(2) dot11g(3)
+    dot11ag(4) wired(5) dot11ax6ghz(6) .3 wlanAPRadioChannel .6
+    wlanAPRadioUtilization (percent) .7 wlanAPRadioNumAssociatedClients.
+    The table has no status column: a radio on channel 0 is on no channel,
+    so it reads off
 """
 
 from __future__ import annotations
@@ -153,6 +161,7 @@ BSN_AP_SERIAL = f"{BSN_AP}.17"
 BSN_AP_ADMIN = f"{BSN_AP}.37"
 BSN_IF_TYPE = "1.3.6.1.4.1.14179.2.2.2.1.2"
 BSN_IF_CHANNEL = "1.3.6.1.4.1.14179.2.2.2.1.4"
+BSN_IF_OPER = "1.3.6.1.4.1.14179.2.2.2.1.12"
 BSN_LOAD_UTIL = "1.3.6.1.4.1.14179.2.2.13.1.3"
 BSN_LOAD_CLIENTS = "1.3.6.1.4.1.14179.2.2.13.1.4"
 CLAP_JOIN_UPTIME = "1.3.6.1.4.1.9.9.513.1.1.1.1.7"
@@ -165,14 +174,18 @@ ARUBA_AP_MODEL = f"{ARUBA_AP}.13"
 ARUBA_AP_LOCATION = f"{ARUBA_AP}.14"
 ARUBA_AP_STATUS = f"{ARUBA_AP}.19"
 ARUBA_RADIO = "1.3.6.1.4.1.14823.2.2.1.5.2.1.5.1"
+ARUBA_RADIO_TYPE = f"{ARUBA_RADIO}.2"
 ARUBA_RADIO_CHANNEL = f"{ARUBA_RADIO}.3"
 ARUBA_RADIO_UTIL = f"{ARUBA_RADIO}.6"
 ARUBA_RADIO_CLIENTS = f"{ARUBA_RADIO}.7"
 
 CISCO_OPER = {1: (UP, "associated"), 2: (DOWN, "disassociating"), 3: (JOINING, "downloading")}
 CISCO_ADMIN_DISABLE = 2
+CISCO_RADIO_OPER = {1: False, 2: True}
 CISCO_BANDS = {1: "2.4 GHz", 2: "5 GHz", 6: "6 GHz", 7: "2.4/5 GHz"}
 ARUBA_STATUS = {1: (UP, "up"), 2: (DOWN, "down")}
+# dot11ag (4) is either of two bands: the channel tells which.
+ARUBA_BANDS = {1: "5 GHz", 2: "2.4 GHz", 3: "2.4 GHz", 6: "6 GHz"}
 
 WalkTable = Callable[..., Awaitable[tuple[dict, bool]]]
 
@@ -219,7 +232,7 @@ def current_settings() -> Settings:
 class ApRead:
     """One AP as a read lists it. ``key``: the MAC without separators
     (SNMP), the serial (Meraki). ``radios``: ``{slot, band, channel,
-    utilization, clients}``. ``utilization_read``: whether the radio load
+    utilization, clients, enabled}``. ``utilization_read``: whether the radio load
     was read (a read without it keeps the utilization streak)."""
 
     key: str
@@ -290,8 +303,11 @@ def _radios(
     clients: dict[str, Any],
     *,
     bands: dict[int, str] | None = None,
+    opers: dict[str, Any] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
-    """The radios of each AP index, by slot."""
+    """The radios of each AP index, by slot. ``opers``: their operational
+    status, where the device has one; without it a radio on channel 0 is
+    off, and nothing says that another is on."""
     out: dict[str, list[dict[str, Any]]] = {}
     indexes = set(types) | set(channels) | set(utils) | set(clients)
     for index in sorted(indexes, key=oid_sort_key):
@@ -299,15 +315,20 @@ def _radios(
         if split is None:
             continue
         ap, slot = split
-        channel = _leading_int(channels.get(index))
+        number = _leading_int(channels.get(index))
+        channel = number or None
+        enabled = CISCO_RADIO_OPER.get(snmp_int((opers or {}).get(index)) or -1)
+        if enabled is None and number == 0:
+            enabled = False
         band = (bands or {}).get(snmp_int(types.get(index)) or -1) or band_of_channel(channel)
         out.setdefault(ap, []).append(
             {
                 "slot": slot,
                 "band": band,
                 "channel": channel,
-                "utilization": _percent(utils.get(index)),
+                "utilization": None if enabled is False else _percent(utils.get(index)),
                 "clients": snmp_int(clients.get(index)),
+                "enabled": enabled,
             }
         )
     return out
@@ -328,7 +349,12 @@ def parse_cisco(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
         return columns.get(oid) or {}
 
     radios = _radios(
-        col(BSN_IF_TYPE), col(BSN_IF_CHANNEL), col(BSN_LOAD_UTIL), col(BSN_LOAD_CLIENTS), bands=CISCO_BANDS
+        col(BSN_IF_TYPE),
+        col(BSN_IF_CHANNEL),
+        col(BSN_LOAD_UTIL),
+        col(BSN_LOAD_CLIENTS),
+        bands=CISCO_BANDS,
+        opers=col(BSN_IF_OPER),
     )
     load_read = columns.get(BSN_LOAD_UTIL) is not None
     aps: list[ApRead] = []
@@ -372,7 +398,13 @@ def parse_aruba(columns: dict[str, dict[str, Any] | None]) -> list[ApRead]:
     def col(oid: str) -> dict[str, Any]:
         return columns.get(oid) or {}
 
-    radios = _radios({}, col(ARUBA_RADIO_CHANNEL), col(ARUBA_RADIO_UTIL), col(ARUBA_RADIO_CLIENTS))
+    radios = _radios(
+        col(ARUBA_RADIO_TYPE),
+        col(ARUBA_RADIO_CHANNEL),
+        col(ARUBA_RADIO_UTIL),
+        col(ARUBA_RADIO_CLIENTS),
+        bands=ARUBA_BANDS,
+    )
     util_read = columns.get(ARUBA_RADIO_UTIL) is not None
     aps: list[ApRead] = []
     for index in sorted(col(ARUBA_AP_NAME), key=oid_sort_key):
@@ -419,7 +451,7 @@ CISCO_TABLES = VendorTables(
     vendor=VENDOR_CISCO,
     name_oid=BSN_AP_NAME,
     required=(BSN_AP_OPER, BSN_AP_ADMIN),
-    optional=(BSN_IF_TYPE, BSN_IF_CHANNEL, BSN_LOAD_UTIL, BSN_LOAD_CLIENTS, CLAP_JOIN_UPTIME),
+    optional=(BSN_IF_TYPE, BSN_IF_CHANNEL, BSN_IF_OPER, BSN_LOAD_UTIL, BSN_LOAD_CLIENTS, CLAP_JOIN_UPTIME),
     inventory=(BSN_AP_MODEL, BSN_AP_SERIAL, BSN_AP_LOCATION),
     parse=parse_cisco,
 )
@@ -427,7 +459,7 @@ ARUBA_TABLES = VendorTables(
     vendor=VENDOR_ARUBA,
     name_oid=ARUBA_AP_NAME,
     required=(ARUBA_AP_STATUS,),
-    optional=(ARUBA_RADIO_CHANNEL, ARUBA_RADIO_UTIL, ARUBA_RADIO_CLIENTS, ARUBA_AP_UPTIME),
+    optional=(ARUBA_RADIO_TYPE, ARUBA_RADIO_CHANNEL, ARUBA_RADIO_UTIL, ARUBA_RADIO_CLIENTS, ARUBA_AP_UPTIME),
     inventory=(ARUBA_AP_MODEL, ARUBA_AP_SERIAL, ARUBA_AP_LOCATION),
     parse=parse_aruba,
 )
@@ -950,6 +982,7 @@ def meraki_reads(section: list[dict[str, Any]] | None) -> list[ApRead]:
                 "channel": None,
                 "utilization": b.get("utilization"),
                 "clients": None,
+                "enabled": b.get("enabled"),
             }
             for b in bands
         ]
