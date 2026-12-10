@@ -56,6 +56,8 @@ const AP: ApPlacement = {
   org_ref: 1,
   serial: 'Q2XX-AAAA-0001',
   name: 'AP-Lobby-01',
+  vendor_name: 'AP-Lobby-01',
+  name_state: 'same',
   model: 'MR46',
   mac: '00:00:5e:00:53:01',
   x_pct: 0.25,
@@ -127,7 +129,7 @@ describe('ApEditor', () => {
     expect(html).toContain('>Reset to Meraki location</button>');
   });
 
-  it('saves the name, notes and the full radios array', async () => {
+  it('saves the notes and the full radios array, and no name the user did not change', async () => {
     render(AP);
     expect(state.submit).toBeTypeOf('function');
     state.submit?.();
@@ -136,7 +138,7 @@ describe('ApEditor', () => {
       floorId: 3,
       apId: 7,
       body: {
-        name: 'AP-Lobby-01',
+        name: undefined,
         notes: 'Above the door',
         radios: [
           { band: '2.4', enabled: true, channel: 6, width_mhz: 20, power_dbm: 11 },
@@ -178,6 +180,39 @@ describe('ApEditor', () => {
     await Promise.resolve();
     expect(state.update).toHaveBeenCalledWith({ floorId: 3, apId: 7, body: { needs_review: false } });
     expect(render(AP)).not.toContain('New from Meraki');
+  });
+
+  it('asks which name to use when it differs from Meraki, and saves the choice', async () => {
+    const differs: ApPlacement = { ...AP, vendor_name: 'HQ-AP7', name_state: 'differs' };
+    const html = render(differs);
+    expect(html).toContain('Name differs from Meraki');
+    expect(html).toContain('<strong>AP-Lobby-01</strong> in Plexus and <strong>HQ-AP7</strong> in Meraki');
+    press('Use Meraki name');
+    await Promise.resolve();
+    expect(state.update).toHaveBeenLastCalledWith({ floorId: 3, apId: 7, body: { name_choice: 'meraki' } });
+    press('Keep Plexus name');
+    await Promise.resolve();
+    expect(state.update).toHaveBeenLastCalledWith({ floorId: 3, apId: 7, body: { name_choice: 'plexus' } });
+    expect(render(AP)).not.toContain('Name differs from Meraki');
+  });
+
+  it('keeps the Meraki name in reach after the Plexus one was kept', async () => {
+    const html = render({ ...AP, vendor_name: 'HQ-AP7', name_state: 'kept' });
+    expect(html).not.toContain('Name differs from Meraki');
+    expect(html).not.toContain('>Keep Plexus name<');
+    expect(html).toContain('Meraki: HQ-AP7');
+    press('Use Meraki name');
+    await Promise.resolve();
+    expect(state.update).toHaveBeenCalledWith({ floorId: 3, apId: 7, body: { name_choice: 'meraki' } });
+  });
+
+  it('shows the Meraki name but no choice without write access', () => {
+    for (const name_state of ['differs', 'kept'] as const) {
+      const html = render({ ...AP, vendor_name: 'HQ-AP7', name_state }, false);
+      expect(html).toContain('HQ-AP7');
+      expect(html).not.toContain('>Use Meraki name<');
+      expect(html).not.toContain('>Keep Plexus name<');
+    }
   });
 
   it('moves the AP to another floor of the site and follows it there', async () => {

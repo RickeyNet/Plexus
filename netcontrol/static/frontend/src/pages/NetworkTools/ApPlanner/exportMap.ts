@@ -11,13 +11,14 @@ import type { ApBand, ApPlacement } from '@/api/apPlanner';
 import type { GeoFloor } from '@/api/floorPlan';
 import { toLocalInputValue } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
-import { resolveThemeVars, SERIES_COLORS, themeColorReader } from '@/lib/themeColors';
+import { resolveThemeVars, themeColorReader } from '@/lib/themeColors';
 import { statusColor } from '@/pages/FloorPlan/statusColor';
 
 import { type PlannerView, VIEW_OPTIONS } from './plannerState';
 import {
   bandEmitters,
   type ChannelConflict,
+  CHANNEL_COLORS,
   channelColors,
   CONFLICT_THRESHOLD_DBM,
   COVERAGE_BANDS,
@@ -33,7 +34,7 @@ import {
   NO_PLANNED_CHANNELS,
   paintCoverage,
 } from './planning';
-import { BAND_LABELS, radioFor, shortName } from './radios';
+import { BAND_LABELS, radioFor } from './radios';
 
 // The page is white with dark ink whatever the app theme, so a printed or
 // shared map reads the same everywhere: fixed colors on purpose, not tokens.
@@ -59,7 +60,7 @@ export interface MapPalette {
   status: (status: string) => string;
   /** Fill of each COVERAGE_BANDS entry, translucent, as on the page. */
   coverage: readonly string[];
-  /** Colors handed to the planned channels in channel order (SERIES_COLORS, resolved). */
+  /** Colors handed to the planned channels in channel order. */
   channels: readonly string[];
   conflict: string;
   /** The channel badge and its text. */
@@ -69,15 +70,15 @@ export interface MapPalette {
 }
 
 /**
- * The current theme's status, coverage and channel colors for a canvas
- * (which cannot take `var(--x)`), from one theme read.
+ * The current theme's status and coverage colors for a canvas (which cannot
+ * take `var(--x)`), from one theme read, and the channel colors.
  */
 export function resolveMapPalette(read = themeColorReader(), fontFamily = 'sans-serif'): MapPalette {
   const lookup = (name: string) => read(name);
   return {
     status: (status) => resolveThemeVars(statusColor(status), lookup),
     coverage: coverageFillColors(lookup),
-    channels: SERIES_COLORS.map((color) => resolveThemeVars(color, lookup)),
+    channels: CHANNEL_COLORS,
     conflict: read('--danger', INK_COLOR),
     badge: read('--primary', INK_COLOR),
     badgeText: read('--on-primary', PAGE_COLOR),
@@ -250,6 +251,9 @@ export interface MarkerSize {
   badgePx: number;
   badgeHeight: number;
   labelPx: number;
+  /** Widest line of a name; a longer name wraps. */
+  labelMaxW: number;
+  /** Height of one line of a name. */
   labelHeight: number;
   labelPad: number;
 }
@@ -306,6 +310,30 @@ export function wrapPieces(
   }
   if (line) lines.push(line);
   return lines.map((l) => fitText(l, maxW, px, bold, measure));
+}
+
+/**
+ * `name` in full, in lines no wider than `maxW`: broken after a space or a
+ * separator (- _ . /), inside a word only when the word alone is wider.
+ */
+export function wrapName(name: string, maxW: number, width: (text: string) => number): string[] {
+  const lines: string[] = [];
+  let line = '';
+  for (const piece of name.trim().match(/[^\s_./-]*[\s_./-]|[^\s_./-]+/g) ?? []) {
+    if (line && width((line + piece).trimEnd()) > maxW) {
+      lines.push(line.trimEnd());
+      line = '';
+    }
+    line += piece;
+    while (line.length > 1 && width(line.trimEnd()) > maxW) {
+      let n = line.length - 1;
+      while (n > 1 && width(line.slice(0, n)) > maxW) n -= 1;
+      lines.push(line.slice(0, n));
+      line = line.slice(n);
+    }
+  }
+  if (line.trim()) lines.push(line.trimEnd());
+  return lines;
 }
 
 /** Where everything of `sheet` goes on a page around a drawing of `imageSize`. */
@@ -383,6 +411,7 @@ export function mapLayout(sheet: MapSheet, imageSize: ImageSize, measure: Measur
       badgePx,
       badgeHeight: Math.round(badgePx * 1.5),
       labelPx,
+      labelMaxW: Math.min(size(320), width - margin),
       labelHeight: Math.round(labelPx * 1.45),
       labelPad: size(5),
     },
@@ -498,17 +527,22 @@ export function drawMap(
   ctx.font = font(m.labelPx, false);
   const edge = Math.round(layout.margin / 4);
   for (const { ap, pos } of markers) {
-    const text = shortName(ap.name);
-    const w = ctx.measureText(text).width + m.labelPad * 2;
+    const lines = wrapName(ap.name, m.labelMaxW, (text) => ctx.measureText(text).width);
+    if (lines.length === 0) continue;
+    const w = Math.max(...lines.map((text) => ctx.measureText(text).width)) + m.labelPad * 2;
+    const h = lines.length * m.labelHeight;
     const x = Math.min(Math.max(pos.x - w / 2, edge), layout.width - edge - w);
-    const box = { x, y: pos.y + m.radius + m.ring, w, h: m.labelHeight };
+    // Under the dot; over it (and its badge) where it would run into the legend.
+    const under = pos.y + m.radius + m.ring;
+    const y = under + h <= img.y + img.h ? under : pos.y - m.radius * 1.55 - m.ring - h;
+    const box = { x, y, w, h };
     ctx.fillStyle = PAGE_COLOR;
     ctx.fillRect(box.x, box.y, box.w, box.h);
     ctx.lineWidth = Math.max(1, Math.round(layout.rule / 2));
     ctx.strokeStyle = RULE_COLOR;
     ctx.strokeRect(box.x, box.y, box.w, box.h);
     ctx.fillStyle = INK_COLOR;
-    ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2);
+    lines.forEach((text, i) => ctx.fillText(text, box.x + box.w / 2, box.y + (i + 0.5) * m.labelHeight));
   }
 
   ctx.textAlign = 'left';

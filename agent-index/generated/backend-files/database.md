@@ -40,7 +40,7 @@
 - `dynamic_groups.py`: Dynamic group persistence (migration 0097).
 - `export_templates.py`: Export templates: storage only.
 - `flows.py`: Flows persistence helpers.
-- `geo_aps.py`: AP planner storage: Wi-Fi access points on floor plans (``geo_ap_placements``, migration 0183; ``needs_review``, 0184), the Meraki networks…
+- `geo_aps.py`: AP planner storage: Wi-Fi access points on floor plans (``geo_ap_placements``, migration 0183; ``needs_review``, 0184; ``vendor_name``, the…
 - `geolocation.py`: Geolocation persistence helpers.
 - `git_sources.py`: Git data sources and the templates, playbooks and config contexts they own.
 - `graphs.py` **[large: ~1k lines]**: Graphs persistence helpers.

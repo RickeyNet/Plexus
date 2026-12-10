@@ -51,6 +51,8 @@ const AP: ApPlacement = {
   org_ref: null,
   serial: null,
   name: 'AP-Lobby-01',
+  vendor_name: 'AP-Lobby-01',
+  name_state: 'same',
   model: '',
   mac: '',
   x_pct: 0.5,

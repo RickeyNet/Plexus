@@ -24,6 +24,13 @@ export interface ApRadio {
 /** Where an AP's position came from; null while it is not placed. */
 export type ApPositionSource = 'vendor' | 'gps' | 'manual';
 
+/**
+ * The AP's name against the one Meraki last reported: equal (or Meraki has
+ * reported none), different, or different with the choice to keep it made. A
+ * name given in Plexus stays over every import.
+ */
+export type ApNameState = 'same' | 'differs' | 'kept';
+
 export interface ApUtilization {
   band: string;
   label: string;
@@ -37,6 +44,9 @@ export interface ApPlacement {
   org_ref: number | null;
   serial: string | null;
   name: string;
+  /** The name Meraki last reported; '' when it has reported none. */
+  vendor_name: string;
+  name_state: ApNameState;
   model: string;
   mac: string;
   /** 0..1 of the image width / height; null = not placed (the tray). */
@@ -82,9 +92,12 @@ export interface ApCreateInput {
  * numbers make it "manual" and locked and clear `needs_review`;
  * `needs_review: false` confirms its place; `floor_id` moves it to another
  * floor of the site, unplaced and locked (409 when its serial is there).
+ * `name_choice` (not with `name`) takes the Meraki name or keeps the AP's own
+ * over it, until Meraki renames the AP.
  */
 export interface ApUpdateInput {
   name?: string;
+  name_choice?: 'meraki' | 'plexus';
   x_pct?: number | null;
   y_pct?: number | null;
   radios?: ApRadio[];

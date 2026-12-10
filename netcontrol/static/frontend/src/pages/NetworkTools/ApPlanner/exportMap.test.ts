@@ -13,6 +13,7 @@ import {
   mapLayout,
   mapSheet,
   type MeasureText,
+  wrapName,
   wrapPieces,
 } from './exportMap';
 import { COVERAGE_BANDS } from './planning';
@@ -37,6 +38,8 @@ function ap(id: number, name: string, x: number | null, channel: number | null, 
     org_ref: null,
     serial: null,
     name,
+    vendor_name: name,
+    name_state: 'same',
     model: 'MR46',
     mac: '',
     x_pct: x,
@@ -175,6 +178,17 @@ describe('text fitting', () => {
       'No scale set',
     ]);
   });
+
+  it('wraps an AP name after a separator, or anywhere when it has none, and cuts nothing', () => {
+    const width = (text: string) => text.length * 10;
+    expect(wrapName('AP-Lobby-01', 200, width)).toEqual(['AP-Lobby-01']);
+    expect(wrapName('HQ Building-North Floor-02_Conference', 180, width)).toEqual(['HQ Building-North', 'Floor-02_', 'Conference']);
+    expect(wrapName('ABCDEFGHIJ', 40, width)).toEqual(['ABCD', 'EFGH', 'IJ']);
+    const long = 'AP-'.repeat(66);
+    const lines = wrapName(long, 320, width);
+    expect(lines.join('')).toBe(long);
+    for (const line of lines) expect(width(line)).toBeLessThanOrEqual(320);
+  });
 });
 
 describe('mapSheet', () => {
@@ -276,7 +290,7 @@ describe('drawMap', () => {
     // Where the screen has them: 0..1 of the drawing.
     expect(dots[0].args.slice(0, 2)).toEqual([layout.image.x + 0.25 * 1600, layout.image.y + 0.5 * 800]);
     expect(texts).toContain('AP-Lobby-01');
-    expect(texts).toContain('AP-Hall-02-wi…');
+    expect(texts).toContain('AP-Hall-02-with-a-long-name');
     expect(texts.some((t) => t.startsWith('AP-Store'))).toBe(false);
     // The channel badge of each placed AP, in the band's planned channel.
     expect(calls.filter((c) => c.op === 'roundRect')).toHaveLength(2);
@@ -284,6 +298,19 @@ describe('drawMap', () => {
     // Status rings: the AP's status color.
     const strokes = calls.filter((c) => c.op === 'stroke').map((c) => c.strokeStyle);
     expect(strokes).toEqual(expect.arrayContaining(['status-online', 'status-offline']));
+  });
+
+  it('draws a long name in full, on lines inside the page, above an AP at the bottom edge', () => {
+    const name = `AP-${'Conference-Room-'.repeat(6)}End`;
+    const { calls, layout } = draw({ aps: [ap(1, name, 0.01, 36, { y_pct: 1 })] });
+    const lines = calls.filter((c) => c.op === 'fillText' && c.args[1] !== layout.margin && name.includes(String(c.args[0])) && String(c.args[0]).length > 3);
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.map((c) => c.args[0]).join('')).toBe(name);
+    for (const line of lines) {
+      const width = String(line.args[0]).length * 8;
+      expect((line.args[1] as number) - width / 2).toBeGreaterThanOrEqual(0);
+      expect(line.args[2]).toBeLessThan(layout.image.y + layout.image.h);
+    }
   });
 
   it('puts the site, floor, band and view in the header, over the drawing', () => {

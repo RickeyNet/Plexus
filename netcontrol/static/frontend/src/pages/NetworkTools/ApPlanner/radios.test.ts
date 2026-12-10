@@ -8,13 +8,13 @@ import {
   apTooltip,
   draftsToRadios,
   isValidChannel,
+  nameChange,
   observedLabel,
   plannedDiffers,
   positionSourceLabel,
   radioDraft,
   radioDraftErrors,
   radioDrafts,
-  shortName,
   VALID_CHANNELS,
   VALID_WIDTHS,
 } from './radios';
@@ -25,6 +25,8 @@ const AP: ApPlacement = {
   org_ref: 1,
   serial: 'Q2XX-AAAA-0001',
   name: 'AP-Lobby-01',
+  vendor_name: 'AP-Lobby-01',
+  name_state: 'same',
   model: 'MR46',
   mac: '00:00:5e:00:53:01',
   x_pct: 0.25,
@@ -114,9 +116,7 @@ describe('Meraki readings', () => {
 });
 
 describe('display', () => {
-  it('shortens long names and describes the position source', () => {
-    expect(shortName('AP-Lobby-01')).toBe('AP-Lobby-01');
-    expect(shortName('AP-Conference-Room-North-2')).toBe('AP-Conference…');
+  it('describes the position source', () => {
     expect(positionSourceLabel(AP)).toBe('Meraki floor plan');
     expect(positionSourceLabel({ ...AP, x_pct: null })).toBe('Not placed');
     expect(positionSourceLabel({ ...AP, position_source: 'manual' })).toBe('Placed by hand');
@@ -133,6 +133,24 @@ describe('display', () => {
     ]);
     expect(apTooltip({ ...AP, locked: true, status: '' }, '6')).toContain('Status: Unknown');
     expect(apTooltip({ ...AP, locked: true }, '6')).toContain('6 GHz: not set\nPosition locked');
+    for (const name_state of ['differs', 'kept'] as const) {
+      const ap: ApPlacement = { ...AP, vendor_name: 'HQ-AP7', name_state };
+      expect(apTooltip(ap, '5')).toContain('AP-Lobby-01\nMeraki name: HQ-AP7\nSerial');
+    }
+  });
+});
+
+describe('nameChange', () => {
+  it('leaves an unchanged name out of the save', () => {
+    expect(nameChange(null, 'AP-Lobby-01')).toEqual({});
+    expect(nameChange('AP-Lobby-01', 'AP-Lobby-01')).toEqual({});
+    expect(nameChange(' AP-Lobby-01 ', 'AP-Lobby-01')).toEqual({});
+  });
+
+  it('gives the trimmed new name, or why it cannot be saved', () => {
+    expect(nameChange(' Lobby door ', 'AP-Lobby-01')).toEqual({ name: 'Lobby door' });
+    expect(nameChange('  ', 'AP-Lobby-01')).toEqual({ error: 'The AP needs a name.' });
+    expect(nameChange('x'.repeat(201), 'AP-Lobby-01')).toEqual({ error: 'At most 200 characters.' });
   });
 });
 

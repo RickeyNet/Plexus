@@ -23,7 +23,7 @@ import {
   type PlannerView,
 } from './plannerState';
 import type { ChannelConflict, Emitter, FloorScale, ImageSize, Point } from './planning';
-import { apStatusText, apTooltip, radioFor, shortName } from './radios';
+import { apStatusText, apTooltip, radioFor } from './radios';
 
 interface Props {
   floor: GeoFloor;
@@ -251,6 +251,7 @@ export function ApCanvas({
               ap={ap}
               x={pos.x}
               y={pos.y}
+              shownWidth={shown.w}
               band={band}
               channel={channel}
               fill={view === 'channels' && channel != null ? channelFill.get(channel) : undefined}
@@ -270,6 +271,7 @@ function ApIcon({
   ap,
   x,
   y,
+  shownWidth,
   band,
   channel,
   fill,
@@ -281,6 +283,8 @@ function ApIcon({
   ap: ApPlacement;
   x: number;
   y: number;
+  /** Displayed width of the image (px), 0 until it is known. */
+  shownWidth: number;
   band: ApBand;
   channel: number | null;
   fill: string | undefined;
@@ -299,6 +303,10 @@ function ApIcon({
     top: `${(y * 100).toFixed(3)}%`,
     '--ap-ring': statusColor(ap.status),
     ...(fill ? { '--ap-fill': fill } : {}),
+    // Room for the name on each side: it shifts inward near an edge of the image.
+    ...(shownWidth > 0
+      ? { '--ap-left': `${(x * shownWidth).toFixed(1)}px`, '--ap-right': `${((1 - x) * shownWidth).toFixed(1)}px` }
+      : {}),
   } as CSSProperties;
   return (
     <button
@@ -329,7 +337,7 @@ function ApIcon({
         </svg>
       )}
       <span className="ap-icon-label" aria-hidden="true">
-        {shortName(ap.name)}
+        {ap.name}
       </span>
     </button>
   );

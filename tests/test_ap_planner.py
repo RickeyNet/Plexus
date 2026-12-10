@@ -793,6 +793,183 @@ def test_meraki_reimport_is_idempotent_and_keeps_locked_aps(api):
     assert sorted(f["name"] for f in floors) == ["First Floor", "Ground Floor"]
 
 
+def _rename_in_meraki(monkeypatch, names: dict[str, str]) -> None:
+    """The demo network with other names of its access points (by serial)."""
+    original = sample.build_sample_floor_plan_raw
+
+    def build(network_id):
+        raw = original(network_id)
+        for devices in (raw["devices"], *(plan["devices"] for plan in raw["floor_plans"])):
+            devices[:] = [{**d, "name": names.get(d["serial"], d.get("name"))} for d in devices]
+        return raw
+
+    monkeypatch.setattr(sample, "build_sample_floor_plan_raw", build)
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        # New: the Meraki name.
+        (None, {"name": "AP1", "vendor_name": "AP1"}),
+        # It had the last Meraki name: it follows; unchanged, it is not written.
+        (("Old AP1", "Old AP1"), {"name": "AP1", "vendor_name": "AP1", "vendor_name_kept": ""}),
+        (("AP1", "AP1"), {"vendor_name": "AP1", "vendor_name_kept": ""}),
+        (("", "Old AP1"), {"name": "AP1", "vendor_name": "AP1", "vendor_name_kept": ""}),
+        (("  ", ""), {"name": "AP1", "vendor_name": "AP1", "vendor_name_kept": ""}),
+        # Meraki took the name given in Plexus: they are one again.
+        (("AP1", "Old AP1"), {"vendor_name": "AP1", "vendor_name_kept": ""}),
+        # Given in Plexus: kept, whatever Meraki says.
+        (("Lobby", "AP1"), {"vendor_name": "AP1"}),
+        (("Lobby", "Old AP1"), {"vendor_name": "AP1"}),
+        # A planned AP, or one from before the Meraki name was stored.
+        (("Lobby", ""), {"vendor_name": "AP1"}),
+        (("AP1", ""), {"vendor_name": "AP1", "vendor_name_kept": ""}),
+    ],
+)
+def test_synced_name(row, expected):
+    stored = None if row is None else {"name": row[0], "vendor_name": row[1], "vendor_name_kept": ""}
+    assert ap_planner.synced_name(stored, "AP1") == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "vendor_name", "kept", "state"),
+    [
+        ("Lobby", "", "", "same"),
+        ("AP1", "AP1", "", "same"),
+        ("AP1", "AP1", "AP1", "same"),
+        ("Lobby", "AP1", "", "differs"),
+        ("Lobby", "AP1", "Old AP1", "differs"),
+        ("Lobby", "AP1", "AP1", "kept"),
+    ],
+)
+def test_name_state(name, vendor_name, kept, state):
+    assert ap_planner.name_state({"name": name, "vendor_name": vendor_name, "vendor_name_kept": kept}) == state
+
+
+def test_reimport_keeps_a_name_given_in_plexus(api, monkeypatch):
+    org_ref = _sample_org(api)
+    ground = _import(api, org_ref)["result"]["floors"][0]["floor_id"]
+    aps = _aps(api, ground)
+    ap1, ap2, ap3 = (aps[f"HQ-DataCenter-AP{n}"] for n in (1, 2, 3))
+    assert (ap1["vendor_name"], ap1["name_state"]) == ("HQ-DataCenter-AP1", "same")
+    url = f"/api/geo/floors/{ground}/aps/"
+    # AP2 is locked too: an import updates it on another path.
+    renamed = api.put(f"{url}{ap1['id']}", json={"name": "Lobby door"}).json()
+    assert (renamed["name"], renamed["vendor_name"], renamed["name_state"]) == (
+        "Lobby door",
+        "HQ-DataCenter-AP1",
+        "differs",
+    )
+    assert api.put(f"{url}{ap2['id']}", json={"name": "Stair", "x_pct": 0.9, "y_pct": 0.1}).status_code == 200
+
+    # Meraki renames two of the three; AP3, not renamed in Plexus, follows.
+    _rename_in_meraki(monkeypatch, {"Q2AP-0000-0001": "HQ-AP1-new", "Q2AP-0000-0003": "HQ-AP3-new"})
+    _import(api, org_ref)
+    by_id = {ap["id"]: ap for ap in api.get(f"/api/geo/floors/{ground}/aps").json()}
+
+    def names(ap):
+        now = by_id[ap["id"]]
+        return now["name"], now["vendor_name"], now["name_state"]
+
+    assert names(ap1) == ("Lobby door", "HQ-AP1-new", "differs")
+    assert names(ap2) == ("Stair", "HQ-DataCenter-AP2", "differs") and by_id[ap2["id"]]["locked"] is True
+    assert names(ap3) == ("HQ-AP3-new", "HQ-AP3-new", "same")
+
+
+def test_reimport_keeps_a_rename_made_while_it_runs(api, monkeypatch):
+    org_ref = _sample_org(api)
+    ground = _import(api, org_ref)["result"]["floors"][0]["floor_id"]
+    ap1 = _aps(api, ground)["HQ-DataCenter-AP1"]
+    original = db_module.list_geo_aps_by_serials
+
+    async def read_then_renamed(*args):
+        rows = await original(*args)
+        await db_module.update_geo_ap(ap1["id"], name="Lobby door")
+        return rows
+
+    monkeypatch.setattr(db_module, "list_geo_aps_by_serials", read_then_renamed)
+    _import(api, org_ref)
+    assert _aps(api, ground)["Lobby door"]["id"] == ap1["id"]
+
+
+def test_reimport_keeps_the_names_from_before_the_meraki_name_was_stored(api):
+    org_ref = _sample_org(api)
+    ground = _import(api, org_ref)["result"]["floors"][0]["floor_id"]
+    ap1 = _aps(api, ground)["HQ-DataCenter-AP1"]
+    _run(pg_raw.execute("UPDATE geo_ap_placements SET vendor_name = ''"))
+    _run(pg_raw.execute("UPDATE geo_ap_placements SET name = 'Lobby door' WHERE id = $1", ap1["id"]))
+    # Nothing to compare with yet, so nothing to choose.
+    before = _aps(api, ground)
+    assert before["Lobby door"]["name_state"] == "same"
+    url = f"/api/geo/floors/{ground}/aps/{ap1['id']}"
+    for choice in ("meraki", "plexus"):
+        assert api.put(url, json={"name_choice": choice}).status_code == 422
+    _import(api, org_ref)
+    aps = _aps(api, ground)
+    assert (aps["Lobby door"]["vendor_name"], aps["Lobby door"]["name_state"]) == ("HQ-DataCenter-AP1", "differs")
+    assert (aps["HQ-DataCenter-AP2"]["vendor_name"], aps["HQ-DataCenter-AP2"]["name_state"]) == (
+        "HQ-DataCenter-AP2",
+        "same",
+    )
+
+
+def test_planned_ap_keeps_its_name_when_meraki_reports_its_serial(api):
+    org_ref = _sample_org(api)
+    _, floor = _site_floor(api, "Example Branch", "Level 1")
+    base = f"/api/geo/floors/{floor}/aps"
+    planned = api.post(base, json={"name": "Front desk", "serial": "Q2AP-0000-0007"}).json()
+    assert (planned["vendor_name"], planned["name_state"]) == ("", "same")
+    _import(api, org_ref, fallback_floor_id=floor)
+    ap = _aps(api, floor)["Front desk"]
+    assert ap["id"] == planned["id"] and ap["org_ref"] == org_ref and ap["model"]
+    assert (ap["vendor_name"], ap["name_state"]) == ("HQ-DataCenter-AP7", "differs")
+
+
+def test_ap_name_choice(api, monkeypatch):
+    org_ref = _sample_org(api)
+    ground = _import(api, org_ref)["result"]["floors"][0]["floor_id"]
+    ap1 = _aps(api, ground)["HQ-DataCenter-AP1"]
+    url = f"/api/geo/floors/{ground}/aps/{ap1['id']}"
+
+    def put(**body):
+        resp = api.put(url, json=body)
+        assert resp.status_code == 200, resp.text
+        return resp.json()["name"], resp.json()["vendor_name"], resp.json()["name_state"]
+
+    def synced():
+        _import(api, org_ref)
+        ap = next(a for a in api.get(f"/api/geo/floors/{ground}/aps").json() if a["id"] == ap1["id"])
+        return ap["name"], ap["vendor_name"], ap["name_state"]
+
+    # Keep the Plexus name: settled over every import, and over another name of one's own.
+    assert put(name="Lobby") == ("Lobby", "HQ-DataCenter-AP1", "differs")
+    assert put(name_choice="plexus") == ("Lobby", "HQ-DataCenter-AP1", "kept")
+    assert synced() == ("Lobby", "HQ-DataCenter-AP1", "kept")
+    assert put(name="Lobby door") == ("Lobby door", "HQ-DataCenter-AP1", "kept")
+    # Another change of the AP leaves the choice alone.
+    assert put(notes="Ceiling") == ("Lobby door", "HQ-DataCenter-AP1", "kept")
+    # Meraki renames the AP: asked again.
+    _rename_in_meraki(monkeypatch, {"Q2AP-0000-0001": "HQ-AP1-new"})
+    assert synced() == ("Lobby door", "HQ-AP1-new", "differs")
+    # Take the Meraki name: the AP follows Meraki again.
+    assert put(name_choice="meraki") == ("HQ-AP1-new", "HQ-AP1-new", "same")
+    _rename_in_meraki(monkeypatch, {"Q2AP-0000-0001": "HQ-AP1-newer"})
+    assert synced() == ("HQ-AP1-newer", "HQ-AP1-newer", "same")
+    # So does typing it, and the choice to keep is gone with it.
+    put(name="Lobby")
+    assert put(name_choice="plexus")[2] == "kept"
+    assert put(name="HQ-AP1-newer") == ("HQ-AP1-newer", "HQ-AP1-newer", "same")
+    assert put(name="Lobby") == ("Lobby", "HQ-AP1-newer", "differs")
+
+    assert api.put(url, json={"name": "Lobby", "name_choice": "plexus"}).status_code == 422
+    assert api.put(url, json={"name_choice": "both"}).status_code == 422
+    # An AP Meraki has not reported has no name to choose.
+    planned = api.post(f"/api/geo/floors/{ground}/aps", json={"name": "Planned"}).json()
+    for choice in ("meraki", "plexus"):
+        resp = api.put(f"/api/geo/floors/{ground}/aps/{planned['id']}", json={"name_choice": choice})
+        assert resp.status_code == 422
+
+
 def test_imported_floor_names_its_source_and_a_renamed_site_is_found_again(api):
     org_ref = _sample_org(api)
     first = _import(api, org_ref)["result"]

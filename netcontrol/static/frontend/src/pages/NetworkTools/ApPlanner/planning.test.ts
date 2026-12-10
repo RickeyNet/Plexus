@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ApPlacement, ApRadio } from '@/api/apPlanner';
+import type { ApBand, ApPlacement, ApRadio } from '@/api/apPlanner';
+import { parseRgb } from '@/lib/themeColors';
 
 import {
   bandEmitters,
   BAND_DEFAULT_MHZ,
+  CHANNEL_COLORS,
   channelColors,
   channelSpan,
   CONFLICT_THRESHOLD_DBM,
@@ -26,6 +28,7 @@ import {
   scaleFromPoints,
   spansOverlap,
 } from './planning';
+import { VALID_CHANNELS } from './radios';
 
 function radio(band: ApRadio['band'], channel: number | null, width: number | null, power: number | null, enabled = true): ApRadio {
   return { band, enabled, channel, width_mhz: width, power_dbm: power };
@@ -40,6 +43,8 @@ function ap(x: number | null, y: number | null, radios: ApRadio[], extra: Partia
     org_ref: null,
     serial: `Q2XX-AAAA-${String(id).padStart(4, '0')}`,
     name: `AP-Test-${id}`,
+    vendor_name: `AP-Test-${id}`,
+    name_state: 'same',
     model: 'MR46',
     mac: '',
     x_pct: x,
@@ -324,6 +329,24 @@ describe('findConflicts', () => {
   });
 });
 
+/** OKLab coordinates x 100 of an sRGB color. */
+function oklab(rgb: readonly number[]): number[] {
+  const [r, g, b] = rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    100 * (0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s),
+    100 * (1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s),
+    100 * (0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s),
+  ];
+}
+
+function oklabDistance(a: readonly number[], b: readonly number[]): number {
+  const [p, q] = [oklab(a), oklab(b)];
+  return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+}
+
 describe('channelColors', () => {
   it('gives each planned channel a palette color in channel order', () => {
     const aps = [
@@ -337,5 +360,29 @@ describe('channelColors', () => {
       [36, 'var(--info)'],
       [149, 'var(--success)'],
     ]);
+  });
+
+  it.each(Object.entries(VALID_CHANNELS) as [ApBand, readonly number[]][])(
+    'gives every channel of the %s GHz band a color of its own',
+    (band, channels) => {
+      const aps = channels.map((ch) => ap(0.5, 0.5, [radio(band, ch, 20, 10)]));
+      const colors = channelColors(aps, band, CHANNEL_COLORS);
+      expect([...colors.keys()]).toEqual(channels);
+      expect(new Set(colors.values()).size).toBe(channels.length);
+    },
+  );
+
+  it('keeps its colors visibly apart', () => {
+    const rgb = CHANNEL_COLORS.map((color) => parseRgb(color));
+    expect(rgb).not.toContain(null);
+    const colors = rgb as [number, number, number][];
+    // OKLab distance x 100: the theme's series colors came as close as 4.
+    const closest = (count: number) =>
+      Math.min(
+        ...colors.slice(0, count).flatMap((a, i) => colors.slice(0, i).map((b) => oklabDistance(a, b))),
+      );
+    expect(closest(14)).toBeGreaterThan(15); // the 2.4 GHz band
+    expect(closest(28)).toBeGreaterThan(11); // the 5 GHz band
+    expect(closest(colors.length)).toBeGreaterThan(8); // the 6 GHz band
   });
 });

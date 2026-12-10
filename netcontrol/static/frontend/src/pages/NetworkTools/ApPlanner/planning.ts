@@ -396,6 +396,25 @@ export function findConflicts(
 export const NO_PLANNED_CHANNELS = 'No planned channels on this band (automatic channels are not colored).';
 
 /**
+ * Fills of the channel view: one for every channel of the widest band (6 GHz
+ * has 59), so no two channels share a color. Literal colors, not theme tokens:
+ * a theme has too few, some almost alike, and the dots lie on the floor
+ * drawing, not on the theme's surface. Ordered so each is as far as possible
+ * from all before it (colorblind vision counted): a floor with few channels
+ * gets the most distinct ones.
+ */
+export const CHANNEL_COLORS: readonly string[] = [
+  '#2d78e1', '#ff9600', '#960000', '#00e1e1', '#4b8700', '#ff0f96', '#8700a5', '#d296ff',
+  '#0000f0', '#3cf05a', '#005a78', '#c3695a', '#d20fff', '#96b469', '#00a5b4', '#785a1e',
+  '#ffa5b4', '#a55ac3', '#b40069', '#5a3cd2', '#00c300', '#d2d200', '#ff2d00', '#a5c3ff',
+  '#8796e1', '#ff5ae1', '#e178a5', '#e1c387', '#5a3c87', '#961ef0', '#1e693c', '#965a78',
+  '#a5872d', '#c369ff', '#d21eb4', '#783c4b', '#1eb4ff', '#2d7896', '#d22d4b', '#004bb4',
+  '#00b478', '#7869ff', '#3c8769', '#870f69', '#ff785a', '#a578a5', '#87e1a5', '#695aa5',
+  '#a53c3c', '#5ad269', '#c34b87', '#963c96', '#ff87d2', '#4b0fff', '#5ac3a5', '#c39669',
+  '#0f96ff', '#c396c3', '#f04b69',
+];
+
+/**
  * A color per planned channel of the band, from `palette` in channel order,
  * so the channel view and its legend agree.
  */

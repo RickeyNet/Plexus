@@ -23,7 +23,9 @@ The logic behind ``netcontrol/routes/geo_aps.py``, callable without HTTP:
   reported, never deleted. Every import keeps the link of the site and the
   network (``geo_ap_sources``: its Sync settings and last outcome); an AP a
   re-import adds (the link existed before the run) is marked
-  ``needs_review`` until a person places it or confirms it. Reads:
+  ``needs_review`` until a person places it or confirms it. An AP takes its
+  Meraki name until a person names it in Plexus; from then on an import
+  keeps their name and only stores the Meraki one (``synced_name``). Reads:
   ``netcontrol/integrations/meraki/floor_plans.py``; the demo source uses
   the invented floor plans of ``netcontrol/integrations/meraki/sample.py``
   (one network; its other networks have APs and no floor plan).
@@ -271,6 +273,39 @@ async def reset_position(floor: dict[str, Any], ap: dict[str, Any]) -> dict[str,
     fit = None if georeferenced(floor) else floor_fit(floor, await db.list_geo_aps(floor["id"]), exclude_id=ap["id"])
     position = placement_for(floor, ap.get("lat"), ap.get("lng"), fit)
     return await db.update_geo_ap(ap["id"], locked=False, **position)
+
+
+# ── Names ─────────────────────────────────────────────────────────────────────
+
+
+def synced_name(row: dict[str, Any] | None, vendor_name: str) -> dict[str, str]:
+    """The name columns an import writes for an AP Meraki reports as
+    ``vendor_name`` (``row``: its stored row, ``None`` for a new AP).
+
+    A name follows Meraki while it is the last Meraki name stored
+    (``row["vendor_name"]``); any other name was given in Plexus and stays:
+    ``name`` is left out. It is left out as well when it would not change,
+    so an import does not undo a rename made while it runs (its rows are
+    read when it starts)."""
+    if row is None:
+        return {"name": vendor_name, "vendor_name": vendor_name}
+    name = row["name"]
+    if name.strip() and name not in (row["vendor_name"], vendor_name):
+        return {"vendor_name": vendor_name}
+    fields = {"vendor_name": vendor_name, "vendor_name_kept": ""}
+    if name != vendor_name:
+        fields["name"] = vendor_name
+    return fields
+
+
+def name_state(ap: dict[str, Any]) -> str:
+    """An AP's name against the one Meraki last reported: ``same`` (equal,
+    or Meraki reported none), ``differs``, or ``kept``: it differs and a
+    person chose to keep theirs over this Meraki name."""
+    vendor_name = ap["vendor_name"]
+    if vendor_name in ("", ap["name"]):
+        return "same"
+    return "kept" if ap["vendor_name_kept"] == vendor_name else "differs"
 
 
 # ── Meraki import ─────────────────────────────────────────────────────────────
@@ -774,7 +809,6 @@ async def _apply_aps(
             continue
         fields: dict[str, Any] = {
             "org_ref": org["id"],
-            "name": ap["name"],
             "model": ap["model"],
             "mac": ap["mac"],
             "lat": ap["lat"],
@@ -789,6 +823,7 @@ async def _apply_aps(
         row: dict | None = next((r for r in rows if r["floor_id"] == target["id"]), None)
         if row is None and rows:
             row = rows[0]  # on another floor of the site: it moves here unless locked
+        fields.update(synced_name(row, ap["name"]))
         if row is not None and row["locked"]:
             kept += 1
             await db.update_geo_ap(row["id"], **fields)

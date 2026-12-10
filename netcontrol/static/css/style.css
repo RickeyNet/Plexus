@@ -6352,10 +6352,14 @@ code {
 .ap-icon {
     --ap-ring: var(--text-muted);
     --ap-fill: var(--card-bg);
+    --ap-left: 100vw;
+    --ap-right: 100vw;
     position: absolute;
     display: flex;
     flex-direction: column;
     align-items: center;
+    /* The dot's width: the name overflows it, so the icon takes no clicks beside its dot. */
+    width: 1.75rem;
     padding: 0;
     border: 0;
     background: none;
@@ -6365,6 +6369,12 @@ code {
     cursor: pointer;
     touch-action: none;
     user-select: none;
+}
+
+/* Over its neighbours' names. */
+.ap-icon:hover,
+.ap-icon:focus-visible {
+    z-index: 1;
 }
 
 .ap-icon.is-draggable {
@@ -6393,17 +6403,20 @@ code {
     box-shadow: 0 0 0 3px var(--primary), var(--shadow);
 }
 
+/* The whole name: a long one wraps. --ap-left and --ap-right are the distances
+   to the image's side edges; the name shifts inward rather than cross one. */
 .ap-icon-label {
-    max-width: 8rem;
+    flex: none;
+    width: max-content;
+    max-width: 16rem;
     margin-top: 0.125rem;
     padding: 0 var(--space-1);
-    overflow: hidden;
     border-radius: var(--radius-sm);
     background: var(--card-bg);
     font-size: var(--text-xs);
     line-height: 1.4;
-    white-space: nowrap;
-    text-overflow: ellipsis;
+    overflow-wrap: anywhere;
+    transform: translateX(clamp(50% - var(--ap-left), 0px, var(--ap-right) - 50%));
 }
 
 .ap-icon-channel {

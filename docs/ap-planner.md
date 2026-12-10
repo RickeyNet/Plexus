@@ -115,7 +115,8 @@ dialog shows its progress and summary as above. Sync:
 - moves each AP not moved by hand to its current Meraki location, onto
   another floor when Meraki moved it to another floor plan,
 - replaces the Meraki readings of the radios (with **Read radio channel and
-  power**) and refreshes names, models and Meraki locations,
+  power**) and refreshes models, Meraki locations and the names you have
+  not changed (see [AP names](#ap-names)),
 - downloads the floor images again,
 - leaves the APs you moved by hand where you put them (counted under
   **Positions kept (moved by hand)**) and your planned radios as they are.
@@ -253,13 +254,15 @@ the tray.
 
 With the serial of a real Meraki AP, the planned AP shows that AP's status
 and clients, and an import of its network onto this floor updates this AP
-(its name, model and Meraki readings then come from Meraki) instead of
-adding a second one. A serial already on the floor is refused:
+(its model and Meraki readings then come from Meraki; it keeps the name
+you gave it, see [AP names](#ap-names)) instead of adding a second one. A
+serial already on the floor is refused:
 "An AP with this serial is already on this floor."
 
 ### Move an AP
 
-Each AP is a circle with its name under it. The ring shows the status:
+Each AP is a circle with its full name under it; a long name takes several
+lines, and one near the side of the drawing shifts inward. The ring shows the status:
 green online, red offline, amber alerting, gray dormant or unknown (a
 planned AP has no status). A badge shows the planned channel of the band
 you selected, a lock mark shows the AP is locked, and hovering shows its
@@ -311,7 +314,7 @@ shows its editor; **Back to list** returns to the list.
 
 The form:
 
-- **Name** (1 to 200 characters) and **Notes**.
+- **Name** (1 to 200 characters; see [AP names](#ap-names)) and **Notes**.
 - **Radios**, one row per band (**2.4 GHz**, **5 GHz**, **6 GHz**): the
   check box turns the radio on or off; **Channel** is **Auto** or a channel
   of the band; **Width** is **-** (automatic) or a width the band allows;
@@ -326,6 +329,29 @@ The form:
   automatic value differs from a reported one).
 - **Save** saves the name, the notes and the three radios, and says
   "Saved.". The delete button deletes the AP after asking, by name.
+
+### AP names
+
+An AP the import adds has its Meraki name, and follows it: when Meraki
+renames the AP, the next import, **Sync** or auto-sync renames it here.
+Change the name in the editor and it stays as you wrote it: no import
+changes it. A planned AP whose serial an import finds keeps its name too.
+
+When the two names differ:
+
+- the list marks the AP **Name differs**, and hovering over the AP on the
+  drawing shows its "Meraki name";
+- the editor shows **Name differs from Meraki** with both names, and asks
+  which to use (a read-only user sees the names without the choice):
+
+| Choice | Effect |
+|---|---|
+| **Use Meraki name** | The AP takes its Meraki name and follows it again. So it does when you enter that name under **Name**. |
+| **Keep Plexus name** | The AP keeps its name and the question goes away. The editor shows the Meraki name under **Name**, with **Use Meraki name** in case you change your mind. |
+
+When Meraki renames the AP after that, the list marks it and the editor
+asks again. An AP with no name in Meraki has its MAC address as its Meraki
+name. Nothing is written to Meraki.
 
 ### Set the scale
 
@@ -408,8 +434,9 @@ other floors are not modeled. Without a scale, the view shows
 
 #### Channels
 
-Each AP is filled with one color per planned channel, and the legend lists
-the channels; APs on an automatic channel stay uncolored. Each conflict is
+Each AP is filled with the color of its planned channel, and the legend
+lists the channels. APs on the same channel share a color; no two channels
+do. APs on an automatic channel stay uncolored. Each conflict is
 a dashed line between two APs, and the side panel lists them under
 "5 GHz conflicts (N)" (per band), as in
 `AP-Lobby-01 ch 36 ↔ ch 40 AP-Hall-02 (-58 / -61 dBm)`. Select a name to
@@ -471,7 +498,8 @@ Each map is a white page:
   the export date. APs that are not placed are not drawn.
 - The APs are drawn as on the page: the status ring (**Pins** and
   **Coverage**) or the channel color (**Channels**), the planned channel of
-  the band in a badge, and the short name on a white label.
+  the band in a badge, and the full name on a white label (a long name
+  takes several lines).
 - **Coverage** paints the same estimate as the page; **Channels** draws
   the conflicts as dashed lines. A legend under the drawing explains the
   colors, with the model's note.
@@ -504,8 +532,9 @@ and **Export map**.
 **Add floor**, **Upload floor image**, **Import from Meraki**, **Sync**,
 **Add AP**, **Set scale** and **Auto-place** are not shown, APs do not move
 by drag or keys, and the editor's fields are read-only, without **Save**,
-the delete button, **Use Meraki values**, **Reset to Meraki location**,
-**Place on plan**, **Confirm location** and **Floor**. **Meraki sync** shows
+the delete button, **Use Meraki values**, **Use Meraki name**, **Keep
+Plexus name**, **Reset to Meraki location**, **Place on plan**, **Confirm
+location** and **Floor**. **Meraki sync** shows
 each network's settings as text, without **Sync now** and **Unlink**.
 
 Without the `topology` feature, **Import from Meraki**, **Sync** and
@@ -631,7 +660,8 @@ when its map position changes.
 An AP you add, drag, move with the arrow keys or place from the tray, or
 take off the drawing through the API, is **locked** (source `manual`):
 imports, **Sync** and auto-place leave its place alone and only refresh its
-name, model, map position and observed radios. **Reset to Meraki location**
+model, map position and observed radios, and its name unless you changed it
+(see [AP names](#ap-names)). **Reset to Meraki location**
 unlocks it and places it from its map position again, or leaves it
 unplaced when that is impossible.
 
@@ -642,8 +672,8 @@ matched by their source, network and Meraki floor plan, APs by serial on
 every floor of the site, so nothing is duplicated. An automatic AP moves
 with its map position; a locked one stays, even on another floor you moved
 it to. An AP that moved to another floor plan moves to that floor. Planned
-radios that you changed stay; the observed radios are replaced by the new
-read. An AP the run adds is marked **New** (see
+radios and [names](#ap-names) that you changed stay; the observed radios
+are replaced by the new read. An AP the run adds is marked **New** (see
 [APs that need a location](#aps-that-need-a-location)), except on the
 first import of the network, or the first after **Unlink**.
 
@@ -844,6 +874,8 @@ and `y_pct` it waits in the tray. Every AP looks like this:
   "org_ref": 2,
   "serial": "Q2XX-AAAA-0001",
   "name": "Lobby AP",
+  "vendor_name": "HQ-DataCenter-AP1",
+  "name_state": "kept",
   "model": "MR46",
   "mac": "e0:55:3d:00:00:01",
   "x_pct": 0.42,
@@ -866,13 +898,21 @@ and `y_pct` it waits in the tray. Every AP looks like this:
 }
 ```
 
+`vendor_name` is the name Meraki last reported (`""` for none), and
+`name_state` how the AP's name compares: `same` (or no Meraki name),
+`differs`, or `kept` (it differs, and you chose to keep it over this Meraki
+name). See [AP names](#ap-names).
+
 `PUT` changes the keys sent: `name`, `notes`, `radios`, `locked`, and
 `x_pct` with `y_pct` together (numbers place the AP, locked and
 `manual`, and clear `needs_review`; `null` for both takes it off the
 drawing, locked). `"needs_review": false` confirms the location (`true` is
 refused). `floor_id` moves the AP to another floor of the same site,
 unplaced and locked, `needs_review` unchanged; with numbers for `x_pct` and
-`y_pct` in the same request it is placed there. Bad values give `422`, an
+`y_pct` in the same request it is placed there. `name_choice` settles a
+name that differs from Meraki: `"meraki"` takes the Meraki name, `"plexus"`
+keeps the AP's own until Meraki renames it; with `name` in the same request,
+or for an AP without a `vendor_name`, it is refused. Bad values give `422`, an
 unknown floor or AP `404`, a serial already on the floor `409`. A move
 needs write access to both floors: a target floor you cannot see is `404`,
 one you may only read `403`, a floor of another site `422`.

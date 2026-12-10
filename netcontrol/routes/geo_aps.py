@@ -18,7 +18,9 @@ and auto-sync settings). Imports and Syncs run as background jobs
 (``ap_planner.RUNNING_IMPORTS``, shared with the auto-sync after each
 collection); the logic is ``netcontrol/ap_planner.py``. The APs that need a
 location (``/api/geo/aps/pending``, a Dashboard task) follow the floor
-scope. Every change is audited under the ``geolocation`` category.
+scope. A name given in Plexus stays over every import: ``vendor_name`` is the
+Meraki one, ``name_state`` how the two compare, and ``name_choice`` (PUT)
+picks one. Every change is audited under the ``geolocation`` category.
 
 Endpoints:
   GET    /api/geo/floors/{floor_id}/aps
@@ -146,9 +148,13 @@ class ApUpdate(BaseModel):
     nulls put it back in the tray (locked, so an import leaves it there).
     ``locked`` set explicitly wins. ``needs_review`` false confirms the
     location. ``floor_id`` moves the AP to another floor of the same site,
-    unplaced and locked (``x_pct``/``y_pct`` sent too place it there)."""
+    unplaced and locked (``x_pct``/``y_pct`` sent too place it there).
+    ``name_choice`` (not with ``name``) settles a name that differs from
+    the Meraki one: ``meraki`` takes that, ``plexus`` keeps the AP's own,
+    until Meraki renames the AP again."""
 
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    name_choice: Literal["meraki", "plexus"] | None = None
     x_pct: float | None = Field(default=None, ge=0.0, le=1.0)
     y_pct: float | None = Field(default=None, ge=0.0, le=1.0)
     radios: list[RadioBody] | None = Field(default=None, max_length=3)
@@ -172,6 +178,12 @@ class ApUpdate(BaseModel):
         sent = self.model_fields_set
         if ("x_pct" in sent) != ("y_pct" in sent) or (self.x_pct is None) != (self.y_pct is None):
             raise ValueError("give both x_pct and y_pct, or neither")
+        return self
+
+    @model_validator(mode="after")
+    def _one_name(self) -> ApUpdate:
+        if self.name is not None and self.name_choice is not None:
+            raise ValueError("give name or name_choice, not both")
         return self
 
 
@@ -255,6 +267,8 @@ def _serialize(ap: dict, live: dict[tuple[int | None, str], dict]) -> dict[str, 
         "org_ref": ap.get("org_ref"),
         "serial": serial,
         "name": ap.get("name") or "",
+        "vendor_name": ap["vendor_name"],
+        "name_state": ap_planner.name_state(ap),
         "model": ap.get("model") or "",
         "mac": ap.get("mac") or "",
         "x_pct": ap.get("x_pct"),
@@ -326,7 +340,7 @@ async def create_floor_ap_api(floor_id: int, body: ApCreate, request: Request):
 @scoped("floor")
 async def update_floor_ap_api(floor_id: int, ap_id: int, body: ApUpdate, request: Request):
     floor = await _require_floor(request, floor_id, write=True)
-    await _require_ap(floor_id, ap_id)
+    current = await _require_ap(floor_id, ap_id)
     sent = body.model_fields_set
     fields: dict[str, Any] = {}
     if body.floor_id is not None and body.floor_id != floor_id:
@@ -337,6 +351,15 @@ async def update_floor_ap_api(floor_id: int, ap_id: int, body: ApUpdate, request
         fields.update(floor_id=body.floor_id, x_pct=None, y_pct=None, position_source=None, locked=True)
     if body.name is not None:
         fields["name"] = body.name
+        if body.name == current["vendor_name"]:
+            fields["vendor_name_kept"] = ""
+    elif body.name_choice is not None:
+        if not current["vendor_name"]:
+            raise HTTPException(422, "Meraki has not reported a name for this access point")
+        if body.name_choice == "meraki":
+            fields.update(name=current["vendor_name"], vendor_name_kept="")
+        else:
+            fields["vendor_name_kept"] = current["vendor_name"]
     if "x_pct" in sent:
         placed = body.x_pct is not None
         fields.update(

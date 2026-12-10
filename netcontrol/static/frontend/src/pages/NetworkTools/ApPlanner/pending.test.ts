@@ -12,6 +12,8 @@ function ap(id: number, over: Partial<ApPlacement> = {}): ApPlacement {
     org_ref: 1,
     serial: `Q2XX-AAAA-000${id}`,
     name: `AP-Hall-0${id}`,
+    vendor_name: `AP-Hall-0${id}`,
+    name_state: 'same',
     model: 'MR46',
     mac: '',
     x_pct: 0.5,

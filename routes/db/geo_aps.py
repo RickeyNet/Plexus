@@ -1,5 +1,7 @@
 """AP planner storage: Wi-Fi access points on floor plans
-(``geo_ap_placements``, migration 0183; ``needs_review``, 0184), the Meraki
+(``geo_ap_placements``, migration 0183; ``needs_review``, 0184;
+``vendor_name``, the name Meraki last reported, and ``vendor_name_kept``,
+the Meraki name a person kept their own name over, 0186), the Meraki
 networks imported into a site (``geo_ap_sources``, migration 0184), the
 APs that need a location (``list_pending_geo_aps``, one aggregate query),
 and the reads of the stored topology snapshots the planner needs (the
@@ -68,6 +70,8 @@ _WRITABLE = frozenset(
         "rf_profile",
         "notes",
         "needs_review",
+        "vendor_name",
+        "vendor_name_kept",
     }
 )
 _JSON_COLUMNS = frozenset({"radios", "observed"})
@@ -92,7 +96,7 @@ def _ap_row(row) -> dict | None:
     ap["observed"] = _loads(ap.get("observed"))
     ap["locked"] = bool(ap.get("locked"))
     ap["needs_review"] = bool(ap.get("needs_review"))
-    for key in ("name", "model", "mac", "rf_profile", "notes"):
+    for key in ("name", "model", "mac", "rf_profile", "notes", "vendor_name", "vendor_name_kept"):
         ap[key] = ap.get(key) or ""
     return ap
 

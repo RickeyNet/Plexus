@@ -25,6 +25,15 @@ function NewBadge() {
   );
 }
 
+/** The mark of an AP whose name differs from the one in Meraki, until the user picks one. */
+function NameDiffersBadge({ vendorName }: { vendorName: string }) {
+  return (
+    <Badge tone="warning" size="sm" title={`Meraki name: ${vendorName}`}>
+      Name differs
+    </Badge>
+  );
+}
+
 /**
  * The floor's APs, when none is selected: name, status, the band's planned
  * radio, position. The APs that need a location come first, in their own group.
@@ -94,6 +103,12 @@ function ApTable({
                   <>
                     {' '}
                     <NewBadge />
+                  </>
+                )}
+                {ap.name_state === 'differs' && (
+                  <>
+                    {' '}
+                    <NameDiffersBadge vendorName={ap.vendor_name} />
                   </>
                 )}
               </td>

@@ -1,7 +1,8 @@
 // Radio settings of the AP planner: the bands, the channels and widths each
 // band allows, the editor's draft of a radio row and how it becomes the
-// `radios` array the API takes, the "Meraki: ..." label, the icon tooltip
-// and the CSV export rows. Pure functions; the components import them.
+// `radios` array the API takes, the "Meraki: ..." label, the editor's name
+// field, the icon tooltip and the CSV export rows. Pure functions; the
+// components import them.
 import type { ApBand, ApPlacement, ApRadio } from '@/api/apPlanner';
 import type { CsvCell } from '@/lib/csv';
 import { statusLabel } from '@/lib/severity';
@@ -155,13 +156,21 @@ export function draftsToRadios(drafts: readonly RadioDraft[]): ApRadio[] {
   });
 }
 
-// ── Display ─────────────────────────────────────────────────────────────────
-
-/** The text under an AP icon: the name, shortened. */
-export function shortName(name: string, max = 14): string {
-  const trimmed = name.trim();
-  return trimmed.length > max ? `${trimmed.slice(0, max - 1)}…` : trimmed;
+/**
+ * What a save sends of the editor's Name field: the name when the user changed
+ * it (`typed`; null while they have not), or why it cannot be saved. An
+ * unchanged name is left out: the form may be older than the last sync, and
+ * sending it would put that older name back.
+ */
+export function nameChange(typed: string | null, current: string): { name?: string; error?: string } {
+  const name = typed?.trim();
+  if (name === undefined || name === current) return {};
+  if (!name) return { error: 'The AP needs a name.' };
+  if (name.length > NAME_MAX) return { error: `At most ${NAME_MAX} characters.` };
+  return { name };
 }
+
+// ── Display ─────────────────────────────────────────────────────────────────
 
 /** "Online", "Offline", ...; "Unknown" for a planned AP without a status. */
 export function apStatusText(status: string | null | undefined): string {
@@ -170,10 +179,11 @@ export function apStatusText(status: string | null | undefined): string {
   return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
-/** The hover title of an AP icon: name, serial, model, status, clients and the band's planned radio. */
+/** The hover title of an AP icon: name (and Meraki's when it differs), serial, model, status, clients and the band's planned radio. */
 export function apTooltip(ap: ApPlacement, band: ApBand): string {
   const lines = [
     ap.name,
+    ...(ap.name_state === 'same' ? [] : [`Meraki name: ${ap.vendor_name}`]),
     `Serial: ${ap.serial || '-'}`,
     `Model: ${ap.model || '-'}`,
     `Status: ${apStatusText(ap.status)}`,

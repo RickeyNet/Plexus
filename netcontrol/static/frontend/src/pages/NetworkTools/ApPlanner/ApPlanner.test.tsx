@@ -100,6 +100,8 @@ function ap(id: number, name: string, x: number | null, extra: Partial<ApPlaceme
     org_ref: 1,
     serial: `Q2XX-AAAA-000${id}`,
     name,
+    vendor_name: name,
+    name_state: 'same',
     model: 'MR46',
     mac: '',
     x_pct: x,
@@ -277,6 +279,16 @@ describe('ApPlanner', () => {
     expect(html).toContain('Needs a location (2)');
     expect(html).toContain('Other APs (2)');
     expect(html.indexOf('Needs a location')).toBeLessThan(html.indexOf('Other APs'));
+  });
+
+  it('marks an AP whose name differs from Meraki in the list, until one of the two is chosen', () => {
+    state.aps = [
+      ap(1, 'AP-Lobby-01', 0.25, { vendor_name: 'HQ-AP1', name_state: 'differs' }),
+      ap(2, 'AP-Hall-02', 0.75, { vendor_name: 'HQ-AP2', name_state: 'kept' }),
+    ];
+    const html = render();
+    expect(html.match(/>Name differs</g)).toHaveLength(1);
+    expect(html).toMatch(/<span class="badge[^"]*" title="Meraki name: HQ-AP1">Name differs<\/span>/);
   });
 
   it('points to the other floors of the site that hold APs needing a location', () => {

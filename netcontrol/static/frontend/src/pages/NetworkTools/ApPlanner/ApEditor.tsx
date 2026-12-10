@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 
-import { type ApPlacement, useResetApPosition, useUpdateAp } from '@/api/apPlanner';
+import { type ApPlacement, type ApUpdateInput, useResetApPosition, useUpdateAp } from '@/api/apPlanner';
 import type { GeoFloor } from '@/api/floorPlan';
 import { Badge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
@@ -20,6 +20,7 @@ import {
   draftsToRadios,
   draftToRadio,
   NAME_MAX,
+  nameChange,
   observedLabel,
   plannedDiffers,
   POWER_MAX_DBM,
@@ -53,8 +54,10 @@ interface Props {
 /**
  * The selected AP: its Meraki facts read-only, its name and notes, and one
  * row per band with the planned channel, width and power beside what Meraki
- * last reported. Save sends the whole `radios` array. Mounted with a `key`
- * per AP so each AP starts from its own values.
+ * last reported. A name unlike the one in Meraki asks which of the two to
+ * use. Save sends the whole `radios` array, and the name only when the user
+ * changed it. Mounted with a `key` per AP so each AP starts from its own
+ * values.
  */
 export function ApEditor({
   floorId,
@@ -68,7 +71,8 @@ export function ApEditor({
   onMoved,
 }: Props) {
   const id = useId();
-  const [name, setName] = useState(ap.name);
+  // Null until the user types: the field follows the AP's name.
+  const [typedName, setTypedName] = useState<string | null>(null);
   const [notes, setNotes] = useState(ap.notes ?? '');
   const [drafts, setDrafts] = useState<RadioDraft[]>(() => radioDrafts(ap.radios));
   const [nameError, setNameError] = useState<string | null>(null);
@@ -77,12 +81,14 @@ export function ApEditor({
   const update = useUpdateAp();
   const reset = useResetApPosition();
   const confirm = useUpdateAp();
+  const choose = useUpdateAp();
   const move = useUpdateAp();
   const [floorError, setFloorError] = useState<string | null>(null);
 
   const radioErrors = drafts.map(radioDraftErrors);
   const invalid = radioErrors.some((e) => Object.keys(e).length > 0);
   const busy = update.isPending;
+  const choosing = choose.isPending ? choose.variables?.body.name_choice : undefined;
 
   const setDraft = (band: RadioDraft['band'], change: Partial<RadioDraft>) => {
     setSaved(false);
@@ -92,9 +98,9 @@ export function ApEditor({
   const save = async () => {
     setFailure(null);
     setSaved(false);
-    const trimmed = name.trim();
-    if (!trimmed || trimmed.length > NAME_MAX) {
-      setNameError(trimmed ? `At most ${NAME_MAX} characters.` : 'The AP needs a name.');
+    const { name, error } = nameChange(typedName, ap.name);
+    if (error) {
+      setNameError(error);
       return;
     }
     if (invalid) return;
@@ -102,8 +108,10 @@ export function ApEditor({
       await update.mutateAsync({
         floorId,
         apId: ap.id,
-        body: { name: trimmed, notes: notes.trim(), radios: draftsToRadios(drafts) },
+        body: { name, notes: notes.trim(), radios: draftsToRadios(drafts) },
       });
+      // Not what the user typed while it was saving.
+      setTypedName((now) => (now === typedName ? null : now));
       setSaved(true);
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e));
@@ -125,6 +133,20 @@ export function ApEditor({
       await confirm.mutateAsync({ floorId, apId: ap.id, body: { needs_review: false } });
     } catch (e) {
       setFailure(`The location was not confirmed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  const chooseName = async (choice: NonNullable<ApUpdateInput['name_choice']>) => {
+    setFailure(null);
+    setSaved(false);
+    try {
+      await choose.mutateAsync({ floorId, apId: ap.id, body: { name_choice: choice } });
+      if (choice === 'meraki') {
+        setTypedName(null);
+        setNameError(null);
+      }
+    } catch (e) {
+      setFailure(`The name choice was not saved: ${e instanceof Error ? e.message : String(e)}`);
     }
   };
 
@@ -172,6 +194,40 @@ export function ApEditor({
           }
         >
           Check where it is (drag it or move it to its floor), then confirm.
+        </Callout>
+      )}
+
+      {ap.name_state === 'differs' && (
+        <Callout tone="warning" title="Name differs from Meraki">
+          <div className="stack stack-sm">
+            <div>
+              The name is <strong>{ap.name}</strong> in Plexus and <strong>{ap.vendor_name}</strong> in Meraki. A sync
+              keeps the Plexus name.
+            </div>
+            {canWrite && (
+              <div className="section-actions">
+                <BusyButton
+                  className="btn btn-secondary btn-sm"
+                  busy={choosing === 'meraki'}
+                  busyLabel="Saving…"
+                  disabled={choose.isPending}
+                  onClick={() => void chooseName('meraki')}
+                >
+                  Use Meraki name
+                </BusyButton>
+                <BusyButton
+                  className="btn btn-secondary btn-sm"
+                  busy={choosing === 'plexus'}
+                  busyLabel="Saving…"
+                  disabled={choose.isPending}
+                  title="Keep it and stop asking, until Meraki renames the AP"
+                  onClick={() => void chooseName('plexus')}
+                >
+                  Keep Plexus name
+                </BusyButton>
+              </div>
+            )}
+          </div>
         </Callout>
       )}
 
@@ -237,17 +293,32 @@ export function ApEditor({
             <input
               id={`${id}-name`}
               className="form-input"
-              value={name}
+              value={typedName ?? ap.name}
               maxLength={NAME_MAX}
               aria-invalid={!!nameError}
               aria-describedby={nameError ? `${id}-name-error` : undefined}
               onChange={(e) => {
-                setName(e.target.value);
+                setTypedName(e.target.value);
                 setNameError(null);
                 setSaved(false);
               }}
             />
             <FieldError id={`${id}-name-error`}>{nameError}</FieldError>
+            {ap.name_state === 'kept' && (
+              <div className="ap-radio-observed form-help">
+                <span>Meraki: {ap.vendor_name}</span>
+                {canWrite && (
+                  <BusyButton
+                    className="btn btn-secondary btn-xs"
+                    busy={choose.isPending}
+                    busyLabel="Saving…"
+                    onClick={() => void chooseName('meraki')}
+                  >
+                    Use Meraki name
+                  </BusyButton>
+                )}
+              </div>
+            )}
           </div>
           <div className="form-group">
             <label className="form-label" htmlFor={`${id}-notes`}>

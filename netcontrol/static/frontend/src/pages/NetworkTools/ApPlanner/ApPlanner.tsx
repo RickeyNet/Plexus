@@ -32,7 +32,6 @@ import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { downloadText, safeFileName, toCsv } from '@/lib/csv';
 import { countLabel } from '@/lib/formatCount';
 import { canUseFeature, canWriteFeature } from '@/lib/tabGating';
-import { SERIES_COLORS } from '@/lib/themeColors';
 import { useFlashMessage } from '@/lib/useFlashMessage';
 import { useSetParams } from '@/lib/useLinkedParam';
 import { apPlannerLink } from '@/pages/Dashboard/dashboardLinks';
@@ -59,6 +58,7 @@ import {
 } from './plannerState';
 import {
   bandEmitters,
+  CHANNEL_COLORS,
   channelColors,
   ENVIRONMENTS,
   type EnvironmentKey,
@@ -158,7 +158,7 @@ export function ApPlanner() {
     () => (view === 'channels' ? findConflicts(aps, band, { scale, n }) : []),
     [aps, band, view, scale, n],
   );
-  const channelFill = useMemo(() => channelColors(aps, band, SERIES_COLORS), [aps, band]);
+  const channelFill = useMemo(() => channelColors(aps, band, CHANNEL_COLORS), [aps, band]);
   const unplaced = aps.filter((ap) => ap.x_pct == null || ap.y_pct == null);
   const pendingHere = useMemo(() => splitPending(aps).pending.length, [aps]);
   const elsewhere = otherFloorsPending(pendingQ.data, siteId, floorId, apsQ.data ? pendingHere : 0);

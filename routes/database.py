@@ -50,7 +50,8 @@ Tables:
     ipam_reach_rules       - whether a range is routed or local, for every site or one site (migration 0182)
     geo_ap_placements      - Wi-Fi access points on floor plans (AP planner): position, planned and observed
                              radios; floors gain a size, georeferenced corners and a vendor_ref (migration 0183);
-                             needs_review (migration 0184)
+                             needs_review (migration 0184); vendor_name, vendor_name_kept: the name in
+                             Meraki and the one a person kept theirs over (migration 0186)
     geo_ap_sources         - the Meraki networks imported into a site by the AP planner, their Sync and
                              auto-sync settings and last outcome (migration 0184)
     geo_ap_alerts          - the open "access points need a location" alert of a site (AP planner;
@@ -2666,6 +2667,8 @@ CREATE TABLE IF NOT EXISTS geo_ap_placements (
     rf_profile      TEXT    NOT NULL DEFAULT '',
     notes           TEXT    NOT NULL DEFAULT '',
     needs_review    INTEGER NOT NULL DEFAULT 0,
+    vendor_name     TEXT    NOT NULL DEFAULT '',
+    vendor_name_kept TEXT   NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     UNIQUE(floor_id, serial)
