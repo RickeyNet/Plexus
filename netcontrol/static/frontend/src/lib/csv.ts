@@ -49,11 +49,15 @@ export function downloadText(filename: string, text: string, mime = 'text/csv'):
   downloadBlob(filename, new Blob([body], { type: `${mime};charset=utf-8` }));
 }
 
-/** A file name made of `parts` (spaces and unsafe characters become `-`), with `ext`. */
-export function safeFileName(parts: readonly string[], ext: string): string {
-  const stem = parts
+/** `parts` joined with `-`, spaces and unsafe characters made `-`; '' when nothing is left. */
+export function safeFileStem(parts: readonly string[]): string {
+  return parts
     .map((p) => p.trim().replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, ''))
     .filter(Boolean)
     .join('-');
-  return `${stem || 'export'}.${ext}`;
+}
+
+/** A file name made of `parts` (spaces and unsafe characters become `-`), with `ext`. */
+export function safeFileName(parts: readonly string[], ext: string): string {
+  return `${safeFileStem(parts) || 'export'}.${ext}`;
 }

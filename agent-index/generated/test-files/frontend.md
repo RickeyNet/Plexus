@@ -81,6 +81,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `objectChanges.test.ts`
 - `objectScope.test.tsx`
 - `organization.test.ts`
+- `pdf.test.ts`
 - `pollInterval.test.ts`
 - `queryClient.test.ts`
 - `routing.test.ts`
@@ -103,6 +104,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `useTableSort.test.ts`
 - `userActivity.test.ts`
 - `virtualization.test.ts`
+- `zip.test.ts`
 
 ## netcontrol/static/frontend/src/pages/CloudVisibility/
 
@@ -259,9 +261,12 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/
 
 - `ApEditor.test.tsx`
+- `ApExportModal.test.tsx`
 - `ApPlanner.test.tsx`
 - `ApSourcesModal.test.tsx`
 - `MerakiImportModal.test.tsx`
+- `exportMap.test.ts`
+- `exportRunner.test.ts`
 - `pending.test.ts`
 - `planning.test.ts`
 - `radios.test.ts`

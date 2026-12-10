@@ -9,7 +9,7 @@ import { statusColor } from '@/pages/FloorPlan/statusColor';
 
 import { splitPending } from './pending';
 import { AP_DRAG_TYPE } from './plannerState';
-import { COVERAGE_BANDS, type ChannelConflict, coverageCssColor, DEFAULT_GAIN_DBI } from './planning';
+import { COVERAGE_BANDS, type ChannelConflict, coverageCssColor, coverageModelNote, NO_PLANNED_CHANNELS } from './planning';
 import { apStatusText, BAND_LABELS, positionSourceLabel, radioFor, radioSummary } from './radios';
 
 function StatusDot({ status }: { status: string }) {
@@ -209,10 +209,7 @@ export function CoverageLegend({ environment, n }: { environment: string; n: num
           {b.label}
         </span>
       ))}
-      <span className="form-help ap-legend-note">
-        Estimate from a log-distance model ({environment}, n = {n.toFixed(1)}, {DEFAULT_GAIN_DBI} dBi antennas), not a
-        site survey. Walls and materials are not modeled.
-      </span>
+      <span className="form-help ap-legend-note">{coverageModelNote(environment, n)}</span>
     </div>
   );
 }
@@ -220,7 +217,7 @@ export function CoverageLegend({ environment, n }: { environment: string; n: num
 /** Legend of the channel view: the color of each planned channel. */
 export function ChannelLegend({ colors }: { colors: ReadonlyMap<number, string> }) {
   if (colors.size === 0) {
-    return <div className="ap-legend form-help">No planned channels on this band (automatic channels are not colored).</div>;
+    return <div className="ap-legend form-help">{NO_PLANNED_CHANNELS}</div>;
   }
   return (
     <div className="ap-legend" aria-label="Channel legend">

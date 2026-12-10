@@ -41,8 +41,10 @@ import { AddFloorModal, AddSiteModal, UploadImageModal } from '@/pages/FloorPlan
 import { ApCanvas } from './ApCanvas';
 import { AddApModal, SetScaleModal } from './ApDialogs';
 import { ApEditor } from './ApEditor';
+import { ApExportModal } from './ApExportModal';
 import { ApList, ChannelLegend, ConflictList, CoverageLegend, UnplacedTray } from './ApLists';
 import { ApSourcesModal } from './ApSourcesModal';
+import { defaultScope, scopeChoices } from './exportRunner';
 import { MerakiImportModal } from './MerakiImportModal';
 import { otherFloorsPending, splitPending } from './pending';
 import {
@@ -77,6 +79,7 @@ type ModalState =
   | { kind: 'links'; pick?: boolean }
   | { kind: 'add-ap'; position: Point | null }
   | { kind: 'scale'; points: [Point, Point] }
+  | { kind: 'export' }
   | null;
 
 const NO_APS: ApPlacement[] = [];
@@ -90,8 +93,10 @@ function errorText(e: unknown): string {
  * Network Tools > AP Planner: Wi-Fi access points on the Floor Plans sites
  * and floors. Import floors, AP positions and radio settings from Meraki,
  * drag an AP whose position is wrong, plan channels and power per band, and
- * check the estimated coverage and channel conflicts. Site, floor and the
- * open AP are in the URL (`?site=&floor=&ap=`).
+ * check the estimated coverage and channel conflicts. Export CSV saves the
+ * floor's APs; Export map saves the drawn map of a floor, the site or every
+ * site as PNG or PDF. Site, floor and the open AP are in the URL
+ * (`?site=&floor=&ap=`).
  */
 export function ApPlanner() {
   const auth = useAuthStatus().data;
@@ -243,6 +248,10 @@ export function ApPlanner() {
     if (!floor) return;
     downloadText(safeFileName([siteName, floor.name, 'aps'], 'csv'), toCsv(apCsvRows(aps)));
   };
+  // Export map is off only when no floor anywhere can have an image to draw.
+  const nothingToExport =
+    !!floor &&
+    defaultScope(scopeChoices({ floor, siteName, siteFloors: floors ?? [], siteCount: sites?.length ?? 0 })) === null;
 
   const importButton = canImport && (
     <button type="button" className="btn btn-primary btn-sm" onClick={() => setModal({ kind: 'import' })}>
@@ -513,6 +522,21 @@ export function ApPlanner() {
             Export CSV
           </button>
         )}
+        {floor && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={nothingToExport}
+            title={
+              nothingToExport
+                ? 'No floor has a floor plan image to draw'
+                : 'Save the map of this floor, the site or every site as PNG or PDF'
+            }
+            onClick={() => setModal({ kind: 'export' })}
+          >
+            Export map
+          </button>
+        )}
       </div>
 
       {floor && (
@@ -638,6 +662,18 @@ export function ApPlanner() {
           position={modal.position}
           onClose={() => setModal(null)}
           onCreated={(ap) => select(ap.id)}
+        />
+      )}
+      {modal?.kind === 'export' && floor && siteId !== null && (
+        <ApExportModal
+          site={{ id: siteId, name: siteName }}
+          floor={floor}
+          siteFloors={floors ?? []}
+          siteCount={sites?.length ?? 0}
+          band={band}
+          view={view}
+          environment={env}
+          onClose={() => setModal(null)}
         />
       )}
       {modal?.kind === 'scale' && floor && nat && (

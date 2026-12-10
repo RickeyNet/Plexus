@@ -22,7 +22,7 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
   - (+7 files)
 - Routes (34): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+28)
-- Requested by (28): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+22)
+- Requested by (29): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+23)
 - Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_csrf_session_binding.py` (+9)
 
 ## `geo_placements`
@@ -42,7 +42,7 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
 - Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `DELETE /api/geo/sites/{site_id}` (+3)
-- Requested by (9): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useFloorPlacements`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSite`, `api/floorPlan.ts:useUpsertFloorPlacement` (+3)
+- Requested by (10): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useFloorPlacements`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSite` (+4)
 - Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_sync_framework.py`
 
 ## `geo_sites`

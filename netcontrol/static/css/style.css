@@ -6599,3 +6599,9 @@ code {
 .ap-source-status {
     font-size: var(--text-sm);
 }
+
+/* AP Planner Export map dialog: why a scope cannot be chosen, under its radio. */
+.ap-export-reason {
+    margin-top: 0;
+    padding-left: calc(1rem + var(--space-2));
+}

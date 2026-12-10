@@ -180,7 +180,7 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/geo_aps.py` (8): `_require_ap`, `create_floor_ap_api`, `delete_floor_ap_api` (+5)
   - `netcontrol/routes/geolocation.py` (5): `_require_floor`, `create_geo_floor_api`, `delete_geo_site_api` (+2)
 - Routes (11): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+5)
-- Requested by (22): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+16)
+- Requested by (24): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+18)
 - Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_dcim.py`, `tests/test_object_scope_features.py`, `tests/test_device_model_db.py`
 
 ## `geo_ap_sources`

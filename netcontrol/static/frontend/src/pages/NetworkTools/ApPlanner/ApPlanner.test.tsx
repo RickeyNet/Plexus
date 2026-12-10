@@ -190,7 +190,7 @@ describe('ApPlanner', () => {
 
   it('gives a writer the edit tools, Import with topology and Sync on a Meraki floor', () => {
     const html = render();
-    for (const label of ['Add floor', 'Upload floor image', 'Import from Meraki', 'Sync', 'Add AP', 'Set scale', 'Auto-place', 'Export CSV']) {
+    for (const label of ['Add floor', 'Upload floor image', 'Import from Meraki', 'Sync', 'Add AP', 'Set scale', 'Auto-place', 'Export CSV', 'Export map']) {
       expect(html).toContain(`>${label}</button>`);
     }
     expect(html).toContain('ap-icon is-draggable');
@@ -213,6 +213,8 @@ describe('ApPlanner', () => {
       expect(html).not.toContain(`>${label}</button>`);
     }
     expect(html).toContain('>Export CSV</button>');
+    // Export map only reads: a read-only user has it too.
+    expect(html).toMatch(/<button type="button" class="btn btn-secondary btn-sm" title="Save the map[^"]*">Export map<\/button>/);
     expect(html).not.toContain('is-draggable');
     expect(html).toMatch(/<fieldset class="fieldset-plain stack-sm" disabled="">/);
     expect(html).toMatch(/class="ap-tray-chip"[^>]*draggable="false"/);
@@ -241,6 +243,22 @@ describe('ApPlanner', () => {
     expect(html).toContain('No APs on this floor');
     expect(html).toContain('Import from Meraki or add an AP.');
     expect(html).not.toContain('>Set scale</button>');
+  });
+
+  it('turns Export map off only when no floor can have an image to draw', () => {
+    // This floor has none, another floor of the site has one: still on.
+    state.floor = { ...FLOOR, image_filename: null };
+    state.floors = [state.floor, { ...FLOOR, id: 6, name: 'Level 2' }];
+    expect(render()).toMatch(/title="Save the map[^"]*">Export map<\/button>/);
+
+    state.floors = [state.floor];
+    expect(render()).toMatch(/disabled="" title="No floor has a floor plan image to draw">Export map<\/button>/);
+    // Another site may have images.
+    state.sites = [
+      { id: 1, name: 'Example HQ' },
+      { id: 2, name: 'Example Annex' },
+    ];
+    expect(render()).not.toMatch(/disabled=""[^>]*>Export map</);
   });
 
   it('marks a new AP on the plan, in the list and in the tray, and lists the APs that need a location first', () => {

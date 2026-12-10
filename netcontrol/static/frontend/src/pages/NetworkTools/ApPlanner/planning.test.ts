@@ -11,6 +11,8 @@ import {
   coverageBandIndex,
   coverageCanvasColor,
   coverageCssColor,
+  COVERAGE_FILL_ALPHA,
+  coverageFillColors,
   coverageGrid,
   coverageRadiusM,
   DEFAULT_TX_DBM,
@@ -18,6 +20,7 @@ import {
   findConflicts,
   floorScale,
   metersPerPixel,
+  paintCoverage,
   pathLoss1m,
   rssiAt,
   scaleFromPoints,
@@ -229,6 +232,49 @@ describe('coverageGrid', () => {
     const read = (name: string) => ({ '--success': '#00ff00', '--warning': '#ff0000' })[name] ?? '';
     expect(coverageCanvasColor(['--success'], read)).toBe('#00ff00');
     expect(coverageCanvasColor(['--success', '--warning'], read)).toBe('#808000');
+    expect(coverageFillColors(read)[0]).toBe(`rgba(0,255,0,${COVERAGE_FILL_ALPHA})`);
+  });
+});
+
+describe('paintCoverage', () => {
+  const scale = { widthM: 10, heightM: 10 };
+  const colors = ['band-0', 'band-1', 'band-2', 'band-3'];
+
+  function paint(emitters: ReturnType<typeof bandEmitters>, box: { x: number; y: number; width: number; height: number }) {
+    const cells: { x: number; y: number; w: number; h: number; color: string }[] = [];
+    const ctx = {
+      fillStyle: '' as CanvasRenderingContext2D['fillStyle'],
+      fillRect(x: number, y: number, w: number, h: number) {
+        cells.push({ x, y, w, h, color: String(this.fillStyle) });
+      },
+    };
+    paintCoverage(ctx, emitters, { ...box, cellPx: 7, scale, n: 3, colors });
+    return cells;
+  }
+
+  it('tiles the box with whole-pixel cells that neither overlap nor leave gaps', () => {
+    // Strong enough to cover the whole 10 m floor.
+    const emitters = bandEmitters([ap(0.5, 0.5, [radio('5', null, 20, 30)])], '5');
+    const cells = paint(emitters, { x: 40, y: 25, width: 101, height: 53 });
+    expect(cells.length).toBe(Math.ceil(101 / 7) * Math.ceil(53 / 7));
+    for (const c of cells) {
+      expect([c.x, c.y, c.w, c.h].every(Number.isInteger)).toBe(true);
+      expect(c.x).toBeGreaterThanOrEqual(40);
+      expect(c.y).toBeGreaterThanOrEqual(25);
+      expect(c.x + c.w).toBeLessThanOrEqual(141);
+      expect(c.y + c.h).toBeLessThanOrEqual(78);
+    }
+    expect(cells.reduce((sum, c) => sum + c.w * c.h, 0)).toBe(101 * 53);
+    // The middle is the strongest band.
+    expect(cells.find((c) => c.x <= 90 && c.x + c.w > 90 && c.y <= 51 && c.y + c.h > 51)?.color).toBe('band-0');
+  });
+
+  it('paints nothing without transmitting APs or below the weakest band', () => {
+    expect(paint([], { x: 0, y: 0, width: 50, height: 50 })).toEqual([]);
+    const weak = bandEmitters([ap(0, 0, [radio('5', null, 20, 0)])], '5');
+    const cells = paint(weak, { x: 0, y: 0, width: 70, height: 70 });
+    expect(cells.length).toBeGreaterThan(0);
+    expect(cells.length).toBeLessThan(100);
   });
 });
 

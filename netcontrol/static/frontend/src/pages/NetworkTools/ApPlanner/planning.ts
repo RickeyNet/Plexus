@@ -4,7 +4,7 @@
 // not a site survey. Pure functions; the components import them.
 import type { ApBand, ApPlacement, ApRadio } from '@/api/apPlanner';
 import type { GeoFloor } from '@/api/floorPlan';
-import { mixColors } from '@/lib/themeColors';
+import { mixColors, withAlpha } from '@/lib/themeColors';
 
 import { radioFor } from './radios';
 
@@ -288,6 +288,67 @@ export function coverageCanvasColor(tokens: readonly string[], read: (name: stri
   return mixColors(read(tokens[0]), read(tokens[1]), 0.5);
 }
 
+/** Opacity of the coverage cells over the drawing (on screen and in an exported map). */
+export const COVERAGE_FILL_ALPHA = 0.45;
+
+/** The canvas fill of each COVERAGE_BANDS entry, in order, from `read` (a themeColorReader). */
+export function coverageFillColors(read: (name: string) => string, alpha = COVERAGE_FILL_ALPHA): string[] {
+  return COVERAGE_BANDS.map((b) => withAlpha(coverageCanvasColor(b.tokens, read), alpha));
+}
+
+/** The coverage legend's note on the model, for the environment `environment` (its label) and exponent `n`. */
+export function coverageModelNote(environment: string, n: number): string {
+  return (
+    `Estimate from a log-distance model (${environment}, n = ${n.toFixed(1)}, ${DEFAULT_GAIN_DBI} dBi antennas), ` +
+    'not a site survey. Walls and materials are not modeled.'
+  );
+}
+
+/** What paintCoverage draws on: a 2D context, or a stand-in with the two members it uses. */
+export interface CellCanvas {
+  fillStyle: CanvasRenderingContext2D['fillStyle'];
+  fillRect(x: number, y: number, w: number, h: number): void;
+}
+
+/**
+ * Paints the coverage estimate into the box `x, y, width, height` of `ctx`:
+ * a grid of cells about `cellPx` wide, each filled with `colors[i]` of its
+ * strongest signal's COVERAGE_BANDS entry, nothing below the weakest band.
+ * Cell edges are whole pixels, so neighbouring cells neither overlap (which
+ * would darken the seams of a translucent fill) nor leave gaps.
+ */
+export function paintCoverage(
+  ctx: CellCanvas,
+  emitters: readonly Emitter[],
+  {
+    x = 0,
+    y = 0,
+    width,
+    height,
+    cellPx,
+    scale,
+    n,
+    colors,
+  }: { x?: number; y?: number; width: number; height: number; cellPx: number; scale: FloorScale; n: number; colors: readonly string[] },
+): void {
+  if (!emitters.length || width < 1 || height < 1 || !(cellPx > 0)) return;
+  const cols = Math.ceil(width / cellPx);
+  const rows = Math.ceil(height / cellPx);
+  const grid = coverageGrid(emitters, { cols, rows, scale, n });
+  const edge = (origin: number, size: number, i: number, count: number) => Math.round(origin + (size * i) / count);
+  for (let j = 0; j < rows; j += 1) {
+    const top = edge(y, height, j, rows);
+    const bottom = edge(y, height, j + 1, rows);
+    for (let i = 0; i < cols; i += 1) {
+      const band = coverageBandIndex(grid[j * cols + i]);
+      if (band < 0) continue;
+      const left = edge(x, width, i, cols);
+      ctx.fillStyle = colors[band];
+      ctx.fillRect(left, top, edge(x, width, i + 1, cols) - left, bottom - top);
+    }
+  }
+}
+
 export interface ChannelConflict {
   a: ApPlacement;
   b: ApPlacement;
@@ -330,6 +391,9 @@ export function findConflicts(
   }
   return conflicts;
 }
+
+/** The channel legend's text when no AP has a planned channel on the band. */
+export const NO_PLANNED_CHANNELS = 'No planned channels on this band (automatic channels are not colored).';
 
 /**
  * A color per planned channel of the band, from `palette` in channel order,

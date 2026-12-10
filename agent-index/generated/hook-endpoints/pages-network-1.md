@@ -19,6 +19,7 @@ Modules imported mostly by `pages-network` files (part 1 of 4). Each exported `s
 - `apPlannerApi.updateSource`: `PUT /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:update_ap_source_api`
 - `apPlannerApi.removeSource`: `DELETE /api/geo/ap-sources/{sourceId}` → `netcontrol/routes/geo_aps.py:delete_ap_source_api`
 - `apPlannerApi.syncSource`: `POST /api/geo/ap-sources/{sourceId}/sync` → `netcontrol/routes/geo_aps.py:sync_ap_source_api`
+- `floorApsQueryOptions`: `GET /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:list_floor_aps_api` · used by `pages/NetworkTools/ApPlanner/exportRunner.ts`
 - `useFloorAps`: `GET /api/geo/floors/{floorId}/aps` → `netcontrol/routes/geo_aps.py:list_floor_aps_api` · used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
 - `pendingApsQueryOptions`: `GET /api/geo/aps/pending` → `netcontrol/routes/geo_aps.py:list_pending_aps_api`
 - `useMerakiFloorNetworks`: `GET /api/geo/meraki/networks` → `netcontrol/routes/geo_aps.py:list_meraki_floor_networks_api` · used by `pages/NetworkTools/ApPlanner/MerakiImportModal.tsx`

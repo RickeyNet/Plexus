@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
 
@@ -136,9 +136,12 @@ export function useGeoOverview() {
   });
 }
 
-/** Every site, by name: the choices of a host's site and the site host counts. */
-export function useGeoSites() {
-  return useQuery({
+/**
+ * Every site, by name: the choices of a host's site and the site host counts.
+ * The options alone serve `queryClient.fetchQuery` (the AP planner's map export).
+ */
+export function geoSitesQueryOptions() {
+  return queryOptions({
     queryKey: ['geo', 'sites'],
     queryFn: async ({ signal }) => {
       const rows = await apiRequest<GeoSiteRow[]>('/geo/sites', { signal });
@@ -147,12 +150,21 @@ export function useGeoSites() {
   });
 }
 
-export function useGeoSite(siteId: number | null) {
-  return useQuery({
+export function useGeoSites() {
+  return useQuery(geoSitesQueryOptions());
+}
+
+/** A site with its floors and Meraki links; disabled for a null id. */
+export function geoSiteQueryOptions(siteId: number | null) {
+  return queryOptions({
     queryKey: ['geo', 'site', siteId],
     queryFn: ({ signal }) => apiRequest<GeoSite>(`/geo/sites/${siteId}`, { signal }),
     enabled: siteId !== null,
   });
+}
+
+export function useGeoSite(siteId: number | null) {
+  return useQuery(geoSiteQueryOptions(siteId));
 }
 
 export function useGeoFloor(floorId: number | null) {

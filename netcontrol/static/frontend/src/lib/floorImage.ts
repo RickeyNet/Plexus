@@ -1,7 +1,8 @@
 // Shared by the floor-plan canvases (Floor Plans device pins, Network Tools
 // AP Planner): positions are 0..1 of the displayed image, so percentage
 // positioning survives any scaling the browser does, and the image URL is
-// cache-busted when the floor's image changes.
+// cache-busted when the floor's image changes. loadImage loads a drawing
+// off-screen for a canvas (the AP planner's map export).
 import { useEffect, useRef, useState } from 'react';
 
 export function clamp01(v: number): number {
@@ -16,6 +17,21 @@ export function pointToPct(
 ): { x: number; y: number } {
   if (!(rect.width > 0) || !(rect.height > 0)) return { x: 0, y: 0 };
   return { x: clamp01((clientX - rect.left) / rect.width), y: clamp01((clientY - rect.top) / rect.height) };
+}
+
+/**
+ * Loads an image off-screen, for drawing on a canvas (the AP planner's map
+ * export); rejects when it does not load. Same-origin, so the canvas stays
+ * readable (not tainted) after the image is drawn on it.
+ */
+export function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('The image did not load.'));
+    img.src = src;
+  });
 }
 
 /**

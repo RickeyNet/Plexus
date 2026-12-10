@@ -6,9 +6,11 @@ Modules imported mostly by `pages-network` files (part 2 of 4). Each exported `s
 
 ## netcontrol/static/frontend/src/api/floorPlan.ts
 
-- `floorImageUrl`: `/api/geo/floors/{floorId}/image` (link) → `netcontrol/routes/geolocation.py:get_floor_image_api` · used by `pages/FloorPlan/FloorCanvas.tsx`, `pages/NetworkTools/ApPlanner/ApCanvas.tsx`
+- `floorImageUrl`: `/api/geo/floors/{floorId}/image` (link) → `netcontrol/routes/geolocation.py:get_floor_image_api` · used by `pages/FloorPlan/FloorCanvas.tsx`, `pages/NetworkTools/ApPlanner/ApCanvas.tsx`, `pages/NetworkTools/ApPlanner/exportRunner.ts`
 - `useGeoOverview`: `GET /api/geo/overview` → `netcontrol/routes/geolocation.py:geo_overview_api` · used by `pages/FloorPlan/FloorPlan.tsx`
+- `geoSitesQueryOptions`: `GET /api/geo/sites` → `netcontrol/routes/geolocation.py:list_geo_sites_api` · used by `pages/NetworkTools/ApPlanner/exportRunner.ts`
 - `useGeoSites`: `GET /api/geo/sites` → `netcontrol/routes/geolocation.py:list_geo_sites_api` · used by `components/CustomDataFilter.tsx`, `pages/Configuration/useIntendedScopeLookups.ts`, `pages/Dcim/hooks.ts` (+7)
+- `geoSiteQueryOptions`: `GET /api/geo/sites/{siteId}` → `netcontrol/routes/geolocation.py:get_geo_site_api` · used by `pages/NetworkTools/ApPlanner/exportRunner.ts`
 - `useGeoSite`: `GET /api/geo/sites/{siteId}` → `netcontrol/routes/geolocation.py:get_geo_site_api` · used by `pages/FloorPlan/FloorPlan.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`, `pages/NetworkTools/ApPlanner/MerakiImportModal.tsx`
 - `useGeoFloor`: `GET /api/geo/floors/{floorId}` → `netcontrol/routes/geolocation.py:get_geo_floor_api` · used by `pages/FloorPlan/FloorPlan.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`
 - `useFloorPlacements`: `GET /api/geo/floors/{floorId}/placements` → `netcontrol/routes/geolocation.py:get_floor_placements_api` · used by `pages/FloorPlan/FloorPlan.tsx`

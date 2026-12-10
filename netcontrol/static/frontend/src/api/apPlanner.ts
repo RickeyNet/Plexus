@@ -290,12 +290,17 @@ function storeAp(qc: QueryClient, ap: ApPlacement, fromFloorId: number = ap.floo
 
 // ── Queries ─────────────────────────────────────────────────────────────────
 
-export function useFloorAps(floorId: number | null) {
-  return useQuery({
+/** A floor's APs; disabled for a null id. The options alone serve `queryClient.fetchQuery` (the map export). */
+export function floorApsQueryOptions(floorId: number | null) {
+  return queryOptions({
     queryKey: apPlannerKeys.aps(floorId),
     queryFn: ({ signal }) => apPlannerApi.list(floorId as number, { signal }),
     enabled: floorId !== null,
   });
+}
+
+export function useFloorAps(floorId: number | null) {
+  return useQuery(floorApsQueryOptions(floorId));
 }
 
 /**

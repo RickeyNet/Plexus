@@ -35,7 +35,7 @@
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.
 - `exportTemplates.ts`: Export templates: Jinja2 templates that render the objects of one type (hosts, IPAM prefixes and IP addresses, VLANs, circuits, sites) into…
 - `federation.ts`: exports FederationPeer, FederationOverviewTotals, FederationPeerDetail, FederationOverview, FederationPeerInput, FederationTestResult, useFederationPeers, useFederationOverview, useCreateFederationPeer, useUpdateFederationPeer (+3)
-- `floorPlan.ts`: exports GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput, floorImageUrl (+11)
+- `floorPlan.ts`: exports GeoFloor, GeoSiteSummary, GeoSiteRow, GeoApSource, GeoSite, FloorPlacement, SiteInput, FloorInput, FloorUpdateInput, floorImageUrl (+13)
 - `gitSources.ts`: Git data sources (admin only): repositories templates, playbooks and config contexts sync from.
 - `graphTemplates.ts`: exports GraphScope, GraphTemplateItem, GraphTemplateItemPayload, GraphTemplate, GraphTemplatePayload, HostTemplateGraphLink, HostTemplate, HostTemplatePayload, GraphTreeNodeType, GraphTreeNode (+28)
 - `hardware.ts`: Hardware components of a device (chassis, stack members, supervisors, line cards and other modules, power supplies, fans, transceivers) wit…

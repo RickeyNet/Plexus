@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadBlob, downloadText, safeFileName, toCsv } from './csv';
+import { downloadBlob, downloadText, safeFileName, safeFileStem, toCsv } from './csv';
 
 describe('toCsv', () => {
   it('quotes cells holding commas, quotes or line breaks', () => {
@@ -24,6 +24,11 @@ describe('safeFileName', () => {
   it('joins the parts with dashes and drops unsafe characters', () => {
     expect(safeFileName(['Site A / HQ', 'Floor 2', 'aps'], 'csv')).toBe('Site-A-HQ-Floor-2-aps.csv');
     expect(safeFileName(['', '  '], 'csv')).toBe('export.csv');
+  });
+
+  it('gives the bare stem, empty when no part has a safe character', () => {
+    expect(safeFileStem([' Example HQ ', 'Level 1'])).toBe('Example-HQ-Level-1');
+    expect(safeFileStem(['//'])).toBe('');
   });
 });
 

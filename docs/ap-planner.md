@@ -450,10 +450,57 @@ is off when the floor has no AP.
 A text cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a
 spreadsheet does not run it as a formula.
 
+### Export the map
+
+**Export map** (first toolbar, beside **Export CSV**) saves the floor
+drawing with its APs as a picture or a PDF, made in the browser. The
+dialog asks:
+
+| Choice | Options |
+|---|---|
+| **Floors** | **This floor**, **Every floor of** the site, or **Every site**. A choice with no floor plan image to draw is off, with the reason under it. |
+| **Format** | **PNG**: a picture of the floor; for more than one floor, a zip of pictures in a folder per site. **PDF**: one document with a page per floor. |
+| **Band**, **View** | Those of the page at first. |
+| **Environment** | Shown for **Coverage** and **Channels**; that of the page at first. |
+
+Each map is a white page:
+
+- The header names the site and floor, then the band, the view, the
+  environment (when the floor has a scale and the view uses the model),
+  the scale, how many APs are on the plan, how many are not placed, and
+  the export date. APs that are not placed are not drawn.
+- The APs are drawn as on the page: the status ring (**Pins** and
+  **Coverage**) or the channel color (**Channels**), the planned channel of
+  the band in a badge, and the short name on a white label.
+- **Coverage** paints the same estimate as the page; **Channels** draws
+  the conflicts as dashed lines. A legend under the drawing explains the
+  colors, with the model's note.
+- A floor without a scale exported in **Coverage** is drawn as pins, and
+  its header says why.
+- The drawing's long edge is 1600 to 4000 pixels: a smaller floor image is
+  scaled up, a larger one down. A PDF page is 842 points (A4) on its long
+  edge.
+
+Floors are drawn one at a time while the dialog shows the progress.
+**Cancel** stops after the floor being drawn and saves nothing. The
+summary lists every floor that was skipped, with the reason: no floor plan
+image, an image that did not load, or APs that could not be read.
+
+| Floors | File |
+|---|---|
+| This floor | `<site>-<floor>-ap-map-<band>-<view>.png` or `.pdf` |
+| Every floor of a site | `<site>-ap-maps-<band>-<view>.zip` or `.pdf` |
+| Every site | `ap-maps-<band>-<view>-<yyyy-mm-dd>.zip` or `.pdf` |
+
+For example `Example-HQ-Level-1-ap-map-5GHz-coverage.png`. A zip holds
+`<site>/<floor>.png`; two floors whose names give the same file name get
+`-2`, `-3`.
+
 ### Read-only access
 
 Without `floor-plan.write`, you see the sites, floors, drawings, APs, the
-tray, the views, the conflicts and the editor, and can use **Export CSV**.
+tray, the views, the conflicts and the editor, and can use **Export CSV**
+and **Export map**.
 **Add floor**, **Upload floor image**, **Import from Meraki**, **Sync**,
 **Add AP**, **Set scale** and **Auto-place** are not shown, APs do not move
 by drag or keys, and the editor's fields are read-only, without **Save**,
@@ -720,6 +767,10 @@ An observed value the rules do not allow (a 320 MHz width) is kept in
   (see [Coverage](#coverage)), not RF prediction or a site survey: walls,
   materials, antenna patterns and other floors are not modeled.
 - The planner does not suggest channels or power; you set them.
+- An exported PDF page is a picture of the map: its text cannot be
+  selected or searched. A bulk export keeps every page in the browser's
+  memory until it is saved; for very many floors, export one site at a
+  time.
 - Auto-sync follows the collections: an AP added in Meraki shows after the
   next collection of its source, not before. It keeps the floor images, so
   a floor plan image changed in Meraki arrives with the next **Sync** or
@@ -731,7 +782,7 @@ An observed value the rules do not allow (a 320 MHz width) is kept in
 
 | Action | Needs |
 |---|---|
-| See floors and their APs, the views and conflicts, the APs that need a location; export CSV | The `floor-plan` feature |
+| See floors and their APs, the views and conflicts, the APs that need a location; export CSV and the map | The `floor-plan` feature |
 | Add, move, change, remove APs; **Confirm location**; auto-place; reset a position | `floor-plan.write` |
 | Move an AP to another floor | `floor-plan.write`, with write access to both floors |
 | Add floors, upload floor images, set the scale | `floor-plan.write` |

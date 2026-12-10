@@ -465,6 +465,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `MaintenanceWindowModal`: Seeded once per window: a background refetch must not overwrite edits.
 
+## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/exportMap.ts
+
+- `(module)`: The page is white with dark ink whatever the app theme, so a printed or shared map reads the same everywhere: fixed colors on purpose, not tokens.
+
 ## netcontrol/static/frontend/src/pages/Reports/helpers.ts
 
 - `parseCircuitAmounts`: The commit rate, burst limit and cost of the circuit form as numbers, or a message for each field that is not a number of 0 or more. A typo must not be saved as 0: the figures are what the circuit is billed on.

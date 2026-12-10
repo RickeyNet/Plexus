@@ -140,8 +140,10 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `numberInput.ts` | `parseBoundedInt`, `parseFiniteNumber` |
 | `ipNetwork.ts` | `parseIpNetwork`, `networkContains`, `networksOverlap`, `compareIpText` |
 | `json.ts` | `parseJsonArray`, `parseJsonObject` (never throw) |
-| `csv.ts` | `toCsv(rows)` (RFC 4180, formula-safe text cells), `downloadText(filename, text, mime?)` (BOM for CSV) and `downloadBlob(filename, blob)` (a fetched file), `safeFileName(parts, ext)`: every file a page saves from the browser goes through these (Topology JSON/SVG export, Reports export, AP Planner CSV) |
-| `floorImage.ts` | `pointToPct(clientX, clientY, rect)`, `clamp01`, `useFloorImageCacheKey(floorId, imageFilename)`: positions as 0..1 of a displayed floor image (Floor Plans pins, AP Planner) |
+| `csv.ts` | `toCsv(rows)` (RFC 4180, formula-safe text cells), `downloadText(filename, text, mime?)` (BOM for CSV) and `downloadBlob(filename, blob)` (a fetched or built file), `safeFileName(parts, ext)`, `safeFileStem(parts)` (also a zip entry name): every file a page saves from the browser goes through these (Topology JSON/SVG export, Reports export, AP Planner CSV and map export) |
+| `zip.ts` | `buildZip(entries)`: a store-only zip (CRC-32, UTF-8 names), `crc32`, `ZipTooLargeError` past the non-Zip64 limits (AP Planner map export) |
+| `pdf.ts` | `buildPdf(pages, {title})`: a PDF of JPEG pictures, one per page, long edge `PDF_LONG_EDGE_PT` (842 pt); `jpegInfo(bytes)` (AP Planner map export) |
+| `floorImage.ts` | `pointToPct(clientX, clientY, rect)`, `clamp01`, `useFloorImageCacheKey(floorId, imageFilename)`: positions as 0..1 of a displayed floor image (Floor Plans pins, AP Planner); `loadImage(src)` (an image to draw on a canvas) |
 | `extent.ts` | `maxOf`, `minOf` over iterables (no spread into `Math.max`) |
 | `tree.ts` | `treeOrder`, `descendantIdsOf` for parent/child records |
 | `themeColors.ts` | `themeColor`, `themeColorReader`, `resolveThemeVars`, `withAlpha`, `mixColors`, `subscribeThemeChange`, `SERIES_COLORS` |
