@@ -112,19 +112,23 @@ def test_meraki_network_devices_are_behind_their_down_appliance():
 
 
 def test_meraki_switch_behind_its_upstream_switch_by_the_link_layer():
-    # HQ: MX - SW1 (also AP3) - SW2 (stacked with SW1) - SW3 / AP1 / AP4, SW3 - AP2.
-    # SW1 and everything past SW2 down, MX and AP3 up. Links count both
-    # ways (redundant paths), so SW2 is behind only once all its other
-    # neighbors are down too.
-    down = ("d:Q2SW-0000-0001", "d:Q2SW-0000-0002", "d:Q2SW-0000-0003")
-    down += ("d:Q2AP-0000-0001", "d:Q2AP-0000-0002", "d:Q2AP-0000-0004")
-    result, _ = _classify("meraki", _set_status(SNAPSHOTS["meraki"](), "offline", *down))
-    assert result["device:d:Q2SW-0000-0001"].root_cause  # the MX is up
-    for node_id in down[1:]:
-        assert result[f"device:{node_id}"].behind == ("device:d:Q2SW-0000-0001",), node_id
+    # HQ: MX - SW1 - SW2 (stacked with SW1) - SW3, access points on each switch.
+    # SW1 and everything past it on SW2 and SW3 down, the MX and SW1's own
+    # access points up. Links count both ways (redundant paths), so SW2 is
+    # behind only once all its other neighbors are down too. What is on SW2
+    # and SW3 is read from the sample's links: its access points change.
+    snapshot = SNAPSHOTS["meraki"]()
+    sw1, sw2, sw3 = (f"d:Q2SW-0000-{n:04d}" for n in (1, 2, 3))
+    links = [{e["a"], e["b"]} for e in snapshot["edges"] if e["kind"] in ("lan", "stack")]
+    past_sw1 = set().union(*(link for link in links if link & {sw2, sw3})) - {sw1}
+    assert {sw2, sw3} < past_sw1  # the switches, and access points on them
+    result, _ = _classify("meraki", _set_status(snapshot, "offline", sw1, *past_sw1))
+    assert result[f"device:{sw1}"].root_cause  # the MX is up
+    for node_id in sorted(past_sw1):
+        assert result[f"device:{node_id}"].behind == (f"device:{sw1}",), node_id
     # With SW3 still up, SW2 has a way in: it is a root cause itself.
-    result, _ = _classify("meraki", _set_status(SNAPSHOTS["meraki"](), "offline", *down[:2]))
-    assert result["device:d:Q2SW-0000-0002"].root_cause
+    result, _ = _classify("meraki", _set_status(snapshot, "offline", sw1, *(past_sw1 - {sw3})))
+    assert result[f"device:{sw2}"].root_cause
 
 
 def test_meraki_device_without_links_is_behind_the_network_appliance():
