@@ -4,7 +4,8 @@ The Software page (**Network → Software**) lists the software version of
 every device Plexus knows, shows how versions are spread across each
 platform, keeps a history of upgrades and downgrades, and raises an alert
 when a device runs a version a security advisory names. Advisories can be
-entered by hand, imported, or synced from Cisco PSIRT.
+entered by hand, imported, or synced from Cisco PSIRT. Cisco field notices
+are tracked the same way, entered by hand or imported.
 
 The page has three tabs. **Versions** is described here; **Upgrades** is the
 firmware upgrade tool (campaigns, images, backups; the `upgrades` feature),
@@ -30,9 +31,10 @@ network firmware advisories. See [Ubuntu host monitoring](ubuntu-host-monitoring
    **Load Sample** on the Topology page is enough to try the page.
 2. Open **Network → Software**. The first visit builds the tracked set from
    what is already stored; **Refresh** rebuilds it at any time.
-3. **Add an advisory** (**Advisories → + Add**): an ID, a severity, the
-   platform it concerns and the versions it affects. Devices on those
-   versions appear under **Vulnerability Alerts** at once.
+3. **Add an advisory** (**Advisories & Field Notices → + Add → Security
+   advisory**): an ID, a severity, the platform it concerns and the
+   versions it affects. Devices on those versions appear under **Software
+   Alerts** at once.
 4. Optionally **sync Cisco PSIRT** (admin): enter the client ID and secret
    of a Cisco API Console application under **Settings**, then click **Sync
    Cisco PSIRT**. Plexus asks Cisco about every Cisco version it tracks and
@@ -95,13 +97,17 @@ Versions are compared by their parts, not as text: `17.9.4a` is newer than
 
 An advisory is what a device's version is checked against. Each one has:
 
-- **ID** (`cisco-sa-…`, a CVE, or your own), a **title**, a **severity**
-  (critical, high, medium, low, info) and an optional **CVSS** score
+- a **kind**: a security **advisory**, or a Cisco **field notice** (see
+  [Cisco field notices](#cisco-field-notices))
+- **ID** (`cisco-sa-…`, a CVE, or your own; a field notice's `FN` number),
+  a **title**, a **severity** (critical, high, medium, low, info) and an
+  optional **CVSS** score
 - a **platform** (or any platform) and optionally a **model** substring
   (`C9300`), so an advisory only concerns the devices it names
 - the **affected versions**, one specification per line; a device matches
   the advisory when its version satisfies any line
-- optional fixed versions, CVEs, a URL, a publication date and a summary
+- optional fixed versions, CVEs, Cisco **bug IDs** (`CSCwf67316`), a URL, a
+  publication date and a summary
 
 ### Affected version specifications
 
@@ -112,14 +118,86 @@ An advisory is what a device's version is checked against. Each one has:
 | `<17.6.5`, `<=`, `>`, `>=`, `!=` | versions ordered before, after or other than the one given |
 | `17.3..17.6.4` | every version from `17.3` to `17.6.4` inclusive; either bound may be left out |
 | `16.12..16.12.9, !=16.12.5` | several constraints that must all hold |
+| `*` | every version, for a hardware problem whatever the device runs: it needs a platform or a model (a device whose version Plexus has not read matches nothing) |
 
 ### Import
 
-**Advisories → Import** takes a JSON list (or an object with an
+**Advisories & Field Notices → Import** takes a JSON list (or an object with an
 `advisories` list) in the shape the API uses; only `advisory_id` and
-`affected_versions` are required. An advisory with the ID of a stored one
-replaces it. The same payload can be posted to
-`POST /api/software/advisories/import`.
+`affected_versions` are required. `kind` (`advisory`, the default, or
+`field-notice`) and `bug_ids` (a list of Cisco bug IDs) are accepted too.
+An advisory with the ID of a stored one replaces it. The same payload can
+be posted to `POST /api/software/advisories/import`.
+
+```json
+[
+  {
+    "advisory_id": "FN74035",
+    "kind": "field-notice",
+    "title": "C9300 power supply may fail",
+    "severity": "high",
+    "product_match": "C9300",
+    "affected_versions": ["*"],
+    "bug_ids": ["CSCwf67316"],
+    "url": "https://example.com/field-notices/fn74035"
+  }
+]
+```
+
+### Cisco field notices
+
+A Cisco field notice announces a hardware or software problem that is not
+a security vulnerability: a part that may fail, a release with a serious
+defect, a certificate that expires. Plexus keeps field notices in the same
+catalogue as the advisories, with kind **field notice**, and matches,
+alerts and notifies them exactly like an advisory.
+
+- **Add one** with **Advisories & Field Notices → + Add → Field notice**,
+  or import it (`"kind": "field-notice"`). The ID is the notice's number:
+  `FN74035`, `fn-74035`, `FN 74035`, `FN - 74035` and the bare `74035`
+  (4 to 6 digits) are all stored as `FN74035`.
+- **A hardware notice** concerns a model whatever it runs: give the model
+  substring (`C9300-48P`) and `*` as the affected version. A software
+  notice names its platform and versions like an advisory.
+- **Severity** is the notice's impact rating (critical, high, medium or
+  low, as Cisco's field notice list shows it); a field notice has no CVSS
+  score. The notification floor in **Settings** applies to it as to any
+  advisory.
+- **Bug IDs:** the notice's Cisco bug IDs, so a search for one finds it.
+- CVEs and a URL are optional, as on an advisory. Plexus does not build the
+  cisco.com address from the number: paste the notice's link.
+
+The summary counts the catalogue as **Security Advisories** and **Field
+Notices** (enabled and disabled entries alike), and the list marks each
+field notice as such.
+
+**No automatic sync.** Cisco publishes no public field notice feed. Its
+field notice API is part of the CX Cloud API (`product-alerts/field-notices`
+on `apix.cisco.com`), which needs a CX Cloud API entitlement for your
+organisation, and cisco.com refuses field notice pages to automated
+clients. Field notices are therefore entered by hand or imported; see
+[Limits](#limits).
+
+### Bug IDs and search
+
+Every advisory and field notice can name Cisco bug IDs, the `CSC` defect
+numbers Cisco's notices and bug search use. They are stored in Cisco's
+spelling (`cscWF67316` becomes `CSCwf67316`), each once; an entry or import
+that names anything else is refused with a 400. A Cisco PSIRT sync stores the bug IDs Cisco lists for
+each advisory and adds the ones a later answer brings. On the page each bug
+ID links to its entry in Cisco's Bug Search Tool
+(`https://bst.cloudapps.cisco.com/bugsearch/bug/<ID>`, which asks for a
+Cisco account).
+
+The search box on the Software page matches a device's name, model,
+serial, site, organization and version, and also the ID, a CVE or a bug ID
+of an advisory or field notice the device has an open alert for. While a
+search is entered, the alert list shows the alerts of the devices found,
+and the advisory list the advisories and field notices whose ID, title, CVE
+or bug ID the search names, plus those with an alert on a device found. A
+field notice is found by its number in any spelling (`FN 74035`,
+`fn-74035`, `74035`). The rows of both lists show their CVEs (links to
+cve.org) and bug IDs, the ones the search names first.
 
 ### Syncing the advisory sources
 
@@ -148,6 +226,28 @@ empty skips the path traces. Each feed gets one badge per stage, coloured by
 its result (**OK**, **Warning**, **Failed**, **Skipped**); a stage that warns
 or fails shows its message and **What to do** under the badges.
 
+**User name (optional)** is the identity the network knows the server's
+traffic by: a Cato user's name or e-mail (for example
+`svc-plexus@example.com`), when the server signs in to Cato (Identity
+Agent, a VPN client) or its address maps to a user, or the User-ID name a
+Palo Alto firewall maps its address to. It is saved with the
+run like the address (software setting `connectivity_source_user`, at most
+128 characters, no control characters; empty clears it). With one, the
+traces are from that user: Cato firewall and network rules whose source
+names users or users groups are decided for it, whatever the address
+([path trace](path-trace.md#user-and-users-group-criteria)), so a rule for
+the user's group can block the feed or give it its own egress address.
+Without one they are decided by address only, as before. A users group
+whose members were not read, or a user named only by an e-mail Plexus does
+not hold, leaves its rule as **may apply** rather than guessing. Panorama
+security rules' source user is decided for it too (the User-ID name, such
+as `example\svc-plexus`; the domain may be left out), beside the rule's
+addresses; a name that may be a group whose members were not read leaves
+the rule as **may apply**. FortiGate, ASA / FTD, SRX and FMC rules' users
+and groups are decided the same way; a group whose members were not read
+leaves its rule as **may apply**. The path stage message and hint say "as
+user ..."; a user without a source address still skips the traces.
+
 | Stage | What it checks | A failure means |
 |---|---|---|
 | **Address** | The URL in use (default or mirror), its host and port | - |
@@ -158,7 +258,8 @@ or fails shows its message and **What to do** under the badges.
 
 A stage after a failed DNS or guard stage is skipped. The feeds are checked
 at the same time, each within 30 seconds. Every run is recorded in the audit
-log (`software` / `sources_check`, with the source address and the counts).
+log (`software` / `sources_check`, with the source address and user and the
+counts).
 The path trace is the map's view and the live request the network's: a
 trace that is blocked while the request works usually means the map is
 missing a rule or route the device has, or the other way round.
@@ -190,8 +291,10 @@ twenty distinct Cisco versions takes about a minute. Every advisory Cisco
 answers with is stored with source **Cisco PSIRT**, the exact version it
 was answered for as its affected version (later syncs add further versions
 to the same advisory), Cisco's Security Impact Rating as the severity, the
-CVSS base score, the CVEs, the first fixed releases and the publication
-URL. The advisories are then matched like any other. A sync runs as a
+CVSS base score, the CVEs, the Cisco bug IDs, the first fixed releases and
+the publication URL. An advisory Cisco answers for versions of more than
+one platform matches on version alone. The advisories are then matched
+like any other. A sync runs as a
 background job whose progress is shown on the page; a version Cisco has no
 advisory for is simply skipped, and a refused login stops the sync and is
 reported.
@@ -336,7 +439,7 @@ against all enabled advisories:
 - a device that matches again after being resolved (a downgrade) has its
   alert **reopened**, unacknowledged.
 
-Open alerts are listed under **Vulnerability Alerts**, most severe first,
+Open alerts are listed under **Software Alerts**, most severe first,
 with the device, its version, the advisory and the fixed versions; the
 device table shows a count per device with its worst severity, and the
 **Open Alerts** summary card turns red when a critical or high alert is
@@ -349,7 +452,9 @@ A new or reopened alert at or above the severity floor in **Settings**
 advisories arrive as *critical*, medium as *warning*, low and info as
 *info*, with alert type `software_vulnerability`, the device as the host,
 the CVSS score as the value and a dedup key of
-`software:<device key>:<advisory ID>`.
+`software:<device key>:<advisory ID>`. The message names the device, its
+version, the advisory, the first fixed versions and up to three bug IDs; a
+field notice reads "affected by field notice FN74035: ...".
 
 ## Software end of life
 
@@ -454,21 +559,21 @@ acknowledged like any other advisory's without anyone opening the page:
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/software/overview` | `summary`, `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, recent `changes`, `settings` (no secrets). Query `platform`, `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) and `search` narrow `devices` only. A device of an application probe whose application reports a newer release has `update_available` (that version) |
+| `GET` | `/api/software/overview` | `summary` (`advisories` counts the whole catalogue, `field_notices` the field notices in it), `platforms` (the spread), `platform_catalog`, `devices`, open `alerts`, `advisories`, `advisories_total` (the catalogue's size before a search), recent `changes`, `settings` (no secrets). Query `platform` and `source` (`inventory`, `meraki`, `cato`, `fmc`, `probe`) narrow `devices` only. `search` narrows `devices` (name, model, serial, site, organization, version, or the ID, a CVE or a bug ID of an advisory the device has an open alert for), `alerts` (those of the devices found) and `advisories` (those whose ID, title, CVE or bug ID it names, and those with an alert on a device found); see [Bug IDs and search](#bug-ids-and-search). A device of an application probe whose application reports a newer release has `update_available` (that version) |
 | `POST` | `/api/software/refresh` | Rebuild the tracked set and re-match; returns counts and the version changes (`software.write`) |
 | `GET` | `/api/software/history?device_key=` | Every version one device was seen on, with `seen_from` / `seen_until` |
-| `GET` | `/api/software/advisories` | All advisories |
-| `POST` | `/api/software/advisories` | `{"advisory_id", "title"?, "severity"?, "cvss"?, "platform"?, "product_match"?, "affected_versions": [...], "fixed_versions"?, "cves"?, "url"?, "published"?, "summary"?, "enabled"?, "severity_source"?}`; 409 when the ID exists. `severity_source` `admin` keeps the severity from CVE enrichment, `default` lets enrichment set it; omitted, a body with a `severity` is the administrator's (on an edit: a severity that differs from the stored one) |
-| `PUT` | `/api/software/advisories/{id}` | Replace an advisory (same body) |
+| `GET` | `/api/software/advisories?kind=&search=` | All advisories and field notices, each with `kind` and `bug_ids`. `kind` (`advisory` or `field-notice`, else 400) keeps one kind; `search` keeps the entries whose ID, title, CVE or bug ID contains it |
+| `POST` | `/api/software/advisories` | `{"advisory_id", "kind"?, "title"?, "severity"?, "cvss"?, "platform"?, "product_match"?, "affected_versions": [...], "fixed_versions"?, "cves"?, "bug_ids"?, "url"?, "published"?, "summary"?, "enabled"?, "severity_source"?}`; 409 when the ID exists. `kind` is `advisory` (default) or `field-notice`, whose `advisory_id` must be a field notice number (`FN74035`, `FN 74035`, `74035`; stored as `FN74035`, 400 otherwise). `bug_ids` are Cisco bug IDs (`CSCwf67316`; 400 for anything else). `severity_source` `admin` keeps the severity from CVE enrichment, `default` lets enrichment set it; omitted, a body with a `severity` is the administrator's (on an edit: a severity that differs from the stored one) |
+| `PUT` | `/api/software/advisories/{id}` | Replace an advisory (same body); a body without `kind` or `bug_ids` keeps the stored ones |
 | `DELETE` | `/api/software/advisories/{id}` | Delete it and its alerts |
 | `POST` | `/api/software/advisories/import` | `{"advisories": [...]}`, up to 1000; replaces by ID |
-| `GET` | `/api/software/alerts?include_resolved=` | Alerts with their advisory and device |
+| `GET` | `/api/software/alerts?include_resolved=` | Alerts with their advisory (including its `kind` and `bug_ids`) and device |
 | `POST` | `/api/software/alerts/{id}/acknowledge` | Mark an open alert as seen |
-| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`), the connectivity check's `connectivity_source_address`; `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
-| `PUT` | `/api/software/settings` | Any of the fields; `psirt_client_secret` and `nvd_api_key` are write-only, `""` clears them (admin) |
+| `GET` | `/api/software/settings` | Refresh interval, notification floor, PSIRT settings and last sync, CVE enrichment settings and last run (`cve_*`, `nvd_base_url`, `kev_url`), the GitHub advisory sync (`ghsa_enabled`, `ghsa_repositories`, `ghsa_last_sync_*`), the connectivity check's `connectivity_source_address` and `connectivity_source_user`; `has_psirt_secret` and `has_nvd_api_key` instead of the secrets (admin) |
+| `PUT` | `/api/software/settings` | Any of the fields; `psirt_client_secret` and `nvd_api_key` are write-only, `""` clears them; `connectivity_source_address` must be one IP address and `connectivity_source_user` at most 128 characters without control characters (400 otherwise) (admin) |
 | `POST` | `/api/software/psirt/test` | Sign in to Cisco PSIRT with the stored credentials (admin) |
 | `POST` | `/api/software/psirt/sync` | Start a sync; returns `job_id` (admin) |
-| `POST` | `/api/software/sources/check` | [Check connectivity](#check-connectivity) of every feed and wait for it. Body `{"source_address"?}`: an IP address, saved as `connectivity_source_address`; omitted uses the stored one, `""` clears it (400 for anything else). Returns `checked_at`, `source_address`, `counts` (`ok`, `warn`, `fail`) and `sources`, each with `key`, `label`, `used_by`, `enabled`, `url`, `mirror`, `status` (`ok`, `warn`, `fail`), `summary` and `stages` (`key` `address`, `dns`, `guard`, `path` or `request`, `label`, `status` `ok`, `warn`, `fail` or `skipped`, `message`, `detail`, `hint`; the path stage `trace` with `source`, `target`, `protocol`, `port`, `via_proxy` and `results` [`destination`, `verdict`, `summary`, `internet`, `stopped_at`, `decided_by`, `egress`, `nat`, `hops`]; the request stage `http_status` or `error`) (admin) |
+| `POST` | `/api/software/sources/check` | [Check connectivity](#check-connectivity) of every feed and wait for it. Body `{"source_address"?, "source_user"?}`: an IP address, saved as `connectivity_source_address`, and a user name or e-mail, saved as `connectivity_source_user`; omitted uses the stored one, `""` clears it (400 for an invalid value, and nothing is saved). Returns `checked_at`, `source_address`, `source_user`, `counts` (`ok`, `warn`, `fail`) and `sources`, each with `key`, `label`, `used_by`, `enabled`, `url`, `mirror`, `status` (`ok`, `warn`, `fail`), `summary` and `stages` (`key` `address`, `dns`, `guard`, `path` or `request`, `label`, `status` `ok`, `warn`, `fail` or `skipped`, `message`, `detail`, `hint`; the path stage `trace` with `source`, `source_user`, `target`, `protocol`, `port`, `via_proxy` and `results` [`destination`, `verdict`, `summary`, `internet`, `stopped_at`, `decided_by`, `egress`, `nat`, `hops`]; the request stage `http_status` or `error`) (admin) |
 | `GET` | `/api/software/psirt/jobs/{job_id}` | Progress and result of a sync |
 | `POST` | `/api/software/cve-enrichment/run` | Start an NVD / CISA KEV enrichment run; returns `job_id`; 400 while it is turned off, 409 while one runs (admin) |
 | `POST` | `/api/software/ghsa/sync` | List the GitHub advisories of the monitored applications now and wait for it; returns `status`, `upserted`, `withdrawn`, `unmapped`, `errors`, `message`; 400 while it is turned off, 409 while one runs (admin) |
@@ -483,7 +588,8 @@ Every write is recorded in the audit log under category `software`. Tables:
 `software_versions`, `software_version_history`, `software_advisories`,
 `software_alerts`, `software_settings` (migration 0067), `cve_enrichment` and
 the advisories' severity source and KEV columns (migration 0129), `software_eol_entries`
-and `software_versions.major_upgrade` (migration 0130).
+and `software_versions.major_upgrade` (migration 0130), the advisories' `kind` and
+`bug_ids_json` (migration 0185).
 
 ## Limits
 
@@ -493,9 +599,14 @@ and `software_versions.major_upgrade` (migration 0130).
   administrator enters; there is no end-of-life feed for the other vendors. Meraki firmware
   availability (the Dashboard's per-network upgrade information) is not
   read yet.
-- Cisco PSIRT is the only advisory feed. Advisories for Meraki, Cato,
-  Juniper, Arista, Fortinet, Palo Alto, Aruba, Netgear and APC devices have to be entered or
+- Cisco PSIRT and GitHub (the monitored applications) are the only
+  advisory feeds. Advisories for Meraki, Cato, Juniper, Arista, Fortinet,
+  Palo Alto, Aruba, Netgear and APC devices have to be entered or
   imported; the version specification grammar is meant to make that quick.
+- Cisco field notices are not synced: Cisco publishes no public field
+  notice feed, its field notice API is part of the CX Cloud API (it needs a
+  CX Cloud API entitlement), and cisco.com refuses automated clients. Enter
+  or import them ([Cisco field notices](#cisco-field-notices)).
 - CVE enrichment adds scores and the known-exploited flag to the CVEs an
   advisory already names. It does not find CVEs for a version: matching
   versions to CVEs through NVD's CPE data is not done.

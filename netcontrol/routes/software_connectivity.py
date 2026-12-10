@@ -20,8 +20,13 @@ with a short message, an optional detail and a hint saying what to do:
    TCP to the feed's addresses (at most ``MAX_TRACED_ADDRESSES``), or to the
    proxy's when one applies, from the Plexus server's address on its
    network (the software setting ``connectivity_source_address``, which the
-   request may replace). Without one, or without map data, it is skipped or
-   a warning, never an error.
+   request may replace), as the user the network knows the server's
+   traffic by when one is set (``connectivity_source_user``, a name or an
+   e-mail checked by ``pathtrace.source_user``: firewall rules that name
+   users or users groups are decided for it, ``Tracer.trace``
+   ``source_user``).
+   Without an address, or without map
+   data, it is skipped or a warning, never an error.
 5. ``request``: one small unauthenticated ``GET`` through
    ``outbound_http.send_request`` (guarded, pinned, honours HTTPS_PROXY):
    no credential and no API key is ever sent. Any HTTP answer means the
@@ -77,7 +82,8 @@ from netcontrol.telemetry import configure_logging
 LOGGER = configure_logging("plexus.software")
 
 SOURCE_ADDRESS_SETTING = "connectivity_source_address"
-SETTING_DEFAULTS = {SOURCE_ADDRESS_SETTING: ""}
+SOURCE_USER_SETTING = "connectivity_source_user"
+SETTING_DEFAULTS = {SOURCE_ADDRESS_SETTING: "", SOURCE_USER_SETTING: ""}
 
 OK, WARN, FAIL, SKIPPED = "ok", "warn", "fail", "skipped"
 _RANK = {SKIPPED: -1, OK: 0, WARN: 1, FAIL: 2}
@@ -142,7 +148,10 @@ def clean_source_address(value: str) -> str:
 
 def public_settings(raw: dict[str, str]) -> dict[str, Any]:
     """The connectivity check part of the admin settings view."""
-    return {SOURCE_ADDRESS_SETTING: raw.get(SOURCE_ADDRESS_SETTING) or ""}
+    return {
+        SOURCE_ADDRESS_SETTING: raw.get(SOURCE_ADDRESS_SETTING) or "",
+        SOURCE_USER_SETTING: raw.get(SOURCE_USER_SETTING) or "",
+    }
 
 
 def feed_sources(raw: dict[str, str]) -> list[FeedSource]:
@@ -475,6 +484,7 @@ async def _path_stage(
     addresses: list[str],
     proxy: str,
     world: _Map,
+    source_user: str = "",
 ) -> dict[str, Any]:
     if not source_address:
         return _stage(
@@ -518,22 +528,27 @@ async def _path_stage(
         )
     summaries: list[dict[str, Any]] = []
     judged: list[tuple[str, str, str]] = []
+    origin = f"{source_address} as user {source_user}" if source_user else source_address
     for target in targets:
         try:
             async with world.lock:
-                result = await asyncio.to_thread(tracer.trace, source_address, target, protocol="tcp", port=port)
+                result = await asyncio.to_thread(
+                    tracer.trace, source_address, target, protocol="tcp", port=port, source_user=source_user or None
+                )
         except ValueError as exc:  # the engine's own message about the addresses
             summaries.append({"destination": target, "verdict": UNKNOWN, "summary": str(exc), "hops": []})
             judged.append((WARN, f"{target}: {exc}", "Check the source address."))
             continue
         summary = trace_summary(result, target)
         summaries.append(summary)
-        judged.append(_judge_trace(summary, source_address, port))
+        judged.append(_judge_trace(summary, origin, port))
     status = _worst([j[0] for j in judged])
     first = next(j for j in judged if j[0] == status)
     message = (
         first[1] if len(judged) == 1 or status != OK else f"{len(judged)} addresses: " + "; ".join(j[1] for j in judged)
     )
+    if source_user:
+        message += f" (as user {source_user})"
     return _stage(
         "path",
         status,
@@ -542,6 +557,7 @@ async def _path_stage(
         hint=first[2],
         trace={
             "source": source_address,
+            "source_user": source_user,
             "target": host if not proxy else _proxy_shown(proxy),
             "protocol": "tcp",
             "port": port,
@@ -646,7 +662,9 @@ async def _request_stage(feed: FeedSource, host: str, port: int, proxy: str) -> 
 # ── One feed, every feed ─────────────────────────────────────────────────────
 
 
-async def _run_stages(feed: FeedSource, source_address: str, world: _Map, stages: list[dict[str, Any]]) -> None:
+async def _run_stages(
+    feed: FeedSource, source_address: str, source_user: str, world: _Map, stages: list[dict[str, Any]]
+) -> None:
     parts = urlsplit(feed.url)
     host = parts.hostname or ""
     port = parts.port or 443
@@ -663,7 +681,7 @@ async def _run_stages(feed: FeedSource, source_address: str, world: _Map, stages
     if guard["status"] == FAIL:
         stages.extend(_skipped(key, "the outbound address guard refused it") for key in ("path", "request"))
         return
-    stages.append(await _path_stage(source_address, host, port, approved or addresses, proxy, world))
+    stages.append(await _path_stage(source_address, host, port, approved or addresses, proxy, world, source_user))
     stages.append(await _request_stage(feed, host, port, proxy))
 
 
@@ -689,10 +707,10 @@ def _source_report(feed: FeedSource, stages: list[dict[str, Any]]) -> dict[str, 
     }
 
 
-async def _check_one(feed: FeedSource, source_address: str, world: _Map) -> dict[str, Any]:
+async def _check_one(feed: FeedSource, source_address: str, source_user: str, world: _Map) -> dict[str, Any]:
     stages: list[dict[str, Any]] = []
     try:
-        await asyncio.wait_for(_run_stages(feed, source_address, world, stages), CHECK_TIMEOUT_SECONDS)
+        await asyncio.wait_for(_run_stages(feed, source_address, source_user, world, stages), CHECK_TIMEOUT_SECONDS)
     except TimeoutError:
         done = {s["key"] for s in stages}
         missing = [key for key, _label in STAGES if key not in done]
@@ -715,17 +733,21 @@ async def check_sources(
     raw: dict[str, str],
     source_address: str,
     *,
+    source_user: str = "",
     scope: ObjectScope | None = None,
     sources: Callable[[dict[str, str]], list[FeedSource]] = feed_sources,
 ) -> dict[str, Any]:
     """Check every feed (see the module docstring) and return the report:
-    ``checked_at``, ``source_address`` and ``sources``, each with ``key``,
+    ``checked_at``, ``source_address``, ``source_user`` (who the traces
+    were from, ``""`` for none) and ``sources``, each with ``key``,
     ``label``, ``used_by``, ``enabled``, ``url``, ``mirror``, ``status``,
     ``summary`` and its ``stages``."""
     world = _Map(scope)
     feeds = sources(raw)
     try:
-        checks: list[Awaitable[dict[str, Any]]] = [_check_one(feed, source_address, world) for feed in feeds]
+        checks: list[Awaitable[dict[str, Any]]] = [
+            _check_one(feed, source_address, source_user, world) for feed in feeds
+        ]
         reports = await asyncio.gather(*checks)
     finally:
         world.cancel()
@@ -733,6 +755,7 @@ async def check_sources(
     return {
         "checked_at": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S"),
         "source_address": source_address,
+        "source_user": source_user,
         "counts": counts,
         "sources": list(reports),
     }

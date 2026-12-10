@@ -82,7 +82,8 @@ Start from the Software tab or endpoint in the [feature lookup](../generated/fea
 - Inventory hosts: `classify_host(device_type, model, raw_version)` via `DEVICE_TYPE_PLATFORMS` then `_TEXT_PLATFORMS`.
 - Snapshots: `snapshot_platform(provider, node)` + `snapshot_devices(snapshot, provider)`; version is read from a node kv row named in `VERSION_ROW_KEYS` (`Firmware`, `Software`, `Socket version`, `Version`). Device key `snapshot_device_key` = `<provider>:<org_ref>:<serial|node id>`.
 - `refresh_software` (schedule, after each collection, Refresh button) -> `software_versions`, history, `find_advisory_matches` -> `software_alerts` -> notification channels (not `monitoring_alerts`).
-- Advisory specs use `version_matches` grammar (`<17.6.5`, `17.9.*`); validate with `validate_version_spec`.
+- Advisory specs use `version_matches` grammar (`<17.6.5`, `17.9.*`, `*` alone = every version); validate with `validate_version_spec`.
+- Catalogue entries have a `kind` (`advisory` or `field-notice`, `ADVISORY_KINDS`; field notices are manual/import only, `normalize_field_notice_id`) and `bug_ids` (`normalize_bug_id(s)`; PSIRT `bugIDs` merge across syncs). Overview search: `list_software_versions(search=..., match_advisories=True)` also finds devices by an open alert's advisory ID, CVE or bug ID, and `advisory_matches_search` narrows the catalogue; the default (MCP host filter) does not.
 
 ## Vendor Monitoring Parity Standard: checklist
 

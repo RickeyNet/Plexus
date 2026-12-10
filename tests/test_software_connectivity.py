@@ -15,6 +15,8 @@ import ssl
 import httpx
 import pytest
 from netcontrol.integrations.meraki.forwarding import rule
+from netcontrol.integrations.pathtrace.engine import Tracer
+from netcontrol.integrations.pathtrace.source_user import clean_source_user
 from netcontrol.integrations.software.cve_enrichment import unreachable_kind
 from netcontrol.routes import meraki_topology, net_guard, software_connectivity
 
@@ -22,6 +24,7 @@ from mcp_helpers import admin_client, user_client
 from test_path_trace import _mx, _node, _snapshot, _tracer
 
 SOURCE = "192.0.2.10"
+SOURCE_USER = "svc-plexus@example.com"
 FEED_ADDRESS = "203.0.113.10"
 HOSTS = {
     "nvd": "services.nvd.nist.gov",
@@ -239,6 +242,54 @@ async def test_without_a_source_address_the_trace_is_skipped_with_a_hint(monkeyp
         assert entry["status"] == "ok" and entry["summary"] == "Reachable (a stage was skipped)"
 
 
+async def test_the_traces_are_from_the_source_user_when_one_is_set(monkeypatch):
+    _resolve(monkeypatch)
+    _map(monkeypatch, l3=[rule(1, "deny", dst=["203.0.113.0/24"], comment="Block feeds")])
+    _transport(monkeypatch, _Feeds())
+    asked: list[object] = []
+    trace = Tracer.trace
+
+    def recording(self, *args, **kwargs):
+        asked.append(kwargs.get("source_user"))
+        return trace(self, *args, **kwargs)
+
+    monkeypatch.setattr(Tracer, "trace", recording)
+
+    report = await software_connectivity.check_sources({}, SOURCE, source_user=SOURCE_USER)
+
+    assert report["source_user"] == SOURCE_USER
+    assert asked and set(asked) == {SOURCE_USER}
+    path = _stages({e["key"]: e for e in report["sources"]}["nvd"])["path"]
+    assert path["trace"]["source_user"] == SOURCE_USER
+    assert path["message"].endswith(f"(as user {SOURCE_USER})")
+    assert path["hint"] == (
+        f"Allow TCP/443 from {SOURCE} as user {SOURCE_USER} to {FEED_ADDRESS} on HQ MX (Layer 3 firewall rules)."
+    )
+
+    # Without one, the traces ask about no user.
+    asked.clear()
+    plain = await software_connectivity.check_sources({}, SOURCE)
+    assert plain["source_user"] == "" and set(asked) == {None}
+    path = _stages({e["key"]: e for e in plain["sources"]}["nvd"])["path"]
+    assert path["trace"]["source_user"] == "" and "as user" not in path["message"]
+
+    # A user without a source address still skips the traces.
+    asked.clear()
+    skipped = await software_connectivity.check_sources({}, "", source_user=SOURCE_USER)
+    path = _stages({e["key"]: e for e in skipped["sources"]}["nvd"])["path"]
+    assert path["status"] == "skipped" and path["message"] == "Not run: no source address" and not asked
+
+
+def test_the_source_user_is_trimmed_bounded_and_free_of_control_characters():
+    clean = clean_source_user
+    assert clean("  Plexus Service ") == "Plexus Service"
+    assert clean("") == "" and clean("   ") == ""
+    assert clean("x" * 128) == "x" * 128
+    for bad in ("x" * 129, "svc\tplexus", "svc\x00", "svc\x85plexus"):
+        with pytest.raises(ValueError):
+            clean(bad)
+
+
 async def test_behind_a_proxy_the_trace_goes_to_the_proxy_and_its_password_is_never_shown(monkeypatch):
     monkeypatch.setenv("HTTPS_PROXY", "http://proxyuser:proxy-secret-value@proxy.example.com:3128")
     _resolve(monkeypatch, {"proxy.example.com": "203.0.113.99"})
@@ -377,9 +428,33 @@ def test_api_check_saves_the_source_address_and_sends_no_secret(admin):
     assert admin.put("/api/software/settings", json={"connectivity_source_address": SOURCE}).status_code == 200
 
 
+def test_api_check_saves_the_source_user(admin):
+    def stored() -> str:
+        return admin.get("/api/software/settings").json()["settings"]["connectivity_source_user"]
+
+    assert stored() == ""
+    resp = admin.post("/api/software/sources/check", json={"source_address": SOURCE, "source_user": f" {SOURCE_USER} "})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["source_user"] == SOURCE_USER and stored() == SOURCE_USER
+    # Omitted: the stored user is used. "" clears it.
+    assert admin.post("/api/software/sources/check", json={}).json()["source_user"] == SOURCE_USER
+    assert admin.post("/api/software/sources/check", json={"source_user": ""}).json()["source_user"] == ""
+    assert stored() == ""
+
+    # A bad user saves nothing, the address given with it included.
+    bad = admin.post("/api/software/sources/check", json={"source_address": "192.0.2.20", "source_user": "a\x07b"})
+    assert bad.status_code == 400 and "control characters" in bad.text
+    assert admin.get("/api/software/settings").json()["settings"]["connectivity_source_address"] == SOURCE
+    too_long = admin.put("/api/software/settings", json={"connectivity_source_user": "x" * 129})
+    assert too_long.status_code == 400 and "at most 128 characters" in too_long.text
+    assert admin.put("/api/software/settings", json={"connectivity_source_user": "Plexus Service"}).status_code == 200
+    assert stored() == "Plexus Service"
+
+
 def test_api_check_is_admin_only(admin):
     reader = user_client(admin, "software-reader", features=["software", "software.write"])
     assert reader.post("/api/software/sources/check", json={}).status_code == 403
     # The server's address stays out of the overview every reader gets.
     overview = reader.get("/api/software/overview")
     assert overview.status_code == 200 and "connectivity_source_address" not in overview.json()["settings"]
+    assert "connectivity_source_user" not in overview.json()["settings"]

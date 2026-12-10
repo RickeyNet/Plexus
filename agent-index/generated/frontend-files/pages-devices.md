@@ -100,6 +100,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `ConnectivityModal.tsx`: exports TraceResults, StageDetail, SourceRow, ConnectivityResults, ConnectivityModal
 - `DeviceHistoryModal.tsx`: exports DeviceHistoryModal
 - `DeviceLifecycle.tsx`: The device page's hardware lifecycle section (anchored `#lifecycle`): the device's stage, end of sale and support, the notices that apply a…
+- `EntryIds.tsx`: A row's Cisco bug IDs, each a link to the Bug Search Tool.
 - `ImportAdvisoriesModal.tsx`: exports ImportAdvisoriesModal
 - `LifecycleModals.tsx`: Adds (`notice` null) or edits an end-of-life notice.
 - `LifecycleParts.tsx`: Badges the Lifecycle tab and the device page share.
@@ -108,7 +109,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `Software.tsx`: exports Software
 - `SoftwareEol.tsx`: Software end of life per release series (not the hardware lifecycle of the Lifecycle tab): the chip of a device's series status, and the ca…
 - `connectivity.ts`: Helpers of the feed connectivity check dialog (ConnectivityModal.tsx).
-- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, parseVersionList, ParsedImport, parseAdvisoryImport, barWidth, SoftwareTab (+6)
+- `helpers.ts`: exports severityLabel, sourceLabel, knownExploitedTitle, severitySourceLabel, cveRunSummary, isFieldNotice, advisoryKindLabel, AdvisoryKindFilter, ADVISORY_KIND_FILTERS, matchesAdvisoryKind (+22)
 
 ## netcontrol/static/frontend/src/pages/Upgrades/
 

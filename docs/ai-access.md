@@ -204,7 +204,7 @@ network, so its answer is as current as the last collection.
 | Tool | Arguments | Answers |
 |---|---|---|
 | `list_software_versions` | `vendor`, `version`, `host`, `changed_since`, `limit`, `cursor` | Version per tracked device from every source, version changes, open advisory count |
-| `list_advisories` | `severity`, `cve`, `host`, `limit`, `cursor` | Advisories and CVEs with affected devices and fixed versions; `platforms_without_advisories` names platforms that have devices but nothing to check them against |
+| `list_advisories` | `severity`, `cve`, `bug_id`, `kind` (`advisory`, `field-notice`), `known_exploited`, `host`, `limit`, `cursor` | Advisories, Cisco field notices and CVEs with affected devices, fixed versions and Cisco bug IDs; `bug_id` keeps the entries naming that bug ID (`CSCwf67316`). `platforms_without_advisories` names platforms that have devices but nothing to check them against (a field notice does not count) |
 
 **traffic**
 

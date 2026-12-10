@@ -65,6 +65,7 @@ from netcontrol.integrations.meraki.unified import (
     virtual_appliance_pairs,
 )
 from netcontrol.integrations.remote_users import DIRECTORY_KEY, apply_user_directory
+from netcontrol.routes.software import collect_software_entries
 
 DOMAINS_HEADER = json.dumps([{"name": "Global", "uuid": DOMAIN_UUID}, {"name": "Global/Branch", "uuid": "branch-uuid"}])
 LOGIN_HEADERS = {
@@ -1534,6 +1535,11 @@ def test_api_reads_a_stored_anyconnect_entry_and_snapshot_as_fmc(api):
     graph = api.get("/api/topology").json()
     assert {(n.get("meraki") or {}).get("provider") for n in graph["nodes"] if n.get("meraki")} == {"fmc"}
     assert api.get(f"/api/sources/nodes?org_ref={org_ref}&node_id=d:{D3}").json()["provider"] == "fmc"
+    # Its tracked software is keyed as the FMC's, as migration 0070 renamed the
+    # stored software rows, so a device's version history is not split.
+    tracked = [e for e in asyncio.run(collect_software_entries()) if e["org_ref"] == org_ref]
+    assert tracked and {e["source"] for e in tracked} == {"fmc"}
+    assert all(e["device_key"].startswith(f"fmc:{org_ref}:") for e in tracked)
     # Rebuilding the sample renames that entry instead of adding a second demo FMC.
     built = api.post("/api/sources/sample?provider=fmc").json()
     assert built["org_ref"] == org_ref

@@ -5,6 +5,7 @@ import type { ConnectivityReport, ConnectivitySource, ConnectivityStage } from '
 
 import { ConnectivityResults, SourceRow } from './ConnectivityModal';
 import {
+  checkedFromText,
   connectivityStatusLabel,
   connectivityTone,
   sourceAddressError,
@@ -101,6 +102,16 @@ describe('connectivity helpers', () => {
     expect(sourceAddressError('192.0.2.0/24')).not.toBeNull();
     expect(sourceAddressError('server.example.com')).not.toBeNull();
   });
+
+  it('says where the traces were from', () => {
+    expect(checkedFromText({ source_address: '192.0.2.10', source_user: '' })).toBe(' from 192.0.2.10');
+    expect(checkedFromText({ source_address: '192.0.2.10', source_user: 'svc-plexus@example.com' })).toBe(
+      ' from 192.0.2.10 as user svc-plexus@example.com',
+    );
+    expect(checkedFromText({ source_address: '', source_user: 'svc-plexus@example.com' })).toBe(
+      ' (no source address: path traces skipped)',
+    );
+  });
 });
 
 describe('connectivity results', () => {
@@ -128,5 +139,10 @@ describe('connectivity results', () => {
     const html = renderToStaticMarkup(<ConnectivityResults report={report} />);
     expect(html).toContain('path traces skipped');
     expect(html).toContain('1 failed');
+
+    const asUser = renderToStaticMarkup(
+      <ConnectivityResults report={{ ...report, source_address: '192.0.2.10', source_user: 'Plexus Service' }} />,
+    );
+    expect(asUser).toContain('from 192.0.2.10 as user Plexus Service: 0 OK');
   });
 });

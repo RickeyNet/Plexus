@@ -12,14 +12,23 @@ newer than ``15.2(7)E8``.
 Advisories name the versions they affect with a small specification
 grammar (see :func:`version_matches`), so a hand-written advisory can cover
 a range ("<17.6.5") while an advisory synced from Cisco PSIRT lists the
-exact versions Cisco answered for.
+exact versions Cisco answered for; ``*`` alone is every version (a hardware
+field notice that affects a model whatever it runs).
+
+The advisory catalogue holds two kinds of entry (``ADVISORY_KINDS``):
+security advisories and Cisco field notices, matched alike. Every entry may
+name Cisco bug IDs (:func:`normalize_bug_id`); :func:`advisory_matches_search`
+is the catalogue search of the Software page, the API and the MCP tools.
 """
 
 from __future__ import annotations
 
 import operator
 import re
+from collections.abc import Iterable
 from typing import Any
+
+from netcontrol.integrations.provider_keys import provider_key
 
 # ── Platforms ────────────────────────────────────────────────────────────────
 
@@ -242,9 +251,13 @@ _OPERATORS = {
     "<": operator.lt,
     ">": operator.gt,
 }
+# The specification of every version (any version that has a number).
+EVERY_VERSION = "*"
 
 
 def _constraint_matches(key: tuple, constraint: str) -> bool:
+    if constraint == EVERY_VERSION:
+        return True
     for symbol, compare in _OPERATORS.items():
         if constraint.startswith(symbol):
             other = version_tokens(constraint[len(symbol) :])
@@ -263,8 +276,9 @@ def version_matches(version: Any, spec: str) -> bool:
 
     A specification is a comma-separated list of constraints that must all
     hold: an exact version (``17.9.4a``), a prefix (``17.9.*``), a
-    comparison (``<17.6.5``, ``>=15.2(7)E8``), or an inclusive range
-    (``17.3..17.6.4``). Versions compare as in :func:`version_tokens`.
+    comparison (``<17.6.5``, ``>=15.2(7)E8``), an inclusive range
+    (``17.3..17.6.4``), or ``*`` alone for every version. Versions compare
+    as in :func:`version_tokens`; a device without a version matches none.
     """
     key = version_tokens(version)
     constraints = [part.strip() for part in str(spec or "").split(",") if part.strip()]
@@ -284,6 +298,8 @@ def validate_version_spec(spec: str) -> str:
     if not constraints:
         return "empty version specification"
     for constraint in constraints:
+        if constraint == EVERY_VERSION:
+            continue
         body = constraint
         for symbol in _OPERATORS:
             if constraint.startswith(symbol):
@@ -346,21 +362,23 @@ def _version_row(node: dict, keys: tuple[str, ...] = VERSION_ROW_KEYS) -> str:
     return ""
 
 
-# A Cisco FMC snapshot; "anyconnect" is its provider key of earlier releases.
-_FMC_PROVIDERS = ("fmc", "anyconnect")
+# Providers whose snapshot devices report a software version.
+_VERSIONED_PROVIDERS = ("meraki", "cato", "fmc", "panorama", "appgate", "opnsense")
 # Management servers whose own node (kind "cloud") reports a version.
 _MANAGER_PLATFORMS = ("fmc", "panorama")
 
 
 def snapshot_platform(provider: str, node: dict) -> str:
-    """The platform of a device of a ``provider`` snapshot ('' when unknown)."""
+    """The platform of a device of a ``provider`` snapshot ('' when unknown);
+    a legacy provider key reads as its current one."""
+    provider = provider_key(provider)
     kind = str(node.get("kind") or "")
     model = str(node.get("model") or "").lower()
     if provider == "meraki":
         return _MERAKI_KIND_PLATFORMS.get(kind, "meraki")
     if provider == "cato":
         return "cato-socket"
-    if provider in _FMC_PROVIDERS:
+    if provider == "fmc":
         if "management center" in model:
             return "fmc"
         return "asa" if "adaptive security" in model else "ftd"
@@ -391,7 +409,8 @@ def snapshot_devices(snapshot: dict, provider: str) -> list[dict[str, Any]]:
     without a version (a Cato IPsec site, a PoP, a users node) are skipped.
     AWS snapshots carry no software versions.
     """
-    if provider not in ("meraki", "cato", "panorama", "appgate", "opnsense", *_FMC_PROVIDERS):
+    provider = provider_key(provider)
+    if provider not in _VERSIONED_PROVIDERS:
         return []
     site_names = {s.get("id"): s.get("name") or s.get("id") or "" for s in snapshot.get("sites") or []}
     devices: list[dict[str, Any]] = []
@@ -431,6 +450,79 @@ def snapshot_device_key(provider: str, org_ref: int, device: dict) -> str:
     """The tracked-device key of a ``snapshot_devices`` entry of one source:
     ``<provider>:<org_ref>:<serial, else node id>``."""
     return f"{provider}:{org_ref}:{device.get('serial') or device.get('node_id')}"
+
+
+# ── Catalogue entries: kinds, Cisco bug IDs, field notice numbers ────────────
+
+# ``software_advisories.kind`` (migration 0185): a security advisory, or a
+# Cisco field notice (a hardware or software problem that is not a
+# vulnerability). Both are matched, alerted and notified alike.
+ADVISORY_KINDS = ("advisory", "field-notice")
+FIELD_NOTICE = "field-notice"
+
+# A Cisco defect (bug) ID: "CSC", two letters and five digits (CSCwf67316).
+_BUG_ID_RE = re.compile(r"CSC([a-z]{2})([0-9]{5})", re.ASCII | re.IGNORECASE)
+# A Cisco field notice number: FN74035, fn-74035, "FN 74035", "FN - 74035",
+# or the bare number.
+_FIELD_NOTICE_RE = re.compile(r"(?:FN\s*-?\s*)?([0-9]{4,6})", re.ASCII | re.IGNORECASE)
+
+
+def normalize_bug_id(text: Any) -> str:
+    """A Cisco bug ID as Cisco writes it (``CSCwf67316``: ``CSC``, the two
+    letters in lower case, the digits), or ``""`` when ``text`` is not one."""
+    match = _BUG_ID_RE.fullmatch(str(text or "").strip())
+    return f"CSC{match.group(1).lower()}{match.group(2)}" if match else ""
+
+
+def normalize_bug_ids(values: Iterable[Any]) -> tuple[list[str], list[str]]:
+    """The Cisco bug IDs of ``values`` in canonical form, each once in the
+    order given, and the non-blank values that are not bug IDs."""
+    bug_ids: list[str] = []
+    invalid: list[str] = []
+    for value in values or []:
+        text = str(value or "").strip()
+        if not text:
+            continue
+        bug_id = normalize_bug_id(text)
+        if not bug_id:
+            invalid.append(text)
+        elif bug_id not in bug_ids:
+            bug_ids.append(bug_id)
+    return bug_ids, invalid
+
+
+def normalize_field_notice_id(text: Any) -> str:
+    """A Cisco field notice number as ``FN<number>`` (``FN 74035``,
+    ``fn-74035`` and ``74035`` are ``FN74035``), or ``""`` when ``text`` is
+    not one. The cisco.com address of the notice is not derived from it:
+    its folder is not reliably derivable from the number."""
+    match = _FIELD_NOTICE_RE.fullmatch(str(text or "").strip())
+    return f"FN{match.group(1)}" if match else ""
+
+
+def advisory_search_terms(term: Any) -> list[str]:
+    """What a catalogue search for ``term`` looks for, in lower case: the
+    term itself and, when it is a field notice number in any spelling
+    (``FN 74035``), the ID the notice is stored under. Empty for a blank term."""
+    needle = str(term or "").strip().lower()
+    stored_id = normalize_field_notice_id(needle).lower()
+    return list(dict.fromkeys(text for text in (needle, stored_id) if text))
+
+
+def advisory_matches_search(advisory: dict, term: Any) -> bool:
+    """Whether ``term`` (see :func:`advisory_search_terms`) is a
+    case-insensitive part of the catalogue entry's ID, title, one of its
+    CVEs or one of its Cisco bug IDs (a blank term matches every entry)."""
+    needles = advisory_search_terms(term)
+    if not needles:
+        return True
+    texts = (
+        advisory.get("advisory_id"),
+        advisory.get("title"),
+        *(advisory.get("cves") or []),
+        *(advisory.get("bug_ids") or []),
+    )
+    return any(needle in str(text or "").lower() for text in texts for needle in needles)
 
 
 # ── Advisory matching ────────────────────────────────────────────────────────

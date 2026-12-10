@@ -23,6 +23,7 @@
 - `credentialUsage.ts`: exports CREDENTIAL_USAGE_ROUTES, CREDENTIAL_EFFECT_HEADINGS, CredentialDeleteState, credentialDeleteState, credentialUsageText
 - `csv.ts`: CSV built in the browser from rows already on the page, and the download of a file the page holds (text it built, or a blob it fetched).
 - `customData.ts`: Pure helpers for custom fields and tags: the tag color palette, the browser-side filter predicate shared by the Inventory and IPAM lists, f…
+- `cve.ts`: The CVE's record on cve.org, or '' when the value is not a CVE ID.
 - `datetime.ts`: Shared backend-timestamp handling and the one display format per kind.
 - `dcim.ts`: exports ENDPOINT_TYPE_LABELS, endpointTypeLabel, endpointLabel, traceStatusText, parseUnits, formatUnits, formatWatts, blockUnitsLabel, FieldSpec, fieldValue (+2)
 - `dependsOn.ts`: Form logic of the "Depends on" field (host and group forms): which hosts may be picked, adding and removing a parent, and whether the choic…

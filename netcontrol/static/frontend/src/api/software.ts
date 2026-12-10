@@ -1,7 +1,7 @@
 /**
  * Software version tracker API - the versions every tracked device runs,
- * their spread per platform, the advisories they are checked against, the
- * resulting alerts, and the Cisco PSIRT sync.
+ * their spread per platform, the advisories and Cisco field notices they are
+ * checked against, the resulting alerts, and the Cisco PSIRT sync.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
@@ -11,6 +11,9 @@ import type { SoftwareEolStatus } from './softwareEol';
 // ── Types ──────────────────────────────────────────────────────────────────
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
+
+/** A catalogue entry: a security advisory (PSIRT, GitHub, imported, by hand) or a Cisco field notice. */
+export type AdvisoryKind = 'advisory' | 'field-notice';
 
 export interface SoftwareDevice {
   id: number;
@@ -62,7 +65,9 @@ export interface SoftwarePlatformSpread {
 
 export interface SoftwareAdvisory {
   id?: number;
+  /** A field notice's ID is stored as `FN74035`. */
   advisory_id: string;
+  kind: AdvisoryKind;
   source: 'manual' | 'import' | 'cisco-psirt' | string;
   title: string;
   severity: Severity | string;
@@ -71,9 +76,12 @@ export interface SoftwareAdvisory {
   platform: string;
   /** Case-insensitive substring of the model; '' = every model. */
   product_match: string;
+  /** Version specifications; `*` alone = every version (a hardware field notice matched by model). */
   affected_versions: string[];
   fixed_versions: string[];
   cves: string[];
+  /** Cisco bug IDs, such as `CSCwf67316`. */
+  bug_ids: string[];
   url: string;
   published: string;
   summary: string;
@@ -96,7 +104,10 @@ export interface SoftwareAdvisory {
 export type SeveritySource = 'default' | 'enriched' | 'vendor' | 'admin';
 
 export interface SoftwareAdvisoryPayload {
+  /** A field notice's number may be typed `FN74035`, `FN 74035` or `74035`; the server stores `FN74035`. */
   advisory_id: string;
+  /** Omit for a security advisory. */
+  kind?: AdvisoryKind;
   title?: string;
   severity?: string;
   cvss?: number | null;
@@ -105,6 +116,8 @@ export interface SoftwareAdvisoryPayload {
   affected_versions: string[];
   fixed_versions?: string[];
   cves?: string[];
+  /** `CSC` + 2 letters + 5 digits each; the server rejects anything else. */
+  bug_ids?: string[];
   url?: string;
   published?: string;
   summary?: string;
@@ -117,6 +130,8 @@ export interface SoftwareAlert {
   id: number;
   device_key: string;
   advisory_id: string;
+  /** The kind of the catalogue entry the alert is on. */
+  kind: AdvisoryKind;
   severity: Severity | string;
   first_seen: string;
   last_seen: string;
@@ -131,6 +146,7 @@ export interface SoftwareAlert {
   advisory_source: string;
   fixed_versions: string[];
   cves: string[];
+  bug_ids: string[];
   device_name: string | null;
   model: string | null;
   version: string | null;
@@ -195,6 +211,8 @@ export interface SoftwareSettings {
   ghsa_running?: boolean;
   /** Admin settings view only: where the connectivity check's path traces start. */
   connectivity_source_address?: string;
+  /** Admin settings view only: the user (name or email) the connectivity check's path traces are from. */
+  connectivity_source_user?: string;
 }
 
 export interface CveEnrichmentCounts {
@@ -226,6 +244,8 @@ export interface SoftwareSettingsPayload {
   ghsa_enabled?: boolean;
   /** An IP address, '' to clear it. */
   connectivity_source_address?: string;
+  /** A user name or email, '' to clear it. */
+  connectivity_source_user?: string;
 }
 
 export interface SoftwareSummary {
@@ -238,7 +258,10 @@ export interface SoftwareSummary {
   /** Open alerts of severity critical or high. */
   critical_alerts: number;
   alerts_by_severity: Record<string, number>;
+  /** Every catalogue entry, field notices included. */
   advisories: number;
+  /** The catalogue entries that are field notices. */
+  field_notices: number;
   enabled_advisories: number;
   sources: Record<string, number>;
   /** Devices per end-of-life status of the series they run. */
@@ -258,9 +281,14 @@ export interface SoftwareOverview {
   platforms: SoftwarePlatformSpread[];
   platform_catalog: SoftwarePlatformInfo[];
   severities: string[];
+  /** With `search`: the devices that match, or that have an open alert on a matching entry. */
   devices: SoftwareDevice[];
+  /** With `search`: the alerts of the listed devices. */
   alerts: SoftwareAlert[];
+  /** With `search`: entries whose ID, title, CVE or bug ID match, or with an open alert on a listed device. */
   advisories: SoftwareAdvisory[];
+  /** The catalogue size before the search filter. */
+  advisories_total: number;
   changes: SoftwareVersionChange[];
   settings: SoftwareSettings;
 }
@@ -509,6 +537,8 @@ export interface ConnectivityStage {
   error?: string;
   trace?: {
     source: string;
+    /** The user the traces are from, '' for none. */
+    source_user?: string;
     target: string;
     protocol: string;
     port: number;
@@ -532,18 +562,27 @@ export interface ConnectivitySource {
 export interface ConnectivityReport {
   checked_at: string;
   source_address: string;
+  /** The user the path traces were from, '' for none. */
+  source_user?: string;
   counts: { ok: number; warn: number; fail: number };
   sources: ConnectivitySource[];
 }
 
-/** Check every advisory feed from the server; a given address is saved as the stored one. */
+export interface ConnectivityCheckInput {
+  /** The Plexus server's address on its network, '' for none (no path traces). */
+  sourceAddress: string;
+  /** The user (name or email) the server's traffic is known by, '' for none. */
+  sourceUser: string;
+}
+
+/** Check every advisory feed from the server; the given address and user are saved as the stored ones. */
 export function useCheckSourceConnectivity() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (sourceAddress: string) =>
+    mutationFn: ({ sourceAddress, sourceUser }: ConnectivityCheckInput) =>
       apiRequest<ConnectivityReport>('/software/sources/check', {
         method: 'POST',
-        body: { source_address: sourceAddress },
+        body: { source_address: sourceAddress, source_user: sourceUser },
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.settings }),
   });

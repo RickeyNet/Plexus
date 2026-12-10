@@ -58,6 +58,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `credentialUsage.test.ts`
 - `csv.test.ts`
 - `customData.test.ts`
+- `cve.test.ts`
 - `datetime.test.ts`
 - `dcim.test.ts`
 - `dependsOn.test.ts`
@@ -310,6 +311,8 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Software/
 
+- `AdvisoryModal.test.tsx`
+- `EntryIds.test.tsx`
 - `LifecycleModals.test.tsx`
 - `connectivity.test.tsx`
 - `helpers.test.ts`

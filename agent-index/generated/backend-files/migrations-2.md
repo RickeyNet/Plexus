@@ -38,3 +38,4 @@
 - `0182_ipam_reach_rules.py`: Migration 0182: IPAM reach rules.
 - `0183_ap_planner.py`: Migration 0183: AP planner (Wi-Fi access points on floor plans).
 - `0184_ap_planner_sources.py`: Migration 0184: AP planner, the Meraki networks of a site, APs to review and their alert.
+- `0185_software_advisory_kind_bug_ids.py`: Migration 0185: Cisco field notices and bug IDs in the software advisory catalogue.

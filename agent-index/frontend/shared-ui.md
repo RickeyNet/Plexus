@@ -129,6 +129,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 |---|---|
 | `datetime.ts` | `parseBackendDate` (naive backend times are UTC), `formatBackendDateTime` (to the minute), `formatBackendTimestamp`, `formatBackendDate`, `formatBackendTime`, `formatRelativeTime(value, now?)` ("45m ago", "in 2h 15m"), `toLocalInputValue`/`localInputToIso` (datetime-local inputs), `formatInterval(seconds)`, `formatClock` |
 | `formatCount.ts` | `formatCount` (thousands separators, huge counts in E notation), `countLabel(n, one, many)` |
+| `cve.ts` | `cveUrl(id)` (the CVE's cve.org record, `''` for anything else) |
 | `severity.ts` | `Tone` type, `toneColor`, `severityTone`, `severityRank`, `normalizeSeverity`, `statusTone`, `complianceStatusTone`, `utilizationTone` |
 | `tabGating.ts` | `visibleTabs(tabs, auth)`, `canUseFeature(f, auth)`, `canWriteFeature(f, auth)`, `resolveTab` |
 | `tabPath.ts` | `resolvePathTab`, `pathForTab`, `tabFromPath` (pure) |
