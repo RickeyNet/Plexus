@@ -71,9 +71,10 @@
 ## netcontrol/integrations/cato/
 
 - `__init__.py`: Cato Networks API integration - SASE topology collection.
+- `address_use.py`: Cato addresses in use: the leases and scopes of an account's IPAM DHCP server.
 - `client.py`: Cato Networks GraphQL API client - paced, read-only.
 - `client_reports.py`: Cato Client connection reports - what each remote user's Client applied.
-- `collector.py`: Cato account collector - gathers every payload a topology build needs.
+- `collector.py` **[large: ~1k lines]**: Cato account collector - gathers every payload a topology build needs.
 - `egress_check.py`: Cato egress vs cloud allow-lists: does the traffic a cloud filter rule expects from Cato actually leave Cato from the addresses that rule a…
 - `events_feed.py`: The Cato events feed (``eventsFeed``) read as vendor alerts and security events.
 - `link_metrics.py`: Cato link RTT, jitter, loss and traffic from ``accountMetrics``.
@@ -197,11 +198,3 @@
 - `source_user.py`: The user a traced flow is from, as a request names it.
 - `summarize.py`: Summarize addresses: the fewest routes that cover a list of addresses.
 - `sweep.py`: Reachability sweep: one destination, or many, traced from many source networks.
-
-## netcontrol/integrations/software/
-
-- `__init__.py`: Software version tracking: version parsing, platform classification, advisory matching and the Cisco PSIRT openVuln client.
-- `cve_enrichment.py`: CVE enrichment of software advisories - NVD scores and the CISA KEV flag.
-- `lifecycle.py`: Software end of life: the release series of a version and whether that series still gets security fixes, with no I/O.
-- `psirt.py`: Cisco PSIRT openVuln API client - paced, read-only.
-- `versions.py`: Software versions: parsing, ordering, platform classification and advisory matching.

@@ -77,6 +77,13 @@ describe('catoForm', () => {
     const body = catoForm.toPayload({ ...v, name: 'C', org_id: ' 42 ' });
     expect(body).toMatchObject({ provider: 'cato', org_id: '42', options: FALLBACK_CATO_OPTIONS });
   });
+
+  it('sends the default remote user range as typed; the server stores it canonical', () => {
+    const v = catoForm.fromRecord(null, FALLBACK_CATO_OPTIONS);
+    expect(v.default_user_range).toBe('');
+    const body = catoForm.toPayload({ ...v, name: 'C', org_id: '42', default_user_range: '10.41.0.0/16' });
+    expect(body.options).toMatchObject({ default_user_range: '10.41.0.0/16' });
+  });
 });
 
 describe('fmcForm', () => {

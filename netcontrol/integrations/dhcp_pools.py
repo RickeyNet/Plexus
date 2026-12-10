@@ -5,6 +5,11 @@ A pool record (``pool_record``) is what every source reports: a name, a
 subnet and address range when known, a VLAN, its size (the addresses it can
 lease), how many are used and free, and the utilization in percent.
 
+A collection-fed IPAM DHCP server (an OPNsense firewall's, a Cato
+account's) stores its ranges as ``dhcp_scopes`` records built by
+``range_scope``, their use counted from the leases that hold an address
+(``holding_addresses``).
+
 ``parse_ios_dhcp_pools`` reads ``show ip dhcp pool`` of Cisco IOS / IOS XE.
 Its shape was checked against Cisco's "Operate a Robust IOS XE DHCP Server"
 (document 226237): per pool ``Pool <name> :``, then ``Total addresses``,
@@ -20,6 +25,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from bisect import bisect_left, bisect_right
+from collections.abc import Iterable, Sequence
 from typing import Any
 
 IOS_COMMAND = "show ip dhcp pool"
@@ -68,6 +75,71 @@ def range_size(start: str, end: str) -> int:
     if first.version != last.version or int(last) < int(first):
         return 0
     return int(last) - int(first) + 1
+
+
+def usable_span(net: ipaddress.IPv4Network | ipaddress.IPv6Network) -> tuple[int, int, int]:
+    """The first and last usable address of ``net`` as integers, and how
+    many there are. Integer ranges, never ``net.hosts()``: an IPv6 /64 has
+    2**64 addresses. A /31 and /127 have two usable hosts (RFC 3021,
+    point-to-point), a /32 and /128 one; otherwise the network address (both
+    families) and, for IPv4, the broadcast address are left out. IPAM's
+    utilization and a Cato VPN pool's scope count the same addresses."""
+    net_first = int(net.network_address)
+    net_last = int(net.broadcast_address)
+    if net.prefixlen >= (127 if net.version == 6 else 31):
+        return net_first, net_last, net.num_addresses
+    usable_first = net_first + 1
+    usable_last = net_last if net.version == 6 else net_last - 1
+    return usable_first, usable_last, max(0, usable_last - usable_first + 1)
+
+
+def holding_addresses(leases: Iterable[dict[str, Any]]) -> list[int]:
+    """The IPv4 addresses, as sorted integers each once, of the
+    ``dhcp_leases`` records in ``leases`` that hold their address
+    (``lease_holds_address``): what ``range_scope`` counts as used."""
+    taken: set[int] = set()
+    for lease in leases:
+        if not lease_holds_address(lease.get("state")):
+            continue
+        try:
+            address = ipaddress.ip_address(str(lease.get("address") or "").strip())
+        except ValueError:
+            continue
+        if address.version == 4:
+            taken.add(int(address))
+    return sorted(taken)
+
+
+def range_scope(
+    *,
+    subnet: str,
+    name: str,
+    external_id: str,
+    start: str,
+    end: str,
+    taken: Sequence[int],
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The address range ``start`` to ``end`` as a ``dhcp_scopes`` record of
+    ``replace_dhcp_server_snapshot``: its size, and as its used addresses
+    those of ``taken`` (``holding_addresses``) inside it. Shared by the
+    collection-fed DHCP servers (OPNsense ranges, Cato site ranges and VPN
+    pools)."""
+    first, last = int(ipaddress.ip_address(start)), int(ipaddress.ip_address(end))
+    total = range_size(start, end)
+    used = min(total, max(0, bisect_right(taken, last) - bisect_left(taken, first)))
+    return {
+        "subnet": subnet,
+        "name": name,
+        "external_id": external_id,
+        "range_start": start,
+        "range_end": end,
+        "total_addresses": total,
+        "used_addresses": used,
+        "free_addresses": total - used,
+        "state": "active",
+        "metadata": dict(metadata or {}),
+    }
 
 
 def pool_record(

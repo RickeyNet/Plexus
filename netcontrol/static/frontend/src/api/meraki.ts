@@ -69,6 +69,12 @@ export interface CatoBuildOptions {
   include_client_reports: boolean;
   include_link_metrics: boolean;
   inventory_enrich: boolean;
+  /**
+   * The account's Default IP Range for remote users (Access > IP Allocation
+   * Policy): IPv4 networks separated by commas, as the server stored them.
+   * Empty: Cato's default, 10.41.0.0/16, is assumed.
+   */
+  default_user_range: string;
 }
 
 /**

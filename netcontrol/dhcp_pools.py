@@ -17,9 +17,12 @@ Sources (docs/monitoring.md#dhcp-pool-utilization):
   (``netcontrol.integrations.meraki.dhcp_subnets``), stored from the
   snapshot (``record_snapshot_pools``).
 * **IPAM DHCP servers** (``dhcp_scopes``): the Kea, Windows and Infoblox
-  servers IPAM syncs, and an OPNsense firewall's ISC / Kea / Dnsmasq ranges
+  servers IPAM syncs, an OPNsense firewall's ISC / Kea / Dnsmasq ranges
   with their active leases (``netcontrol.integrations.opnsense.dhcp_ranges``),
-  stored after each sync (``record_server_scopes``).
+  and a Cato account's site DHCP ranges and remote user VPN pools with the
+  addresses its collection found in use
+  (``netcontrol.integrations.cato.address_use``), stored after each sync or
+  collection (``record_server_scopes``).
 
 Levels (``next_level``): ``critical`` at or above ``dhcp_pool_critical_pct``
 or with fewer than ``dhcp_pool_min_free`` free addresses (0: off),
@@ -87,6 +90,7 @@ SOURCE_LABELS = {
     SOURCE_CISCO_IOS: "Cisco IOS",
     SOURCE_MERAKI: "Meraki",
     "opnsense": "OPNsense",
+    "cato": "Cato",
     "kea": "Kea",
     "windows": "Windows DHCP",
     "infoblox": "Infoblox",

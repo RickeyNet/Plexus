@@ -35,7 +35,7 @@ _VALID_PROVIDERS = {"netbox", "phpipam", "infoblox"}
 # The source an OPNsense collection feeds (see the module docstring).
 IPAM_PROVIDER_OPNSENSE = "opnsense"
 COLLECTION_FED_MESSAGE = (
-    "collection_fed: this source's allocations are updated by its OPNsense topology source; build that source"
+    "collection_fed: this source's allocations are updated by the topology source that feeds it; build that source"
 )
 
 _PROVIDER_INFO = {

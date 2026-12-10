@@ -4,6 +4,21 @@
 
 Tables from d to h (part 3 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `geo_ap_sources`
+
+- Created in: base schema, 0184_ap_planner_sources
+- Queries (7):
+  - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `delete_geo_ap_source`, `get_geo_ap_source`, `get_geo_ap_source_by_network`, `list_geo_ap_sources`, `update_geo_ap_source`, `upsert_geo_ap_source`
+- Callers (7):
+  - `netcontrol/ap_planner.py:_record_failure` uses `update_geo_ap_source`
+  - `netcontrol/ap_planner.py:auto_sync_source` uses `list_geo_ap_sources`
+  - `netcontrol/ap_planner.py:import_meraki_network` uses `get_geo_ap_source_by_network`, `upsert_geo_ap_source`
+  - `netcontrol/ap_planner.py:unlink_network` uses `clear_geo_ap_review_of_source`, `delete_geo_ap_source`
+  - `netcontrol/routes/geo_aps.py:_require_source` uses `get_geo_ap_source`
+  - `netcontrol/routes/geo_aps.py:site_ap_sources` uses `list_geo_ap_sources`
+  - `netcontrol/routes/geo_aps.py:update_ap_source_api` uses `update_geo_ap_source` · `PUT /api/geo/ap-sources/{source_id}` ← `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:useAutoPlaceAps` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useCreateAp` (used by `pages/NetworkTools/ApPlanner/ApDialogs.tsx`), `api/apPlanner.ts:useDeleteAp` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useDeleteApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`), `api/apPlanner.ts:useResetApPosition` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`), `api/apPlanner.ts:useUpdateAp` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useUpdateApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`)
+- Candidate tests: `tests/test_ap_planner.py`
+
 ## `geo_floors`
 
 - Created in: base schema, 0020_add_geolocation_tables
@@ -126,30 +141,3 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
   - `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` uses `update_graph_tree_node` · `PUT /api/graph-trees/{tree_id}/nodes/{node_id}` ← `api/graphTemplates.ts:useUpdateGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
 - Candidate tests: `tests/test_graph_templates_api.py`
-
-## `graph_trees`
-
-- Created in: base schema
-- Queries (5):
-  - `routes/db/graphs.py`: `create_graph_tree`, `delete_graph_tree`, `get_graph_tree`, `list_graph_trees`, `update_graph_tree`
-- Callers (6):
-  - `netcontrol/routes/graph_templates.py:_tree_nodes` uses `get_graph_tree`
-  - `netcontrol/routes/graph_templates.py:create_graph_tree_api` uses `create_graph_tree` · `POST /api/graph-trees` ← `api/graphTemplates.ts:useCreateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:delete_graph_tree_api` uses `delete_graph_tree` · `DELETE /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useDeleteGraphTree` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
-  - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
-  - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree`, `update_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_db_error_responses.py`
-
-## `group_dependencies`
-
-- Created in: base schema, 0159_down_root_cause
-- Queries (4):
-  - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_group_dependency_parents`, `get_host_dependency_children`, `set_group_dependencies`
-- Callers (5):
-  - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_group_dependency_parents`, `get_host_dependency_children`
-  - `netcontrol/routes/host_dependencies.py:get_group_dependencies` uses `get_group_dependency_parents` · `GET /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useGroupDependencies` (used by `lib/useDependsOnDraft.ts`)
-  - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents`, `get_group_dependency_parents`, `set_group_dependencies` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
-  - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
-  - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
-- Candidate tests: `tests/test_down_root_cause.py`

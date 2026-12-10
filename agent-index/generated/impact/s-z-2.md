@@ -107,7 +107,7 @@ Tables from s to z (part 2 of 8). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_source_status_read` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
   - `netcontrol/routes/source_status.py:_record` uses `record_source_status_read`
-- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+19)
+- Candidate tests: `tests/test_source_status_read.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py`, `tests/test_azure_topology.py` (+20)
 
 ## `stp_port_states`
 

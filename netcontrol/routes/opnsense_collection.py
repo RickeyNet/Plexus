@@ -134,7 +134,7 @@ from netcontrol.integrations.opnsense.rules import parse_rule_stats
 from netcontrol.integrations.pathtrace.opnsense_routes import LiveInterface, capture_text
 from netcontrol.integrations.software.lifecycle import WARN_DAYS_SETTING, evaluate, warn_days_setting
 from netcontrol.integrations.software.versions import canonical_version, snapshot_device_key, snapshot_devices
-from netcontrol.routes.dhcp_adapters import DHCP_PROVIDER_OPNSENSE
+from netcontrol.routes.dhcp_adapters import DHCP_PROVIDER_OPNSENSE, collection_fed_server
 from netcontrol.routes.ipam_adapters import IPAM_PROVIDER_OPNSENSE
 from netcontrol.routes.opnsense_backup import store_firewall_backup
 from netcontrol.routes.opnsense_masking import BACKUP_CAPTURE_METHOD, OPNSENSE_DEVICE_TYPE
@@ -351,23 +351,13 @@ async def _lease_server(snapshot: dict, raw: dict) -> dict | None:
     base_url = str((raw.get("firewall") or {}).get("base_url") or "").strip()
     if not base_url:
         return None
-    name = _lease_server_name(snapshot, raw)
-    servers = await db.list_dhcp_servers()
-    server = next(
-        (s for s in servers if s.get("provider") == DHCP_PROVIDER_OPNSENSE and s.get("base_url") == base_url), None
+    return await collection_fed_server(
+        provider=DHCP_PROVIDER_OPNSENSE,
+        base_url=base_url,
+        name=_lease_server_name(snapshot, raw),
+        notes=LEASE_SERVER_NOTES,
+        created_by="opnsense-collection",
     )
-    if server is None:
-        return await db.create_dhcp_server(
-            provider=DHCP_PROVIDER_OPNSENSE,
-            name=name,
-            base_url=base_url,
-            auth_type="none",
-            notes=LEASE_SERVER_NOTES,
-            created_by="opnsense-collection",
-        )
-    if server.get("name") != name:
-        server = await db.update_dhcp_server(int(server["id"]), name=name) or server
-    return server
 
 
 async def _store_neighbours(entries: list[dict], snapshot: dict) -> tuple[str, dict | None]:

@@ -17,14 +17,29 @@ from datetime import UTC, datetime
 import httpx
 import netcontrol.app as app_module
 import pytest
+from netcontrol.integrations.availability import clean_entity_types
 from netcontrol.integrations.cato.client import CatoApiError, CatoClient, validate_base_url
-from netcontrol.integrations.cato.collector import POLICIES, SITES_QUERY_WAN, collect_account, sanitize_options
+from netcontrol.integrations.cato.collector import (
+    MAX_DEFAULT_USER_RANGES,
+    POLICIES,
+    SITES_QUERY_WAN,
+    collect_account,
+    sanitize_options,
+    user_ranges,
+)
 from netcontrol.integrations.cato.normalize import (
+    ASSUMED_POOL_NAME,
+    ASSUMED_POOL_RULE,
+    CATO_DEFAULT_USER_RANGE,
     CLOUD_NODE_ID,
     CLOUD_SITE_ID,
+    DEFAULT_POOL_NAME,
+    DEFAULT_POOL_RULE,
     POP_SITE_ID,
+    UNPOOLED_USERS_PATH,
     USER_NODE_PREFIX,
     USERS_SITE_ID,
+    VPN_POOL_TITLE,
     _Builder,
     build_snapshot,
 )
@@ -140,6 +155,17 @@ def test_sanitize_options_defaults_and_coerces():
     assert opts["site_name_contains"] == "branch" and "bogus" not in opts
     assert opts["include_client_reports"] is True
     assert sanitize_options({"include_client_reports": ""})["include_client_reports"] is False
+    assert opts["default_user_range"] == ""
+
+
+def test_sanitize_options_keeps_the_default_user_range_canonical():
+    text = " 10.41.0.1/16,198.51.100.0/24  10.41.0.0/16, bogus 2001:db8::/48,192.0.2.7 "
+    assert sanitize_options({"default_user_range": text})["default_user_range"] == (
+        "10.41.0.0/16, 198.51.100.0/24, 192.0.2.7/32"
+    )
+    assert user_ranges("bogus, 2001:db8::/48") == [] and user_ranges(None) == []
+    many = ", ".join(f"198.51.100.{n}/32" for n in range(MAX_DEFAULT_USER_RANGES + 3))
+    assert len(user_ranges(many)) == MAX_DEFAULT_USER_RANGES
 
 
 @pytest.mark.asyncio
@@ -1132,11 +1158,16 @@ def test_subnet_index_gives_each_remote_user_its_own_address(snapshot):
     assert dana["kind"] == "user" and dana["name"] == "Cato Client Dana Reyes" and dana["in_vpn"] is None
     assert dana["site_id"] == f"{POP_SITE_ID}:New York" and dana["site_name"] == "PoP New York"
     assert index[("10.88.0.12/32", f"{USER_NODE_PREFIX}9002")]["site_name"] == "PoP Ashburn"
-    # A typed address finds the user ahead of a range another source keeps for
-    # the whole client pool (a Meraki site's non-Meraki VPN peer).
+    # A typed address finds the user ahead of its VPN pool (the default remote
+    # user range) and of a range another source keeps for the whole client
+    # pool (a Meraki site's non-Meraki VPN peer).
     pool = {"cidr": "10.88.0.0/16", "name": "Behind Cato", "kind": "peer", "node_id": "peer", "site_name": ""}
     found = subnets_containing([*index.values(), pool], "10.88.0.11")
-    assert [(e["cidr"], e["kind"]) for e in found] == [("10.88.0.11/32", "user"), ("10.88.0.0/16", "peer")]
+    assert [(e["cidr"], e["kind"]) for e in found] == [
+        ("10.88.0.11/32", "user"),
+        ("10.88.0.0/16", "pool"),
+        ("10.88.0.0/16", "peer"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -1150,7 +1181,9 @@ async def test_ipam_leaves_the_remote_users_addresses_out(snapshot, monkeypatch)
     rows = await routes_module.ipam_subnets()
     assert rows and all(r["provider"] == "cato" and r["org_ref"] == 3 for r in rows)
     assert "10.50.10.0/24" in {r["cidr"] for r in rows}
-    assert not any(r["kind"] == "user" or r["cidr"].startswith("10.88.") for r in rows)
+    # The default remote user range holding them is listed, not the users.
+    assert not any(r["kind"] == "user" for r in rows)
+    assert [(r["cidr"], r["kind"]) for r in rows if r["cidr"].startswith("10.88.")] == [("10.88.0.0/16", "pool")]
 
 
 def _with_unconfigured_range() -> dict:
@@ -1173,19 +1206,77 @@ def test_subnet_index_marks_ranges_the_site_configuration_lists():
     assert index["10.50.99.0/24"]["kind"] == "range" and index["10.50.99.0/24"]["configured"] is False
 
 
+def _pools(snap: dict) -> list[tuple[str, str]]:
+    return [(p["cidr"], p["name"]) for p in subnet_index(snap) if p["kind"] == "pool"]
+
+
+def _pool_rows(snap: dict) -> list[list[str]]:
+    return _section(next(n for n in snap["nodes"] if n["id"] == CLOUD_NODE_ID), VPN_POOL_TITLE)["rows"]
+
+
 def test_subnet_index_lists_the_dynamic_ip_allocation_ranges_as_pools(snapshot):
     pools = [s for s in subnet_index(snapshot) if s["kind"] == "pool"]
     assert [(p["cidr"], p["name"], p["node_id"]) for p in pools] == [
-        ("10.89.0.0/24", "VPN pool SDP-Engineering", CLOUD_NODE_ID)
+        ("10.88.0.0/16", "VPN pool Default range", CLOUD_NODE_ID),
+        ("10.89.0.0/24", "VPN pool SDP-Engineering", CLOUD_NODE_ID),
     ]
-    table = _section(next(n for n in snapshot["nodes"] if n["id"] == CLOUD_NODE_ID), "VPN address pools")
-    assert table["rows"] == [["10.89.0.0/24", "SDP-Engineering", "Engineering pool"]]
+    # The rules' ranges first, then the default range the source's settings name.
+    assert _pool_rows(snapshot) == [
+        ["10.89.0.0/24", "SDP-Engineering", "Engineering pool"],
+        ["10.88.0.0/16", DEFAULT_POOL_NAME, DEFAULT_POOL_RULE],
+    ]
 
 
-def test_a_disabled_dynamic_ip_allocation_policy_has_no_pools():
+def test_a_disabled_dynamic_ip_allocation_policy_leaves_the_default_range():
     raw = build_sample_raw()
     raw["dynamic_ip_allocation"]["enabled"] = False
-    assert not any(s["kind"] == "pool" for s in subnet_index(build_snapshot(raw)))
+    assert _pools(build_snapshot(raw)) == [("10.88.0.0/16", "VPN pool Default range")]
+    raw.pop("dynamic_ip_allocation")
+    assert _pools(build_snapshot(raw)) == [("10.88.0.0/16", "VPN pool Default range")]
+
+
+def test_an_empty_default_user_range_assumes_catos_default():
+    raw = build_sample_raw()
+    raw["options"] = {**raw["options"], "default_user_range": ""}
+    snap = build_snapshot(raw)
+    assert _pool_rows(snap)[-1] == [CATO_DEFAULT_USER_RANGE, ASSUMED_POOL_NAME, ASSUMED_POOL_RULE]
+    assert (CATO_DEFAULT_USER_RANGE, "VPN pool Default range (assumed)") in _pools(snap)
+    # Users not asked for: no range is assumed.
+    raw["options"] = {**raw["options"], "include_users": False}
+    assert _pools(build_snapshot(raw)) == [("10.89.0.0/24", "VPN pool SDP-Engineering")]
+
+
+def test_a_rule_range_named_as_the_default_range_keeps_its_rule_row():
+    raw = build_sample_raw()
+    raw["options"] = {**raw["options"], "default_user_range": "10.89.0.0/24, 10.88.0.0/16"}
+    assert _pool_rows(build_snapshot(raw)) == [
+        ["10.89.0.0/24", "SDP-Engineering", "Engineering pool"],
+        ["10.88.0.0/16", DEFAULT_POOL_NAME, DEFAULT_POOL_RULE],
+    ]
+
+
+def _unpooled_warnings(snap: dict) -> list[dict]:
+    return [e for e in snap["collection"]["errors"] if e.get("path") == UNPOOLED_USERS_PATH]
+
+
+def test_users_in_no_known_pool_raise_an_info_warning():
+    raw = build_sample_raw()
+    # The sample's default range holds every connected user: no warning.
+    assert _unpooled_warnings(build_snapshot(raw)) == []
+    # Cato's default assumed (10.41.0.0/16): the users at 10.88.0.11-13 are
+    # in no pool; Lee's 10.88.0.14 is his SDP static IP.
+    raw["options"] = {**raw["options"], "default_user_range": ""}
+    snap = build_snapshot(raw)
+    (warning,) = _unpooled_warnings(snap)
+    assert warning["info"] is True and warning["message"].startswith("3 connected remote users hold")
+    assert "default remote user range" in warning["message"] and "10.88." not in warning["message"]
+    assert clean_entity_types("cato", snap) == clean_entity_types("cato", build_snapshot(build_sample_raw()))
+    # A disabled static allocation rule leaves Lee's address unexplained too.
+    raw["sdp_static_ip_allocation"]["rules"][0]["enabled"] = False
+    assert _unpooled_warnings(build_snapshot(raw))[0]["message"].startswith("4 connected")
+    # Users not collected: nothing to check.
+    raw["options"] = {**raw["options"], "include_users": False}
+    assert _unpooled_warnings(build_snapshot(raw)) == []
 
 
 @pytest.mark.asyncio
@@ -1331,6 +1422,7 @@ def test_api_cato_account_crud_keeps_the_key_write_only(api):
         "include_client_reports": True,
         "include_link_metrics": True,
         "inventory_enrich": True,
+        "default_user_range": "",
     }
     assert listing["cato_default_options"]["include_policies"] is True
     assert listing["cato_default_options"]["include_site_config"] is True
@@ -1346,6 +1438,16 @@ def test_api_cato_account_crud_keeps_the_key_write_only(api):
     assert updated.status_code == 200
     assert updated.json()["org"]["options"]["include_users"] is False
     assert updated.json()["org"]["has_api_key"] is True
+
+    # The default remote user range is stored canonical; text naming no IPv4
+    # network is refused rather than stored empty (Cato's default).
+    url = f"/api/sources/{org['id']}"
+    ranged = api.put(url, json={"options": {"default_user_range": "10.41.0.0/16 198.51.100.1/24"}})
+    assert ranged.json()["org"]["options"]["default_user_range"] == "10.41.0.0/16, 198.51.100.0/24"
+    refused = api.put(url, json={"options": {"default_user_range": "not a range"}})
+    assert refused.status_code == 400 and "Default remote user range" in refused.text
+    bad = {"name": "Typo", "provider": "cato", "org_id": "4243", "options": {"default_user_range": "10.41/x"}}
+    assert api.post("/api/sources", json=bad).status_code == 400
 
     # A Meraki organization is unaffected by the provider column.
     meraki = api.post("/api/sources", json={"name": "Acme Meraki"}).json()["org"]

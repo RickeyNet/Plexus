@@ -106,6 +106,7 @@ from netcontrol.integrations.cato.collector import (
     VALIDATE_QUERY as CATO_VALIDATE_QUERY,
     collect_account,
     sanitize_options as sanitize_cato_options,
+    user_ranges as cato_user_ranges,
 )
 from netcontrol.integrations.cato.normalize import build_snapshot as build_cato_snapshot
 from netcontrol.integrations.cato.sample import build_sample_raw as build_cato_sample_raw
@@ -797,6 +798,20 @@ def _check_secret(provider: str, secret: str) -> None:
             raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+CATO_USER_RANGE_INVALID = "Default remote user range: enter IPv4 networks such as 10.41.0.0/16, separated by commas"
+
+
+def _check_options(provider: str, options: Any) -> None:
+    """Refuse an option the provider cannot use: a Cato default remote user
+    range whose text names no IPv4 network (``sanitize_options`` would
+    store it empty, which means Cato's default range)."""
+    if provider != PROVIDER_CATO or not isinstance(options, dict):
+        return
+    text = str(options.get("default_user_range") or "").strip()
+    if text and not cato_user_ranges(text):
+        raise HTTPException(status_code=400, detail=CATO_USER_RANGE_INVALID)
+
+
 def _source_destination(provider: str, base_url: Any, options: Any) -> dict[str, Any]:
     """Where a source's stored key is sent: the address (scheme, host, port)
     and whether the certificate is verified."""
@@ -1087,6 +1102,7 @@ async def create_meraki_org_api(body: MerakiOrgCreate, request: Request):
     if provider not in PROVIDERS:
         raise HTTPException(status_code=400, detail=f"Provider must be {PROVIDERS_TEXT}")
     _check_secret(provider, body.api_key)
+    _check_options(provider, body.options)
     org_id = body.org_id.strip()
     if provider == PROVIDER_OPNSENSE:
         # One firewall: there is no organization to pick.
@@ -1174,6 +1190,7 @@ async def update_meraki_org_api(org_ref: int, body: MerakiOrgUpdate, request: Re
         _check_secret(provider, body.api_key)
         updates["api_key"] = body.api_key.strip()
     if body.options is not None:
+        _check_options(provider, body.options)
         updates["options"] = _options_for(provider, body.options)
     _refuse_key_reuse(current, provider, updates)
     if body.auto_collect is not None:
@@ -1634,6 +1651,13 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             from netcontrol.routes.opnsense_collection import after_collection
 
             await after_collection(raw, snapshot, org_ref)
+        elif provider == PROVIDER_CATO:
+            # The addresses in use (remote users, site hosts) and the ranges
+            # they fill become the account's IPAM DHCP server's leases and
+            # scopes; its section is added before the snapshot is saved.
+            from netcontrol.routes.cato_collection import after_collection as after_cato_collection
+
+            await after_cato_collection(raw, snapshot, org_ref)
 
         progress({"phase": "saving"})
         result = await _store_snapshot(org, snapshot, user=user, started=started)

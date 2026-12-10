@@ -119,8 +119,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.integrations.cato import network_rules
+from netcontrol.integrations.cato.client import note_entry
 from netcontrol.integrations.cato.client_reports import NOT_COLLECTED, ClientReports, describe
-from netcontrol.integrations.cato.collector import POLICIES, POLICY_LISTS, PolicySpec
+from netcontrol.integrations.cato.collector import POLICIES, POLICY_LISTS, PolicySpec, user_ranges
 from netcontrol.integrations.cato.link_metrics import LinkMetrics
 from netcontrol.integrations.cato.site_config import account_config_sections, site_config_sections
 from netcontrol.integrations.link_metrics import latest_text
@@ -166,9 +167,25 @@ CLOUD_KINDS = ("cloud", "user")
 RANGE_SECTION_TITLE = "Network ranges"
 RANGE_COLUMNS = ["Subnet", "Name", "Interface", "VLAN", "Source"]
 # The Cato Cloud's remote user address pools (the dynamic IP allocation
-# policy's ranges); the subnet index lists them as VPN pools.
+# policy's ranges and the account's default range); the subnet index lists
+# them as VPN pools, named "VPN pool <Name>".
 VPN_POOL_TITLE = "VPN address pools"
 VPN_POOL_COLUMNS = ["Subnet", "Name", "Rule"]
+# Cato's default for the account's Default IP Range (Access > IP Allocation
+# Policy): the range of the remote users no dynamic IP allocation rule
+# matches. Cato knowledge base, "IP Allocation Policy for Remote Users":
+# 10.41.0.0/16 unless the administrator changes it. No API query returns the range, so
+# while the source's ``default_user_range`` option is empty this is an
+# assumption, and its row says so.
+CATO_DEFAULT_USER_RANGE = "10.41.0.0/16"
+DEFAULT_POOL_NAME = "Default range"
+ASSUMED_POOL_NAME = "Default range (assumed)"
+DEFAULT_POOL_RULE = "Account default range (set in the source's settings)"
+ASSUMED_POOL_RULE = (
+    "Account default range: Cato's default, assumed (the API does not report it; set it in the source's settings)"
+)
+# The path of the collection warning about connected users in no known pool.
+UNPOOLED_USERS_PATH = "IP allocation (default remote user range)"
 
 MAX_LISTED_USERS = 5000
 
@@ -202,6 +219,86 @@ def _is_connected(user: dict) -> bool:
 
 def _connected_users(raw: dict) -> list[dict]:
     return [u for u in raw.get("users") or [] if isinstance(u, dict) and _is_connected(u)]
+
+
+def users_read(raw: dict) -> bool:
+    """Whether the remote users were collected (asked for and read)."""
+    if not (raw.get("options") or {}).get("include_users", True):
+        return False
+    errors = [e for e in raw.get("errors") or [] if isinstance(e, dict)]
+    return not any(_text(e.get("path")) == "accountSnapshot.users" for e in errors)
+
+
+def ip_of(value: Any) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    """The address ``value`` names, or ``None``."""
+    try:
+        return ipaddress.ip_address(_text(value))
+    except ValueError:
+        return None
+
+
+def default_user_pools(raw: dict) -> list[list[str]]:
+    """The "VPN address pools" rows (Subnet, Name, Rule) of the account's
+    default remote user range: the networks of the source's
+    ``default_user_range`` option; with the option empty, when the users
+    were asked for, Cato's default (``CATO_DEFAULT_USER_RANGE``), marked as
+    assumed."""
+    options = raw.get("options") or {}
+    ranges = user_ranges(options.get("default_user_range"))
+    if ranges:
+        return [[cidr, DEFAULT_POOL_NAME, DEFAULT_POOL_RULE] for cidr in ranges]
+    if options.get("include_users", True):
+        return [[CATO_DEFAULT_USER_RANGE, ASSUMED_POOL_NAME, ASSUMED_POOL_RULE]]
+    return []
+
+
+def static_ip_allocations(raw: dict) -> list[dict[str, Any]]:
+    """The addresses of the enabled rules of an enabled SDP static IP
+    allocation policy, in rule order: ``ip`` (canonical), ``rule`` (the
+    rule's name) and ``users`` (the names of the users it names). A rule
+    read with the reduced query has no address and is left out."""
+    payload = raw.get("sdp_static_ip_allocation")
+    if not isinstance(payload, dict) or payload.get("enabled", True) is False:
+        return []
+    found: list[dict[str, Any]] = []
+    for _index, item in _ordered_rules(payload):
+        address = ip_of(item.get("ip")) if item.get("enabled", True) is not False else None
+        if address is None:
+            continue
+        users = [_ref_name(u) for u in _items_of(_obj(item.get("source")).get("user")) if _ref_name(u)]
+        found.append({"ip": str(address), "rule": _text(item.get("name")), "users": users})
+    return found
+
+
+def unpooled_users(raw: dict, pools: list[str]) -> list[dict]:
+    """The connected users whose VPN IP (``internalIP``) lies in none of
+    ``pools`` (networks) and is the address of no SDP static IP allocation
+    (``static_ip_allocations``): users of a range Plexus does not know,
+    whose addresses IPAM cannot count. A user with no address is none."""
+    networks = [ipaddress.ip_network(cidr) for cidr in (canonical(p) for p in pools) if cidr]
+    static = {a["ip"] for a in static_ip_allocations(raw)}
+    found = []
+    for user in _connected_users(raw):
+        address = ip_of(user.get("internalIP"))
+        if address is None or str(address) in static:
+            continue
+        if not any(address.version == n.version and address in n for n in networks):
+            found.append(user)
+    return found
+
+
+def unpooled_warning(count: int) -> dict[str, Any]:
+    """The collection warning for ``count`` users ``unpooled_users`` found:
+    marked ``info`` (the collection was complete; availability tracking
+    does not count it, ``availability.clean_entity_types``)."""
+    who = "1 connected remote user holds" if count == 1 else f"{count} connected remote users hold"
+    message = (
+        f"{who} a VPN IP in no address pool Plexus knows (the dynamic IP allocation ranges and the "
+        "default remote user range) and no SDP static IP: set the account's Default IP Range (Access > "
+        "IP Allocation Policy) as the default remote user range in the source's settings. Until then IPAM "
+        "does not count their addresses."
+    )
+    return {**note_entry("account", UNPOOLED_USERS_PATH, message), "info": True}
 
 
 def _email(value: Any) -> str:
@@ -1918,6 +2015,8 @@ class _Builder:
         self._book: AddressBook | None = None
         # The WAN links' RTT, jitter and loss history (``accountMetrics``).
         self.link_metrics = LinkMetrics(raw.get("link_metrics"))
+        # Collection warnings of the build itself, after the collector's.
+        self.warnings: list[dict] = []
 
     # ── Graph primitives ───────────────────────────────────────────────────
 
@@ -2439,7 +2538,12 @@ class _Builder:
             table_section("Sites without a PoP", ["Site", "Device", "State"], self._cloud_sites),
         )
         self._policy_tables(cloud["sections"], include_users)
-        _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, self._vpn_pool_rows()))
+        pool_rows = self._vpn_pool_rows()
+        _add(cloud["sections"], table_section(VPN_POOL_TITLE, VPN_POOL_COLUMNS, pool_rows))
+        if self._users_read():
+            outside = unpooled_users(self.raw, [row[0] for row in pool_rows])
+            if outside:
+                self.warnings.append(unpooled_warning(len(outside)))
         # The public addresses network rules NAT to (``popLocations.allocatedIpList``).
         allocated = [a for a in _items_of(self.raw.get("allocated_ips")) if isinstance(a, dict)]
         _add(
@@ -2459,19 +2563,22 @@ class _Builder:
     def _vpn_pool_rows(self) -> list[list[str]]:
         """The address pools Cato hands remote users: the networks of the
         global IP ranges the enabled rules of an enabled dynamic IP
-        allocation policy allocate from, each once (a range whose networks
-        are not known is left out)."""
-        payload = self.raw.get("dynamic_ip_allocation")
-        if not isinstance(payload, dict) or payload.get("enabled", True) is False:
-            return []
-        book = self._address_book()
+        allocation policy allocate from (a range whose networks are not
+        known is left out), then the account's default range
+        (``default_user_pools``), which exists whether or not the policy was
+        read or is enabled. Each network once: a rule's row first."""
         rows: dict[str, list[str]] = {}
-        for _index, item in _ordered_rules(payload):
-            if item.get("enabled", True) is False:
-                continue
-            for ref in _items_of(_obj(item.get("range")).get("globalIpRange")):
-                for cidr in _resolve(book, "globalIpRange", ref) or []:
-                    rows.setdefault(cidr, [cidr, _ref_name(ref), _text(item.get("name"))])
+        payload = self.raw.get("dynamic_ip_allocation")
+        if isinstance(payload, dict) and payload.get("enabled", True) is not False:
+            book = self._address_book()
+            for _index, item in _ordered_rules(payload):
+                if item.get("enabled", True) is False:
+                    continue
+                for ref in _items_of(_obj(item.get("range")).get("globalIpRange")):
+                    for cidr in _resolve(book, "globalIpRange", ref) or []:
+                        rows.setdefault(cidr, [cidr, _ref_name(ref), _text(item.get("name"))])
+        for row in default_user_pools(self.raw):
+            rows.setdefault(row[0], row)
         return list(rows.values())
 
     def _asked(self, option: str) -> bool:
@@ -3081,10 +3188,7 @@ class _Builder:
 
     def _users_read(self) -> bool:
         """Whether the remote users were collected (asked for and read)."""
-        if not (self.raw.get("options") or {}).get("include_users", True):
-            return False
-        errors = [e for e in self.raw.get("errors") or [] if isinstance(e, dict)]
-        return not any(_text(e.get("path")) == "accountSnapshot.users" for e in errors)
+        return users_read(self.raw)
 
     def build_policies(self) -> None:
         """The rules of the site-scoped policies on the Sockets of the sites
@@ -3290,7 +3394,7 @@ def build_snapshot(raw: dict, inventory: InventoryIndex | None = None) -> dict[s
         "collection": {
             "sources": ["Cato Networks API"],
             "stats": raw.get("stats") or {},
-            "errors": raw.get("errors") or [],
+            "errors": [*(raw.get("errors") or []), *builder.warnings],
             "options": raw.get("options") or {},
         },
         "sites": sites,

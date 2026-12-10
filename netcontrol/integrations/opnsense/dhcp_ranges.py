@@ -33,7 +33,7 @@ import json
 import xml.etree.ElementTree as ElementTree  # nosec B405 - types only; parsing goes through safe_xml
 from typing import Any
 
-from netcontrol.integrations.dhcp_pools import covering_network, lease_holds_address, range_size
+from netcontrol.integrations.dhcp_pools import covering_network, holding_addresses, range_scope
 from netcontrol.integrations.opnsense.names import _interface_label, _on, _set, _text
 from netcontrol.integrations.pathtrace.opnsense_config import parse_xml
 
@@ -174,34 +174,17 @@ def ranges_of_scopes(scopes: list[dict]) -> list[dict[str, Any]]:
 def range_scopes(ranges: list[dict[str, Any]], leases: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Each range as a ``dhcp_scopes`` record of ``replace_dhcp_server_snapshot``,
     with the leases whose address is in it and whose state is not free as
-    its used addresses."""
-    taken: list[int] = []
-    for lease in leases:
-        if not lease_holds_address(lease.get("state")):
-            continue
-        try:
-            address = ipaddress.ip_address(str(lease.get("address") or ""))
-        except ValueError:
-            continue
-        if address.version == 4:
-            taken.append(int(address))
-    scopes = []
-    for r in ranges:
-        first, last = int(ipaddress.ip_address(r["start"])), int(ipaddress.ip_address(r["end"]))
-        total = range_size(r["start"], r["end"])
-        used = min(total, sum(1 for a in taken if first <= a <= last))
-        scopes.append(
-            {
-                "subnet": r["subnet"],
-                "name": r["name"],
-                "external_id": f"{r['backend']}:{r['start']}-{r['end']}",
-                "range_start": r["start"],
-                "range_end": r["end"],
-                "total_addresses": total,
-                "used_addresses": used,
-                "free_addresses": total - used,
-                "state": "active",
-                "metadata": {"backend": r["backend"], "interface": r["interface"]},
-            }
+    its used addresses (``dhcp_pools.range_scope``)."""
+    taken = holding_addresses(leases)
+    return [
+        range_scope(
+            subnet=r["subnet"],
+            name=r["name"],
+            external_id=f"{r['backend']}:{r['start']}-{r['end']}",
+            start=r["start"],
+            end=r["end"],
+            taken=taken,
+            metadata={"backend": r["backend"], "interface": r["interface"]},
         )
-    return scopes
+        for r in ranges
+    ]

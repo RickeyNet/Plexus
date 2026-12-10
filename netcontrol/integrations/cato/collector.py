@@ -83,6 +83,8 @@ recorded as not collected and the rest still load.
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
@@ -128,7 +130,15 @@ DEFAULT_OPTIONS: dict[str, Any] = {
     # Attach data Plexus already collected over SNMP/SSH for inventory hosts
     # that match a Socket.
     "inventory_enrich": True,
+    # The account's Default IP Range for remote users (Access > IP
+    # Allocation Policy), which no API query returns: IPv4 networks
+    # separated by commas or spaces (``user_ranges``). Empty: Cato's
+    # documented default is assumed (``normalize.CATO_DEFAULT_USER_RANGE``).
+    "default_user_range": "",
 }
+
+# At most this many networks in ``default_user_range``.
+MAX_DEFAULT_USER_RANGES = 8
 
 _BOOL_OPTIONS = (
     "include_users",
@@ -834,6 +844,25 @@ query plexusValidate($accountID: ID!) {
 """
 
 
+def user_ranges(value: object) -> list[str]:
+    """The IPv4 networks of a ``default_user_range`` text, canonical and
+    each once, in the order given: entries separated by commas or
+    whitespace; an entry that is no IPv4 network (or address, a /32) is
+    left out, and so is every one past ``MAX_DEFAULT_USER_RANGES``."""
+    found: list[str] = []
+    for token in re.split(r"[\s,]+", str(value or "")[:1000]):
+        try:
+            network = ipaddress.ip_network(token, strict=False) if token else None
+        except ValueError:
+            continue
+        if network is None or network.version != 4 or str(network) in found:
+            continue
+        found.append(str(network))
+        if len(found) == MAX_DEFAULT_USER_RANGES:
+            break
+    return found
+
+
 def sanitize_options(raw: object) -> dict[str, Any]:
     """Coerce stored/user-supplied build options onto the known schema."""
     src = raw if isinstance(raw, dict) else {}
@@ -842,6 +871,7 @@ def sanitize_options(raw: object) -> dict[str, Any]:
         if key in src:
             opts[key] = bool(src[key])
     opts["site_name_contains"] = str(src.get("site_name_contains") or "").strip()[:200]
+    opts["default_user_range"] = ", ".join(user_ranges(src.get("default_user_range")))
     return opts
 
 

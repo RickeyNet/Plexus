@@ -109,9 +109,11 @@ describe('cloudResourceLabel', () => {
 });
 
 describe('isCollectionFed', () => {
-  it('marks the sources an OPNsense collection fills and nothing else', () => {
+  it('marks the sources an OPNsense or Cato collection fills and nothing else', () => {
     expect(isCollectionFed('opnsense')).toBe(true);
     expect(isCollectionFed(' OPNsense ')).toBe(true);
+    expect(isCollectionFed('cato')).toBe(true);
+    expect(isCollectionFed('kea')).toBe(false);
     expect(isCollectionFed('netbox')).toBe(false);
     expect(isCollectionFed('plexus')).toBe(false);
     expect(isCollectionFed(undefined)).toBe(false);

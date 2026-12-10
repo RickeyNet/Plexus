@@ -32,7 +32,7 @@ must satisfy the Vendor Monitoring Parity Standard. Per-file one-liners are in
 | Package | client | collector | normalize | sample | Other |
 |---|---|---|---|---|---|
 | `meraki/` | `client.py` | `collector.py` (`collect_organization`, `read_statuses`) | yes (+`status_snapshot`) | yes | `forwarding.py` (path-trace schema), `enrich.py`, `unified.py`, `html_export.py`, `alerts.py`, `compliance.py`, `uplink_metrics.py`, `vpn_stats.py`, `floor_plans.py` (AP planner import reads: floor plans, AP positions, radios, the floor image download) |
-| `cato/` | GraphQL `client.py` | yes (`read_sites`) | yes (+`status_snapshot`) | yes (`build_sample_raw`, feed events) | `events_feed.py`, `egress_check.py`, `shared_host_check.py`, `link_metrics.py` |
+| `cato/` | GraphQL `client.py` | yes (`read_sites`) | yes (+`status_snapshot`) | yes (`build_sample_raw`, feed events) | `events_feed.py`, `egress_check.py`, `shared_host_check.py`, `link_metrics.py`, `address_use.py` (addresses in use and the ranges they fill, as IPAM DHCP leases and scopes; stored by `netcontrol/routes/cato_collection.py`) |
 | `fmc/`, `panorama/`, `appgate/` | yes | yes | yes | yes | `forwarding.py` |
 | `opnsense/` | yes | yes | yes | yes | `health.py` (poll metrics), `rules.py`, `filterlog.py`, `ids.py`, `certificates.py`, `ha.py` |
 | `aws/`, `azure/`, `gcp/` | none (SDK calls live in `netcontrol/routes/cloud_collectors.py`) | `collect.py` reshapes SDK output | yes | yes (`build_sample` etc.) | `reachability.py` (path trace), `alerts.py` (AWS/Azure), `link_metrics.py` |
@@ -51,7 +51,8 @@ Top-level shared helpers: `http_common.py`, `availability.py`, `traffic.py`,
 POST /api/sources/{id}/build | run_scheduled_collections (_source_collection_sync_loop)
   -> _run_build: decrypt key (db.get_meraki_org_api_key) -> _collect_<vendor>(client) -> raw dict
   -> builder = _SNAPSHOT_BUILDERS[provider]; snapshot = to_thread(builder, raw, inventory)
-  -> enrich_snapshot (inventory match) ; OPNsense: opnsense_collection.after_collection
+  -> enrich_snapshot (inventory match) ; OPNsense: opnsense_collection.after_collection ;
+       Cato: cato_collection.after_collection (leases + scopes of its `cato` IPAM DHCP server)
   -> _store_snapshot: apply_user_directory, record_collection_traffic,
        db.create_meraki_snapshot, prune (10 kept), invalidate topology cache,
        software.refresh_after_collection, _availability_changed:

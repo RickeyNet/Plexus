@@ -68,7 +68,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_ids.py:read_state` uses `security_event_categories`, `security_event_watermark`
   - `netcontrol/routes/security_events.py:list_security_events_api` uses `list_security_events` · `GET /api/monitoring/security-events` ← `api/securityEvents.ts:useSecurityEvents` (used by `pages/Monitoring/SecurityTab.tsx`)
   - `netcontrol/routes/security_events.py:record_events` uses `insert_security_events`, `latest_alerting_security_events`, `trim_security_events`
-- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+22)
+- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+23)
 
 ## `server_agents`
 
@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+219)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+220)
 
 ## `service_members`
 

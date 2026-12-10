@@ -13,7 +13,9 @@ import { formatBackendDateTime } from "@/lib/datetime";
 
 import {
   APPGATE_OPTION_TOGGLES,
+  CATO_OPTION_TOGGLES,
   FALLBACK_APPGATE_OPTIONS,
+  FALLBACK_CATO_OPTIONS,
   FALLBACK_FMC_OPTIONS,
   FMC_OPTION_TOGGLES,
   FALLBACK_OPNSENSE_OPTIONS,
@@ -732,6 +734,19 @@ describe("appgate collection options", () => {
     expect(FALLBACK_APPGATE_OPTIONS.verify_tls).toBe(true);
     expect(FALLBACK_APPGATE_OPTIONS.username).toBe("");
     expect(FALLBACK_APPGATE_OPTIONS.site_name_contains).toBe("");
+  });
+});
+
+describe("cato collection options", () => {
+  it("offers a toggle for every boolean option and starts the text options empty", () => {
+    const booleans = Object.entries(FALLBACK_CATO_OPTIONS)
+      .filter(([, value]) => typeof value === "boolean")
+      .map(([key]) => key)
+      .sort();
+    expect(CATO_OPTION_TOGGLES.map((t) => t.key).sort()).toEqual(booleans);
+    expect(FALLBACK_CATO_OPTIONS.site_name_contains).toBe("");
+    // Empty: Cato's default remote user range (10.41.0.0/16) is assumed.
+    expect(FALLBACK_CATO_OPTIONS.default_user_range).toBe("");
   });
 });
 

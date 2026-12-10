@@ -4,6 +4,14 @@
 
 `netcontrol/integrations/`: vendor API integrations (part 2 of 2). One line per tracked Python file outside `tests/`, from its module docstring.
 
+## netcontrol/integrations/software/
+
+- `__init__.py`: Software version tracking: version parsing, platform classification, advisory matching and the Cisco PSIRT openVuln client.
+- `cve_enrichment.py`: CVE enrichment of software advisories - NVD scores and the CISA KEV flag.
+- `lifecycle.py`: Software end of life: the release series of a version and whether that series still gets security fixes, with no I/O.
+- `psirt.py`: Cisco PSIRT openVuln API client - paced, read-only.
+- `versions.py`: Software versions: parsing, ordering, platform classification and advisory matching.
+
 ## netcontrol/integrations/synology/
 
 - `__init__.py`: Synology NAS (DSM) monitored over SNMP: ``snmp`` reads the Synology MIBs.

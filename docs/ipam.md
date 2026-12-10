@@ -38,7 +38,7 @@ badge per holder:
 | **AWS**, **Azure**, **GCP** | A network of that cloud (a VPC, a VNet) or a subnet of one, with a row for each range it holds: every address prefix of an Azure VNet or subnet, every CIDR block of an AWS VPC, the primary and secondary ranges of a GCP subnet, and the IPv6 ranges of each. |
 | **Meraki** | A VLAN, a single LAN or a switch SVI of the latest Topology collection, the range a VLAN is advertised into the VPN as under VPN subnet translation (its **VPN NAT subnet**), or the subnet of an appliance's Client VPN or AnyConnect VPN (a VPN pool), read from its Site-to-site VPN local networks (routed mode only; see [Meraki topology](meraki-topology.md#ipam)). |
 | **Cisco FMC**, **Panorama**, **OPNsense** | The subnet of a firewall interface (the firewall is the gateway of the subnet), or a remote access VPN address pool. An OPNsense firewall's pools are read from its `config.xml` (collected with **Config backup** on): the tunnel networks of its OpenVPN servers, the tunnel addresses of its WireGuard instances and its IPsec mobile pools. |
-| **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range the dynamic IP allocation policy hands remote users (a VPN pool). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
+| **Cato** | A network range in a site's configuration (its range settings and Wi-Fi SSID subnets), or a range Cato hands remote users (a VPN pool): a range of the dynamic IP allocation policy, or the account's default remote user range (entered in the source's settings; Cato's default `10.41.0.0/16` is assumed when it is empty, see [Cato topology](cato-topology.md#ipam)). A range a site only presents, listed by Cato's range lookup but not in the site's configuration, is not a subnet. For a site whose configuration was not read (**Site and network configuration** off, a site past the 250-site cap, or a refused query), every range of the lookup is listed. |
 | **Appgate SDP** | A network range configured for a site (its network subnets and the networks of its Gateways' interfaces), or a network of an IP pool the clients get their tunnel address from (a VPN pool). |
 | **Plexus** | A subnet an admin defined in Plexus with **+ Define Subnet**. |
 | **NetBox**, **phpIPAM**, **Infoblox** | A prefix synced from that external IPAM system. |
@@ -441,7 +441,11 @@ table had it (or, for IPv6, its NDP table: OPNsense collections read both)
 or a DHCP server reported a lease that holds it. A lease that is free,
 expired, released or a failover peer's backup holds nothing. The ARP tables
 come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
-NDP), the leases from the [DHCP servers](#dhcp-servers) sync. Plexus does
+NDP), the leases from the [DHCP servers](#dhcp-servers) sync and from the
+OPNsense and Cato collections. A Cato collection's leases are the addresses
+it found in use: the connected remote users' VPN IPs inside a VPN pool, the
+SDP static IP allocations and each site's known and static hosts (see
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam)). Plexus does
 not read the NDP tables of other devices yet, so their IPv6 neighbours are
 not seen.
 
@@ -694,11 +698,19 @@ The table shows each server's **Provider**, **Name**, **Status**,
 minutes.
 
 An OPNsense firewall added as a Map source appears here on its own, as a
-server of provider `opnsense` named `<source name> (OPNsense)`: every
-collection of the source replaces its leases (ISC, Kea and Dnsmasq) and it
-has no scopes. It has no **Sync** button and cannot be added by hand;
-disable it to stop storing its leases. See
+server of provider **OPNsense** named `<source name> (OPNsense)`: every
+collection of the source replaces its leases (ISC, Kea and Dnsmasq) and its
+scopes (its DHCP ranges). See
 [OPNsense in the Topology Map](opnsense-topology.md#arp-ndp-and-dhcp-leases).
+A Cato account added as a Map source appears the same way, as a server of
+provider **Cato** named `<source name> (Cato)`: every collection replaces
+its leases (the addresses in use: remote users in a VPN pool, SDP static IP
+allocations, site known and static hosts) and its scopes (each site range
+with a DHCP range of its own, each VPN pool). See
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam). Neither has a
+**Sync** button or can be added by hand; disable one to stop storing its
+leases, and delete it here once its source is deleted (deleting the source
+keeps it).
 
 **Scope Utilization Alerts** lists scopes that are 80% used or more. A scope
 at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**

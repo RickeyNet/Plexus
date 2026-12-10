@@ -14,6 +14,7 @@ from netcontrol.routes.dhcp import (
 from netcontrol.routes.dhcp_adapters import (
     DhcpAdapterError,
     collect_dhcp_snapshot,
+    is_collection_fed,
     normalize_dhcp_provider,
 )
 
@@ -369,3 +370,18 @@ def test_kea_adapter_rejects_missing_base_url():
 
     with pytest.raises(DhcpAdapterError):
         asyncio.run(collect_dhcp_snapshot(server, {}, fetch_json=_fake_fetch))
+
+
+def test_a_cato_server_is_collection_fed(monkeypatch, request):
+    """A Cato account's server is filled by its topology collection: listed
+    like the others, never created by hand nor synced."""
+    from mcp_helpers import admin_client
+
+    admin = admin_client(monkeypatch, request)
+    assert is_collection_fed("cato") and is_collection_fed(" Cato ") and not is_collection_fed("kea")
+    server = asyncio.run(db_module.create_dhcp_server(provider="cato", name="Demo (Cato)", base_url="cato:4242"))
+    refused = admin.post(f"/api/dhcp/servers/{server['id']}/sync")
+    assert refused.status_code == 409 and "collection_fed" in refused.text and "OPNsense" not in refused.text
+    assert admin.post("/api/dhcp/servers", json={"provider": "cato", "name": "x"}).status_code == 400
+    listed = [s for s in admin.get("/api/dhcp/servers").json()["servers"] if s["provider"] == "cato"]
+    assert [s["name"] for s in listed] == ["Demo (Cato)"]

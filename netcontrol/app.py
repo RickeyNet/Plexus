@@ -1601,7 +1601,8 @@ async def _dhcp_sync_loop() -> None:
         for server in servers:
             server_id = server.get("id")
             if not server_id or is_collection_fed(server.get("provider")):
-                # An OPNsense firewall's leases arrive with its topology collection.
+                # An OPNsense firewall's or Cato account's leases arrive with
+                # its topology collection.
                 continue
             try:
                 auth_config = await db.get_dhcp_server_auth_config(server_id)

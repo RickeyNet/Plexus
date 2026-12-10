@@ -182,6 +182,17 @@ const CATO: SourceFormConfig = {
     },
     { kind: 'heading', text: 'Scope' },
     { kind: 'fields', fields: [{ name: 'site_name_contains', label: 'Only sites named like', placeholder: 'All sites' }] },
+    {
+      kind: 'fields',
+      fields: [
+        {
+          name: 'default_user_range',
+          label: 'Default remote user range',
+          placeholder: '10.41.0.0/16',
+          help: 'The Default IP Range under Access > IP Allocation Policy; the Cato API does not report it. IPAM lists it as a VPN pool. Separate several networks with commas. Empty: the Cato default, 10.41.0.0/16, is assumed.',
+        },
+      ],
+    },
     { kind: 'heading', text: 'Data to collect' },
     toggleFields(CATO_OPTION_TOGGLES),
   ],

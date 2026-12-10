@@ -841,6 +841,7 @@ here.
 | Cisco IOS / IOS XE host (`cisco_ios`, `cisco_xe`) | `show ip dhcp pool` in the SSH part of the poll: the same session as the VPN and route reads, every **CLI read interval** (`cli_poll_interval_seconds`), never a second session | Size = `Total addresses` less `Excluded addresses`, used = `Leased addresses` (Cisco's free count is total - (leased + excluded)) |
 | Meraki appliance | `GET /devices/{serial}/appliance/dhcp/subnets` in each collection, one call per appliance network (the warm spare primary) | `usedCount` + `freeCount`, per subnet and VLAN |
 | OPNsense firewall | The DHCPv4 ranges of the `config.xml` it downloads (ISC, Kea, Dnsmasq) with the leases it collects | The range's addresses; used = its leases that are not free, expired or released |
+| Cato account | Each collection (with **Site and network configuration** or **Remote users** on): every site network range whose DHCP type is **DHCP range**, and every IPv4 VPN pool (the dynamic IP allocation ranges and the default remote user range) when the users were collected; stored as the scopes of the account's IPAM DHCP server, provider **Cato** (see [Cato topology](cato-topology.md#addresses-in-use-in-ipam)) | A site range's first to last address, used = that site's known hosts (DHCP leases, reservations, hosts seen in the last 7 days) and static hosts inside it; a VPN pool's network less its network and broadcast addresses, used = the connected remote users and SDP static IP allocations inside it |
 | IPAM DHCP server (Kea, Windows, Infoblox) | The scopes each sync stores | The scope's total and used counts |
 
 SNMP is not used for Cisco: CISCO-IETF-DHCP-SERVER-MIB is a draft-based
@@ -848,8 +849,11 @@ MIB most IOS XE releases do not implement, while the command answers on
 every IOS / IOS XE DHCP server. A device that refuses the command (`%
 Invalid input`) keeps its stored pools; one with no DHCP server has none.
 Pools of more than 16,777,216 addresses (IPv6) are not tracked. Cato
-exposes its sites' DHCP ranges but no lease counts (see the [coverage
-matrix](vendor-monitoring-coverage.md)).
+reports no lease counts: a Cato range's use is counted from the hosts the
+collection read (at most 1000 known hosts a site), and which addresses of
+a VPN pool Cato hands out is not documented, so a pool's size is taken to
+be its usable addresses (not checked against a live account; see the
+[coverage matrix](vendor-monitoring-coverage.md)).
 
 **Levels** (Settings > Monitoring):
 
@@ -870,7 +874,7 @@ A Cisco pool's alert is a built-in check of the poll: raised (and counted
 again) at each CLI read while the pool stays at its level, cleared by the
 first CLI read that finds it lower or gone; a poll that did not read the
 CLI changes nothing. Alert suppressions of the metric `dhcp_pool` apply. A
-Meraki, OPNsense or IPAM pool alerts once per level it enters, through the
+Meraki, OPNsense, Cato or IPAM pool alerts once per level it enters, through the
 path of the collected entities: a monitoring alert on its inventory host
 when it has one (a Meraki appliance or OPNsense firewall matched to a
 host), otherwise straight to the notification channels; host or global

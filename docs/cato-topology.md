@@ -52,6 +52,10 @@ The map shows the most recent collection until you run another.
   is reported as not collected (in the collection report and in the
   **Policies not collected** row of the **Cato Cloud** node) and everything
   else still loads.
+- **Default remote user range** (optional): the account's **Default IP
+  Range** under **Access > IP Allocation Policy**, which the API does not
+  report. IPAM lists it as a VPN pool and counts the remote users in it;
+  left empty, Cato's default `10.41.0.0/16` is assumed. See [IPAM](#ipam).
 
 The key is stored encrypted and is never returned by the API or shown in the
 UI again.
@@ -401,6 +405,8 @@ A Cato site that connects to AWS is joined to the AWS side of the map by
 public address: a vSocket to its instance, an IPsec site to the AWS VPN
 gateway it terminates on. See [aws-topology.md](aws-topology.md).
 
+### IPAM
+
 The network ranges each site has configured also appear on the **IPAM** page
 as subnets used by **Cato**, with their VLAN tag and site, and a range two
 sites both hold, or that sits inside a VPC, is listed under **Overlapping
@@ -411,10 +417,69 @@ lookup lists for the site that its configuration does not have stays on the
 map, in the search and in Path Mode, but is not an IPAM subnet. A site whose
 configuration was not read keeps every range in IPAM. The ranges of the
 **Dynamic IP allocation** policy (its enabled rules, when the policy is
-enabled) are the remote users' address pools: the Cato Cloud lists them in a
-**VPN address pools** table and IPAM as VPN pools. The account's default
-remote user range, outside any rule, is not read by the API calls Plexus
-makes, so it is not listed.
+enabled) and the account's default remote user range are the remote users'
+address pools: the Cato Cloud lists them in a **VPN address pools** table and
+IPAM as VPN pools (**VPN pool** and the range's name). The default range is
+the **Default IP Range** under **Access > IP Allocation Policy**: the range
+of the users no rule matches. No Cato API query returns it, so enter it as
+**Default remote user range** in the source's settings (one or more IPv4
+networks separated by commas); its pool is **VPN pool Default range**. Left
+empty, Plexus assumes Cato's documented default, `10.41.0.0/16`, as long as
+the remote users are collected, and names the pool **VPN pool Default range
+(assumed)**: this is not checked against your account. The default range is
+listed whether or not the Dynamic IP allocation policy was read or is
+enabled; a network a rule also allocates from keeps the rule's row. When a
+connected user's VPN IP lies in no pool Plexus knows and is no SDP static
+IP, the collection report warns how many users that is (no address is
+named) and asks you to set the default range. Like any collection warning
+it makes the collection finish as **partial**; the map, IPAM and
+availability tracking are not affected.
+
+### Addresses in use in IPAM
+
+Each collection also tells IPAM which addresses are in use. They are stored
+as the leases of a DHCP server named after the source, *<source name>
+(Cato)*, on the IPAM page's **DHCP Servers** list (provider **Cato**). The
+first collection creates the server and every collection replaces its
+leases; it cannot be synced or added by hand. The leases are:
+
+- each connected remote user whose VPN IP lies in a VPN pool (*active*,
+  named after the user's device, with the user and the PoP);
+- each enabled rule of an enabled **SDP static IP allocation** policy
+  (*static*), unless a connected user holds the address;
+- each site's known hosts: a DHCP lease (*DYNAMIC*) is *active* until it
+  expires, a reservation (*RESERVED*) *static*, and a host Cato gives no
+  allocation type (*NA*, *UNKNOWN*) is *active* when Cato saw it in the
+  last 7 days (IPAM's seen window) and left out otherwise;
+- each site's static hosts (*static*).
+
+IPAM counts them as addresses seen in use, in the subnet list and the
+subnet drill-down (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+The ranges they fill are the server's scopes, which
+[DHCP pool utilization](monitoring.md#dhcp-pool-utilization) tracks and
+alerts on: each site network range whose DHCP type is **DHCP range** (its
+first to last address; a range on the account default, on a relay or with
+DHCP disabled has no scope, and neither has a site whose known hosts were
+not read), and each IPv4 VPN pool of up to 16,777,216 addresses when the
+remote users were collected. The **Cato Cloud** node's **IPAM addresses in
+use** section says what the collection stored. Nothing changes when
+neither the remote users nor the site configuration were collected.
+Disable the server in IPAM to stop storing them. Deleting the source keeps
+the server and its leases; delete it from IPAM. The sample account stores
+nothing.
+
+Not checked against a live account:
+
+- A user's VPN IP is the `internalIP` field of `accountSnapshot`, which
+  Cato's schema describes as the address of the PoP the Client is connected
+  to; Plexus takes it as the address the user was given (the other address
+  field, `remoteIP`, is the Client's public address). An address in no
+  known pool is not stored.
+- A VPN pool's addresses are taken to be the network less its network and
+  broadcast addresses, as IPAM counts a subnet: Cato does not document which
+  addresses of a range it hands out.
+- A range's use counts the known hosts Plexus read, at most 1000 a site.
 
 ## What is collected
 
@@ -660,7 +725,7 @@ A Cato account uses the organization endpoints listed in
 | Method | Path | Notes for Cato |
 |---|---|---|
 | `GET` | `/api/sources` | Each entry has `provider` (`meraki` or `cato`); `cato_default_options` lists the Cato collection options |
-| `POST` | `/api/sources` | `{"name", "provider": "cato", "org_id": "<account ID>", "api_key", "base_url"?, "options"?}` (admin) |
+| `POST` | `/api/sources` | `{"name", "provider": "cato", "org_id": "<account ID>", "api_key", "base_url"?, "options"?}` (admin). `options.default_user_range` is the default remote user range: IPv4 networks separated by commas or spaces, stored canonical (`10.41.0.0/16, 198.51.100.0/24`); text that names none is refused with `400` (also on `PUT /api/sources/{id}`) |
 | `POST` | `/api/sources/{id}/validate` | Runs one query against the account (admin) |
 | `POST` | `/api/sources/{id}/build` | Start a collection; returns `job_id` |
 | `POST` | `/api/sources/sample?provider=cato` | Add / refresh the demo Cato account |

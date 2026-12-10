@@ -4,6 +4,33 @@
 
 Tables from d to h (part 4 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a collapsed entry, grep the column name in `routes/db/` and match those functions to the entry.
 
+## `graph_trees`
+
+- Created in: base schema
+- Queries (5):
+  - `routes/db/graphs.py`: `create_graph_tree`, `delete_graph_tree`, `get_graph_tree`, `list_graph_trees`, `update_graph_tree`
+- Callers (6):
+  - `netcontrol/routes/graph_templates.py:_tree_nodes` uses `get_graph_tree`
+  - `netcontrol/routes/graph_templates.py:create_graph_tree_api` uses `create_graph_tree` · `POST /api/graph-trees` ← `api/graphTemplates.ts:useCreateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:delete_graph_tree_api` uses `delete_graph_tree` · `DELETE /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useDeleteGraphTree` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
+  - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:list_graph_trees_api` uses `list_graph_trees` · `GET /api/graph-trees` ← `api/graphTemplates.ts:useGraphTrees` (used by `pages/GraphTemplates/GraphTreesTab.tsx`)
+  - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree`, `update_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_db_error_responses.py`
+
+## `group_dependencies`
+
+- Created in: base schema, 0159_down_root_cause
+- Queries (4):
+  - `routes/db/host_dependencies.py`: `get_effective_host_parents`, `get_group_dependency_parents`, `get_host_dependency_children`, `set_group_dependencies`
+- Callers (5):
+  - `netcontrol/routes/host_dependencies.py:_host_payload` uses `get_group_dependency_parents`, `get_host_dependency_children`
+  - `netcontrol/routes/host_dependencies.py:get_group_dependencies` uses `get_group_dependency_parents` · `GET /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useGroupDependencies` (used by `lib/useDependsOnDraft.ts`)
+  - `netcontrol/routes/host_dependencies.py:set_group_dependencies` uses `get_effective_host_parents`, `get_group_dependency_parents`, `set_group_dependencies` · `PUT /api/inventory/{group_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
+  - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
+  - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
+- Candidate tests: `tests/test_down_root_cause.py`
+
 ## `group_poller_assignments`
 
 - Created in: base schema, 0166_remote_pollers
@@ -157,24 +184,3 @@ Tables from d to h (part 4 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/routing.py:suggestions` uses `find_host_by_ip` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
   - `netcontrol/routes/topology.py:_build_topology` uses `get_ip_aliases_for_hosts`
 - Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+5)
-
-## `host_poller_assignments`
-
-- Created in: base schema, 0166_remote_pollers
-- Queries (3):
-  - `routes/db/monitoring_modes.py`: `get_monitoring_mode_hosts`
-  - `routes/db/remote_pollers.py`: `get_poller_assignment_rows`, `set_host_poller`
-- Callers (12):
-  - `netcontrol/monitored_hosts.py:apply_to_dashboard` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:backfill_source_links` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:host_context` uses `get_monitoring_mode_hosts`
-  - `netcontrol/monitored_hosts.py:not_polled_summary` uses `get_monitoring_mode_hosts`
-  - `netcontrol/remote_pollers.py:poller_plan` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_failovers` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_host_counts` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:_host_poller_payload` uses `get_poller_assignment_rows`
-  - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
-  - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
-  - `netcontrol/routes/remote_pollers.py:set_host_poller` uses `set_host_poller` · `PUT /api/hosts/{host_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
-  - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
-- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`

@@ -25,7 +25,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+37 files)
 - Routes (57): `POST /api/admin/chatops/presets`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/topology-stp-root-policies`, `PUT /api/admin/topology-stp-root-policies` (+51)
 - Requested by (50): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+44)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py`, `tests/test_authz_cache.py` (+230)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py`, `tests/test_authz_cache.py` (+231)
 
 ## `ipam_allocations`
 
@@ -49,7 +49,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._delete`, `PlexusAdapter._load_ip_addresses`
 - Routes (13): `GET /api/ipam/address/{ip}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `DELETE /api/ipam/allocations/{allocation_id}`, `PATCH /api/ipam/allocations/{allocation_id}`, `GET /api/ipam/sources` (+7)
 - Requested by (10): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useDeleteIpamAllocation`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+4)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+18)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_history.py`, `tests/test_ipam_seen.py`, `tests/test_organization.py` (+19)
 
 ## `ipam_ip_history`
 
@@ -118,7 +118,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+10 files)
 - Routes (22): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}`, `DELETE /api/ipam/prefixes/{prefix_id}` (+16)
 - Requested by (14): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useDeleteIpamSource`, `api/ipam.ts:useIpamSources`, `api/ipam.ts:useIpamSubnetDetail` (+8)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+25)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_organization.py`, `tests/test_network_objects_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py` (+26)
 
 ## `ipam_reach_rules`
 

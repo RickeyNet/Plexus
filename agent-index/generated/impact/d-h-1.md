@@ -143,9 +143,10 @@ Tables from d to h (part 1 of 5). Per table, what a change to it moves, first or
 - Created in: base schema, 0024_add_dhcp_tables
 - Queries (6):
   - `routes/db/ipam.py`: `_seen_addresses`, `_seen_details`, `get_dhcp_server`, `list_dhcp_leases`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
-- Callers (12):
+- Callers (13):
   - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`
+  - `netcontrol/routes/cato_collection.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/dhcp.py:dhcp_correlation_api` uses `list_dhcp_leases` · `GET /api/dhcp/correlation` ← `api/ipam.ts:useDhcpCorrelation` (used by `pages/Ipam/Ipam.tsx`)
@@ -154,9 +155,9 @@ Tables from d to h (part 1 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer` (used by `pages/Ipam/DhcpServerModal.tsx`)
-  - `netcontrol/routes/opnsense_collection.py:_lease_server` uses `list_dhcp_servers`
+  - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `replace_dhcp_server_snapshot`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_dhcp.py`, `tests/test_batched_writes.py`, `tests/test_dhcp_pools.py`, `tests/test_hot_handler_json_path.py` (+2)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_dhcp_pools.py` (+3)
 
 ## `dhcp_pool_samples`
 

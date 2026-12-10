@@ -13,16 +13,17 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-- Candidate tests: `tests/test_dhcp_pools.py`
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`
 
 ## `dhcp_scopes`
 
 - Created in: base schema, 0024_add_dhcp_tables
 - Queries (4):
   - `routes/db/ipam.py`: `get_dhcp_server`, `list_dhcp_scopes`, `list_dhcp_servers`, `replace_dhcp_server_snapshot`
-- Callers (12):
+- Callers (13):
   - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`, `list_dhcp_scopes`
+  - `netcontrol/routes/cato_collection.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` uses `list_dhcp_scopes` · `GET /api/dhcp/exhaustion` ← `api/ipam.ts:useDhcpExhaustion` (used by `pages/Ipam/Ipam.tsx`)
@@ -31,9 +32,9 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp.py:list_dhcp_servers_api` uses `list_dhcp_servers` · `GET /api/dhcp/servers` ← `api/ipam.ts:useDhcpServers` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer` (used by `pages/Ipam/DhcpServerModal.tsx`)
-  - `netcontrol/routes/opnsense_collection.py:_lease_server` uses `list_dhcp_servers`
+  - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `list_dhcp_scopes`, `replace_dhcp_server_snapshot`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_dhcp.py`, `tests/test_batched_writes.py`, `tests/test_dhcp_pools.py`
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_dhcp_pools.py`
 
 ## `dhcp_servers`
 
@@ -41,14 +42,16 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Queries (9):
   - `routes/db/dhcp_pools.py`: `save_dhcp_pools`
   - `routes/db/ipam.py` (8): `create_dhcp_server`, `delete_dhcp_server`, `get_dhcp_server` (+5)
-- Callers (12 in 4 files):
+- Callers (13 in 6 files):
   - `netcontrol/app.py`: `_dhcp_sync_loop`
   - `netcontrol/dhcp_pools.py`: `apply_pools`, `record_server_scopes`
+  - `netcontrol/routes/cato_collection.py`: `store_address_use`
   - `netcontrol/routes/dhcp.py` (7): `_visible_server_ids`, `create_dhcp_server_api`, `delete_dhcp_server_api` (+4)
-  - `netcontrol/routes/opnsense_collection.py`: `_lease_server`, `sync_clients`
+  - `netcontrol/routes/dhcp_adapters.py`: `collection_fed_server`
+  - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
 - Routes (5): `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
 - Requested by (4): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_secret_destination_rule.py`, `tests/test_dhcp.py`, `tests/test_dhcp_pools.py`, `tests/test_batched_writes.py`, `tests/test_ipam_allocate.py` (+1)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_dhcp_pools.py`, `tests/test_batched_writes.py` (+2)
 
 ## `dynamic_groups`
 
@@ -182,18 +185,3 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Routes (11): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+5)
 - Requested by (24): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+18)
 - Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_dcim.py`, `tests/test_object_scope_features.py`, `tests/test_device_model_db.py`
-
-## `geo_ap_sources`
-
-- Created in: base schema, 0184_ap_planner_sources
-- Queries (7):
-  - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `delete_geo_ap_source`, `get_geo_ap_source`, `get_geo_ap_source_by_network`, `list_geo_ap_sources`, `update_geo_ap_source`, `upsert_geo_ap_source`
-- Callers (7):
-  - `netcontrol/ap_planner.py:_record_failure` uses `update_geo_ap_source`
-  - `netcontrol/ap_planner.py:auto_sync_source` uses `list_geo_ap_sources`
-  - `netcontrol/ap_planner.py:import_meraki_network` uses `get_geo_ap_source_by_network`, `upsert_geo_ap_source`
-  - `netcontrol/ap_planner.py:unlink_network` uses `clear_geo_ap_review_of_source`, `delete_geo_ap_source`
-  - `netcontrol/routes/geo_aps.py:_require_source` uses `get_geo_ap_source`
-  - `netcontrol/routes/geo_aps.py:site_ap_sources` uses `list_geo_ap_sources`
-  - `netcontrol/routes/geo_aps.py:update_ap_source_api` uses `update_geo_ap_source` · `PUT /api/geo/ap-sources/{source_id}` ← `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:useAutoPlaceAps` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useCreateAp` (used by `pages/NetworkTools/ApPlanner/ApDialogs.tsx`), `api/apPlanner.ts:useDeleteAp` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useDeleteApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`), `api/apPlanner.ts:useResetApPosition` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`), `api/apPlanner.ts:useUpdateAp` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useUpdateApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`)
-- Candidate tests: `tests/test_ap_planner.py`

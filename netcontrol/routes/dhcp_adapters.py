@@ -6,9 +6,10 @@ Supports three providers:
                 Get-DhcpServerv4Lease as JSON (path: /scopes, /leases)
   - infoblox  : Infoblox WAPI (network + lease objects)
 
-A fourth kind of server, ``opnsense``, is never synced here: an OPNsense
-firewall's topology collection creates it and replaces its leases (see
-``COLLECTION_FED_PROVIDERS``).
+Two more kinds of server are never synced here: ``opnsense`` (an OPNsense
+firewall's topology collection creates it and replaces its leases) and
+``cato`` (a Cato account's topology collection creates it and replaces its
+leases and scopes); see ``COLLECTION_FED_PROVIDERS``.
 """
 
 from __future__ import annotations
@@ -16,16 +17,24 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
+import routes.database as db
+
 from netcontrol.sync.transport import canonical_address, canonical_subnet, coerce_list, request_json
 
 _HTTP_TIMEOUT_SECONDS = 30.0
 _VALID_PROVIDERS = {"kea", "windows", "infoblox"}
 # Lease sources that are not pulled by this module: their rows are created
 # and their leases replaced by another collection (an OPNsense firewall's
-# topology source, ``netcontrol.routes.opnsense_collection``). They cannot be
-# added or synced from the DHCP servers API.
+# topology source, ``netcontrol.routes.opnsense_collection``; a Cato
+# account's, ``netcontrol.routes.cato_collection``). They cannot be added or
+# synced from the DHCP servers API.
 DHCP_PROVIDER_OPNSENSE = "opnsense"
-COLLECTION_FED_PROVIDERS = frozenset({DHCP_PROVIDER_OPNSENSE})
+DHCP_PROVIDER_CATO = "cato"
+COLLECTION_FED_PROVIDERS = frozenset({DHCP_PROVIDER_OPNSENSE, DHCP_PROVIDER_CATO})
+# What refusing to sync such a server says.
+COLLECTION_FED_SYNC_MESSAGE = (
+    "collection_fed: this server's leases are updated by the topology source that feeds it; build that source"
+)
 
 
 def is_collection_fed(provider: str | None) -> bool:
@@ -33,6 +42,21 @@ def is_collection_fed(provider: str | None) -> bool:
     ``netcontrol.routes.ipam_adapters``) come from another collection, not
     a sync: such a row is never contacted, synced, validated or pushed to."""
     return str(provider or "").strip().lower() in COLLECTION_FED_PROVIDERS
+
+
+async def collection_fed_server(*, provider: str, base_url: str, name: str, notes: str, created_by: str) -> dict | None:
+    """The ``dhcp_servers`` row a collection of a collection-fed
+    ``provider`` fills, matched by ``base_url`` (its stable key), created on
+    first use and renamed to ``name`` when its source was renamed."""
+    servers = await db.list_dhcp_servers()
+    server = next((s for s in servers if s.get("provider") == provider and s.get("base_url") == base_url), None)
+    if server is None:
+        return await db.create_dhcp_server(
+            provider=provider, name=name, base_url=base_url, auth_type="none", notes=notes, created_by=created_by
+        )
+    if server.get("name") != name:
+        server = await db.update_dhcp_server(int(server["id"]), name=name) or server
+    return server
 
 
 _PROVIDER_INFO = {

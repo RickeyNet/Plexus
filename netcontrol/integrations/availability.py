@@ -330,8 +330,8 @@ def clean_entity_types(provider: str, snapshot: dict | None) -> frozenset[str]:
     - Every other provider: every type when the collection reported no
       error, else none (its errors do not say which entity type they feed).
       A warning marked ``info`` (an OPNsense firmware update, audit finding
-      or CARP problem) reports what the device said, not a failed call: it
-      does not count. Nor does one marked ``measurement`` (a refused Cato
+      or CARP problem; Cato remote users in no known address pool) reports
+      what the device said, not a failed call: it does not count. Nor does one marked ``measurement`` (a refused Cato
       ``accountMetrics`` query): it leaves links without a measurement and
       feeds no entity.
     """

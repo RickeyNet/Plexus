@@ -1546,8 +1546,8 @@ function DhcpCard({
             style={{ fontSize: '0.85em', marginTop: '0.2rem' }}
           >
             Pull scope utilization and active leases from Kea, Windows DHCP, or
-            Infoblox. OPNsense firewalls add their leases with every collection
-            of their Map source.
+            Infoblox. OPNsense firewalls and Cato accounts add their leases
+            with every collection of their Map source.
           </div>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>
@@ -1579,7 +1579,7 @@ function DhcpCard({
             <tbody>
               {servers.map((s) => (
                 <tr key={s.id}>
-                  <td>{s.provider}</td>
+                  <td>{providerLabel(s.provider)}</td>
                   <td>
                     {s.name}
                     {!s.enabled && (

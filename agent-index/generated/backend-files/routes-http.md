@@ -19,6 +19,7 @@
 - `billing.py`: billing.py -- Bandwidth billing and 95th percentile reports.
 - `bulk_import.py`: bulk_import.py -- HTTP routes of bulk import (``netcontrol.bulk_import``).
 - `cato_alerts.py`: The Cato events feed as a vendor alert feed provider.
+- `cato_collection.py`: cato_collection.py -- What a Cato collection stores besides its snapshot.
 - `cato_egress_check.py`: The Cato egress vs cloud allow-list check, run server-side, and the run, store, alert and clear loop the Cato checks share.
 - `cato_shared_host_check.py`: The Cato shared hosts vs Azure check, run server-side.
 - `cdef_engine.py`: cdef_engine.py -- Calculated Data Sources / CDEFs

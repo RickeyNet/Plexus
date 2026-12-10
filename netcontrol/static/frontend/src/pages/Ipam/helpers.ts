@@ -284,14 +284,17 @@ export function cloudResourceLabel(item: IpamCloudResource): string {
   return item.account_name ? `${label} (${item.account_name})` : label;
 }
 
+const COLLECTION_FED_PROVIDERS = new Set(['opnsense', 'cato']);
+
 /**
  * Whether an IPAM source or DHCP server is filled by a topology collection
- * (an OPNsense firewall's Map source) rather than synced: it is never synced,
- * validated, reconciled or pushed to from here (the server refuses it too:
- * ``is_collection_fed`` in ``netcontrol/routes/dhcp_adapters.py``).
+ * (an OPNsense firewall's or a Cato account's Map source) rather than synced:
+ * it is never synced, validated, reconciled or pushed to from here (the
+ * server refuses it too: ``is_collection_fed`` in
+ * ``netcontrol/routes/dhcp_adapters.py``).
  */
 export function isCollectionFed(provider: string | undefined): boolean {
-  return (provider ?? '').trim().toLowerCase() === 'opnsense';
+  return COLLECTION_FED_PROVIDERS.has((provider ?? '').trim().toLowerCase());
 }
 
 export function driftLabel(driftType: string): string {

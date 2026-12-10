@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from netcontrol import ipam_reach
-from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES
+from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES, usable_span
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
 from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
 from netcontrol.prefix_index import PrefixIndex
@@ -3254,21 +3254,6 @@ async def list_ip_history_for_hostname(hostname: str, limit: int = 200) -> list[
         await db.close()
 
 
-def _usable_span(net: _Network) -> tuple[int, int, int]:
-    """The first and last usable address of ``net`` as integers, and how
-    many there are. Integer ranges, never ``net.hosts()``: an IPv6 /64 has
-    2**64 addresses. A /31 and /127 have two usable hosts (RFC 3021,
-    point-to-point), a /32 and /128 one; otherwise the network address (both
-    families) and, for IPv4, the broadcast address are left out."""
-    net_first = int(net.network_address)
-    net_last = int(net.broadcast_address)
-    if net.prefixlen >= (127 if net.version == 6 else 31):
-        return net_first, net_last, net.num_addresses
-    usable_first = net_first + 1
-    usable_last = net_last if net.version == 6 else net_last - 1
-    return usable_first, usable_last, max(0, usable_last - usable_first + 1)
-
-
 def _host_index(rows: Iterable[dict]) -> _SeenIndex:
     """The addresses of inventory hosts (``hosts`` rows: ``ip_address``,
     ``vrf_name``) by VRF."""
@@ -3323,7 +3308,7 @@ def _utilization_counts(
     pending allocations of the subnet (``ipam_pending_allocations`` rows, of
     the VRF) neither in use nor reserved. ``utilization_pct`` is the share
     of the usable addresses those three take, ``free`` the rest."""
-    usable_first, usable_last, total = _usable_span(net)
+    usable_first, usable_last, total = usable_span(net)
 
     def usable_int(text: str) -> int | None:
         """The integer of ``text`` when it is a usable address of ``net``."""

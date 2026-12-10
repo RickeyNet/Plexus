@@ -47,6 +47,7 @@ export const FALLBACK_CATO_OPTIONS: CatoBuildOptions = {
   include_client_reports: true,
   include_link_metrics: true,
   inventory_enrich: true,
+  default_user_range: "",
 };
 
 type CatoToggleKey = {

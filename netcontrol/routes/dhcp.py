@@ -3,8 +3,8 @@
 Provides CRUD for DHCP server configs, manual sync, normalized scope/lease
 listings, and correlation against discovered inventory. Servers of a
 collection-fed provider (``opnsense``: created by an OPNsense firewall's
-topology collection) are listed, edited and deleted like the others but
-cannot be created or synced here.
+topology collection; ``cato``: by a Cato account's) are listed, edited and
+deleted like the others but cannot be created or synced here.
 
 Object scope: a DHCP server belongs to no inventory group, tenant or site
 (scope model ``dhcp_server``), so a scoped caller sees no server, scope or
@@ -30,6 +30,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.routes.dhcp_adapters import (
+    COLLECTION_FED_SYNC_MESSAGE,
     DhcpAdapterError,
     collect_dhcp_snapshot,
     get_dhcp_provider_catalog,
@@ -266,10 +267,7 @@ async def sync_dhcp_server(server_id: int, *, triggered_by: str = "manual") -> d
     if not server:
         raise HTTPException(status_code=404, detail="not_found")
     if is_collection_fed(server.get("provider")):
-        raise HTTPException(
-            status_code=409,
-            detail="collection_fed: this server's leases are updated by its OPNsense topology source; build that source",
-        )
+        raise HTTPException(status_code=409, detail=COLLECTION_FED_SYNC_MESSAGE)
     auth_config = await db.get_dhcp_server_auth_config(server_id)
     try:
         snapshot = await collect_dhcp_snapshot(server, auth_config)
