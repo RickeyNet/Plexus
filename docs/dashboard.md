@@ -29,14 +29,14 @@ device detail page and Network Tools, Traffic Analysis.
 
 | Panel | What it shows | Data source |
 |---|---|---|
-| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it | Device polls, open alerts, latest backups, topology sources, integration entities, AP Planner access points |
-| **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 down or degraded integration entities | Unacknowledged alerts, integration availability |
+| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
+| **Active Alerts** | Up to 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
-| **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), hosts breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
+| **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), devices breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
 | **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
-| **Availability** | The average uptime of the inventory hosts over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 hosts with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
+| **Availability** | The average uptime of the inventory devices over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 devices with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
 | **Top CPU**, **Top Memory** | The 5 devices with the highest CPU and the highest memory use at their last poll. Each row has a bar, the percentage, and a **Warning** or **Critical** badge at the [device health](#device-health) levels | Latest SNMP poll of each device |
 | **Top Interface Errors** | The 5 interfaces with the highest average error rate (in plus out errors per second; discards are not counted) in the selected time range, up to 24 hours. Each row shows in and out; hover the total for the peak | Interface error counters from SNMP polls |
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
@@ -45,7 +45,7 @@ device detail page and Network Tools, Traffic Analysis.
 | **Devices** | Every polled device, filtered by health bucket and group, as **Tiles** (worst first, coloured by health; the first 500 show) or as a **Table** (status, name, address, group, model, CPU, memory, interfaces, response, uptime, last poll; the first 200 rows show). Click a column header to sort, again to reverse. A tile or a device name opens the device detail page. **Show more** adds the rest. The view you pick is remembered in your browser | Latest poll of each device |
 | **Backup Status** | Hosts per backup state and a list of problem hosts | Configuration backups |
 | **Recent Events** | Up to 50 deployments, configuration changes and alerts, filtered by **Deploy**, **Config** or **Alert** | Event annotations |
-| Stat rings | **Total Hosts**, **Playbooks**, **Total Jobs**, and **Sources Healthy** (or **Entities Up** when there are no sources) | Inventory, jobs, topology sources |
+| Stat rings | **Total Devices**, **Playbooks**, **Total Jobs**, and **Sources Healthy** (or **Up on Integrations** when there are no sources) | Inventory, jobs, topology sources |
 | **Not set up yet** | The panels left out because what they need is not set up, with a link to set it up | Setup state |
 
 A panel whose prerequisite is missing is not drawn. It is listed on the
@@ -98,11 +98,11 @@ offers a button for the next longer range.
    under **Acknowledged**. See [Monitoring](monitoring.md).
 4. **Follow the counts.** Every count is a link to exactly what it counted:
    a donut slice or a group tile opens **Devices** with that filter
-   selected, a backup count lists those hosts,
-   and an integration count opens **Monitoring > Availability** filtered to
-   its source, type and state.
-5. **Mute an integration entity.** In **Active Alerts**, **Mute** on a down
-   or degraded entity opens the mute dialog. See
+   selected, a backup count lists those devices,
+   and an integration count opens **Monitoring > Availability & SLA >
+   Integrations** filtered to its source, type and state.
+5. **Mute what an integration reports.** In **Active Alerts**, **Mute** on a
+   down or degraded site, device, uplink or tunnel opens the mute dialog. See
    [Muting](meraki-topology.md#muting).
 6. **Connect a source.** Administrators can use **Add source** in the
    header to connect Meraki, Cato, a firewall manager or a cloud account.
@@ -153,10 +153,10 @@ cause; within each, the newest outage first. Which host is the cause comes
 from the layer 2 links Plexus discovered; see
 [Monitoring](monitoring.md#host-down-and-unreachable-hosts).
 
-The uptime figures are the ones **Monitoring > Availability** shows as
-**Avg Uptime** for 1 day and 7 days. They need no SNMP: a host that
-answers only the ping has an uptime. A host with no outage on record
-counts as 100%.
+The uptime figures are the ones **Monitoring > Availability & SLA >
+Devices** shows as **Avg Uptime** for 1 day and 7 days. They need no SNMP:
+a device that answers only the ping has an uptime. A device with no outage
+on record counts as 100%.
 
 ### Needs attention rows
 
@@ -166,8 +166,8 @@ counts as 100%.
 | Interfaces down | Warning |
 | Backups failed | Critical |
 | Critical alerts (severity `critical` or `error`) | Critical |
-| Integration entities down | Critical |
-| Integration entities degraded | Warning |
+| Down on integrations | Critical |
+| Degraded on integrations | Warning |
 | Source collection failed | Critical |
 | Source collected partially, not collected recently, with collection warnings | Warning |
 | Access points that need a location, one row per site | Warning |
@@ -193,7 +193,13 @@ for a single AP it opens that AP's floor and editor. The row needs the
 Meraki source) never show.
 
 **All clear** shows only when something is watched (devices, sources or
-integration entities) and nothing is wrong.
+what the integrations report) and nothing is wrong.
+
+The device, interface and integration rows count what is wrong right now,
+whether or not it raised an alert: many interfaces down on a device raise
+one alert for the device, and an acknowledged alert leaves the alert list.
+**Monitoring > Alerts** shows the same rows, from the same data, as
+**Right now** above its alert list.
 
 ### Backup states
 
@@ -224,13 +230,14 @@ Disabled sources and demo sources are not judged.
 | **Services down or degraded** | Enabled services whose status is down or degraded | A service is down | A service is degraded |
 | **Probes down** | Enabled synthetic probes that are down | A probe is down | |
 | **Path tests failing** | Enabled path tests that did not reach the target, or ended in an error | A target was not reached | A test ended in an error |
-| **Hosts breaching SLA** | Hosts whose worst SLA target status is breach, as on **Monitoring > Availability & SLA > SLA** | A host breaches | A host is at warning |
+| **Devices breaching SLA** | Devices whose worst SLA target status is breach, as on **Monitoring > Availability & SLA > SLA** | A device breaches | A device is at warning |
 | **Devices with open advisories** | Tracked devices with an unresolved software advisory alert | An advisory is critical or high | Any other open advisory |
 
 The line under each number gives the other counts, for example
 `10 up, 1 degraded, 1 down, 1 disabled`. A disabled check is counted apart
-and is never a problem. The SLA tile counts inventory hosts only: SLA
-targets on integration entities are on **Monitoring > Availability**.
+and is never a problem. The SLA tile counts inventory devices only: SLA
+targets on integrations are on **Monitoring > Availability & SLA >
+Integrations**.
 
 ### Top 5 panels
 
@@ -315,7 +322,7 @@ There is no drag-and-drop layout: each panel has a width and height on a
 |---|---|
 | Open the Dashboard | The `dashboard` feature |
 | See integration sources | The `topology` feature |
-| See integration entity counts and problems, mute from Active Alerts | The `monitoring` feature (muting needs `monitoring.write`) |
+| See the integrations' up, degraded and down counts and problems, mute from Active Alerts | The `monitoring` feature (muting needs `monitoring.write`) |
 | See device health, open alerts and the device panels' data | The `monitoring` feature |
 | Acknowledge an alert in Active Alerts | `monitoring.write`, and write access to the alert's host for an account limited to inventory groups |
 | See the Checks tiles | `monitoring` for services, probes, path tests and SLA; `software` for advisories |

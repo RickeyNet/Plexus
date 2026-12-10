@@ -13,16 +13,16 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 import { CountLink } from './CountLink';
 import { describeProblem, problemLocation, topologyAvailabilityLink } from './sourceHealth';
 
-// Every down or degraded entity, the set the section counts.
+// Everything down or degraded on integrations, the set the section counts.
 const PROBLEMS_LINK = topologyAvailabilityLink(null, { state: 'problem' });
 
 interface Props {
   alerts: DashboardAlert[];
-  /** Down / degraded integration entities (worst first); absent without the monitoring feature. */
+  /** What is down / degraded on integrations (worst first); absent without the monitoring feature. */
   topologyProblems?: TopologyProblem[];
   /** How many there are in all; `topologyProblems` may hold fewer. */
   topologyProblemCount?: number;
-  /** This user may acknowledge alerts (the monitoring write permission). */
+  /** This user may acknowledge alerts and mute what integrations report (the monitoring write permission). */
   canAcknowledge?: boolean;
   /** An alert was acknowledged: the page drops it without waiting for its next refresh. */
   onAcknowledged?: (alertId: number) => void;
@@ -84,7 +84,7 @@ export function AlertsSection({
                   <BusyButton
                     className="btn btn-sm btn-secondary"
                     busy={pendingAcks.isPending(a.id)}
-                    aria-label={`Acknowledge the alert on ${a.hostname ?? 'this host'}`}
+                    aria-label={`Acknowledge the alert on ${a.hostname ?? 'this device'}`}
                     onClick={() => void acknowledge(a.id!)}
                   >
                     Acknowledge
@@ -99,7 +99,7 @@ export function AlertsSection({
                 Integrations and cloud{' '}
                 <span className="text-muted" style={{ fontWeight: 'normal', fontSize: '0.9em' }}>
                   (
-                  <CountLink to={PROBLEMS_LINK} label={`Show the ${problemTotal} down or degraded integration entities`}>
+                  <CountLink to={PROBLEMS_LINK} label={`Show all ${problemTotal} down or degraded on integrations`}>
                     {problemTotal} down or degraded
                   </CountLink>
                   )
@@ -128,20 +128,22 @@ export function AlertsSection({
                   >
                     {p.since ? formatRelativeTime(p.since) : ''}
                   </span>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary"
-                    aria-label={`Mute ${p.name}`}
-                    onClick={() => setMuting(p)}
-                  >
-                    Mute
-                  </button>
+                  {canAcknowledge && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      aria-label={`Mute ${p.name}`}
+                      onClick={() => setMuting(p)}
+                    >
+                      Mute
+                    </button>
+                  )}
                 </div>
               ))}
               {problemTotal > TOPOLOGY_ROWS && (
                 <div style={{ marginTop: '0.5rem', fontSize: '0.85em' }}>
                   <Link to={PROBLEMS_LINK}>
-                    View all {problemTotal} in Monitoring &rarr; Availability
+                    View all {problemTotal} in Monitoring &rarr; Availability &amp; SLA &rarr; Integrations
                   </Link>
                 </div>
               )}

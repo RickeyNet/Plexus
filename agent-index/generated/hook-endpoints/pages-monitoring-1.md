@@ -18,7 +18,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 
 ## netcontrol/static/frontend/src/api/dashboard.ts
 
-- `useDashboard`: `GET /api/dashboard` → `netcontrol/app.py:dashboard` · used by `pages/Dashboard/Dashboard.tsx`
+- `useDashboard`: `GET /api/dashboard` → `netcontrol/app.py:dashboard` · used by `pages/Dashboard/Dashboard.tsx`, `pages/Monitoring/AlertsRightNow.tsx`
 - `useDashboardChecks`: `GET /api/dashboard/checks` → `netcontrol/routes/dashboards.py:dashboard_checks_api` · used by `pages/Dashboard/ChecksPanel.tsx`
 - `useCustomDashboards`: `GET /api/dashboards` → `netcontrol/routes/dashboards.py:list_dashboards_api` · used by `pages/Dashboard/CustomDashboards.tsx`, `pages/Dashboard/DashboardSwitcher.tsx`
 - `useCustomDashboard`: `GET /api/dashboards/{id}` → `netcontrol/routes/dashboards.py:get_dashboard_api` · used by `pages/Dashboard/DashboardViewer.tsx`

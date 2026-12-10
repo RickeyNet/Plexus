@@ -3,9 +3,9 @@ import type { ConfigBackup } from '@/api/configuration';
 import type { DashboardAlert, DashboardTopology, DeviceHealth } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
-import { downDeviceSummaryItems, downDevices } from './availability';
+import { deviceName, downDeviceSummaryItems, downDevices } from './availability';
 import { rollUpBackups } from './backupRollup';
-import { apPlannerLink, backupsPanelLink, countNoun, devicesPanelLink } from './dashboardLinks';
+import { apPlannerLink, backupsPanelLink, countNoun, dashboardAnchorLink, devicesPanelLink } from './dashboardLinks';
 import { ISSUE_ANCHORS, classifyDeviceHealth } from './helpers';
 import { isCriticalAlert } from './openAlerts';
 import {
@@ -16,8 +16,9 @@ import {
   topologyAvailabilityLink,
 } from './sourceHealth';
 
-// What the Dashboard's Needs attention card lists. Pure, so it is tested
-// without rendering (criticalIssues.test.ts).
+// What the Dashboard's Needs attention card lists, and the monitoring rows
+// of it that Monitoring > Alerts shows as Right now (monitoringIssues). Pure,
+// so it is tested without rendering (criticalIssues.test.ts).
 
 export type IssueSeverity = 'critical' | 'warning';
 
@@ -53,14 +54,6 @@ export interface IssueInputs {
   pendingAps?: PendingAps;
 }
 
-function hostLabel(d: DeviceHealth): string {
-  return d.hostname ?? d.ip_address ?? `Host ${d.host_id ?? '?'}`;
-}
-
-function pluralHost(n: number): string {
-  return n === 1 ? 'host' : 'hosts';
-}
-
 /** Everything currently wrong, critical first, then by count. */
 export function buildIssues({
   devices,
@@ -94,7 +87,7 @@ export function buildIssues({
       key: 'devices-critical',
       count: critical.length,
       label: critical.length === 1 ? 'device critical' : 'devices critical',
-      items: critical.map(hostLabel),
+      items: critical.map(deviceName),
       severity: 'critical',
       target: { to: devicesPanelLink('critical') },
       action: 'Show devices',
@@ -108,8 +101,8 @@ export function buildIssues({
     out.push({
       key: 'interfaces-down',
       count: downIfaceTotal,
-      label: `${downIfaceTotal === 1 ? 'interface' : 'interfaces'} down on ${withDownIfaces.length} ${pluralHost(withDownIfaces.length)}`,
-      items: withDownIfaces.map((d) => `${hostLabel(d)} (${d.if_down_count})`),
+      label: `${downIfaceTotal === 1 ? 'interface' : 'interfaces'} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
+      items: withDownIfaces.map((d) => `${deviceName(d)} (${d.if_down_count})`),
       severity: 'warning',
       target: ISSUE_ANCHORS.devices,
       action: 'Show devices',
@@ -146,8 +139,9 @@ export function buildIssues({
     });
   }
 
-  // Down and degraded integration entities. Most have no inventory host, so
-  // they are not among the alerts above. `problems` holds at most 50 of them.
+  // Down and degraded sites, uplinks, tunnels... the integrations report.
+  // Most have no inventory host, so they are not among the alerts above.
+  // `problems` holds at most 50 of them. "12 down on integrations".
   const counts = topology?.entity_counts;
   const problems = topology?.problems ?? [];
   for (const state of ['down', 'degraded'] as const) {
@@ -156,7 +150,7 @@ export function buildIssues({
     out.push({
       key: `topology-${state}`,
       count,
-      label: count === 1 ? `integration entity ${state}` : `integration entities ${state}`,
+      label: `${state} on integrations`,
       items: problems.filter((p) => p.state === state).map(describeProblem),
       severity: state === 'down' ? 'critical' : 'warning',
       target: { to: topologyAvailabilityLink(null, { state }) },
@@ -231,7 +225,7 @@ export const ISSUE_ITEMS_SHOWN = 3;
 export function issueSummary(issue: Issue, shown: number = ISSUE_ITEMS_SHOWN): string {
   const names = issue.items.slice(0, shown);
   // `count` is the true total; `items` may be capped or count something else
-  // (interfaces by host), so "more" is only said of the items themselves.
+  // (interfaces by device), so "more" is only said of the items themselves.
   const more = issue.items.length - names.length;
   return more > 0 ? `${names.join(', ')} and ${more} more` : names.join(', ');
 }
@@ -248,6 +242,31 @@ export function watchedSummary({ devices, sources, topology }: Omit<IssueInputs,
   const tracked = summarizeSources(sources).total;
   if (tracked > 0) parts.push(countNoun(tracked, 'source', 'sources'));
   const entities = topology?.entity_counts.total ?? 0;
-  if (entities > 0) parts.push(countNoun(entities, 'integration entity', 'integration entities'));
+  if (entities > 0) parts.push(countNoun(entities, 'integration item', 'integration items'));
   return parts.join(', ');
+}
+
+/** The rows of the Needs attention card that come from monitoring alone. */
+export const MONITORING_ISSUE_KEYS: readonly string[] = [
+  'devices-down',
+  'devices-critical',
+  'interfaces-down',
+  'topology-down',
+  'topology-degraded',
+];
+
+/**
+ * The monitoring rows of the Needs attention card (devices unreachable or
+ * critical, interfaces down, down or degraded on integrations) for another
+ * page, Monitoring > Alerts: built by buildIssues from the same Dashboard
+ * data, so the two pages cannot disagree. Without the critical alerts row
+ * (that page is the alert list), backups, sources and access points; a row
+ * that scrolls to a Dashboard panel links to that panel instead.
+ */
+export function monitoringIssues(devices: DeviceHealth[], topology?: DashboardTopology): Issue[] {
+  return buildIssues({ devices, alerts: [], backups: [], sources: [], topology })
+    .filter((issue) => MONITORING_ISSUE_KEYS.includes(issue.key))
+    .map((issue) =>
+      typeof issue.target === 'string' ? { ...issue, target: { to: dashboardAnchorLink(issue.target) } } : issue,
+    );
 }

@@ -18,7 +18,7 @@ import { breadcrumbTrail } from '@/lib/breadcrumbs';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
 import { Login } from '@/pages/Login/Login';
-import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
+import { ALERT_VIEW_PATHS, MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 
 // Route-level code splitting: each page becomes its own chunk so the initial
@@ -259,10 +259,15 @@ export function App() {
           <Route path="/playbooks" element={<Jobs />} />
           <Route path="/templates" element={<Jobs />} />
           {/* Monitoring: /monitoring/<tab>, and /monitoring/<tab>/<sub> for the
-              sub-tabs of Devices, Events, Availability & SLA, Services and Configure. */}
+              sub-tabs of Devices, Alerts, Events, Availability & SLA, Services and Configure. */}
           <Route path="/monitoring/:tab?/:sub?" element={<Monitoring />} />
           {/* One alert's detail page; its static prefix outranks /monitoring/:tab?/:sub?. */}
           <Route path="/monitoring/alerts/:alertId" element={<AlertDetail />} />
+          {/* The Alerts sub-tabs after the first (/monitoring/alerts/vendor): a
+              static path, so it outranks the alert detail page above. */}
+          {ALERT_VIEW_PATHS.map((path) => (
+            <Route key={path} path={path} element={<Monitoring />} />
+          ))}
           {/* Route Churn is now a filter on the Alerts tab. */}
           <Route path="/monitoring/routes" element={<Navigate to="/monitoring/alerts" replace />} />
           {/* Configuration tabs that moved under Configure. Alert Rules is
@@ -272,7 +277,9 @@ export function App() {
           <Route path="/monitoring/oid-profiles" element={<Navigate to="/monitoring/configure/oid-profiles" replace />} />
           {/* Views that became sub-tabs: Wireless and Certificates under Devices,
               Security under Events, SLA under Availability & SLA. The query
-              string and hash of an old link are kept. */}
+              string and hash of an old link are kept. (An old link to the
+              integrations of Availability, /monitoring/availability?source=...,
+              is sent on by AvailabilityViewsTab: the path alone does not tell.) */}
           {MOVED_MONITORING_PATHS.map(({ from, to }) => (
             <Route key={from} path={from} element={<PathRedirect to={to} />} />
           ))}

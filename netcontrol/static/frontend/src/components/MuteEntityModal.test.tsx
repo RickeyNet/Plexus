@@ -3,8 +3,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { TopologyMuteCreate, TopologyMuteTarget } from '@/api/monitoring';
-import { isMuteReasonValid, muteRequestBody, submitMute } from '@/pages/Dashboard/sourceHealth';
+import type { TopologyMuteBulkCreate, TopologyMuteCreate, TopologyMuteTarget } from '@/api/monitoring';
+import {
+  BULK_MUTE_MAX,
+  bulkMuteRequestBody,
+  isMuteReasonValid,
+  muteRequestBody,
+  submitMute,
+} from '@/pages/Dashboard/sourceHealth';
 
 import { MuteEntityModal } from './MuteEntityModal';
 
@@ -71,7 +77,7 @@ describe('MuteEntityModal', () => {
     const withSite = render(DEVICE);
     expect(withSite).toContain('This device only');
     expect(withSite).toContain('Everything at site Branch-12');
-    expect(withSite).toContain('Muted entities are left off the Dashboard and send no notifications until unmuted.');
+    expect(withSite).toContain('Once muted, it is left off the Dashboard and sends no notifications until unmuted.');
 
     const tunnel = render({ ...DEVICE, entity_type: 'tunnel', entity_id: 'vpn:a>b', name: 'Hub - Branch-12', site: '' });
     expect(tunnel).toContain('This tunnel only');
@@ -117,6 +123,78 @@ describe('MuteEntityModal', () => {
     const post = vi.fn(() => Promise.reject(new Error('No tracked entity matches this mute')));
     const error = await submitMute(post, muteRequestBody(DEVICE, 'entity', 'Spare'), onDone);
     expect(error).toBe('No tracked entity matches this mute');
+    expect(onDone).not.toHaveBeenCalled();
+  });
+});
+
+describe('MuteEntityModal with several targets', () => {
+  // One tunnel to the same VPN peer on each branch network.
+  const tunnels: TopologyMuteTarget[] = Array.from({ length: 5 }, (_, i) => ({
+    provider: 'meraki',
+    org_ref: 7,
+    entity_type: 'tunnel',
+    entity_id: `vpn:peer>${i + 1}`,
+    name: `Branch-${i + 1} - Partner VPN`,
+    site: `Branch-${i + 1}`,
+  }));
+
+  function renderMany(targets: TopologyMuteTarget[]): string {
+    return renderToStaticMarkup(
+      <QueryClientProvider client={new QueryClient()}>
+        <MuteEntityModal targets={targets} onClose={() => {}} />
+      </QueryClientProvider>,
+    );
+  }
+
+  it('shows the count, the type and the first names, with no scope choice', () => {
+    const html = renderMany(tunnels);
+    expect(html).toContain('<strong>5 tunnels</strong>');
+    expect(html).toContain('(Meraki)');
+    expect(html).toContain('Branch-1 - Partner VPN, Branch-2 - Partner VPN, Branch-3 - Partner VPN and 2 more');
+    expect(html).not.toContain('radiogroup');
+    expect(html).not.toContain('Everything at site');
+    expect(html).toContain('Each one is muted on its own');
+    expect(muteButton(html)).toContain('disabled');
+  });
+
+  it('counts mixed types as integration items', () => {
+    const html = renderMany([tunnels[0], { ...DEVICE }]);
+    expect(html).toContain('<strong>2 integration items</strong>');
+  });
+
+  it('keeps the single dialog, with its scope choice, for one target', () => {
+    const html = renderMany([DEVICE]);
+    expect(html).toContain('This device only');
+    expect(html).toContain('Everything at site Branch-12');
+  });
+
+  it('says only 500 can be muted at once, and keeps Mute disabled', () => {
+    const many = Array.from({ length: BULK_MUTE_MAX + 1 }, (_, i) => ({ ...tunnels[0], entity_id: `vpn:peer>${i}` }));
+    const html = renderMany(many);
+    expect(html).toContain('Only 500 can be muted at once, and 501 are selected.');
+    expect(muteButton(html)).toContain('disabled');
+  });
+
+  it('posts one bulk body and closes once stored', async () => {
+    const post = vi.fn((body: TopologyMuteBulkCreate) => Promise.resolve(body));
+    const onDone = vi.fn();
+    const error = await submitMute(post, bulkMuteRequestBody(tunnels.slice(0, 2), ' Peer not configured '), onDone);
+    expect(error).toBeNull();
+    expect(post).toHaveBeenCalledWith({
+      reason: 'Peer not configured',
+      entities: [
+        { provider: 'meraki', org_ref: 7, entity_type: 'tunnel', entity_id: 'vpn:peer>1' },
+        { provider: 'meraki', org_ref: 7, entity_type: 'tunnel', entity_id: 'vpn:peer>2' },
+      ],
+    });
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the bulk error and stays open when one entity is refused', async () => {
+    const onDone = vi.fn();
+    const post = vi.fn(() => Promise.reject(new Error('Entity not tracked: Branch-2 - Partner VPN')));
+    const error = await submitMute(post, bulkMuteRequestBody(tunnels, 'Peer not configured'), onDone);
+    expect(error).toBe('Entity not tracked: Branch-2 - Partner VPN');
     expect(onDone).not.toHaveBeenCalled();
   });
 });

@@ -230,7 +230,7 @@ saved. The users' traffic, the claims of their devices beyond what
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: Controllers, Gateways and the other appliances (healthy is up, warning or busy is degraded, error or offline is down), sites (unhealthy or no active Gateway is down) and appliance peer links. Connected users and the collective node are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: Controllers, Gateways and the other appliances (healthy is up, warning or busy is degraded, error or offline is down), sites (unhealthy or no active Gateway is down) and appliance peer links. Connected users and the collective node are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ## API reference
 

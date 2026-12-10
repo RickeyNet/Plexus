@@ -45,7 +45,7 @@ Contents:
   installed" in the feed settings and is retried hourly.
 - The settings are under **Cloud Visibility > Accounts > AWS alerts / Azure
   alerts** (administrators); the alerts are listed under **Monitoring >
-  Availability > AWS alerts / Azure alerts**.
+  Alerts > Vendor alerts > AWS alerts / Azure alerts**.
 
 ## Permissions
 

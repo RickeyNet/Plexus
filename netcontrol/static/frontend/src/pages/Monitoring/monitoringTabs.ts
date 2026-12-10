@@ -1,7 +1,8 @@
-// Sub-tabs of the Monitoring tabs that group several views (Devices, Events,
-// Availability & SLA), and the paths those views had as top-level tabs. Kept
+// Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts,
+// Events, Availability & SLA), and the paths those views had before. Kept
 // apart from the components so App.tsx and the tests can read them
-// (component files may only export components).
+// (component files may only export components). No imports: App.tsx loads
+// this file with the app shell.
 
 /** One sub-tab: its path segment, label, gate and what the view shows. */
 export interface MonitoringSubTab<K extends string> {
@@ -16,8 +17,9 @@ export interface MonitoringSubTab<K extends string> {
 }
 
 export type DeviceView = 'devices' | 'wireless' | 'certificates';
+export type AlertView = 'alerts' | 'vendor';
 export type EventView = 'syslog' | 'security';
-export type AvailabilityView = 'availability' | 'sla';
+export type AvailabilityView = 'devices' | 'integrations' | 'sla';
 
 /** Monitoring > Devices: `/monitoring` (or `/monitoring/devices`), `/monitoring/devices/<view>`. */
 export const DEVICE_VIEWS: MonitoringSubTab<DeviceView>[] = [
@@ -25,12 +27,43 @@ export const DEVICE_VIEWS: MonitoringSubTab<DeviceView>[] = [
     key: 'devices',
     label: 'Devices',
     feature: 'monitoring',
-    note: 'Each inventory host with its latest poll: reachability, CPU, memory, interfaces, VPN tunnels and routes.',
+    note: 'Each inventory device with its latest poll: reachability, CPU, memory, interfaces, VPN tunnels and routes.',
   },
   // Wireless and Certificates open with a description of their own.
   { key: 'wireless', label: 'Wireless', feature: 'monitoring' },
   { key: 'certificates', label: 'Certificates', feature: 'monitoring' },
 ];
+
+/** Where Monitoring > Alerts is: its first sub-tab here, the others at `<base>/<key>`. */
+export const ALERTS_BASE = '/monitoring/alerts';
+
+/** Monitoring > Alerts: `/monitoring/alerts`, `/monitoring/alerts/vendor`. */
+export const ALERT_VIEWS: MonitoringSubTab<AlertView>[] = [
+  {
+    key: 'alerts',
+    label: 'Alerts',
+    feature: 'monitoring',
+    note:
+      'The alerts raised on inventory devices by the polls, the rules and the integrations. While something is ' +
+      'down or degraded right now, a summary above the list counts it, whether or not it raised an alert.',
+  },
+  {
+    key: 'vendor',
+    label: 'Vendor alerts',
+    feature: 'monitoring',
+    note:
+      'The alerts Meraki, Cato, AWS and Azure report themselves, and the findings of the Cato egress and shared ' +
+      'host checks. The alerts on an inventory device also appear in the Alerts list (Source filter).',
+  },
+];
+
+/**
+ * The paths of the Alerts sub-tabs after the first, each declared as its own
+ * route in App.tsx: a static path outranks the alert detail page
+ * (`/monitoring/alerts/:alertId`), which would otherwise take
+ * `/monitoring/alerts/vendor` for an alert id.
+ */
+export const ALERT_VIEW_PATHS: readonly string[] = ALERT_VIEWS.slice(1).map((v) => `${ALERTS_BASE}/${v.key}`);
 
 /** Monitoring > Events: `/monitoring/events`, `/monitoring/events/security`. */
 export const EVENT_VIEWS: MonitoringSubTab<EventView>[] = [
@@ -44,19 +77,35 @@ export const EVENT_VIEWS: MonitoringSubTab<EventView>[] = [
   { key: 'security', label: 'Security (IDS)', feature: 'monitoring' },
 ];
 
-/** Monitoring > Availability & SLA: `/monitoring/availability`, `/monitoring/availability/sla`. */
+/** Where Monitoring > Availability & SLA is: its first sub-tab here, the others at `<base>/<key>`. */
+export const AVAILABILITY_BASE = '/monitoring/availability';
+
+/**
+ * Monitoring > Availability & SLA: `/monitoring/availability` (devices),
+ * `/monitoring/availability/integrations`, `/monitoring/availability/sla`.
+ */
 export const AVAILABILITY_VIEWS: MonitoringSubTab<AvailabilityView>[] = [
   {
-    key: 'availability',
-    label: 'Availability',
+    key: 'devices',
+    label: 'Devices',
     feature: 'monitoring',
-    note: 'When each inventory host and each integration or cloud entity was up or down, from the polls and the source collections, with the vendor alert feeds below.',
+    note: 'When each inventory device and its interfaces were up or down, from the monitoring polls.',
+  },
+  {
+    key: 'integrations',
+    label: 'Integrations',
+    feature: 'monitoring',
+    note:
+      'When the sites, devices, uplinks, tunnels and cloud connections the integrations report were up or down, ' +
+      'from each collection of a Meraki, Cato, FMC, Panorama, Appgate or OPNsense source and each AWS, Azure or ' +
+      'GCP discovery. Meraki, Cato, AWS and Azure states are also refreshed between collections by status reads ' +
+      '(Settings > Monitoring).',
   },
   {
     key: 'sla',
     label: 'SLA',
     feature: 'monitoring',
-    note: 'How the measured uptime, latency, jitter and packet loss of the polled hosts compare with the SLA targets set under Configure > SLA Targets.',
+    note: 'How the measured uptime, latency, jitter and packet loss of the polled devices compare with the SLA targets set under Configure > SLA Targets.',
   },
 ];
 

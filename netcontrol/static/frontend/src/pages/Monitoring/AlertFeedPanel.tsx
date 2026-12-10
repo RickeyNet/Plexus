@@ -199,7 +199,7 @@ export function AlertFeedPanel({
         <Link
           to={alertsSourceLink(alertsSource)}
           className="btn btn-sm btn-ghost"
-          title="The alerts this feed raised on inventory hosts, under Monitoring > Alerts"
+          title="The alerts this feed raised on inventory devices, in the Alerts list"
         >
           Open in Alerts
         </Link>

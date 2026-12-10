@@ -113,8 +113,9 @@ const SECTION_TO_PAGE: Record<string, PageKey> = {
 };
 
 // Detail routes inside a section whose page is not the section's own
-// (/monitoring/alerts/42 is the alert detail page, not the Monitoring tabs).
-const DETAIL_ROUTES: [RegExp, PageKey][] = [[/^\/monitoring\/alerts\/[^/]+$/, 'alertDetail']];
+// (/monitoring/alerts/42 is the alert detail page, not the Monitoring tabs;
+// /monitoring/alerts/vendor is a Monitoring sub-tab: alert ids are numbers).
+const DETAIL_ROUTES: [RegExp, PageKey][] = [[/^\/monitoring\/alerts\/\d+$/, 'alertDetail']];
 
 function pageForPath(path: string): PageKey | undefined {
   const exact = ROUTE_TO_PAGE[path];

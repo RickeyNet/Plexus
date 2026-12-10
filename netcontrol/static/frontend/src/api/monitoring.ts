@@ -4,7 +4,7 @@
  * /api/availability, /api/metrics/capacity-planning, /api/metrics/events,
  * /api/oid-profiles.
  */
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest, errorMessage, getCsrfToken, queryString } from './client';
 import type { PollRowPoller } from './remotePollers';
@@ -113,7 +113,8 @@ export interface MonitoringAlert {
   created_at?: string | null;
   last_seen_at?: string | null;
   occurrence_count?: number;
-  escalated?: boolean;
+  /** 0 or 1 from the server (a stored integer), true or false elsewhere. */
+  escalated?: boolean | number;
   escalated_at?: string | null;
   escalation_count?: number;
   original_severity?: string | null;
@@ -1105,8 +1106,18 @@ export interface TopologyAvailabilityEntity {
   unknown_seconds: number;
   /** Covered by a mute: left out of the state counts, the Dashboard and notifications. */
   muted: boolean;
-  /** The mute that covers it; `site` (when sent) names a site mute's site, which an uplink or tunnel may not share. */
-  mute: (Pick<TopologyMute, 'id' | 'scope' | 'reason' | 'created_by' | 'created_at'> & { site?: string }) | null;
+  /**
+   * The mute that covers it; `site` (when sent) names a site mute's site, which an uplink or tunnel may not share.
+   * `through_device`: it is the mute of the device at one of the entity's ends (an uplink, tunnel, link, service
+   * or certificate of a muted device), so deleting it unmutes that device; `device_name` names it ('' when unknown).
+   */
+  mute:
+    | (Pick<TopologyMute, 'id' | 'scope' | 'reason' | 'created_by' | 'created_at'> & {
+        site?: string;
+        through_device?: boolean;
+        device_name?: string;
+      })
+    | null;
   /** Window means of what the vendor measures (null when it measures nothing: most entities). */
   avg_latency_ms?: number | null;
   jitter_ms?: number | null;
@@ -1190,6 +1201,13 @@ export interface TopologyAvailabilityOutage {
   ended_at: string | null;
   ongoing: boolean;
   duration_seconds: number | null;
+  /** The entity is muted now (listed only when the outages are read with `includeMuted`). */
+  muted: boolean;
+}
+
+/** The outages list's filters; `includeMuted: false` leaves muted entities' outages out (before `limit`). */
+export interface TopologyOutageFilters extends TopologyAvailabilityFilters {
+  includeMuted?: boolean;
 }
 
 export interface TopologyAvailabilityTransition {
@@ -1242,10 +1260,25 @@ export function useTopologyEntityMetrics(
   });
 }
 
-export function useTopologyAvailabilityOutages(f: TopologyAvailabilityFilters = {}) {
+/** The GET /availability/topology/outages query string: the filters, `limit` (200) and `include_muted`. */
+export function topologyOutagesQuery(f: TopologyOutageFilters = {}): string {
+  const params = new URLSearchParams(topologyAvailabilityQuery(f, 200));
+  params.set('include_muted', String(f.includeMuted ?? true));
+  return params.toString();
+}
+
+export function useTopologyAvailabilityOutages(f: TopologyOutageFilters = {}) {
   return useQuery<{ outages: TopologyAvailabilityOutage[] }>({
-    queryKey: ['topology-availability-outages', f.provider ?? null, f.orgRef ?? null, f.entityType ?? null, f.days ?? 7, f.limit ?? 200],
-    queryFn: ({ signal }) => apiRequest(`/availability/topology/outages?${topologyAvailabilityQuery(f, 200)}`, { signal }),
+    queryKey: [
+      'topology-availability-outages',
+      f.provider ?? null,
+      f.orgRef ?? null,
+      f.entityType ?? null,
+      f.days ?? 7,
+      f.limit ?? 200,
+      f.includeMuted ?? true,
+    ],
+    queryFn: ({ signal }) => apiRequest(`/availability/topology/outages?${topologyOutagesQuery(f)}`, { signal }),
   });
 }
 
@@ -1286,8 +1319,23 @@ export interface TopologyMuteTarget {
 export type TopologyMuteCreate = Pick<TopologyMute, 'provider' | 'org_ref' | 'scope' | 'reason'> &
   Partial<Pick<TopologyMute, 'entity_type' | 'entity_id' | 'site'>>;
 
-function invalidateTopologyMutes(qc: ReturnType<typeof useQueryClient>) {
+/** One entity of a bulk mute (entity scope only). */
+export type TopologyMuteEntityRef = Pick<TopologyMute, 'provider' | 'org_ref' | 'entity_type' | 'entity_id'>;
+
+/** POST /availability/topology/mutes/bulk: 1 to 500 entities with one reason, all or nothing. */
+export interface TopologyMuteBulkCreate {
+  reason: string;
+  entities: TopologyMuteEntityRef[];
+}
+
+/**
+ * Refreshes what a mute changes: the availability summary and outages (the
+ * outages list hides muted entities by default), the Dashboard and the
+ * Meraki alerts.
+ */
+export function invalidateTopologyMutes(qc: Pick<QueryClient, 'invalidateQueries'>) {
   qc.invalidateQueries({ queryKey: ['topology-availability-summary'] });
+  qc.invalidateQueries({ queryKey: ['topology-availability-outages'] });
   qc.invalidateQueries({ queryKey: ['dashboard'] });
   qc.invalidateQueries({ queryKey: ['meraki-alerts'] });
 }
@@ -1304,6 +1352,24 @@ export function useUnmuteTopologyEntity() {
   const qc = useQueryClient();
   return useMutation<{ ok: boolean }, Error, number>({
     mutationFn: (muteId) => apiRequest(`/availability/topology/mutes/${muteId}`, { method: 'DELETE' }),
+    onSuccess: () => invalidateTopologyMutes(qc),
+  });
+}
+
+/** Mutes many entities in one request; `acknowledged` counts the open host alerts acknowledged as `muted`. */
+export function useBulkMuteTopologyEntities() {
+  const qc = useQueryClient();
+  return useMutation<{ mutes: TopologyMute[]; acknowledged: number }, Error, TopologyMuteBulkCreate>({
+    mutationFn: (body) => apiRequest('/availability/topology/mutes/bulk', { method: 'POST', body }),
+    onSuccess: () => invalidateTopologyMutes(qc),
+  });
+}
+
+/** Deletes 1 to 500 mutes by id; ids already gone are skipped (not counted in `deleted`). */
+export function useBulkUnmuteTopologyEntities() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean; deleted: number }, Error, number[]>({
+    mutationFn: (ids) => apiRequest('/availability/topology/mutes/bulk-delete', { method: 'POST', body: { ids } }),
     onSuccess: () => invalidateTopologyMutes(qc),
   });
 }

@@ -135,11 +135,17 @@ export const DASHBOARD_REFRESH_MS = 60_000;
 /** A query's `refetchInterval`: milliseconds, or false for none. */
 export type RefetchInterval = number | false;
 
-export function useDashboard() {
+/**
+ * GET /api/dashboard (the `dashboard` feature). `enabled` false for a caller
+ * without it: another page reading the summary (Monitoring > Alerts) then
+ * sends no request it would refuse. One cache entry for every caller.
+ */
+export function useDashboard(enabled = true) {
   return useQuery<DashboardResponse>({
     queryKey: ['dashboard'],
     queryFn: ({ signal }) => apiRequest('/dashboard', { signal }),
     refetchInterval: DASHBOARD_REFRESH_MS,
+    enabled,
   });
 }
 

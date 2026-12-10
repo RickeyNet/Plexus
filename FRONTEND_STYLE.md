@@ -589,6 +589,12 @@ log is for that.
 | Internal handler | `handleX` | `handleSubmit`, `handleExecute` |
 | Constant | `SCREAMING_SNAKE_CASE` | `MUTATION_METHODS`, `PAGE_HOME` |
 
+**Words on screen.** An inventory device is a **device** in labels, help and
+user docs, even where the code and API say host (`host_id`, `hosts`). What an
+integration reports is named by its type (`entityTypeLabel`: device, site,
+uplink, tunnel); never show "entity", and say "integration items" only when
+no wording without a collective noun works ("12 down on integrations").
+
 ---
 
 ## Testing

@@ -4011,7 +4011,11 @@ async def topology_availability_outages_api(
     entity_id: str | None = Query(default=None, max_length=500),
     days: int = Query(default=30, ge=1, le=365),
     limit: int = Query(default=200, ge=1, le=10000),
+    include_muted: bool = Query(default=True),
 ):
+    """The down intervals of the tracked entities, newest first. Each says
+    whether a mute covers its entity now (``muted``); ``include_muted``
+    false leaves those out before ``limit`` is applied."""
     return {
         "outages": await db.get_topology_outages(
             provider=provider,
@@ -4021,12 +4025,15 @@ async def topology_availability_outages_api(
             days=days,
             limit=limit,
             host_ids=await readable_host_ids(request),
+            include_muted=include_muted,
         )
     }
 
 
 # Mutes of topology entities: same gate as acknowledging an alert.
 _MUTE_REASON_MAX = 500
+# Most targets or ids one bulk mute or unmute takes.
+_MUTE_BULK_MAX = 500
 _TOPOLOGY_ENTITY_OR_EMPTY_RE = _TOPOLOGY_ENTITY_RE.replace("^(", "^(|", 1)
 
 
@@ -4040,26 +4047,102 @@ class TopologyMuteCreate(BaseModel):
     reason: str = ""
 
 
+class TopologyMuteEntity(BaseModel):
+    provider: str = Field(pattern=_TOPOLOGY_PROVIDER_RE)
+    org_ref: int
+    entity_type: str = Field(pattern=_TOPOLOGY_ENTITY_RE)
+    entity_id: str = Field(min_length=1, max_length=500)
+
+
+class TopologyMuteBulkCreate(BaseModel):
+    reason: str = ""
+    entities: list[TopologyMuteEntity] = Field(min_length=1, max_length=_MUTE_BULK_MAX)
+
+
+class TopologyMuteBulkDelete(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=_MUTE_BULK_MAX)
+
+
 def _mute_audit_detail(mute: dict) -> str:
     # The reason is free text: kept out of the audit detail.
     target = mute["entity_id"] or mute["site"]
     return f"{mute['provider']}:{mute['org_ref']} {mute['scope']} {mute['entity_type']}:{target}"
 
 
-async def _require_mute_entity(request: Request, mute: dict, *, not_found: str) -> None:
-    """For a scoped caller: a mute of one entity matched to an inventory
-    host it may read (else 404 ``not_found``) and change (else 403); a site
-    mute covers entities beyond any inventory group and is refused."""
+async def _audit_mutes(request: Request, action: str, mutes: list[dict]) -> None:
+    """One ``monitoring`` audit row per mute."""
+    for mute in mutes:
+        await _audit(
+            "monitoring",
+            action,
+            user=_session_user(request),
+            detail=_mute_audit_detail(mute),
+            correlation_id=_corr_id(request),
+        )
+
+
+def _mute_reason(reason: str) -> str:
+    """The trimmed reason of a mute; 400 unless 1 to 500 characters."""
+    reason = reason.strip()
+    if not 1 <= len(reason) <= _MUTE_REASON_MAX:
+        raise HTTPException(status_code=400, detail=f"A reason of 1 to {_MUTE_REASON_MAX} characters is required")
+    return reason
+
+
+async def _require_mutes(request: Request, mutes: list[dict], *, not_found: str | None) -> list[dict]:
+    """The ``mutes`` (stored or about to be) the caller may change, checked
+    against its object scope once for all of them. An unrestricted caller
+    may change every mute; a scoped caller only a mute of one entity
+    matched to an inventory host it may change. With ``not_found``, a site
+    mute (it covers entities beyond any inventory group) is a 403 and a
+    mute of an entity the caller may not read a 404 ``not_found``. With
+    ``not_found`` None, a mute it may not read (a site mute too) is left
+    out of the result as if it did not exist. Either way, a mute it may
+    read but not change is a 403 for the whole call."""
     keys = await _topology_keys(request)
     if keys is None:
-        return
-    if mute.get("scope") != "entity":
+        return list(mutes)
+    if not_found is not None and any(m.get("scope") != "entity" for m in mutes):
         await refuse_scoped(request)
-    key = _topology_key(mute)
-    if key not in keys:
+    visible = [m for m in mutes if m.get("scope") == "entity" and _topology_key(m) in keys]
+    if not_found is not None and len(visible) < len(mutes):
         raise HTTPException(status_code=404, detail=not_found)
-    if key not in (await _topology_keys(request, write=True) or set()):
-        raise HTTPException(status_code=403, detail=READ_ONLY_DETAIL)
+    if visible:
+        writable = await _topology_keys(request, write=True) or set()
+        if any(_topology_key(m) not in writable for m in visible):
+            raise HTTPException(status_code=403, detail=READ_ONLY_DETAIL)
+    return visible
+
+
+async def _require_tracked(targets: list[dict]) -> None:
+    """404 unless every target names a tracked entity. The states are read
+    once per source (just the one row when a source has one target)."""
+    wanted: dict[tuple[str, int], set[tuple[str, int, str, str]]] = {}
+    for target in targets:
+        key = _topology_key(target)
+        wanted.setdefault(key[:2], set()).add(key)
+    for (provider, org_ref), keys in wanted.items():
+        if len(keys) == 1:
+            ((_provider, _org_ref, entity_type, entity_id),) = keys
+            rows = (
+                await db.list_topology_entity_states(provider, org_ref, entity_type, entity_id=entity_id)
+                if entity_type and entity_id
+                else []
+            )
+        else:
+            rows = await db.list_topology_entity_states(provider, org_ref)
+        if not keys <= {_topology_key(r) for r in rows}:
+            raise HTTPException(status_code=404, detail=_ENTITY_NOT_FOUND)
+
+
+async def _acknowledge_muted(mutes: list[dict]) -> int:
+    """Acknowledge as ``muted`` the open alerts the new ``mutes`` cover.
+    ``mute_entities`` covers every mute of a mute's source, so it runs once
+    per source."""
+    acknowledged = 0
+    for mute in {(m["provider"], int(m["org_ref"])): m for m in mutes}.values():
+        acknowledged += await topology_tracking.mute_entities(mute)
+    return acknowledged
 
 
 @router.get("/api/availability/topology/mutes")
@@ -4076,18 +4159,10 @@ async def list_topology_mutes_api(request: Request):
 async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
     """Mute one tracked entity, or every entity at one site, of one source.
     Its open alerts are acknowledged as ``muted``."""
-    await _require_mute_entity(request, body.model_dump(), not_found=_ENTITY_NOT_FOUND)
-    reason = body.reason.strip()
-    if not 1 <= len(reason) <= _MUTE_REASON_MAX:
-        raise HTTPException(status_code=400, detail=f"A reason of 1 to {_MUTE_REASON_MAX} characters is required")
+    await _require_mutes(request, [body.model_dump()], not_found=_ENTITY_NOT_FOUND)
+    reason = _mute_reason(body.reason)
     if body.scope == "entity":
-        found = bool(body.entity_type and body.entity_id) and bool(
-            await db.list_topology_entity_states(
-                body.provider, body.org_ref, body.entity_type, entity_id=body.entity_id
-            )
-        )
-        if not found:
-            raise HTTPException(status_code=404, detail="No such tracked entity")
+        await _require_tracked([body.model_dump()])
     else:
         site = body.site.strip()
         rows = await db.list_topology_entity_states(body.provider, body.org_ref) if site else []
@@ -4103,37 +4178,57 @@ async def create_topology_mute_api(body: TopologyMuteCreate, request: Request):
         reason=reason,
         created_by=_session_user(request),
     )
-    acknowledged = await topology_tracking.mute_entities(mute)
-    await _audit(
-        "monitoring",
-        "topology.muted",
-        user=_session_user(request),
-        detail=_mute_audit_detail(mute),
-        correlation_id=_corr_id(request),
-    )
+    acknowledged = await _acknowledge_muted([mute])
+    await _audit_mutes(request, "topology.muted", [mute])
     return {"mute": mute, "acknowledged": acknowledged}
+
+
+@router.post("/api/availability/topology/mutes/bulk", status_code=201)
+@scoped("entity")
+async def bulk_create_topology_mutes_api(body: TopologyMuteBulkCreate, request: Request):
+    """Mute several tracked entities at once, all or none: nothing is
+    stored unless every entity is tracked and, for a scoped caller, one it
+    may change. An entity named twice is muted once. Open alerts are
+    acknowledged as ``muted`` once per source."""
+    targets: dict[tuple[str, int, str, str], dict] = {}
+    for entity in body.entities:
+        target = {**entity.model_dump(), "scope": "entity"}
+        targets.setdefault(_topology_key(target), target)
+    wanted = list(targets.values())
+    await _require_mutes(request, wanted, not_found=_ENTITY_NOT_FOUND)
+    reason = _mute_reason(body.reason)
+    await _require_tracked(wanted)
+    mutes = await db.create_topology_mutes(wanted, reason=reason, created_by=_session_user(request))
+    acknowledged = await _acknowledge_muted(mutes)
+    await _audit_mutes(request, "topology.muted", mutes)
+    return {"mutes": mutes, "acknowledged": acknowledged}
+
+
+@router.post("/api/availability/topology/mutes/bulk-delete")
+@scoped("entity")
+async def bulk_delete_topology_mutes_api(body: TopologyMuteBulkDelete, request: Request):
+    """Unmute several mutes (entity or site scope) at once. An id that is
+    gone, or a mute the caller may not see, is skipped; one it may see but
+    not change refuses the whole request (403, nothing deleted). Nothing is
+    raised retroactively."""
+    mutes = await _require_mutes(request, await db.list_topology_mutes(ids=body.ids), not_found=None)
+    deleted = set(await db.delete_topology_mutes([m["id"] for m in mutes]))
+    gone = [m for m in mutes if m["id"] in deleted]
+    await _audit_mutes(request, "topology.unmuted", gone)
+    return {"ok": True, "deleted": len(gone)}
 
 
 @router.delete("/api/availability/topology/mutes/{mute_id}")
 @scoped("entity")
 async def delete_topology_mute_api(mute_id: int, request: Request):
     """Unmute. Nothing is raised retroactively: an alert swallowed while
-    muted counts as raised."""
+    muted counts as raised. A mute the caller may not see is not found."""
     mute = await db.get_topology_mute(mute_id)
-    if mute is not None and (await request_scope(request)).restricted:
-        if mute.get("scope") != "entity":
-            mute = None
-        else:
-            await _require_mute_entity(request, mute, not_found=_MUTE_NOT_FOUND)
+    if mute is not None and not await _require_mutes(request, [mute], not_found=None):
+        mute = None
     if mute is None or not await db.delete_topology_mute(mute_id):
         raise HTTPException(status_code=404, detail=_MUTE_NOT_FOUND)
-    await _audit(
-        "monitoring",
-        "topology.unmuted",
-        user=_session_user(request),
-        detail=_mute_audit_detail(mute),
-        correlation_id=_corr_id(request),
-    )
+    await _audit_mutes(request, "topology.unmuted", [mute])
     return {"ok": True}
 
 

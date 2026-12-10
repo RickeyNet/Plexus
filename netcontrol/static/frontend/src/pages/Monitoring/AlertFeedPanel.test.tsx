@@ -80,7 +80,7 @@ describe('AlertFeedPanel', () => {
     const html = render([row('APs went down', 'Example Org A')]);
     expect(html).toContain('href="/monitoring/alerts?source=meraki&amp;ack=all"');
     expect(html).toContain('>Open in Alerts</a>');
-    expect(html).toContain('title="The alerts this feed raised on inventory hosts, under Monitoring &gt; Alerts"');
+    expect(html).toContain('title="The alerts this feed raised on inventory devices, in the Alerts list"');
   });
 
   it('offers the organizations when the alerts come from more than one', () => {

@@ -12,6 +12,7 @@ import {
   useMonitoringAlerts,
   type MonitoringAlert,
 } from '@/api/monitoring';
+import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Pager } from '@/components/Pager';
 import { QueryError } from '@/components/QueryError';
@@ -36,6 +37,7 @@ import {
   alertDetailLink,
   alertMatchFilter,
   alertsAckParam,
+  alertsEmptyState,
   alertsFilter,
   defaultAlertsAck,
   offersAckAllMatching,
@@ -87,6 +89,7 @@ export function AlertsTab() {
   const unackedIds = useMemo(() => rows.filter((a) => !a.acknowledged).map((a) => a.id), [rows]);
   // More alerts match than this page shows: offer to acknowledge them all.
   const showAckMatching = Boolean(alerts.data) && offersAckAllMatching(ackFilter, total, rows.length);
+  const empty = alertsEmptyState({ ackFilter, severity, search, source, routeChurnOnly, hostId });
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
     return [...selected].filter((id) => set.has(id));
@@ -171,7 +174,7 @@ export function AlertsTab() {
       <div className="toolbar">
         <input
           className="form-input form-input-sm"
-          placeholder="Search host, message or alert type…"
+          placeholder="Search device, message or alert type…"
           aria-label="Search alerts"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -215,9 +218,9 @@ export function AlertsTab() {
             tone="info"
             // Every host's alerts, with the acknowledgement filter shown kept.
             onClick={() => setParams({ [ALERTS_HOST_PARAM]: null, [ALERTS_ACK_PARAM]: alertsAckParam(ackFilter, false) })}
-            title="Show the alerts of every host"
+            title="Show the alerts of every device"
           >
-            Host: {rows.find((a) => a.host_id === hostId)?.hostname || `#${hostId}`} ×
+            Device: {rows.find((a) => a.host_id === hostId)?.hostname || `#${hostId}`} ×
           </Badge>
         )}
       </div>
@@ -228,13 +231,23 @@ export function AlertsTab() {
         alerts.isPending && <LoadingState />
       )}
       {alerts.data && rows.length === 0 && (
-        <div className="empty-state">
-          {routeChurnOnly && !search && !source
-            ? 'No route churn alerts. They are generated when a route table changes between polling cycles.'
-            : search || source
-              ? 'No alert matches the search and filters.'
-              : 'No alerts'}
-        </div>
+        <EmptyState
+          message={empty.message}
+          description={
+            empty.showAcknowledged ? 'Acknowledged alerts are not listed here, even while their condition lasts.' : undefined
+          }
+          action={
+            empty.showAcknowledged ? (
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => setAckParam(alertsAckParam('ack', hostId != null))}
+              >
+                Show acknowledged alerts
+              </button>
+            ) : undefined
+          }
+        />
       )}
 
       {(unackedIds.length > 0 || showAckMatching) && (
@@ -335,15 +348,16 @@ function AlertRow({
               type="checkbox"
               checked={checked}
               onChange={(e) => onToggle(e.target.checked)}
-              aria-label={`Select alert: ${alert.hostname ?? 'host'} ${alert.metric}`}
+              aria-label={`Select alert: ${alert.hostname ?? 'device'} ${alert.metric}`}
             />
           )}
           <SeverityBadge severity={alert.severity} />
-          {alert.escalated && (
+          {/* The API sends escalated as 0 or 1: a bare `&&` would print the 0. */}
+          {alert.escalated ? (
             <Badge tone="danger" solid size="sm">
               Escalated
             </Badge>
-          )}
+          ) : null}
           {occurrences > 1 && (
             <Badge size="sm" title={`Seen ${occurrences} times`}>
               {occurrences}x

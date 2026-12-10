@@ -180,7 +180,7 @@ describe('buildIntegrationCards', () => {
 describe('links', () => {
   it('round-trips the availability source parameter', () => {
     const link = topologyAvailabilityLink({ provider: 'cato', orgRef: 11 });
-    expect(link).toBe('/monitoring/availability?source=cato%3A11#topology-availability');
+    expect(link).toBe('/monitoring/availability/integrations?source=cato%3A11');
     expect(parseAvailabilitySource('cato:11')).toEqual({ provider: 'cato', orgRef: 11 });
     expect(parseAvailabilitySource('aws')).toEqual({ provider: 'aws', orgRef: null });
     expect(parseAvailabilitySource('x:-1')).toEqual({ provider: 'x', orgRef: -1 });

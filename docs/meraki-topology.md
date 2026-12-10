@@ -283,7 +283,7 @@ Alerts** filtered to that host (`/monitoring/alerts?host=<id>`, acknowledged
 alerts included). The details pane of a node starts with the same state,
 one line per fact, and an **Open the alerts of this device** link; for an
 integration device the link opens its source's problems on **Monitoring >
-Availability**. A link's tooltip lists its down and critical interfaces and
+Availability & SLA > Integrations**. A link's tooltip lists its down and critical interfaces and
 its open per-interface alerts (critical interface down, per-interface rules).
 The legend shows each mark while the overlay is on.
 
@@ -652,11 +652,14 @@ Every stored collection of a Meraki organization, Cato account, Cisco FMC,
 Palo Alto Panorama, Appgate SDP collective or OPNsense firewall, and every AWS, Azure or GCP
 discovery (scheduled or **Discover**), also records the state of what it
 reports, so devices Plexus knows only through an API get uptime and outage
-history like polled hosts. The results are under **Monitoring > Availability >
-Integrations and cloud**, filtered by source, organization and type, over the
-period picked at the top of the tab.
+history like polled devices. The results are under **Monitoring > Availability & SLA >
+Integrations**, filtered by source, organization and type, over its own
+**Period**. The **Current state** table also filters by state and has a
+**Search** box that matches the name, site or organization, in any case;
+**Outages** and **State changes** are the other two tables. On screen each
+row is named by its type (device, site, uplink, tunnel...).
 
-Each entity is `up`, `degraded`, `down` or `unknown`:
+Each one is `up`, `degraded`, `down` or `unknown`:
 
 | Snapshot status | State |
 |---|---|
@@ -735,8 +738,7 @@ changed on the dashboard), a time series of `lossPercent` (percent) and
   derive one: a jitter target is *no data* for a Meraki uplink.
 
 The newest window also shows in the WAN address's details (*Loss /
-latency*), and the history in **Monitoring > Availability > Integrations
-and cloud** (the chart button of the uplink). A refused or failed call is
+latency*), and the history in **Monitoring > Availability & SLA > Integrations** (the chart button of the uplink). A refused or failed call is
 one collection warning (scope *uplink metrics*) and the rest of the
 collection is kept; a refused first window costs one call, not one per
 window. A source collected less often than every 6 hours keeps a gap
@@ -819,7 +821,7 @@ connections (site-to-site, VNet-to-VNet, ExpressRoute) and ExpressRoute
 circuits from Azure Monitor
 ([Azure](azure-topology.md#gateway-connection-and-expressroute-traffic)).
 Each is stored like the buckets above (five minutes, each once) and shows
-under **Monitoring > Availability > Integrations and cloud** with the
+under **Monitoring > Availability & SLA > Integrations** with the
 average traffic and the chart. Neither cloud reports a latency, jitter or
 loss for these connections.
 
@@ -911,16 +913,24 @@ API (needs `monitoring`): `GET /api/availability/topology/summary`,
 `GET /api/availability/topology/outages` and
 `GET /api/availability/topology/transitions`, each filtered by `provider`,
 `org_ref`, `entity_type` and `days` (1-365); outages and transitions also take
-`entity_id` and `limit`. AWS, Azure and GCP are `org_ref` -1, -2 and -3.
+`entity_id` and `limit`. Each outage says whether its entity is `muted`;
+`include_muted=false` leaves the outages of muted entities out before `limit`
+is applied (the default, `true`, lists them). AWS, Azure and GCP are
+`org_ref` -1, -2 and -3.
 Mutes: `GET` and `POST /api/availability/topology/mutes` and
-`DELETE /api/availability/topology/mutes/{id}`.
+`DELETE /api/availability/topology/mutes/{id}` for one at a time.
+`POST /api/availability/topology/mutes/bulk` mutes 1 to 500 entities with one
+`reason` (`entities`, each with `provider`, `org_ref`, `entity_type` and
+`entity_id`): all of them or, on an error, none.
+`POST /api/availability/topology/mutes/bulk-delete` deletes 1 to 500 mutes by
+`ids`; an id already gone is skipped.
 
 ### Muting
 
 Some entities are down on purpose: a site that is not installed yet, an
 appliance being decommissioned. Mute them so they stop showing as problems.
 **Mute** is on each row of the Dashboard's **Integrations and cloud** list and
-of **Monitoring > Availability > Integrations and cloud**. It asks what to
+of **Monitoring > Availability & SLA > Integrations**. It asks what to
 mute and for a reason:
 
 - **This device only** (or this uplink, tunnel and so on) mutes that entity.
@@ -930,7 +940,11 @@ mute and for a reason:
 
 A mute has no expiry: it lasts until someone clicks **Unmute**, or until what
 it covers is removed at the source. It works the same for every source type.
-Anyone with the `monitoring` feature can mute and unmute; both are audited
+Anyone with the `monitoring` feature sees the mutes; muting and unmuting need
+`monitoring.write`, like acknowledging an alert. Without it, the **Mute** and
+**Unmute** buttons and the checkboxes are not shown. An account limited to
+selected inventory groups gets them only on the entities matched to a device
+it may change, and cannot remove a site mute. Both are audited
 (`monitoring` / `topology.muted`, `topology.unmuted`).
 
 While an entity is muted:
@@ -943,17 +957,60 @@ While an entity is muted:
   availability tracker or by the [Meraki alerts](meraki-alerts.md);
 - open alerts on a matched inventory host are acknowledged as `muted` when
   the mute is created;
-- it is still listed under **Monitoring > Availability** with a **Muted**
+- it is still listed under **Monitoring > Availability & SLA > Integrations** with a **Muted**
   badge that shows the reason, who muted it and when; the **Muted** state
-  filter lists every muted entity. The stat tiles and the average uptime
-  leave muted entities out.
+  filter lists everything muted. The stat tiles and the average uptime
+  leave what is muted out;
+- its outages are left off the **Outages** table of **Integrations**
+  unless **Show muted** is ticked there; then they carry a **Muted**
+  badge. The **Site** column tells the networks apart.
 
 Unmuting sends nothing for what happened while muted: an entity that is
 still down shows on the Dashboard again at once, and notifies again only
 when it gets worse, or recovers and fails again.
 
+An uplink or tunnel that is muted because its device is muted has no mute of
+its own. **Unmute** on it removes the device's mute, which unmutes the device
+and its other uplinks and tunnels too; the confirmation names the device. To
+keep the device muted, leave it as it is.
+
 A site is matched by name, so a renamed site is no longer muted and shows
 again.
+
+#### Mute or unmute many rows
+
+On **Monitoring > Availability & SLA > Integrations**, the **Current
+state** table has a checkbox on each row. For example, a VPN peer *Partner VPN* is
+configured on one side only, so each of a few hundred branch networks has a
+tunnel to it that is down on purpose. To mute them all:
+
+1. Pick **Type** *Tunnel* and type `Partner VPN` in **Search**.
+2. Tick the checkbox in the table header. It selects every row listed, after
+   the source, organization, type, state and search filters. Click it again
+   to clear them. You can also tick rows one by one.
+3. Click **Mute selected** in the bar above the table, give a reason, and
+   click **Mute**.
+
+Each selected entity gets its own mute, as with **This tunnel only**; the
+rest of its site stays unmuted. Rows already muted are skipped, and the
+button says how many it mutes. If one of the entities cannot be muted (it is
+no longer tracked, or you may not change it), nothing is muted and the
+dialog says why.
+
+**Unmute selected** removes the mutes of the selected rows that are muted,
+after a confirmation that says how many. When a site mute covers some of
+them, the confirmation names those sites: removing a site mute unmutes
+everything at that site, not only the rows selected. It names the devices
+too when some rows are muted through their device's mute.
+
+One round takes at most 500 entities to mute, or 500 mutes to remove. With
+more selected, the button is disabled and the bar says why: narrow the list
+with the filters or the search and do the rest in another round. Only the
+rows listed count: a row that a filter or the search hides is not muted or
+unmuted. Moving to another sub-tab clears the selection.
+
+The **Outages** sub-tab then no longer lists those tunnels. Tick **Show
+muted** to see their outages, marked **Muted**.
 
 ### Removed entities
 
@@ -961,7 +1018,7 @@ An entity that no longer exists at the source (a device removed from a
 Meraki network, a deleted site, a tunnel that was unconfigured) is deleted
 from availability tracking, together with its mute, at the first collection
 that no longer reports it. It disappears from the Dashboard and from
-**Monitoring > Availability**; an alert open on a matched inventory host is
+**Monitoring > Availability & SLA > Integrations**; an alert open on a matched inventory host is
 acknowledged as `auto-resolved`; no notification is sent. Its past
 transitions are kept until the retention cleanup. A site mute is deleted
 when the site itself is gone, not when the site merely has no devices.

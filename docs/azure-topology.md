@@ -269,7 +269,7 @@ See [Virtualization](virtualization.md#cloud-instances-as-virtual-machines).
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways and ExpressRoute circuits (devices), gateway connections (VPN connections: Connected is up, NotConnected is down), ExpressRoute connections (circuits), VNet peerings and gateway attachments (links), and the load balancers, application gateways and private endpoints listed in the VNet details as services: an application gateway by its operational state (Running up, Stopped down), a private endpoint by the worst of its provisioning state and its connection (Approved up, Pending unknown, Rejected or Disconnected down), a load balancer by its provisioning state (Succeeded up, Failed down; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VNets and local network gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the virtual machines drawn on the map, virtual network gateways, firewalls, NAT gateways and ExpressRoute circuits (devices), gateway connections (VPN connections: Connected is up, NotConnected is down), ExpressRoute connections (circuits), VNet peerings and gateway attachments (links), and the load balancers, application gateways and private endpoints listed in the VNet details as services: an application gateway by its operational state (Running up, Stopped down), a private endpoint by the worst of its provisioning state and its connection (Approved up, Pending unknown, Rejected or Disconnected down), a load balancer by its provisioning state (Succeeded up, Failed down; see [Cloud managed services](meraki-topology.md#cloud-managed-services)). VNets and local network gateways are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ### Gateway connection and ExpressRoute traffic
 
@@ -294,7 +294,7 @@ direction gives no sample. Availability tracking stores each bucket once,
 at its end time (the three hours span three hourly discoveries), with daily
 rollups; the newest shows in the connection's or circuit's details
 (*Traffic*), the history and the average traffic in **Monitoring >
-Availability > Integrations and cloud**. A refused or failed read is one
+Availability & SLA > Integrations**. A refused or failed read is one
 warning in the discovery report (section `link_metrics`, with the action to
 add) and does not stop the removal of what is gone. Without
 `azure-monitor-query` (it is in `requirements-cloud.txt`) nothing is read.

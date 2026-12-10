@@ -23,16 +23,16 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 ## `topology_entity_state`
 
 - Created in: 0075_add_topology_availability_tables
-- Queries (11):
+- Queries (12):
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-  - `routes/db/topology_availability.py` (8): `_delete_state_rows`, `apply_topology_entity_states`, `count_topology_entity_states` (+5)
-- Callers (27 in 12 files):
+  - `routes/db/topology_availability.py` (9): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+6)
+- Callers (28 in 12 files):
   - `netcontrol/mcp/tools/monitoring.py`: `list_outages`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/cloud_alert_feeds.py`: `tracked_index`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
-  - `netcontrol/routes/monitoring.py` (6): `_evaluate_host_reachability`, `_run_retention_cleanup_throttled`, `_topology_keys` (+3)
+  - `netcontrol/routes/monitoring.py` (7): `_evaluate_host_reachability`, `_require_tracked`, `_run_retention_cleanup_throttled` (+4)
   - `netcontrol/routes/security_events.py`: `source_muted`
   - `netcontrol/routes/tls_certificates.py`: `list_certificates`, `load_context`
   - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
@@ -71,13 +71,14 @@ Tables from s to z (part 5 of 8). Per table, what a change to it moves, first or
 
 - Created in: 0084_add_topology_mutes
 - Queries (6):
-  - `routes/db/topology_availability.py`: `_delete_state_rows`, `create_topology_mute`, `delete_topology_mute`, `delete_topology_site_mutes_except`, `get_topology_mute`, `list_topology_mutes`
-- Callers (4):
-  - `netcontrol/routes/monitoring.py:create_topology_mute_api` uses `create_topology_mute` · `POST /api/availability/topology/mutes` ← `api/monitoring.ts:useMuteTopologyEntity` (used by `components/MuteEntityModal.tsx`)
-  - `netcontrol/routes/monitoring.py:delete_topology_mute_api` uses `delete_topology_mute`, `get_topology_mute` · `DELETE /api/availability/topology/mutes/{mute_id}` ← `api/monitoring.ts:useUnmuteTopologyEntity` (used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`)
+  - `routes/db/topology_availability.py`: `_delete_state_rows`, `create_topology_mutes`, `delete_topology_mutes`, `delete_topology_site_mutes_except`, `get_topology_mute`, `list_topology_mutes`
+- Callers (5):
+  - `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` uses `create_topology_mutes` · `POST /api/availability/topology/mutes/bulk` ← `api/monitoring.ts:useBulkMuteTopologyEntities` (used by `components/MuteEntityModal.tsx`)
+  - `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` uses `delete_topology_mutes`, `list_topology_mutes` · `POST /api/availability/topology/mutes/bulk-delete` ← `api/monitoring.ts:useBulkUnmuteTopologyEntities` (used by `pages/Monitoring/TopologyEntitiesView.tsx`)
+  - `netcontrol/routes/monitoring.py:delete_topology_mute_api` uses `get_topology_mute` · `DELETE /api/availability/topology/mutes/{mute_id}` ← `api/monitoring.ts:useUnmuteTopologyEntity` (used by `pages/Monitoring/TopologyEntitiesView.tsx`)
   - `netcontrol/routes/monitoring.py:list_topology_mutes_api` uses `list_topology_mutes` · `GET /api/availability/topology/mutes`
   - `netcontrol/routes/topology_availability.py:_drop_site_mutes_of_gone_sites` uses `delete_topology_site_mutes_except`
-- Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_carp.py`, `tests/test_cato_alerts.py` (+6)
+- Candidate tests: `tests/test_topology_mutes.py`, `tests/test_topology_mutes_api.py`, `tests/test_topology_availability.py`
 
 ## `topology_node_positions`
 

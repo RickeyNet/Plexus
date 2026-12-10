@@ -57,9 +57,9 @@ export function SlaTargetsTab() {
         const e = r.evaluation;
         const topo = r.topology_evaluation;
         const topoText = topo?.evaluated
-          ? ` Integration entities: ${topo.evaluated} evaluated, ${topo.met} met, ${topo.warn} warning, ${topo.breach} breach, ${topo.no_data} no data, ${topo.alerts} alerts raised.`
+          ? ` On integrations: ${topo.evaluated} evaluated, ${topo.met} met, ${topo.warn} warning, ${topo.breach} breach, ${topo.no_data} no data, ${topo.alerts} alerts raised.`
           : '';
-        void alert(`Evaluated ${e.evaluated} target/host pairs: ${e.met} met, ${e.warn} warning, ${e.breach} breach, ${e.no_data} no data. ${e.alerts} alerts raised.${topoText}`);
+        void alert(`Evaluated ${e.evaluated} target/device pairs: ${e.met} met, ${e.warn} warning, ${e.breach} breach, ${e.no_data} no data. ${e.alerts} alerts raised.${topoText}`);
       },
       onError: (e) => { void alert({ message: (e as Error).message, variant: 'error' }); },
     });
@@ -272,9 +272,9 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope`}>Scope</label>
           <select id={`${formId}-scope`} className="form-select" value={scope} onChange={(e) => setScope(e.target.value as TargetScope)}>
-            <option value="global">Global (all hosts)</option>
+            <option value="global">Global (all devices)</option>
             <option value="group">Group</option>
-            <option value="host">Host</option>
+            <option value="host">Device</option>
             <option value="integration">Integration (gateways, tunnels, sites...)</option>
           </select>
         </div>
@@ -305,7 +305,7 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
                 ))}
               </select>
               <div className="text-muted" style={{ fontSize: '0.8em', marginTop: '0.25rem' }}>
-                Uptime works for every tracked entity. Latency, jitter and packet loss need an integration that reports them (OPNsense gateways, Meraki uplinks: loss and latency, Cato WAN links); others show no data.
+                Uptime works for everything an integration tracks. Latency, jitter and packet loss need an integration that reports them (OPNsense gateways, Meraki uplinks: loss and latency, Cato WAN links); others show no data.
               </div>
             </div>
           </>
@@ -323,9 +323,9 @@ function SlaTargetFormModal({ target, onClose }: { target: SlaTarget | null; onC
         )}
         {scope === 'host' && (
           <div className="form-group">
-            <label className="form-label" htmlFor={`${formId}-host`}>Host</label>
+            <label className="form-label" htmlFor={`${formId}-host`}>Device</label>
             <select id={`${formId}-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
-              <option value="">Select host…</option>
+              <option value="">Select device…</option>
               {(hosts.data ?? []).map((h) => (
                 <option key={h.id} value={h.id}>{h.hostname} ({h.group_name})</option>
               ))}

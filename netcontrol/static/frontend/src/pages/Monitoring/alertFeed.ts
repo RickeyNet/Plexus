@@ -44,7 +44,7 @@ function haystack(values: readonly (string | null | undefined)[]): string {
 }
 
 export const ALERT_VIA_LABELS: Record<string, string> = {
-  monitoring: 'Host alert',
+  monitoring: 'Device alert',
   notification: 'Notified',
   topology: 'Already notified (availability)',
   muted: 'Muted',

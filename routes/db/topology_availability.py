@@ -43,7 +43,9 @@ __all__ = [
     "apply_topology_entity_states",
     "count_topology_entity_states",
     "create_topology_mute",
+    "create_topology_mutes",
     "delete_topology_mute",
+    "delete_topology_mutes",
     "get_topology_mute",
     "list_topology_entity_states",
     "list_topology_mutes",
@@ -133,7 +135,8 @@ MUTE_SCOPES = ("entity", "site")
 # OPNsense firewall's): muting the device at either end (meta ``a`` / ``b``)
 # mutes them, as removing that device removes them.
 _EDGE_TYPES = ("uplink", "tunnel", "link", "service", "certificate")
-# What an entity of the availability summary carries of the mute covering it.
+# What an entity of the availability summary carries of the mute covering it,
+# besides ``through_device`` and ``device_name`` (see ``_entity_mute``).
 _ENTITY_MUTE_FIELDS = ("id", "scope", "site", "reason", "created_by", "created_at")
 _MUTE_COLUMNS = "id, provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at"
 
@@ -166,37 +169,89 @@ async def create_topology_mute(
     """Mute one entity (``entity`` scope) or every entity at one site
     (``site`` scope) of one source. A mute of the same target already there
     keeps its id and ``created_at`` and takes the new reason and author."""
+    target = {
+        "provider": provider,
+        "org_ref": org_ref,
+        "scope": scope,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+        "site": site,
+    }
+    (mute,) = await create_topology_mutes([target], reason=reason, created_by=created_by)
+    return mute
+
+
+def _mute_key(target: dict) -> tuple[str, int, str, str, str, str]:
+    """The unique key of a mute of ``target``: the fields of the other
+    scope are blank (an entity mute has no site, a site mute no entity)."""
+    scope = str(target.get("scope") or "")
     if scope not in MUTE_SCOPES:
         raise ValueError(f"scope must be one of {MUTE_SCOPES}")
+    entity_type, entity_id, site = (str(target.get(k) or "") for k in ("entity_type", "entity_id", "site"))
     if scope == "entity":
         site = ""
     else:
         entity_type = entity_id = ""
-    key = (str(provider), int(org_ref), scope, str(entity_type), str(entity_id), str(site))
+    return (str(target["provider"]), int(target["org_ref"]), scope, entity_type, entity_id, site)
+
+
+async def create_topology_mutes(targets: Iterable[dict], *, reason: str, created_by: str) -> list[dict]:
+    """Mute several targets, each as ``create_topology_mute`` mutes one, in
+    one transaction: all are stored or none. A target is a dict with
+    ``provider``, ``org_ref``, ``scope`` and, for ``entity``,
+    ``entity_type`` and ``entity_id``, or for ``site``, ``site``. A target
+    given twice is stored once. Returns the mutes in the order of their
+    first target."""
+    keys = list(dict.fromkeys(_mute_key(t) for t in targets))
+    if not keys:
+        return []
+    now = _now()
+    stored: dict[tuple[str, int, str, str, str, str], dict] = {}
     db = await _dbcore.get_db()
     try:
-        await db.execute(
-            """INSERT INTO topology_mutes
-               (provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-               ON CONFLICT (provider, org_ref, scope, entity_type, entity_id, site)
-               DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by""",
-            (*key, str(reason), str(created_by), _now()),
-        )
-        await db.commit()
-        cursor = await db.execute(
-            f"""SELECT {_MUTE_COLUMNS} FROM topology_mutes
-                WHERE provider = ? AND org_ref = ? AND scope = ? AND entity_type = ? AND entity_id = ? AND site = ?""",
-            key,
-        )
-        return _mute_row(rows_to_list(await cursor.fetchall())[0])
+        try:
+            async with db.atomic():
+                await db.executemany(
+                    """INSERT INTO topology_mutes
+                       (provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       ON CONFLICT (provider, org_ref, scope, entity_type, entity_id, site)
+                       DO UPDATE SET reason = excluded.reason, created_by = excluded.created_by""",
+                    [(*key, str(reason), str(created_by), now) for key in keys],
+                )
+                # Read back in the same transaction: one query per source.
+                for provider, org_ref in dict.fromkeys(key[:2] for key in keys):
+                    cursor = await db.execute(
+                        f"SELECT {_MUTE_COLUMNS} FROM topology_mutes WHERE provider = ? AND org_ref = ?",
+                        (provider, org_ref),
+                    )
+                    for row in rows_to_list(await cursor.fetchall()):
+                        scope, entity_type, entity_id, site = (
+                            str(row[k]) for k in ("scope", "entity_type", "entity_id", "site")
+                        )
+                        stored[(provider, org_ref, scope, entity_type, entity_id, site)] = _mute_row(row)
+            await db.commit()
+        except BaseException:
+            await db.rollback()
+            raise
     finally:
         await db.close()
+    return [stored[key] for key in keys]
 
 
-async def list_topology_mutes(provider: str | None = None, org_ref: int | None = None) -> list[dict]:
-    """The mutes, of one source or provider when given, oldest first."""
+async def list_topology_mutes(
+    provider: str | None = None, org_ref: int | None = None, *, ids: Iterable[int] | None = None
+) -> list[dict]:
+    """The mutes, of one source or provider when given, oldest first.
+    ``ids`` keeps the mutes with those ids (an id that is gone is left
+    out)."""
     clauses, params = _filters("m", provider, org_ref, None)
+    if ids is not None:
+        wanted = list(dict.fromkeys(int(i) for i in ids))
+        if not wanted:
+            return []
+        clauses.append(f"m.id IN ({', '.join('?' for _ in wanted)})")  # nosec B608 - placeholders only
+        params.extend(wanted)
     where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -220,13 +275,27 @@ async def get_topology_mute(mute_id: int) -> dict | None:
 
 
 async def delete_topology_mute(mute_id: int) -> bool:
+    return bool(await delete_topology_mutes([mute_id]))
+
+
+async def delete_topology_mutes(mute_ids: Iterable[int]) -> list[int]:
+    """Delete several mutes in one statement. Returns the ids deleted, in
+    the order given; an id that is already gone is skipped."""
+    wanted = list(dict.fromkeys(int(i) for i in mute_ids))
+    if not wanted:
+        return []
+    marks = ", ".join("?" for _ in wanted)
     db = await _dbcore.get_db()
     try:
-        cursor = await db.execute("DELETE FROM topology_mutes WHERE id = ?", (int(mute_id),))
+        cursor = await db.execute(
+            f"DELETE FROM topology_mutes WHERE id IN ({marks}) RETURNING id",  # nosec B608 - placeholders only
+            tuple(wanted),
+        )
+        deleted = {int(r["id"]) for r in rows_to_list(await cursor.fetchall())}
         await db.commit()
-        return bool(cursor.rowcount)
     finally:
         await db.close()
+    return [i for i in wanted if i in deleted]
 
 
 class TopologyMuteIndex:
@@ -290,6 +359,56 @@ class TopologyMuteIndex:
             if hit:
                 return hit
         return None
+
+
+def _through_device(row: dict, mute: dict | None) -> bool:
+    """Whether ``mute`` covers ``row`` as the mute of the device at one of
+    its ends (rule 2 of ``TopologyMuteIndex``), not as its own or a site's."""
+    return mute is not None and mute["scope"] == "entity" and _key(mute) != _key(row)
+
+
+async def _muting_device_names(
+    db: Any, matched: list[tuple[dict, dict | None]], host_ids: Iterable[int] | None
+) -> dict[tuple[str, int, str, str], str]:
+    """The names of the devices whose mute covers another row of ``matched``
+    (state row, its mute), by entity key. Taken from the rows themselves
+    where they hold the device, else read in one query, which keeps to
+    ``host_ids`` (object scope): a device outside it stays unnamed."""
+    wanted = {_key(mute) for row, mute in matched if mute and _through_device(row, mute)}
+    if not wanted:
+        return {}
+    names = {key: str(row.get("name") or "") for row, _mute in matched if (key := _key(row)) in wanted}
+    missing = wanted - names.keys()
+    if missing:
+        ids = sorted({key[3] for key in missing})
+        clauses = ["entity_type = 'device'", f"entity_id IN ({', '.join('?' for _ in ids)})"]
+        params: list[Any] = list(ids)
+        scope_sql, scope_params = group_ids_condition("host_id", host_ids)
+        if scope_sql:
+            clauses.append(scope_sql)
+            params.extend(scope_params)
+        cursor = await db.execute(
+            f"""SELECT provider, org_ref, entity_type, entity_id, name
+                FROM topology_entity_state WHERE {" AND ".join(clauses)}""",  # nosec B608 - placeholders only
+            tuple(params),
+        )
+        for found in rows_to_list(await cursor.fetchall()):
+            if (key := _key(found)) in missing:
+                names[key] = str(found.get("name") or "")
+    return names
+
+
+def _entity_mute(row: dict, mute: dict, device_names: dict[tuple[str, int, str, str], str]) -> dict:
+    """What the summary says of the mute covering ``row``. ``through_device``
+    is true when it is the mute of the device at one of the row's ends, so
+    that deleting it unmutes that device and all it covers; ``device_name``
+    then names the device (blank when unknown)."""
+    through = _through_device(row, mute)
+    return {
+        **{k: mute[k] for k in _ENTITY_MUTE_FIELDS},
+        "through_device": through,
+        "device_name": device_names.get(_key(mute), "") if through else "",
+    }
 
 
 async def load_topology_mute_index(provider: str | None = None, org_ref: int | None = None) -> TopologyMuteIndex:
@@ -807,7 +926,7 @@ async def get_topology_availability_summary(
     """Per-entity uptime over the last ``days``, with current state, last
     change and outage count, plus the totals and the organizations /
     accounts tracked (unfiltered, for the filter). A muted entity carries
-    its ``mute`` and is left out of the state counts, the average uptime
+    its ``mute`` (see ``_entity_mute``) and is left out of the state counts, the average uptime
     and the outage total (``muted`` counts it; ``entity_count`` still does).
     ``host_ids`` keeps only the entities matched to those inventory hosts,
     for the entities, the totals and the organizations (object scope)."""
@@ -828,6 +947,8 @@ async def get_topology_availability_summary(
             tuple(params),
         )
         states = [_state_row(r) for r in rows_to_list(await cursor.fetchall())]
+        matched = [(row, index.match(row)) for row in states]
+        device_names = await _muting_device_names(db, matched, host_ids)
         t_clauses, t_params = _filters("t", provider, org_ref, entity_type)
         before, inside = await _window_history(db, t_clauses, t_params, window_start)
         cursor = await db.execute(
@@ -843,11 +964,10 @@ async def get_topology_availability_summary(
 
     entities: list[dict] = []
     counts = {"up": 0, "degraded": 0, "down": 0, "unknown": 0, "muted": 0}
-    for row in states:
+    for row, mute in matched:
         key = _key(row)
         stats = topology_uptime(before.get(key, "unknown"), inside.get(key, []), window_start=window_start, now=now)
         outages = stats.pop("outages")
-        mute = index.match(row)
         if mute:
             counts["muted"] += 1
         else:
@@ -863,7 +983,7 @@ async def get_topology_availability_summary(
                 "outage_count": len(outages),
                 **stats,
                 "muted": mute is not None,
-                "mute": {k: mute[k] for k in _ENTITY_MUTE_FIELDS} if mute else None,
+                "mute": _entity_mute(row, mute, device_names) if mute else None,
             }
         )
     counted = [e for e in entities if not e["muted"]]
@@ -895,11 +1015,15 @@ async def get_topology_outages(
     *,
     now: str | None = None,
     host_ids: Iterable[int] | None = None,
+    include_muted: bool = True,
 ) -> list[dict]:
     """The down intervals inside the last ``days``, newest first. An outage
     still under way has no ``ended_at``. ``host_ids`` keeps the entities
-    matched to those inventory hosts (object scope)."""
+    matched to those inventory hosts (object scope). Each outage says
+    whether a mute covers its entity now (``muted``); ``include_muted``
+    False leaves those outages out before ``limit`` is applied."""
     window_start, now = _window(days, now)
+    index = await load_topology_mute_index(provider, org_ref)
     db = await _dbcore.get_db(read_only=True)
     try:
         clauses, params = _filters("s", provider, org_ref, entity_type, entity_id)
@@ -917,6 +1041,9 @@ async def get_topology_outages(
     end = _parse(now)
     outages: list[dict] = []
     for key, row in states.items():
+        muted = index.match(row) is not None
+        if muted and not include_muted:
+            continue
         stats = topology_uptime(before.get(key, "unknown"), inside.get(key, []), window_start=window_start, now=now)
         for started, ended in stats["outages"]:
             began = _parse(started)
@@ -929,6 +1056,7 @@ async def get_topology_outages(
                     "ended_at": ended,
                     "ongoing": ended is None,
                     "duration_seconds": round((stop - began).total_seconds()) if began and stop else None,
+                    "muted": muted,
                 }
             )
     outages.sort(key=lambda o: o["started_at"], reverse=True)

@@ -8,7 +8,7 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, read only (no `.write`); not in nav. Permissions: `dashboard`.
 - Routes: `netcontrol/app.py` 1 route `/api/dashboard` (`require_feature`); `netcontrol/routes/dashboards.py` 12 routes `/api/annotations`, `/api/dashboard`, `/api/dashboards` (`require_feature`)
-- Frontend: `components/Sidebar.tsx`: nav `/`
+- Frontend: `components/Sidebar.tsx`: nav `/`; `pages/Monitoring/AlertsRightNow.tsx`: `canUseFeature`
 
 ## `dcim` (DCIM)
 

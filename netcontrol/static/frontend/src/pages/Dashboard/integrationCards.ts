@@ -111,7 +111,7 @@ export interface IntegrationCard {
   combinedAccounts: number;
   /** The topology map, filtered to this source's provider. */
   mapLink: string;
-  /** Monitoring -> Availability filtered to this source; null without counts. */
+  /** Monitoring -> Availability & SLA -> Integrations filtered to this source; null without counts. */
   availabilityLink: string | null;
   /**
    * The source's availability rows, for links filtered further by type and

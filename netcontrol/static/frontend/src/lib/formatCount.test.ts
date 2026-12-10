@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatCount } from './formatCount';
+import { formatCount, joinNames } from './formatCount';
 
 describe('formatCount', () => {
   it('adds thousands separators', () => {
@@ -20,5 +20,16 @@ describe('formatCount', () => {
     expect(v6).toMatch(/E19$/);
     expect(v6.length).toBeLessThan(10);
     expect(formatCount(999_999_999_999)).toBe((999_999_999_999).toLocaleString());
+  });
+});
+
+describe('joinNames', () => {
+  it('names the first few, then how many more', () => {
+    expect(joinNames([])).toBe('');
+    expect(joinNames(['A'])).toBe('A');
+    expect(joinNames(['A', 'B'])).toBe('A and B');
+    expect(joinNames(['A', 'B', 'C'])).toBe('A, B and C');
+    expect(joinNames(['A', 'B', 'C', 'D', 'E'])).toBe('A, B, C and 2 more');
+    expect(joinNames(['A', 'B', 'C'], 2)).toBe('A, B and 1 more');
   });
 });

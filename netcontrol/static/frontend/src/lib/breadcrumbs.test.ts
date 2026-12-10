@@ -67,6 +67,15 @@ describe('breadcrumbTrail', () => {
       { label: 'Monitoring', to: '/monitoring' },
       { label: 'Availability & SLA' },
     ]);
+    expect(breadcrumbTrail('/monitoring/availability/integrations')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Availability & SLA' },
+    ]);
+    // A sub-tab of Alerts, not an alert's detail page.
+    expect(breadcrumbTrail('/monitoring/alerts/vendor')).toEqual([
+      { label: 'Monitoring', to: '/monitoring' },
+      { label: 'Alerts' },
+    ]);
     expect(breadcrumbTrail('/monitoring/services/probes')).toEqual([
       { label: 'Monitoring', to: '/monitoring' },
       { label: 'Services' },

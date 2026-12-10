@@ -134,7 +134,7 @@ export function checkTiles(checks: DashboardChecks | undefined): CheckTile[] {
     tiles.push(
       tile(
         'sla',
-        'Hosts breaching SLA',
+        'Devices breaching SLA',
         sla.breach,
         problemTone(sla.breach, sla.warn),
         countsText([

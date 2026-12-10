@@ -575,7 +575,10 @@ async def record_snapshot_states(
             )
     for change in expiries:
         LOGGER.info(
-            "topology availability: %s certificate %s (was %s)", dedup_key(change), change["new_tier"], change["old_tier"]
+            "topology availability: %s certificate %s (was %s)",
+            dedup_key(change),
+            change["new_tier"],
+            change["old_tier"],
         )
         if index and index.match(change):
             muted += 1
@@ -622,8 +625,10 @@ async def mute_entities(mute: dict) -> int:
     every entity of its source the mutes now cover (the tracker's ``topo:``
     alerts, the security event alerts of a muted device's source and, for
     Meraki, the open Meraki alerts of those devices and networks; the open
-    vendor feed alerts of the entities and sites they cover). Returns how
-    many monitoring alerts were acknowledged."""
+    vendor feed alerts of the entities and sites they cover). Only the
+    mute's ``provider`` and ``org_ref`` are read, so after several mutes of
+    one source a single call covers them all. Returns how many monitoring
+    alerts were acknowledged."""
     provider, org_ref = str(mute["provider"]), int(mute["org_ref"])
     index = await db.load_topology_mute_index(provider, org_ref)
     acknowledged = 0

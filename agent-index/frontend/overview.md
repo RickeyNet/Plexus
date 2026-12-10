@@ -83,7 +83,9 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
 - Tabbed pages use one route with optional segments: `/compliance/:tab?`, `/monitoring/:tab?/:sub?`.
 - A detail page inside a tabbed section (`/monitoring/alerts/:alertId`, `AlertDetail`) is its own route; its static
   prefix outranks the tab route. Add its path pattern to `DETAIL_ROUTES` in `lib/pageLoaders.ts` (early load) and
-  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has.
+  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has. A sub-tab under the same
+  prefix (`/monitoring/alerts/vendor`) needs a static route of its own (`ALERT_VIEW_PATHS` in `monitoringTabs.ts`,
+  mapped in `App.tsx`) to outrank the `:alertId` route, and the detail patterns match numeric ids only.
 - Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`, or
   `<PathRedirect to="/new/tab" />` (`components/PathRedirect.tsx`) to keep the old link's query string and hash
   (the Monitoring views that became sub-tabs: `MOVED_MONITORING_PATHS` in `pages/Monitoring/monitoringTabs.ts`);
@@ -102,9 +104,11 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
 - Sub-tabs: parent passes `nested: ['configure']`; the child calls `usePathTab('/monitoring/configure', …)`
   and renders `<TabBar size="sm">`. Examples: Monitoring Configure, Network Tools Traffic, Configuration Backups, Settings.
   The default tab may be nested (Monitoring Devices: `/monitoring` shows its first sub-tab, `/monitoring/devices/<sub>`
-  the others; a sub-tab resolver on a path outside its base leaves the URL to the page). Monitoring's Devices, Events
-  and Availability & SLA share `MonitoringSubTabs` (sub-tab row, one-line description, lazy panels; lists in
-  `monitoringTabs.ts`).
+  the others; a sub-tab resolver on a path outside its base leaves the URL to the page). Monitoring's Devices, Alerts,
+  Events and Availability & SLA share `MonitoringSubTabs` (sub-tab row, one-line description, lazy panels; lists in
+  `monitoringTabs.ts`). An old URL a query or hash must reroute (the integrations once at
+  `/monitoring/availability?source=...`) is sent on by the parent view (`legacyIntegrationsLink` in
+  `pages/Dashboard/sourceHealth.ts`, rendered as `<Navigate replace>` in `AvailabilityViewsTab`).
 - Non-navigation toggles (list/canvas, open/resolved) are `<SegmentedControl>` + local state, not tabs.
 
 ## Permissions and feature gating (UI side only; the server enforces)

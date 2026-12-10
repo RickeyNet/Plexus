@@ -1,6 +1,6 @@
 # SLA Monitoring - Usage Guide
 
-Plexus reports uptime, latency, jitter and packet loss for every inventory host
+Plexus reports uptime, latency, jitter and packet loss for every inventory device
 it polls (**Monitoring > Availability & SLA > SLA**, path
 `/monitoring/availability/sla`; the old `/monitoring/sla` still opens it)
 and checks them against SLA targets you
@@ -58,7 +58,7 @@ Define targets under **Monitoring, Configure, SLA Targets**:
 | Target | the value the SLA promises |
 | Warning | the threshold between *warning* and *breach* |
 | Window (days) | the period the target is measured over, 1 to 365 (default 30) |
-| Scope | one host, a group (its hosts and the hosts of all of its sub-groups) or global (every host) |
+| Scope | **Device** (one device), **Group** (its devices and the devices of all of its sub-groups), **Global (all devices)** or **Integration** (see [Targets on integrations](#targets-on-integrations)) |
 
 Uptime is higher-is-better; latency, jitter and packet loss are
 lower-is-better:
@@ -96,27 +96,28 @@ recorded.
 An administrator can run a pass at once with **Evaluate Now** on the SLA
 Targets tab (`POST /api/sla/evaluate`), for example after adding a target.
 
-**Availability & SLA > SLA** shows a compliance strip (hosts per worst target status), a
-status badge per host and, in the host detail, each target's value, status and
+**Availability & SLA > SLA** shows a compliance strip (devices per worst target status), a
+status badge per device under **Device SLAs** and, in the device detail, each target's value, status and
 recent status changes.
 
-## Targets of integration entities
+## Targets on integrations
 
-A target can also apply to the entities that integrations collect (the
-devices, uplinks and tunnels of **Monitoring > Availability > Integrations
-and cloud**) instead of inventory hosts: give it a `provider` (`opnsense`,
-`meraki`, `cato`, ...) and optionally `org_ref` (one source), `entity_type`
-(`uplink`, `tunnel`, `device`...) and `entity_id` (one entity). In the
-target form, choose the scope **Integration**, then the integration and what
-it applies to (everything it tracks, or one entity type); narrowing to one
-source or one entity is done through the API. It is evaluated in the same
+A target can also apply to what integrations collect (the devices, uplinks
+and tunnels of **Monitoring > Availability & SLA > Integrations**) instead
+of inventory devices: give it a `provider` (`opnsense`, `meraki`, `cato`,
+...) and optionally `org_ref` (one source), `entity_type` (`uplink`,
+`tunnel`, `device`...) and `entity_id` (one of them). In the target form,
+choose the scope **Integration**, then the integration and what it applies
+to (everything it tracks, or one type); the list of targets shows it as,
+for example, `Integration: Cato, everything it tracks`. Narrowing to one
+source or one item is done through the API. It is evaluated in the same
 pass, with the same metrics and the same met / warn / breach rule:
 
-- `uptime`: the entity's time-weighted uptime over the window, as the
+- `uptime`: its time-weighted uptime over the window, as the
   availability page computes it (degraded counts as available, unknown time
   is left out);
 - `latency`, `jitter`, `packet_loss`: the mean of what the vendor reported
-  for the entity in the window. Only some entities report them:
+  for it in the window. Only some report them:
   - **OPNsense gateways**: dpinger RTT, RTT deviation as jitter, and loss
     (a gateway with 100 % loss reports loss only), one sample per
     collection;
@@ -134,31 +135,31 @@ pass, with the same metrics and the same met / warn / breach rule:
     tunnel and 20-minute window of `appliance/vpn/stats` (the worst of its
     uplink pairs), read the same way.
 
-  Every other entity is *no data* for these metrics: AWS VPN and Direct
+  Everything else is *no data* for these metrics: AWS VPN and Direct
   Connect connections and Azure gateway connections and ExpressRoute
   circuits report traffic only (their vendors publish no latency, jitter or
   loss for them; a synthetic probe across the tunnel, see
   [Service monitoring](service-monitoring.md), measures one), and FMC,
-  Panorama, Appgate and GCP entities report none. See
+  Panorama, Appgate and GCP report none. See
   [Meraki](meraki-topology.md#uplink-loss-and-latency),
   [Meraki AutoVPN](meraki-topology.md#autovpn-loss-latency-jitter-and-traffic) and
   [Cato](cato-topology.md#wan-link-rtt-jitter-and-loss) for what is read.
 
-Each collection stores one raw sample per entity that reported a value
+Each collection stores one raw sample per item that reported a value
 (`topology_entity_metrics`, kept for `retention_days`; for a Meraki uplink
 or AutoVPN tunnel, a Cato link, an AWS VPN or Direct Connect connection or
 an Azure gateway connection or circuit one per bucket of the vendor's
 history, at the bucket's end time, each bucket once) and adds it to that
-entity's row of the day (`topology_entity_metric_daily`: count, sum, sum of
+item's row of the day (`topology_entity_metric_daily`: count, sum, sum of
 squares, min, max; kept for `sla_retention_days`, default 400), so a window
 longer than the raw retention is read from the daily rows (whole UTC days;
 the partial first day comes from the raw samples while they are kept).
 
 Results go to `topology_sla_target_status` and its history. A status that
 gets worse (to warning, or to breach) raises an `sla_breach` alert once, on
-the entity's inventory host when it has one, else straight to the
+its inventory device when it has one, else straight to the
 notification channels; it is not raised again while the status stays the
-same. A muted entity (see [Muting](meraki-topology.md#muting)) is evaluated
+same. What is muted (see [Muting](meraki-topology.md#muting)) is evaluated
 and recorded but raises nothing. Host alert suppressions do not apply to
 these targets.
 

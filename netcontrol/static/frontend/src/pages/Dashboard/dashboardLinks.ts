@@ -13,7 +13,8 @@ export { countNoun } from './helpers';
 // filter selected (only the Dashboard's own data reproduces those sets);
 // the panels read the same parameters back through the parsers below, so
 // a link and its destination cannot drift. Integration counts go to
-// Monitoring -> Availability (topologyAvailabilityLink in sourceHealth.ts).
+// Monitoring -> Availability & SLA -> Integrations (topologyAvailabilityLink
+// in sourceHealth.ts).
 // Pure, so it is unit tested (dashboardLinks.test.ts).
 
 /** Devices panel health filter (tiles and table): `?devices=<bucket>`. */
@@ -75,6 +76,11 @@ function dashboardLink(params: Record<string, string | null | undefined>, anchor
   for (const [k, v] of Object.entries(params)) if (v) search.set(k, v);
   const query = search.toString();
   return `/${query ? `?${query}` : ''}#${anchor}`;
+}
+
+/** A Dashboard panel by its anchor (ISSUE_ANCHORS), unfiltered: how another page links to it. */
+export function dashboardAnchorLink(anchor: string): string {
+  return dashboardLink({}, anchor);
 }
 
 /** The Devices panel, filtered to a bucket and / or a group (every device when both are absent). */

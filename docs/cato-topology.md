@@ -590,7 +590,7 @@ deep: what a vSocket does with the tunnel past its LAN interface is Cato's.
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: Sockets and IPsec sites (devices), sites (from their connectivity status: connected is up, degraded is degraded, disconnected is down), Socket WAN uplinks and the Socket and IPsec site tunnels. Remote users, PoPs and the Cato Cloud are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 Between collections, the account's events feed raises site and link disconnects (and HA, Socket fail-over and last-mile quality events) within about a minute, and stores its IPS events as security events: see [Cato alerts](cato-alerts.md). A site or link down is not notified twice by the two.
 
@@ -640,7 +640,7 @@ traffic (and its RTT, jitter and loss, if Cato reports any for an IPsec
 tunnel: no Socket measures it) is stored for the tunnel. The newest bucket
 shows in the WAN link's details (*Loss / RTT / jitter*) and the IPsec
 tunnel's (*Loss / RTT / jitter / traffic*), the history and the average
-traffic in **Monitoring > Availability > Integrations and cloud**. A
+traffic in **Monitoring > Availability & SLA > Integrations**. A
 refused query is one collection warning: Plexus retries once without
 `interfaceInfo` and `ipsecInfo` (Socket links matched by name, IPsec
 tunnels only when the site has one) and stops at a second refusal. That

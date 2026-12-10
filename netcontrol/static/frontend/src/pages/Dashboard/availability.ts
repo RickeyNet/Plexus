@@ -43,9 +43,9 @@ function behindKey(d: DeviceHealth): string {
   return d.hostname || d.ip_address || '';
 }
 
-/** Display name of a device: hostname, else address, else "Host <id>". */
+/** Display name of a device: hostname, else address, else "Device <id>". */
 export function deviceName(d: DeviceHealth): string {
-  return d.hostname || d.ip_address || `Host ${d.host_id ?? '?'}`;
+  return d.hostname || d.ip_address || `Device ${d.host_id ?? '?'}`;
 }
 
 /**

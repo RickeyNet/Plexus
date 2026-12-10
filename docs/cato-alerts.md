@@ -141,7 +141,7 @@ topology availability tracker:
   alerts: they are stored as **Muted** and not raised; creating a mute
   acknowledges the open ones.
 
-The alerts are listed under **Monitoring > Availability > Cato alerts**, with
+The alerts are listed under **Monitoring > Alerts > Vendor alerts > Cato alerts**, with
 the event sub-type and how Plexus alerted.
 
 ## IPS events

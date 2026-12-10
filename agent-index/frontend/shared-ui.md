@@ -33,6 +33,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `SeverityBadge` / `StatusBadge` | Badge coloured by `severityTone` / `statusTone` (`kind: 'run'\|'compliance'`). `severity` / `status` |
 | `StatTile` + `StatGrid` | KPI tile (`label`, `value`, `hint`, `tone`, `icon`, `compact`, `onClick`) in an auto-fit grid (`compact`, `minTileWidth`) |
 | `SummaryStrip` | Compact counters above a list. `items: {label,value,hint?,tone?}[]` |
+| `IssueList` | The rows of what is wrong right now (`Issue[]` from `pages/Dashboard/criticalIssues.ts`): count, label, the first few names, an action that scrolls to an anchor or navigates. The Dashboard's Needs attention and Monitoring > Alerts' Right now |
 | `ProgressBar` | Progress / share meter. `value` (0-100 or null), `tone`, `size`, `label` |
 | `TagChips` / `TagChip` | Read-only tag chips. `tags`, `max` / `color`, `children` |
 | `GitOwnedBadge` | "Git: source @ commit" pill. `record: GitOwnership` |
@@ -69,7 +70,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `JobStreamModal` | Live job log over WebSocket. `isOpen`, `onClose`, `title`, `wsPath`, `parseLine?`, `onComplete?(status)` |
 | `ImportDialog` | Bulk CSV/YAML/JSON import with preview (Inventory, IPAM). `types`, `onClose` |
 | `CredentialDeleteDialog` | Delete a credential after showing its usage. `credential`, `service?`, `onDelete`, `onDeleted?`, `onClose` |
-| `MuteEntityModal` | Mute an integration entity or site. `target`, `onClose` |
+| `MuteEntityModal` | Mute an integration entity or site (`target`), or several entities in one bulk request (`targets`). `onClose`, `onMuted?` |
 | `ApprovalSection` | Four-eyes approval block (status, approver comment, approve/reject). `status`, `canApprove`, `onApprove`, `onReject`, `busyAction` … |
 | `ChangePasswordModal`, `EditProfileModal` | Account dialogs (user menu / forced password change) |
 | `useAddSource()` (`AddSourceProvider-context.ts`) | `{available, open}` for the app-wide Add source dialog |
@@ -128,7 +129,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | Module | Exports to reuse |
 |---|---|
 | `datetime.ts` | `parseBackendDate` (naive backend times are UTC), `formatBackendDateTime` (to the minute), `formatBackendTimestamp`, `formatBackendDate`, `formatBackendTime`, `formatRelativeTime(value, now?)` ("45m ago", "in 2h 15m"), `toLocalInputValue`/`localInputToIso` (datetime-local inputs), `formatInterval(seconds)`, `formatClock` |
-| `formatCount.ts` | `formatCount` (thousands separators, huge counts in E notation), `countLabel(n, one, many)` |
+| `formatCount.ts` | `formatCount` (thousands separators, huge counts in E notation), `countLabel(n, one, many)`, `joinNames(names, max?)` ("A, B, C and 4 more") |
 | `cve.ts` | `cveUrl(id)` (the CVE's cve.org record, `''` for anything else) |
 | `severity.ts` | `Tone` type, `toneColor`, `severityTone`, `severityRank`, `normalizeSeverity`, `statusTone`, `complianceStatusTone`, `utilizationTone` |
 | `tabGating.ts` | `visibleTabs(tabs, auth)`, `canUseFeature(f, auth)`, `canWriteFeature(f, auth)`, `resolveTab` |
@@ -137,6 +138,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `serverFieldErrors.ts` | `serverFieldErrors(err)`, `pickFieldErrors(err, mapping)` |
 | `recordSave.ts` | `runSave(save, nameField, setFailure, onClose, handle?)`: catalogue dialog save with 409 -> name taken |
 | `selection.ts` | `chosenOrFirst(chosen, items)`: select default derived in render, not copied into state |
+| `rowSelection.ts` | `useRowSelection(listedKeys)`: checkbox selection of a filtered table, narrowed in render to the rows listed (`selected`, `header` none/some/all, `toggle`, `toggleAll`, `clear`). Use it for a new selectable table |
 | `numberInput.ts` | `parseBoundedInt`, `parseFiniteNumber` |
 | `ipNetwork.ts` | `parseIpNetwork`, `networkContains`, `networksOverlap`, `compareIpText` |
 | `json.ts` | `parseJsonArray`, `parseJsonObject` (never throw) |

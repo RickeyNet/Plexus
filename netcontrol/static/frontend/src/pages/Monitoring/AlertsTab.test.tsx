@@ -12,6 +12,7 @@ import {
   ackAllMatchingMessage,
   alertMatchFilter,
   alertsAckParam,
+  alertsEmptyState,
   alertsFilter,
   alertsSourceLink,
   defaultAlertsAck,
@@ -38,9 +39,32 @@ const state = vi.hoisted(() => ({
   confirm: vi.fn(),
   alert: vi.fn(),
   ackMatching: vi.fn(),
+  emptyAction: null as unknown,
+  paramSets: [] as [string, unknown][],
 }));
 
 vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
+// Records what the URL filters are set to (a server render navigates nowhere).
+vi.mock('@/lib/useLinkedParam', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/lib/useLinkedParam')>();
+  return {
+    ...real,
+    useParamFilter: ((name: string, parse: (v: string | null) => unknown) => {
+      const [value] = real.useParamFilter(name, parse);
+      return [value, (next: unknown) => state.paramSets.push([name, next])];
+    }) as typeof real.useParamFilter,
+  };
+});
+// Keeps the empty state's action, so a test can press it.
+vi.mock('@/components/EmptyState', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@/components/EmptyState')>();
+  return {
+    EmptyState: (props: Parameters<typeof real.EmptyState>[0]) => {
+      state.emptyAction = props.action;
+      return real.EmptyState(props);
+    },
+  };
+});
 vi.mock('@/components/Pager', () => ({
   Pager: (props: Record<string, unknown>) => {
     state.pager = props;
@@ -114,6 +138,61 @@ beforeEach(() => {
   state.confirm.mockReset().mockResolvedValue(true);
   state.alert.mockReset();
   state.ackMatching.mockReset().mockResolvedValue({ ok: true, acknowledged: 449 });
+  state.emptyAction = null;
+  state.paramSets = [];
+});
+
+describe('AlertsTab with nothing to list', () => {
+  beforeEach(() => {
+    state.alerts = [];
+    state.total = 0;
+  });
+
+  it('says no alert is unacknowledged, and offers the acknowledged ones', () => {
+    const html = render();
+    expect(html).toContain('<div class="empty-state-message">No unacknowledged alerts.</div>');
+    expect(html).toContain('Acknowledged alerts are not listed here, even while their condition lasts.');
+    expect(html).toContain('>Show acknowledged alerts</button>');
+    // The button switches the Acknowledgement filter to Acknowledged.
+    (state.emptyAction as { props: { onClick: () => void } }).props.onClick();
+    expect(state.paramSets).toEqual([['ack', 'ack']]);
+  });
+
+  it('keeps the other messages, without the button, once a filter is set', () => {
+    for (const url of [
+      '/monitoring/alerts?ack=ack',
+      '/monitoring/alerts?ack=all',
+      '/monitoring/alerts?severity=critical',
+      '/monitoring/alerts?host=7&ack=open',
+    ]) {
+      const html = render(url);
+      expect(html).toContain('<div class="empty-state-message">No alerts</div>');
+      expect(html).not.toContain('Show acknowledged alerts');
+    }
+    expect(render('/monitoring/alerts?q=edge')).toContain('No alert matches the search and filters.');
+    expect(render('/monitoring/alerts?source=cato')).toContain('No alert matches the search and filters.');
+    expect(render('/monitoring/alerts?churn=1')).toContain('No route churn alerts.');
+  });
+
+  it('words the empty list from the filters', () => {
+    const none = { ackFilter: 'open' as const, severity: '', search: '', source: '', routeChurnOnly: false, hostId: null };
+    expect(alertsEmptyState(none)).toEqual({ message: 'No unacknowledged alerts.', showAcknowledged: true });
+    expect(alertsEmptyState({ ...none, ackFilter: 'all' })).toEqual({ message: 'No alerts', showAcknowledged: false });
+    expect(alertsEmptyState({ ...none, hostId: 7 }).showAcknowledged).toBe(false);
+    expect(alertsEmptyState({ ...none, search: 'edge' }).message).toBe('No alert matches the search and filters.');
+  });
+});
+
+describe('AlertsTab escalation badge', () => {
+  it('prints no stray 0 for an alert the server sends as not escalated', () => {
+    state.alerts = [{ ...ALERT, escalated: 0 }];
+    const html = render();
+    expect(html).not.toContain('Escalated');
+    // The 0 is not rendered as text next to the alert's name and type.
+    expect(html).not.toMatch(/>0</);
+    state.alerts = [{ ...ALERT, escalated: 1 }];
+    expect(render()).toContain('Escalated');
+  });
 });
 
 describe('AlertsTab', () => {
@@ -199,7 +278,7 @@ describe('AlertsTab', () => {
   it('opened on one host (?host=7): asks for its alerts, acknowledged ones too, and names it', () => {
     const html = render(hostAlertsLink(7));
     expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, acknowledged: null, host_id: 7 });
-    expect(html).toContain('Host: edge-rtr-02.example.com');
+    expect(html).toContain('Device: edge-rtr-02.example.com');
     expect(monitoringAlertsPath({ host_id: 7, acknowledged: null })).toBe('/monitoring/alerts?host_id=7&with_total=true');
     // An explicit ?ack= wins over the host's default.
     render('/monitoring/alerts?host=7&ack=open');

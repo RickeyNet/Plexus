@@ -46,6 +46,7 @@
 - `IdleTimeoutWatcher.tsx`: exports IdleTimeoutWatcher
 - `ImportDialog.tsx`: Bulk import dialog shared by the Inventory and IPAM pages: pick the type, upload or paste CSV / YAML / JSON, preview what each row would do…
 - `InterfaceAddressesTable.tsx`: The "IP addresses" table of a device: every address its interfaces carry (from the newest stored running configuration), with its VRF, role…
+- `IssueList.tsx`: The rows of what is wrong right now: one button per issue that names what is affected and goes to where the detail is.
 - `JobStreamModal.tsx`: Live log of a background job streamed over a WebSocket.
 - `LoadingState.tsx`: The one loading indicator: the `.backup-spinner` plus muted text, in `.loading` (block) or `.loading-inline`.
 - `Menu.tsx`: exports Menu, KebabMenu, MenuItem, MenuCheckboxItem, MenuSeparator

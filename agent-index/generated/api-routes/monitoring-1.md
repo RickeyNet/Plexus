@@ -90,6 +90,8 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/sla/summary` → `sla_summary` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/sla/targets` → `sla_targets_list` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/admin/monitoring/run-now` → `admin_run_monitoring_now` (admin_router) · deps: `require_admin`
+- `POST /api/availability/topology/mutes/bulk-delete` → `bulk_delete_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/availability/topology/mutes/bulk` → `bulk_create_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/availability/topology/mutes` → `create_topology_mute_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`

@@ -88,7 +88,8 @@ export function breadcrumbTrail(pathname: string): Crumb[] {
   if (!label && pathname.startsWith('/devices/')) {
     return [{ label: 'Inventory', to: '/inventory' }, { label: 'Device Detail' }];
   }
-  if (!label && /^\/monitoring\/alerts\/[^/]+$/.test(pathname)) {
+  // An alert id is a number; /monitoring/alerts/vendor is a sub-tab of Alerts.
+  if (!label && /^\/monitoring\/alerts\/\d+$/.test(pathname)) {
     return [
       { label: 'Monitoring', to: '/monitoring' },
       { label: 'Alerts', to: '/monitoring/alerts' },

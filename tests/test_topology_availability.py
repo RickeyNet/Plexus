@@ -627,6 +627,8 @@ async def test_summary_marks_muted_and_excludes_it_from_totals():
         "reason": "not installed",
         "created_by": "admin",
         "created_at": mute["created_at"],
+        "through_device": False,
+        "device_name": "",
     }
     assert by_id["gw-2"]["muted"] is False and by_id["gw-2"]["mute"] is None
     assert summary["down"] == 0 and summary["up"] == 1 and summary["muted"] == 1
@@ -640,6 +642,77 @@ async def test_summary_marks_muted_and_excludes_it_from_totals():
     summary = await db_module.get_topology_availability_summary("appgate", 40, days=4, now=T1)
     gw = next(e for e in summary["entities"] if e["entity_id"] == "gw-1")
     assert gw["mute"]["id"] == site_mute["id"] and gw["mute"]["scope"] == "site" and gw["mute"]["site"] == "Branch-12"
+    assert gw["mute"]["through_device"] is False
+
+
+async def test_summary_says_when_a_mute_comes_through_the_device():
+    db = await db_module.get_db()
+    try:
+        await db.execute("INSERT INTO inventory_groups (id, name) VALUES (947, 'Branches')")
+        await db.execute(
+            "INSERT INTO hosts (id, group_id, hostname, ip_address, device_type) "
+            "VALUES (9471, 947, 'hub-mx.example.com', '192.0.2.47', 'meraki')"
+        )
+        await db.commit()
+    finally:
+        await db.close()
+    device = {"entity_type": "device", "entity_id": "d:Q2XX-AAAA-0001", "name": "Branch MX", "state": "down"}
+    tunnel = {
+        "entity_type": "tunnel",
+        "entity_id": "vpn:d:Q2XX-AAAA-0002>d:Q2XX-AAAA-0001",
+        "name": "Hub MX - Branch MX",
+        "state": "down",
+        "host_id": 9471,
+        "meta": {"kind": "vpn", "a": "d:Q2XX-AAAA-0002", "b": "d:Q2XX-AAAA-0001"},
+    }
+    await db_module.apply_topology_entity_states("meraki", 47, [device, tunnel], now=T0)
+    mute = await db_module.create_topology_mute(
+        "meraki", 47, "entity", entity_type="device", entity_id=device["entity_id"], reason="r", created_by="a"
+    )
+
+    async def mutes(**filters) -> dict[str, dict]:
+        summary = await db_module.get_topology_availability_summary("meraki", 47, days=4, now=T1, **filters)
+        return {e["entity_type"]: e["mute"] for e in summary["entities"]}
+
+    # The tunnel is muted by its device's mute: unmuting it there unmutes the device.
+    both = await mutes()
+    assert both["tunnel"]["id"] == both["device"]["id"] == mute["id"]
+    assert (both["tunnel"]["through_device"], both["tunnel"]["device_name"]) == (True, "Branch MX")
+    assert (both["device"]["through_device"], both["device"]["device_name"]) == (False, "")
+    # The device is named when the type filter leaves it out of the list too.
+    assert (await mutes(entity_type="tunnel"))["tunnel"]["device_name"] == "Branch MX"
+    # An account that may not see the device is not told its name.
+    scoped = await mutes(host_ids=[9471])
+    assert list(scoped) == ["tunnel"]
+    assert (scoped["tunnel"]["through_device"], scoped["tunnel"]["device_name"]) == (True, "")
+
+
+async def test_outages_say_muted_and_can_leave_them_out_before_the_limit():
+    def gateway(n: int, state: str, site: str) -> dict:
+        return {"entity_type": "device", "entity_id": f"gw-{n}", "name": f"Gateway {n}", "state": state, "site": site}
+
+    sites = {1: "Branch-12", 2: "Branch-14", 3: "Hub"}
+    # gw-3 is down from the start; gw-1 and gw-2 go down a day later.
+    await db_module.apply_topology_entity_states(
+        "appgate", 41, [gateway(n, "down" if n == 3 else "up", sites[n]) for n in sites], now=T0
+    )
+    await db_module.apply_topology_entity_states("appgate", 41, [gateway(n, "down", sites[n]) for n in sites], now=T1)
+    await db_module.create_topology_mute(
+        "appgate", 41, "entity", entity_type="device", entity_id="gw-1", reason="r", created_by="a"
+    )
+    await db_module.create_topology_mute("appgate", 41, "site", site="Branch-14", reason="r", created_by="a")
+    every = await db_module.get_topology_outages("appgate", 41, days=4, now=T2)
+    assert {o["entity_id"]: (o["started_at"], o["muted"]) for o in every} == {
+        "gw-1": (T1, True),
+        "gw-2": (T1, True),
+        "gw-3": (T0, False),
+    }
+    # The muted outages are the newest: they fill a limit of two...
+    newest = await db_module.get_topology_outages("appgate", 41, days=4, limit=2, now=T2)
+    assert {o["entity_id"] for o in newest} == {"gw-1", "gw-2"}
+    # ...unless they are left out first.
+    left = await db_module.get_topology_outages("appgate", 41, days=4, limit=2, now=T2, include_muted=False)
+    assert [(o["entity_id"], o["muted"]) for o in left] == [("gw-3", False)]
 
 
 # ── Removal ──────────────────────────────────────────────────────────────────
@@ -887,7 +960,29 @@ def test_api_validates_parameters(api):
     assert client.get("/api/availability/topology/summary?entity_type=service").status_code == 200
     assert client.get("/api/availability/topology/summary?days=0").status_code == 422
     assert client.get("/api/availability/topology/outages?limit=0").status_code == 422
+    assert client.get("/api/availability/topology/outages?include_muted=maybe").status_code == 422
     assert client.get("/api/availability/topology/transitions?days=366").status_code == 422
+
+
+def test_api_outages_mark_muted_entities_and_can_leave_them_out(api):
+    client, headers = api
+    assert client.post("/api/sources/sample?provider=cato", headers=headers).status_code == 201
+    url = "/api/availability/topology/outages?provider=cato"
+    outages = client.get(url).json()["outages"]
+    assert len(outages) >= 2 and not any(o["muted"] for o in outages)
+    first = outages[0]
+    target = {k: first[k] for k in ("provider", "org_ref", "entity_type", "entity_id")}
+    resp = client.post(
+        "/api/availability/topology/mutes/bulk", json={"reason": "expected down", "entities": [target]}, headers=headers
+    )
+    assert resp.status_code == 201, resp.text
+    marked = client.get(url).json()["outages"]
+    key = (first["entity_type"], first["entity_id"])
+    assert {o["muted"] for o in marked if (o["entity_type"], o["entity_id"]) == key} == {True}
+    unmuted = [o for o in marked if not o["muted"]]
+    assert unmuted and len(unmuted) < len(marked)
+    assert client.get(f"{url}&include_muted=false").json()["outages"] == unmuted
+    assert client.get(f"{url}&include_muted=false&limit=1").json()["outages"] == unmuted[:1]
 
 
 # ── Metrics and SLA targets of topology entities ─────────────────────────────

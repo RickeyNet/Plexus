@@ -14,9 +14,9 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/jobs-and-playbooks.md` | 18.0 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
 | `agent-index/backend/monitoring.md` | 17.3 | [backend-monitoring](backend-monitoring.md) |
 | `agent-index/backend/other-subsystems.md` | 14.5 | [backend-other-subsystems](backend-other-subsystems.md) |
-| `agent-index/conventions.md` | 10.4 | [conventions](conventions.md) |
-| `agent-index/frontend/overview.md` | 17.3 | [frontend-overview](frontend-overview.md) |
-| `agent-index/frontend/shared-ui.md` | 16.5 | [frontend-shared-ui](frontend-shared-ui.md) |
+| `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |
+| `agent-index/frontend/overview.md` | 17.8 | [frontend-overview](frontend-overview.md) |
+| `agent-index/frontend/shared-ui.md` | 17.1 | [frontend-shared-ui](frontend-shared-ui.md) |
 | `agent-index/known-issues.md` | 5.0 | [known-issues](known-issues.md) |
 | `agent-index/operations.md` | 16.4 | [operations](operations.md) |
 | `agent-index/testing-and-ci.md` | 19.0 | [testing-and-ci](testing-and-ci.md) |

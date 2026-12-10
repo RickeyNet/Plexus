@@ -23,7 +23,7 @@ import { formatMinutes, slaStatusBadge } from './helpers';
 type SubTab = 'hosts' | 'trends';
 
 const SUB_TABS: { key: SubTab; label: string }[] = [
-  { key: 'hosts', label: 'Host SLAs' },
+  { key: 'hosts', label: 'Device SLAs' },
   { key: 'trends', label: 'Trends' },
 ];
 
@@ -65,8 +65,8 @@ export function SlaTab() {
         <>
           <input
             className="form-input"
-            placeholder="Search hosts…"
-            aria-label="Search hosts"
+            placeholder="Search devices…"
+            aria-label="Search devices"
             value={hostQuery}
             onChange={(e) => setHostQuery(e.target.value)}
           />
@@ -118,7 +118,7 @@ function SlaComplianceStrip({ compliance }: { compliance?: SlaComplianceCounts }
         </div>
       ))}
       <div className="text-muted" style={{ fontSize: '0.85em', marginLeft: 'auto' }}>
-        {compliance.hosts} host{compliance.hosts === 1 ? '' : 's'} with targets, evaluated {formatBackendDateTime(compliance.evaluated_at)}
+        {compliance.hosts} device{compliance.hosts === 1 ? '' : 's'} with targets, evaluated {formatBackendDateTime(compliance.evaluated_at)}
       </div>
     </div>
   );
@@ -191,7 +191,7 @@ function SlaHostsList({
     <DataTable>
       <thead>
         <tr>
-          <th>Host</th>
+          <th>Device</th>
           <th>Uptime</th>
           <th>Latency</th>
           <th>Jitter</th>
@@ -263,7 +263,7 @@ function SlaTrends({ summary, days }: { summary?: { hosts: SlaHostSummary[] }; d
   return (
     <div className="stack stack-sm">
       <div className="toolbar">
-        <label className="text-muted" htmlFor={`${fid}-host`}>Host:</label>
+        <label className="text-muted" htmlFor={`${fid}-host`}>Device:</label>
         <select
           id={`${fid}-host`}
           className="form-select"
@@ -272,7 +272,7 @@ function SlaTrends({ summary, days }: { summary?: { hosts: SlaHostSummary[] }; d
         >
           {hosts.map((h) => (
             <option key={h.host_id} value={h.host_id}>
-              {h.hostname || `Host #${h.host_id}`}{h.ip_address ? ` (${h.ip_address})` : ''}
+              {h.hostname || `Device #${h.host_id}`}{h.ip_address ? ` (${h.ip_address})` : ''}
             </option>
           ))}
         </select>
@@ -358,7 +358,7 @@ function SlaChart({
 function SlaHostDetailModal({ hostId, days, onClose }: { hostId: number; days: number; onClose: () => void }) {
   const detail = useSlaHostDetail(hostId, days);
   return (
-    <Modal isOpen onClose={onClose} title={`SLA Detail: ${detail.data?.hostname ?? `Host #${hostId}`}`} size="medium">
+    <Modal isOpen onClose={onClose} title={`SLA Detail: ${detail.data?.hostname ?? `Device #${hostId}`}`} size="medium">
       {detail.error && !detail.data ? (
         <QueryError what="SLA detail" query={detail} />
       ) : (
@@ -367,7 +367,7 @@ function SlaHostDetailModal({ hostId, days, onClose }: { hostId: number; days: n
       {detail.data && (
         <div className="stack">
           <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', fontSize: '0.9em' }}>
-            <div><span className="text-muted">Host:</span> <strong>{detail.data.hostname}</strong></div>
+            <div><span className="text-muted">Device:</span> <strong>{detail.data.hostname}</strong></div>
             <div><span className="text-muted">IP:</span> {detail.data.ip_address}</div>
             <div><span className="text-muted">Type:</span> {detail.data.device_type ?? '-'}</div>
             <div><span className="text-muted">Period:</span> {detail.data.period_days} days</div>

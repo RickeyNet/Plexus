@@ -17,6 +17,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `ipam.test.ts`
 - `meraki.test.ts`
 - `monitoringPollNow.test.ts`
+- `monitoringTopologyMutes.test.ts`: Tests of the topology mute API helpers: the outages query string and what a mute (single or bulk) refreshes.
 - `oneTimeTokens.test.tsx`
 - `plugins.test.ts`
 - `querySignal.test.ts`
@@ -85,6 +86,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `pollInterval.test.ts`
 - `queryClient.test.ts`
 - `routing.test.ts`
+- `rowSelection.test.ts`: Tests of the row selection rule: ticked AND listed, and the header checkbox state.
 - `secretsProviders.test.ts`
 - `selection.test.ts`
 - `serverFieldErrors.test.ts`
@@ -219,16 +221,20 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 - `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
 - `AlertFeedPanel.test.tsx`
+- `AlertsRightNow.test.tsx`: The Right now summary above the alert list of Monitoring > Alerts, rendered without a DOM: the Dashboard's monitoring rows of Needs attenti…
 - `AlertsTab.test.tsx`
 - `DevicesTab.test.tsx`
 - `Monitoring.test.tsx`
-- `MonitoringSubTabs.test.tsx`: The three Monitoring tabs that group views as sub-tabs (Devices, Events, Availability & SLA), rendered without a DOM at a URL; the views ar…
+- `MonitoringSubTabs.test.tsx`: The Monitoring tabs that group views as sub-tabs (Devices, Alerts, Events, Availability & SLA), rendered without a DOM at a URL; the views…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
 - `RulesTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
 - `SourceReadTimes.test.tsx`
+- `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select, the table tabs, the search…
+- `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
+- `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column and the Muted badge.
 - `alertFeed.test.ts`
 - `alertOrigin.test.ts`: alertOrigin: the "What raised it" line of the alert detail page.
 - `capacity.test.ts`
@@ -248,6 +254,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `services.test.ts`
 - `slaTargetScope.test.ts`
 - `syslogRules.test.ts`
+- `topologyEntities.test.ts`: Tests of the integrations panel helpers: row key, search, what a selection mutes or unmutes, the bulk limit note and the Outages empty text.
 - `topologyMetrics.test.ts`
 - `trapRules.test.ts`
 - `wireless.test.ts`

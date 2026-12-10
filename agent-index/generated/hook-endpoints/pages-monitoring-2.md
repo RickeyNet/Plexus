@@ -49,7 +49,9 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useTopologyAvailabilityOutages`: `GET /api/availability/topology/outages` → `netcontrol/routes/monitoring.py:topology_availability_outages_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
 - `useTopologyAvailabilityTransitions`: `GET /api/availability/topology/transitions` → `netcontrol/routes/monitoring.py:topology_availability_transitions_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
 - `useMuteTopologyEntity`: `POST /api/availability/topology/mutes` → `netcontrol/routes/monitoring.py:create_topology_mute_api` · used by `components/MuteEntityModal.tsx`
-- `useUnmuteTopologyEntity`: `DELETE /api/availability/topology/mutes/{muteId}` → `netcontrol/routes/monitoring.py:delete_topology_mute_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
+- `useUnmuteTopologyEntity`: `DELETE /api/availability/topology/mutes/{muteId}` → `netcontrol/routes/monitoring.py:delete_topology_mute_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
+- `useBulkMuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk` → `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` · used by `components/MuteEntityModal.tsx`
+- `useBulkUnmuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk-delete` → `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
 - `useCatoEgressFindings`: `GET /api/monitoring/cato-egress/findings` → `netcontrol/routes/cato_egress_check.py:list_cato_egress_findings_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
 - `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`

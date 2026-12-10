@@ -134,7 +134,10 @@ several things. Map the UI word here before grepping for it.
 | Software > Upgrades | IOS-XE upgrade campaigns: `netcontrol/routes/upgrades.py`, feature `upgrades` |
 | Path Mode (Topology) | path trace: `netcontrol/integrations/pathtrace/`, `pages/Topology/PathTracePanel.tsx` |
 | Network Tools | `pages/NetworkTools/`: MAC tracking, traffic analysis, reachability, summarize, AP planner (their old URLs redirect) |
-| Monitoring > Devices / Events / Availability & SLA (sub-tabs) | `pages/Monitoring/DeviceViewsTab.tsx` (`DevicesTab`, `WirelessTab`, `CertificatesTab`), `EventViewsTab.tsx` (Syslog & traps: `EventsTab`; Security (IDS): `SecurityTab`), `AvailabilityViewsTab.tsx` (`AvailabilityTab`, `SlaTab`); lists in `monitoringTabs.ts`, tab key `availability` |
+| Monitoring > Devices / Alerts / Events / Availability & SLA (sub-tabs) | `pages/Monitoring/DeviceViewsTab.tsx` (`DevicesTab`, `WirelessTab`, `CertificatesTab`), `AlertViewsTab.tsx` (Alerts: `AlertsRightNow` + `AlertsTab`; Vendor alerts: `VendorAlertsTab`, the feed and Cato check panels), `EventViewsTab.tsx` (Syslog & traps: `EventsTab`; Security (IDS): `SecurityTab`), `AvailabilityViewsTab.tsx` (Devices: `AvailabilityTab`; Integrations: `TopologyAvailabilityPanel`; SLA: `SlaTab`); lists in `monitoringTabs.ts`, tab key `availability` |
+| Right now (Monitoring > Alerts) / Needs attention (Dashboard) | `monitoringIssues` / `buildIssues` in `pages/Dashboard/criticalIssues.ts`, rows rendered by `components/IssueList.tsx` |
+| Device (on screen) / host (code) | `hosts` table, `host_id`; every inventory device is a host in the code and the API. On screen and in user docs say **device** |
+| A site, uplink, tunnel... an integration reports (on screen: its type, "integration items" at most) | "entity" in the code and API: `topology_entity_state`, `entity_type`, `entity_id`, `TopologyAvailabilityEntity`; on screen it is named by `entityTypeLabel`, never "entity" |
 | Settings > AI Access | MCP: `netcontrol/mcp/`, `netcontrol/routes/mcp_tokens.py` |
 | Devices, groups | tables `hosts`, `inventory_groups` |
 

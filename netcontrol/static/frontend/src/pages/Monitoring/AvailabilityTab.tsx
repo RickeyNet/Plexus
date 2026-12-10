@@ -16,30 +16,28 @@ import {
 } from '@/api/monitoring';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { statusTone, type Tone } from '@/lib/severity';
-import { CatoAlertsPanel } from './CatoAlertsPanel';
-import { CatoEgressPanel } from './CatoEgressPanel';
-import { CatoSharedHostPanel } from './CatoSharedHostPanel';
-import { MerakiAlertsPanel } from './MerakiAlertsPanel';
-import { AVAILABILITY_TABLE_MAX_HEIGHT, countTone, formatUptime, formatUptimePct } from './helpers';
-import { TopologyAvailabilityPanel } from './TopologyAvailabilityPanel';
-import { VendorAlertsPanel } from './VendorAlertsPanel';
+import { AvailabilityPeriodSelect } from './AvailabilityPeriodSelect';
+import {
+  AVAILABILITY_TABLE_MAX_HEIGHT,
+  AVAILABILITY_TABLE_VIEWS,
+  type AvailabilityTableView,
+  componentLabel,
+  countTone,
+  formatUptime,
+  formatUptimePct,
+} from './helpers';
 
-type SubTab = 'hosts' | 'outages' | 'transitions';
-
-const SUB_TABS: { key: SubTab; label: string }[] = [
-  { key: 'hosts', label: 'Hosts' },
-  { key: 'outages', label: 'Outages' },
-  { key: 'transitions', label: 'Transitions' },
-];
-
-const entityLabel = (type?: string, id?: string) => `${type ?? 'host'}${id ? ` ${id}` : ''}`;
-
+/**
+ * Monitoring -> Availability & SLA -> Devices (/monitoring/availability):
+ * when each inventory device and its interfaces were up or down, from the
+ * monitoring polls, over the period and group picked.
+ */
 export function AvailabilityTab() {
   const groups = useInventoryGroups();
   const fid = useId();
   const [groupId, setGroupId] = useState<number | null>(null);
   const [days, setDays] = useState(7);
-  const [subTab, setSubTab] = useState<SubTab>('hosts');
+  const [view, setView] = useState<AvailabilityTableView>('current');
 
   const summary = useAvailabilitySummary(groupId, days);
   const outages = useAvailabilityOutages({ groupId, days, limit: 200 });
@@ -49,7 +47,7 @@ export function AvailabilityTab() {
   const hosts = s?.hosts ?? [];
   const hostsUp = s ? hosts.filter((h) => statusTone(h.current_state) === 'success').length : null;
   const cards: { label: string; value: string | number; tone?: Tone }[] = [
-    { label: 'Hosts Tracked', value: s?.host_count ?? '-' },
+    { label: 'Devices tracked', value: s?.host_count ?? '-' },
     { label: 'Currently Up', value: hostsUp ?? '-', tone: countTone(hostsUp, 'success') },
     { label: 'Currently Down', value: s?.currently_down ?? '-', tone: countTone(s?.currently_down, 'danger') },
     { label: 'Avg Uptime', value: formatUptimePct(s?.avg_uptime_pct) },
@@ -59,20 +57,7 @@ export function AvailabilityTab() {
   return (
     <div>
       <div className="toolbar">
-        <label className="text-muted" htmlFor={`${fid}-period`}>Period:</label>
-        <select id={`${fid}-period`} className="form-select" value={days} onChange={(e) => setDays(parseInt(e.target.value, 10))}>
-          <option value={1}>Last 24h</option>
-          <option value={7}>Last 7 days</option>
-          <option value={30}>Last 30 days</option>
-        </select>
-      </div>
-
-      <h3 style={{ marginBottom: '0.5rem' }}>Polled hosts</h3>
-      <p className="text-muted" style={{ marginTop: 0, fontSize: '0.85em' }}>
-        Inventory hosts and their interfaces, tracked by the monitoring polls.
-      </p>
-
-      <div className="toolbar">
+        <AvailabilityPeriodSelect id={`${fid}-period`} days={days} onChange={setDays} />
         <label className="text-muted" htmlFor={`${fid}-group`}>Group:</label>
         <select
           id={`${fid}-group`}
@@ -93,9 +78,9 @@ export function AvailabilityTab() {
         ))}
       </StatGrid>
 
-      <TabBar tabs={SUB_TABS} active={subTab} onChange={setSubTab} size="sm" aria-label="Host availability views" />
+      <TabBar tabs={AVAILABILITY_TABLE_VIEWS} active={view} onChange={setView} size="sm" aria-label="Device availability views" />
 
-      {subTab === 'hosts' && (
+      {view === 'current' && (
         summary.error && !s ? (
           <QueryError what="availability summary" query={summary} />
         ) : summary.isPending ? (
@@ -128,7 +113,7 @@ export function AvailabilityTab() {
         )
       )}
 
-      {subTab === 'outages' && (
+      {view === 'outages' && (
         outages.error && !outages.data ? (
           <QueryError what="outages" query={outages} />
         ) : outages.isPending ? (
@@ -140,7 +125,7 @@ export function AvailabilityTab() {
             <thead>
               <tr>
                 <th>Name</th>
-                <th>Entity</th>
+                <th>Component</th>
                 <th>Started</th>
                 <th>Ended</th>
                 <th style={{ textAlign: 'right' }}>Duration</th>
@@ -150,7 +135,7 @@ export function AvailabilityTab() {
               {outages.data.outages.map((o) => (
                 <tr key={o.id}>
                   <td>{o.hostname || 'Unknown'}</td>
-                  <td>{entityLabel(o.entity_type, o.entity_id)}</td>
+                  <td>{componentLabel(o.entity_type, o.entity_id)}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(o.down_at)}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>
                     {o.up_at ? formatBackendDateTime(o.up_at) : <span style={{ color: 'var(--danger)' }}>Ongoing</span>}
@@ -163,9 +148,9 @@ export function AvailabilityTab() {
         )
       )}
 
-      {subTab === 'transitions' && (
+      {view === 'changes' && (
         transitions.error && !transitions.data ? (
-          <QueryError what="state transitions" query={transitions} />
+          <QueryError what="state changes" query={transitions} />
         ) : transitions.isPending ? (
           <LoadingState />
         ) : !transitions.data?.transitions?.length ? (
@@ -176,7 +161,7 @@ export function AvailabilityTab() {
               <tr>
                 <th>Time</th>
                 <th>Name</th>
-                <th>Entity</th>
+                <th>Component</th>
                 <th>From</th>
                 <th>To</th>
               </tr>
@@ -186,7 +171,7 @@ export function AvailabilityTab() {
                 <tr key={t.id}>
                   <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(t.transition_at)}</td>
                   <td>{t.hostname || 'Unknown'}</td>
-                  <td>{entityLabel(t.entity_type, t.entity_id)}</td>
+                  <td>{componentLabel(t.entity_type, t.entity_id)}</td>
                   <td><StatusBadge status={t.old_state} /></td>
                   <td><StatusBadge status={t.new_state} /></td>
                 </tr>
@@ -195,14 +180,6 @@ export function AvailabilityTab() {
           </DataTable>
         )
       )}
-
-      <TopologyAvailabilityPanel days={days} />
-      <MerakiAlertsPanel />
-      <CatoAlertsPanel />
-      <VendorAlertsPanel provider="aws" />
-      <VendorAlertsPanel provider="azure" />
-      <CatoEgressPanel />
-      <CatoSharedHostPanel />
     </div>
   );
 }

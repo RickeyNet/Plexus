@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/components/PageHelp', () => ({ PageHelp: () => null }));
 vi.mock('./DeviceViewsTab', () => (state.loaded.add('devices'), { DeviceViewsTab: () => 'devices-tab-body' }));
-vi.mock('./AlertsTab', () => (state.loaded.add('alerts'), { AlertsTab: () => 'alerts-tab-body' }));
+vi.mock('./AlertViewsTab', () => (state.loaded.add('alerts'), { AlertViewsTab: () => 'alerts-tab-body' }));
 vi.mock('./EventViewsTab', () => (state.loaded.add('events'), { EventViewsTab: () => 'events-tab-body' }));
 vi.mock('./AvailabilityViewsTab', () => (
   state.loaded.add('availability'),
@@ -78,6 +78,8 @@ describe('Monitoring tabs', () => {
     expect(await renderAt('/monitoring/devices/certificates')).toContain('devices-tab-body');
     expect(await renderAt('/monitoring/devices')).toContain('devices-tab-body');
     expect(await renderAt('/monitoring/events/security')).toContain('events-tab-body');
+    expect(await renderAt('/monitoring/alerts/vendor')).toContain('alerts-tab-body');
+    expect(await renderAt('/monitoring/availability/integrations')).toContain('availability-tab-body');
     expect(await renderAt('/monitoring/availability/sla')).toContain('availability-tab-body');
     expect(await renderAt('/monitoring/services/probes')).toContain('services-tab-body');
   });

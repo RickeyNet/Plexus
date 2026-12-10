@@ -1,30 +1,58 @@
 import type { TopologyProblem } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
-import type { TopologyMute, TopologyMuteCreate, TopologyMuteTarget } from '@/api/monitoring';
+import type { TopologyMute, TopologyMuteBulkCreate, TopologyMuteCreate, TopologyMuteTarget } from '@/api/monitoring';
 import { formatBackendDateTime, parseBackendDate } from '@/lib/datetime';
+import { countLabel, joinNames } from '@/lib/formatCount';
+import { AVAILABILITY_BASE } from '@/pages/Monitoring/monitoringTabs';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
 // Health of the topology sources (GET /api/topology/sources) and wording of
-// the down / degraded entities they report (the `topology` section of
-// /api/dashboard), shared by the CriticalIssuesBanner and the StatRings.
+// the down / degraded sites, uplinks, tunnels... they report (the `topology`
+// section of /api/dashboard), shared by the CriticalIssuesBanner and the
+// StatRings, and the links to Monitoring -> Availability & SLA -> Integrations.
 
 /** Topology page with its Sources dialog open (Topology reads `?sources`). */
 export const SOURCES_LINK = '/topology?sources=1';
-/** Id of the integrations panel on Monitoring -> Availability. */
+/**
+ * Id the integrations panel had when it sat below the devices on Monitoring
+ * -> Availability. Old links still carry it (`#topology-availability`);
+ * legacyIntegrationsLink sends them to the Integrations sub-tab.
+ */
 export const TOPOLOGY_AVAILABILITY_ANCHOR = 'topology-availability';
-/** Monitoring -> Availability: the uptime and outages of the inventory hosts. */
-export const AVAILABILITY_LINK = '/monitoring/availability';
-export const TOPOLOGY_AVAILABILITY_LINK = `${AVAILABILITY_LINK}#${TOPOLOGY_AVAILABILITY_ANCHOR}`;
-/** Query parameter of that panel naming the source it opens filtered to. */
+/** Monitoring -> Availability & SLA -> Devices: the uptime and outages of the inventory devices. */
+export const AVAILABILITY_LINK = AVAILABILITY_BASE;
+/** Monitoring -> Availability & SLA -> Integrations: what the integrations report, up or down. */
+export const TOPOLOGY_AVAILABILITY_LINK = `${AVAILABILITY_BASE}/integrations`;
+/** Query parameter of the Integrations sub-tab naming the source it opens filtered to. */
 export const AVAILABILITY_SOURCE_PARAM = 'source';
-/** Query parameter of that panel naming the entity type it opens filtered to. */
+/** Query parameter of the Integrations sub-tab naming the type (site, tunnel...) it opens filtered to. */
 export const AVAILABILITY_TYPE_PARAM = 'type';
-/** Query parameter of that panel naming the current state its entities are filtered to. */
+/** Query parameter of the Integrations sub-tab naming the current state its rows are filtered to. */
 export const AVAILABILITY_STATE_PARAM = 'state';
 
+/** The query parameters only the Integrations sub-tab reads; the Devices one reads none. */
+const INTEGRATIONS_PARAMS = [AVAILABILITY_SOURCE_PARAM, AVAILABILITY_TYPE_PARAM, AVAILABILITY_STATE_PARAM];
+
 /**
- * A current state the panel's entities can be filtered to; `problem` is down
- * or degraded, `muted` is every muted entity whatever its state.
+ * Where an old link to the integrations panel of Monitoring -> Availability
+ * goes now. `/monitoring/availability` with `?source=`, `?type=` or
+ * `?state=` (what topologyAvailabilityLink wrote before: bookmarks, links in
+ * notifications sent then) or with `#topology-availability` lands on the
+ * Integrations sub-tab with its query string; the anchor is dropped, the
+ * sub-tab being the panel. null for any other location, a link to the
+ * Devices sub-tab included.
+ */
+export function legacyIntegrationsLink(location: { pathname: string; search: string; hash: string }): string | null {
+  if (location.pathname.replace(/\/+$/, '') !== AVAILABILITY_LINK) return null;
+  const params = new URLSearchParams(location.search);
+  const linked = INTEGRATIONS_PARAMS.some((p) => params.has(p));
+  if (!linked && location.hash !== `#${TOPOLOGY_AVAILABILITY_ANCHOR}`) return null;
+  return `${TOPOLOGY_AVAILABILITY_LINK}${location.search}`;
+}
+
+/**
+ * A current state the Integrations sub-tab's rows can be filtered to;
+ * `problem` is down or degraded, `muted` is everything muted whatever its state.
  */
 export type AvailabilityStateFilter = 'problem' | 'down' | 'degraded' | 'up' | 'unknown' | 'muted';
 
@@ -76,12 +104,26 @@ export function isMuteReasonValid(reason: string): boolean {
   return n > 0 && n <= MUTE_REASON_MAX;
 }
 
+/** Most entities one bulk mute, or mutes one bulk unmute, may carry. */
+export const BULK_MUTE_MAX = 500;
+
+/** An entity type label inside a sentence: a plain word lower-cased ("tunnel"), an acronym kept ("VPN connection"). */
+function typeWord(label: string): string {
+  return /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
+}
+
 /** "This device only", "This VPN connection only". */
 export function muteEntityChoiceLabel(entityType: string): string {
-  const label = entityTypeLabel(entityType);
-  // Lower-case a plain word ("Tunnel"), not an acronym ("VPN connection").
-  const word = /^[A-Z][a-z]/.test(label) ? label[0].toLowerCase() + label.slice(1) : label;
-  return `This ${word} only`;
+  return `This ${typeWord(entityTypeLabel(entityType))} only`;
+}
+
+/** "37 tunnels", "1 VPN connection"; "40 integration items" when the types differ or one is unknown. */
+export function muteTargetsLabel(targets: readonly { entity_type: string }[]): string {
+  const types = new Set(targets.map((t) => t.entity_type));
+  const known = types.size === 1 ? TOPOLOGY_ENTITY_TYPES.find((t) => types.has(t.key)) : undefined;
+  return known
+    ? countLabel(targets.length, typeWord(known.label), typeWord(known.plural))
+    : countLabel(targets.length, 'integration item', 'integration items');
 }
 
 /** The POST /availability/topology/mutes body for muting `target` (or its site). */
@@ -96,13 +138,27 @@ export function muteRequestBody(
     : { ...base, scope, entity_type: target.entity_type, entity_id: target.entity_id };
 }
 
+/** The POST /availability/topology/mutes/bulk body: each target muted on its own (entity scope), one reason. */
+export function bulkMuteRequestBody(targets: readonly TopologyMuteTarget[], reason: string): TopologyMuteBulkCreate {
+  return {
+    reason: reason.trim(),
+    entities: targets.map((t) => ({
+      provider: t.provider,
+      org_ref: t.org_ref,
+      entity_type: t.entity_type,
+      entity_id: t.entity_id,
+    })),
+  };
+}
+
 /**
- * Sends a mute and calls `onDone` once it is stored. Resolves to null on
- * success, else to the error message, for the dialog to show while it stays open.
+ * Sends a mute (one, or a bulk one) and calls `onDone` once it is stored.
+ * Resolves to null on success, else to the error message, for the dialog to
+ * show while it stays open.
  */
-export async function submitMute(
-  post: (body: TopologyMuteCreate) => Promise<unknown>,
-  body: TopologyMuteCreate,
+export async function submitMute<B extends TopologyMuteCreate | TopologyMuteBulkCreate>(
+  post: (body: B) => Promise<unknown>,
+  body: B,
   onDone: () => void,
 ): Promise<string | null> {
   try {
@@ -119,20 +175,60 @@ export function muteBadgeTitle(mute: Pick<TopologyMute, 'reason' | 'created_by' 
   return `${mute.reason} - ${mute.created_by}, ${formatBackendDateTime(mute.created_at)}`;
 }
 
+/** What an Unmute confirm reads of the mute covering a row. */
+export type UnmuteCover = Pick<TopologyMute, 'scope'> & { site?: string; through_device?: boolean; device_name?: string };
+
 /**
- * The message of the Unmute confirm; a site mute says it covers the whole
- * site. `site` is the entity's, used when the mute does not name its own.
+ * The message of the Unmute confirm. A site mute says it covers the whole
+ * site, and the mute of the entity's device (`through_device`) that it
+ * unmutes that device and the rest of what it covers. `site` is the
+ * entity's, used when the mute does not name its own.
  */
-export function unmuteConfirmMessage(
-  name: string,
-  mute: Pick<TopologyMute, 'scope'> & { site?: string },
-  site: string,
-): string {
+export function unmuteConfirmMessage(name: string, mute: UnmuteCover, site: string): string {
   const question = `Unmute ${name}?`;
-  return mute.scope === 'site' ? `${question}\nThis unmutes everything at site ${mute.site || site}.` : question;
+  if (mute.scope === 'site') return `${question}\nThis unmutes everything at site ${mute.site || site}.`;
+  if (mute.through_device) {
+    const device = mute.device_name ? `device ${mute.device_name}` : 'its device';
+    return `${question}\nIt is muted by the mute of ${device}. This unmutes that device and everything else its mute covers.`;
+  }
+  return question;
 }
 
-/** What else the panel opens filtered to, besides the source. */
+/** How many site (or device) names the bulk Unmute confirm spells out before "and N more". */
+export const UNMUTE_SITES_NAMED = 10;
+
+/**
+ * The message of the Unmute confirm for several muted entities: how many,
+ * and what else it unmutes (not only the entities selected): everything at
+ * the sites whose site mutes it deletes, and the devices whose mutes cover
+ * some of the entities, with the rest of what those mutes cover.
+ */
+export function bulkUnmuteConfirmMessage(
+  rows: readonly { name: string; site: string; entity_type: string; mute: UnmuteCover }[],
+): string {
+  if (rows.length === 1) return unmuteConfirmMessage(rows[0].name, rows[0].mute, rows[0].site);
+  const lines = [`Unmute ${muteTargetsLabel(rows)}?`];
+  const sites = [
+    ...new Set(rows.filter((r) => r.mute.scope === 'site').map((r) => r.mute.site || r.site).filter(Boolean)),
+  ];
+  if (sites.length) {
+    const where = sites.length === 1 ? `site ${sites[0]}` : `sites ${joinNames(sites, UNMUTE_SITES_NAMED)}`;
+    lines.push(`This unmutes everything at ${where}, not only what is selected.`);
+  }
+  const throughDevice = rows.filter((r) => r.mute.scope === 'entity' && r.mute.through_device);
+  if (throughDevice.length) {
+    const devices = [...new Set(throughDevice.map((r) => r.mute.device_name ?? ''))];
+    const which = devices.includes('')
+      ? 'the devices whose mutes cover them, and everything else those mutes cover'
+      : devices.length === 1
+        ? `device ${devices[0]} and everything its mute covers`
+        : `devices ${joinNames(devices, UNMUTE_SITES_NAMED)} and everything their mutes cover`;
+    lines.push(`This unmutes ${which}, not only what is selected.`);
+  }
+  return lines.join('\n');
+}
+
+/** What else the Integrations sub-tab opens filtered to, besides the source. */
 export interface AvailabilityFilter {
   entityType?: string | null;
   state?: AvailabilityStateFilter | null;
@@ -149,8 +245,8 @@ export interface AvailabilitySourceRef {
 }
 
 /**
- * The integrations panel on Monitoring -> Availability, filtered to `ref`
- * (every source when absent) and to `filter`'s entity type and state.
+ * Monitoring -> Availability & SLA -> Integrations, filtered to `ref`
+ * (every source when absent) and to `filter`'s type and state.
  */
 export function topologyAvailabilityLink(ref?: AvailabilitySourceRef | null, filter: AvailabilityFilter = {}): string {
   const params = new URLSearchParams();
@@ -158,7 +254,7 @@ export function topologyAvailabilityLink(ref?: AvailabilitySourceRef | null, fil
   if (filter.entityType) params.set(AVAILABILITY_TYPE_PARAM, filter.entityType);
   if (filter.state) params.set(AVAILABILITY_STATE_PARAM, filter.state);
   const query = params.toString();
-  return query ? `${AVAILABILITY_LINK}?${query}#${TOPOLOGY_AVAILABILITY_ANCHOR}` : TOPOLOGY_AVAILABILITY_LINK;
+  return query ? `${TOPOLOGY_AVAILABILITY_LINK}?${query}` : TOPOLOGY_AVAILABILITY_LINK;
 }
 
 /** Reads the `?source=` value topologyAvailabilityLink writes; null when absent or malformed. */

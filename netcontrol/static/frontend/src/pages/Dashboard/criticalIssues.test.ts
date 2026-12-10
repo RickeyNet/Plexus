@@ -5,9 +5,18 @@ import type { TopologySource } from '@/api/meraki';
 
 import type { PendingAp, PendingApSite } from '@/api/apPlanner';
 
-import { buildIssues, issueSummary, pendingApsLabel, watchedSummary, type Issue, type IssueInputs } from './criticalIssues';
+import {
+  buildIssues,
+  issueSummary,
+  MONITORING_ISSUE_KEYS,
+  monitoringIssues,
+  pendingApsLabel,
+  watchedSummary,
+  type Issue,
+  type IssueInputs,
+} from './criticalIssues';
 import { ISSUE_ANCHORS } from './helpers';
-import { apPlannerLink, backupsPanelLink, devicesPanelLink } from './dashboardLinks';
+import { apPlannerLink, backupsPanelLink, dashboardAnchorLink, devicesPanelLink } from './dashboardLinks';
 import { SOURCES_LINK, topologyAvailabilityLink } from './sourceHealth';
 
 function source(over: Partial<TopologySource> = {}): TopologySource {
@@ -102,15 +111,29 @@ describe('buildIssues', () => {
     });
   });
 
-  it('counts interfaces, not hosts, for interfaces down', () => {
+  it('counts interfaces, not devices, for interfaces down', () => {
     const devices: DeviceHealth[] = [
       { host_id: 1, hostname: 'core-sw-1', poll_status: 'ok', if_down_count: 2 },
       { host_id: 2, hostname: 'core-sw-2', poll_status: 'ok', if_down_count: 1 },
     ];
     const [issue] = buildIssues(inputs({ devices }));
     expect(issue.count).toBe(3);
-    expect(issue.label).toBe('interfaces down on 2 hosts');
+    expect(issue.label).toBe('interfaces down on 2 devices');
     expect(issue.items).toEqual(['core-sw-1 (2)', 'core-sw-2 (1)']);
+  });
+
+  it('names a device without a hostname by its id', () => {
+    const [issue] = buildIssues(inputs({ devices: [{ host_id: 9, poll_status: 'ok', if_down_count: 1 }] }));
+    expect(issue.label).toBe('interface down on 1 device');
+    expect(issue.items).toEqual(['Device 9 (1)']);
+  });
+
+  it('words what integrations report by state, without a collective noun', () => {
+    const topo = topology({ entity_counts: { up: 0, degraded: 2, down: 1, unknown: 0, total: 3 } });
+    expect(buildIssues(inputs({ topology: topo })).map((i) => i.label)).toEqual([
+      'down on integrations',
+      'degraded on integrations',
+    ]);
   });
 
   it('reports a failed backup against its host', () => {
@@ -264,10 +287,69 @@ describe('watchedSummary', () => {
     expect(watchedSummary({ devices: [], sources })).toBe('');
   });
 
-  it('lists devices, sources and integration entities', () => {
+  it('lists devices, sources and integration items', () => {
     const topo = topology({ entity_counts: { up: 12, degraded: 0, down: 0, unknown: 0, total: 12 } });
     expect(watchedSummary({ devices: [healthy], sources: [source(), source({ id: 2 })], topology: topo })).toBe(
-      '1 device, 2 sources, 12 integration entities',
+      '1 device, 2 sources, 12 integration items',
     );
+  });
+});
+
+describe('monitoringIssues (the Right now rows of Monitoring > Alerts)', () => {
+  const devices: DeviceHealth[] = [
+    healthy,
+    unreachable,
+    { host_id: 3, hostname: 'core-sw-3', poll_status: 'ok', if_down_count: 2 },
+  ];
+  const topo = topology({
+    entity_counts: { up: 4, degraded: 1, down: 2, unknown: 0, total: 7 },
+    problems: [problem(), problem({ entity_id: 't2', name: 'Tunnel D', state: 'degraded' })],
+  });
+
+  it('is the Dashboard rows of the monitoring keys, from the same code', () => {
+    const dashboard = buildIssues(
+      inputs({
+        devices,
+        topology: topo,
+        alerts: [{ severity: 'critical', hostname: 'edge-rtr-1', message: 'down' }],
+        criticalAlertCount: 4,
+        backups: [{ id: 1, host_id: 1, hostname: 'core-sw-1', captured_at: new Date().toISOString(), status: 'failed' }],
+        sources: [source({ status: 'failed', message: 'API key rejected' })],
+      }),
+    );
+    const expected = dashboard.filter((i) => MONITORING_ISSUE_KEYS.includes(i.key));
+    const rows = monitoringIssues(devices, topo);
+    // Same rows, in the same order, with the same counts, labels and items;
+    // the critical alerts, backups and sources rows are left out.
+    expect(rows.map((i) => i.key)).toEqual(expected.map((i) => i.key));
+    expect(rows.map((i) => i.key)).toEqual(
+      expect.arrayContaining(['devices-down', 'interfaces-down', 'topology-down', 'topology-degraded']),
+    );
+    expect(rows.map((i) => i.key)).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/^(alerts|backups|sources)-/)]),
+    );
+    rows.forEach((row, n) => {
+      expect(row).toMatchObject({
+        count: expected[n].count,
+        label: expected[n].label,
+        items: expected[n].items,
+        severity: expected[n].severity,
+        action: expected[n].action,
+      });
+    });
+  });
+
+  it('opens a Dashboard anchor as a link to the Dashboard, other targets as they are', () => {
+    const rows = monitoringIssues(devices, topo);
+    const byKey = Object.fromEntries(rows.map((i) => [i.key, i.target]));
+    expect(byKey['interfaces-down']).toEqual({ to: dashboardAnchorLink(ISSUE_ANCHORS.devices) });
+    expect(byKey['devices-down']).toEqual({ to: devicesPanelLink('critical') });
+    expect(byKey['topology-down']).toEqual({ to: topologyAvailabilityLink(null, { state: 'down' }) });
+    expect(byKey['topology-degraded']).toEqual({ to: '/monitoring/availability/integrations?state=degraded' });
+  });
+
+  it('is empty when nothing is down or degraded', () => {
+    expect(monitoringIssues([healthy], topology())).toEqual([]);
+    expect(monitoringIssues([], undefined)).toEqual([]);
   });
 });

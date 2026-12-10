@@ -93,7 +93,7 @@ export const CATO_OPTION_TOGGLES: {
   {
     key: "include_link_metrics",
     label: "Link RTT, jitter, loss and traffic",
-    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter, packet loss and traffic, and each IPsec site tunnel's traffic, in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link or tunnel in Monitoring > Availability, where SLA targets evaluate them.",
+    hint: "Each Socket WAN link's round trip time to the Cato Cloud, jitter, packet loss and traffic, and each IPsec site tunnel's traffic, in five-minute buckets since the last collection (up to 6 hours), from Cato's accountMetrics: one query per 50 sites. Stored for the link or tunnel in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them.",
   },
   {
     key: "inventory_enrich",
@@ -450,12 +450,12 @@ export const OPTION_TOGGLES: { key: ToggleKey; label: string; hint: string }[] =
     {
       key: "include_uplink_metrics",
       label: "Uplink loss and latency",
-      hint: "Each MX uplink's packet loss and latency in five-minute windows since the last collection (up to 6 hours): one organization API call per window. Stored for the uplink in Monitoring > Availability, where SLA targets evaluate them. Meraki reports no jitter.",
+      hint: "Each MX uplink's packet loss and latency in five-minute windows since the last collection (up to 6 hours): one organization API call per window. Stored for the uplink in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them. Meraki reports no jitter.",
     },
     {
       key: "include_vpn_stats",
       label: "AutoVPN loss, latency, jitter and traffic",
-      hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
+      hint: "Each AutoVPN tunnel's packet loss, latency, jitter and traffic in 20-minute windows (Meraki's usage aggregation) since the last collection, the newest ending 30 minutes ago: one organization API call per window. Stored for the tunnel in Monitoring > Availability & SLA > Integrations, where SLA targets evaluate them. Non-Meraki IPsec peers have no statistics.",
     },
     {
       key: "include_dhcp_subnets",

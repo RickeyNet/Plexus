@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { PathRedirect } from '@/components/PathRedirect';
 
-import { MOVED_MONITORING_PATHS } from './monitoringTabs';
+import { ALERT_VIEW_PATHS, MOVED_MONITORING_PATHS } from './monitoringTabs';
 
 // <Navigate> moves in an effect, which a server render never runs; the mock
 // prints where it would go instead.
@@ -25,6 +25,7 @@ const TABS_ROUTE = '/monitoring/:tab?/:sub?';
 const ROUTES = [
   { path: TABS_ROUTE },
   { path: '/monitoring/alerts/:alertId' },
+  ...ALERT_VIEW_PATHS.map((path) => ({ path })),
   ...MOVED_MONITORING_PATHS.map(({ from }) => ({ path: from })),
 ];
 const routeOf = (pathname: string) => matchRoutes(ROUTES, pathname)?.at(-1)?.route.path;
@@ -64,6 +65,14 @@ describe('Monitoring routes', () => {
     }
   });
 
+  it('opens the Vendor alerts sub-tab on the Monitoring page, not as an alert id', () => {
+    expect(ALERT_VIEW_PATHS).toEqual(['/monitoring/alerts/vendor']);
+    // The static path outranks /monitoring/alerts/:alertId; a number still opens the alert.
+    expect(routeOf('/monitoring/alerts/vendor')).toBe('/monitoring/alerts/vendor');
+    expect(routeOf('/monitoring/alerts/123')).toBe('/monitoring/alerts/:alertId');
+    expect(routeOf('/monitoring/alerts')).toBe(TABS_ROUTE);
+  });
+
   it('keeps the alert detail page and the other tab paths', () => {
     expect(routeOf('/monitoring/alerts/42')).toBe('/monitoring/alerts/:alertId');
     for (const path of [
@@ -75,6 +84,7 @@ describe('Monitoring routes', () => {
       '/monitoring/events',
       '/monitoring/events/security',
       '/monitoring/availability',
+      '/monitoring/availability/integrations',
       '/monitoring/availability/sla',
       '/monitoring/services/probes',
       '/monitoring/configure/suppressions',

@@ -28,9 +28,35 @@ export function countTone(count: number | null | undefined, tone: Tone): Tone | 
   return typeof count === 'number' && count > 0 ? tone : undefined;
 }
 
-// Tables of both Availability sections (polled hosts and integrations) share
+// Tables of both Availability sub-tabs (Devices and Integrations) share
 // one look: DataTable, sticky header, this height cap.
 export const AVAILABILITY_TABLE_MAX_HEIGHT = 520;
+
+/** The periods the Availability sub-tabs offer (`days`), each with its own select. */
+export const AVAILABILITY_PERIODS: readonly { days: number; label: string }[] = [
+  { days: 1, label: 'Last 24h' },
+  { days: 7, label: 'Last 7 days' },
+  { days: 30, label: 'Last 30 days' },
+];
+
+export type AvailabilityTableView = 'current' | 'outages' | 'changes';
+
+/** The tables of both Availability sub-tabs, under the same words. */
+export const AVAILABILITY_TABLE_VIEWS: readonly { key: AvailabilityTableView; label: string }[] = [
+  { key: 'current', label: 'Current state' },
+  { key: 'outages', label: 'Outages' },
+  { key: 'changes', label: 'State changes' },
+];
+
+/**
+ * The Component column of the device availability tables: `device` for the
+ * device itself (the server's `host`, or none), else the type and id
+ * (`interface Gi1/0/1`).
+ */
+export function componentLabel(type?: string | null, id?: string | null): string {
+  const kind = !type || type === 'host' ? 'device' : type;
+  return `${kind}${id ? ` ${id}` : ''}`;
+}
 
 // Opacity of the text of a disabled rule or an inactive suppression. Applied to
 // the description only, never to the row's action buttons.
@@ -172,6 +198,34 @@ export function defaultAlertsAck(hasHost: boolean): AlertsAck {
 /** The `?ack=` value of a choice: none for the default, so the URL stays short. */
 export function alertsAckParam(ack: AlertsAck, hasHost: boolean): string | null {
   return ack === defaultAlertsAck(hasHost) ? null : ack;
+}
+
+/**
+ * What the Alerts list says when it lists nothing. With the default
+ * Unacknowledged filter and no other filter it says only that none is
+ * unacknowledged and offers the acknowledged ones (`showAcknowledged`): an
+ * acknowledged alert whose condition is still there is listed only there,
+ * marked Still active.
+ */
+export function alertsEmptyState(f: {
+  ackFilter: AlertsAck;
+  severity: string;
+  search: string;
+  source: string;
+  routeChurnOnly: boolean;
+  hostId: number | null;
+}): { message: string; showAcknowledged: boolean } {
+  if (f.routeChurnOnly && !f.search && !f.source) {
+    return {
+      message: 'No route churn alerts. They are generated when a route table changes between polling cycles.',
+      showAcknowledged: false,
+    };
+  }
+  if (f.search || f.source) return { message: 'No alert matches the search and filters.', showAcknowledged: false };
+  if (f.ackFilter === 'open' && !f.severity && !f.routeChurnOnly && f.hostId == null) {
+    return { message: 'No unacknowledged alerts.', showAcknowledged: true };
+  }
+  return { message: 'No alerts', showAcknowledged: false };
 }
 
 /**

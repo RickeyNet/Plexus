@@ -1,6 +1,6 @@
 /**
  * The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in
- * its alert panel (Monitoring > Availability) and its settings (Topology >
+ * its alert panel (Monitoring > Alerts > Vendor alerts) and its settings (Topology >
  * Sources for Cato, Cloud Visibility > Accounts for AWS and Azure). One table,
  * so a feed is one entry here, not another copy of the panel and settings.
  */

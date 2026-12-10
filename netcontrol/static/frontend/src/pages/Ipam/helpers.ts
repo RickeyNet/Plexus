@@ -13,7 +13,7 @@ import type {
 import { cloudProviderTerms } from '@/lib/cloudProviderTerms';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { formatRelativeTime } from '@/lib/datetime';
-import { formatCount } from '@/lib/formatCount';
+import { formatCount, joinNames } from '@/lib/formatCount';
 import { networksOverlap, parseIpNetwork } from '@/lib/ipNetwork';
 
 /** An address row's sighting: "Seen 2h ago · MAC 00:00:5e:00:53:01 · On
@@ -110,13 +110,6 @@ export function overlapKindBadge(kind: IpamOverlapKind): string {
 /** A nested pair's kind; a server from before range groups only says whether it is a VPN conflict. */
 export function pairKind(pair: IpamOverlap): Exclude<IpamOverlapKind, 'shared_local'> {
   return pair.kind ?? (pair.vpn_conflict ? 'vpn_conflict' : 'overlap');
-}
-
-/** "A", "A and B", "A, B and C", "A, B, C and 4 more". */
-function joinNames(names: string[], max = 3): string {
-  if (names.length <= 1) return names[0] ?? '';
-  if (names.length <= max) return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-  return `${names.slice(0, max).join(', ')} and ${formatCount(names.length - max)} more`;
 }
 
 /** The owners of a group with a reach, by name (only the listed ones). */

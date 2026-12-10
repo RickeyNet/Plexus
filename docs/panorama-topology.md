@@ -362,7 +362,7 @@ type (and so could declare entities) is refused by the parser.
 
 ## Availability tracking
 
-Each collection also records the state of what it reports, shown under **Monitoring > Availability > Integrations and cloud** with uptime, outages and alerts: the firewalls (devices), their uplinks, site-to-site tunnels and HA links. Panorama itself, GlobalProtect users and VPN peers are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
+Each collection also records the state of what it reports, shown under **Monitoring > Availability & SLA > Integrations** with uptime, outages and alerts: the firewalls (devices), their uplinks, site-to-site tunnels and HA links. Panorama itself, GlobalProtect users and VPN peers are left out. The state mapping, alerting and retention are described in [Meraki in the Topology Map](meraki-topology.md#availability-tracking).
 
 ## API reference
 

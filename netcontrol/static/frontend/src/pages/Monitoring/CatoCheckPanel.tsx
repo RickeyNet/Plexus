@@ -27,7 +27,7 @@ export interface CatoCheckPanelProps {
 }
 
 /**
- * The findings of one server-side Cato check (Monitoring > Availability):
+ * The findings of one server-side Cato check (Monitoring > Alerts > Vendor alerts):
  * a "Show resolved" toggle, a Run Check button and the findings table. The
  * checks store their findings in one table, so they share this panel.
  */

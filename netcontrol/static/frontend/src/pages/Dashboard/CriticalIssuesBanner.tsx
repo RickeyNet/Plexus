@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { useNavigate } from 'react-router';
 
 import { useLatestConfigBackupsPerHost } from '@/api/configuration';
 import {
@@ -10,8 +9,9 @@ import {
   useDashboardPendingAps,
 } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
+import { IssueList } from '@/components/IssueList';
 
-import { type Issue, buildIssues, issueSummary, watchedSummary } from './criticalIssues';
+import { buildIssues, watchedSummary } from './criticalIssues';
 
 interface Props {
   devices: DeviceHealth[];
@@ -73,35 +73,8 @@ export function CriticalIssuesBanner({
           {issues.length} {issues.length === 1 ? 'issue' : 'issues'} detected
         </span>
       </div>
-      <ul className="dashboard-issues-list">
-        {issues.map((issue) => (
-          <li key={issue.key}>
-            <IssueRow issue={issue} />
-          </li>
-        ))}
-      </ul>
+      <IssueList issues={issues} />
     </div>
-  );
-}
-
-function IssueRow({ issue }: { issue: Issue }) {
-  const navigate = useNavigate();
-  const { target } = issue;
-  return (
-    <button
-      type="button"
-      className={`dashboard-issue dashboard-issue-${issue.severity}`}
-      // The row names the first few; the tooltip lists every one it has.
-      title={issue.items.join('\n') || undefined}
-      onClick={() => (typeof target === 'string' ? scrollToAnchor(target) : navigate(target.to))}
-    >
-      <span className="dashboard-issue-dot" aria-hidden="true" />
-      <span className="dashboard-issue-label">
-        <strong>{issue.count}</strong> {issue.label}
-      </span>
-      <span className="dashboard-issue-detail text-muted">{issueSummary(issue)}</span>
-      <span className="dashboard-issue-action">{issue.action} →</span>
-    </button>
   );
 }
 
@@ -141,10 +114,4 @@ function CheckIcon() {
       <polyline points="20 6 9 17 4 12" />
     </svg>
   );
-}
-
-function scrollToAnchor(id: string) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
