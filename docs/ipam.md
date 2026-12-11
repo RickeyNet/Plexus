@@ -314,7 +314,12 @@ subnet holds its addresses in every VRF's drill-down.
   "Seen 2h ago · MAC 00:00:5e:00:53:04 · On access-sw-01 Gi1/0/4 (VLAN 10)":
   when it was last seen, "(DHCP lease)" when only a lease reported it, and,
   for users who also have the `mac-tracking` feature, its MAC address and
-  the switch port that MAC was last learned on. Each row has a **History**
+  the switch port that MAC was last learned on. An address a topology
+  collection reported names its holder instead, such as
+  "Seen 2h ago (Cato remote user alex@example.com)", "(Appgate SDP remote
+  user dana.reyes)", "(Cato known host)", "(Cato static host)" or
+  "(Cato static IP allocation alex@example.com)":
+  the row's name is the user's device, the line names the user. Each row has a **History**
   button: see [Address history](#address-history).
 - **Interface addresses**: device interface addresses in the subnet that no
   allocation lists.
@@ -442,12 +447,24 @@ or a DHCP server reported a lease that holds it. A lease that is free,
 expired, released or a failover peer's backup holds nothing. The ARP tables
 come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
 NDP), the leases from the [DHCP servers](#dhcp-servers) sync and from the
-OPNsense and Cato collections. A Cato collection's leases are the addresses
-it found in use: the connected remote users' VPN IPs inside a VPN pool, the
-SDP static IP allocations and each site's known and static hosts (see
-[Cato topology](cato-topology.md#addresses-in-use-in-ipam)). Plexus does
-not read the NDP tables of other devices yet, so their IPv6 neighbours are
-not seen.
+OPNsense, Cato, Appgate SDP, Cisco FMC, Palo Alto Panorama and Meraki
+collections. A Cato collection's leases are the addresses it found in use:
+the connected remote users' VPN IPs inside a VPN pool, the SDP static IP
+allocations and each site's known and static hosts (see
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam)). An Appgate
+SDP, Cisco FMC or Palo Alto Panorama collection's leases are the tunnel
+addresses of the connected remote access users, in a VPN pool or not
+(Appgate's tunnel IPs, the assigned addresses of FMC's remote access VPN
+sessions, GlobalProtect's virtual IPs); a Meraki collection's are the
+online clients whose address lies in a client VPN pool of their network.
+See the [Appgate](appgate-topology.md#addresses-in-use-in-ipam),
+[FMC](fmc-topology.md#addresses-in-use-in-ipam),
+[Panorama](panorama-topology.md#addresses-in-use-in-ipam) and
+[Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides. The VPN
+clients of an OPNsense firewall are not seen yet: its collection stores no
+lease for them, and a tunnel client is in no ARP table. Plexus does not
+read the NDP tables of other devices yet, so their IPv6 neighbours are not
+seen.
 
 A seen address counts in the most specific subnet that holds it, in the VRF
 of the ARP table that had it, as an inventory host does. A lease has no VRF
@@ -707,10 +724,20 @@ provider **Cato** named `<source name> (Cato)`: every collection replaces
 its leases (the addresses in use: remote users in a VPN pool, SDP static IP
 allocations, site known and static hosts) and its scopes (each site range
 with a DHCP range of its own, each VPN pool). See
-[Cato topology](cato-topology.md#addresses-in-use-in-ipam). Neither has a
-**Sync** button or can be added by hand; disable one to stop storing its
-leases, and delete it here once its source is deleted (deleting the source
-keeps it).
+[Cato topology](cato-topology.md#addresses-in-use-in-ipam). So do an
+Appgate SDP collective, a Cisco FMC, a Palo Alto Panorama and a Meraki
+organization added as a Map source, as a server of provider **Appgate
+SDP**, **Cisco FMC**, **Palo Alto Panorama** or **Meraki** named
+`<source name> (<provider>)`: every collection that read who is connected
+replaces its leases (the connected remote access users' tunnel addresses;
+for Meraki, the online clients in a client VPN pool) and its scopes (each
+IPv4 VPN pool). See the
+[Appgate](appgate-topology.md#addresses-in-use-in-ipam),
+[FMC](fmc-topology.md#addresses-in-use-in-ipam),
+[Panorama](panorama-topology.md#addresses-in-use-in-ipam) and
+[Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides. None of
+these servers has a **Sync** button or can be added by hand; disable one to stop storing its leases, and delete it here
+once its source is deleted (deleting the source keeps it).
 
 **Scope Utilization Alerts** lists scopes that are 80% used or more. A scope
 at 90% or more is marked **EXHAUSTED** (red); 80% to 90% is marked **near**
@@ -942,6 +969,11 @@ that hold exactly the range (`provider`, `resource_type` `vpc`, `vnet` or
 `include_cloud=false` and for a scoped user. The drill-down's address rows carry `last_seen`,
 `seen_via` (`arp`, `dhcp`), `mac_address` and `location` (`hostname`,
 `port_name`, `vlan`; MAC and location only when `mac_visible` is true), and
+`lease`, the holder the newest lease of the address names (null without a
+lease): `provider` and `server_name` of its DHCP server, `client_id` (the
+user of a remote access lease) and `source` (`remote_user`,
+`static_ip_allocation`, `known_host` or `static_host` for an address a
+topology collection reported; empty for a lease a DHCP server handed out).
 `/api/ipam/address/{ip}` answers `seen` for the address. Host and
 allocation rows also carry `vrf_name`, the VRF their address history is
 kept under (the drill-down's). A local allocation is added in `vrf_name`

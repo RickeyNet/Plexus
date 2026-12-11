@@ -842,6 +842,7 @@ here.
 | Meraki appliance | `GET /devices/{serial}/appliance/dhcp/subnets` in each collection, one call per appliance network (the warm spare primary) | `usedCount` + `freeCount`, per subnet and VLAN |
 | OPNsense firewall | The DHCPv4 ranges of the `config.xml` it downloads (ISC, Kea, Dnsmasq) with the leases it collects | The range's addresses; used = its leases that are not free, expired or released |
 | Cato account | Each collection (with **Site and network configuration** or **Remote users** on): every site network range whose DHCP type is **DHCP range**, and every IPv4 VPN pool (the dynamic IP allocation ranges and the default remote user range) when the users were collected; stored as the scopes of the account's IPAM DHCP server, provider **Cato** (see [Cato topology](cato-topology.md#addresses-in-use-in-ipam)) | A site range's first to last address, used = that site's known hosts (DHCP leases, reservations, hosts seen in the last 7 days) and static hosts inside it; a VPN pool's network less its network and broadcast addresses, used = the connected remote users and SDP static IP allocations inside it |
+| Appgate SDP collective, Cisco FMC, Palo Alto Panorama, Meraki client VPN | Each collection that read who is connected: every IPv4 VPN address pool (Appgate IP pools, FTD address pools, GlobalProtect pools of a box whose firewalls were all read, MX client VPN pools of a network whose clients were read); stored as the scopes of the source's IPAM DHCP server, provider **Appgate SDP**, **Cisco FMC**, **Palo Alto Panorama** or **Meraki** (see the [Appgate](appgate-topology.md#addresses-in-use-in-ipam), [FMC](fmc-topology.md#addresses-in-use-in-ipam), [Panorama](panorama-topology.md#addresses-in-use-in-ipam) and [Meraki](meraki-topology.md#addresses-in-use-in-ipam) guides) | The pool's range inside its network, else its network less its network and broadcast addresses; used = the connected users' tunnel addresses inside it (Meraki: the online clients inside it) |
 | IPAM DHCP server (Kea, Windows, Infoblox) | The scopes each sync stores | The scope's total and used counts |
 
 SNMP is not used for Cisco: CISCO-IETF-DHCP-SERVER-MIB is a draft-based
@@ -853,7 +854,11 @@ reports no lease counts: a Cato range's use is counted from the hosts the
 collection read (at most 1000 known hosts a site), and which addresses of
 a VPN pool Cato hands out is not documented, so a pool's size is taken to
 be its usable addresses (not checked against a live account; see the
-[coverage matrix](vendor-monitoring-coverage.md)).
+[coverage matrix](vendor-monitoring-coverage.md)). Appgate, FMC, Panorama
+and Meraki report no pool use either: it is counted from the connected
+users the collection read, so a user it did not read (an Appgate user past
+the 500 access details, the users of an FMC headend that did not answer)
+counts as free.
 
 **Levels** (Settings > Monitoring):
 

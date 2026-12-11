@@ -188,6 +188,37 @@ specific, so a trace from it still starts at the user. The users own no
 subnet of their own on IPAM. The Software page lists every appliance under platform
 **Appgate SDP appliance**.
 
+### Addresses in use in IPAM
+
+Each collection that read who is connected also tells IPAM which tunnel
+addresses are in use. They are stored as the leases of a DHCP server named
+after the source, *<source name> (Appgate SDP)*, on the IPAM page's **DHCP
+Servers** list (provider **Appgate SDP**). The first such collection
+creates the server and every one replaces its leases; it cannot be synced
+or added by hand. Each tunnel address of each connected user, IPv4 and
+IPv6, is an *active* lease named after the user's device, with the user:
+the `tunIPv4` and `tunIPv6` claims of the user's access details, which
+Appgate's claims reference describes as the IP address allocated to the
+user from one of the collective's IP pools. An address in no IP pool of the
+collective is stored too.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Appgate SDP remote user" with the user, such as "Appgate
+SDP remote user dana.reyes". Each IPv4 IP pool of up to 16,777,216
+addresses is a scope of the server (its range, used = the tunnel addresses
+in it), which [DHCP pool utilization](monitoring.md#dhcp-pool-utilization)
+tracks and alerts on. The **Appgate Collective** node's **IPAM addresses in
+use** section says what the collection stored.
+
+Nothing changes when who is connected was not read: the **Connected users**
+option off or refused, a Controller with no active session list (its
+on-boarded devices say nothing of connections), or, with anyone connected,
+the **Per-user access details** option off or refused. A user whose access
+details were not read (past the first 500, or refused) has no address
+stored, and its pool counts that address as free. Disable the server in
+IPAM to stop storing them. Deleting the source keeps the server and its
+leases; delete it from IPAM. The sample collective stores nothing.
 ## What is collected
 
 | Data | Admin API (`/admin/...`) | Option |

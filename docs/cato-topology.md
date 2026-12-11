@@ -456,6 +456,9 @@ leases; it cannot be synced or added by hand. The leases are:
 IPAM counts them as addresses seen in use, in the subnet list and the
 subnet drill-down (see
 [Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+The drill-down names the holder of each: "Cato remote user" and "Cato
+static IP allocation" with the user, "Cato known host" or "Cato static
+host".
 The ranges they fill are the server's scopes, which
 [DHCP pool utilization](monitoring.md#dhcp-pool-utilization) tracks and
 alerts on: each site network range whose DHCP type is **DHCP range** (its

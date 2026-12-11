@@ -4,6 +4,32 @@
 
 `netcontrol/integrations/`: vendor API integrations (part 2 of 2). One line per tracked Python file outside `tests/`, from its module docstring.
 
+## netcontrol/integrations/pathtrace/
+
+- `__init__.py`: Path tracing: how a flow between two addresses crosses every device on the map.
+- `apps.py`: Applications, categories and domains as the destination of a path trace.
+- `aruba_config.py`: The running configuration and route table of an Aruba AOS-CX or AOS-Switch (HP ProCurve) switch, read for path tracing.
+- `asa_config.py`: The running configuration of a Cisco ASA / FTD, read for path tracing.
+- `cloud.py`: The AWS, Azure and GCP hops of a path trace.
+- `device_config.py`: What a device's running configuration says about forwarding, in one shape for every platform.
+- `engine.py` **[large: ~2k lines]**: The tracer: a flow between two addresses, hop by hop, both ways.
+- `fortios_config.py`: The running configuration of a Fortinet FortiGate (FortiOS), read for path tracing.
+- `inventory.py`: Forwarding data of a Plexus inventory host, built at trace time.
+- `ios_config.py`: The running configuration of a Cisco IOS / IOS-XE, NX-OS, IOS-XR or Arista EOS device, read for path tracing.
+- `junos_config.py`: The running configuration of a Juniper Junos device, read for path tracing.
+- `model.py`: Statuses, stages and matching helpers of a path trace.
+- `offline.py`: Path tracing inside an exported HTML file, and what the server shares with it.
+- `opnsense_config.py` **[large: ~1k lines]**: The configuration of an OPNsense firewall (``config.xml``), read for path tracing and for the firewall's rule views.
+- `opnsense_routes.py`: The live routing table and interface addresses of an OPNsense firewall, as the route capture of its inventory host.
+- `placement.py`: Where a device whose own network was not collected sits on a LAN.
+- `platforms.py`: The platforms of inventory hosts: what Plexus reads of each one.
+- `ports.py`: Which ports of which protocol a rule set lets through.
+- `route_tables.py`: Route table captures of inventory hosts, read into forwarding routes.
+- `services.py`: Managed cloud services as ends of a path trace and of the Cato egress check.
+- `source_user.py`: The user a traced flow is from, as a request names it.
+- `summarize.py`: Summarize addresses: the fewest routes that cover a list of addresses.
+- `sweep.py`: Reachability sweep: one destination, or many, traced from many source networks.
+
 ## netcontrol/integrations/software/
 
 - `__init__.py`: Software version tracking: version parsing, platform classification, advisory matching and the Cisco PSIRT openVuln client.

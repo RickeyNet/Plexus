@@ -48,6 +48,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_task_supervision.py`: Fire-and-forget tasks (``netcontrol.task_supervision.supervise_task``).
 - `test_tool_history.py`: Tool history: each user's last Path Mode traces, reachability sweeps and summaries (``netcontrol.routes.tool_history``, ``routes.db.tool_hi…
 - `test_verify.py`: Targeted verification: explain candidates and report skipped planned checks.
+- `test_vpn_pool_address_use.py`: VPN pool addresses in use: what Appgate, FMC, Panorama and Meraki collections feed IPAM (the lease feed).
 - `test_week2_app.py`: defines DummyRequest, test_validate_startup_config_requires_token, test_extract_api_token_prefers_x_api_token_header, test_extract_api_token_uses_bearer_fallback
 - `test_week3_release.py`: defines test_fastapi_metadata_uses_shared_app_version
 - `test_week5_reliability.py`: Week 5 - Reliability and Observability tests.

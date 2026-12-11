@@ -227,6 +227,42 @@ but are not owned ranges, so the subnet an FTDv
 sits in does not count as an overlap with its own VPC. Static route
 destinations are not listed on the IPAM page.
 
+### Addresses in use in IPAM
+
+Each collection that read the remote access VPN sessions also tells IPAM
+which addresses the users were given. They are stored as the leases of a
+DHCP server named after the source, *<source name> (Cisco FMC)*, on the
+IPAM page's **DHCP Servers** list (provider **Cisco FMC**). The first such
+collection creates the server and every one replaces its leases; it cannot
+be synced or added by hand. Each session's assigned IPv4 and IPv6 address
+is an *active* lease named after the user, with the headend FTD. An address
+in no listed pool (one a RADIUS server or a DHCP relay hands out) is stored
+too.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Cisco FMC remote user" with the user, such as "Cisco FMC
+remote user dana.reyes". Each IPv4 address pool of up to 16,777,216
+addresses is a scope of the server (its range, used = the assigned
+addresses in it), which [DHCP pool
+utilization](monitoring.md#dhcp-pool-utilization) tracks and alerts on. The
+FMC node's **IPAM addresses in use** section says what the collection
+stored.
+
+Nothing changes when the sessions were not read (the **Connected users**
+option off, or both the health API and the device command relay refused).
+When only some headends answer the relay, the users of the others are not
+stored and their pools count those addresses as free. Disable the server in
+IPAM to stop storing them. Deleting the source keeps the server and its
+leases; delete it from IPAM. The sample FMC stores nothing.
+
+Not checked against a live FMC: Cisco does not document the fields of the
+health API's session list. The assigned address is read from `assignedIp`,
+`assignedIpv4`, `assignedIpV4` or `assignedIpv4Address` (and the matching
+IPv6 names), as Cisco's cloud-delivered FMC session schema (`assignedIpV4`,
+`assignedIpV6`) and the FTD's `show vpn-sessiondb detail` (**Assigned
+IP**, **Assigned IPv6**) name it.
+
 ## What is collected
 
 Each **Data to collect** toggle of the entry turns one part on or off.

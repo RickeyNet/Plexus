@@ -19,7 +19,6 @@
 - `billing.py`: billing.py -- Bandwidth billing and 95th percentile reports.
 - `bulk_import.py`: bulk_import.py -- HTTP routes of bulk import (``netcontrol.bulk_import``).
 - `cato_alerts.py`: The Cato events feed as a vendor alert feed provider.
-- `cato_collection.py`: cato_collection.py -- What a Cato collection stores besides its snapshot.
 - `cato_egress_check.py`: The Cato egress vs cloud allow-list check, run server-side, and the run, store, alert and clear loop the Cato checks share.
 - `cato_shared_host_check.py`: The Cato shared hosts vs Azure check, run server-side.
 - `cdef_engine.py`: cdef_engine.py -- Calculated Data Sources / CDEFs
@@ -78,6 +77,7 @@
 - `lab_drift.py`: lab_drift.py - Phase B-3a: drift-from-twin checks.
 - `lab_runtime.py`: lab_runtime.py - Phase B-1: containerlab single-node runtime for lab mode.
 - `lab_topology.py`: lab_topology.py - Phase B-2: multi-device lab topologies.
+- `lease_feed.py`: lease_feed.py -- The lease feed: a topology collection's addresses in use, stored in IPAM.
 - `mac_tracking.py` **[large: ~1k lines]**: mac_tracking.py -- MacTrack-style MAC/ARP/port tracking
 - `maintenance_windows.py`: maintenance_windows.py -- Maintenance window CRUD and the change-gate predicate used by deployment / change endpoints.
 - `mcp_tokens.py`: Admin API for AI access: the ``/mcp`` endpoint settings and its tokens.

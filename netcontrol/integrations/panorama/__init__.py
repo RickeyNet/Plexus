@@ -20,5 +20,7 @@ BGP peers, IPsec tunnel state, HA state, GlobalProtect users):
   ``collector``   - reads every part above, best-effort past the device list
   ``normalize``   - turns the raw payloads into a positioned node/edge snapshot
   ``forwarding``  - the forwarding block of each firewall, for the path tracer
+  ``address_use`` - the GlobalProtect users' virtual IPs and the pools they fill, as
+                    an IPAM DHCP server's leases and scopes (the lease feed)
   ``sample``      - demo Panorama for previewing the map without credentials
 """

@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+220)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+221)
 
 ## `service_members`
 

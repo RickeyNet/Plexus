@@ -20,5 +20,7 @@ user, the entitlements each Gateway grants them:
   ``collector``   - reads every part above, best-effort past appliances and sites
   ``normalize``   - turns the raw payloads into a positioned node/edge snapshot
   ``forwarding``  - the forwarding block of each appliance and user, for the path tracer
+  ``address_use`` - the connected users' tunnel addresses and the IP pools they fill,
+                    as an IPAM DHCP server's leases and scopes (the lease feed)
   ``sample``      - demo collective for previewing the map without credentials
 """

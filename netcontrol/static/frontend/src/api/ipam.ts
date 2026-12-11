@@ -238,8 +238,25 @@ export interface IpamAllocation {
   mac_address?: string;
   /** The switch and access port the MAC was last learned on. */
   location?: IpamAddressLocation | null;
+  /** Who the newest lease of the address names as its holder (null: no lease saw it). */
+  lease?: IpamLeaseHolder | null;
   /** The VRF of a host or allocation row ('' none): the key of its address history. Absent on seen rows. */
   vrf_name?: string;
+}
+
+/** The holder a DHCP lease names for a seen address. */
+export interface IpamLeaseHolder {
+  /** The DHCP server's provider: "kea", "opnsense", or a topology vendor ("cato"...). */
+  provider: string;
+  server_name: string;
+  /**
+   * The kind of holder a topology collection reported: "remote_user",
+   * "static_ip_allocation", "known_host", "static_host"; '' for a lease a
+   * DHCP server handed out.
+   */
+  source: string;
+  /** The user of a remote access lease ('' none). */
+  client_id: string;
 }
 
 /** Where a seen address's MAC was last learned (MAC Tracking). */

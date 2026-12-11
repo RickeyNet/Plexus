@@ -7,6 +7,7 @@
 ## netcontrol/integrations/
 
 - `__init__.py`: Stateful vendor-API integrations (REST/cloud clients).
+- `address_use.py`: Addresses in use a topology collection feeds IPAM: the vendor-neutral part.
 - `availability.py`: Availability states of the entities in a topology snapshot.
 - `cloud_alerts.py`: Shared by the AWS and Azure alert feeds (``netcontrol.integrations.aws.alerts``, ``netcontrol.integrations.azure.alerts``): the alert key o…
 - `cloud_services.py`: Managed cloud services with endpoints, the same way for every provider.
@@ -32,6 +33,7 @@
 ## netcontrol/integrations/appgate/
 
 - `__init__.py`: Appgate SDP (zero trust network access) - topology collection.
+- `address_use.py`: Appgate SDP addresses in use: the connected users' tunnel addresses as the leases, and the collective's IP pools as the scopes, of its IPAM…
 - `client.py`: Appgate SDP admin API client - paced, read-only.
 - `collector.py`: Appgate SDP collector - gathers every payload a topology build needs.
 - `forwarding.py`: The ``forwarding`` block of each appliance and user of an Appgate snapshot.
@@ -94,6 +96,7 @@
 ## netcontrol/integrations/fmc/
 
 - `__init__.py`: Cisco Secure Firewall Management Center (FMC) - topology collection.
+- `address_use.py`: Cisco FMC addresses in use: the remote access VPN sessions' assigned addresses as the leases, and the FTDs' address pools as the scopes, of…
 - `client.py`: Cisco Secure Firewall Management Center (FMC) REST API client - paced, read-only.
 - `collector.py`: FMC collector - gathers every payload a Cisco FMC topology build needs.
 - `forwarding.py`: The ``forwarding`` block of each FTD of a Cisco FMC snapshot.
@@ -112,6 +115,7 @@
 ## netcontrol/integrations/meraki/
 
 - `__init__.py`: Cisco Meraki Dashboard API integration - topology collection and export.
+- `address_use.py`: Meraki client VPN addresses in use: the online clients inside an MX's client VPN pools as the leases, and those pools as the scopes, of the…
 - `alerts.py`: Normalise Meraki alerts from both ingest paths into one shape.
 - `alerts_sample.py`: Invented Meraki alerts in the shapes the two ingest paths receive.
 - `client.py`: Meraki Dashboard API v1 client - rate limited, paginating, read-only.
@@ -167,34 +171,9 @@
 ## netcontrol/integrations/panorama/
 
 - `__init__.py`: Palo Alto Networks Panorama - topology collection.
+- `address_use.py`: Palo Alto Panorama addresses in use: the GlobalProtect users' virtual IPs as the leases, and the gateways' IP pools as the scopes, of the P…
 - `client.py`: Palo Alto Networks Panorama XML API client - paced, read-only.
 - `collector.py`: Panorama collector - gathers every payload a Panorama topology build needs.
 - `forwarding.py`: The ``forwarding`` block of each firewall of a Panorama snapshot.
 - `normalize.py` **[large: ~2k lines]**: Turn raw Panorama payloads into a positioned topology snapshot.
 - `sample.py`: Bundled demo Panorama, in the shape ``collector.collect_panorama`` returns.
-
-## netcontrol/integrations/pathtrace/
-
-- `__init__.py`: Path tracing: how a flow between two addresses crosses every device on the map.
-- `apps.py`: Applications, categories and domains as the destination of a path trace.
-- `aruba_config.py`: The running configuration and route table of an Aruba AOS-CX or AOS-Switch (HP ProCurve) switch, read for path tracing.
-- `asa_config.py`: The running configuration of a Cisco ASA / FTD, read for path tracing.
-- `cloud.py`: The AWS, Azure and GCP hops of a path trace.
-- `device_config.py`: What a device's running configuration says about forwarding, in one shape for every platform.
-- `engine.py` **[large: ~2k lines]**: The tracer: a flow between two addresses, hop by hop, both ways.
-- `fortios_config.py`: The running configuration of a Fortinet FortiGate (FortiOS), read for path tracing.
-- `inventory.py`: Forwarding data of a Plexus inventory host, built at trace time.
-- `ios_config.py`: The running configuration of a Cisco IOS / IOS-XE, NX-OS, IOS-XR or Arista EOS device, read for path tracing.
-- `junos_config.py`: The running configuration of a Juniper Junos device, read for path tracing.
-- `model.py`: Statuses, stages and matching helpers of a path trace.
-- `offline.py`: Path tracing inside an exported HTML file, and what the server shares with it.
-- `opnsense_config.py` **[large: ~1k lines]**: The configuration of an OPNsense firewall (``config.xml``), read for path tracing and for the firewall's rule views.
-- `opnsense_routes.py`: The live routing table and interface addresses of an OPNsense firewall, as the route capture of its inventory host.
-- `placement.py`: Where a device whose own network was not collected sits on a LAN.
-- `platforms.py`: The platforms of inventory hosts: what Plexus reads of each one.
-- `ports.py`: Which ports of which protocol a rule set lets through.
-- `route_tables.py`: Route table captures of inventory hosts, read into forwarding routes.
-- `services.py`: Managed cloud services as ends of a path trace and of the Cato egress check.
-- `source_user.py`: The user a traced flow is from, as a request names it.
-- `summarize.py`: Summarize addresses: the fewest routes that cover a list of addresses.
-- `sweep.py`: Reachability sweep: one destination, or many, traced from many source networks.

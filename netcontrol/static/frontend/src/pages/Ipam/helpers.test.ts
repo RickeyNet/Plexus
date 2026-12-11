@@ -15,6 +15,7 @@ import {
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
+  leaseHolderLabel,
   overlapKindBadge,
   overlapsOfSubnet,
   pairExplanation,
@@ -109,10 +110,13 @@ describe('cloudResourceLabel', () => {
 });
 
 describe('isCollectionFed', () => {
-  it('marks the sources an OPNsense or Cato collection fills and nothing else', () => {
+  it('marks the sources a topology collection fills and nothing else', () => {
     expect(isCollectionFed('opnsense')).toBe(true);
     expect(isCollectionFed(' OPNsense ')).toBe(true);
     expect(isCollectionFed('cato')).toBe(true);
+    for (const provider of ['appgate', 'fmc', 'panorama', 'meraki']) {
+      expect(isCollectionFed(provider)).toBe(true);
+    }
     expect(isCollectionFed('kea')).toBe(false);
     expect(isCollectionFed('netbox')).toBe(false);
     expect(isCollectionFed('plexus')).toBe(false);
@@ -525,5 +529,31 @@ describe('addressSighting', () => {
       now,
     );
     expect(out).toBe('Seen 1d ago (DHCP lease)');
+  });
+
+  it('names the holder a topology collection reported, whatever else saw the address', () => {
+    const lease = {
+      provider: 'cato',
+      server_name: 'Example (Cato)',
+      source: 'remote_user',
+      client_id: 'alex@example.com',
+    };
+    const seen = { ip_address: '192.0.2.12', last_seen: '2026-07-07 10:00:00', mac_address: '' };
+    expect(addressSighting({ ...seen, seen_via: ['dhcp'], lease }, now)).toBe(
+      'Seen 2h ago (Cato remote user alex@example.com)',
+    );
+    const knownHost = { ...lease, source: 'known_host', client_id: '' };
+    expect(addressSighting({ ...seen, seen_via: ['arp', 'dhcp'], lease: knownHost }, now)).toBe(
+      'Seen 2h ago (Cato known host)',
+    );
+  });
+
+  it('keeps "DHCP lease" for a lease that names no kind of holder', () => {
+    const lease = { provider: 'opnsense', server_name: 'fw-01 (OPNsense)', source: '', client_id: '' };
+    const seen = { ip_address: '192.0.2.13', last_seen: '2026-07-07 10:00:00', mac_address: '' };
+    expect(addressSighting({ ...seen, seen_via: ['dhcp'], lease }, now)).toBe('Seen 2h ago (DHCP lease)');
+    expect(addressSighting({ ...seen, seen_via: ['arp', 'dhcp'], lease }, now)).toBe('Seen 2h ago');
+    expect(leaseHolderLabel(lease)).toBeNull();
+    expect(leaseHolderLabel(null)).toBeNull();
   });
 });

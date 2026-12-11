@@ -6,10 +6,13 @@ Supports three providers:
                 Get-DhcpServerv4Lease as JSON (path: /scopes, /leases)
   - infoblox  : Infoblox WAPI (network + lease objects)
 
-Two more kinds of server are never synced here: ``opnsense`` (an OPNsense
-firewall's topology collection creates it and replaces its leases) and
-``cato`` (a Cato account's topology collection creates it and replaces its
-leases and scopes); see ``COLLECTION_FED_PROVIDERS``.
+More kinds of server are never synced here: ``opnsense`` (an OPNsense
+firewall's topology collection creates it and replaces its leases) and those
+of the lease feed (``netcontrol.routes.lease_feed``: a Cato account's,
+Appgate collective's, Cisco FMC's, Palo Alto Panorama's or Meraki
+organization's topology collection creates it and replaces its leases and
+scopes, provider ``cato``, ``appgate``, ``fmc``, ``panorama`` or
+``meraki``); see ``COLLECTION_FED_PROVIDERS``.
 """
 
 from __future__ import annotations
@@ -25,12 +28,13 @@ _HTTP_TIMEOUT_SECONDS = 30.0
 _VALID_PROVIDERS = {"kea", "windows", "infoblox"}
 # Lease sources that are not pulled by this module: their rows are created
 # and their leases replaced by another collection (an OPNsense firewall's
-# topology source, ``netcontrol.routes.opnsense_collection``; a Cato
-# account's, ``netcontrol.routes.cato_collection``). They cannot be added or
-# synced from the DHCP servers API.
+# topology source, ``netcontrol.routes.opnsense_collection``; the sources of
+# the lease feed, ``netcontrol.routes.lease_feed.FEEDS``, by their topology
+# provider). They cannot be added or synced from the DHCP servers API.
 DHCP_PROVIDER_OPNSENSE = "opnsense"
 DHCP_PROVIDER_CATO = "cato"
-COLLECTION_FED_PROVIDERS = frozenset({DHCP_PROVIDER_OPNSENSE, DHCP_PROVIDER_CATO})
+LEASE_FEED_PROVIDERS = frozenset({DHCP_PROVIDER_CATO, "appgate", "fmc", "panorama", "meraki"})
+COLLECTION_FED_PROVIDERS = frozenset({DHCP_PROVIDER_OPNSENSE, *LEASE_FEED_PROVIDERS})
 # What refusing to sync such a server says.
 COLLECTION_FED_SYNC_MESSAGE = (
     "collection_fed: this server's leases are updated by the topology source that feeds it; build that source"

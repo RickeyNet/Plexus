@@ -6,7 +6,7 @@ sites' own DHCP ranges and the VPN pools the scopes, of the account's
 collection-fed IPAM DHCP server (provider ``cato``). Built from the sample
 account (``netcontrol.integrations.cato.sample``), no SDK, no network: the
 pure ``address_use``, then the store into a real database
-(``netcontrol.routes.cato_collection``) and what IPAM, the DHCP servers API
+(``netcontrol.routes.lease_feed``, feed ``CATO``) and what IPAM, the DHCP servers API
 and the DHCP pool monitoring make of it.
 
 Every name, address and MAC below is invented test data.
@@ -19,11 +19,11 @@ import asyncio
 import netcontrol.routes.meraki_topology as routes_module
 import pytest
 import routes.database as db_module
-from netcontrol.integrations.cato.address_use import ACTIVE_WITHIN_SECONDS, address_use, vpn_pools
+from netcontrol.integrations.cato.address_use import ACTIVE_WITHIN_SECONDS, address_use, source_key, vpn_pools
 from netcontrol.integrations.cato.normalize import CLOUD_NODE_ID, build_snapshot
 from netcontrol.integrations.cato.sample import build_sample_raw
 from netcontrol.routes import state
-from netcontrol.routes.cato_collection import SECTION_ADDRESS_USE, lease_server_key, store_address_use
+from netcontrol.routes.lease_feed import CATO, SECTION_ADDRESS_USE, store_address_use
 
 from mcp_helpers import CsrfClient, admin_client
 
@@ -263,9 +263,9 @@ def test_a_collection_replaces_the_leases_and_scopes_of_the_accounts_server(cato
     async def _go():
         raw = build_sample_raw()
         snapshot = build_snapshot(raw)
-        result = await store_address_use(raw, snapshot)
+        result = await store_address_use(CATO, raw, snapshot)
         (server,) = await _cato_servers()
-        assert server["base_url"] == lease_server_key(raw) == "cato:sample"
+        assert server["base_url"] == source_key(raw) == "cato:sample"
         assert server["name"] == "Sample Cato Account (Cato)" and server["auth_type"] == "none"
         assert result == {"leases_stored": 10, "scopes_stored": 5, "dhcp_server_id": server["id"]}
         leases = {lease["address"]: lease for lease in await db_module.list_dhcp_leases(server_id=server["id"])}
@@ -292,7 +292,7 @@ def test_a_collection_replaces_the_leases_and_scopes_of_the_accounts_server(cato
         raw = build_sample_raw()
         raw["account"]["name"] = "Renamed account"
         raw["site_config"]["sites"]["1001"]["static_hosts"] = []
-        await store_address_use(raw, build_snapshot(raw))
+        await store_address_use(CATO, raw, build_snapshot(raw))
         (renamed,) = await _cato_servers()
         assert renamed["id"] == server["id"] and renamed["name"] == "Renamed account (Cato)"
         addresses = {lease["address"] for lease in await db_module.list_dhcp_leases(server_id=server["id"])}
@@ -304,12 +304,12 @@ def test_a_collection_replaces_the_leases_and_scopes_of_the_accounts_server(cato
 def test_a_disabled_server_and_an_empty_collection_store_nothing(cato_db):
     async def _go():
         raw = build_sample_raw()
-        await store_address_use(raw, build_snapshot(raw))
+        await store_address_use(CATO, raw, build_snapshot(raw))
         (server,) = await _cato_servers()
         await db_module.update_dhcp_server(int(server["id"]), enabled=False)
         raw["site_config"]["sites"]["1001"]["static_hosts"] = []
         snapshot = build_snapshot(raw)
-        result = await store_address_use(raw, snapshot)
+        result = await store_address_use(CATO, raw, snapshot)
         assert result is not None and result["leases_stored"] is None
         assert _section(snapshot, SECTION_ADDRESS_USE)["IPAM DHCP server"] == (
             "Not stored: DHCP server 'Sample Cato Account (Cato)' is disabled in IPAM"
@@ -324,7 +324,7 @@ def test_a_disabled_server_and_an_empty_collection_store_nothing(cato_db):
         raw["site_config"] = None
         raw["account"]["id"] = "4343"
         snapshot = build_snapshot(raw)
-        assert await store_address_use(raw, snapshot) is None
+        assert await store_address_use(CATO, raw, snapshot) is None
         assert len(await _cato_servers()) == 1
         cloud = next(n for n in snapshot["nodes"] if n["id"] == CLOUD_NODE_ID)
         assert not any(s["title"] == SECTION_ADDRESS_USE for s in cloud["sections"])

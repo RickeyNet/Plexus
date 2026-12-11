@@ -287,14 +287,41 @@ async def _seen_addresses(
     return pairs
 
 
+# The live leases of ``_seen_details`` with the server each is of, the newest
+# lease of an address first: it names the holder.
+_LEASE_DETAILS = (
+    "SELECT l.address, l.mac_address, l.hostname, l.client_id, l.metadata_json, l.discovered_at,"
+    " s.provider, s.name AS server_name FROM dhcp_leases l JOIN dhcp_servers s ON s.id = l.server_id"
+)
+_LEASE_NEWEST_FIRST = " ORDER BY l.discovered_at DESC, l.id DESC"
+
+
+def _lease_holder(row: Mapping[str, Any]) -> dict[str, str]:
+    """Who a lease row (with its server's ``provider`` and ``server_name``)
+    names as the holder of its address: ``provider`` and ``server_name`` of
+    the DHCP server, ``client_id`` (the user of a remote access lease) and
+    ``source``, the kind of holder a topology collection gave the lease in
+    its metadata (``remote_user``: ``netcontrol.integrations.address_use``,
+    the lease feed; ``static_ip_allocation``, ``known_host``,
+    ``static_host``: ``netcontrol.integrations.cato.address_use``; "" for a
+    lease a DHCP server handed out)."""
+    return {
+        "provider": str(row.get("provider") or "").strip().lower(),
+        "server_name": str(row.get("server_name") or "").strip(),
+        "source": str(_row_metadata(row).get("source") or "").strip(),
+        "client_id": str(row.get("client_id") or "").strip(),
+    }
+
+
 async def _seen_details(
     db, network: _Network, *, group_ids: Iterable[int] | None = None, vrf: str | None = None
 ) -> dict[int, dict]:
     """Every address of ``network`` seen live (of ``vrf`` when it is not
     ``None``), by its integer value: ``ip_address``, ``last_seen`` (the
     newest sighting), ``seen_via`` (``arp``, ``dhcp``), ``mac_address`` (of
-    the newest ARP row, else of the lease) and ``dhcp_hostname`` (the
-    lease's)."""
+    the newest ARP row, else of the lease), ``dhcp_hostname`` (the lease's)
+    and ``lease`` (who the newest lease names as the holder,
+    ``_lease_holder``; ``None`` without a lease)."""
     arp_sql, arp_params, lease_sql, lease_params = _seen_filters(group_ids, network, vrf)
     seen: dict[int, dict] = {}
     arp_when: dict[int, str] = {}
@@ -305,7 +332,14 @@ async def _seen_details(
             return None
         item = seen.setdefault(
             int(addr),
-            {"ip_address": str(addr), "last_seen": None, "seen_via": [], "mac_address": "", "dhcp_hostname": ""},
+            {
+                "ip_address": str(addr),
+                "last_seen": None,
+                "seen_via": [],
+                "mac_address": "",
+                "dhcp_hostname": "",
+                "lease": None,
+            },
         )
         return int(addr), item
 
@@ -327,7 +361,7 @@ async def _seen_details(
         item["last_seen"] = max(item["last_seen"] or "", when) or None
     if lease_sql is not None:
         cursor = await db.execute(
-            "SELECT l.address, l.mac_address, l.hostname, l.discovered_at FROM dhcp_leases l" + lease_sql,  # nosec B608 - fixed fragments, placeholders only
+            _LEASE_DETAILS + lease_sql + _LEASE_NEWEST_FIRST,  # nosec B608 - fixed fragments, placeholders only
             lease_params,
         )
         for row in rows_to_list(await cursor.fetchall()):
@@ -339,6 +373,7 @@ async def _seen_details(
                 item["seen_via"].append("dhcp")
             item["mac_address"] = item["mac_address"] or str(row.get("mac_address") or "").strip().lower()
             item["dhcp_hostname"] = item["dhcp_hostname"] or str(row.get("hostname") or "").strip()
+            item["lease"] = item["lease"] or _lease_holder(row)
             item["last_seen"] = max(item["last_seen"] or "", str(row.get("discovered_at") or "")) or None
     return seen
 
@@ -368,8 +403,9 @@ async def get_seen_addresses(
     """The addresses of ``network`` (a CIDR, or one address) seen live in the
     last ``SEEN_WINDOW_DAYS`` days (in ``vrf`` when it is not ``None``; ""
     is the global table), by address, each with ``ip_address``,
-    ``last_seen``, ``seen_via``, ``dhcp_hostname``, ``mac_address`` and
-    ``location`` (those two only with ``mac_details``). ``group_ids`` as for
+    ``last_seen``, ``seen_via``, ``dhcp_hostname``, ``lease`` (the holder its
+    lease names, ``_lease_holder``), ``mac_address`` and ``location`` (those
+    two only with ``mac_details``). ``group_ids`` as for
     ``get_ipam_overview``. ``ValueError`` when ``network`` is no network."""
     net = ipaddress.ip_network(str(network).strip(), strict=False)
     db = await _dbcore.get_db(read_only=True)
@@ -485,8 +521,8 @@ def _inside(inner: _Network, outer: _Network) -> bool:
     return inner.version == outer.version and inner.subnet_of(outer)
 
 
-def _cloud_metadata(row: Mapping[str, Any]) -> dict[str, Any]:
-    """The ``metadata_json`` of a cloud resource row as a dict (``{}`` when unreadable)."""
+def _row_metadata(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The ``metadata_json`` of a row (a cloud resource, a DHCP lease) as a dict (``{}`` when unreadable)."""
     raw = row.get("metadata_json")
     if isinstance(raw, dict):
         return raw
@@ -1088,7 +1124,7 @@ async def get_ipam_overview(
                     continue
                 name = str(row.get("name") or row.get("resource_uid") or "").strip()
                 provider = str(row.get("provider") or "")
-                metadata = _cloud_metadata(row)
+                metadata = _row_metadata(row)
                 # Every range of the resource (an Azure VNet's address
                 # prefixes, an AWS VPC's CIDR blocks, a GCP subnet's secondary
                 # ranges, the IPv6 ranges), not only its first one: each is a
@@ -1757,6 +1793,7 @@ async def get_ipam_subnet_detail(
             item["seen_via"] = list(info["seen_via"]) if info else []
             item["mac_address"] = info["mac_address"] if info else ""
             item["location"] = info["location"] if info else None
+            item["lease"] = info["lease"] if info else None
 
         # Sort by IP
         def _ip_sort_key(item: dict):
@@ -1850,7 +1887,7 @@ async def get_ipam_subnet_detail(
         if include_cloud and not vrf:
             for row in await _cloud_subnet_resources(db):
                 primary = _canonical_network(row.get("cidr"))
-                if not primary or net_str not in (primary, *_cloud_ranges(primary, _cloud_metadata(row))):
+                if not primary or net_str not in (primary, *_cloud_ranges(primary, _row_metadata(row))):
                     continue
                 cloud_out.append(
                     {
@@ -1929,7 +1966,7 @@ async def list_ipam_known_subnets(topology_subnets: list[dict] | None) -> list[d
         for row in rows_to_list(await cursor.fetchall()):
             if str(row.get("resource_type") or "").lower() in _CLOUD_SUBNET_TYPES:
                 add(row.get("cidr"), "")
-                for extra in _cloud_ranges(str(row.get("cidr") or ""), _cloud_metadata(row)):
+                for extra in _cloud_ranges(str(row.get("cidr") or ""), _row_metadata(row)):
                     add(extra, "")
         for row in topology_subnets or []:
             if isinstance(row, dict):

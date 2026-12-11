@@ -1546,8 +1546,9 @@ function DhcpCard({
             style={{ fontSize: '0.85em', marginTop: '0.2rem' }}
           >
             Pull scope utilization and active leases from Kea, Windows DHCP, or
-            Infoblox. OPNsense firewalls and Cato accounts add their leases
-            with every collection of their Map source.
+            Infoblox. OPNsense firewalls, Cato accounts, and the remote access
+            VPNs of Appgate, Cisco FMC, Palo Alto Panorama and Meraki sources
+            add the addresses in use with every collection of their Map source.
           </div>
         </div>
         <button type="button" className="btn btn-secondary btn-sm" onClick={onAdd}>

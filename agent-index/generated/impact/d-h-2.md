@@ -13,7 +13,7 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/dhcp_pools.py:apply_pools` uses `list_dhcp_pools`, `save_dhcp_pools`
   - `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` uses `get_dhcp_pool` · `GET /api/monitoring/dhcp-pools/{pool_id}/history` ← `api/dhcpPools.ts:useDhcpPoolHistory` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
   - `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` uses `list_dhcp_pools` · `GET /api/monitoring/dhcp-pools` ← `api/dhcpPools.ts:useDhcpPools` (used by `pages/Monitoring/DhcpPoolsPanel.tsx`)
-- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`
+- Candidate tests: `tests/test_dhcp_pools.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`
 
 ## `dhcp_scopes`
 
@@ -23,7 +23,6 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Callers (13):
   - `netcontrol/app.py:_dhcp_sync_loop` uses `list_dhcp_servers`, `replace_dhcp_server_snapshot`
   - `netcontrol/dhcp_pools.py:record_server_scopes` uses `get_dhcp_server`, `list_dhcp_scopes`
-  - `netcontrol/routes/cato_collection.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:_visible_server_ids` uses `list_dhcp_servers`
   - `netcontrol/routes/dhcp.py:delete_dhcp_server_api` uses `get_dhcp_server` · `DELETE /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useDeleteDhcpServer` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/dhcp.py:dhcp_exhaustion_api` uses `list_dhcp_scopes` · `GET /api/dhcp/exhaustion` ← `api/ipam.ts:useDhcpExhaustion` (used by `pages/Ipam/Ipam.tsx`)
@@ -33,25 +32,26 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/dhcp.py:sync_dhcp_server` uses `get_dhcp_server`, `replace_dhcp_server_snapshot`
   - `netcontrol/routes/dhcp.py:update_dhcp_server_api` uses `get_dhcp_server` · `PATCH /api/dhcp/servers/{server_id}` ← `api/ipam.ts:useUpdateDhcpServer` (used by `pages/Ipam/DhcpServerModal.tsx`)
   - `netcontrol/routes/dhcp_adapters.py:collection_fed_server` uses `list_dhcp_servers`
+  - `netcontrol/routes/lease_feed.py:store_address_use` uses `replace_dhcp_server_snapshot`
   - `netcontrol/routes/opnsense_collection.py:sync_clients` uses `list_dhcp_scopes`, `replace_dhcp_server_snapshot`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_dhcp_pools.py`
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_batched_writes.py`, `tests/test_vpn_pool_address_use.py` (+1)
 
 ## `dhcp_servers`
 
 - Created in: base schema, 0024_add_dhcp_tables
-- Queries (9):
+- Queries (10):
   - `routes/db/dhcp_pools.py`: `save_dhcp_pools`
-  - `routes/db/ipam.py` (8): `create_dhcp_server`, `delete_dhcp_server`, `get_dhcp_server` (+5)
+  - `routes/db/ipam.py` (9): `_seen_details`, `create_dhcp_server`, `delete_dhcp_server` (+6)
 - Callers (13 in 6 files):
   - `netcontrol/app.py`: `_dhcp_sync_loop`
   - `netcontrol/dhcp_pools.py`: `apply_pools`, `record_server_scopes`
-  - `netcontrol/routes/cato_collection.py`: `store_address_use`
   - `netcontrol/routes/dhcp.py` (7): `_visible_server_ids`, `create_dhcp_server_api`, `delete_dhcp_server_api` (+4)
   - `netcontrol/routes/dhcp_adapters.py`: `collection_fed_server`
+  - `netcontrol/routes/lease_feed.py`: `store_address_use`
   - `netcontrol/routes/opnsense_collection.py`: `sync_clients`
 - Routes (5): `GET /api/dhcp/servers`, `POST /api/dhcp/servers`, `DELETE /api/dhcp/servers/{server_id}`, `GET /api/dhcp/servers/{server_id}`, `PATCH /api/dhcp/servers/{server_id}`
 - Requested by (4): `api/ipam.ts:useCreateDhcpServer`, `api/ipam.ts:useDeleteDhcpServer`, `api/ipam.ts:useDhcpServers`, `api/ipam.ts:useUpdateDhcpServer`
-- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_dhcp_pools.py`, `tests/test_batched_writes.py` (+2)
+- Candidate tests: `tests/test_opnsense_clients.py`, `tests/test_dhcp.py`, `tests/test_secret_destination_rule.py`, `tests/test_cato_address_use.py`, `tests/test_vpn_pool_address_use.py`, `tests/test_dhcp_pools.py` (+3)
 
 ## `dynamic_groups`
 

@@ -409,6 +409,43 @@ routed at 2**). Each shared range is one entry of `range_groups`; the first
 500 nested pairs are in `overlaps`, VPN conflicts first;
 `summary.overlap_count` counts the findings.
 
+### Addresses in use in IPAM
+
+The Dashboard API does not list who is connected to an MX's Client VPN or
+AnyConnect VPN, but the network's client list holds those clients, with
+the address the MX gave them (Meraki's *Verifying a Successful Client VPN
+Connection*). So each collection that read the clients of a network with a
+client VPN pool (see [IPAM](#ipam)) also tells IPAM which pool addresses
+are in use: every client the list marks *Online* whose address lies in one
+of the network's client VPN pools is an *active* lease of a DHCP server
+named after the source, *<source name> (Meraki)*, on the IPAM page's
+**DHCP Servers** list (provider **Meraki**), named after the client's
+description, with its user (else its description, else its MAC) and MAC.
+The first such collection creates the server and every one replaces its
+leases; it cannot be synced or added by hand.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Meraki remote user" with the user, such as "Meraki
+remote user alex@example.com". Each IPv4 client VPN pool of a network whose
+clients were read is a scope of the server (the pool's network less its
+network and broadcast addresses, used = the online clients in it), which
+[DHCP pool utilization](monitoring.md#dhcp-pool-utilization) tracks and
+alerts on. The site's **IPAM addresses in use** section says what the
+collection stored.
+
+Nothing changes when no network with a client VPN pool had its clients read
+(the **Clients (MAC / IP)** option off, or the calls refused), or the
+organization has no client VPN pool. Disable the server in IPAM to stop
+storing them. Deleting the source keeps the server and its leases; delete
+it from IPAM. The sample organization stores nothing.
+
+Not checked against a live organization: nothing in a client's record
+marks it as a client VPN client (its `recentDeviceConnection` is *Wired* or
+*Wireless*), so a client is taken as one by its address, and an *Online*
+status is taken to mean it still holds that address. A client VPN subnet
+two networks both use counts for the first only.
+
 ### Software versions
 
 The firmware of every device of the latest collection is also tracked on

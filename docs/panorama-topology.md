@@ -282,6 +282,39 @@ are not owned ranges, so the subnet a VM-Series
 sits in does not count as an overlap with its own VPC. Static route
 destinations are not listed on the IPAM page.
 
+### Addresses in use in IPAM
+
+Each collection that read a firewall's GlobalProtect users also tells IPAM
+which addresses the users were given. They are stored as the leases of a
+DHCP server named after the source, *<source name> (Palo Alto Panorama)*,
+on the IPAM page's **DHCP Servers** list (provider **Palo Alto
+Panorama**). The first such collection creates the server and every one
+replaces its leases; it cannot be synced or added by hand. Each connected
+user's virtual IP (`virtual-ip` of the gateway's current users) is an
+*active* lease named after the user's computer, with the user. An address
+in no listed pool is stored too.
+
+IPAM counts them as addresses seen in use (see [Addresses seen on the
+network](ipam.md#addresses-seen-on-the-network)); the subnet drill-down
+names the holder: "Palo Alto Panorama remote user" with the user, such as
+"Palo Alto Panorama remote user alex.kim". Each IPv4 GlobalProtect pool of
+up to 16,777,216 addresses is a scope of the server (used = the virtual IPs
+in it) when every firewall of its box (both members of an HA pair) had its
+users read; [DHCP pool utilization](monitoring.md#dhcp-pool-utilization)
+tracks and alerts on it. The Panorama node's **IPAM addresses in use**
+section says what the collection stored.
+
+Nothing changes when no firewall's users were read (the **Device state** or
+the **GlobalProtect** option off, the firewalls not connected to Panorama,
+or the command refused). A firewall whose users were not read adds no address.
+Disable the server in IPAM to stop storing them. Deleting the source keeps
+the server and its leases; delete it from IPAM. The sample Panorama stores
+nothing.
+
+Not checked against a live Panorama: PAN-OS documents the current users'
+fields only by an example answer (`username`, `computer`, `virtual-ip`,
+`public-ip`), which names no IPv6 virtual address, so none is read.
+
 ## What is collected
 
 Each **Data to collect** toggle of the entry turns one part on or off. `<P>`

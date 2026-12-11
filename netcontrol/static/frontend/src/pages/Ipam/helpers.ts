@@ -3,6 +3,7 @@ import type {
   IpamCloudRange,
   IpamCloudResource,
   IpamCloudSubnet,
+  IpamLeaseHolder,
   IpamOverlap,
   IpamOverlapKind,
   IpamOverlapSide,
@@ -16,13 +17,34 @@ import { formatRelativeTime } from '@/lib/datetime';
 import { formatCount, joinNames } from '@/lib/formatCount';
 import { networksOverlap, parseIpNetwork } from '@/lib/ipNetwork';
 
+/** The holders a topology collection reports for an address, by the lease's source. */
+const LEASE_HOLDER_WORDS: Record<string, string> = {
+  remote_user: 'remote user',
+  static_ip_allocation: 'static IP allocation',
+  known_host: 'known host',
+  static_host: 'static host',
+};
+
+/** Who a lease names as the holder of an address: "Cato remote user
+ * alex@example.com", "Cato known host"; null for a lease a DHCP server
+ * handed out (it names no kind of holder) and without a lease. */
+export function leaseHolderLabel(lease: IpamLeaseHolder | null | undefined): string | null {
+  const words = lease ? LEASE_HOLDER_WORDS[lease.source] : undefined;
+  if (!lease || !words) return null;
+  return [providerLabel(lease.provider), words, lease.client_id].filter(Boolean).join(' ');
+}
+
 /** An address row's sighting: "Seen 2h ago · MAC 00:00:5e:00:53:01 · On
  * access-sw-01 Gi1/0/5 (VLAN 10)"; null when it was not seen live. The MAC
- * and port are only there for a caller with MAC Tracking. */
+ * and port are only there for a caller with MAC Tracking. A lease of a
+ * topology collection names its holder ("Seen 2h ago (Cato remote user
+ * alex@example.com)"); any other says "(DHCP lease)" when nothing else saw
+ * the address. */
 export function addressSighting(item: IpamAllocation, now: number = Date.now()): string | null {
   if (!item.last_seen) return null;
   const via = item.seen_via ?? [];
-  const how = via.length === 1 && via[0] === 'dhcp' ? ' (DHCP lease)' : '';
+  const holder = leaseHolderLabel(item.lease) ?? (via.length === 1 && via[0] === 'dhcp' ? 'DHCP lease' : '');
+  const how = holder ? ` (${holder})` : '';
   const parts = [`Seen ${formatRelativeTime(item.last_seen, now)}${how}`];
   if (item.mac_address) parts.push(`MAC ${item.mac_address}`);
   const where = item.location;
@@ -284,13 +306,14 @@ export function cloudResourceLabel(item: IpamCloudResource): string {
   return item.account_name ? `${label} (${item.account_name})` : label;
 }
 
-const COLLECTION_FED_PROVIDERS = new Set(['opnsense', 'cato']);
+const COLLECTION_FED_PROVIDERS = new Set(['opnsense', 'cato', 'appgate', 'fmc', 'panorama', 'meraki']);
 
 /**
  * Whether an IPAM source or DHCP server is filled by a topology collection
- * (an OPNsense firewall's or a Cato account's Map source) rather than synced:
- * it is never synced, validated, reconciled or pushed to from here (the
- * server refuses it too: ``is_collection_fed`` in
+ * (the Map source of an OPNsense firewall, a Cato account, an Appgate
+ * collective, a Cisco FMC, a Palo Alto Panorama or a Meraki organization)
+ * rather than synced: it is never synced, validated, reconciled or pushed to
+ * from here (the server refuses it too: ``is_collection_fed`` in
  * ``netcontrol/routes/dhcp_adapters.py``).
  */
 export function isCollectionFed(provider: string | undefined): boolean {

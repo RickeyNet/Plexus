@@ -257,6 +257,60 @@ def test_the_drilldown_lists_unrecorded_addresses_with_where_they_were_seen(admi
     assert "192.0.2.2" in detail["available_preview"] and "192.0.2.4" not in detail["available_preview"]
 
 
+async def _collected_lease(provider: str, name: str, ip: str, hostname: str, client_id: str, metadata: str) -> None:
+    """A lease of an invented collection-fed DHCP server (a topology
+    source's), with the holder its collection named."""
+    db = await db_module.get_db()
+    try:
+        cursor = await db.execute(
+            "INSERT INTO dhcp_servers (provider, name) VALUES (?, ?) RETURNING id", (provider, name)
+        )
+        server_id = int((await cursor.fetchone())[0])
+        await db.execute(
+            """INSERT INTO dhcp_leases (server_id, address, hostname, client_id, state, metadata_json)
+               VALUES (?, ?, ?, ?, 'active', ?)""",
+            (server_id, ip, hostname, client_id, metadata),
+        )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+def test_the_drilldown_names_the_holder_a_lease_reports(admin, live):
+    asyncio.run(
+        _collected_lease(
+            "cato",
+            "Example (Cato)",
+            "192.0.2.90",
+            "alex-laptop",
+            "alex@example.com",
+            '{"source": "remote_user", "pool": "Default range"}',
+        )
+    )
+    asyncio.run(_collected_lease("cato", "Other (Cato)", "192.0.2.91", "kiosk-91", "", "not json"))
+    detail = admin.get(f"/api/ipam/subnets/{SUBNET}").json()
+    rows = {row["ip_address"]: row for row in detail["allocations"]}
+    remote = rows["192.0.2.90"]
+    assert (remote["source_type"], remote["hostname"], remote["seen_via"]) == ("seen", "alex-laptop", ["dhcp"])
+    assert remote["lease"] == {
+        "provider": "cato",
+        "server_name": "Example (Cato)",
+        "source": "remote_user",
+        "client_id": "alex@example.com",
+    }
+    # Unreadable metadata names no kind of holder; a DHCP server's lease none either.
+    assert rows["192.0.2.91"]["lease"]["source"] == ""
+    assert rows["192.0.2.60"]["lease"] == {
+        "provider": "opnsense",
+        "server_name": "dhcp-lab",
+        "source": "",
+        "client_id": "",
+    }
+    # Seen in an ARP table only, or not at all: no lease.
+    assert rows["192.0.2.70"]["lease"] is None and rows["192.0.2.30"]["lease"] is None
+    assert admin.get("/api/ipam/address/192.0.2.90").json()["seen"]["lease"]["client_id"] == "alex@example.com"
+
+
 def test_the_drilldown_of_a_vrf_lists_that_vrfs_addresses_only(admin, live):
     resp = admin.get(f"/api/ipam/subnets/{SUBNET}", params={"vrf": "blue"})
     assert resp.status_code == 200, resp.text

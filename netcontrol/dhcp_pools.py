@@ -19,10 +19,14 @@ Sources (docs/monitoring.md#dhcp-pool-utilization):
 * **IPAM DHCP servers** (``dhcp_scopes``): the Kea, Windows and Infoblox
   servers IPAM syncs, an OPNsense firewall's ISC / Kea / Dnsmasq ranges
   with their active leases (``netcontrol.integrations.opnsense.dhcp_ranges``),
-  and a Cato account's site DHCP ranges and remote user VPN pools with the
+  a Cato account's site DHCP ranges and remote user VPN pools with the
   addresses its collection found in use
-  (``netcontrol.integrations.cato.address_use``), stored after each sync or
-  collection (``record_server_scopes``).
+  (``netcontrol.integrations.cato.address_use``), and the VPN address pools
+  of an Appgate collective, a Cisco FMC's FTDs, a Panorama's GlobalProtect
+  gateways and a Meraki MX's client VPN with the connected users' tunnel
+  addresses (``netcontrol.integrations.address_use``; the lease feed,
+  ``netcontrol.routes.lease_feed``), stored after each sync or collection
+  (``record_server_scopes``).
 
 Levels (``next_level``): ``critical`` at or above ``dhcp_pool_critical_pct``
 or with fewer than ``dhcp_pool_min_free`` free addresses (0: off),
@@ -91,6 +95,9 @@ SOURCE_LABELS = {
     SOURCE_MERAKI: "Meraki",
     "opnsense": "OPNsense",
     "cato": "Cato",
+    "appgate": "Appgate SDP",
+    "fmc": "Cisco FMC",
+    "panorama": "Palo Alto Panorama",
     "kea": "Kea",
     "windows": "Windows DHCP",
     "infoblox": "Infoblox",

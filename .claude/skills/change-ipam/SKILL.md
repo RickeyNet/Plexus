@@ -25,7 +25,8 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
 2. New topology source or VPN pool: emit a `subnet_index` row (meraki
    `subnets.py`) of a kind in `IPAM_SUBNET_KINDS`; a "VPN address
    pools" row is kind `pool`. A range only presented sets
-   `configured` False (out of IPAM, map, Path Mode).
+   `configured` False (out of IPAM, map, Path Mode). Pool use:
+   `netcontrol/routes/lease_feed.py`.
 3. Holders: `used_by` names them (`PROVIDER_LABELS`,
    `get_ipam_provider_catalog`); add the badge to the holders table in
    `docs/ipam.md`.

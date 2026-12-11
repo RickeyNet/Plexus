@@ -1651,13 +1651,15 @@ async def _run_build(job_id: str, org: dict, user: str) -> None:
             from netcontrol.routes.opnsense_collection import after_collection
 
             await after_collection(raw, snapshot, org_ref)
-        elif provider == PROVIDER_CATO:
-            # The addresses in use (remote users, site hosts) and the ranges
-            # they fill become the account's IPAM DHCP server's leases and
-            # scopes; its section is added before the snapshot is saved.
-            from netcontrol.routes.cato_collection import after_collection as after_cato_collection
+        else:
+            # The lease feed: the addresses in use (Cato's remote users and
+            # site hosts; Appgate, FMC and GlobalProtect users' tunnel
+            # addresses; Meraki client VPN clients) and the pools they fill
+            # become the IPAM DHCP server's leases and scopes of the source;
+            # its section is added before the snapshot is saved.
+            from netcontrol.routes.lease_feed import after_collection as feed_leases
 
-            await after_cato_collection(raw, snapshot, org_ref)
+            await feed_leases(provider, raw, snapshot, org)
 
         progress({"phase": "saving"})
         result = await _store_snapshot(org, snapshot, user=user, started=started)

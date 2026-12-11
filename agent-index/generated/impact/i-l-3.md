@@ -21,7 +21,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
   - `netcontrol/routes/ipam.py:subnet_scope` uses `get_ipam_overview`
   - `netcontrol/routes/topology.py:_build_topology` uses `get_ipam_overview`
-- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam.py`, `tests/test_ipam_history.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+9)
+- Candidate tests: `tests/test_ipam_seen.py`, `tests/test_ipam.py`, `tests/test_ipam_history.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_snapshot.py`, `tests/test_network_objects_api.py` (+10)
 
 ## `ipam_sources`
 
@@ -40,7 +40,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - (+8 files)
 - Routes (15): `GET /api/ipam/address/{ip}`, `GET /api/ipam/aggregates/{aggregate_id}`, `POST /api/ipam/allocate`, `POST /api/ipam/allocate/{allocation_id}/commit`, `GET /api/ipam/export`, `GET /api/ipam/namespaces/{namespace_id}` (+9)
 - Requested by (11): `api/dcim.ts:useDcimRecord`, `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:ipamExportUrl`, `api/ipam.ts:useCreateIpamAllocation`, `api/ipam.ts:useCreateIpamSource`, `api/ipam.ts:useDeleteIpamSource` (+5)
-- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_secret_destination_rule.py` (+19)
+- Candidate tests: `tests/test_ipam.py`, `tests/test_opnsense_names.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reconciliation.py`, `tests/test_network_objects_db.py`, `tests/test_secret_destination_rule.py` (+20)
 
 ## `ipam_subnet_alerts`
 
