@@ -306,7 +306,6 @@ per-page **H** items.
 ### Dashboard
 
 - [ ] **L: Dashboards list** — delete button nested inside a link (`CustomDashboards.tsx:78`); switcher duplicates Manage; time-range bar shown where nothing is time-based.
-- [ ] **L: Device Health hostnames do not link to the device; Active Alerts stops at 20 with no "view all"**.
 - [ ] **L: Panel modal** — metric is free text; width/height snap back when cleared (`PanelModal.tsx:143`).
 
 ### Monitoring

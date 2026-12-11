@@ -384,6 +384,7 @@ items were implemented 2026-07-08 in a follow-up pass:
 
 ### Dashboard
 
+- [x] **L: Device Health hostnames do not link to the device; Active Alerts stops at 20 with no "view all"**. *Done 2026-12: the device name in the table of the **Devices** panel and each tile open the device page; **Active Alerts** ends with **View all N in Monitoring → Alerts** when there are more open alerts than its 20 rows, N from `monitoring.open_alerts` of `GET /api/dashboard` (`pages/Dashboard/openAlerts.ts`).*
 - [x] **H: "Overall Health" sits alone in a two-column grid** — `pages/Dashboard/OverviewPanels.tsx:19`, `style.css:5043`.
 - [x] **H: Custom panel "Height (rows)" has almost no effect** — charts are fixed at 240px (`pages/Dashboard/Panel.tsx:70`, `lib/echart.tsx:35`).
 - [x] **M: Panels jump height** between skeleton (80px), empty and loaded states (`Dashboard.tsx:40`, `BandwidthTrendPanel.tsx:47`, `TopTalkersPanel.tsx:50`, `BackupStatusPanel.tsx:63`).

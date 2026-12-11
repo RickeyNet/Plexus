@@ -97,7 +97,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 ### Charts (`lib/echart.tsx`)
 | Component | Key props |
 |---|---|
-| `TimeSeriesChart` | `series: {name, data: {time,value}[], color?, dashed?}[]`, `area`, `unit`, `yMin/yMax`, `height`, `annotations`, `threshold`, `valueFormatter` |
+| `TimeSeriesChart` | `series: {name, data: {time,value}[], color?, dashed?}[]`, `area`, `unit`, `yMin/yMax`, `height`, `annotations`, `threshold`, `valueFormatter`. Pass `time` as the backend gave it: the chart reads it as UTC (`chartTime` in `lib/chartLayout.ts`) and draws local time. The legend (two or more series) is on the top edge |
 | `BarChart` | `categories`, `values`, `rotateLabels`, `height` |
 | `GaugeChart` | `value`, `title`, `min`, `max` |
 | `HeatmapChart` | `xLabels`, `yLabels`, `data: [x,y,v][]` |

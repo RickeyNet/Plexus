@@ -1,15 +1,42 @@
-/** The layout decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`). */
+/** The layout and time decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`). */
+
+import { parseBackendDate } from './datetime';
+
+// Room above the plot, in pixels: for the y axis name, which ECharts writes
+// above the end of the axis (12px high, ending 15px over the plot), and for
+// one line of legend above that.
+const BARE_TOP = 16;
+const AXIS_NAME_ROOM = 32;
+const LEGEND_ROW = 24;
+
+/** Whether the chart has a legend: only with several series. */
+export function hasLegend(seriesCount: number): boolean {
+  return seriesCount > 1;
+}
 
 /**
- * Space above the plot in pixels: more with several series, and with a y axis
- * name. ECharts writes the name above the end of the axis, so in less room the
- * edge of the chart cuts it off.
+ * Space above the plot in pixels. The legend sits on the top edge and the y
+ * axis name under it, each on a line of its own: on one line the name is
+ * written over the first legend entry, and in less room the edge of the chart
+ * cuts the name off.
  */
 export function lineChartTop(seriesCount: number, yAxisName?: string): number {
-  return seriesCount > 1 || yAxisName ? 32 : 16;
+  if (!hasLegend(seriesCount)) return yAxisName ? AXIS_NAME_ROOM : BARE_TOP;
+  return yAxisName ? LEGEND_ROW + AXIS_NAME_ROOM : AXIS_NAME_ROOM;
 }
 
 /** Whether a line shows a symbol at its samples: only a lone one, which draws no line. */
 export function showsSymbols(samples: readonly unknown[]): boolean {
   return samples.length === 1;
+}
+
+/**
+ * A backend time as the time axis takes it: milliseconds since the epoch.
+ * The backend's times are UTC, many with no zone (`2026-01-01 12:00:00`), and
+ * ECharts reads text with no zone as the viewer's local time, which moved
+ * every such sample by the viewer's UTC offset. A bare day stays that
+ * calendar day, and text that is not a time is passed on as it is.
+ */
+export function chartTime(time: string): number | string {
+  return parseBackendDate(time)?.getTime() ?? time;
 }

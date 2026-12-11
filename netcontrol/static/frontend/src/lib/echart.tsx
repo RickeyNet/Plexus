@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
-import { lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -96,7 +96,7 @@ export function TimeSeriesChart({
       .map((e) => {
         const color = ANNOTATION_COLORS[e.category ?? 'default'] ?? ANNOTATION_COLORS.default;
         return {
-          xAxis: new Date(e.timestamp).getTime(),
+          xAxis: chartTime(e.timestamp),
           label: {
             formatter: e.title || e.action || '',
             position: 'start' as const,
@@ -137,12 +137,15 @@ export function TimeSeriesChart({
           valueFormatter,
         },
         // Scroll legend: one line with a pager, so long or many series names
-        // never wrap down over the plot.
+        // never wrap down over the plot. On the top edge, where lineChartTop
+        // keeps its line free: ECharts 6 puts a legend with no `top` at the
+        // bottom, over the time labels.
         legend:
-          series.length > 1
+          hasLegend(series.length)
             ? {
                 type: 'scroll',
                 data: series.map((s) => s.name),
+                top: 0,
                 left: 8,
                 right: 8,
                 textStyle: { color: TEXT_COLOR },
@@ -185,7 +188,7 @@ export function TimeSeriesChart({
           itemStyle: s.color ? { color: s.color } : undefined,
           lineStyle: { width: 1.5, type: s.dashed ? ('dashed' as const) : ('solid' as const) },
           areaStyle: area ? { opacity: 0.2 } : undefined,
-          data: s.data.map((p) => [p.time, p.value]),
+          data: s.data.map((p) => [chartTime(p.time), p.value]),
           markLine:
             i === 0 && markLineData.length
               ? { silent: true, symbol: 'none', data: markLineData }

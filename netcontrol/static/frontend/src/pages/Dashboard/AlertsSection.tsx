@@ -9,15 +9,20 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { ALERTS_BASE } from '@/pages/Monitoring/monitoringTabs';
 
 import { CountLink } from './CountLink';
+import { ALERT_ROWS, alertsBeyondCard } from './openAlerts';
 import { describeProblem, problemLocation, topologyAvailabilityLink } from './sourceHealth';
 
 // Everything down or degraded on integrations, the set the section counts.
 const PROBLEMS_LINK = topologyAvailabilityLink(null, { state: 'problem' });
 
 interface Props {
+  /** The newest open alerts; the card lists the first of them. */
   alerts: DashboardAlert[];
+  /** How many open alerts there are in all; `alerts` may hold fewer. */
+  alertCount?: number;
   /** What is down / degraded on integrations (worst first); absent without the monitoring feature. */
   topologyProblems?: TopologyProblem[];
   /** How many there are in all; `topologyProblems` may hold fewer. */
@@ -32,12 +37,14 @@ const TOPOLOGY_ROWS = 20;
 
 export function AlertsSection({
   alerts,
+  alertCount,
   topologyProblems = [],
   topologyProblemCount,
   canAcknowledge = false,
   onAcknowledged,
 }: Props) {
   const problemTotal = Math.max(topologyProblemCount ?? 0, topologyProblems.length);
+  const alertTotal = alertsBeyondCard(alerts, alertCount);
   const [muting, setMuting] = useState<TopologyProblem | null>(null);
   const { alert: showError } = useDialogs();
   const ackMut = useAcknowledgeAlert();
@@ -72,7 +79,7 @@ export function AlertsSection({
         </div>
       ) : (
         <>
-          {alerts.slice(0, 20).map((a, i) => {
+          {alerts.slice(0, ALERT_ROWS).map((a, i) => {
             const sev = (a.severity ?? 'info').toLowerCase();
             return (
               <div className="dashboard-alert-item" key={a.id ?? `${a.created_at ?? ''}-${i}`}>
@@ -93,6 +100,11 @@ export function AlertsSection({
               </div>
             );
           })}
+          {alertTotal != null && (
+            <div style={{ marginTop: '0.5rem', fontSize: '0.85em' }}>
+              <Link to={ALERTS_BASE}>View all {alertTotal} in Monitoring &rarr; Alerts</Link>
+            </div>
+          )}
           {topologyProblems.length > 0 && (
             <>
               <h4 style={{ margin: '1rem 0 0.25rem', fontSize: '0.95em' }}>

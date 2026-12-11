@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { lineChartTop, showsSymbols } from './chartLayout';
+import { chartTime, hasLegend, lineChartTop, showsSymbols } from './chartLayout';
 
 describe('lineChartTop', () => {
   it('keeps room above the plot for the y axis name, with one series too', () => {
-    expect(lineChartTop(1, '%')).toBe(lineChartTop(2, '%'));
     // The name is 12px high and ends 15px over the plot.
     expect(lineChartTop(1, '%')).toBeGreaterThanOrEqual(27);
   });
@@ -12,6 +11,43 @@ describe('lineChartTop', () => {
   it('gives a chart with one series and no axis name less room than one with a legend', () => {
     expect(lineChartTop(1)).toBeLessThan(lineChartTop(2));
     expect(lineChartTop(1, '')).toBe(lineChartTop(1));
+  });
+
+  it('puts the legend on a line of its own above the y axis name', () => {
+    // A legend entry is 14px high; on the line of the name they overlap.
+    expect(lineChartTop(2, '%') - lineChartTop(1, '%')).toBeGreaterThanOrEqual(20);
+    expect(lineChartTop(2, '%')).toBeGreaterThan(lineChartTop(2));
+  });
+});
+
+describe('hasLegend', () => {
+  it('names the series only when there are several', () => {
+    expect([0, 1, 2, 5].map(hasLegend)).toEqual([false, false, true, true]);
+  });
+});
+
+describe('chartTime', () => {
+  const noon = Date.UTC(2026, 0, 1, 12, 0, 0);
+
+  it('reads a backend time with no zone as UTC, not as the local time of the viewer', () => {
+    expect(chartTime('2026-01-01 12:00:00')).toBe(noon);
+    expect(chartTime('2026-01-01T12:00:00')).toBe(noon);
+  });
+
+  it('gives the same instant for every form the backend writes', () => {
+    expect(chartTime('2026-01-01T12:00:00Z')).toBe(noon);
+    expect(chartTime('2026-01-01T12:00:00.000000+00:00')).toBe(noon);
+    expect(chartTime('2026-01-01 12:00:00.000000+00')).toBe(noon);
+    expect(chartTime('2026-01-01T05:00:00-07:00')).toBe(noon);
+  });
+
+  it('keeps a bare day on that calendar day for the viewer', () => {
+    expect(chartTime('2026-01-01')).toBe(new Date(2026, 0, 1).getTime());
+  });
+
+  it('passes on text that is not a time', () => {
+    expect(chartTime('')).toBe('');
+    expect(chartTime('soon')).toBe('soon');
   });
 });
 
