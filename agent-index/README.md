@@ -80,7 +80,7 @@ Written by `python tools/build_agent_index.py`; CI fails when they are stale.
 | [generated/frontend-files/](generated/frontend-files/README.md) | What each frontend file is for or exports (a file per `src/` area or page group) | `grep -ri "modal" agent-index/generated/frontend-files/` |
 | [generated/test-files/](generated/test-files/README.md) | Candidate test files by area and source summary, not measured coverage | `grep -ri "config_backup" agent-index/generated/test-files/` |
 | [generated/decisions.md](generated/decisions.md) | Comments that mark a choice as deliberate, by file | `grep -A3 "routes/db/topology" agent-index/generated/decisions.md` |
-| [generated/impact/](generated/impact/README.md) | What a change to a table moves: the `routes/db` query functions naming it, their direct callers (`path:function`), a handler's route and the `src/` hooks requesting it, candidate tests | `grep -rA25 '^## .webhooks.$' agent-index/generated/impact/` |
+| [generated/impact/](generated/impact/README.md) | What a change to a table moves: the `routes/db` query functions naming it, their direct callers (`path:function`), a handler's route and the `src/` hooks requesting it, candidate tests; a large table's entry is counts (`--impact` below prints it in full) | `grep -rA25 '^## .webhooks.$' agent-index/generated/impact/` |
 | [generated/status.md](generated/status.md) | Which files are off the main path (`leftover` or `unwired`) and why; untagged files are live | `grep -n "leftover" agent-index/generated/status.md` |
 | [generated/sections/](generated/sections/README.md) | Each guide's headings with first line, length and size, for a ranged read | `grep -i "migrations" agent-index/generated/sections/backend-database.md` |
 
@@ -104,7 +104,7 @@ the main path; [generated/status.md](generated/status.md) gives the reason.
 | `python tools/verify.py` | Runs targeted checks, rebuilds `generated/` and lists docs naming changed files; `--list` previews the plan, `--strict` fails if any planned check is skipped |
 | `python tools/outline.py <file>` | Classes, functions, components and hooks of a source file, or a Markdown file's headings, with line ranges |
 | `python tools/check_rules.py` | Repo rules as code, `doc-name` and `doc-size` for these docs included (also run by CI and `verify.py`) |
-| `python tools/build_agent_index.py` | Rewrites `generated/` (maps and section maps) and deletes files it no longer makes; `--check` is what CI runs |
+| `python tools/build_agent_index.py` | Rewrites `generated/` (maps and section maps) and deletes files it no longer makes; `--check` is what CI runs; `--impact <table>` writes nothing and prints one table's `impact/` entry in full |
 | `python tools/stage.py` | Stages one commit batch (whole files, chosen hunks, chosen `CHANGELOG.md` bullets), rebuilds `generated/` from the staged tree and verifies it standalone; used by the commit-staging skill |
 
 ## Keeping the index true

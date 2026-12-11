@@ -1,12 +1,16 @@
 """Check the change-impact map: query functions, callers, routes and tests on small samples, and the real map.
 
+Also ``build_agent_index.py --impact <table>``, which prints one entry in full.
 No database: run with ``pytest --noconftest tests/test_agent_index_impact.py``.
 """
 
 from __future__ import annotations
 
+import io
 import re
+import subprocess
 import sys
+from fnmatch import fnmatch
 from pathlib import Path
 from textwrap import dedent
 from types import SimpleNamespace
@@ -191,13 +195,8 @@ def sample(tools):
         db=db,
         callers=impact.callers(python, files.__getitem__, db),
         maps=impact.impact_maps(
-            CREATED,
-            routes,
+            impact.impact_entries(CREATED, routes, python, sorted(TESTS), files.__getitem__, tools.builder.TABLE_REF),
             hooks,
-            python,
-            sorted(TESTS),
-            files.__getitem__,
-            tools.builder.TABLE_REF,
             tools.builder.split_map,
         ),
     )
@@ -275,13 +274,19 @@ def test_entry_lists_callers_routes_hooks_and_tests(sample):
     ]
 
 
-def test_long_entry_collapses_to_counts_per_file(tools):
-    impact = tools.impact
+@pytest.fixture(scope="module")
+def long(tools):
+    """An entry too long to show in full: 30 query functions, 80 callers with a route each, 9 tests."""
     route = tools.hooks.Route
     callers = {(f"netcontrol/routes/area{n // 10}.py", f"handler_{n:02}"): ["get_widget"] for n in range(80)}
     routes = {caller: [route("GET", f"/api/widgets/{caller[1]}", caller[1], "router", ())] for caller in callers}
     queries = [("routes/db/widgets.py", f"query_{n:02}") for n in range(30)]
-    long = impact.Entry("widgets", ["base schema"], queries, callers, routes, [f"tests/test_{n}.py" for n in range(9)])
+    tests = [f"tests/test_{n}.py" for n in range(9)]
+    return tools.impact.Entry("widgets", ["base schema"], queries, callers, routes, tests)
+
+
+def test_long_entry_collapses_to_counts_per_file(tools, long):
+    impact = tools.impact
     hooks = tools.hooks.Scan([], {}, [], {})
     lines = impact.entry_lines(long, {}, hooks)
     assert len("\n".join(lines).encode()) <= impact.ENTRY_LIMIT
@@ -300,24 +305,120 @@ def test_long_entry_collapses_to_counts_per_file(tools):
     assert lines[3] == "- Callers (200 in 200 files):" and lines[10] == "  - (+194 files)"
 
 
+def test_full_entry_keeps_what_a_collapsed_one_drops(tools, long):
+    request = tools.hooks.Request("GET", "/api/widgets/handler_00", True, ("netcontrol/routes/area0.py:handler_00",))
+    modules = [SRC + f"api/module{n}.ts" for n in range(5)]
+    hooks = tools.hooks.Scan(
+        rows=[tools.hooks.Row(module, "useWidget", (request,)) for module in modules],
+        helpers={},
+        outside=[],
+        consumers={(module, "useWidget"): [SRC + f"pages/Page{n}.tsx" for n in range(5)] for module in modules},
+    )
+    created = [f"000{n}_add_widgets" for n in range(5)]
+    lines = tools.impact.full_entry(long._replace(created=created), hooks)
+    text = "\n".join(lines)
+    assert "(+" not in text and " …" not in text
+    assert lines[0] == "- Created in: " + ", ".join(created)
+    assert lines[1] == "- Queries (30):" and all(f"`query_{n:02}`" in lines[2] for n in range(30))
+    # A line per caller, with its route, every requester of the route and every file importing each.
+    assert lines[3] == "- Callers (80):"
+    pages = ", ".join(f"`pages/Page{n}.tsx`" for n in range(5))
+    assert lines[4] == (
+        "  - `netcontrol/routes/area0.py:handler_00` uses `get_widget` · `GET /api/widgets/handler_00` ← "
+        + ", ".join(f"`api/module{n}.ts:useWidget` (used by {pages})" for n in range(5))
+    )
+    assert lines[83] == (
+        "  - `netcontrol/routes/area7.py:handler_79` uses `get_widget` · `GET /api/widgets/handler_79`"
+    )
+    assert lines[84:] == ["- Candidate tests (9):", *(f"  - `tests/test_{n}.py`" for n in range(9))]
+
+
+@pytest.fixture
+def run(tools, sample, monkeypatch, tmp_path, capsys):
+    """Run the builder's command line on the sample sources: its exit code, stdout and stderr."""
+    builder, out = tools.builder, tmp_path / "generated"
+
+    def tracked(*patterns: str) -> list[str]:
+        return sorted(path for path in sample.files if any(fnmatch(path, pattern) for pattern in patterns))
+
+    def build() -> dict[str, str]:
+        raise AssertionError("--impact must not build the maps")
+
+    monkeypatch.setattr(builder, "OUT", out)
+    monkeypatch.setattr(builder, "build", build)
+    monkeypatch.setattr(builder, "tracked", tracked)
+    monkeypatch.setattr(builder, "read", sample.files.__getitem__)
+    monkeypatch.setattr(builder, "table_origins", lambda: CREATED)
+    monkeypatch.setattr(builder, "registered_routes", lambda paths, read: sample.routes)
+    monkeypatch.setattr(builder, "scan", lambda routes, files, read: sample.hooks)
+
+    def call(*args: str) -> tuple[int, str, str]:
+        try:
+            code = builder.main(list(args))
+        except SystemExit as exc:  # argparse
+            code = exc.code
+        captured = capsys.readouterr()
+        assert not out.exists()  # nothing is written, whatever the arguments
+        return code, captured.out, captured.err
+
+    return call
+
+
+def test_impact_option_prints_one_table_in_full(run):
+    code, out, err = run("--impact", "widgets")
+    assert (code, err) == (0, "")
+    assert out.startswith("## `widgets`\n\n- Created in: base schema\n- Queries (5):\n")
+    # The fourth and fifth importing files, which the map counts as (+2).
+    assert out.count("`pages/Widgets/Page") == 5 and "(+" not in out
+    assert out.endswith("- Candidate tests (2):\n  - `tests/test_widgets.py`\n  - `tests/test_registry.py`\n")
+    assert "gears" not in out
+    assert run("--impact", "WidGets") == (0, out, "")
+
+
+def test_impact_option_rejects_an_unknown_table(run):
+    assert run("--impact", "Widget") == (2, "", "no table named 'Widget'; close matches: widgets\n")
+    assert run("--impact", "zzz") == (2, "", "no table named 'zzz'\n")
+    assert run("--impact", "") == (2, "", "no table named ''\n")  # not a rebuild
+
+
+def test_impact_and_check_exclude_each_other(run):
+    code, out, err = run("--impact", "widgets", "--check")
+    assert (code, out) == (2, "") and "not allowed with argument" in err
+
+
+def test_impact_output_is_utf8_on_any_console(tools, monkeypatch):
+    raw = io.BytesIO()
+    monkeypatch.setattr(sys, "stdout", io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n"))
+    tools.builder.print_out("`GET /api/widgets` ← `x`\n")
+    assert raw.getvalue().decode("utf-8") == "`GET /api/widgets` ← `x`\n"
+
+
+def test_impact_output_into_a_closed_pipe_is_quiet():
+    script = f"import sys; sys.path.insert(0, {TOOLS!r}); import build_agent_index as b; b.print_out('entry')"
+    child = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    assert child.stdout and child.stderr
+    child.stdout.close()  # before the child writes
+    assert child.stderr.read() == b""
+    child.stderr.close()
+    assert child.wait(timeout=60) == 0
+
+
 def test_split_stays_under_limit_and_is_deterministic(tools, sample):
     builder, impact = tools.builder, tools.impact
     created = {f"{letter}table_{n:03}": ["base schema"] for letter in "aegnrt" for n in range(150)}
     python, tests = sorted(SOURCES), sorted(TESTS)
     read = sample.files.__getitem__
-    first = impact.impact_maps(
-        created, sample.routes, sample.hooks, python, tests, read, builder.TABLE_REF, builder.split_map
-    )
-    second = impact.impact_maps(
+    forward = impact.impact_entries(created, sample.routes, python, tests, read, builder.TABLE_REF)
+    backward = impact.impact_entries(
         dict(reversed(created.items())),
         reversed(sample.routes),
-        sample.hooks,
         reversed(python),
         reversed(tests),
         read,
         builder.TABLE_REF,
-        builder.split_map,
     )
+    first = impact.impact_maps(forward, sample.hooks, builder.split_map)
+    second = impact.impact_maps(backward, sample.hooks, builder.split_map)
     assert first == second
     assert len(first) > 3 and "impact/README.md" in first
     assert all(len(body.encode()) < builder.SPLIT_LIMIT for body in first.values())
@@ -328,24 +429,18 @@ def test_split_stays_under_limit_and_is_deterministic(tools, sample):
 def real(tools):
     builder = tools.builder
     routes = list(builder.registered_routes(builder.tracked("netcontrol/*.py"), builder.read))
-    frontend = builder.tracked(builder.FRONTEND + "*.ts", builder.FRONTEND + "*.tsx")
-    backend = [
-        p
-        for p in builder.tracked("*.py")
-        if not p.startswith(("tests/", "routes/migrations/0")) and "/static/" not in p
-    ]
     tables = builder.table_origins()
-    maps = tools.impact.impact_maps(
+    entries = tools.impact.impact_entries(
         tables,
         routes,
-        tools.hooks.scan(routes, frontend, builder.read),
-        backend,
+        builder.backend_sources(),
         builder.tracked("tests/*.py"),
         builder.read,
         builder.TABLE_REF,
-        builder.split_map,
     )
-    return SimpleNamespace(tables=tables, maps=maps)
+    hooks = tools.hooks.scan(routes, builder.frontend_sources(), builder.read)
+    maps = tools.impact.impact_maps(entries, hooks, builder.split_map)
+    return SimpleNamespace(tables=tables, entries={found.table: found for found in entries}, hooks=hooks, maps=maps)
 
 
 def test_real_map_covers_every_table_with_bounded_entries(real, tools):
@@ -357,6 +452,16 @@ def test_real_map_covers_every_table_with_bounded_entries(real, tools):
     hosts = entry(real.maps, "hosts")
     assert any(line.startswith("- Callers (") and " files)" in line for line in hosts)
     assert len("\n".join(hosts).encode()) <= tools.impact.ENTRY_LIMIT + 512
+
+
+def test_real_hosts_entry_prints_in_full(real, tools):
+    hosts = real.entries["hosts"]
+    lines = tools.impact.full_entry(hosts, real.hooks)
+    text = "\n".join(lines)
+    assert "(+" not in text and " …" not in text
+    assert sum(line.startswith("  - `") and " uses `" in line for line in lines) == len(hosts.callers)
+    assert all(f"`{name}`" in text for _, name in hosts.queries)
+    assert lines[-len(hosts.tests) :] == [f"  - `{test}`" for test in hosts.tests]
 
 
 def test_real_webhook_table_reaches_its_handler_route_and_hook(real):

@@ -5,7 +5,7 @@ or touch retention. [../generated/db-tables.md](../generated/db-tables.md) index
 and direct SQL references (dynamically composed queries may be absent). Every `routes/db/*.py` module has a one-line
 summary in [../generated/backend-files/](../generated/backend-files/README.md). Before changing a table, grep
 [../generated/impact/](../generated/impact/README.md): its query functions, their callers, routes, hooks and
-candidate tests. Ops view: `docs/database-backends.md`.
+candidate tests (for a large table, `python tools/build_agent_index.py --impact <table>`). Ops view: `docs/database-backends.md`.
 
 ## Key files
 

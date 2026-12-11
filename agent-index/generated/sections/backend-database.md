@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Database layer (Postgres via a SQLite-style dialect): line 1, 111 lines, 10.2 KB
+- Database layer (Postgres via a SQLite-style dialect): line 1, 111 lines, 10.3 KB
 - Key files: line 10, 15 lines, 1.0 KB
 - The facade: how `db.<fn>` reaches `routes/db/*.py`: line 25, 8 lines, 0.8 KB
 - Dialect (translated per statement by `_plan_statement`, LRU-cached): line 33, 15 lines, 1.8 KB

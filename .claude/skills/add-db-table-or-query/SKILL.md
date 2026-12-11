@@ -16,15 +16,15 @@ description: Use when adding a Plexus database table, column, index or migration
 
 ## What a change breaks
 
-Grep ``^## `<table>`$`` (`-A40`) in `agent-index/generated/impact/`. A large
-table's entry (`hosts`) is just counts; for it, or one column:
+`python tools/build_agent_index.py --impact <table>` prints its query functions,
+callers, routes, hooks and candidate tests (pipe a large one to grep);
+`agent-index/generated/impact/` has only its counts. For one column:
 
-1. Grep the name in `routes/db/`: query functions.
-2. Grep `<function>(` in `netcontrol/`, `routes/`, `templates/`: callers (a
-   helper's callers: one grep more).
-3. Grep `` → `<handler>` `` in `agent-index/generated/api-routes/`: its route.
-4. Grep the path in `agent-index/generated/hook-endpoints/`: hook and pages.
-5. Tests naming a function or path above.
+1. Grep it in `routes/db/`: query functions and their callers there; add each
+   `SELECT *` of the table.
+2. Grep those names in the printed entry.
+3. Grep it in `netcontrol/`, `routes/`, `templates/`, frontend `src/`: code
+   reading it.
 
 ## A table or column
 
@@ -52,7 +52,7 @@ table's entry (`hosts`) is just counts; for it, or one column:
 3. Add the name to `__all__`; `_dbcore.get_db(read_only=True)` for reads,
    try/finally `close()`, `commit()` after writes; bind every value with `?`;
    build dynamic fragments only from trusted constants (`# nosec B608` with a reason).
-4. Object scope in lists: take `group_ids: Iterable[int] | None` and filter in SQL
+4. Object scope: take `group_ids: Iterable[int] | None`, filter in SQL
    (see `get_monitoring_summary`, `job_scope_condition`).
 5. Tests in `tests/test_<domain>*.py`; they run on Postgres (`PLEXUS_TEST_PG_URL`,
    see `agent-index/testing-and-ci.md`).

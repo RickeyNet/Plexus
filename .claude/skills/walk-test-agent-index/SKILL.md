@@ -28,7 +28,7 @@ An agent with no memory must find where to start from the files alone.
 | Task | Expected stop |
 |------|---------------|
 | Add a column to the config backups table | `add-db-table-or-query` skill |
-| Which handlers break if a `hosts` column changes | `add-db-table-or-query` skill → `agent-index/generated/impact/` |
+| Which handlers break if a `hosts` column changes | `add-db-table-or-query` skill → `agent-index/generated/impact/` or `--impact` |
 | Add an SNMP metric with an alert | `add-monitoring-metric-or-alert` skill |
 | A Path Mode trace misses a NAT hop | `extend-topology-or-pathtrace` skill |
 | The Delegator Instructions tab lists a template twice | name table in `agent-index/conventions.md` |

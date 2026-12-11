@@ -30,9 +30,11 @@ An entry past ``ENTRY_LIMIT`` bytes is collapsed step by step: the importing
 files are dropped, then callers and query functions are counted per file
 with the first few names, then only the files with the most are listed.
 Query functions and collapsed callers take one line per file, so a grep with
-context lines returns each in full.
-``tools/build_agent_index.py`` calls ``impact_maps`` with the table origins,
-routes, hook scan, file lists, ``read``, ``TABLE_REF`` and ``split_map``.
+context lines returns each in full. ``full_entry`` renders an entry with
+nothing left out (``tools/build_agent_index.py --impact <table>``).
+``tools/build_agent_index.py`` collects with ``impact_entries`` (from the table
+origins, routes, file lists, ``read`` and ``TABLE_REF``), then renders with
+``impact_maps`` or ``full_entry``, which also take the hook scan.
 """
 
 from __future__ import annotations
@@ -63,6 +65,8 @@ NAMES_SHOWN = 3  # names per file in a collapsed entry
 FILES_SHOWN = 6  # files per line once even the per-file counts are too long
 HOOKS_SHOWN = 3  # requesters per route once importing files are dropped
 LISTED = 6  # routes, hooks and candidate tests in a collapsed list
+CREATED_SHOWN = 3  # places a table is created
+FULL = -1  # the ``render`` level that leaves nothing out
 DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 # Tests of the index tools themselves: they name routes and tables as fixtures, not as coverage.
 TOOL_TESTS = re.compile(r"tests/test_(agent_index_\w+|build_agent_index|check_rules|verify|stage_tool)\.py")
@@ -96,8 +100,9 @@ INTRO = (
     " files importing each hook. Candidate tests name the table in SQL, a query function or a caller's"
     " route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists"
     " callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes"
-    " and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`. For one column, or a"
-    " collapsed entry, grep the column name in `routes/db/` and match those functions to the entry."
+    " and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in"
+    " full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and"
+    " match the functions."
 )
 
 
@@ -434,23 +439,26 @@ def per_file(items: Iterable[Function], shown: int | None, files: int | None = N
     return out
 
 
-def requested(route: Route, caller: Function, served: Served, hooks: Scan, importers: bool) -> str:
-    """``METHOD /path``, then the ``src/`` code requesting it, with up to three files importing each hook."""
+def requested(route: Route, caller: Function, served: Served, hooks: Scan, importers: int | None) -> str:
+    """``METHOD /path``, then the ``src/`` code requesting it, with up to ``importers`` files importing
+    each hook (``None``: all of them; 0: none, and only the first requesters)."""
     found = sorted(served.get((route.method, f"{caller[0]}:{caller[1]}"), ()))
     text = f"`{route.method} {route.path}`"
     if not found:
         return text
     items = []
     for module, name in found:
-        users = hooks.consumers.get((module, name.split(".")[0]), []) if importers else []
+        users = [] if importers == 0 else hooks.consumers.get((module, name.split(".")[0]), [])
         shown = [f"`{short(u)}`" for u in users]
-        items.append(f"`{short(module)}:{name}`" + (f" (used by {listed(shown, CONSUMERS_SHOWN)})" if users else ""))
-    return f"{text} ← " + listed(items, None if importers else HOOKS_SHOWN)
+        items.append(f"`{short(module)}:{name}`" + (f" (used by {listed(shown, importers)})" if users else ""))
+    return f"{text} ← " + listed(items, HOOKS_SHOWN if importers == 0 else None)
 
 
 def render(entry: Entry, served: Served, hooks: Scan, level: int) -> list[str]:
-    """Level 0 in full; 1 without importing files; 2 counted per file; 3 only the files with the most."""
-    lines = [f"- Created in: {', '.join(entry.created[:3])}" + (" …" if len(entry.created) > 3 else "")]
+    """Level ``FULL`` with nothing left out and a line per test; 0 with the long lists cut; 1 without
+    importing files; 2 counted per file; 3 only the files with the most."""
+    created = entry.created if level == FULL else entry.created[:CREATED_SHOWN]
+    lines = [f"- Created in: {', '.join(created)}" + (" …" if len(created) < len(entry.created) else "")]
     shown, files = (NAMES_SHOWN if level >= 2 else None), (FILES_SHOWN if level >= 3 else None)
     if entry.queries:
         lines += [f"- Queries ({len(entry.queries)}):", *per_file(entry.queries, shown, files)]
@@ -460,9 +468,10 @@ def render(entry: Entry, served: Served, hooks: Scan, level: int) -> list[str]:
         lines.append("- Callers: none outside the database layer" if entry.queries else "- Callers: none")
     elif level < 2:
         lines.append(f"- Callers ({len(entry.callers)}):")
+        importers = {FULL: None, 0: CONSUMERS_SHOWN}.get(level, 0)
         for caller, used in sorted(entry.callers.items()):
             line = f"  - `{caller[0]}:{caller[1]}` uses " + ", ".join(f"`{n}`" for n in used)
-            routes = [requested(r, caller, served, hooks, level == 0) for r in entry.routes.get(caller, [])]
+            routes = [requested(r, caller, served, hooks, importers) for r in entry.routes.get(caller, [])]
             lines.append(line + (" · " + "; ".join(routes) if routes else ""))
     else:
         routes = sorted({(r.path, r.method) for c in entry.callers for r in entry.routes.get(c, [])})
@@ -480,7 +489,9 @@ def render(entry: Entry, served: Served, hooks: Scan, level: int) -> list[str]:
         )
         if found:
             lines.append(f"- Requested by ({len(found)}): {listed(found, LISTED)}")
-    if entry.tests:
+    if entry.tests and level == FULL:
+        lines += [f"- Candidate tests ({len(entry.tests)}):", *(f"  - `{test}`" for test in entry.tests)]
+    elif entry.tests:
         lines.append(f"- Candidate tests: {listed([f'`{t}`' for t in entry.tests], LISTED)}")
     return lines
 
@@ -494,17 +505,20 @@ def entry_lines(entry: Entry, served: Served, hooks: Scan) -> list[str]:
     return render(entry, served, hooks, 3)
 
 
-def impact_maps(
+def full_entry(entry: Entry, hooks: Scan) -> list[str]:
+    """The entry with nothing left out, however long."""
+    return render(entry, requesters(hooks), hooks, FULL)
+
+
+def impact_entries(
     created: Mapping[str, list[str]],
     routes: Iterable[tuple[str, Route]],
-    hooks: Scan,
     python: Iterable[str],
     tests: Iterable[str],
     read: Read,
     table_ref: re.Pattern[str],
-    split_map: SplitMap,
-) -> dict[str, str]:
-    """The ``impact/`` files: an entry per table in ``created``, from the Python sources and ``tests``."""
+) -> list[Entry]:
+    """An entry per table in ``created`` (one table is enough), from the Python sources and ``tests``."""
     routes = list(routes)
     python = sorted(python)
     tables = {name.lower(): name for name in created}
@@ -513,14 +527,13 @@ def impact_maps(
     handlers: dict[Function, list[Route]] = defaultdict(list)
     for module, route in routes:
         handlers[module, route.handler].append(route)
-    served = requesters(hooks)
     tests = [t for t in tests if not TOOL_TESTS.fullmatch(t)]
     tested = mentions(tests, read, table_ref, RouteIndex(routes), {name for _, name in db.tables})
     queries: dict[str, list[Function]] = defaultdict(list)
     for function, named in db.tables.items():
         for table in named:
             queries[tables[table]].append(function)
-    blocks: list[tuple[str, Block]] = []
+    out: list[Entry] = []
     for table in sorted(created):
         functions = sorted(queries[table])
         by_caller: dict[Function, set[str]] = defaultdict(set)
@@ -540,13 +553,15 @@ def impact_maps(
             score.update(tested.handlers.get(f"{path}:{name}", ()))
         # A file named after the table first, then the most things named.
         ranked = sorted(score, key=lambda test: (table.lower() not in test.rsplit("/", 1)[-1], -score[test], test))
-        entry = Entry(
-            table,
-            created[table],
-            functions,
-            {caller: sorted(used) for caller, used in by_caller.items()},
-            caller_routes,
-            ranked,
-        )
-        blocks.append((area_of(table), (f"`{table}`", entry_lines(entry, served, hooks))))
+        used = {caller: sorted(names) for caller, names in by_caller.items()}
+        out.append(Entry(table, created[table], functions, used, caller_routes, ranked))
+    return out
+
+
+def impact_maps(found: Iterable[Entry], hooks: Scan, split_map: SplitMap) -> dict[str, str]:
+    """The ``impact/`` files for the entries ``found``, long ones collapsed."""
+    served = requesters(hooks)
+    blocks: list[tuple[str, Block]] = [
+        (area_of(entry.table), (f"`{entry.table}`", entry_lines(entry, served, hooks))) for entry in found
+    ]
     return split_map(FOLDER, "Change impact", INTRO, blocks, AREAS)

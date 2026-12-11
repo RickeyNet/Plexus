@@ -49,6 +49,7 @@ reports it).
 Usage:
     python tools/build_agent_index.py           # rewrite the files
     python tools/build_agent_index.py --check   # fail if they are out of date
+    python tools/build_agent_index.py --impact hosts   # print one table's ``impact/`` entry in full, write nothing
 
 Only files git tracks or would add (``git ls-files --cached --others
 --exclude-standard``) are read, so ignored scratch files never reach the index.
@@ -63,7 +64,10 @@ from __future__ import annotations
 
 import argparse
 import ast
+import difflib
+import errno
 import io
+import os
 import re
 import subprocess
 import sys
@@ -74,7 +78,7 @@ from pathlib import Path
 
 from agent_index_features import FRONTEND, feature_lookup
 from agent_index_hooks import hook_endpoints, scan
-from agent_index_impact import impact_maps
+from agent_index_impact import full_entry, impact_entries, impact_maps
 from agent_index_routes import Route, parse, registered_routes
 from agent_index_runtime import runtime_maps
 from check_rules import (
@@ -825,14 +829,22 @@ def section_maps() -> dict[str, str]:
 # ── Output ────────────────────────────────────────────────────────────────
 
 
+def backend_sources() -> list[str]:
+    """The Python files, without tests, migrations and the frontend folder."""
+    return [p for p in tracked("*.py") if not p.startswith(("tests/", "routes/migrations/0")) and "/static/" not in p]
+
+
+def frontend_sources(tests: bool = False) -> list[str]:
+    """The frontend's TypeScript files: the sources, or the ``tests`` next to them."""
+    files = tracked(FRONTEND + "*.ts", FRONTEND + "*.tsx")
+    return [p for p in files if bool(re.search(r"\.test\.tsx?$", p)) == tests]
+
+
 def build() -> dict[str, str]:
     """Relative path under ``generated/`` -> body (without the header)."""
-    backend = [
-        p for p in tracked("*.py") if not p.startswith(("tests/", "routes/migrations/0")) and "/static/" not in p
-    ]
+    backend = backend_sources()
     migrations = tracked("routes/migrations/0*.py")
-    frontend = [p for p in tracked(FRONTEND + "*.ts", FRONTEND + "*.tsx") if not re.search(r"\.test\.tsx?$", p)]
-    fe_tests = [p for p in tracked(FRONTEND + "*.ts", FRONTEND + "*.tsx") if re.search(r"\.test\.tsx?$", p)]
+    frontend, fe_tests = frontend_sources(), frontend_sources(tests=True)
     routes = list(registered_routes(tracked("netcontrol/*.py"), read))
     entries = frontend_route_entries()
     repository_files = set(tracked())
@@ -864,7 +876,8 @@ def build() -> dict[str, str]:
     files |= runtime_maps(routes, backend, frontend, read, one_line, split_map)
     hooks = scan(routes, frontend, read)
     files |= hook_endpoints(routes, frontend, read, frontend_area, split_map, hooks)
-    files |= impact_maps(tables, routes, hooks, backend, tracked("tests/*.py"), read, TABLE_REF, split_map)
+    impact = impact_entries(tables, routes, backend, tracked("tests/*.py"), read, TABLE_REF)
+    files |= impact_maps(impact, hooks, split_map)
     files |= split_map(
         "api-routes",
         "API routes",
@@ -917,10 +930,44 @@ def current(path: Path) -> str:
     return path.read_text(encoding="utf-8").replace("\r\n", "\n")
 
 
-def main() -> int:
+def print_out(text: str) -> None:
+    """Print ``text`` as UTF-8, also to a Windows console or pipe whose own encoding lacks its arrows."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    try:
+        print(text, end="", flush=True)
+    except OSError as exc:
+        # The reader closed the pipe (``| head``); Windows reports EINVAL.
+        if exc.errno not in (errno.EPIPE, errno.EINVAL):
+            raise
+        # What is left in the buffer would fail again when Python flushes it at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def print_impact(table: str) -> int:
+    """``--impact``: print one table's change-impact entry in full; 2 when there is no such table."""
+    created = table_origins()
+    names = {name.lower(): name for name in created}
+    name = names.get(table.lower())
+    if name is None:
+        close = [names[match] for match in difflib.get_close_matches(table.lower(), names)]
+        hint = f"; close matches: {', '.join(close)}" if close else ""
+        print(f"no table named {table!r}{hint}", file=sys.stderr)
+        return 2
+    routes = list(registered_routes(tracked("netcontrol/*.py"), read))
+    [entry] = impact_entries({name: created[name]}, routes, backend_sources(), tracked("tests/*.py"), read, TABLE_REF)
+    print_out(render_block(f"`{name}`", full_entry(entry, scan(routes, frontend_sources(), read))))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--check", action="store_true", help="fail if the generated files are out of date")
-    args = parser.parse_args()
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="fail if the generated files are out of date")
+    mode.add_argument("--impact", metavar="TABLE", help="print one table's change-impact entry in full; write nothing")
+    args = parser.parse_args(argv)
+    if args.impact is not None:
+        return print_impact(args.impact)
     files = {name: HEADER + body for name, body in build().items()}
     # Compared without carriage returns: a Windows checkout may hold CRLF.
     stale = [n for n, body in files.items() if not (OUT / n).exists() or current(OUT / n) != body]
