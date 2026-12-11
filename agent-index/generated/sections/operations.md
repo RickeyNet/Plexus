@@ -4,7 +4,7 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Operations: build, deploy, configure, release: line 1, 181 lines, 16.4 KB
+- Operations: build, deploy, configure, release: line 1, 185 lines, 16.9 KB
 - Image (`Dockerfile`): line 8, 14 lines, 1.4 KB
 - Compose: line 22, 16 lines, 1.6 KB
 - `deploy/`: line 38, 20 lines, 2.0 KB
@@ -13,5 +13,5 @@ Each heading with its first line, its length in lines (subsections included) and
 - Key files: line 88, 10 lines, 0.8 KB
 - `scripts/` and `tools/`: line 98, 25 lines, 2.2 KB
 - Versioning and release notes: line 123, 15 lines, 1.2 KB
-- Outside consumers (rename with care): line 138, 31 lines, 2.5 KB
-- Gotchas: line 169, 13 lines, 0.9 KB
+- Outside consumers (rename with care): line 138, 35 lines, 2.9 KB
+- Gotchas: line 173, 13 lines, 0.9 KB

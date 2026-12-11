@@ -22,7 +22,7 @@ the `add-api-endpoint` skill.
 ## Steps
 
 1. Providers fail closed: an ambiguous directory match, an empty user or bind
-   password or a bad config rejects, never guesses. Keep the
+   password or a bad config rejects. Keep the
    `fallback_to_local` / `fallback_on_reject` matrix in `_identify_login`.
 2. Secure transport is the default (LDAPS, RADIUS Message-Authenticator). A
    weaker mode needs an opt-in; a save without the field keeps
@@ -31,19 +31,19 @@ the `add-api-endpoint` skill.
    (`resync_external_account`); never let a provider adopt a local account.
 4. New feature key or Modify level: `_FEATURE_CATALOG` (`writable` adds
    `<key>.write`), router gate `require_feature_method`, `object_scope._ENFORCED_READ`
-   (and `_NO_WRITE`) or scoped users lose it, frontend `canWriteFeature` from
-   `useAuthStatus` to hide write buttons. Existing groups gain nothing;
-   say who to grant in the changelog.
+   (and `_NO_WRITE`) or scoped users lose it, and hide write buttons with
+   `canWriteFeature`. Existing groups gain nothing; say who to grant in the
+   changelog.
 5. Object scope filters rows on the server (`filter_rows`, `sql_condition`),
-   404 outside read scope; the UI helpers in `lib/objectScope.ts` only hide
-   buttons.
+   404 outside read scope; `lib/objectScope.ts` only hides buttons.
 6. The API token is admin-equivalent; record its work as `API_TOKEN_USER`.
 7. Secret Usable by: `may_use_secret` and `rule_allows`; check at launch and
-   again when the queue starts the job.
+   when the queue starts the job.
 8. A default that tightens keeps working settings on upgrade where safe, warns
    in the security check, and adds `Upgrade guidance:` to `CHANGELOG.md`.
-9. Update `AUTHORIZATION_MATRIX.md` and the docs (`write-user-docs` skill).
-   Never rename a shipped feature key or SSO callback path.
+9. Update the docs above (`write-user-docs` skill).
+   Rename a shipped feature key or SSO callback path only if the old one keeps
+   working.
 10. Tests, invented data: the fallback matrix (`tests/test_auth_ldap.py`,
     `tests/test_auth_radius.py`, `tests/test_sign_in_transport_defaults.py`),
     OIDC (`tests/test_oidc_login_api.py`),

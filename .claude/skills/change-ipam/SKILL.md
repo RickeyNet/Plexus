@@ -39,9 +39,8 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
 6. External sync: adapters in `netcontrol/routes/ipam_adapters.py`, HTTP
    via `netcontrol/sync/transport.py`, Sync Scope in
    `netcontrol/ipam_scope.py`. DHCP: `netcontrol/routes/dhcp.py`.
-7. Address math: `ipaddress` and `netcontrol/prefix_index.py`
-   (`PrefixIndex`, `free_prefixes`); frontend `lib/ipNetwork.ts`. Never
-   hand-roll CIDR math.
+7. Address math, never hand-rolled: `ipaddress`, `netcontrol/prefix_index.py`
+   (`PrefixIndex`, `free_prefixes`); frontend `lib/ipNetwork.ts`.
 8. Export: a new field goes in `SUBNET_COLUMNS` and `subnet_rows`; list
    cells use `xlsx.capped`.
 9. Utilisation: `_utilization_counts` counts one subnet or all
@@ -52,6 +51,6 @@ description: Use when changing Plexus IPAM - which subnets it lists and who hold
     skill.
 11. Tests: `tests/test_ipam*.py` (export: `tests/xlsx_reader.py`),
     `tests/test_network_objects_api.py`, the vendor topology test
-    (`ipam_subnets` rows), `pages/Ipam/helpers.test.ts`. Invented data only.
+    (`ipam_subnets` rows), `pages/Ipam/helpers.test.ts`.
 
-Finish: `python tools/verify.py` (rebuilds the agent index).
+Finish: `python tools/verify.py`.

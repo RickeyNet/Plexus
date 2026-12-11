@@ -20,6 +20,6 @@ description: Use when changing Plexus configuration management - config backups,
 6. Intended rules stay I/O-free (`netcontrol/intended_config.py`, `netcontrol/intended_remediation.py`); a remediation platform goes in `PLATFORMS`; a template or context write calls `wake_generation()`.
 7. Gates: `config-backups`, `config-drift` (intended too), `deployments` (windows too), `templates`; raw config `config-backups.write`; intended templates, contexts, ignore rules and validation rules admin; object scope `@scoped`. Endpoint: add-api-endpoint skill; query: add-db-table-or-query skill; capture commands: add-playbook-or-driver skill; loop: add-background-loop skill; UI: change-existing-ui skill; slow: fix-performance-issue skill.
 8. Tests (invented hosts, 192.0.2.0/24): `tests/test_device_config.py`, `test_config_backups_api.py`, `test_config_drift.py`, `test_config_text_readers_masking.py`, `test_object_scope_config_api.py`, `test_intended_config_api.py`, `test_intended_remediation.py`, `test_deployment_approval.py`, `test_deployment_toctou.py`, `test_deployment_commands_masking.py`, `test_maintenance_windows.py`, `test_job_approvals.py`, `test_validation_rules.py`; vitest in `src/pages/Configuration/`, `src/pages/Deployments/`.
-9. Docs: the guide's user docs, `CHANGELOG.md` (write-user-docs skill, write-changelog-entry skill).
+9. Docs: the guide's user docs (write-user-docs skill), `CHANGELOG.md`.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

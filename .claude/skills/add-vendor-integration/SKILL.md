@@ -48,11 +48,10 @@ description: Use when adding a Plexus vendor API integration (a new netcontrol/i
 5. Extend `tests/test_<vendor>_topology.py`; the coverage matrix if a
    capability changed.
 
-Deployed databases hold provider keys and alert type names. Rename one only
-like `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py`:
-add the old key to `LEGACY_PROVIDERS` in `netcontrol/integrations/provider_keys.py`,
-read stored keys with its `provider_key` (`agent-index/operations.md`,
-"Outside consumers").
+Deployed databases hold provider keys and alert type names. Rename one as
+`agent-index/operations.md`, "Outside consumers", says: a migration of every
+stored copy, the old key in `LEGACY_PROVIDERS`
+(`netcontrol/integrations/provider_keys.py`).
 
 Finish: `python tools/verify.py` (it rebuilds the agent index). Report whether
 the vendor reaches availability, SLA evaluation, version tracking and

@@ -50,7 +50,7 @@ a black box. Steps: the `add-vendor-integration` skill.
 1. Trace-time code is pure, stdlib only. `MODULES` in `offline.py` must equal
    what it imports (a test checks); the export ships them to Pyodide.
 2. Tests assert the private addresses in `*/sample.py` and the `SAMPLE_*`
-   constants; change both together or neither.
+   constants; change both or neither.
 3. Storage: no trace tables. Snapshots `routes/db/meraki.py`, captures
    `routes/db/monitoring.py`, backups `routes/db/topology.py`.
 
@@ -59,6 +59,6 @@ a black box. Steps: the `add-vendor-integration` skill.
 `tests/test_path_trace_<vendor>.py` like `test_path_trace_fortios.py`:
 parser, `platform_of`, `forwarding_for_host`, then a trace with `_tracer`
 from `test_path_trace.py`. Sources: `tests/test_<vendor>_topology.py`.
-Invented configs, documentation ranges.
+Invented data.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

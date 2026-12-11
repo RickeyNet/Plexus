@@ -24,7 +24,8 @@ description: Use when adding a Plexus monitored metric (a value read during a po
    `remote_poller_protocol.extra_result_keys()` (or `_CORE_KEYS`), or the central
    server silently drops it.
 3. Time series: add rows in `metrics_engine.emit_metric_samples_from_poll`
-   (`(host_id, name, labels_json, value)`). New `monitoring_polls` columns need a
+   (`(host_id, name, labels_json, value)`) and the name to `_DOWNSAMPLE_METRICS`
+   there, or history ends at 48 hours. New `monitoring_polls` columns need a
    migration (the `add-db-table-or-query` skill).
 4. Alert rules: return it from `_metric_value_from_poll` (delegate to the
    module's `metric_value`/`METRICS`); `_metric_read_from_poll` returns `None`

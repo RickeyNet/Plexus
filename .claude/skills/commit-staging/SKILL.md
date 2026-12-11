@@ -17,10 +17,9 @@ message, and wait for "next". Never run `git commit`, `git push`, `git stash`,
    `~changed +added -removed`), and the new `CHANGELOG.md` bullets.
    Something already staged: ask whether it is batch 1. A file changed in the
    last 5 minutes: another session may be working; ask before taking it.
-2. Group into batches, one change each (a feature, a fix, a refactor, a docs
-   pass) from names, bullets and paths; open a full diff only where a file's
-   batch is unclear. A file whose hunks serve two batches is split
-   (`python tools/stage.py hunks <file>` numbers them).
+2. Group into batches, one change each, from names, bullets and paths; open
+   a full diff only where a file's batch is unclear. A file whose hunks serve
+   two batches is split (`python tools/stage.py hunks <file>` numbers them).
 3. Order so each commit stands alone: a migration or shared helper before its
    users, a renamed symbol with all its callers.
 4. Leave out, and list: secrets (the tool refuses them), scratch and build
@@ -50,7 +49,6 @@ message, and wait for "next". Never run `git commit`, `git push`, `git stash`,
 ## "next"
 
 1. Index not empty: the user has not committed. Say so and stop.
-2. Check `git log -1`, then `survey` again (other sessions edit this tree)
-   and update the plan.
+2. Check `git log -1`, then `survey` again and update the plan.
 3. Stage the next batch as above. "skip" moves on, "merge" joins two batches,
    "redo" restages. After the last batch, list what was left unstaged and why.

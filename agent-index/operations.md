@@ -157,7 +157,11 @@ mark the change as breaking in `CHANGELOG.md`.
   names. A rename needs a migration and a legacy alias, as
   `routes/migrations/0070_rename_anyconnect_provider_to_fmc.py` did: `LEGACY_PROVIDERS` in
   `netcontrol/integrations/provider_keys.py` reads `anyconnect` as `fmc` for the source routes, the
-  device import and the software tracker.
+  device import and the software tracker. Copying 0070 alone loses data: most copies of a provider key came after
+  it. Also rename each `provider` column that holds a source's key (grep `provider` in `routes/migrations/` from 0075
+  on: availability, mutes, SLA, security events, vendor alerts), `hosts.source_provider`, and the keys that contain
+  it (`vendor_alerts.alert_key`; the `topo:`, `sla:topo:`, `security:`, `vendor_alert:` and `meraki_alert:` alert
+  `dedup_key` values, else open alerts never clear).
 - **Deploy and update names:** env var names in operators' `.env` files (section above), the key file paths,
   image tags and the GitHub Releases lookup the updater uses (section "In-app updates"), listener ports devices
   send syslog, traps and flows to (`deploy/FIREWALL.md`).

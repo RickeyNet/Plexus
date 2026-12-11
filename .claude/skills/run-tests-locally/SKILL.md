@@ -23,14 +23,14 @@ description: Use when running the Plexus tests that cover a change on a dev box 
    every test at import; make a fresh one with uv: `uv venv <scratch>/venv`,
    then `uv pip install -r requirements-dev.txt`.
 3. Use the venv's `pytest`, `ruff` and `mypy` console scripts, as CI does.
-   Useful flags: -p no:cacheprovider -rfE. No extra `-q` (hides the
+   Flags: -p no:cacheprovider -rfE. No extra `-q` (hides the
    result line); never poll a run's log in a sleep loop.
 4. Give each run its own database: `PLEXUS_TEST_PG_URL` ends in `_test`
    (plexus_<topic>_test). conftest drops and re-clones it, so two runs on one
    name break each other with mass asyncpg errors.
 5. Postgres needs max_locks_per_transaction=1024 and max_connections=300, as
-   CI. Use `-n 4` at most, never `-n auto`. Several agents on `-n` at once can
-   exhaust memory: run single-process when others test.
+   CI. Use `-n 4` at most, never `-n auto`. Run single-process when
+   others test (memory).
 6. Reuse a running server with a new database name; never stop a server
    another agent started. Else start a throwaway one: Docker
    `postgres:16-alpine` with `--tmpfs /var/lib/postgresql/data` and the two
@@ -52,4 +52,4 @@ description: Use when running the Plexus tests that cover a change on a dev box 
 11. Frontend, in `netcontrol/static/frontend`: `npx vitest related --run
     <files>`, `npm run lint`, `npm run typecheck`.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.

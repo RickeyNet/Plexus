@@ -39,7 +39,7 @@ description: Use when writing or updating a Plexus user guide in docs/ - a new f
    when it is a start point. `.dockerignore` must not exclude it.
 7. Anchors: `PageHelp` and `GuideLink` (`guide="Page-Name#heading"`) and the
    other guides link to headings. Before renaming a heading, grep `docs/`,
-   `deploy/`, `README.md` and `netcontrol/static/frontend/src` for its anchor
+   `deploy/`, `README.md` and `netcontrol/static/frontend/src` for its anchor and words
    (skip `node_modules/` and `dist/`) and update every link.
    Keep a published page name: outside links use it (`agent-index/operations.md`,
    "Outside consumers").

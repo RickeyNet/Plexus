@@ -51,4 +51,5 @@ description: Use when a Plexus task is large - a feature, a multi-file refactor,
    asked. The user commits.
 5. The Workflow tool (multi-agent scripts) only when the user opts in.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py <paths>` in the main session, once, when all
+workers are done (it rebuilds the agent index).

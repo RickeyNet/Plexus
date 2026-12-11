@@ -9,7 +9,7 @@ description: Use when adding or changing a Plexus background loop or scheduled t
 
 - `agent-index/backend/monitoring.md` "Background loops"; `agent-index/backend/app-and-auth.md` "Startup".
 - Each loop, its start and sleep: `agent-index/generated/background-loops.md`.
-- Code: `netcontrol/app.py` (`lifespan`; outline it), `netcontrol/task_supervision.py`,
+- Code: `netcontrol/app.py` (`lifespan`), `netcontrol/task_supervision.py`,
   `netcontrol/executors.py`, `netcontrol/routes/state.py`.
 - Owners: `add-monitoring-metric-or-alert` (poll data, alerts), `add-db-table-or-query`
   (prune queries), `add-vendor-integration`, `add-cloud-or-source-feature` (collectors),
@@ -42,7 +42,7 @@ description: Use when adding or changing a Plexus background loop or scheduled t
 8. Retention: a `routes/db/` purge through `chunked_delete`, an index on the time column,
    a row in `DATA_RETENTION.md`.
 9. Tests drive one pass (`run_sla_cycle`: `tests/test_sla_evaluation.py`; `prune_once`:
-   `tests/test_object_changes.py`); survival: `tests/test_ldap_recheck.py`. See the guide.
+   `tests/test_object_changes.py`); survival: `tests/test_ldap_recheck.py`.
 10. Docs: the guide in `docs/`, `CHANGELOG.md`.
 
-Finish: `python tools/verify.py` (it rebuilds the agent index).
+Finish: `python tools/verify.py`.
