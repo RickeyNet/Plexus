@@ -290,7 +290,8 @@ async def test_webhook_only_alerts_expire_and_resolved_alerts_are_purged():
     event = _webhook_event(1)
     await db_module.apply_meraki_alert_events([event], now=T0)
     assert await db_module.expire_meraki_webhook_alerts(24, now=T1) == []
-    expired = await db_module.expire_meraki_webhook_alerts(1, now="2026-11-10 10:00:01")
+    # Resolved at the real time: the purge below counts its days from today.
+    expired = await db_module.expire_meraki_webhook_alerts(1)
     assert [r["alert_key"] for r in expired] == [event["key"]]
     assert await db_module.purge_meraki_alerts(30) == 0
     db = await db_module.get_db()

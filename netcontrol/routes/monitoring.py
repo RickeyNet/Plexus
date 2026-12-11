@@ -2194,7 +2194,10 @@ async def _poll_target(
         outcome: tuple[dict | None, Exception | None] | None = None
         try:
             try:
-                outcome = (await asyncio.wait_for(_poll_host_monitoring(host, cred, snmp_cfg), timeout=poll_timeout), None)
+                outcome = (
+                    await asyncio.wait_for(_poll_host_monitoring(host, cred, snmp_cfg), timeout=poll_timeout),
+                    None,
+                )
             except TimeoutError:
                 # Bare TimeoutError stringifies to ''; say what happened.
                 outcome = (None, TimeoutError(f"poll exceeded {poll_timeout:.0f}s"))
