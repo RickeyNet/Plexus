@@ -50,6 +50,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `bulkImport.test.ts`
 - `changeTypes.test.ts`
 - `chartFormat.test.ts`
+- `chartLayout.test.ts`
 - `chatops.test.ts`
 - `circuits.test.ts`
 - `clickable.test.ts`

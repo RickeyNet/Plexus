@@ -14,6 +14,7 @@
 - `bulkImport.ts`: Bulk import (CSV / YAML / JSON) - the object types, request building and report helpers the shared ImportDialog uses.
 - `changeTypes.ts`: Change types shared by deployments and risk analyses.
 - `chartFormat.ts`: Value formatters shared by the ECharts wrappers (axis ticks and tooltips).
+- `chartLayout.ts`: The layout decisions of the line chart wrapper (`TimeSeriesChart` in `echart.tsx`).
 - `chatops.ts`: exports CHAT_PLATFORM_LABEL, CHAT_ID_HINT, inboundUrl, OutcomeTone, outcomeTone, toggleCommand, BotForm, BotFormErrors, validateBotForm, MappingForm (+5)
 - `circuits.ts`: exports CIRCUIT_NAME_MAX, CIRCUIT_CID_MAX, CIRCUIT_TEXT_MAX, CIRCUIT_DESCRIPTION_MAX, CIRCUIT_COMMENTS_MAX, KBPS_MAX, TERM_SIDES, CIRCUIT_STATUSES, circuitStatusLabel, circuitStatusTone (+11)
 - `clickable.ts`: True for the keys that activate a button: Enter and Space.

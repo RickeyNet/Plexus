@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { chartTooltipFormatter, formatBpsTick } from './chartFormat';
+import { lineChartTop, showsSymbols } from './chartLayout';
 import { maxOf, minOf } from './extent';
 import { EVENT_CATEGORY_COLORS, SERIES_COLORS, resolveThemeVars, useThemeName } from './themeColors';
 import { useEChart } from './useEChart';
@@ -153,7 +154,7 @@ export function TimeSeriesChart({
         grid: {
           left: 50,
           right: 16,
-          top: series.length > 1 ? 32 : 16,
+          top: lineChartTop(series.length, yAxisName),
           bottom: 30,
           containLabel: true,
         },
@@ -178,7 +179,7 @@ export function TimeSeriesChart({
         series: series.map((s, i) => ({
           name: s.name,
           type: 'line',
-          showSymbol: false,
+          showSymbol: showsSymbols(s.data),
           smooth: false,
           sampling: 'lttb',
           itemStyle: s.color ? { color: s.color } : undefined,
