@@ -34,22 +34,33 @@ export function leaseHolderLabel(lease: IpamLeaseHolder | null | undefined): str
   return [providerLabel(lease.provider), words, lease.client_id].filter(Boolean).join(' ');
 }
 
+/** What alone saw an address (its one `seen_via`): "DHCP lease", "Meraki client"; '' otherwise. */
+function onlySeenBy(via: string[]): string {
+  if (via.length !== 1) return '';
+  if (via[0] === 'dhcp') return 'DHCP lease';
+  if (via[0] === 'meraki') return `${providerLabel('meraki')} client`;
+  return '';
+}
+
 /** An address row's sighting: "Seen 2h ago · MAC 00:00:5e:00:53:01 · On
  * access-sw-01 Gi1/0/5 (VLAN 10)"; null when it was not seen live. The MAC
- * and port are only there for a caller with MAC Tracking. A lease of a
+ * and port (an inventory switch's, else the Meraki device a Meraki client
+ * was seen on: "On branch-ms-01 port 5", "On office-ap SSID Example-Guest")
+ * are only there for a caller with MAC Tracking. A lease of a
  * topology collection names its holder ("Seen 2h ago (Cato remote user
- * alex@example.com)"); any other says "(DHCP lease)" when nothing else saw
- * the address. */
+ * alex@example.com)"); otherwise "(DHCP lease)" or "(Meraki client)" says
+ * what saw the address when nothing else did. */
 export function addressSighting(item: IpamAllocation, now: number = Date.now()): string | null {
   if (!item.last_seen) return null;
-  const via = item.seen_via ?? [];
-  const holder = leaseHolderLabel(item.lease) ?? (via.length === 1 && via[0] === 'dhcp' ? 'DHCP lease' : '');
+  const holder = leaseHolderLabel(item.lease) ?? onlySeenBy(item.seen_via ?? []);
   const how = holder ? ` (${holder})` : '';
   const parts = [`Seen ${formatRelativeTime(item.last_seen, now)}${how}`];
   if (item.mac_address) parts.push(`MAC ${item.mac_address}`);
   const where = item.location;
   if (where) {
-    parts.push(`On ${where.hostname} ${where.port_name}`.trim() + (where.vlan ? ` (VLAN ${where.vlan})` : ''));
+    // A port named by its number alone (a Meraki switchport) reads "port 5".
+    const port = /^\d+$/.test(where.port_name) ? `port ${where.port_name}` : where.port_name;
+    parts.push(`On ${where.hostname} ${port}`.trim() + (where.vlan ? ` (VLAN ${where.vlan})` : ''));
   }
   return parts.join(' · ');
 }

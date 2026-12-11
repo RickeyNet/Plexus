@@ -500,7 +500,7 @@ async def ipam_address_context_api(
 
     ``interfaces``: the device interfaces that carry the address (of that VRF
     when `vrf` is provided). ``seen``: when the address was last seen live
-    (an ARP or NDP table, a DHCP lease; ``None``: not in the last
+    (an ARP or NDP table, a DHCP lease, a Meraki client; ``None``: not in the last
     ``seen_window_days`` days), with its MAC address and switch port for a
     caller who has MAC Tracking.
     """

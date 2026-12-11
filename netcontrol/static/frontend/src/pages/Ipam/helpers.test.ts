@@ -548,6 +548,36 @@ describe('addressSighting', () => {
     );
   });
 
+  it('says "Meraki client" when only a Meraki client list saw the address', () => {
+    const seen = { ip_address: '192.0.2.14', last_seen: '2026-07-07 10:00:00', mac_address: '' };
+    expect(addressSighting({ ...seen, seen_via: ['meraki'] }, now)).toBe('Seen 2h ago (Meraki client)');
+    // Nothing extra when an ARP table or a lease saw it too.
+    expect(addressSighting({ ...seen, seen_via: ['arp', 'meraki'] }, now)).toBe('Seen 2h ago');
+    expect(addressSighting({ ...seen, seen_via: ['dhcp', 'meraki'] }, now)).toBe('Seen 2h ago');
+    // A lease that names its holder still wins.
+    const lease = { provider: 'meraki', server_name: 'Example (Meraki)', source: 'remote_user', client_id: 'dana' };
+    expect(addressSighting({ ...seen, seen_via: ['dhcp', 'meraki'], lease }, now)).toBe(
+      'Seen 2h ago (Meraki remote user dana)',
+    );
+  });
+
+  it('names the Meraki device and port a Meraki client was seen on', () => {
+    const seen = {
+      ip_address: '192.0.2.15',
+      last_seen: '2026-07-07 10:00:00',
+      seen_via: ['meraki'],
+      mac_address: '00:00:5e:00:53:a0',
+    };
+    const wired = { host_id: null, hostname: 'branch-ms-01', port_name: '5', vlan: 10, last_seen: null };
+    expect(addressSighting({ ...seen, location: wired }, now)).toBe(
+      'Seen 2h ago (Meraki client) · MAC 00:00:5e:00:53:a0 · On branch-ms-01 port 5 (VLAN 10)',
+    );
+    const wireless = { ...wired, hostname: 'office-ap', port_name: 'SSID Example-Guest', vlan: 0 };
+    expect(addressSighting({ ...seen, location: wireless }, now)).toBe(
+      'Seen 2h ago (Meraki client) · MAC 00:00:5e:00:53:a0 · On office-ap SSID Example-Guest',
+    );
+  });
+
   it('keeps "DHCP lease" for a lease that names no kind of holder', () => {
     const lease = { provider: 'opnsense', server_name: 'fw-01 (OPNsense)', source: '', client_id: '' };
     const seen = { ip_address: '192.0.2.13', last_seen: '2026-07-07 10:00:00', mac_address: '' };

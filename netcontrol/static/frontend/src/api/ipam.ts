@@ -36,7 +36,7 @@ export interface IpamSummary {
   shared_local_count?: number;
   /** Site ranges inside a VPC or VNet that are not findings (`cloud_ranges`). */
   cloud_range_count?: number;
-  /** The days an address counts as seen after an ARP, NDP or DHCP lease sighting. */
+  /** The days an address counts as seen after an ARP, NDP, DHCP lease or Meraki client sighting. */
   seen_window_days?: number;
   /** Addresses seen live in the subnets listed. */
   seen_address_count?: number;
@@ -52,7 +52,7 @@ export interface IpamSubnet {
   available_address_count?: number;
   /** Distinct inventory host addresses in the subnet. */
   allocated_address_count?: number;
-  /** Addresses seen live (ARP, NDP, a DHCP lease) in the last seen_window_days days. */
+  /** Addresses seen live (ARP, NDP, a DHCP lease, a Meraki client) in the last seen_window_days days. */
   seen_address_count?: number;
   /** Seen, but no host, device interface or allocation has them and no reserved range holds them. */
   unrecorded_address_count?: number;
@@ -232,11 +232,11 @@ export interface IpamAllocation {
   tenant_name?: string | null;
   /** When the address was last seen live (null: not in the seen window). */
   last_seen?: string | null;
-  /** How it was seen: "arp" (ARP or NDP table), "dhcp" (a lease). */
+  /** How it was seen: "arp" (ARP or NDP table), "dhcp" (a lease), "meraki" (a Meraki client). */
   seen_via?: string[];
   /** The MAC address it was seen with (empty without MAC Tracking access). */
   mac_address?: string;
-  /** The switch and access port the MAC was last learned on. */
+  /** The switch and access port the MAC was last learned on, else the Meraki device a Meraki client was seen on. */
   location?: IpamAddressLocation | null;
   /** Who the newest lease of the address names as its holder (null: no lease saw it). */
   lease?: IpamLeaseHolder | null;
@@ -259,10 +259,13 @@ export interface IpamLeaseHolder {
   client_id: string;
 }
 
-/** Where a seen address's MAC was last learned (MAC Tracking). */
+/** Where a seen address's MAC was last learned (MAC Tracking), or where Meraki saw its client. */
 export interface IpamAddressLocation {
-  host_id: number;
+  /** The inventory switch; null for a Meraki device. */
+  host_id: number | null;
+  /** The switch, or the Meraki device (its name, else its serial). */
   hostname: string;
+  /** The access port, a Meraki switchport, or "SSID <name>" for a wireless Meraki client. */
   port_name: string;
   vlan: number;
   last_seen: string | null;

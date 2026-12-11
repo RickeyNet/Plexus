@@ -6,7 +6,7 @@ and the IPAM prefix records into one row per subnet and VRF, by address:
 **Used by** names every holder of the range (On-prem, AWS, Meraki...), so a
 filter on that column finds the subnets of one source or of one alone.
 **Allocated** counts the inventory host addresses, **Seen** the addresses
-seen live (ARP, NDP, DHCP leases), **Unrecorded** those of them nothing
+seen live (ARP, NDP, DHCP leases, Meraki clients), **Unrecorded** those of them nothing
 records, and **In use** the union, on which **Utilization %** is based.
 **Overlaps** counts the overlap findings a subnet is part of, **Reach**
 says how the sites and VPCs that hold it reach it ("local at 38, routed

@@ -291,8 +291,8 @@ Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
 shows that subnet in the row's VRF. The list has the same range once per
 VRF, and each drill-down lists only the inventory hosts, local and external
 allocations, device interface addresses and ARP sightings of its VRF; a
-DHCP lease has no VRF and shows only in the drill-down without a VRF (the
-global table). Reserved ranges have no VRF: a range reserved in the
+DHCP lease and a Meraki client have no VRF and show only in the drill-down
+without a VRF (the global table). Reserved ranges have no VRF: a range reserved in the
 subnet holds its addresses in every VRF's drill-down.
 
 - The VRF under the subnet ("VRF blue", or "No VRF"), the usable address
@@ -312,9 +312,15 @@ subnet holds its addresses in every VRF's drill-down.
   a reserved range. A line "On ..." names the device interfaces that carry
   the address. An address seen in the last 7 days has a line such as
   "Seen 2h ago · MAC 00:00:5e:00:53:04 · On access-sw-01 Gi1/0/4 (VLAN 10)":
-  when it was last seen, "(DHCP lease)" when only a lease reported it, and,
-  for users who also have the `mac-tracking` feature, its MAC address and
-  the switch port that MAC was last learned on. An address a topology
+  when it was last seen, "(DHCP lease)" when only a lease reported it,
+  "(Meraki client)" when only a Meraki collection's client list had it,
+  and, for users who also have the `mac-tracking` feature, its MAC address
+  and the switch port that MAC was last learned on. When no inventory
+  switch learned the MAC, an address a Meraki client list had names the
+  Meraki device and port Meraki last saw the client on instead: "On
+  branch-ms-01 port 5 (VLAN 10)", or "On office-ap SSID Example-Guest" for
+  a wireless client. A row only seen on the network is named by its DHCP
+  lease, else by the name the Meraki client reports. An address a topology
   collection reported names its holder instead, such as
   "Seen 2h ago (Cato remote user alex@example.com)", "(Appgate SDP remote
   user dana.reyes)", "(Cato known host)", "(Cato static host)" or
@@ -442,8 +448,9 @@ allocation addresses outside the reserved ranges.
 ### Addresses seen on the network
 
 An address is **seen** when, in the last 7 days, an inventory device's ARP
-table had it (or, for IPv6, its NDP table: OPNsense collections read both)
-or a DHCP server reported a lease that holds it. A lease that is free,
+table had it (or, for IPv6, its NDP table: OPNsense collections read both),
+a DHCP server reported a lease that holds it, or Meraki last saw a client
+with it. A lease that is free,
 expired, released or a failover peer's backup holds nothing. The ARP tables
 come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
 NDP), the leases from the [DHCP servers](#dhcp-servers) sync and from the
@@ -466,17 +473,29 @@ lease for them, and a tunnel client is in no ARP table. Plexus does not
 read the NDP tables of other devices yet, so their IPv6 neighbours are not
 seen.
 
+Meraki clients: every Meraki collection with the **Clients (MAC / IP)**
+option (on by default) stores the clients Meraki saw in each network (MAC,
+IP, VLAN, switchport or SSID, the client's name and the Meraki device it
+was last seen on; see [MAC addresses](meraki-topology.md#mac-addresses)).
+A client with an address counts as seen for 7 days after the time Meraki
+last saw it, whatever its status, so a Meraki VLAN's subnet counts the
+addresses its clients use even when no inventory device's ARP table holds
+them. The same address in several Meraki networks or organizations (reused
+private ranges) is one seen address; the client Meraki saw last names it.
+Plexus stores only a client's IPv4 address, so the IPv6 addresses of
+Meraki clients are not seen yet.
+
 A seen address counts in the most specific subnet that holds it, in the VRF
-of the ARP table that had it, as an inventory host does. A lease has no VRF
-and counts in the global table. An address no subnet holds (an IPv6
-link-local address, for example) is not counted.
+of the ARP table that had it, as an inventory host does. A lease and a
+Meraki client have no VRF and count in the global table. An address no
+subnet holds (an IPv6 link-local address, for example) is not counted.
 
 A seen address is **unrecorded** when no inventory host, device interface
 or IPAM allocation has it and no reserved range holds it: a device that is
 on the network but not in any record.
 
 Users limited to some inventory groups see the addresses their groups'
-devices saw, and no DHCP lease.
+devices saw, and no DHCP lease or Meraki client.
 
 The tiles at the top of the page. Click one to go to what it counts:
 
@@ -847,7 +866,7 @@ After each scheduled pass Plexus judges every subnet:
 | Action | Needs |
 |---|---|
 | See the page, subnets, drill-down, sources, drifts and DHCP data; export the subnets | The `ipam` feature |
-| See the MAC address and switch port of a seen address | The `ipam` and `mac-tracking` features |
+| See the MAC address and switch port (or Meraki device) of a seen address | The `ipam` and `mac-tracking` features |
 | See the next free blocks of a range or an aggregate | The `ipam` feature |
 | See an address's history and a subnet's utilization trend | The `ipam` feature |
 | Define subnets (the next free one too), add reservations and allocations, remove local allocations | Admin |
@@ -960,21 +979,24 @@ findings, `vpn_overlap_count` and `shadowed_overlap_count` those kinds, and
 (`/api/ipam/subnets/{subnet}`) reads one VRF, `vrf` (left out or empty: the
 global table), and answers it as `vrf_name`: the inventory hosts,
 allocations, device `interfaces`, ARP sightings and `prefixes` of that VRF,
-DHCP leases only in the global table, and the subnet's reserved ranges
+DHCP leases and Meraki clients only in the global table, and the subnet's reserved ranges
 (they have no VRF); its summary counts what the overview row of the same
 subnet and VRF counts. A scoped user reads the VRF's subnet only when their
 overview lists it. `cloud_resources` names the cloud networks and subnets
 that hold exactly the range (`provider`, `resource_type` `vpc`, `vnet` or
 `subnet`, `name`, `account_name`); it is empty in a named VRF, with
 `include_cloud=false` and for a scoped user. The drill-down's address rows carry `last_seen`,
-`seen_via` (`arp`, `dhcp`), `mac_address` and `location` (`hostname`,
-`port_name`, `vlan`; MAC and location only when `mac_visible` is true), and
+`seen_via` (`arp`, `dhcp`, `meraki`), `mac_address` and `location` (`host_id`,
+`hostname`, `port_name`, `vlan`; for a Meraki client's device `host_id` is
+null, `hostname` the device and `port_name` its switchport or "SSID <name>";
+MAC and location only when `mac_visible` is true), and
 `lease`, the holder the newest lease of the address names (null without a
 lease): `provider` and `server_name` of its DHCP server, `client_id` (the
 user of a remote access lease) and `source` (`remote_user`,
 `static_ip_allocation`, `known_host` or `static_host` for an address a
 topology collection reported; empty for a lease a DHCP server handed out).
-`/api/ipam/address/{ip}` answers `seen` for the address. Host and
+`/api/ipam/address/{ip}` answers `seen` for the address, with
+`dhcp_hostname` (its lease's) and `client_name` (its Meraki client's). Host and
 allocation rows also carry `vrf_name`, the VRF their address history is
 kept under (the drill-down's). A local allocation is added in `vrf_name`
 (empty or left out: the global table; 200 characters at most), its address
@@ -1091,7 +1113,7 @@ inventory host, an allocation, a reserved range or another pending
 allocation holds it, or when it was seen on the network in the last 7 days
 (see [Addresses seen on the network](#addresses-seen-on-the-network)). With
 a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
-not count, nor does a DHCP lease (it has no VRF); an allocation with no VRF
+not count, nor does a DHCP lease or a Meraki client (they have no VRF); an allocation with no VRF
 counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
 (the allocation it makes is in the same VRF, and so is its address history)
 or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet

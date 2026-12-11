@@ -19,6 +19,7 @@ from typing import Any
 
 from netcontrol import ipam_reach
 from netcontrol.integrations.dhcp_pools import FREE_LEASE_STATES, usable_span
+from netcontrol.integrations.meraki.clients import search_entry as _meraki_client_entry
 from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
 from netcontrol.ipam_model import GLOBAL_NAMESPACE_ID
 from netcontrol.prefix_index import PrefixIndex
@@ -174,11 +175,13 @@ def _ip_in_reservation(addr: ipaddress.IPv4Address | ipaddress.IPv6Address, rsv:
 # ── Addresses seen live on the network ───────────────────────────────────────
 # An address is seen when an ARP or NDP table of an inventory device read it
 # within SEEN_WINDOW_DAYS days (MAC tracking's arp_table, in the VRF of the
-# row: "" is the global table), or when a DHCP server reported a lease that
+# row: "" is the global table), when a DHCP server reported a lease that
 # holds it within that window (dhcp_leases, the rule of
-# netcontrol.integrations.dhcp_pools.lease_holds_address; a lease has no VRF
-# and counts as global). The overview, the subnet detail, the address
-# context and the utilization snapshots count them alike.
+# netcontrol.integrations.dhcp_pools.lease_holds_address), or when a Meraki
+# collection listed a client with it that Meraki saw within that window
+# (meraki_clients, whatever its status, as an ARP row). A lease and a Meraki
+# client have no VRF and count as global. The overview, the subnet detail,
+# the address context and the utilization snapshots count them alike.
 SEEN_WINDOW_DAYS = 7
 _SEEN_WINDOW = (f"-{SEEN_WINDOW_DAYS}",)
 _FREE_LEASE_STATES = tuple(sorted(FREE_LEASE_STATES))
@@ -187,6 +190,12 @@ _LEASE_LIVE = (
     "l.discovered_at >= datetime('now', ? || ' days')"
     f" AND lower(trim(l.state)) NOT IN ({', '.join('?' * len(_FREE_LEASE_STATES))})"
 )
+# meraki_clients.last_seen is UTC ``YYYY-MM-DD HH:MM:SS`` text (migration
+# 0065), so a cutoff of that form compares as text (``_client_cutoff``) and
+# the last_seen index narrows the rows; a client without an address is no
+# sighting.
+_CLIENT_LIVE = "c.last_seen >= ? AND c.ip_address <> ''"
+_CLIENT_STAMP = "%Y-%m-%d %H:%M:%S"
 
 _Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -210,36 +219,55 @@ def _address_pattern(net: _Network) -> str:
     return "".join(f"{octet}." for octet in fixed) + "%"
 
 
+def _client_cutoff() -> str:
+    """The oldest ``meraki_clients.last_seen`` still in the seen window, in
+    the column's own UTC text form."""
+    return _days_ago(SEEN_WINDOW_DAYS).strftime(_CLIENT_STAMP)
+
+
 def _seen_filters(
     group_ids: Iterable[int] | None, network: _Network | None, vrf: str | None = None
-) -> tuple[str, tuple, str | None, tuple]:
+) -> tuple[str, tuple, str | None, tuple, str | None, tuple]:
     """The FROM tail and parameters of a query of live ARP rows (alias
-    ``a``) and of live DHCP leases (alias ``l``; ``None``: none for this
-    caller). ``group_ids`` (object scope; ``None``: every device) keeps the
-    ARP rows of the devices in those inventory groups; a scoped caller sees
-    no lease, since a DHCP server belongs to no inventory group (scope model
-    ``dhcp_server``). ``network`` narrows both by address text; ``vrf`` (not
-    ``None``) keeps the ARP rows of that VRF, and the leases only when it is
-    the global table ("")."""
+    ``a``), of live DHCP leases (alias ``l``) and of live Meraki clients
+    (alias ``c``; ``None``: none for this caller), in that order.
+    ``group_ids`` (object scope; ``None``: every device) keeps the ARP rows
+    of the devices in those inventory groups; a scoped caller sees no lease
+    and no Meraki client, since neither a DHCP server (scope model
+    ``dhcp_server``) nor a Meraki organization belongs to an inventory
+    group. ``network`` narrows all three by address text; ``vrf`` (not
+    ``None``) keeps the ARP rows of that VRF, and the leases and clients
+    only when it is the global table ("")."""
     scope_sql, scope_params = _group_ids_condition("h.group_id", group_ids)
     arp_sql = (" JOIN hosts h ON h.id = a.host_id" if scope_sql else "") + " WHERE " + _ARP_LIVE
     arp_params: list = [*_SEEN_WINDOW]
     lease_sql = " WHERE " + _LEASE_LIVE
     lease_params: list = [*_SEEN_WINDOW, *_FREE_LEASE_STATES]
+    client_sql = " WHERE " + _CLIENT_LIVE
+    client_params: list = [_client_cutoff()]
     if network is not None:
         pattern = _address_pattern(network)
         arp_sql += " AND a.ip_address LIKE ?"
         arp_params.append(pattern)
         lease_sql += " AND l.address LIKE ?"
         lease_params.append(pattern)
+        client_sql += " AND c.ip_address LIKE ?"
+        client_params.append(pattern)
     if vrf is not None:
         arp_sql += " AND COALESCE(a.vrf, '') = ?"
         arp_params.append(vrf.strip())
     if scope_sql:
         arp_sql += f" AND {scope_sql}"
         arp_params.extend(scope_params)
-    leases = group_ids is None and (vrf is None or not vrf.strip())
-    return arp_sql, tuple(arp_params), (lease_sql if leases else None), tuple(lease_params)
+    global_too = group_ids is None and (vrf is None or not vrf.strip())
+    return (
+        arp_sql,
+        tuple(arp_params),
+        (lease_sql if global_too else None),
+        tuple(lease_params),
+        (client_sql if global_too else None),
+        tuple(client_params),
+    )
 
 
 def _in_spans(value: int, spans: Iterable[tuple[int, int]]) -> bool:
@@ -264,7 +292,7 @@ async def _seen_addresses(
     """The distinct ``(vrf, address)`` pairs seen live (``SEEN_WINDOW_DAYS``),
     of ``network`` only when it is given, of ``vrf`` only when it is not
     ``None`` (``_seen_filters``). One query per table."""
-    arp_sql, arp_params, lease_sql, lease_params = _seen_filters(group_ids, network, vrf)
+    arp_sql, arp_params, lease_sql, lease_params, client_sql, client_params = _seen_filters(group_ids, network, vrf)
     texts: dict[tuple[str, str], None] = {}
     cursor = await db.execute(
         "SELECT DISTINCT a.vrf, a.ip_address FROM arp_table a" + arp_sql,  # nosec B608 - fixed fragments, placeholders only
@@ -279,6 +307,13 @@ async def _seen_addresses(
         )
         for row in rows_to_list(await cursor.fetchall()):
             texts[("", str(row.get("address") or ""))] = None
+    if client_sql is not None:
+        cursor = await db.execute(
+            "SELECT DISTINCT c.ip_address FROM meraki_clients c" + client_sql,  # nosec B608 - fixed fragments, placeholders only
+            client_params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            texts[("", str(row.get("ip_address") or ""))] = None
     pairs: list[tuple[str, _Address]] = []
     for vrf, text in texts:
         addr = _parse_address(text, network)
@@ -313,16 +348,47 @@ def _lease_holder(row: Mapping[str, Any]) -> dict[str, str]:
     }
 
 
+# The live Meraki clients of ``_seen_details``, the newest sighting of an
+# address first: it names the client and gives its MAC and location.
+_CLIENT_DETAILS = (
+    "SELECT c.ip_address, c.mac_address, c.description, c.device_serial, c.device_name,"
+    " c.port_name, c.vlan, c.ssid, c.last_seen FROM meraki_clients c"
+)
+_CLIENT_NEWEST_FIRST = " ORDER BY c.last_seen DESC, c.id DESC"
+
+
+def _client_location(row: Mapping[str, Any]) -> dict:
+    """Where a ``meraki_clients`` row saw its client, in the shape of a
+    ``get_mac_endpoint_locations`` entry: ``hostname`` the Meraki device
+    (``search_entry``: its name, else its serial), ``port_name`` the
+    switchport, or "SSID <name>" for a wireless client (as MAC tracking
+    shows it), ``vlan``, ``last_seen``; ``host_id`` ``None`` (no inventory
+    host)."""
+    found = _meraki_client_entry(dict(row))
+    ssid = str(found["ssid"] or "").strip()
+    return {
+        "host_id": None,
+        "hostname": str(found["hostname"] or "").strip(),
+        "port_name": str(found["port_name"] or "").strip() or (f"SSID {ssid}" if ssid else ""),
+        "vlan": int(found["vlan"] or 0),
+        "last_seen": found["last_seen"] or None,
+    }
+
+
 async def _seen_details(
     db, network: _Network, *, group_ids: Iterable[int] | None = None, vrf: str | None = None
 ) -> dict[int, dict]:
     """Every address of ``network`` seen live (of ``vrf`` when it is not
     ``None``), by its integer value: ``ip_address``, ``last_seen`` (the
-    newest sighting), ``seen_via`` (``arp``, ``dhcp``), ``mac_address`` (of
-    the newest ARP row, else of the lease), ``dhcp_hostname`` (the lease's)
-    and ``lease`` (who the newest lease names as the holder,
-    ``_lease_holder``; ``None`` without a lease)."""
-    arp_sql, arp_params, lease_sql, lease_params = _seen_filters(group_ids, network, vrf)
+    newest sighting), ``seen_via`` (``arp``, ``dhcp``, ``meraki``),
+    ``mac_address`` (of the newest ARP row, else of the lease, else of the
+    newest Meraki client), ``dhcp_hostname`` (the lease's), ``client_name``
+    (the description of the newest Meraki client), ``lease`` (who the newest
+    lease names as the holder, ``_lease_holder``; ``None`` without a lease)
+    and ``client_location`` (``_client_location`` of the newest Meraki
+    client; ``None`` without one), which ``_with_locations`` consumes. The
+    same address in several Meraki networks or organizations is one entry."""
+    arp_sql, arp_params, lease_sql, lease_params, client_sql, client_params = _seen_filters(group_ids, network, vrf)
     seen: dict[int, dict] = {}
     arp_when: dict[int, str] = {}
 
@@ -338,7 +404,9 @@ async def _seen_details(
                 "seen_via": [],
                 "mac_address": "",
                 "dhcp_hostname": "",
+                "client_name": "",
                 "lease": None,
+                "client_location": None,
             },
         )
         return int(addr), item
@@ -375,22 +443,46 @@ async def _seen_details(
             item["dhcp_hostname"] = item["dhcp_hostname"] or str(row.get("hostname") or "").strip()
             item["lease"] = item["lease"] or _lease_holder(row)
             item["last_seen"] = max(item["last_seen"] or "", str(row.get("discovered_at") or "")) or None
+    if client_sql is not None:
+        cursor = await db.execute(
+            _CLIENT_DETAILS + client_sql + _CLIENT_NEWEST_FIRST,  # nosec B608 - fixed fragments, placeholders only
+            client_params,
+        )
+        for row in rows_to_list(await cursor.fetchall()):
+            found = entry(row.get("ip_address"))
+            if found is None:
+                continue
+            _value, item = found
+            if "meraki" not in item["seen_via"]:
+                # The newest client row of the address (rows come newest first).
+                item["seen_via"].append("meraki")
+                item["mac_address"] = item["mac_address"] or str(row.get("mac_address") or "").strip().lower()
+                item["client_name"] = str(row.get("description") or "").strip()
+                item["client_location"] = _client_location(row)
+            item["last_seen"] = max(item["last_seen"] or "", str(row.get("last_seen") or "")) or None
     return seen
 
 
 async def _with_locations(seen: Iterable[dict], *, group_ids: Iterable[int] | None, mac_details: bool) -> None:
-    """Give each seen entry its ``location`` (the switch and access port its
-    MAC was last learned on: ``get_mac_endpoint_locations``); without
-    ``mac_details`` (a caller without the MAC tracking feature) clear the
-    MAC address and give no location."""
+    """Give each seen entry (of ``_seen_details``) its ``location``: the
+    inventory switch and access port its MAC was last learned on
+    (``get_mac_endpoint_locations``), else, for an address a Meraki client
+    row saw, the Meraki device and port of that row (its
+    ``client_location``, which is dropped here); without ``mac_details`` (a
+    caller without the MAC tracking feature) clear the MAC address and give
+    no location."""
     entries = list(seen)
     locations = (
         await _dbcore.get_mac_endpoint_locations({e["mac_address"] for e in entries}, group_ids) if mac_details else {}
     )
     for item in entries:
+        client_location = item.pop("client_location", None)
         if not mac_details:
             item["mac_address"] = ""
-        item["location"] = locations.get(item["mac_address"]) if item["mac_address"] else None
+            item["location"] = None
+            continue
+        found = locations.get(item["mac_address"]) if item["mac_address"] else None
+        item["location"] = found or client_location
 
 
 async def get_seen_addresses(
@@ -403,9 +495,10 @@ async def get_seen_addresses(
     """The addresses of ``network`` (a CIDR, or one address) seen live in the
     last ``SEEN_WINDOW_DAYS`` days (in ``vrf`` when it is not ``None``; ""
     is the global table), by address, each with ``ip_address``,
-    ``last_seen``, ``seen_via``, ``dhcp_hostname``, ``lease`` (the holder its
-    lease names, ``_lease_holder``), ``mac_address`` and ``location`` (those
-    two only with ``mac_details``). ``group_ids`` as for
+    ``last_seen``, ``seen_via``, ``dhcp_hostname``, ``client_name`` (the
+    Meraki client's), ``lease`` (the holder its lease names,
+    ``_lease_holder``), ``mac_address`` and ``location`` (those two only
+    with ``mac_details``; ``_with_locations``). ``group_ids`` as for
     ``get_ipam_overview``. ``ValueError`` when ``network`` is no network."""
     net = ipaddress.ip_network(str(network).strip(), strict=False)
     db = await _dbcore.get_db(read_only=True)
@@ -1563,9 +1656,9 @@ async def get_ipam_subnet_detail(
     ``vrf``: the subnet's VRF ("" the global table), as the overview keys
     its rows: only the inventory hosts, device interface addresses, IPAM
     allocations, ARP rows and prefix records of that VRF (``_vrf_of``)
-    count, and DHCP leases (no VRF) only in the global table, so the
-    summary counts what the overview row of the same subnet and VRF
-    counts. ``None``: every VRF of the range (a caller that knows no VRF,
+    count, and DHCP leases and Meraki clients (no VRF) only in the global
+    table, so the summary counts what the overview row of the same subnet
+    and VRF counts. ``None``: every VRF of the range (a caller that knows no VRF,
     such as ChatOps). Reserved ranges have no VRF: they hold the range in
     every VRF.
 
@@ -1719,7 +1812,7 @@ async def get_ipam_subnet_detail(
         allocated_ips = (inv_unique_ips | ext_unique_ips) - reserved_ips
         allocated_count = len(allocated_ips)
 
-        # ── Addresses seen live (ARP rows of the VRF, leases: global) ───────
+        # ── Addresses seen live (ARP rows of the VRF; leases, Meraki: global)
         seen = await _seen_details(db, net, group_ids=group_ids, vrf=vrf)
         await _with_locations(seen.values(), group_ids=group_ids, mac_details=mac_details)
         in_use_values = {int(ipaddress.ip_address(ip)) for ip in inv_unique_ips | ext_unique_ips} | seen.keys()
@@ -1769,14 +1862,15 @@ async def get_ipam_subnet_detail(
                 }
             )
 
-        # Seen, not recorded: a row of its own, named by its DHCP lease.
+        # Seen, not recorded: a row of its own, named by its DHCP lease, else
+        # by its Meraki client.
         for value in unrecorded:
             info = seen[value]
             allocations_out.append(
                 {
                     "ip_address": info["ip_address"],
                     "source_type": "seen",
-                    "hostname": info["dhcp_hostname"],
+                    "hostname": info["dhcp_hostname"] or info["client_name"],
                     "group_name": "",
                     "description": "",
                     "status": "",
@@ -2823,8 +2917,9 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
       - reservations (start..end ranges)
       - active pending allocations that have not expired
       - addresses seen live on the network (``SEEN_WINDOW_DAYS``: an ARP or
-        NDP row of the vrf when it is set, a DHCP lease for the global
-        table), so next-IP never hands out an address a device answers on
+        NDP row of the vrf when it is set, a DHCP lease or a Meraki client
+        for the global table), so next-IP never hands out an address a
+        device answers on
 
     A row's VRF is ``_vrf_of``'s, as for the subnet detail. With no
     ``vrf_name`` every VRF's rows take an address; an allocation with no
@@ -2878,8 +2973,9 @@ async def _occupied_ips_for_subnet(db, subnet: str, vrf_name: str) -> set[str]:
 
     occupied |= await _pending_addresses(db, net, only)
 
-    # A lease has no VRF (""), so it takes an address of the global table
-    # only: the rule of ``_seen_filters``, as the subnet detail reads them.
+    # A lease or a Meraki client has no VRF (""), so it takes an address of
+    # the global table only: the rule of ``_seen_filters``, as the subnet
+    # detail reads them.
     for _seen_vrf, addr in await _seen_addresses(db, network=net, vrf=only):
         occupied.add(str(addr))
 

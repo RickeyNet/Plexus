@@ -111,7 +111,7 @@ export function SubnetDrilldown({ subnet, vrf, detail, isLoading, loadError, onR
           label="Seen"
           value={formatCount(summary.seen_address_count)}
           hint={`${formatCount(summary.unrecorded_address_count)} not recorded`}
-          title={`Addresses seen in an ARP or NDP table or a DHCP lease in the last ${summary.seen_window_days ?? 7} days`}
+          title={`Addresses seen in an ARP or NDP table, a DHCP lease or a Meraki client list in the last ${summary.seen_window_days ?? 7} days`}
         />
         <StatTile label="Reserved" value={formatCount(summary.reserved_address_count)} />
         <StatTile label="Utilized" value={`${summary.utilization_pct ?? 0}%`} />

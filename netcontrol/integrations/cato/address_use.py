@@ -1,7 +1,7 @@
 """Cato addresses in use: the leases and scopes of an account's IPAM DHCP server.
 
 IPAM counts an address as in use (seen) when an inventory device's ARP
-table or a DHCP server's lease has it (``routes/db/ipam.py``, "Addresses
+table, a DHCP server's lease or a Meraki client has it (``routes/db/ipam.py``, "Addresses
 seen live on the network"). Nothing of a Cato collection reaches an ARP
 table, so ``address_use`` turns what one collection read into
 ``dhcp_leases`` and ``dhcp_scopes`` records of the shape

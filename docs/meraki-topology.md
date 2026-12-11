@@ -353,7 +353,9 @@ snapshot is deleted. It is removed with its organization, or by the MAC
 tracking cleanup once it has not been seen for the chosen number of days.
 Meraki clients are refreshed only by a Meraki collection (**Collect Now** on
 the MAC tracking page polls inventory switches), need the **Clients (MAC /
-IP)** collection option (on by default), and have no move history.
+IP)** collection option (on by default), and have no move history. IPAM
+counts their addresses as in use (see
+[Addresses in use in IPAM](#addresses-in-use-in-ipam)).
 
 ### IPAM
 
@@ -410,6 +412,22 @@ routed at 2**). Each shared range is one entry of `range_groups`; the first
 `summary.overlap_count` counts the findings.
 
 ### Addresses in use in IPAM
+
+Every client a collection stores (see [MAC addresses](#mac-addresses); the
+**Clients (MAC / IP)** option, on by default) that has an IP address is an
+address seen in IPAM for 7 days after the time Meraki last saw it, whatever
+its status, in the global table (a client has no VRF). So a VLAN's subnet
+counts the addresses its clients use even when no inventory device's ARP
+table holds them (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+In the subnet drill-down an address nothing else saw reads
+"(Meraki client)", a row nothing records is named after the client's name,
+and users who also have the `mac-tracking` feature see the Meraki device
+and port (or SSID) Meraki last saw the client on, unless an inventory
+switch learned its MAC. The same address in several networks or
+organizations is one seen address, named by the client Meraki saw last.
+Users limited to some inventory groups do not get them. Only a client's
+IPv4 address is stored, so its IPv6 addresses are not seen yet.
 
 The Dashboard API does not list who is connected to an MX's Client VPN or
 AnyConnect VPN, but the network's client list holds those clients, with

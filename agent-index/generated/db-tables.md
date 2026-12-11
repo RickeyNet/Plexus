@@ -162,7 +162,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `manufacturers`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle
 - `mcp_tokens`: created in 0082_add_mcp_tokens; used by db/mcp_tokens, db/users
 - `meraki_alerts`: created in 0081_add_meraki_alerts; used by db/meraki_alerts
-- `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/meraki
+- `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/ipam, db/meraki
 - `meraki_compliance_assignments`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
 - `meraki_compliance_results`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
 - `meraki_orgs`: created in 0064_add_meraki_topology_tables; used by db/geo_aps, db/meraki, db/meraki_compliance, db/topology_availability

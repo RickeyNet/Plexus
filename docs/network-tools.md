@@ -59,7 +59,8 @@ every collection of that source, as the ARP table of its inventory host
 
 IPAM reads these tables too: an address in an ARP or NDP table in the last
 7 days counts as in use in its subnet, and the subnet drill-down shows the
-switch port its MAC address was last learned on. See
+switch port its MAC address was last learned on. So does an address a
+Meraki client listed here had in the last 7 days (in the global table). See
 [Addresses seen on the network](ipam.md#addresses-seen-on-the-network).
 
 ### Search for a device
