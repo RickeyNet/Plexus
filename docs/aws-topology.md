@@ -412,7 +412,10 @@ Click a VPC for its tabs:
 - **VLANs**: the subnets (CIDR, name, availability zone, route table, where
   the default route goes, free addresses, network ACL). A dual-stack subnet
   has a row for each IPv6 range too, with where `::/0` goes; its free
-  addresses are on the IPv4 row
+  addresses are on the IPv4 row. Wherever the details name a subnet (an
+  instance, a gateway, a file system, a service, a network ACL) they give
+  every range of a dual-stack one: "core-app (198.51.100.0/24,
+  2001:db8:10::/64)"
 - **Routing**: every route of every route table of the VPC
 - **Firewall**: the security group rules and the network ACL rules
 

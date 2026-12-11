@@ -98,7 +98,15 @@ from netcontrol.integrations.aws.reachability import (
     is_public_net,
     peer_cidr_cover,
 )
-from netcontrol.integrations.gcp.normalize import DEFAULT_INTERNET_GATEWAY, SERVICE_TYPES, _meta, _rid, _short, _text
+from netcontrol.integrations.gcp.normalize import (
+    DEFAULT_INTERNET_GATEWAY,
+    SERVICE_TYPES,
+    _meta,
+    _rid,
+    _short,
+    _text,
+    nat_serves,
+)
 from netcontrol.integrations.pathtrace import ports as port_sets
 
 _Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -429,21 +437,8 @@ class Reachability:
             if _text(router["meta"].get("region")) != region:
                 continue
             for nat in router["meta"].get("nats") or []:
-                if not isinstance(nat, dict):
-                    continue
-                scope = _text(nat.get("scope"))
-                if scope == "all" or (scope == "primary" and not range_name):
+                if isinstance(nat, dict) and nat_serves(nat, subnet["rid"], range_name):
                     return router, nat
-                for entry in nat.get("subnets") or []:
-                    if not isinstance(entry, dict) or _text(entry.get("subnet_id")) != subnet["rid"]:
-                        continue
-                    ranges = set(entry.get("ranges") or ["ALL_IP_RANGES"])
-                    if "ALL_IP_RANGES" in ranges:
-                        return router, nat
-                    if not range_name and "PRIMARY_IP_RANGE" in ranges:
-                        return router, nat
-                    if range_name and range_name in (entry.get("secondary_ranges") or []):
-                        return router, nat
         return None
 
     # ── Routing ────────────────────────────────────────────────────────────

@@ -24,7 +24,7 @@ from netcontrol.integrations.gcp.normalize import TRANSIT_SITE_ID, build_snapsho
 from netcontrol.integrations.gcp.reachability import Reachability
 from netcontrol.integrations.gcp.sample import HUB, PROD, SHARED, build_sample
 from netcontrol.integrations.meraki.normalize import InventoryIndex
-from netcontrol.integrations.meraki.subnets import subnet_index
+from netcontrol.integrations.meraki.subnets import subnet_index, subnets_containing
 from netcontrol.integrations.meraki.unified import build_search_index, search_index, virtual_appliance_pairs
 
 PROJECT = "acme-net"
@@ -530,6 +530,77 @@ def test_snapshot_lists_the_ipv6_range_of_a_subnet(snapshot):
     assert index[v6]["kind"] == "subnet"
 
 
+def test_snapshot_lists_the_secondary_ranges_of_a_subnet(snapshot):
+    """A secondary range (the pod range of a GKE cluster) has a row of its
+    own on the VLANs tab, after its subnet's primary range and named after
+    both, with the subnet's Private Google Access and without its addresses
+    in use, and the subnet index places it on the network: an address in
+    the range finds the network."""
+    pods = "10.241.128.0/20"
+    prod = next(s for s in snapshot["sites"] if s["id"] == PROD)
+    rows = _section(prod["sections"], "Subnets")["rows"]
+    app = next(row for row in rows if row[1] == "app")
+    assert rows[rows.index(app) + 1] == [pods, "app, range pods", app[2], "", app[4], "", "Yes", ""]
+    index = subnet_index(snapshot)
+    entry = next(row for row in index if row["cidr"] == pods)
+    assert (entry["node_id"], entry["kind"]) == (f"vpc:{PROD}", "subnet")
+    assert entry["name"] == "app, range pods (us-central1)"
+    assert subnets_containing(index, "10.241.128.20")[0] is entry
+
+
+def test_snapshot_names_a_subnet_with_every_range(snapshot):
+    """Wherever the details refer to a subnet they name it with every range
+    it holds: the primary one, the secondary ones, the IPv6 one."""
+    prod = next(s for s in snapshot["sites"] if s["id"] == PROD)
+    instances = _section(prod["sections"], "VM instances")
+    subnet = instances["columns"].index("Subnet")
+    assert {row[0]: row[subnet] for row in instances["rows"]} == {
+        "app-1": "app (10.241.10.0/24, 10.241.128.0/20)",
+        "db-1": "db (10.241.20.0/24, 2001:db8:241:20::/64)",
+    }
+    hub = next(s for s in snapshot["sites"] if s["id"] == HUB)
+    assert "hub-mgmt (10.240.1.0/24)" in {row[subnet] for row in _section(hub["sections"], "VM instances")["rows"]}
+
+
+def test_cloud_nat_is_named_on_the_ranges_it_translates():
+    """A Cloud NAT is listed on the row of each range it translates: one
+    that takes a single secondary range of a subnet is on that range's row
+    only, one for every range of the region on all of them."""
+    resources, connections = build_sample()
+    subnet = next(r for r in resources if r["resource_type"] == "subnet" and r["name"] == "hub-mgmt")
+    subnet["metadata"]["secondary_ranges"] = [
+        {"name": "services", "cidr": "10.240.64.0/20"},
+        {"name": "pods", "cidr": "10.240.128.0/17"},
+    ]
+    router = next(r for r in resources if r["resource_type"] == "cloud_router" and r["metadata"].get("nats"))
+    [nat] = router["metadata"]["nats"]
+    [listed] = nat["subnets"]
+    listed.update(ranges=["LIST_OF_SECONDARY_IP_RANGES"], secondary_ranges=["services"])
+
+    def nat_cells() -> dict[str, str]:
+        snap = build_snapshot([ACCOUNT], resources, connections)
+        hub = next(s for s in snap["sites"] if s["id"] == HUB)
+        return {row[1]: row[5] for row in _section(hub["sections"], "Subnets")["rows"]}
+
+    cells = nat_cells()
+    assert cells["hub-mgmt, range services"] == "nat-hub-mgmt"
+    assert not cells["hub-mgmt"] and not cells["hub-mgmt, range pods"] and not cells["hub-nva"]
+    # Path Mode reads the same answer.
+    reach = Reachability(resources, connections)
+    assert reach._nat_for(reach.locate("10.240.64.9"))[1]["name"] == "nat-hub-mgmt"
+    assert reach._nat_for(reach.locate("10.240.128.9")) is None and reach._nat_for(reach.locate("10.240.1.9")) is None
+
+    listed.update(ranges=["PRIMARY_IP_RANGE"], secondary_ranges=[])
+    cells = nat_cells()
+    assert cells["hub-mgmt"] == "nat-hub-mgmt" and not cells["hub-mgmt, range services"]
+    nat.update(scope="primary", subnets=[])
+    cells = nat_cells()
+    assert cells["hub-mgmt"] == cells["hub-nva"] == "nat-hub-mgmt" and not cells["hub-mgmt, range pods"]
+    nat.update(scope="all")
+    cells = nat_cells()
+    assert cells["hub-mgmt"] == cells["hub-mgmt, range pods"] == cells["hub-mgmt, range services"] == "nat-hub-mgmt"
+
+
 def test_subnet_index_places_subnets_on_the_network_router(snapshot):
     index = {row["cidr"]: row for row in subnet_index(snapshot)}
     assert index["10.241.20.0/24"]["node_id"] == f"vpc:{PROD}"
@@ -833,6 +904,16 @@ def test_api_traces_a_path_between_two_gcp_subnets(api):
     assert any("prod-allow-postgres-from-app" in i["text"] for i in hop["items"])
     blocked = api.get(f"{path}&port=22").json()
     assert blocked["verdict"] == "blocked", blocked["summary"]
+    # An address in a secondary range (a pod on app-1) starts at its network
+    # too, and the firewall rules answer for it: the database rule allows the
+    # primary range of the app subnet only.
+    pod = api.get(f"/api/topology/path?source=10.241.128.20&destination={DB}&protocol=tcp&port=5432").json()
+    assert pod["applies"] and pod["verdict"] == "blocked", pod["summary"]
+    assert "implied deny ingress" in pod["summary"]
+    assert any(h["label"] == "prod-vpc" for h in pod["request"]["hops"])
+    hit = api.get("/api/topology/search/deep?q=10.241.128.20").json()["results"][0]
+    assert hit["node_id"] == f"vpc:{PROD}"
+    assert hit["snippet"] == "prod-vpc · Subnets: 10.241.128.0/20 app, range pods (us-central1)"
 
 
 def test_api_gcp_sample_and_sources(api):
@@ -1263,7 +1344,7 @@ def test_snapshot_lists_load_balancers_and_psc_in_their_network(snapshot):
     lbs = {row[0]: row for row in _section(prod["sections"], "Load balancers")["rows"]}
     assert lbs["ilb-db"][2] == "Internal passthrough Network Load Balancer"
     # Cells are text: one address, one subnet.
-    assert lbs["ilb-db"][7] == "10.241.20.100" and lbs["ilb-db"][8] == "db (10.241.20.0/24)"
+    assert lbs["ilb-db"][7] == "10.241.20.100" and lbs["ilb-db"][8] == "db (10.241.20.0/24, 2001:db8:241:20::/64)"
     assert lbs["web-https"][2] == "Global external Application Load Balancer"
     assert lbs["web-https"][7] == "203.0.113.80"
     assert {row[0] for row in _section(prod["sections"], "Private Service Connect")["rows"]} == {"sa-db"}

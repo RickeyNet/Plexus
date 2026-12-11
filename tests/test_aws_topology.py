@@ -582,9 +582,12 @@ def test_snapshot_instance_named_by_a_host_becomes_its_node():
     snap = build_snapshot([ACCOUNT], resources, connections, InventoryIndex([host]))
     app = _node(snap, "i:i-0a99001")
     assert app["kind"] == "server" and app["inventory"]["host_id"] == 4
-    assert app["instance_id"] == "i-0a99001" and app["subnet"] == "core-app-a (10.200.10.0/24)"
+    assert app["instance_id"] == "i-0a99001" and app["subnet"] == "core-app-a (10.200.10.0/24, 2001:db8:200:10::/64)"
     overview = dict(_section(app, "Overview")["rows"])
-    assert overview["Instance ID"] == "i-0a99001" and overview["Subnet"] == "core-app-a (10.200.10.0/24)"
+    assert (
+        overview["Instance ID"] == "i-0a99001"
+        and overview["Subnet"] == "core-app-a (10.200.10.0/24, 2001:db8:200:10::/64)"
+    )
     assert snap["summary"]["inventory_matches"] == 1
 
 
@@ -612,7 +615,7 @@ def test_snapshot_keeps_the_instances_that_are_not_nodes_aside(snapshot):
     # Its interfaces and the VPC's NAT gateway name their subnets with the range too.
     assert _section(ftd, "Network interfaces")["rows"][1][2] == "edge-outside-a (10.210.0.0/24)"
     nat = dict(_section(_node(snapshot, "nat:nat-0c0re0a"), "NAT gateway")["rows"])
-    assert nat["Subnet"] == "core-app-a (10.200.10.0/24)"
+    assert nat["Subnet"] == "core-app-a (10.200.10.0/24, 2001:db8:200:10::/64)"
 
 
 def test_snapshot_links_vpcs_gateways_and_vpn(snapshot):
@@ -740,7 +743,7 @@ def test_snapshot_lists_fsx_in_its_vpc(snapshot):
     assert dict(_section(core, "VPC overview")["rows"])["FSx file systems"] == "2"
     systems = {r[0]: r for r in _section(core, "FSx file systems")["rows"]}
     assert systems["core-ontap"][1:4] == ["fs-0c0re0a0a7001", "NetApp ONTAP", "available"]
-    assert systems["core-files"][5:7] == ["10.200.10.70", "core-app-a (10.200.10.0/24)"]
+    assert systems["core-files"][5:7] == ["10.200.10.70", "core-app-a (10.200.10.0/24, 2001:db8:200:10::/64)"]
     assert [name.strip() for name in systems["core-files"][4].split(",")].count("files.corp.example.com") == 1
     svm = _section(core, "FSx storage virtual machines")["rows"][0]
     assert svm[:3] == ["core-svm1", "svm-0c0re0a0a7001", "core-ontap (fs-0c0re0a0a7001)"]
@@ -1538,7 +1541,7 @@ def test_api_a_host_added_after_discovery_is_its_instance_on_the_map(api):
     vpcs = {"fmc-01": "vpc:vpc-0ed9e00002", "app1": "vpc:vpc-0c0re00001"}
     expected = {
         "fmc-01": ("i-0f3c001", "edge-mgmt-a (10.210.2.0/24)", "edge-security-vpc (us-east-1)"),
-        "app1": ("i-0a99001", "core-app-a (10.200.10.0/24)", "prod-core-vpc (us-east-1)"),
+        "app1": ("i-0a99001", "core-app-a (10.200.10.0/24, 2001:db8:200:10::/64)", "prod-core-vpc (us-east-1)"),
     }
     for host_id, hostname in ((fmc.json()["id"], "fmc-01"), (app.json()["id"], "app1")):
         node = nodes[host_id]

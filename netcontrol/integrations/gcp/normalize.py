@@ -234,6 +234,50 @@ def _project(rid: str) -> str:
     return rid.split(":", 1)[0]
 
 
+def secondary_ranges(subnet: dict) -> list[tuple[str, str]]:
+    """The secondary ranges of a subnet (the pod and service ranges of a GKE
+    cluster) as ``(name, range)``, in the order GCP lists them."""
+    return [
+        (_text(r.get("name")), _text(r.get("cidr")))
+        for r in subnet["meta"].get("secondary_ranges") or []
+        if isinstance(r, dict) and _text(r.get("cidr"))
+    ]
+
+
+def _ranges(subnet: dict) -> list[str]:
+    """Every range of a subnet, each once: its primary range, its secondary
+    ranges, then its IPv6 range (``ipv6_cidr``), the order IPAM lists them in."""
+    listed = [
+        _text(subnet.get("cidr")),
+        *(cidr for _name, cidr in secondary_ranges(subnet)),
+        _text(subnet["meta"].get("ipv6_cidr")),
+    ]
+    return list(dict.fromkeys(cidr for cidr in listed if cidr))
+
+
+def nat_serves(nat: dict, subnet_rid: str, range_name: str = "") -> bool:
+    """Whether a Cloud NAT translates a range of a subnet of its Cloud
+    Router's region (the caller compares the regions): the primary range, or
+    the secondary range ``range_name``. A NAT for every subnet takes every
+    range or the primary ones only (``scope``); one with a list of subnets
+    takes what the subnet's entry names. The details and Path Mode
+    (``reachability``) both ask here, so they give one answer."""
+    scope = _text(nat.get("scope"))
+    if scope == "all" or (scope == "primary" and not range_name):
+        return True
+    for entry in nat.get("subnets") or []:
+        if not isinstance(entry, dict) or _text(entry.get("subnet_id")) != subnet_rid:
+            continue
+        ranges = set(entry.get("ranges") or ["ALL_IP_RANGES"])
+        if "ALL_IP_RANGES" in ranges:
+            return True
+        if not range_name and "PRIMARY_IP_RANGE" in ranges:
+            return True
+        if range_name and range_name in (entry.get("secondary_ranges") or []):
+            return True
+    return False
+
+
 def _status(state: Any) -> str:
     state = _text(state).lower()
     if state in _UP_STATES:
@@ -487,10 +531,11 @@ class _Builder:
                 ),
             )
 
-            # A subnet is named with its primary range wherever an instance,
-            # interface or Cloud NAT refers to it: "app (10.240.1.0/24)".
+            # A subnet is named with its ranges wherever an instance, interface
+            # or Cloud NAT refers to it: "app (10.240.1.0/24)", with every
+            # range of one that has several (secondary ranges, an IPv6 range).
             subnet_names = {
-                s["rid"]: subnet_label(_text(s.get("name")) or _short(s["rid"]), s.get("cidr")) for s in subnets
+                s["rid"]: subnet_label(_text(s.get("name")) or _short(s["rid"]), ", ".join(_ranges(s))) for s in subnets
             }
             sections: list[dict] = []
             _add(
@@ -534,10 +579,7 @@ class _Builder:
                     "Subnet",
                 ]
                 for s in subnets
-                for cidr in [
-                    _text(s.get("cidr")),
-                    *[_text(r.get("cidr")) for r in s["meta"].get("secondary_ranges") or []],
-                ]
+                for cidr in [_text(s.get("cidr")), *[extra for _name, extra in secondary_ranges(s)]]
                 if cidr
             ]
             route_rows += [
@@ -643,14 +685,17 @@ class _Builder:
         return f"BGP peer {_text(route.get('peer'))}".strip() if route.get("peer") else ""
 
     @staticmethod
-    def _nat_serves(nat: dict, subnet: dict, router: dict) -> bool:
-        """Whether a Cloud NAT of ``router`` serves the primary range of ``subnet``."""
-        if _text(router.get("region")) != _text(subnet.get("region")):
-            return False
-        scope = _text(nat.get("scope"))
-        if scope in ("all", "primary"):
-            return True
-        return any(_text(s.get("subnet_id")) == subnet["rid"] for s in nat.get("subnets") or [] if isinstance(s, dict))
+    def _nats_serving(routers: list[dict], subnet: dict, range_name: str = "") -> list[str]:
+        """The Cloud NATs that translate a range of ``subnet`` (its primary
+        range, or the secondary range ``range_name``): those of the Cloud
+        Routers of its region that take the range (``nat_serves``)."""
+        return [
+            _text(nat.get("name"))
+            for router in routers
+            if _text(router.get("region")) == _text(subnet.get("region"))
+            for nat in router["meta"].get("nats") or []
+            if isinstance(nat, dict) and nat_serves(nat, subnet["rid"], range_name)
+        ]
 
     def _subnet_rows(
         self, subnets: list[dict], routes: list[dict], routers: list[dict], instances: list[dict]
@@ -675,38 +720,51 @@ class _Builder:
         rows = []
         for subnet in subnets:
             meta = subnet["meta"]
-            nats = [
-                _text(nat.get("name"))
-                for router in routers
-                for nat in router["meta"].get("nats") or []
-                if isinstance(nat, dict) and self._nat_serves(nat, subnet, router)
-            ]
+            name = subnet.get("name") or _short(subnet["rid"])
+            secondary = secondary_ranges(subnet)
             rows.append(
                 [
                     subnet.get("cidr"),
-                    subnet.get("name") or _short(subnet["rid"]),
+                    name,
                     subnet.get("region"),
-                    [
-                        f"{_text(r.get('name'))} {_text(r.get('cidr'))}".strip()
-                        for r in meta.get("secondary_ranges") or []
-                    ],
+                    [f"{range_name} {cidr}".strip() for range_name, cidr in secondary],
                     default,
-                    nats,
+                    self._nats_serving(routers, subnet),
                     bool(meta.get("private_google_access")),
                     in_use.get(subnet["rid"], ""),
                 ]
             )
+            # A secondary range (the pod or service range of a GKE cluster)
+            # has a row of its own, named after its subnet and itself, so
+            # the subnet index (``meraki.subnets``), which reads the first
+            # cell of each row, places it on the network: Path Mode and the
+            # subnet search find the network from a pod address. Its Cloud
+            # NATs are those that translate this range; Private Google
+            # Access is the subnet's, alias ranges included; the addresses
+            # in use are counted per subnet, on its first row.
+            for range_name, cidr in secondary:
+                rows.append(
+                    [
+                        cidr,
+                        f"{name}, range {range_name}" if range_name else name,
+                        subnet.get("region"),
+                        [],
+                        default,
+                        self._nats_serving(routers, subnet, range_name),
+                        bool(meta.get("private_google_access")),
+                        "",
+                    ]
+                )
             # A dual-stack subnet has a row for its IPv6 range too
-            # (``ipv6_cidr``), so the subnet index (``meraki.subnets``),
-            # which reads the first cell of each row, places it on the
-            # network. Cloud NAT, Private Google Access and the addresses
-            # in use are the IPv4 range's: on its row only.
+            # (``ipv6_cidr``), placed on the network the same way. Cloud
+            # NAT, Private Google Access and the addresses in use are the
+            # IPv4 ranges': not on its row.
             ipv6 = _text(meta.get("ipv6_cidr"))
             if ipv6 and ipv6 != _text(subnet.get("cidr")):
                 rows.append(
                     [
                         ipv6,
-                        subnet.get("name") or _short(subnet["rid"]),
+                        name,
                         subnet.get("region"),
                         [],
                         default_v6,

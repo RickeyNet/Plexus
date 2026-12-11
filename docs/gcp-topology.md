@@ -176,14 +176,28 @@ Click a VPC network for its tabs:
   and their service endpoints
 - **VLANs**: the subnets (primary range, region, secondary ranges, where the
   default route goes, Cloud NAT, Private Google Access, addresses in use).
-  A dual-stack subnet has a row for its IPv6 range too, with where `::/0`
-  goes; Cloud NAT, Private Google Access and the addresses in use are on
-  the row of its primary range
+  A secondary range (the pod or service range of a GKE cluster) has a row
+  of its own after its subnet's, named after both (**app, range pods**),
+  with the Cloud NATs that translate that range and the subnet's Private
+  Google Access. A dual-stack subnet has a row for its IPv6 range too, with
+  where `::/0` goes and no Cloud NAT or Private Google Access. The
+  addresses in use are on the row of the primary range
 - **Routing**: every route of the network with its priority, next hop and
   network tags (the subnet routes first), the dynamic routes its Cloud
   Routers learned, and its peerings
 - **Firewall**: every VPC firewall rule in priority order, with the two
   implied rules last
+
+**Subnets with several ranges.** A subnet with secondary ranges or an IPv6
+range is one subnet everywhere: wherever the details name it (an instance,
+a load balancer, a Cloud NAT) they give every range, the primary one
+first: "app (198.51.100.0/24, 203.0.113.0/24, 2001:db8:10::/64)". Each
+range has its row on the **VLANs** tab, so the search box and Path Mode
+find the network from an address in any of them, a pod or service address
+included, and a [reachability sweep](path-trace.md#reachability-sweep) of
+cloud subnets traces from each range. The **Cloud NAT** column names a NAT
+on the rows of the ranges it translates: one set to the primary ranges, or
+to one secondary range of a subnet, is not listed on the other rows.
 
 **Subnet ranges in IPAM.** A VPC network has no range of its own, so IPAM
 checks the ranges of its subnets, the secondary ranges included: a site's

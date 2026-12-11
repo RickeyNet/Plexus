@@ -246,6 +246,13 @@ def _default_route_via(target: str) -> str:
     return target
 
 
+def _ranges(subnet: dict) -> list[str]:
+    """Every range of a subnet, each once: its IPv4 range, then the IPv6
+    ranges of a dual-stack one (``ipv6_cidrs``)."""
+    ipv6 = [_text(cidr) for cidr in subnet["meta"].get("ipv6_cidrs") or []]
+    return list(dict.fromkeys(cidr for cidr in (_text(subnet.get("cidr")), *ipv6) if cidr))
+
+
 def _warning_message(titles: list[str], regions: list[str], category: str, code: str, actions: list[str]) -> str:
     """What the report says about sections discovery could not read, for an admin to act on."""
     what = f"{', '.join(titles)} in {', '.join(regions) or 'the account'}"
@@ -572,8 +579,11 @@ class _Builder:
                 ),
             )
             # A subnet is named with its range wherever an instance, interface
-            # or gateway refers to it: "core-app-a (10.200.10.0/24)".
-            subnet_names = {s["rid"]: subnet_label(_text(s.get("name")) or s["rid"], s.get("cidr")) for s in subnets}
+            # or gateway refers to it: "core-app-a (10.200.10.0/24)", with
+            # every range of a dual-stack one.
+            subnet_names = {
+                s["rid"]: subnet_label(_text(s.get("name")) or s["rid"], ", ".join(_ranges(s))) for s in subnets
+            }
             acls = owned.get("network_acl", [])
             _add(
                 sections,
@@ -705,13 +715,11 @@ class _Builder:
                 if isinstance(route, dict) and _text(route.get("destination")) in ("0.0.0.0/0", "::/0"):
                     defaults[_text(route.get("destination"))] = _default_route_via(_text(route.get("target")))
             # A row per range (a dual-stack subnet has IPv6 ranges beside its
-            # IPv4 one: ``ipv6_cidrs``), so the subnet index
-            # (``meraki.subnets``), which reads the first cell of each row,
-            # places every range on the VPC. The free addresses are the IPv4
-            # range's: on the first row only.
-            ipv6 = [_text(cidr) for cidr in subnet["meta"].get("ipv6_cidrs") or []]
-            ranges = list(dict.fromkeys(cidr for cidr in (_text(subnet.get("cidr")), *ipv6) if cidr))
-            for position, cidr in enumerate(ranges or [""]):
+            # IPv4 one), so the subnet index (``meraki.subnets``), which
+            # reads the first cell of each row, places every range on the
+            # VPC. The free addresses are the IPv4 range's: on the first row
+            # only.
+            for position, cidr in enumerate(_ranges(subnet) or [""]):
                 rows.append(
                     [
                         cidr,
