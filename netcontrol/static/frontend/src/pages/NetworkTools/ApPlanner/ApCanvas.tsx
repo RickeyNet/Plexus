@@ -23,7 +23,7 @@ import {
   type PlannerView,
 } from './plannerState';
 import type { ChannelConflict, Emitter, FloorScale, ImageSize, Point } from './planning';
-import { apStatusText, apTooltip, radioFor } from './radios';
+import { apStatusText, apTooltip, BAND_LABELS, radioMark } from './radios';
 
 interface Props {
   floor: GeoFloor;
@@ -243,8 +243,7 @@ export function ApCanvas({
       >
         {placed.map((ap) => {
           const pos = positionOf(ap) as Point;
-          const radio = radioFor(ap.radios, band);
-          const channel = radio?.enabled ? radio.channel : null;
+          const { channel, off } = radioMark(ap.radios, band);
           return (
             <ApIcon
               key={ap.id}
@@ -254,6 +253,7 @@ export function ApCanvas({
               shownWidth={shown.w}
               band={band}
               channel={channel}
+              off={off}
               fill={view === 'channels' && channel != null ? channelFill.get(channel) : undefined}
               selected={ap.id === selectedId}
               draggable={canWrite && !picking}
@@ -274,6 +274,7 @@ function ApIcon({
   shownWidth,
   band,
   channel,
+  off,
   fill,
   selected,
   draggable,
@@ -287,6 +288,8 @@ function ApIcon({
   shownWidth: number;
   band: ApBand;
   channel: number | null;
+  /** The band's planned radio is off. */
+  off: boolean;
   fill: string | undefined;
   selected: boolean;
   draggable: boolean;
@@ -314,7 +317,7 @@ function ApIcon({
       className={cls.join(' ')}
       style={style}
       title={apTooltip(ap, band)}
-      aria-label={`${ap.name}, ${apStatusText(ap.status)}${channel != null ? `, channel ${channel}` : ''}${ap.locked ? ', locked' : ''}${ap.needs_review ? ', new from Meraki, check its location' : ''}`}
+      aria-label={`${ap.name}, ${apStatusText(ap.status)}${channel != null ? `, channel ${channel}` : ''}${off ? `, ${BAND_LABELS[band]} off` : ''}${ap.locked ? ', locked' : ''}${ap.needs_review ? ', new from Meraki, check its location' : ''}`}
       aria-pressed={selected}
       data-ap-id={ap.id}
       {...handlers}
@@ -323,6 +326,11 @@ function ApIcon({
       {channel != null && (
         <span className="ap-icon-channel" aria-hidden="true">
           {channel}
+        </span>
+      )}
+      {off && (
+        <span className="ap-icon-channel is-off" aria-hidden="true">
+          off
         </span>
       )}
       {ap.needs_review && (

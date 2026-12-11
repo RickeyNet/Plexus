@@ -54,6 +54,7 @@ MODULES = (
     "netcontrol/integrations/meraki/dhcp_subnets.py",
     "netcontrol/integrations/meraki/forwarding.py",
     "netcontrol/integrations/meraki/normalize.py",
+    "netcontrol/integrations/meraki/radios.py",
     "netcontrol/integrations/meraki/subnets.py",
     "netcontrol/integrations/meraki/wireless.py",
     "netcontrol/integrations/pathtrace/__init__.py",

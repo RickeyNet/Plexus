@@ -300,6 +300,22 @@ describe('drawMap', () => {
     expect(strokes).toEqual(expect.arrayContaining(['status-online', 'status-offline']));
   });
 
+  it('marks an AP whose radio is off, and leaves one on an automatic channel bare', () => {
+    const radio = { band: '5' as const, enabled: true, channel: null, width_mhz: null, power_dbm: null };
+    const aps = [
+      ap(1, 'AP-Auto-01', 0.25, null, { radios: [radio] }),
+      ap(2, 'AP-Off-02', 0.75, null, { radios: [{ ...radio, enabled: false, channel: 36 }] }),
+    ];
+    const { calls, texts, sheet } = draw({ aps });
+    expect(texts.filter((t) => t === 'off')).toHaveLength(1);
+    expect(texts).not.toContain('36');
+    const badges = calls.filter((c) => c.op === 'roundRect');
+    expect(badges).toHaveLength(1);
+    expect(sheet.legendNote).toContain('"off" a radio that is off');
+    expect(mapSheet(input({ aps, view: 'channels' })).legendNote).toContain('"off" by an AP: its planned 5 GHz radio is off.');
+    expect(mapSheet(input({ view: 'channels' })).legendNote).not.toContain('"off"');
+  });
+
   it('draws a long name in full, on lines inside the page, above an AP at the bottom edge', () => {
     const name = `AP-${'Conference-Room-'.repeat(6)}End`;
     const { calls, layout } = draw({ aps: [ap(1, name, 0.01, 36, { y_pct: 1 })] });

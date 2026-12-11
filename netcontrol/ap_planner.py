@@ -4,6 +4,8 @@ The logic behind ``netcontrol/routes/geo_aps.py``, callable without HTTP:
 
 - **Radio rules** (``radio_problem``, ``sanitize_radios``): the channels and
   widths a band allows and the power range, for planned radios.
+  ``follow_observed``: on a re-import, a planned radio that still says what
+  Meraki last reported takes the new reading; one a person changed stays.
 - **Positions** (``placement_for``, ``floor_fit``, ``auto_place``,
   ``reset_position``): an AP with a GPS position goes onto a floor through
   the floor's georeferenced corners (source ``vendor``) or, on a floor with
@@ -43,11 +45,15 @@ The logic behind ``netcontrol/routes/geo_aps.py``, callable without HTTP:
 
   **Cost of one auto-sync of one network** (Dashboard API, all GET): 3
   calls (``getNetwork``, ``getNetworkFloorPlans``,
-  ``getOrganizationDevices`` filtered to the network's access points), 5
-  with radios (``getOrganizationWirelessRadioStatusesByDevice`` and
-  ``getOrganizationWirelessRfProfilesAssignmentsByDevice``), one more page
-  each past 1000 APs; never one call per AP. A floor without an image
-  costs one image download from the storage host (not the Dashboard API).
+  ``getOrganizationDevices`` filtered to the network's access points), 6
+  with radios (``getOrganizationWirelessRadioStatusesByDevice``,
+  ``getOrganizationWirelessRfProfilesAssignmentsByDevice`` and
+  ``getOrganizationWirelessRadioOverridesByDevice``), 7 when an AP is on an
+  RF profile (``getNetworkWirelessRfProfiles``), 8 when a profile picks its
+  bands per SSID (``getNetworkWirelessSsids``), one more page each
+  past 1000 APs (100 for the overrides); never one call per AP. A floor
+  without an image costs one image download from the storage host (not the
+  Dashboard API).
   The calls share the source's request budget (``pacer_for_org``).
 - **Alert** (``alert_new_aps``, ``resolve_new_ap_alert``; type and metric
   ``ap_needs_location``, warning): a re-import, Sync or auto-sync that adds
@@ -85,6 +91,7 @@ from netcontrol.integrations.meraki import floor_plans, sample
 from netcontrol.integrations.meraki.client import DEFAULT_BASE_URL, MerakiApiError, MerakiClient, pacer_for_org
 from netcontrol.integrations.meraki.collector import sanitize_options
 from netcontrol.public_url import absolute_url, load_base_url
+from netcontrol.routes.outbound_http import delivery_error_text
 from netcontrol.routes.shared import _audit
 from netcontrol.routes.topology_availability import alert_suppressed, deliver_alert
 from netcontrol.task_supervision import supervise_task
@@ -181,6 +188,39 @@ def sanitize_radios(radios: Iterable[dict[str, Any]] | None) -> list[dict[str, A
                 clean[key] = None
         out[band] = clean
     return [out[b] for b in BANDS if b in out]
+
+
+def _radio_state(radio: dict[str, Any] | None) -> tuple[Any, ...]:
+    """What a radio says, to compare two: a missing or disabled one is off,
+    whatever channel, width and power it still carries."""
+    if radio is None or not radio.get("enabled", True):
+        return (False,)
+    return (True, radio.get("channel"), radio.get("width_mhz"), radio.get("power_dbm"))
+
+
+def follow_observed(
+    planned: Iterable[dict[str, Any]] | None,
+    previous: Iterable[dict[str, Any]] | None,
+    observed: Iterable[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """The planned radios of an AP after a new Meraki reading (``observed``;
+    ``previous`` is the reading before it), or ``None`` when they stay.
+
+    A band whose planned radio still says what the previous reading said
+    (as an import plans it, ``sanitize_radios``) was never changed by a
+    person: it takes the new reading, so a radio turned off or moved in
+    Meraki is off or moved on the map after a Sync. A band planned
+    otherwise stays, and so does one the new reading lacks."""
+    plan = {r["band"]: r for r in sanitize_radios(planned)}
+    before = {r["band"]: r for r in sanitize_radios(previous)}
+    changed = False
+    for radio in sanitize_radios(observed):
+        band = radio["band"]
+        state = _radio_state(plan.get(band))
+        if state == _radio_state(before.get(band)) and state != _radio_state(radio):
+            plan[band] = radio
+            changed = True
+    return [plan[b] for b in BANDS if b in plan] if changed else None
 
 
 # ── Positions ─────────────────────────────────────────────────────────────────
@@ -692,6 +732,11 @@ async def _store_image(
             return True
     except floor_plans.FloorImageFetchError as exc:
         warnings.append(f"Floor '{floor['name']}': image not downloaded ({exc})")
+        if exc.__cause__ is not None:
+            # The transport's own words (redacted) are for the log only.
+            LOGGER.warning(
+                "ap planner: floor %s image not downloaded: %s", floor["id"], delivery_error_text(exc.__cause__)
+            )
     except FloorImageError as exc:
         warnings.append(f"Floor '{floor['name']}': image not stored ({exc.message})")
     return bool(floor.get("image_filename"))
@@ -814,15 +859,22 @@ async def _apply_aps(
             "lat": ap["lat"],
             "lng": ap["lng"],
         }
-        observed = data["radios"].get(ap["serial"])
-        if observed is not None:
-            fields.update(observed=observed, observed_at=observed_at)
         if ap["serial"] in data["rf_profiles"]:
             fields["rf_profile"] = data["rf_profiles"][ap["serial"]][:200]
         rows = existing.get(ap["serial"], [])
         row: dict | None = next((r for r in rows if r["floor_id"] == target["id"]), None)
         if row is None and rows:
             row = rows[0]  # on another floor of the site: it moves here unless locked
+        observed = data["radios"].get(ap["serial"])
+        if observed is not None:
+            if row is not None:
+                unread = [mark for mark, key in floor_plans.UNREAD_KEYS.items() if ap["serial"] in data.get(key, ())]
+                observed = floor_plans.keep_set_off(observed, row["observed"], unread)
+            fields.update(observed=observed, observed_at=observed_at)
+        if row is not None and observed is not None:
+            followed = follow_observed(row["radios"], row["observed"], observed)
+            if followed is not None:
+                fields["radios"] = followed
         fields.update(synced_name(row, ap["name"]))
         if row is not None and row["locked"]:
             kept += 1

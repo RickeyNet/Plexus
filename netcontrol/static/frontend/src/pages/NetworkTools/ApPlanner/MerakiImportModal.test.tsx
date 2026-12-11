@@ -107,7 +107,7 @@ describe('MerakiImportModal', () => {
     expect(html).toContain('<option value="" selected="">Automatic</option>');
     expect(html).toContain('The site this network was imported into before, else the site named like the network');
     expect(html).toMatch(/<input type="checkbox" checked=""\/>Read radio channel and power/);
-    expect(html).toContain('Two Meraki API calls for the whole organization; when Meraki refuses them, one or two calls per AP');
+    expect(html).toContain('Three Meraki API calls for the whole organization and up to two for the network. Each of the three that Meraki refuses takes a call per AP instead');
     expect(html).toMatch(/<input type="checkbox" checked=""\/>Keep in sync after each collection/);
     expect(html).toContain('<option value="" selected="">Automatic (the site&#x27;s first floor)</option>');
     expect(html).toContain('>Start import</button>');

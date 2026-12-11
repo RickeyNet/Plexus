@@ -20,10 +20,14 @@ import netcontrol.routes.state as state
 import pytest
 import routes.database as db
 from netcontrol import wireless_health as wh
-from netcontrol.integrations.meraki import radios, wireless as meraki_wireless
+from netcontrol.integrations.meraki import floor_plans, radios, wireless as meraki_wireless
 from netcontrol.integrations.meraki.client import MerakiClient
 from netcontrol.integrations.meraki.collector import collect_organization
-from netcontrol.integrations.meraki.sample import SAMPLE_RF_PROFILE_AP, build_sample_raw
+from netcontrol.integrations.meraki.sample import (
+    SAMPLE_RF_PROFILE_AP,
+    build_sample_floor_plan_raw,
+    build_sample_raw,
+)
 
 from mcp_helpers import admin_client, user_client
 
@@ -680,12 +684,102 @@ async def test_meraki_collection_reads_the_rf_profiles_of_the_networks_that_use_
     assert not [c for c in calls if "rfProfiles" in c]
 
 
+def test_meraki_radio_that_is_down_reads_off():
+    """The utilization read lists the band of a radio that is down like any
+    other; the radio status says it is. A status that could not be
+    determined, or a second radio that is up on the band, is not off."""
+    raw = meraki_raw(util=35.0)
+    raw["org"]["device_statuses"][1]["status"] = "online"
+    raw["org"][meraki_wireless.RADIO_STATUSES_KEY] = [
+        {
+            "serial": "q2aa-aaaa-0001",
+            "radios": [{"band": "2.4", "status": "UP"}, {"band": "5", "status": "DOWN_ADMIN"}],
+        },
+        {
+            "serial": "Q2AA-AAAA-0002",
+            "radios": [
+                {"band": "2.4", "status": "NO_SSID"},
+                {"band": "5", "status": "DOWN_AUTO"},
+                {"band": "5", "status": "UP"},
+                {"band": "6", "status": None},
+            ],
+        },
+    ]
+    reads = {a.name: a for a in wh.meraki_reads(meraki_wireless.access_points(raw))}
+    assert [(r["band"], r["enabled"], r["utilization"]) for r in reads["mr-lobby"].radios] == [
+        ("2.4 GHz", None, 23.0),
+        ("5 GHz", False, None),
+    ]
+    assert reads["mr-lobby"].max_utilization == 23.0
+    # The radio is there, so the band is listed though the utilization read lacks it.
+    assert [(r["band"], r["enabled"]) for r in reads["mr-cafe"].radios] == [("2.4 GHz", False)]
+
+
+@pytest.mark.parametrize(("refusal", "recorded"), [(403, []), (404, []), (500, [500])])
+async def test_meraki_collection_without_the_beta_radio_status(refusal, recorded):
+    """The radio status is an early-access read: an organization that may
+    not use it must not get a collection warning each time."""
+    path = "organizations/1/wireless/radio/statuses/byDevice"
+    payloads = {
+        "organizations/1": {"id": "1", "name": "Example Org"},
+        "organizations/1/networks": [{"id": "N_1", "name": "Branch 1", "productTypes": ["wireless"]}],
+        "organizations/1/devices": [
+            {"serial": "Q2AA-AAAA-0001", "model": "MR46", "networkId": "N_1", "productType": "wireless"}
+        ],
+    }
+    status = refusal
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called = request.url.path.removeprefix("/api/v1/")
+        if called == path:
+            calls.append(called)
+            if status != 200:
+                return httpx.Response(status, json={"errors": ["refused"]})
+            return httpx.Response(200, json={"items": [{"serial": "Q2AA-AAAA-0001", "radios": []}]})
+        if called in payloads:
+            return httpx.Response(200, json=payloads[called])
+        return httpx.Response(404, json={"errors": ["n/a"]})
+
+    async def collect(**options) -> dict:
+        async with MerakiClient(
+            "test-key", transport=httpx.MockTransport(handler), requests_per_second=10, max_retries=0
+        ) as meraki:
+            return await collect_organization(meraki, "1", options)
+
+    calls: list[str] = []
+    raw = await collect()
+    assert len(calls) == 1 and meraki_wireless.RADIO_STATUSES_KEY not in raw["org"]
+    assert [e["status"] for e in raw["errors"] if e["path"] == path] == recorded
+    status = 200
+    raw = await collect()
+    assert raw["org"][meraki_wireless.RADIO_STATUSES_KEY] == [{"serial": "Q2AA-AAAA-0001", "radios": []}]
+    # With the Wireless option off it is not read.
+    calls.clear()
+    await collect(include_wireless=False)
+    assert calls == []
+
+
+def test_meraki_sample_radios_are_off_in_the_planner_and_in_wireless_alike():
+    raw = build_sample_raw(16)
+    section = {a["serial"]: a for a in meraki_wireless.access_points(raw)}
+    compared = 0
+    for network in raw["networks"]:
+        planner = floor_plans.network_data(build_sample_floor_plan_raw(network["id"]), network["id"])
+        for serial, read in planner["radios"].items():
+            on = {r["band"]: r["enabled"] for r in read}
+            for band in section[serial]["bands"]:
+                assert (band["enabled"] is False) == (on[band["band"]] is False), (serial, band["band"])
+                compared += 1
+    assert compared
+
+
 def test_meraki_sample_has_a_band_turned_off_by_its_rf_profile():
     section = {a["serial"]: a for a in meraki_wireless.access_points(build_sample_raw())}
     bands = {serial: {b["band"]: b["enabled"] for b in ap["bands"]} for serial, ap in section.items()}
     assert bands[SAMPLE_RF_PROFILE_AP] == {"2.4": False, "5": None}
-    # The radio a person set to Off, and an AP with neither.
+    # The radio a person set to Off, one its status says is down, and an AP with neither.
     assert bands["Q2AP-0000-0002"] == {"2.4": False, "5": None}
+    assert bands["Q2AP-0000-0003"] == {"2.4": None, "5": False}
     assert bands["Q2AP-0000-0001"] == {"2.4": None, "5": None}
     assert section["Q2AP-0000-0001"]["clients"] > 0
     # None of the demo radios is busy enough for a utilization alert.

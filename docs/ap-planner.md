@@ -58,7 +58,7 @@ With no site yet, the page shows "No sites or floors yet" with
    | **Network** | A network of that collection with its AP count, as in `Branch North · 12 APs`. Collect the source again to see a network added since. |
    | **Site** | **Automatic** (the default): the site this network was imported into before, even renamed, else the site named like the network, made when there is none. Or pick a site. |
    | **Floor for APs without a Meraki floor plan** | **Automatic (the site's first floor)** (the default): the site's first floor, by floor number, then name. With a site picked you can choose one of its floors instead. Those APs are placed from their Meraki location when the floor can place them, else they wait in its **Not placed** tray. Only a site with no floor lists them as not assigned. |
-   | **Read radio channel and power** | On by default. Reads the channel, width, power and on/off state of each radio and the RF profile of each AP: two Meraki API calls for the whole organization; when Meraki refuses them, one or two calls per AP, so a large network takes longer. Off: the Meraki readings stay as the last import left them. |
+   | **Read radio channel and power** | On by default. Reads the channel, width, power and on/off state of each radio and the RF profile of each AP, with the bands it turns off: three Meraki API calls for the whole organization and up to two for the network. Each of the three that Meraki refuses takes a call per AP instead, so a large network takes longer. Off: the Meraki readings stay as the last import left them. |
    | **Keep in sync after each collection** | On by default. Imports the network again after every collection of its source ([auto-sync](#auto-sync)). Change it later under [Meraki sync](#meraki-sync). |
 
 3. Select **Start import**.
@@ -119,7 +119,9 @@ dialog shows its progress and summary as above. Sync:
   not changed (see [AP names](#ap-names)),
 - downloads the floor images again,
 - leaves the APs you moved by hand where you put them (counted under
-  **Positions kept (moved by hand)**) and your planned radios as they are.
+  **Positions kept (moved by hand)**) and the planned radios you changed
+  as they are; a planned radio you never changed takes the new reading
+  (see [Radios](#radios)).
 
 The network is the one the open floor came from; else the only network
 linked to the site. With several and none of them the open floor's,
@@ -265,8 +267,9 @@ Each AP is a circle with its full name under it; a long name takes several
 lines, and one near the side of the drawing shifts inward. The ring shows the status:
 green online, red offline, amber alerting, gray dormant or unknown (a
 planned AP has no status). A badge shows the planned channel of the band
-you selected, a lock mark shows the AP is locked, and hovering shows its
-name, serial, model, status, clients and the band's planned radio.
+you selected, or **off** when the AP's radio for that band is off; an AP on
+an automatic channel, or with no radio set for the band, has no badge. A
+lock mark shows the AP is locked, and hovering shows its name, serial, model, status, clients and the band's planned radio.
 
 - **Drag** an AP to its true place. The place is saved when you release it.
 - **Keyboard:** move to an AP with Tab. The arrow keys move it by a small
@@ -323,8 +326,10 @@ The form:
   "Not a 5 GHz channel."
 - Under each row, what Meraki last reported for the band:
   "Meraki: ch 36 · 40 MHz · 14 dBm", "Meraki: off", or "Meraki: not read"
-  when no import read it. **Use Meraki values** copies the reading into
-  the row. **Differs from Meraki** marks a row whose radio is on or off
+  when no import read it. A radio set to **Off** on the Meraki dashboard
+  (**Wireless > Radio settings**), or turned off by the RF profile of the
+  AP, reads "Meraki: off". **Use Meraki values**
+  copies the reading into the row. **Differs from Meraki** marks a row whose radio is on or off
   unlike the reading, or on with another channel, width or power (an
   automatic value differs from a reported one).
 - **Save** saves the name, the notes and the three radios, and says
@@ -436,7 +441,8 @@ other floors are not modeled. Without a scale, the view shows
 
 Each AP is filled with the color of its planned channel, and the legend
 lists the channels. APs on the same channel share a color; no two channels
-do. APs on an automatic channel stay uncolored. Each conflict is
+do. APs on an automatic channel stay uncolored, and so do APs whose radio
+for the band is off (badge **off**). Each conflict is
 a dashed line between two APs, and the side panel lists them under
 "5 GHz conflicts (N)" (per band), as in
 `AP-Lobby-01 ch 36 ↔ ch 40 AP-Hall-02 (-58 / -61 dBm)`. Select a name to
@@ -498,7 +504,7 @@ Each map is a white page:
   the export date. APs that are not placed are not drawn.
 - The APs are drawn as on the page: the status ring (**Pins** and
   **Coverage**) or the channel color (**Channels**), the planned channel of
-  the band in a badge, and the full name on a white label (a long name
+  the band (or **off**) in a badge, and the full name on a white label (a long name
   takes several lines).
 - **Coverage** paints the same estimate as the page; **Channels** draws
   the conflicts as dashed lines. A legend under the drawing explains the
@@ -616,8 +622,12 @@ reference, not against a live organization.
 | Access points | `GET /organizations/{organizationId}/devices` (`getOrganizationDevices`, `networkIds[]`, `productTypes[]=wireless`) | `dashboard:general:config:read` | `serial`, `name`, `mac`, `model`, `networkId`, `lat`, `lng` |
 | Radios | `GET /organizations/{organizationId}/wireless/radio/statuses/byDevice` (`getOrganizationWirelessRadioStatusesByDevice`, beta) | `wireless:telemetry:read` | per radio `band`, `channel.value`, `channel.width`, `power.transmit`, `status` |
 | Radios, when the beta call is refused | `GET /devices/{serial}/wireless/status` (`getDeviceWirelessStatus`), one per AP | `wireless:telemetry:read` | `basicServiceSets` `band`, `channel`, `channelWidth`, `power`, `enabled`, `broadcasting` |
+| Radios set to Off | `GET /organizations/{organizationId}/wireless/radio/overrides/byDevice` (`getOrganizationWirelessRadioOverridesByDevice`, `networkIds[]`) | not named in the reference | `serial`, per radio `band`, `enabled` |
+| Radios set to Off, when refused | `GET /devices/{serial}/wireless/radio/overrides` (`getDeviceWirelessRadioOverrides`), one per AP | not named in the reference | per radio `band`, `enabled` |
 | RF profile | `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice` (`getOrganizationWirelessRfProfilesAssignmentsByDevice`) | `wireless:config:read` | `serial`, `rfProfile.name` |
 | RF profile, when refused | `GET /devices/{serial}/wireless/radio/settings` (`getDeviceWirelessRadioSettings`), one per AP | `wireless:config:read` | `rfProfileId` |
+| Bands an RF profile turns off, when an AP is on one | `GET /networks/{networkId}/wireless/rfProfiles` (`getNetworkWirelessRfProfiles`, `includeTemplateProfiles`) | `wireless:config:read` | `id`, `bandSelectionType`, `apBandSettings`, `perSsidSettings`, `transmission.enabled` |
+| SSIDs, when such a profile picks its bands per SSID | `GET /networks/{networkId}/wireless/ssids` (`getNetworkWirelessSsids`) | `wireless:config:read` | `number`, `enabled` |
 
 A read-only organization administrator key has all of these scopes. The
 radio status call is a beta endpoint: an organization without early API
@@ -625,11 +635,33 @@ access refuses it, and the import then reads each AP on its own. A failed
 radio or RF profile read of one AP is a warning, never a failed import.
 The calls share the source's request budget with its collections.
 
+**Radios set to Off.** A radio a person set to **Off** on the Meraki
+dashboard (**Wireless > Radio settings**, the target power of one AP) is an
+override of that AP. The per-AP status read lists the SSIDs of the band
+with a channel and a power all the same, so the import reads the
+overrides and marks a band off when every override radio of the AP on that
+band has `enabled` false. When Meraki refuses the organization-wide read,
+an import or **Sync** reads the overrides of each AP on its own; an AP
+whose read fails too is named in the warning "Radios set to Off not read
+for ...". An [auto-sync](#auto-sync) makes no call per AP and warns "The
+radios set to Off in Meraki were not read ...". Either way, a radio last
+read as turned off stays off until a run can read it again, and another
+one turned off since may show as on.
+
+**Bands an RF profile turns off.** A band the AP's RF profile leaves out
+is off in the reading too, marked by the same rules as in
+[a collection](meraki-topology.md#wireless-access-points). A band Meraki
+reports no radio for is not added: a profile also leaves out the bands an
+AP does not have. When Meraki refuses the profiles, the run warns "The
+bands the RF profiles turn off were not read ...": a radio last read as
+off stays off, and another one may show as on.
+
 **Calls per run.** An import or **Sync** makes 3 calls for the network
-(network, floor plans, access points), 5 with radios, one more page each
-past 1000 APs, plus one or two per AP only when Meraki refuses the
-organization-wide radio reads. An [auto-sync](#auto-sync) makes the same
-3 or 5 and never one per AP. Each floor plan image is one download from the
+(network, floor plans, access points), 6 with radios, 7 when an AP is on
+an RF profile and 8 when a profile picks its bands per SSID, one more page
+each past 1000 APs (100 for the overrides), plus one to three per AP only
+when Meraki refuses the organization-wide radio reads. An
+[auto-sync](#auto-sync) makes the same 3 to 8 and never one per AP. Each floor plan image is one download from the
 storage host, not a Dashboard API call; an auto-sync downloads only the
 image of a floor that has none.
 
@@ -639,6 +671,26 @@ over `https` only, through the
 [outbound address check](webhooks.md#outbound-address-check), without
 following redirects, and stops past 20 MB. A download that is not a JPEG,
 PNG, GIF, WebP or SVG image is refused.
+
+The Plexus server needs outbound HTTPS to that storage host as well as to
+the Dashboard API: an import that reads the floors and APs but warns
+"image not downloaded" reached the API and not the storage host. The
+warning names the host and the reason:
+
+| Warning | What to do |
+|---|---|
+| `could not connect to the image host <host> on port 443` | Allow outbound HTTPS from the Plexus server to that host on the firewall or proxy. |
+| `does not trust the certificate of the image host <host>` | A firewall or proxy that inspects HTTPS re-signs the host's traffic: exempt the host from inspection, or make Plexus trust the inspecting certificate authority with `SSL_CERT_FILE` (see the firewall guide). |
+| `the image host <host> did not answer in time` | The connection is dropped or too slow: check the same firewall or proxy. |
+| `the image host answered HTTP 403` | The link expired or was refused: run **Sync** again. |
+
+The firewall guide has the rule and the `SSL_CERT_FILE` setting
+([deploy/FIREWALL.md](../deploy/FIREWALL.md)). The server log has the
+transport's own error for each failed download (logger
+`plexus.ap_planner`). Until the host is reachable, upload the
+same drawing by hand with **Upload floor image** (the same one, so the
+imported AP positions line up). It stays while the download fails; once
+the host answers, the next import or **Sync** replaces it with Meraki's.
 
 ### How positions are computed
 
@@ -673,7 +725,8 @@ every floor of the site, so nothing is duplicated. An automatic AP moves
 with its map position; a locked one stays, even on another floor you moved
 it to. An AP that moved to another floor plan moves to that floor. Planned
 radios and [names](#ap-names) that you changed stay; the observed radios
-are replaced by the new read. An AP the run adds is marked **New** (see
+are replaced by the new read, and a planned radio you never changed
+follows it (see [Radios](#radios)). An AP the run adds is marked **New** (see
 [APs that need a location](#aps-that-need-a-location)), except on the
 first import of the network, or the first after **Unlink**.
 
@@ -688,11 +741,11 @@ works like **Sync**, with two savings:
 
 - it keeps the floor images (it downloads one only for a floor without
   one), and
-- it reads radios only through the two organization-wide calls, never one
-  call per AP. When the organization refuses them, the run gives one
-  warning; a **Sync** or an import reads those radios AP by AP.
+- it reads radios only through the three organization-wide calls, never one
+  call per AP. When the organization refuses them, the run warns; a
+  **Sync** or an import reads those radios AP by AP.
 
-That is 3 Dashboard API `GET`s per network, 5 with radios (see
+That is 3 Dashboard API `GET`s per network, 6 with radios (see
 [Dashboard API reads](#dashboard-api-reads)). An auto-sync never fails or
 delays the collection, and a pass is skipped while an import of the same
 source runs.
@@ -710,7 +763,9 @@ The demo organization (**Sources > Load sample data**, no API key) has two
 invented floor plans on its `HQ-DataCenter` network: **Ground Floor** and
 **First Floor**, each with three APs and a drawing, plus three APs in an
 annex with no floor plan, which go to **Ground Floor** and wait in its
-tray. The network list counts all nine. Its import needs no network
+tray. `HQ-DataCenter-AP2` has its 2.4 GHz radio set to Off in Meraki and
+`HQ-DataCenter-AP3` its 5 GHz radio down; the RF profile of
+`Branch-Atlanta-AP1` turns its 2.4 GHz radio off. The network list counts all nine. Its import needs no network
 access, so you can try the planner without a Meraki key.
 
 Its other networks (`DR-DataCenter` and the branches) have access points
@@ -746,6 +801,15 @@ position are skipped and counted.
 Each AP has **planned** radios (`radios`, yours to change) and **observed**
 radios (`observed`, what the last Meraki import read, with `observed_at`).
 An imported AP starts with its planned radios equal to the observed ones.
+
+On a re-import, **Sync** or auto-sync that reads the radios, each band is
+compared on its own. A planned radio that still says what Meraki reported
+before (on with the same channel, width and power, or off) takes the new
+reading: a radio turned off, moved to another channel or set to another
+power in Meraki is so on the map, in **Coverage** and in **Channels**. A
+planned radio you changed stays, and its row is marked **Differs from
+Meraki**; **Use Meraki values** makes it follow again. A band the new read
+does not report stays as planned.
 
 | Value | Rule |
 |---|---|

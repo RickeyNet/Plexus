@@ -24,6 +24,7 @@ from netcontrol.floor_geometry import EARTH_RADIUS_M, pct_to_latlng
 from netcontrol.integrations.meraki.wireless import (
     CLIENTS_KEY,
     OVERRIDES_KEY,
+    RADIO_STATUSES_KEY,
     RF_ASSIGNMENTS_KEY,
     RF_PROFILES_KEY,
     UTILIZATION_KEY,
@@ -871,8 +872,9 @@ _SAMPLE_RF_PROFILE: dict[str, Any] = {
 
 def _sample_wireless_reads(devices: list[dict], online: set[str]) -> dict[str, Any]:
     """The organization wireless reads (``wireless.py``) of the sample's
-    access points: clients and channel utilization of the online ones, one
-    AP with a radio set to Off and one whose RF profile turns a band off."""
+    access points: clients, channel utilization and radio status of the
+    online ones, one AP with a radio set to Off and one whose RF profile
+    turns a band off."""
 
     def share(wifi: int, other: int) -> dict[str, Any]:
         return {
@@ -883,11 +885,14 @@ def _sample_wireless_reads(devices: list[dict], online: set[str]) -> dict[str, A
 
     clients: list[dict[str, Any]] = []
     utilization: list[dict[str, Any]] = []
+    radios: list[dict[str, Any]] = []
     for n, ap in enumerate(d for d in devices if d["productType"] == "wireless"):
         if ap["serial"] not in online:
             continue
         network = {"id": ap["networkId"]}
         clients.append({"serial": ap["serial"], "network": network, "counts": {"byStatus": {"online": 4 + n * 7 % 29}}})
+        # The serial ends in the number of the AP in its network.
+        radios.append({"serial": ap["serial"], "network": network, "radios": _sample_radios(int(ap["serial"][-4:]))})
         utilization.append(
             {
                 "serial": ap["serial"],
@@ -903,6 +908,7 @@ def _sample_wireless_reads(devices: list[dict], online: set[str]) -> dict[str, A
         CLIENTS_KEY: clients,
         UTILIZATION_KEY: utilization,
         OVERRIDES_KEY: _sample_radio_overrides(SAMPLE_FLOOR_NETWORK_ID),
+        RADIO_STATUSES_KEY: radios,
         RF_ASSIGNMENTS_KEY: [
             {
                 "serial": SAMPLE_RF_PROFILE_AP,
@@ -952,6 +958,9 @@ def _add_sample_network_aps(raw: dict[str, Any], network_id: str, name: str) -> 
         )
     if not aps:
         return
+    if network_id == _SAMPLE_RF_PROFILE["networkId"]:
+        raw["rf_profiles"] = [_SAMPLE_RF_PROFILE]
+    own = {SAMPLE_RF_PROFILE_AP: {key: _SAMPLE_RF_PROFILE[key] for key in ("id", "name")}}
     raw["rf_profile_assignments"] = [
         {
             "items": [
@@ -960,7 +969,7 @@ def _add_sample_network_aps(raw: dict[str, Any], network_id: str, name: str) -> 
                     "name": device["name"],
                     "model": device["model"],
                     "network": {"id": network_id},
-                    "rfProfile": {"id": "sample-rf-2", "name": "Branch standard"},
+                    "rfProfile": own.get(device["serial"], {"id": "sample-rf-2", "name": "Branch standard"}),
                 }
                 for device in aps
             ],
@@ -972,7 +981,8 @@ def _add_sample_network_aps(raw: dict[str, Any], network_id: str, name: str) -> 
 def build_sample_floor_plan_raw(network_id: str) -> dict[str, Any]:
     """The raw reads of one sample network, as ``floor_plans.read_network``
     gathers them (``network``, ``floor_plans``, ``devices``,
-    ``radio_statuses``, ``rf_profile_assignments``). Only
+    ``radio_statuses``, ``radio_overrides``, ``rf_profile_assignments``,
+    ``rf_profiles``: the one that turns a band off). Only
     ``SAMPLE_FLOOR_NETWORK_ID`` has floor plans; every other network has
     the access points of ``build_sample_raw`` (the ones the network picker
     counts), with a map position and on no floor plan, as a live network
@@ -987,7 +997,9 @@ def build_sample_floor_plan_raw(network_id: str) -> dict[str, Any]:
         "floor_plans": [],
         "devices": [],
         "radio_statuses": [],
+        "radio_overrides": [],
         "rf_profile_assignments": [],
+        "rf_profiles": [],
     }
     if network_id != SAMPLE_FLOOR_NETWORK_ID:
         _add_sample_network_aps(raw, network_id, name)
@@ -1024,6 +1036,7 @@ def build_sample_floor_plan_raw(network_id: str) -> dict[str, Any]:
                 "radios": _sample_radios(n),
             }
         )
+    raw["radio_overrides"] = _sample_radio_overrides(network_id)
     raw["rf_profile_assignments"] = [
         {
             "items": [

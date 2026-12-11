@@ -1,7 +1,7 @@
 """Meraki MR access points: the organization-wide wireless reads of a
 collection and the snapshot's ``wireless`` section built from them.
 
-Four organization calls per collection and one per network with an RF
+Five organization calls per collection and one per network with an RF
 profile in use, made only when the organization has wireless devices and the
 source's ``include_wireless`` option is on (no per-AP call):
 
@@ -24,6 +24,12 @@ source's ``include_wireless`` option is on (no per-AP call):
   whether a radio is on, so without it a radio set to **Off** lists like
   any other. Such a band has ``enabled`` False and no utilization; every
   other band ``enabled`` None (not known to be off).
+* ``GET /organizations/{organizationId}/wireless/radio/statuses/byDevice``
+  (``getOrganizationWirelessRadioStatusesByDevice``, **beta**; ``perPage``
+  3..1000): the bands whose radio is down (``radios.parse_radios_down``),
+  like a radio set to **Off**; the AP planner import reads it too. An
+  organization without early API access refuses it: then no radio is
+  known to be down, and the refusal is no collection warning.
 * ``GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice``
   (``getOrganizationWirelessRfProfilesAssignmentsByDevice``; ``perPage``
   3..1000): the RF profile of each AP. Then, in each network where an AP is
@@ -33,9 +39,9 @@ source's ``include_wireless`` option is on (no per-AP call):
   the SSIDs the collection reads already), like a radio set to **Off**. A
   built-in (basic) profile is not listed and turns none off.
 
-The first two need the OAuth scope ``wireless:telemetry:read``, the RF
-profiles ``wireless:config:read`` (any API key with read access to the
-organization). The state of each AP comes from the organization device
+The clients, the utilization and the radio statuses need the OAuth scope
+``wireless:telemetry:read``, the RF profiles ``wireless:config:read`` (any
+API key with read access to the organization). The state of each AP comes from the organization device
 statuses the collection reads already.
 """
 
@@ -48,7 +54,9 @@ from netcontrol.integrations.meraki.radios import (
     OVERRIDES_PATH as OVERRIDES_PATH,
     OVERRIDES_PER_PAGE as OVERRIDES_PER_PAGE,
     RF_ASSIGNMENTS_PATH as RF_ASSIGNMENTS_PATH,
+    STATUSES_PATH as RADIO_STATUSES_PATH,
     parse_radio_overrides,
+    parse_radios_down,
     parse_rf_profile_ids,
     rf_profile_bands_off,
     serial_key,
@@ -62,6 +70,7 @@ PER_PAGE = 1000
 CLIENTS_KEY = "wireless_clients_by_device"
 UTILIZATION_KEY = "wireless_channel_utilization"
 OVERRIDES_KEY = "wireless_radio_overrides"
+RADIO_STATUSES_KEY = "wireless_radio_statuses"
 RF_ASSIGNMENTS_KEY = "wireless_rf_profile_assignments"
 # The RF profiles of a network: raw key of ``raw["networks_detail"][id]``,
 # path under the network.
@@ -109,15 +118,16 @@ def _percent(value: Any) -> float | None:
     return round(float(value), 1) if 0 <= value <= 100 else None
 
 
-def _bands(row: dict, set_off: frozenset[str], profile_off: frozenset[str]) -> list[dict[str, Any]]:
-    """The bands of an AP's utilization row. One turned off on the AP
-    (``set_off``) is off, and is added when the row lacks it. One its RF
+def _bands(row: dict, radio_off: frozenset[str], profile_off: frozenset[str]) -> list[dict[str, Any]]:
+    """The bands of an AP's utilization row. One whose radio is off
+    (``radio_off``: turned off on the AP, or down by its status) is off,
+    and is added when the row lacks it. One its RF
     profile turns off (``profile_off``) is off when the row has it: the
     profile also leaves out a band the AP has no radio for."""
     rows = [b for b in row.get("byBand") or [] if isinstance(b, dict)]
     listed = {str(b.get("band") or "") for b in rows}
-    rows.extend({"band": key} for key in BANDS if key in set_off and key not in listed)
-    off = set_off | profile_off
+    rows.extend({"band": key} for key in BANDS if key in radio_off and key not in listed)
+    off = radio_off | profile_off
     out: list[dict[str, Any]] = []
     for band in rows:
         key = str(band.get("band") or "")
@@ -140,7 +150,7 @@ def access_points(raw: dict) -> list[dict[str, Any]] | None:
     (``serial``, ``name``, ``mac``, ``model``, ``network``, ``status`` from
     the device statuses, ``clients`` online now or None when not read,
     ``bands`` with their utilization and ``enabled`` (False: turned off on
-    the AP or by its RF profile), ``utilization_read``). None when the
+    the AP or by its RF profile, or down), ``utilization_read``). None when the
     collection did not read the wireless data (the option off, no wireless
     device): the stored APs are left as they are."""
     org = raw.get("org") or {}
@@ -164,6 +174,7 @@ def access_points(raw: dict) -> list[dict[str, Any]] | None:
             clients[str(row["serial"])] = online
     util = {str(r.get("serial")): r for r in util_rows or [] if isinstance(r, dict) and r.get("serial")}
     off = parse_radio_overrides(org.get(OVERRIDES_KEY))
+    down = parse_radios_down(org.get(RADIO_STATUSES_KEY))
     rf_profiles = parse_rf_profile_ids(org.get(RF_ASSIGNMENTS_KEY))
     rf_off = _rf_profiles_off(raw)
     items: list[dict[str, Any]] = []
@@ -182,7 +193,9 @@ def access_points(raw: dict) -> list[dict[str, Any]] | None:
                 "network": networks.get(str(device.get("networkId") or ""), ""),
                 "status": statuses.get(serial, ""),
                 "clients": clients.get(serial, 0 if clients_rows is not None else None),
-                "bands": _bands(util.get(serial, {}), off.get(key, frozenset()), profile_off),
+                "bands": _bands(
+                    util.get(serial, {}), off.get(key, frozenset()) | down.get(key, frozenset()), profile_off
+                ),
                 "utilization_read": util_rows is not None,
             }
         )

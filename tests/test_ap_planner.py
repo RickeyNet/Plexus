@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import math
+import ssl
 import time
 
 import httpx
@@ -255,6 +256,118 @@ def test_parse_radio_statuses_reads_pages_and_rows():
     assert floor_plans.parse_radio_statuses(None) == {}
 
 
+def test_parse_radio_overrides_names_the_bands_turned_off():
+    pages = [
+        {
+            "items": [
+                {
+                    "serial": "q2xx-aaaa-0001",
+                    "radios": [
+                        {"enabled": False, "index": "0", "band": "2.4", "targetPower": -1},
+                        {"enabled": True, "index": "1", "band": "5", "channel": 149},
+                        "junk",
+                    ],
+                },
+                # Two 5 GHz radios, one of them off: the band is on.
+                {
+                    "serial": "Q2XX-AAAA-0002",
+                    "radios": [{"enabled": False, "band": "5"}, {"enabled": True, "band": "5"}],
+                },
+                # No word on whether the radio is on: not off.
+                {"serial": "Q2XX-AAAA-0003", "radios": [{"band": "2.4", "channel": 1}]},
+                {"serial": "", "radios": [{"enabled": False, "band": "5"}]},
+            ]
+        }
+    ]
+    assert floor_plans.parse_radio_overrides(pages) == {"Q2XX-AAAA-0001": frozenset({"2.4"})}
+    assert floor_plans.parse_radio_overrides(None) == {}
+
+
+_RADIO_24 = {"band": "2.4", "enabled": True, "channel": 6, "width_mhz": 20, "power_dbm": 16.0}
+_RADIO_24_OFF = {**_RADIO_24, "enabled": False}
+# As a reading has it when an override of the AP turned the radio off.
+_RADIO_24_SET_OFF = {**_RADIO_24_OFF, "set_off": True}
+_RADIO_5 = {"band": "5", "enabled": True, "channel": 36, "width_mhz": 40, "power_dbm": 18.0}
+_RADIO_6_UNSET = {"band": "6", "enabled": False, "channel": None, "width_mhz": None, "power_dbm": None}
+
+
+def test_apply_radio_overrides_turns_the_band_off_in_the_reading():
+    radios = {"AP-1": [_RADIO_24, _RADIO_5], "AP-2": [_RADIO_5], "AP-3": [_RADIO_24]}
+    off = {"AP-1": frozenset({"2.4"}), "AP-2": frozenset({"2.4"}), "AP-9": frozenset({"5"})}
+    assert floor_plans.apply_radio_overrides(radios, off) == {
+        # It keeps the channel and power Meraki still reports for it.
+        "AP-1": [_RADIO_24_SET_OFF, _RADIO_5],
+        "AP-2": [{**_RADIO_24_SET_OFF, "channel": None, "width_mhz": None, "power_dbm": None}, _RADIO_5],
+        "AP-3": [_RADIO_24],
+    }
+    assert radios["AP-1"][0]["enabled"] is True  # the reading given is not changed
+
+
+def test_keep_set_off_holds_a_radio_turned_off_until_the_overrides_are_read():
+    read = [_RADIO_24, _RADIO_5]
+    assert floor_plans.keep_set_off(read, [_RADIO_24_SET_OFF, _RADIO_5]) == [_RADIO_24_SET_OFF, _RADIO_5]
+    # Off by the status read alone (an AP that was offline): the new status counts.
+    assert floor_plans.keep_set_off(read, [_RADIO_24_OFF, _RADIO_5]) == read
+    assert floor_plans.keep_set_off(read, None) == read
+    # Off by the RF profile: only a run that could not read the profiles keeps it so.
+    by_profile = {**_RADIO_24_OFF, "profile_off": True}
+    assert floor_plans.keep_set_off(read, [by_profile]) == read
+    assert floor_plans.keep_set_off(read, [by_profile], ("profile_off",)) == [by_profile, _RADIO_5]
+    assert floor_plans.keep_set_off(read, [_RADIO_24_SET_OFF], ("profile_off",)) == read
+
+
+def test_a_band_the_rf_profile_turns_off_is_off_in_the_reading():
+    radios = {"AP-1": [_RADIO_24, _RADIO_5], "AP-2": [_RADIO_24, _RADIO_5]}
+    profile_off = {"AP-1": frozenset({"2.4", "6"})}
+    by_profile = {**_RADIO_24_OFF, "profile_off": True}
+    # No 6 GHz row: a profile leaves out the bands the AP has no radio for too.
+    assert floor_plans.apply_radio_overrides(radios, {}, profile_off) == {
+        "AP-1": [by_profile, _RADIO_5],
+        "AP-2": [_RADIO_24, _RADIO_5],
+    }
+    assert floor_plans.apply_radio_overrides(radios, {"AP-1": frozenset({"2.4"})}, profile_off)["AP-1"] == [
+        {**by_profile, "set_off": True},
+        _RADIO_5,
+    ]
+
+
+@pytest.mark.parametrize(
+    ("planned", "previous", "observed", "expected"),
+    [
+        # Never changed in Plexus: off in Meraki, off in the plan.
+        ([_RADIO_24, _RADIO_5], [_RADIO_24, _RADIO_5], [_RADIO_24_OFF, _RADIO_5], [_RADIO_24_OFF, _RADIO_5]),
+        # Saved unchanged from the editor: a whole number, a row per band.
+        (
+            [{**_RADIO_24, "power_dbm": 16}, _RADIO_5, _RADIO_6_UNSET],
+            [_RADIO_24, _RADIO_5],
+            [_RADIO_24_OFF, _RADIO_5],
+            [_RADIO_24_OFF, _RADIO_5, _RADIO_6_UNSET],
+        ),
+        # Planned otherwise by a person: it stays.
+        ([{**_RADIO_24, "channel": 11}, _RADIO_5], [_RADIO_24, _RADIO_5], [_RADIO_24_OFF, _RADIO_5], None),
+        ([{**_RADIO_24, "power_dbm": 0}], [_RADIO_24], [_RADIO_24_OFF], None),
+        # Nothing new in the reading.
+        ([_RADIO_24], [_RADIO_24], [_RADIO_24], None),
+        # The first reading of an AP imported without its radios.
+        ([], [], [_RADIO_24], [_RADIO_24]),
+        (None, None, [_RADIO_24], [_RADIO_24]),
+        # Planned by hand before any reading: it stays.
+        ([{**_RADIO_24, "channel": 1}], [], [_RADIO_24], None),
+        # Off on both sides, whatever channel each carries; turned on in Meraki.
+        ([{**_RADIO_24_OFF, "channel": 1}], [_RADIO_24_OFF], [_RADIO_24], [_RADIO_24]),
+        # A band the new reading lacks stays as planned.
+        (
+            [_RADIO_24, _RADIO_5],
+            [_RADIO_24, _RADIO_5],
+            [{**_RADIO_5, "channel": 44}],
+            [_RADIO_24, {**_RADIO_5, "channel": 44}],
+        ),
+    ],
+)
+def test_follow_observed(planned, previous, observed, expected):
+    assert ap_planner.follow_observed(planned, previous, observed) == expected
+
+
 def test_parse_radio_settings_and_rf_assignments():
     settings = floor_plans.parse_radio_settings(
         {
@@ -410,6 +523,7 @@ def test_read_network_falls_back_to_per_ap_reads_and_warns_on_failures():
         "devices/Q2AP-0000-0002/wireless/status": MerakiApiError("x", status_code=500),
         "devices/Q2AP-0000-0002/wireless/radio/settings": {"rfProfileId": ""},
         "devices/Q2AP-0000-0003/wireless/status": {"basicServiceSets": []},
+        # The radio overrides are refused too, for the network and per AP.
     }
     client = _FakeMeraki(answers)
     seen: list[dict] = []
@@ -422,9 +536,147 @@ def test_read_network_falls_back_to_per_ap_reads_and_warns_on_failures():
     assert data["radios_read"] == 2
     assert any(w.startswith("Radio status not read for") and "HTTP 500" in w for w in data["warnings"])
     assert any(w.startswith("RF profile not read for 4 APs (HTTP 404)") for w in data["warnings"])
+    # Asked of the two APs with a reading only.
+    assert [w for w in data["warnings"] if w.startswith("Radios set to Off")] == [
+        "Radios set to Off not read for 2 APs (HTTP 404): HQ-DataCenter-AP1, HQ-DataCenter-AP3; "
+        "a radio set to Off in Meraki may show as on there"
+    ]
+    assert data["overrides_unread"] == {"Q2AP-0000-0001", "Q2AP-0000-0003"}
     assert seen[-1]["phase"] == "reading radios" and seen[-1]["done"] == seen[-1]["total"] == 6
     # Read-only: every call is a GET through the client.
     assert all(not c.startswith("http") for c in client.calls)
+
+
+def test_read_network_reads_a_radio_set_to_off_on_the_access_point():
+    """A radio set to Off on the dashboard's Radio settings page is an
+    override of the AP. The per-AP status lists the band's SSIDs with a
+    channel and power all the same, so only the overrides say it is off."""
+    raw = sample.build_sample_floor_plan_raw("N_1000")
+    bss = {"enabled": True, "broadcasting": True}
+    answers = {
+        "networks/N_1000": raw["network"],
+        "networks/N_1000/floorPlans": [],
+        "organizations/O_1/devices": raw["devices"][:2],
+        "organizations/O_1/wireless/radio/statuses/byDevice": MerakiApiError("beta", status_code=403),
+        "organizations/O_1/wireless/rfProfiles/assignments/byDevice": raw["rf_profile_assignments"],
+        "organizations/O_1/wireless/radio/overrides/byDevice": [
+            {
+                "serial": "Q2AP-0000-0001",
+                "radios": [
+                    {"enabled": False, "index": "0", "band": "2.4", "targetPower": -1},
+                    {"enabled": True, "index": "1", "band": "5"},
+                ],
+            },
+            # No override of its radios: both stay as read.
+            {"serial": "Q2AP-0000-0002", "radios": []},
+        ],
+        # Their RF profile is a built-in one, which Meraki does not list.
+        "networks/N_1000/wireless/rfProfiles": [],
+    }
+    for serial in ("Q2AP-0000-0001", "Q2AP-0000-0002"):
+        answers[f"devices/{serial}/wireless/status"] = {
+            "basicServiceSets": [
+                {**bss, "band": "2.4 GHz", "channel": 6, "channelWidth": "20 MHz", "power": "16 dBm"},
+                {**bss, "band": "5 GHz", "channel": 44, "channelWidth": "40 MHz", "power": "17 dBm"},
+            ]
+        }
+    client = _FakeMeraki(answers)
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000"))
+    assert data["warnings"] == [] and data["radios_read"] == 2
+    five = {"band": "5", "enabled": True, "channel": 44, "width_mhz": 40, "power_dbm": 17.0}
+    assert data["radios"] == {
+        "Q2AP-0000-0001": [_RADIO_24_SET_OFF, five],
+        "Q2AP-0000-0002": [_RADIO_24, five],
+    }
+    assert client.calls.count("organizations/O_1/wireless/radio/overrides/byDevice") == 1
+    assert not any(c.endswith("/wireless/radio/overrides") for c in client.calls)
+
+    # The organization read refused: the overrides of each AP, one call each.
+    answers["organizations/O_1/wireless/radio/overrides/byDevice"] = MerakiApiError("x", status_code=403)
+    for serial, radios in (("Q2AP-0000-0001", [{"enabled": False, "band": "2.4"}]), ("Q2AP-0000-0002", [])):
+        answers[f"devices/{serial}/wireless/radio/overrides"] = {"serial": serial, "radios": radios}
+    client = _FakeMeraki(answers)
+    per_ap = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000"))
+    assert per_ap["radios"] == data["radios"]
+    assert per_ap["warnings"] == [] and per_ap["overrides_unread"] == set()
+    assert sum(c.endswith("/wireless/radio/overrides") for c in client.calls) == 2
+
+
+_RF_PROFILES = "networks/N_1000/wireless/rfProfiles"
+_SSIDS = "networks/N_1000/wireless/ssids"
+
+
+def _profile_answers(**more) -> dict:
+    """Two APs, both bands up by their status: AP1 on RF profile 7, AP2 on 8 (a built-in one)."""
+    raw = sample.build_sample_floor_plan_raw("N_1000")
+    bands = [
+        {"band": "2.4", "channel": {"value": 6, "width": 20}, "power": {"transmit": 16}, "status": "UP"},
+        {"band": "5", "channel": {"value": 36, "width": 40}, "power": {"transmit": 18}, "status": "UP"},
+    ]
+    serials = ("Q2AP-0000-0001", "Q2AP-0000-0002")
+    return {
+        "networks/N_1000": raw["network"],
+        "networks/N_1000/floorPlans": [],
+        "organizations/O_1/devices": raw["devices"][:2],
+        "organizations/O_1/wireless/radio/statuses/byDevice": [{"serial": s, "radios": bands} for s in serials],
+        "organizations/O_1/wireless/radio/overrides/byDevice": [],
+        "organizations/O_1/wireless/rfProfiles/assignments/byDevice": [
+            {"serial": s, "rfProfile": {"id": i, "name": f"Profile {i}"}} for s, i in zip(serials, "78", strict=True)
+        ],
+        _RF_PROFILES: [{"id": "7", "bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["5"]}}}],
+        **more,
+    }
+
+
+def test_read_network_reads_the_bands_an_rf_profile_turns_off():
+    """The status of a radio its RF profile turns off may read UP; the
+    profile says the band is off."""
+    by_profile = {**_RADIO_24_OFF, "profile_off": True}
+    client = _FakeMeraki(_profile_answers())
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
+    assert data["radios"] == {
+        "Q2AP-0000-0001": [by_profile, _RADIO_5],
+        "Q2AP-0000-0002": [_RADIO_24, _RADIO_5],
+    }
+    assert data["warnings"] == [] and data["profiles_unread"] == set()
+    # The SSIDs matter only to a profile that picks the bands per SSID.
+    assert client.calls.count(_RF_PROFILES) == 1 and _SSIDS not in client.calls
+
+    per_ssid = {"bandSelectionType": "ssid", "perSsidSettings": {"0": {"bands": {"enabled": ["5"]}}}}
+    client = _FakeMeraki(
+        _profile_answers(**{_RF_PROFILES: [{"id": "7", **per_ssid}], _SSIDS: [{"number": 0, "enabled": True}]})
+    )
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
+    assert data["radios"]["Q2AP-0000-0001"] == [by_profile, _RADIO_5]
+    assert client.calls.count(_SSIDS) == 1
+
+    # No AP on a profile: neither is read.
+    assignments = "organizations/O_1/wireless/rfProfiles/assignments/byDevice"
+    client = _FakeMeraki(_profile_answers(**{assignments: []}))
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
+    assert data["radios"]["Q2AP-0000-0001"] == [_RADIO_24, _RADIO_5]
+    assert _RF_PROFILES not in client.calls and _SSIDS not in client.calls
+
+
+def test_read_network_warns_when_the_rf_profiles_are_refused():
+    both = {"Q2AP-0000-0001", "Q2AP-0000-0002"}
+    client = _FakeMeraki(_profile_answers(**{_RF_PROFILES: MerakiApiError("x", status_code=403)}))
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
+    [warning] = data["warnings"]
+    assert warning.startswith("The bands the RF profiles turn off were not read (HTTP 403)")
+    assert data["profiles_unread"] == both
+    assert data["radios"]["Q2AP-0000-0001"] == [_RADIO_24, _RADIO_5]
+
+    # The assignments refused: a run with no per-AP call knows of no profile...
+    assignments = "organizations/O_1/wireless/rfProfiles/assignments/byDevice"
+    answers = _profile_answers(**{assignments: MerakiApiError("x", status_code=403)})
+    data = asyncio.run(floor_plans.read_network(_FakeMeraki(answers), "O_1", "N_1000", per_ap_fallback=False))
+    assert data["profiles_unread"] == both
+    # ... and one with them asks each AP.
+    answers["devices/Q2AP-0000-0001/wireless/radio/settings"] = {"rfProfileId": "7"}
+    data = asyncio.run(floor_plans.read_network(_FakeMeraki(answers), "O_1", "N_1000"))
+    assert data["radios"]["Q2AP-0000-0001"] == [{**_RADIO_24_OFF, "profile_off": True}, _RADIO_5]
+    assert data["profiles_unread"] == {"Q2AP-0000-0002"}
 
 
 def test_read_network_needs_the_floor_plans():
@@ -569,6 +821,44 @@ def test_fetch_floor_image_reports_a_transport_failure():
         _fetch(fail)
 
 
+def test_fetch_floor_image_names_the_host_it_could_not_reach():
+    """A refused or dropped connection says which host to allow: the image
+    is not on the Dashboard API host, so the API working proves nothing."""
+
+    def fail(request):
+        raise httpx.ConnectError("All connection attempts failed", request=request)
+
+    with pytest.raises(floor_plans.FloorImageFetchError) as caught:
+        _fetch(fail, url="https://floorplans.example.com/fp.png?sig=secret-signature")
+    text = str(caught.value)
+    assert "could not connect to the image host floorplans.example.com on port 443" in text
+    assert "ConnectError" in text
+    # Neither the signed link nor the exception's own text is shown.
+    assert "secret-signature" not in text and "All connection attempts" not in text
+
+
+def test_fetch_floor_image_says_when_the_certificate_is_not_trusted():
+    """An inspecting firewall or proxy re-signs the image host's traffic."""
+
+    def fail(request):
+        cause = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        raise httpx.ConnectError(str(cause), request=request) from cause
+
+    with pytest.raises(floor_plans.FloorImageFetchError) as caught:
+        _fetch(fail)
+    text = str(caught.value)
+    assert "does not trust the certificate of the image host floorplans.example.com" in text
+    assert "CERTIFICATE_VERIFY_FAILED" not in text
+
+
+def test_fetch_floor_image_names_the_host_that_did_not_answer():
+    def fail(request):
+        raise httpx.ConnectTimeout("timed out", request=request)
+
+    with pytest.raises(floor_plans.FloorImageFetchError, match="floorplans.example.com did not answer in time"):
+        _fetch(fail)
+
+
 # ── Sample organization ───────────────────────────────────────────────────────
 
 
@@ -704,6 +994,12 @@ def test_meraki_import_of_a_demo_branch_matches_the_picker(api):
     assert result["aps_unassigned"] == [] and result["aps_unplaced"] == branch["ap_count"]
     aps = _aps(api, floor)
     assert len(aps) == branch["ap_count"] and all(ap["x_pct"] is None for ap in aps.values())
+    # The RF profile of the first one turns its 2.4 GHz radio off: read and planned so.
+    ap1, ap2 = aps["Branch-Atlanta-AP1"], aps["Branch-Atlanta-AP2"]
+    assert ap1["rf_profile"] == "5 GHz only" and ap2["rf_profile"] == "Branch standard"
+    for key in ("observed", "radios"):
+        assert [(r["band"], r["enabled"]) for r in ap1[key]] == [("2.4", False), ("5", True)]
+        assert [(r["band"], r["enabled"]) for r in ap2[key]] == [("2.4", True), ("5", True)]
     # Each has a map position: two dragged to their place calibrate the rest.
     for name, x, y in (("Branch-Atlanta-AP1", 0.15, 0.3), ("Branch-Atlanta-AP2", 0.85, 0.7)):
         resp = api.put(f"/api/geo/floors/{floor}/aps/{aps[name]['id']}", json={"x_pct": x, "y_pct": y})
@@ -791,6 +1087,106 @@ def test_meraki_reimport_is_idempotent_and_keeps_locked_aps(api):
     # The floor takes the Meraki floor plan's name again.
     floors = api.get(f"/api/geo/sites/{first['site_id']}").json()["floors"]
     assert sorted(f["name"] for f in floors) == ["First Floor", "Ground Floor"]
+
+
+def test_reimport_plans_a_radio_as_meraki_reports_it_unless_it_was_changed(api, monkeypatch):
+    org_ref = _sample_org(api)
+    first = _import(api, org_ref)["result"]
+    ground_id = first["floors"][0]["floor_id"]
+    aps = _aps(api, ground_id)
+
+    def radio(ap: dict, key: str, band: str = "2.4") -> dict:
+        return next(r for r in ap[key] if r["band"] == band)
+
+    # The demo AP whose 2.4 GHz radio is set to Off in Meraki, its status UP.
+    off = aps["HQ-DataCenter-AP2"]
+    assert radio(off, "observed") == {
+        "band": "2.4",
+        "enabled": False,
+        "channel": 11,
+        "width_mhz": 20,
+        "power_dbm": 16.0,
+        "set_off": True,
+    }
+    assert off["radios"] == ap_planner.sanitize_radios(off["observed"])
+    ap1, ap3 = aps["HQ-DataCenter-AP1"], aps["HQ-DataCenter-AP3"]
+    assert radio(ap1, "radios")["enabled"] and radio(ap3, "radios")["enabled"]
+    # AP3's 2.4 GHz radio is planned on another channel in Plexus.
+    planned = [{**r, "channel": 11} if r["band"] == "2.4" else r for r in ap3["radios"]]
+    saved = api.put(f"/api/geo/floors/{ground_id}/aps/{ap3['id']}", json={"radios": planned})
+    assert saved.status_code == 200, saved.text
+
+    # Then both radios are set to Off in Meraki.
+    original = sample.build_sample_floor_plan_raw
+
+    def build(network_id):
+        raw = original(network_id)
+        for serial in ("Q2AP-0000-0001", "Q2AP-0000-0003"):
+            raw["radio_overrides"].append({"serial": serial, "radios": [{"enabled": False, "band": "2.4"}]})
+        return raw
+
+    monkeypatch.setattr(sample, "build_sample_floor_plan_raw", build)
+    _import(api, org_ref)
+    aps = _aps(api, ground_id)
+    ap1, ap3 = aps["HQ-DataCenter-AP1"], aps["HQ-DataCenter-AP3"]
+    # Never changed in Plexus: the plan follows the reading, so the map drops it.
+    assert radio(ap1, "observed")["enabled"] is False
+    assert ap1["radios"] == ap_planner.sanitize_radios(ap1["observed"])
+    # Changed in Plexus: the reading says off, the plan stays.
+    assert radio(ap3, "observed")["enabled"] is False
+    assert radio(ap3, "radios")["enabled"] is True and radio(ap3, "radios")["channel"] == 11
+    assert radio(ap3, "radios", "5") == radio(ap3, "observed", "5")
+
+    # A run that cannot read the overrides (an auto-sync Meraki refuses them
+    # to) does not turn the radio on again.
+    read_sample = ap_planner._read_sample
+
+    def without_overrides(network_id, read_radios):
+        def bare(network):
+            return {**original(network), "radio_overrides": []}
+
+        monkeypatch.setattr(sample, "build_sample_floor_plan_raw", bare)
+        data = read_sample(network_id, read_radios)
+        return {**data, "overrides_unread": {ap["serial"] for ap in data["aps"]}}
+
+    monkeypatch.setattr(ap_planner, "_read_sample", without_overrides)
+    _import(api, org_ref)
+    ap1 = _aps(api, ground_id)["HQ-DataCenter-AP1"]
+    assert radio(ap1, "observed")["enabled"] is False and radio(ap1, "radios")["enabled"] is False
+    # Read, and not off any more: on.
+    monkeypatch.setattr(ap_planner, "_read_sample", read_sample)
+    _import(api, org_ref)
+    ap1 = _aps(api, ground_id)["HQ-DataCenter-AP1"]
+    assert radio(ap1, "observed")["enabled"] is True and radio(ap1, "radios")["enabled"] is True
+
+
+def test_reimport_follows_the_rf_profile_of_an_ap(api, monkeypatch):
+    org_ref = _sample_org(api)
+    ground_id = _import(api, org_ref)["result"]["floors"][0]["floor_id"]
+    original = sample.build_sample_floor_plan_raw
+    profile = {"id": "sample-rf-1", "bandSelectionType": "ap", "apBandSettings": {"bands": {"enabled": ["5", "6"]}}}
+
+    def reimport(profiles: list[dict], **more) -> tuple[bool, bool]:
+        """Whether AP1's 2.4 GHz radio is on after it, in the reading and in the plan."""
+
+        def read(network_id, read_radios):
+            return {
+                **floor_plans.network_data({**original(network_id), "rf_profiles": profiles}, network_id),
+                "warnings": [],
+                "radios_read": 9,
+                **more,
+            }
+
+        monkeypatch.setattr(ap_planner, "_read_sample", read)
+        _import(api, org_ref)
+        ap = _aps(api, ground_id)["HQ-DataCenter-AP1"]
+        return tuple(next(r for r in ap[key] if r["band"] == "2.4")["enabled"] for key in ("observed", "radios"))
+
+    assert reimport([]) == (True, True)
+    assert reimport([profile]) == (False, False)
+    # A run that could not read the profiles does not turn it on again; one that could does.
+    assert reimport([], profiles_unread={"Q2AP-0000-0001"}) == (False, False)
+    assert reimport([]) == (True, True)
 
 
 def _rename_in_meraki(monkeypatch, names: dict[str, str]) -> None:
@@ -1587,18 +1983,45 @@ def test_read_network_without_per_ap_fallback(radios_refused, profiles_refused, 
         "organizations/O_1/wireless/rfProfiles/assignments/byDevice": (
             refused if profiles_refused else raw["rf_profile_assignments"]
         ),
+        "organizations/O_1/wireless/radio/overrides/byDevice": raw["radio_overrides"],
+        "networks/N_1000/wireless/rfProfiles": raw["rf_profiles"],
     }
     client = _FakeMeraki(answers)
     data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
     # The organization reads only: no call per AP.
     assert not any(c.startswith("devices/") for c in client.calls)
-    assert len(client.calls) == 5
+    # The RF profiles of the network are read when the radios and the profile of an AP are.
+    assert len(client.calls) == (6 if radios_refused or profiles_refused else 7)
     if warning:
         assert len(data["warnings"]) == 1 and data["warnings"][0].startswith(warning)
     else:
         assert data["warnings"] == []
     assert data["radios_read"] == (0 if radios_refused else 9)
+    if not radios_refused:
+        # The demo AP set to Off in Meraki: its status says UP, the override off.
+        assert data["radios"]["Q2AP-0000-0002"][0]["enabled"] is False
+        assert data["radios"]["Q2AP-0000-0001"][0]["enabled"] is True
     assert (data["rf_profiles"] == {}) is profiles_refused
+
+
+def test_auto_sync_warns_when_the_overrides_are_refused():
+    raw = sample.build_sample_floor_plan_raw("N_1000")
+    client = _FakeMeraki(
+        {
+            "networks/N_1000": raw["network"],
+            "networks/N_1000/floorPlans": raw["floor_plans"],
+            "organizations/O_1/devices": raw["devices"],
+            "organizations/O_1/wireless/radio/statuses/byDevice": raw["radio_statuses"],
+            "organizations/O_1/wireless/rfProfiles/assignments/byDevice": raw["rf_profile_assignments"],
+            "organizations/O_1/wireless/radio/overrides/byDevice": MerakiApiError("x", status_code=403),
+            "networks/N_1000/wireless/rfProfiles": raw["rf_profiles"],
+        }
+    )
+    data = asyncio.run(floor_plans.read_network(client, "O_1", "N_1000", per_ap_fallback=False))
+    assert not any(c.startswith("devices/") for c in client.calls)
+    [warning] = data["warnings"]
+    assert warning.startswith("The radios set to Off in Meraki were not read (HTTP 403)")
+    assert data["overrides_unread"] == {ap["serial"] for ap in data["aps"]}
 
 
 def test_auto_sync_after_a_collection_of_the_demo_source(api, monkeypatch):

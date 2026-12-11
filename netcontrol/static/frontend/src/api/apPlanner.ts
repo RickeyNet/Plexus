@@ -34,7 +34,7 @@ export type ApNameState = 'same' | 'differs' | 'kept';
 export interface ApUtilization {
   band: string;
   label: string;
-  utilization: number;
+  utilization: number | null;
 }
 
 export interface ApPlacement {

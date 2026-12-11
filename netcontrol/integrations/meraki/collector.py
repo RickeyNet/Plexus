@@ -89,6 +89,9 @@ _BOOL_OPTIONS = (
 )
 
 _NOT_APPLICABLE_STATUSES = {400, 404}
+# How a beta (early-access) endpoint is refused to an organization that has
+# not opted in: no failure of the collection.
+_BETA_REFUSED_STATUSES = _NOT_APPLICABLE_STATUSES | {403}
 _CLIENT_TIMESPAN_SECONDS = 86400
 # The uplink loss and latency API answers up to 2 minutes ago at the latest.
 _LOSS_LATENCY_DELAY_SECONDS = 120
@@ -189,8 +192,10 @@ class _Collection:
         paginated: bool = False,
         per_page: int | None = None,
         params: dict[str, Any] | None = None,
+        beta: bool = False,
     ) -> Any:
-        """Best-effort GET: ``None`` when not applicable or failed. A read of
+        """Best-effort GET: ``None`` when not applicable or failed (recorded
+        in ``errors``; a refused ``beta`` endpoint is not). A read of
         a reusable path (``payload_cache.is_reusable``) that answered or was
         not applicable is passed to ``remember``; a failed one is not."""
         keep = self._remember if self._remember is not None and params is None and is_reusable(path) else None
@@ -200,7 +205,7 @@ class _Collection:
             else:
                 data = await self.client.get(path, params=params)
         except MerakiApiError as exc:
-            if exc.status_code not in _NOT_APPLICABLE_STATUSES:
+            if exc.status_code not in (_BETA_REFUSED_STATUSES if beta else _NOT_APPLICABLE_STATUSES):
                 self._record_error(scope, path, exc)
             elif keep is not None:
                 keep(path, None)
@@ -424,8 +429,8 @@ async def collect_organization(
             )
         )
     if opts["include_wireless"] and meraki_wireless.has_wireless(devices):
-        # Clients, channel utilization, radios turned off and RF profile of
-        # every MR, organization calls (netcontrol/integrations/meraki/wireless.py).
+        # Clients, channel utilization, radios turned off or down and RF profile
+        # of every MR, organization calls (netcontrol/integrations/meraki/wireless.py).
         org_jobs.append(
             (
                 org_data,
@@ -460,6 +465,19 @@ async def collect_organization(
                     f"{org_path}/{meraki_wireless.OVERRIDES_PATH}",
                     paginated=True,
                     per_page=meraki_wireless.OVERRIDES_PER_PAGE,
+                ),
+            )
+        )
+        org_jobs.append(
+            (
+                org_data,
+                meraki_wireless.RADIO_STATUSES_KEY,
+                col.optional(
+                    "org",
+                    f"{org_path}/{meraki_wireless.RADIO_STATUSES_PATH}",
+                    paginated=True,
+                    per_page=meraki_wireless.PER_PAGE,
+                    beta=True,
                 ),
             )
         )

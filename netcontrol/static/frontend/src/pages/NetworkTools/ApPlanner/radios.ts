@@ -56,6 +56,15 @@ export function radioSummary(radio: ApRadio | undefined): string {
   return parts.filter(Boolean).join(' · ');
 }
 
+/**
+ * What an AP's icon says of its planned radio on `band`: the channel, or that
+ * it is off. Neither for an automatic channel, or a radio not set.
+ */
+export function radioMark(radios: readonly ApRadio[] | null | undefined, band: ApBand): { channel: number | null; off: boolean } {
+  const radio = radioFor(radios, band);
+  return { channel: radio?.enabled ? radio.channel : null, off: radio?.enabled === false };
+}
+
 /** The editor's "Meraki: ..." note for a band: what the last read found, or that it never read it. */
 export function observedLabel(ap: Pick<ApPlacement, 'observed' | 'observed_at'>, band: ApBand): string {
   const radio = radioFor(ap.observed, band);

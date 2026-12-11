@@ -290,8 +290,8 @@ function ImportForm({
           Read radio channel and power
         </label>
         <div className="form-help">
-          Two Meraki API calls for the whole organization; when Meraki refuses them, one or two calls per AP, so a
-          large network takes longer.
+          Three Meraki API calls for the whole organization and up to two for the network. Each of the three that
+          Meraki refuses takes a call per AP instead, so a large network takes longer.
         </div>
         <label className="form-check">
           <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} />

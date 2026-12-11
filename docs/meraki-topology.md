@@ -787,7 +787,7 @@ organization.
 
 With the **Wireless** option (`include_wireless`, on by default) and at
 least one MR (or CW) access point in the organization, each collection
-makes four more organization calls and one per network with an RF profile
+makes five more organization calls and one per network with an RF profile
 in use, never one per AP:
 
 - `GET /organizations/{organizationId}/wireless/clients/overview/byDevice`
@@ -803,6 +803,12 @@ in use, never one per AP:
   call per 100 APs): per AP the radios a person set to **Off** on the
   dashboard (**Wireless > Radio settings**). The utilization call lists
   such a band like any other; with this one it shows as off;
+- `GET /organizations/{organizationId}/wireless/radio/statuses/byDevice`
+  (`getOrganizationWirelessRadioStatusesByDevice`, **beta**, `perPage`
+  1000): per AP the `status` of each radio. A band whose radios all read
+  `DOWN_ADMIN`, `DOWN_AUTO`, `DOWN_FAILURE` or `NO_SSID` shows as off. An
+  organization without early API access refuses this call, which is no
+  collection warning: its radios that are down then show as before;
 - `GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice`
   (`getOrganizationWirelessRfProfilesAssignmentsByDevice`, `perPage`
   1000): the RF profile of each AP, and then for each network where an AP
@@ -821,9 +827,10 @@ turns it off:
 A built-in (basic) profile is not in the list and turns no band off; an
 SSID limited to some APs by tag counts for all of them.
 
-The first two need the `wireless:telemetry:read` scope and the RF
-profiles `wireless:config:read` (any API key with read access); the
-reference names none for the third. A refused call is one collection
+The clients, the utilization and the radio statuses need the
+`wireless:telemetry:read` scope and the RF profiles `wireless:config:read`
+(any API key with read access); the reference names none for the
+overrides. A refused call, but for the beta one, is one collection
 warning (scope *org*, or the network). Each AP
 is kept with its device status (online / alerting: joined, offline: down,
 dormant: unknown), clients and the total utilization of each band under

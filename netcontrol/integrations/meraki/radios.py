@@ -1,18 +1,20 @@
 """What the Meraki wireless reads share: the numbers, bands and rows of their
-answers, and the radios that are turned off on an access point.
+answers, and the radios of an access point that are off.
 
 A radio set to **Off** on the dashboard's Radio settings page is an override
 of the AP, over its RF profile. Only the override reads say so
 (``parse_radio_overrides``): the status and utilization reads go on listing
-the band. Used by the AP planner import (``floor_plans.py``) and by the
-access points of a collection (``wireless.py``), which also takes the bands
-the RF profile of an AP turns off (``rf_profile_bands_off``).
+the band. The RF profile of an AP turns bands off too
+(``rf_profile_bands_off``), and a radio may be down by its status
+(``parse_radios_down``). Used by the AP planner import (``floor_plans.py``)
+and by the access points of a collection (``wireless.py``).
 """
 
 from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from typing import Any
 
 BANDS = ("2.4", "5", "6")
@@ -20,6 +22,8 @@ BANDS = ("2.4", "5", "6")
 OVERRIDES_PATH = "wireless/radio/overrides/byDevice"
 # That list allows 100 rows a page at most.
 OVERRIDES_PER_PAGE = 100
+# ``getOrganizationWirelessRadioStatusesByDevice`` (beta), under the organization.
+STATUSES_PATH = "wireless/radio/statuses/byDevice"
 # ``getOrganizationWirelessRfProfilesAssignmentsByDevice``, under the organization.
 RF_ASSIGNMENTS_PATH = "wireless/rfProfiles/assignments/byDevice"
 # The bands an RF profile's ``bandOperationMode`` turns off. ``dual`` is
@@ -79,10 +83,28 @@ def serial_key(value: Any) -> str:
 
 def parse_radio_overrides(pages: Any) -> dict[str, frozenset[str]]:
     """``{serial: bands turned off}`` from the radio overrides by device
-    (rows, or pages with ``items``): a band is off when the AP has override
-    radios on it and every one has ``enabled`` false (an AP with two radios
-    on a band keeps the band while one is on). APs with no band off are
-    left out."""
+    (rows, or pages with ``items``): the bands whose override radios all
+    have ``enabled`` false (``_bands_all_off``)."""
+    return _bands_all_off(pages, lambda radio: radio.get("enabled") is False)
+
+
+def parse_radios_down(pages: Any) -> dict[str, frozenset[str]]:
+    """``{serial: bands down}`` from the radio statuses by device (rows, or
+    pages with ``items``): the bands whose radios are all off the air
+    (``DOWN_ADMIN``, ``DOWN_AUTO``, ``DOWN_FAILURE``, ``NO_SSID``). A null
+    status (Meraki could not determine it) is not known to be down."""
+
+    def down(radio: dict) -> bool:
+        status = str(radio.get("status") or "").upper()
+        return status.startswith("DOWN") or status == "NO_SSID"
+
+    return _bands_all_off(pages, down)
+
+
+def _bands_all_off(pages: Any, is_off: Callable[[dict], bool]) -> dict[str, frozenset[str]]:
+    """``{serial: bands}`` where the AP has ``radios`` on the band and every
+    one is off (an AP with two radios on a band keeps the band while one is
+    on). APs with no such band are left out."""
     out: dict[str, frozenset[str]] = {}
     for row in list_rows(pages):
         serial = serial_key(row.get("serial"))
@@ -90,7 +112,7 @@ def parse_radio_overrides(pages: Any) -> dict[str, frozenset[str]]:
         for radio in row.get("radios") or []:
             band = band_key(radio.get("band")) if isinstance(radio, dict) else None
             if band is not None:
-                by_band.setdefault(band, []).append(radio.get("enabled") is False)
+                by_band.setdefault(band, []).append(is_off(radio))
         off = frozenset(band for band, states in by_band.items() if all(states))
         if serial and off:
             out[serial] = off
@@ -124,6 +146,15 @@ def _bands_off(settings: Any) -> frozenset[str]:
     return _MODE_BANDS_OFF.get(str(settings.get("bandOperationMode") or "").lower(), frozenset())
 
 
+def _band_selection(profile: dict) -> str:
+    return str(profile.get("bandSelectionType") or "").lower()
+
+
+def chooses_bands_per_ssid(profile: dict) -> bool:
+    """Whether the bands an RF profile turns off depend on the SSIDs of the network."""
+    return _band_selection(profile) == "ssid"
+
+
 def rf_profile_bands_off(profile: Any, ssids: Any) -> frozenset[str]:
     """The bands an RF profile (``getNetworkWirelessRfProfiles``) turns off:
     all of them when its radios do not transmit, the ones its **All SSIDs**
@@ -135,12 +166,20 @@ def rf_profile_bands_off(profile: Any, ssids: Any) -> frozenset[str]:
     transmission = profile.get("transmission")
     if isinstance(transmission, dict) and transmission.get("enabled") is False:
         return frozenset(BANDS)
-    selection = str(profile.get("bandSelectionType") or "").lower()
-    if selection == "ap":
+    if _band_selection(profile) == "ap":
         return _bands_off(profile.get("apBandSettings"))
-    if selection != "ssid":
+    if not chooses_bands_per_ssid(profile):
         return frozenset()
     per_ssid = profile.get("perSsidSettings")
     settings = per_ssid if isinstance(per_ssid, dict) else {}
     off = [_bands_off(settings.get(str(ssid.get("number")))) for ssid in list_rows(ssids) if ssid.get("enabled")]
     return frozenset.intersection(*off) if off else frozenset()
+
+
+def profiles_bands_off(profile_ids: dict[str, str], profiles: Any, ssids: Any) -> dict[str, frozenset[str]]:
+    """``{serial: bands its RF profile turns off}`` of one network's APs:
+    ``profile_ids`` names the profile of each (``parse_rf_profile_ids``),
+    ``profiles`` and ``ssids`` are the network's. An AP on a profile that is
+    not listed (a built-in one), or that turns none off, is left out."""
+    off = {str(p["id"]): rf_profile_bands_off(p, ssids) for p in list_rows(profiles) if p.get("id")}
+    return {serial: off[ident] for serial, ident in profile_ids.items() if off.get(ident)}

@@ -192,6 +192,39 @@ mirrors.
 # sudo ufw allow out to any port 443 proto tcp comment 'NVD / CISA KEV (HTTPS)'
 ```
 
+## 7c. AP planner floor plan images (optional)
+
+A Meraki import or **Sync** in the AP planner
+([docs/ap-planner.md](../docs/ap-planner.md#import-from-meraki)) downloads
+each floor plan image from the link the Dashboard API gives for it. The
+link points at an object storage host, not at a Dashboard API host (for
+example `meraki-na.s3.amazonaws.com`; the name follows the organization's
+region), so the rule of 7a does not cover it. Plexus needs outbound HTTPS
+(TCP 443) to that host. The API key is never sent there.
+
+When the host is not reachable the floors and APs still import, and each
+floor gets the warning "image not downloaded" with the host's name and the
+reason:
+
+- **"could not connect to the image host"** or **"did not answer in
+  time"**: allow the named host on the firewall or proxy.
+- **"does not trust the certificate of the image host"**: a firewall or
+  proxy that inspects HTTPS re-signs the host's certificate with its own
+  CA. The HTTPS requests Plexus sends through its outbound address check
+  (this download, the vendor API clients, webhooks) trust the public CA
+  bundle in the image, not the system store: a CA in `deploy/build-ca/` is
+  trusted by the build and not by these requests. Either exempt the
+  storage host from inspection, or set
+  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` in `.env` and restart
+  the stack: these requests then trust the system store, which holds the
+  public CAs and the certificates of `deploy/build-ca/`.
+
+```bash
+# AP planner floor images: outbound to Meraki's image storage (only if
+# outgoing is set to deny; allow the host name on a proxy, its addresses change)
+# sudo ufw allow out to any port 443 proto tcp comment 'Meraki floor plan images (HTTPS)'
+```
+
 ## 8. Enable and verify
 
 ```bash

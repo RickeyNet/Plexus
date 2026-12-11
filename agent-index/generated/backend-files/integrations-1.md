@@ -126,7 +126,7 @@
 - `html_export.py`: Render a topology snapshot as one self-contained interactive HTML file.
 - `normalize.py` **[large: ~1k lines]**: Turn raw Meraki payloads into a positioned, self-describing topology snapshot.
 - `payload_cache.py`: Dashboard API payloads a topology collection read, kept for a compliance scan.
-- `radios.py`: What the Meraki wireless reads share: the numbers, bands and rows of their answers, and the radios that are turned off on an access point.
+- `radios.py`: What the Meraki wireless reads share: the numbers, bands and rows of their answers, and the radios of an access point that are off.
 - `sample.py`: Deterministic sample organization in raw-collector shape.
 - `subnets.py`: Subnet index of a topology snapshot: which device owns which subnet.
 - `unified.py`: Join Meraki snapshots with the Plexus topology graph.

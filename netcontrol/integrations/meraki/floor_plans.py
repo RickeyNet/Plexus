@@ -35,7 +35,19 @@ With ``read_radios``:
   ``wireless:telemetry:read``): ``basicServiceSets[]`` (``band`` such as
   ``"2.4 GHz"``, ``channel``, ``channelWidth`` such as ``"20 MHz"``,
   ``power`` such as ``"18 dBm"``, ``enabled``, ``broadcasting``), grouped
-  per band.
+  per band. Its rows are the SSIDs of the AP, not its radios: they list a
+  band whose radio is turned off like any other.
+* ``GET /organizations/{organizationId}/wireless/radio/overrides/byDevice``
+  (``getOrganizationWirelessRadioOverridesByDevice``; ``networkIds[]``,
+  ``perPage`` 100, rows in ``items``): per AP ``serial`` and ``radios[]``
+  (``band``, ``enabled``). The radio a person set to **Off** on the
+  dashboard's Radio settings page (an override of the AP, over its RF
+  profile) has ``enabled`` false here; neither status read is trusted to
+  say so. A band with every override radio off is off in the reading
+  (``apply_radio_overrides``). One call for the network. When refused,
+  one call per AP that has a reading:
+* ``GET /devices/{serial}/wireless/radio/overrides``
+  (``getDeviceWirelessRadioOverrides``): the same fields for one AP.
 * ``GET /organizations/{organizationId}/wireless/rfProfiles/assignments/byDevice``
   (``getOrganizationWirelessRfProfilesAssignmentsByDevice``;
   ``wireless:config:read``; ``networkIds[]``, ``perPage`` 1000; rows in
@@ -45,12 +57,24 @@ With ``read_radios``:
   (``getDeviceWirelessRadioSettings``; ``wireless:config:read``):
   ``rfProfileId``, and ``twoFourGhzSettings`` / ``fiveGhzSettings``
   ``channel``, ``channelWidth`` and ``targetPower`` (null: automatic).
+* ``GET /networks/{networkId}/wireless/rfProfiles``
+  (``getNetworkWirelessRfProfiles``; ``wireless:config:read``;
+  ``includeTemplateProfiles`` true), when an AP with a reading is on a
+  profile: the bands each profile turns off (``radios.rf_profile_bands_off``),
+  which neither status read is trusted to say. A band the reading has is
+  off in it; one it lacks is not added (a profile leaves out the bands the
+  AP has no radio for too). With a profile that picks the bands per SSID:
+* ``GET /networks/{networkId}/wireless/ssids`` (``getNetworkWirelessSsids``;
+  ``wireless:config:read``): which SSIDs are ``enabled``.
 
 A failed per-AP read is a warning, never a failed import. Without
 ``per_ap_fallback`` (the auto-sync after a collection) no per-AP call is
 made: a refused organization read is one warning and leaves those values
-unread. The floor plan
-image is not on a Dashboard API host: ``fetch_floor_image`` downloads it
+unread. An AP whose overrides no read answered is in the result's
+``overrides_unread``, one whose RF profile none did in ``profiles_unread``:
+the import keeps the radios it last read as turned off there
+(``keep_set_off``), so an auto-sync does not turn on again what a
+manual Sync read as off. The floor plan image is not on a Dashboard API host: ``fetch_floor_image`` downloads it
 without the API key through the outbound address guard
 (``outbound_http.send_request``).
 
@@ -61,8 +85,7 @@ with units (``"18 dBm"``, ``"80 MHz"``), bands as ``"5 GHz"`` or ``5``.
 from __future__ import annotations
 
 import asyncio
-import math
-import re
+import ssl
 from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -72,17 +95,35 @@ import httpx
 from netcontrol.floor_geometry import parse_corners, valid_latlng
 from netcontrol.floor_images import ALLOWED_CONTENT_TYPES, MAX_IMAGE_BYTES, content_type_of, sniff_image_type
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient
-from netcontrol.integrations.meraki.wireless import _is_wireless
+from netcontrol.integrations.meraki.radios import (
+    BANDS,
+    OVERRIDES_PATH,
+    OVERRIDES_PER_PAGE,
+    RF_ASSIGNMENTS_PATH as _RF_ASSIGNMENTS_PATH,
+    STATUSES_PATH,
+    band_key,
+    chooses_bands_per_ssid,
+    list_rows as _rows,
+    number,
+    parse_radio_overrides,
+    parse_rf_profile_ids,
+    profiles_bands_off,
+    serial_key as _serial,
+)
+from netcontrol.integrations.meraki.wireless import RF_PROFILES_PARAMS, RF_PROFILES_PATH, _is_wireless
 from netcontrol.routes.outbound_http import OutboundRequestError, ResponseTooLargeError, send_request
 
 FLOOR_PLANS_PATH = "networks/{network_id}/floorPlans"
 DEVICES_PATH = "organizations/{org_id}/devices"
-RADIO_STATUSES_PATH = "organizations/{org_id}/wireless/radio/statuses/byDevice"
-RF_ASSIGNMENTS_PATH = "organizations/{org_id}/wireless/rfProfiles/assignments/byDevice"
+RADIO_STATUSES_PATH = "organizations/{org_id}/" + STATUSES_PATH
+RADIO_OVERRIDES_PATH = "organizations/{org_id}/" + OVERRIDES_PATH
+RF_ASSIGNMENTS_PATH = "organizations/{org_id}/" + _RF_ASSIGNMENTS_PATH
+NETWORK_RF_PROFILES_PATH = "networks/{network_id}/" + RF_PROFILES_PATH
+SSIDS_PATH = "networks/{network_id}/wireless/ssids"
 AP_STATUS_PATH = "devices/{serial}/wireless/status"
 AP_RADIO_SETTINGS_PATH = "devices/{serial}/wireless/radio/settings"
+AP_RADIO_OVERRIDES_PATH = "devices/{serial}/wireless/radio/overrides"
 PER_PAGE = 1000
-BANDS = ("2.4", "5", "6")
 _BAND_ORDER = {band: i for i, band in enumerate(BANDS)}
 # Radio settings keys per band.
 _SETTINGS_KEYS = {"twoFourGhzSettings": "2.4", "fiveGhzSettings": "5", "sixGhzSettings": "6"}
@@ -100,41 +141,40 @@ class FloorImageFetchError(RuntimeError):
     """The floor plan image could not be downloaded or is not an image."""
 
 
+def _certificate_refused(exc: BaseException) -> bool:
+    """Whether a failed connect was the TLS certificate check: the error
+    ``httpx`` raises wraps the ``ssl`` one."""
+    seen: set[int] = set()
+    cause: BaseException | None = exc
+    while cause is not None and id(cause) not in seen:
+        if isinstance(cause, ssl.SSLCertVerificationError):
+            return True
+        seen.add(id(cause))
+        cause = cause.__cause__ or cause.__context__
+    return False
+
+
+def _connect_failure(exc: httpx.ConnectError, host: str, port: int) -> str:
+    """Why the image host was not reached, naming the host: the Dashboard
+    API answering proves nothing about it, and an administrator needs the
+    name to allow it. The exception's own text is not shown."""
+    if _certificate_refused(exc):
+        return (
+            f"this server does not trust the certificate of the image host {host}: "
+            "a firewall or proxy that inspects HTTPS re-signs it; exempt the host or trust its certificate authority"
+        )
+    return (
+        f"this server could not connect to the image host {host} on port {port} "
+        f"({type(exc).__name__}): allow outbound HTTPS to it"
+    )
+
+
 # ── Parsing ───────────────────────────────────────────────────────────────────
-
-
-def number(value: Any) -> float | None:
-    """A finite number from ``18``, ``18.5``, ``"18 dBm"`` or ``"80 MHz"``;
-    ``None`` otherwise."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float):
-        result = float(value)
-    elif isinstance(value, str):
-        match = re.match(r"\s*(-?\d+(?:\.\d+)?)", value)
-        if not match:
-            return None
-        result = float(match.group(1))
-    else:
-        return None
-    return result if math.isfinite(result) else None
 
 
 def _int(value: Any) -> int | None:
     result = number(value)
     return int(result) if result is not None and result == int(result) else None
-
-
-def band_key(value: Any) -> str | None:
-    """``"2.4"``, ``"5"`` or ``"6"`` from ``"2.4 GHz"``, ``"5"``, ``5``,
-    ``"6 GHz"`` and the like; ``None`` for anything else."""
-    result = number(value)
-    if result is None:
-        return None
-    for band in BANDS:
-        if abs(result - float(band)) < 0.05:
-            return band
-    return None
 
 
 def _radio(band: str, enabled: bool, channel: Any, width: Any, power: Any) -> dict[str, Any]:
@@ -202,6 +242,49 @@ def parse_radio_statuses(items: Any) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def apply_radio_overrides(
+    radios: dict[str, list[dict[str, Any]]],
+    off: dict[str, frozenset[str]],
+    profile_off: dict[str, frozenset[str]] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """The radio readings with the bands turned off on an AP
+    (``parse_radio_overrides``) or by its RF profile (``profile_off``,
+    ``profiles_bands_off``) as off: a read radio of such a band keeps its
+    channel, width and power and is not enabled. It is marked ``set_off``
+    and ``profile_off`` after what turned it off. A band turned off on the
+    AP that the reading lacks is added, off; one the profile turns off is
+    not (the AP may have no radio for it). Only APs with a reading are
+    returned."""
+    out: dict[str, list[dict[str, Any]]] = {}
+    for serial, found in radios.items():
+        by_mark = {"set_off": off.get(serial, frozenset()), "profile_off": (profile_off or {}).get(serial, frozenset())}
+        read = {r.get("band") for r in found}
+        rows = [*found, *(_radio(band, False, None, None, None) for band in by_mark["set_off"] - read)]
+        marked = [(r, {mark: True for mark, bands in by_mark.items() if r.get("band") in bands}) for r in rows]
+        out[serial] = _sorted_radios({**r, "enabled": False, **marks} if marks else r for r, marks in marked)
+    return out
+
+
+# The mark of a radio that was turned off -> the key of ``read_network``'s
+# result with the APs no read could say it of.
+UNREAD_KEYS = {"set_off": "overrides_unread", "profile_off": "profiles_unread"}
+
+
+def keep_set_off(
+    observed: list[dict[str, Any]],
+    previous: Iterable[dict[str, Any]] | None,
+    marks: Iterable[str] = ("set_off",),
+) -> list[dict[str, Any]]:
+    """A reading of an AP whose overrides (``set_off`` in ``marks``) or RF
+    profile (``profile_off``) were not read, with the bands the reading
+    before it (``previous``) knew to be turned off there still off."""
+    before = list(previous or [])
+    off = {mark: frozenset(str(r.get("band")) for r in before if r.get(mark)) for mark in marks}
+    return apply_radio_overrides(
+        {"": observed}, {"": off.get("set_off", frozenset())}, {"": off.get("profile_off", frozenset())}
+    )[""]
+
+
 def parse_radio_settings(body: Any) -> dict[str, Any]:
     """``{"rf_profile_id", "radios"}`` from ``GET /devices/{serial}/wireless/radio/settings``.
     A radio's ``channel`` / ``width_mhz`` / ``power_dbm`` is ``None`` and
@@ -235,26 +318,9 @@ def parse_rf_profile_assignments(pages: Any) -> dict[str, str]:
     return out
 
 
-def _rows(value: Any) -> list[dict]:
-    """Rows of a list response: rows themselves, or pages wrapping them in ``items``."""
-    if isinstance(value, dict):
-        value = value.get("items") if isinstance(value.get("items"), list) else [value]
-    rows: list[dict] = []
-    for item in value if isinstance(value, list) else []:
-        if isinstance(item, dict) and isinstance(item.get("items"), list):
-            rows.extend(r for r in item["items"] if isinstance(r, dict))
-        elif isinstance(item, dict):
-            rows.append(item)
-    return rows
-
-
 def _obj(value: Any) -> dict[str, Any]:
     """``value`` when it is an object, else an empty one."""
     return value if isinstance(value, dict) else {}
-
-
-def _serial(value: Any) -> str:
-    return str(value or "").strip().upper()
 
 
 def _text(value: Any) -> str:
@@ -313,12 +379,15 @@ def _device(raw: dict) -> dict[str, Any]:
 
 def network_data(raw: dict[str, Any], network_id: str) -> dict[str, Any]:
     """The import's view of one network from its raw reads (``network``,
-    ``floor_plans``, ``devices``, and with radios ``radio_statuses`` /
-    ``rf_profile_assignments``): ``name``, ``floor_plans`` (normalized, by
-    floor number then name), ``aps`` (the network's access points by
+    ``floor_plans``, ``devices``, and with radios ``radio_statuses``,
+    ``radio_overrides``, ``rf_profile_assignments``, ``rf_profiles`` and
+    ``ssids``): ``name``,
+    ``floor_plans`` (normalized, by floor number then name), ``aps`` (the
+    network's access points by
     name, with the map position of the organization device list, else of
     the floor plan), ``floor_of`` (serial -> floor plan id), ``radios``
-    (serial -> radios) and ``rf_profiles`` (serial -> profile)."""
+    (serial -> radios, a band turned off on the AP or by its RF profile
+    off) and ``rf_profiles`` (serial -> profile)."""
     network = _obj(raw.get("network"))
     plans = [p for p in (normalize_floor_plan(r) for r in raw.get("floor_plans") or []) if p]
     plans.sort(key=lambda p: (p["floor_number"], p["name"].lower()))
@@ -352,7 +421,13 @@ def network_data(raw: dict[str, Any], network_id: str) -> dict[str, Any]:
         "floor_plans": plans,
         "aps": sorted(aps.values(), key=lambda a: (a["name"].lower(), a["serial"])),
         "floor_of": floor_of,
-        "radios": parse_radio_statuses(raw.get("radio_statuses")) if raw.get("radio_statuses") is not None else {},
+        "radios": apply_radio_overrides(
+            parse_radio_statuses(raw.get("radio_statuses")) if raw.get("radio_statuses") is not None else {},
+            parse_radio_overrides(raw.get("radio_overrides")),
+            profiles_bands_off(
+                parse_rf_profile_ids(raw.get("rf_profile_assignments")), raw.get("rf_profiles"), raw.get("ssids")
+            ),
+        ),
         "rf_profiles": parse_rf_profile_assignments(raw.get("rf_profile_assignments")),
     }
 
@@ -390,8 +465,8 @@ async def read_network(
     per_ap_fallback: bool = True,
     progress: ProgressFn | None = None,
 ) -> dict[str, Any]:
-    """Read one network for the import (``network_data`` plus ``warnings``
-    and ``radios_read``). The network, its floor plans and its devices are
+    """Read one network for the import (``network_data`` plus ``warnings``,
+    ``radios_read``, ``overrides_unread`` and ``profiles_unread``). The network, its floor plans and its devices are
     required (``MerakiApiError`` when refused); radio reads add warnings.
     ``per_ap_fallback`` False: no per-AP call (see the module docstring)."""
 
@@ -413,6 +488,8 @@ async def read_network(
     data = network_data(raw, network_id)
     data["warnings"] = []
     data["radios_read"] = 0
+    data["overrides_unread"] = set()
+    data["profiles_unread"] = set()
     if read_radios and data["aps"]:
         await _read_radios(client, org_id, network_id, data, report, per_ap_fallback=per_ap_fallback)
     return data
@@ -436,14 +513,32 @@ async def _read_radios(
         )
     except MerakiApiError:
         radios = None  # the beta endpoint is not open to this organization: read per AP
+    profiles: dict[str, str] | None
+    profile_ids: dict[str, str] = {}
     try:
-        profiles: dict[str, str] | None = parse_rf_profile_assignments(
-            await client.get_all(RF_ASSIGNMENTS_PATH.format(org_id=org_id), params=scope, per_page=PER_PAGE)
-        )
+        assignments = await client.get_all(RF_ASSIGNMENTS_PATH.format(org_id=org_id), params=scope, per_page=PER_PAGE)
+        profiles, profile_ids = parse_rf_profile_assignments(assignments), parse_rf_profile_ids(assignments)
     except MerakiApiError:
         profiles = None
+    off: dict[str, frozenset[str]] = {}
+    overrides_refused: MerakiApiError | None = None
+    try:
+        off = parse_radio_overrides(
+            await client.get_all(RADIO_OVERRIDES_PATH.format(org_id=org_id), params=scope, per_page=OVERRIDES_PER_PAGE)
+        )
+    except MerakiApiError as exc:
+        overrides_refused = exc
     if not per_ap_fallback:
-        data["radios"] = radios or {}
+        if overrides_refused is not None:
+            data["overrides_unread"] = {ap["serial"] for ap in aps}
+            data["warnings"].append(
+                f"The radios set to Off in Meraki were not read ({_http_reason(overrides_refused)}): one last read as "
+                "off stays off, another may show as on; a manual Sync reads each access point"
+            )
+        if profiles is None:
+            data["profiles_unread"] = {ap["serial"] for ap in aps}
+        profile_off = await _read_profiles_off(client, network_id, profile_ids, radios or {}, data)
+        data["radios"] = apply_radio_overrides(radios or {}, off, profile_off)
         data["rf_profiles"] = profiles or {}
         data["radios_read"] = sum(1 for ap in aps if ap["serial"] in data["radios"])
         refused = [what for what, got in (("radio status", radios), ("RF profile", profiles)) if got is None]
@@ -454,7 +549,12 @@ async def _read_radios(
         return
     status_failures: list[tuple[str, str]] = []
     settings_failures: list[tuple[str, str]] = []
-    per_ap = [ap for ap in aps if radios is None or ap["serial"] not in radios or profiles is None]
+    override_failures: list[tuple[str, str]] = []
+    per_ap = [
+        ap
+        for ap in aps
+        if radios is None or ap["serial"] not in radios or profiles is None or overrides_refused is not None
+    ]
     done = 0
     report("reading radios", done, len(per_ap))
     found_radios: dict[str, list[dict]] = dict(radios or {})
@@ -468,23 +568,69 @@ async def _read_radios(
                 found_radios[serial] = parse_wireless_status(await client.get(AP_STATUS_PATH.format(serial=serial)))
             except MerakiApiError as exc:
                 status_failures.append((ap["name"], _http_reason(exc)))
+        # Without a reading there is no radio to turn off.
+        if overrides_refused is not None and serial in found_radios:
+            try:
+                body = await client.get(AP_RADIO_OVERRIDES_PATH.format(serial=serial))
+                off.update(parse_radio_overrides([{**_obj(body), "serial": serial}]))
+            except MerakiApiError as exc:
+                data["overrides_unread"].add(serial)
+                override_failures.append((ap["name"], _http_reason(exc)))
         if profiles is None:
             try:
                 settings = parse_radio_settings(await client.get(AP_RADIO_SETTINGS_PATH.format(serial=serial)))
                 if settings["rf_profile_id"]:
-                    found_profiles[serial] = settings["rf_profile_id"]
+                    found_profiles[serial] = profile_ids[serial] = settings["rf_profile_id"]
             except MerakiApiError as exc:
+                data["profiles_unread"].add(serial)
                 settings_failures.append((ap["name"], _http_reason(exc)))
         done += 1
         report("reading radios", done, len(per_ap))
 
     # The client paces and caps the calls; every AP is one task.
     await asyncio.gather(*(one(ap) for ap in per_ap))
-    data["radios"] = found_radios
+    profile_off = await _read_profiles_off(client, network_id, profile_ids, found_radios, data)
+    data["radios"] = apply_radio_overrides(found_radios, off, profile_off)
     data["rf_profiles"] = found_profiles
     data["radios_read"] = sum(1 for ap in aps if ap["serial"] in found_radios)
     data["warnings"].extend(grouped_warnings("Radio status", status_failures))
     data["warnings"].extend(grouped_warnings("RF profile", settings_failures))
+    data["warnings"].extend(
+        f"{warning}; a radio set to Off in Meraki may show as on there"
+        for warning in grouped_warnings("Radios set to Off", override_failures)
+    )
+
+
+async def _read_profiles_off(
+    client: MerakiClient,
+    network_id: str,
+    profile_ids: dict[str, str],
+    radios: dict[str, list[dict]],
+    data: dict[str, Any],
+) -> dict[str, frozenset[str]]:
+    """``{serial: bands its RF profile turns off}`` of the network's APs
+    that have a reading (``radios``) and an RF profile (``profile_ids``):
+    one call for the profiles, one more for the SSIDs when a profile in use
+    picks the bands per SSID. Refused: a warning, and the APs go to
+    ``data["profiles_unread"]``."""
+    on_profile = {serial: ident for serial, ident in profile_ids.items() if serial in radios}
+    if not on_profile:
+        return {}
+    ssids: Any = None
+    try:
+        listed = await client.get(NETWORK_RF_PROFILES_PATH.format(network_id=network_id), params=RF_PROFILES_PARAMS)
+        used = set(on_profile.values())
+        profiles = [p for p in _rows(listed) if str(p.get("id") or "") in used]
+        if any(chooses_bands_per_ssid(p) for p in profiles):
+            ssids = await client.get(SSIDS_PATH.format(network_id=network_id))
+    except MerakiApiError as exc:
+        data["profiles_unread"].update(on_profile)
+        data["warnings"].append(
+            f"The bands the RF profiles turn off were not read ({_http_reason(exc)}): one last read as off stays off, "
+            "another may show as on"
+        )
+        return {}
+    return profiles_bands_off(on_profile, profiles, ssids)
 
 
 # ── Floor plan image ──────────────────────────────────────────────────────────
@@ -502,6 +648,11 @@ async def fetch_floor_image(
     parts = urlsplit(url or "")
     if parts.scheme != "https" or not parts.hostname:
         raise FloorImageFetchError("the floor plan image link is not an https URL")
+    host = parts.hostname
+    try:
+        port = parts.port or 443
+    except ValueError as exc:
+        raise FloorImageFetchError("the floor plan image link has no usable port") from exc
     try:
         response = await send_request(
             "GET",
@@ -517,7 +668,9 @@ async def fetch_floor_image(
     except ResponseTooLargeError as exc:
         raise FloorImageFetchError(f"the image is larger than {max_bytes // (1024 * 1024)} MB") from exc
     except httpx.TimeoutException as exc:
-        raise FloorImageFetchError("the image host did not answer in time") from exc
+        raise FloorImageFetchError(f"the image host {host} did not answer in time") from exc
+    except httpx.ConnectError as exc:
+        raise FloorImageFetchError(_connect_failure(exc, host, port)) from exc
     except httpx.HTTPError as exc:
         raise FloorImageFetchError(f"the download failed ({type(exc).__name__})") from exc
     if response.status_code != 200:

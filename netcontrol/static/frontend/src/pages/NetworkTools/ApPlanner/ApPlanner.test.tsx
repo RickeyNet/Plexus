@@ -177,6 +177,21 @@ describe('ApPlanner', () => {
     expect(html).toContain('Level 1 (3 APs)');
   });
 
+  it('tells a radio that is off from one on an automatic channel', () => {
+    const radio = { band: '5' as const, enabled: true, channel: null, width_mhz: null, power_dbm: null };
+    state.aps = [
+      ap(1, 'AP-Auto-01', 0.25, { radios: [radio] }),
+      ap(2, 'AP-Off-02', 0.5, { radios: [{ ...radio, enabled: false, channel: 36 }] }),
+      ap(3, 'AP-Unset-03', 0.75, { radios: [] }),
+    ];
+    const html = render();
+    expect(html).toContain('aria-label="AP-Auto-01, Online"');
+    expect(html).toContain('aria-label="AP-Off-02, Online, 5 GHz off"');
+    expect(html).toContain('aria-label="AP-Unset-03, Online"');
+    expect(html.match(/ap-icon-channel/g)).toHaveLength(1);
+    expect(html).toContain('<span class="ap-icon-channel is-off" aria-hidden="true">off</span>');
+  });
+
   it('opens the editor of the AP named in the URL', () => {
     const html = render('?site=1&floor=3&ap=1');
     expect(html).toContain('aria-label="AP editor"');

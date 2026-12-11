@@ -910,7 +910,7 @@ not inventory hosts: each is listed under its controller.
 |---|---|---|
 | Cisco AireOS WLC, Catalyst 9800 (IOS XE) | SNMP, in the poll of the controller host, every **Wireless read interval** (15 minutes by default) | AIRESPACE-WIRELESS-MIB `bsnAPTable`: `bsnAPName`, `bsnAPOperationStatus` (associated / disassociating / downloading), `bsnAPAdminStatus`, and on an inventory read `bsnAPModel`, `bsnAPSerialNumber`, `bsnAPLocation`; `bsnAPIfTable`: `bsnAPIfType` (band), `bsnAPIfPhyChannelNumber`, `bsnAPIfOperStatus` (radio on or off); `bsnAPIfLoadParametersTable`: `bsnAPIfLoadChannelUtilization`, `bsnAPIfLoadNumOfClients` per radio; CISCO-LWAPP-AP-MIB `cLLwappUpTime` (time since the AP joined) |
 | ArubaOS mobility controller | SNMP, the same way | WLSX-WLAN-MIB `wlsxWlanAPTable`: `wlanAPName`, `wlanAPStatus` (up / down), `wlanAPUpTime`, and on an inventory read `wlanAPModelName`, `wlanAPSerialNumber`, `wlanAPLocation`; `wlsxWlanRadioTable`: `wlanAPRadioType` (band), `wlanAPRadioChannel`, `wlanAPRadioUtilization`, `wlanAPRadioNumAssociatedClients` |
-| Meraki MR | The Meraki collection, four organization calls and one per network with an RF profile in use (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour, the bands set to **Off** on the AP or turned off by its RF profile |
+| Meraki MR | The Meraki collection, five organization calls and one per network with an RF profile in use (see [Meraki access points](meraki-topology.md#wireless-access-points)) | The device status, the clients online now, the channel utilization of each band over the last hour, the bands set to **Off** on the AP, turned off by its RF profile or down by their radio status |
 
 **Which hosts are asked.** A host whose category is `wlc`, whose device
 type is `cisco_wlc`, `cisco_wlc_ssh`, `cisco_xe` or `aruba_os`, or that
@@ -941,7 +941,7 @@ has no utilization: the value its source may still report is left out of
 |---|---|
 | Cisco | `bsnAPIfOperStatus` is down: an operator disabled the radio or its band, or it is not running |
 | ArubaOS | its channel is 0. `wlsxWlanRadioTable` has no status column, so a radio turned off that keeps a channel shows as before |
-| Meraki | a person set it to **Off** for that AP (**Wireless > Radio settings**), or the AP's RF profile turns its band off: the profile's band selection leaves the band out, for all SSIDs or for every enabled SSID, or the profile's radios do not transmit. The built-in profiles turn none off |
+| Meraki | a person set it to **Off** for that AP (**Wireless > Radio settings**), or the AP's RF profile turns its band off: the profile's band selection leaves the band out, for all SSIDs or for every enabled SSID, or the profile's radios do not transmit (the built-in profiles turn none off); or Meraki reports the radio down: disabled, switched off by its radio management, failed, or with no SSID to broadcast. That status is a beta read: without early API access, such a radio shows as before |
 
 When the source does not say (a controller that does not answer
 `bsnAPIfOperStatus`, a refused Meraki call), the radio shows as before.

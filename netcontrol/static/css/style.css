@@ -6434,6 +6434,14 @@ code {
     text-align: center;
 }
 
+/* The band's radio is off: plain, so it does not read as a channel. The
+   outline takes no room, so the badge stays the size of a channel's. */
+.ap-icon-channel.is-off {
+    background: var(--card-bg);
+    color: var(--text);
+    box-shadow: 0 0 0 1px var(--text-muted);
+}
+
 .ap-icon-lock {
     position: absolute;
     top: 1.125rem;

@@ -34,7 +34,7 @@ import {
   NO_PLANNED_CHANNELS,
   paintCoverage,
 } from './planning';
-import { BAND_LABELS, radioFor } from './radios';
+import { BAND_LABELS, radioMark } from './radios';
 
 // The page is white with dark ink whatever the app theme, so a printed or
 // shared map reads the same everywhere: fixed colors on purpose, not tokens.
@@ -215,10 +215,11 @@ export function mapSheet(input: MapInput): MapSheet {
         : 'No scale set: only APs on the same channel are flagged as conflicts.',
     );
     notes.push(`${countLabel(sheet.conflicts.length, 'conflict', 'conflicts')} on ${bandLabel}. The ring is the AP's status.`);
+    if (aps.some((ap) => isPlaced(ap) && radioMark(ap.radios, band).off)) notes.push(`"off" by an AP: its planned ${bandLabel} radio is off.`);
     sheet.legendNote = notes.join(' ');
   } else {
     sheet.legend = STATUS_LEGEND.map(([status, label]) => ({ kind: 'ring', color: palette.status(status), label }));
-    sheet.legendNote = `The number by an AP is its planned ${bandLabel} channel; an AP on an automatic channel has none.`;
+    sheet.legendNote = `The number by an AP is its planned ${bandLabel} channel, "off" a radio that is off; an AP on an automatic channel has neither.`;
   }
   return sheet;
 }
@@ -498,9 +499,7 @@ export function drawMap(
 
   // Dots first, then badges, then names, so no dot hides a name.
   const markers = input.aps.filter(isPlaced).map((ap) => {
-    const radio = radioFor(ap.radios, input.band);
-    const channel = radio?.enabled ? radio.channel : null;
-    return { ap, pos: at(ap), channel };
+    return { ap, pos: at(ap), ...radioMark(ap.radios, input.band) };
   });
   for (const { ap, pos, channel } of markers) {
     circle(ctx, pos.x, pos.y, m.radius);
@@ -513,15 +512,20 @@ export function drawMap(
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.font = font(m.badgePx, true);
-  for (const { pos, channel } of markers) {
-    if (channel == null) continue;
-    const text = String(channel);
+  for (const { pos, channel, off } of markers) {
+    if (channel == null && !off) continue;
+    const text = off ? 'off' : String(channel);
     const w = Math.max(m.badgeHeight, ctx.measureText(text).width + m.badgeHeight * 0.6);
     const box = { x: pos.x + m.radius * 0.55, y: pos.y - m.radius * 1.55, w, h: m.badgeHeight };
     pill(ctx, box);
-    ctx.fillStyle = palette.badge;
+    ctx.fillStyle = off ? PAGE_COLOR : palette.badge;
     ctx.fill();
-    ctx.fillStyle = palette.badgeText;
+    if (off) {
+      ctx.lineWidth = Math.max(1, Math.round(layout.rule / 2));
+      ctx.strokeStyle = MUTED_INK_COLOR;
+      ctx.stroke();
+    }
+    ctx.fillStyle = off ? INK_COLOR : palette.badgeText;
     ctx.fillText(text, box.x + box.w / 2, box.y + box.h / 2);
   }
   ctx.font = font(m.labelPx, false);
