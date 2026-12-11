@@ -13,11 +13,13 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+from types import SimpleNamespace
 
 import netcontrol.routes.compliance as compliance_module
 import netcontrol.routes.compliance_remediation as remediation_module
 import pytest
 import routes.database as db_module
+from routes.builtin_compliance_profiles import BUILTIN_PROFILES
 
 from mcp_helpers import CsrfClient, admin_client, user_client
 
@@ -65,6 +67,26 @@ async def _scan(profile_id: int, host_id: int, failing: set[str]) -> int:
         failed_rules=len(failing),
         findings=_findings(failing),
     )
+
+
+async def _fail_rule(profile_id: int, host_id: int, rule_name: str) -> int:
+    """A scan result of one rule, which the host fails."""
+    return await db_module.create_compliance_scan_result(
+        assignment_id=None,
+        profile_id=profile_id,
+        host_id=host_id,
+        status="non-compliant",
+        total_rules=1,
+        passed_rules=0,
+        failed_rules=1,
+        findings=json.dumps([{"name": rule_name, "passed": False, "detail": "Missing"}]),
+    )
+
+
+async def _one_rule_profile(host_id: int, rule: dict) -> tuple[int, int]:
+    """A profile of one rule and a scan result of ``host_id`` that fails it."""
+    profile_id = await db_module.create_compliance_profile("one-rule-profile", rules=json.dumps([rule]))
+    return profile_id, await _fail_rule(profile_id, host_id, rule["name"])
 
 
 async def _seed() -> dict:
@@ -353,3 +375,152 @@ def test_single_push_failure_is_generic(env, monkeypatch):
     resp = env["api"].post(SINGLE, json=body)
     assert resp.status_code == 500 and "secret-detail" not in resp.text
     assert any("error=RuntimeError" in e["detail"] for e in _audit("remediate.failed"))
+
+
+# ── Fixes for every VTY block ────────────────────────────────────────────
+
+
+VTY_RULE = "No Telnet on VTY lines"
+VTY_FIX = ["line vty 0 4", "transport input ssh", "line vty 5 15", "transport input ssh"]
+VTY_CONFIG = (
+    "hostname fix-a1\nline vty 0 4\n transport input ssh\nline vty 5 15\n transport input ssh\n"
+    "line vty 16 31\n transport input telnet\n"
+)
+VTY_PUSHED = [*VTY_FIX, "line vty 16 31", "transport input ssh"]
+
+
+def _vty_fix(env: dict, monkeypatch, config: str | None) -> tuple[int, dict]:
+    """A profile with the built-in VTY rule, failed by fix-a1, whose device
+    has ``config`` (None: unreadable); the profile id and a push request."""
+
+    async def fake_config(*_a, **_kw):
+        if config is None:
+            raise RuntimeError("unreachable")
+        return SimpleNamespace(config_text=config)
+
+    monkeypatch.setattr(remediation_module, "get_device_config", fake_config)
+    rule = next(r for p in BUILTIN_PROFILES for r in p[3] if r["name"] == VTY_RULE)
+    profile_id, result_id = asyncio.run(_one_rule_profile(env["hosts"]["a1"], rule))
+    return profile_id, {
+        "result_id": result_id,
+        "rule_name": VTY_RULE,
+        "credential_id": env["cred"],
+        "dry_run": False,
+    }
+
+
+def test_vty_fix_reaches_blocks_above_line_15(env, monkeypatch):
+    profile_id, body = _vty_fix(env, monkeypatch, VTY_CONFIG)
+    resp = env["api"].post(SINGLE, json=body)
+    assert resp.status_code == 200, resp.text
+    assert env["pushes"].pop()["commands"] == VTY_PUSHED == resp.json()["commands"]
+    applied = _audit("remediate.applied")
+    assert any("commands=6" in e["detail"] and "edited=false" in e["detail"] for e in applied)
+
+    asyncio.run(_fail_rule(profile_id, env["hosts"]["a1"], VTY_RULE))  # the re-scan recorded another profile's rules
+    started = _bulk(env["api"], {**env, "profile_id": profile_id}, ["a1"], rule_name=VTY_RULE, acknowledge_risk=True)
+    assert started.status_code == 202, started.text
+    _wait(env["api"], started.json()["job_id"])
+    assert env["pushes"].pop()["commands"] == VTY_PUSHED
+
+
+def test_vty_fix_preview_lists_the_blocks_of_the_latest_backup(env, monkeypatch):
+    _profile_id, body = _vty_fix(env, monkeypatch, None)
+    preview = env["api"].post(SINGLE, json={**body, "dry_run": True}).json()
+    assert preview["commands"] == ["line vty 0 4", "transport input ssh"]  # fix-a1's backup has one block
+    assert env["pushes"] == []
+
+
+def test_vty_fix_commands_of_each_host_are_listed(env, monkeypatch):
+    profile_id, body = _vty_fix(env, monkeypatch, None)
+    b1 = env["hosts"]["b1"]
+    b1_result = asyncio.run(_fail_rule(profile_id, b1, VTY_RULE))
+    listed = env["api"].get(HOSTS, params={"profile_id": profile_id, "rule_name": VTY_RULE}).json()
+    own = ["line vty 0 4", "transport input ssh"]
+    assert listed["commands_per_host"] is True
+    # fix-a1's backup has one block; fix-b1 has no backup.
+    assert {h["hostname"]: h["commands"] for h in listed["hosts"]} == {"fix-a1": own, "fix-b1": None}
+    assert listed["rule"]["remediation"] == VTY_FIX
+
+    def result(result_id: int) -> dict:
+        resp = env["api"].get(f"/api/compliance/results/{result_id}")
+        assert resp.status_code == 200, resp.text
+        return resp.json()["host_commands"]
+
+    assert result(body["result_id"]) == {VTY_RULE: own}
+    assert result(b1_result) == {VTY_RULE: None}
+    # No other fix depends on the host.
+    assert result(env["results"]["a1"]) == {}
+    other = env["api"].get(HOSTS, params={"profile_id": env["profile_id"], "rule_name": "VTY ssh"}).json()
+    assert other["commands_per_host"] is False and all(h["commands"] is None for h in other["hosts"])
+
+
+def test_edited_vty_fix_is_pushed_as_typed(env, monkeypatch):
+    _profile_id, body = _vty_fix(env, monkeypatch, None)
+    commands = ["line vty 0 15", "transport input ssh"]
+    resp = env["api"].post(SINGLE, json={**body, "commands": commands})
+    assert resp.status_code == 200, resp.text
+    assert env["pushes"][0]["commands"] == commands
+
+
+def test_vty_fix_is_refused_when_the_config_cannot_be_read(env, monkeypatch):
+    _profile_id, body = _vty_fix(env, monkeypatch, None)
+    resp = env["api"].post(SINGLE, json=body)
+    assert resp.status_code == 400 and "could not be read" in resp.text
+    assert env["pushes"] == []
+
+
+# ── Fixes that do not suit the host ──────────────────────────────────────
+
+
+OSPF_RULE = "No default OSPF passive interface"
+
+
+async def _ospf_profile(host_id: int) -> tuple[int, int]:
+    rule = {
+        "name": OSPF_RULE,
+        "type": "regex_match",
+        "pattern": next(r["pattern"] for p in BUILTIN_PROFILES for r in p[3] if r["name"] == OSPF_RULE),
+        "remediation": ["router ospf 1", "passive-interface default"],
+    }
+    return await _one_rule_profile(host_id, rule)
+
+
+def _fix_ospf(env: dict, monkeypatch, config: str | None):
+    async def fake_config(*_a, **_kw):
+        if config is None:
+            raise RuntimeError("unreachable")
+        return SimpleNamespace(config_text=config)
+
+    monkeypatch.setattr(remediation_module, "get_device_config", fake_config)
+    host_id = env["hosts"]["a1"]
+    profile_id, result_id = asyncio.run(_ospf_profile(host_id))
+    return profile_id, env["api"].post(
+        SINGLE,
+        json={"result_id": result_id, "rule_name": OSPF_RULE, "credential_id": env["cred"], "dry_run": False},
+    )
+
+
+@pytest.mark.parametrize(
+    ("config", "reason"),
+    [
+        ("hostname fix-a1\n", "only checked when OSPF is configured"),
+        ("hostname fix-a1\nrouter ospf 10\n", "The host has no 'router ospf 1'"),
+        (None, "could not be read"),
+    ],
+)
+def test_ospf_fix_is_refused_where_it_would_start_ospf(env, monkeypatch, config, reason):
+    profile_id, resp = _fix_ospf(env, monkeypatch, config)
+    assert resp.status_code == 400 and reason in resp.text, resp.text
+    started = _bulk(env["api"], {**env, "profile_id": profile_id}, ["a1"], rule_name=OSPF_RULE, acknowledge_risk=True)
+    assert started.status_code == 202, started.text
+    row = _wait(env["api"], started.json()["job_id"])["result"]["results"][0]
+    assert row["outcome"] == "skipped" and reason in row["error"]
+    assert env["pushes"] == []
+    assert _audit("remediate.skipped")
+
+
+def test_ospf_fix_is_pushed_where_the_process_runs(env, monkeypatch):
+    _profile_id, resp = _fix_ospf(env, monkeypatch, "router ospf 1\n network 192.0.2.0 0.0.0.255 area 0\n")
+    assert resp.status_code == 200, resp.text
+    assert env["pushes"][0]["commands"] == ["router ospf 1", "passive-interface default"]

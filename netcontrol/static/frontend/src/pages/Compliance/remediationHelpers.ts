@@ -43,6 +43,32 @@ export function commandsEdited(original: readonly string[], edited: readonly str
   return base.length !== edited.length || base.some((line, i) => line !== edited[i]);
 }
 
+/** Hosts a fix pushes the same commands to; null commands: not known before the push. */
+export interface CommandGroup {
+  hostnames: string[];
+  commands: string[] | null;
+}
+
+/** Hosts grouped by the commands the fix pushes to them, in the order given. */
+export function groupHostCommands(
+  hosts: readonly { hostname: string; commands: string[] | null }[],
+): CommandGroup[] {
+  const groups = new Map<string, CommandGroup>();
+  for (const { hostname, commands } of hosts) {
+    const key = JSON.stringify(commands);
+    const group = groups.get(key);
+    if (group) group.hostnames.push(hostname);
+    else groups.set(key, { hostnames: [hostname], commands });
+  }
+  return [...groups.values()];
+}
+
+/** "a, b and 3 more": the first names of a long list. */
+export function nameList(names: readonly string[], max = 20): string {
+  const shown = names.slice(0, max).join(', ');
+  return names.length > max ? `${shown} and ${names.length - max} more` : shown;
+}
+
 // Mirrors netcontrol/compliance_guidance.py: documentation addresses, example
 // domains and <placeholder> tokens must not reach a device unedited.
 const PLACEHOLDER_RE =

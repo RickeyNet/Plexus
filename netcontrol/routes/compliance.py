@@ -15,7 +15,8 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
-from collections.abc import Callable
+import re
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 
 import routes.database as db
@@ -26,7 +27,14 @@ from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
-from netcontrol.compliance_guidance import parse_rules, rules_with_guidance, validate_remediation_fields
+from netcontrol.compliance_guidance import (
+    commands_for_every_vty,
+    every_vty_settings,
+    parse_rules,
+    rule_condition,
+    rules_with_guidance,
+    validate_remediation_fields,
+)
 from netcontrol.compliance_report import (
     build_report as build_compliance_report,
     export_filename,
@@ -35,6 +43,7 @@ from netcontrol.compliance_report import (
     report_workbook as compliance_report_workbook,
 )
 from netcontrol.integrations.meraki.compliance import is_meraki_rule
+from netcontrol.integrations.pathtrace.ios_config import blocks
 from netcontrol.object_scope import (
     group_filter,
     request_scope,
@@ -47,7 +56,7 @@ from netcontrol.object_scope import (
     scoped,
 )
 from netcontrol.routes import background_jobs
-from netcontrol.routes.config_visibility import mask_config_text
+from netcontrol.routes.config_visibility import mask_config_text, mask_lines
 from netcontrol.routes.device_config import ON_DEMAND_MAX_AGE_SECONDS, get_device_config
 from netcontrol.routes.meraki_compliance import (
     run_due_assignments as _run_due_meraki_assignments,
@@ -134,7 +143,14 @@ class ComplianceAssignmentScanBulkRequest(BaseModel):
 
 
 def _config_has_directive(config_text: str, pattern: str) -> bool:
-    """Line-anchored presence test for a config directive.
+    """Whether a line of the config holds a directive (``_directive_sections``)."""
+    return any(True for _ in _directive_sections(config_text, pattern))
+
+
+def _directive_sections(config_text: str, pattern: str) -> Iterator[str]:
+    """Line-anchored presence test for a config directive: for each line
+    that holds it, the header of the section the line is in ("" when it is
+    in none).
 
     A naive substring check is wrong because a disabled feature still contains
     the bare directive text: ``"service password-encryption" in
@@ -146,20 +162,73 @@ def _config_has_directive(config_text: str, pattern: str) -> bool:
     """
     pat = pattern.strip().lower()
     if not pat:
-        return False
+        return
     pat_is_negation = pat.startswith("no ")
+    header = ""
     for raw in config_text.splitlines():
         line = raw.strip().lower()
-        if not line or pat not in line:
+        if not line:
             continue
-        if pat_is_negation:
-            return True
-        if line.startswith("no "):
+        nested = raw[0] in " \t"
+        if not nested and not line.startswith("!"):
+            header = raw.strip()
+        if pat not in line:
+            continue
+        if line.startswith("no ") and not pat_is_negation:
             # Feature explicitly disabled — the "no ..." line contains the bare
             # directive but must not count as present.
             continue
-        return True
-    return False
+        yield header if nested else ""
+
+
+# How many failing sections a finding names, and how much of each header.
+_NAMED_SECTIONS = 5
+_SECTION_NAME_CHARS = 80
+
+
+def _in_sections(headers: Iterable[str]) -> str:
+    """Where a rule fails, for its finding: `` in line vty 0 4, line vty 5
+    15``, the first few of many, secrets masked; "" without a header."""
+    names: list[str] = []
+    more = ""
+    for header in headers:
+        if not header or header in names:
+            continue
+        if len(names) == _NAMED_SECTIONS:
+            more = " and more"
+            break
+        names.append(header)
+    return f" in {', '.join(line[:_SECTION_NAME_CHARS] for line in mask_lines(names))}{more}" if names else ""
+
+
+# The first character of a line that starts no section: indented, blank or a comment.
+_NO_HEADER = " \t\r\n!"
+
+
+def _section_start(text: str, pos: int) -> int:
+    """Where the section of the line at ``pos`` starts in a config."""
+    start = text.rfind("\n", 0, pos) + 1
+    while start and text[start : start + 1] in _NO_HEADER:
+        start = text.rfind("\n", 0, start - 1) + 1
+    return start
+
+
+def _matched_sections(compiled: UserRegex, text: str) -> Iterator[str]:
+    """The header of each section of a config that a regex matches in, in
+    order. A match that runs through several sections counts for the one
+    whose nested lines it ends in, else for the one it starts in."""
+    pos = 0
+    # Each search starts at the start of a line, so ^ means what it did.
+    while pos < len(text) and (match := compiled.search(text[pos:])) is not None:
+        last = pos + max(match.start(), match.end() - 1)
+        start = _section_start(text, last)
+        if start == text.rfind("\n", 0, last) + 1:
+            start = _section_start(text, pos + match.start())
+        end = text.find("\n", start)
+        yield (text[start:] if end < 0 else text[start:end]).strip()
+        pos = len(text) if end < 0 else end + 1
+        while pos < len(text) and text[pos] in _NO_HEADER:
+            pos = text.find("\n", pos) + 1 or len(text)
 
 
 @functools.lru_cache(maxsize=512)
@@ -172,34 +241,158 @@ def _compile_rule_regex(pattern: str) -> UserRegex:
     return compile_user_regex(pattern, multiline=True)
 
 
+# The rule types whose pattern is a regular expression.
+_REGEX_TYPES = ("regex_match", "regex_not_match")
+# The type whose pattern each section its ``section`` names must match.
+_SECTION_TYPE = "section_match"
+# Its regular expressions besides the pattern: the sections it is about, what
+# else their text must match, and what in their text exempts one; then a line
+# outside any section that does for all of them what the pattern asks, and
+# what in the text of a section overrides that line.
+_SECTION_FIELDS = ("section", "section_if", "section_unless", "default_if", "default_unless")
+
+
 def validate_regex_rules(rules: object) -> str | None:
-    """The first ``regex_match`` rule whose pattern does not compile, as an
-    error message for the API, or None when every pattern is valid."""
+    """The first rule whose regex (the pattern of a regex type, a section
+    field, an ``applies_if``) does not compile, or that lacks its
+    ``section``, as an error message for the API; None when every one is valid."""
     if not isinstance(rules, list):
         return None
     for rule in rules:
-        if not isinstance(rule, dict) or rule.get("type") != "regex_match":
+        if not isinstance(rule, dict):
             continue
-        pattern = rule.get("pattern") or ""
-        if not isinstance(pattern, str):
-            return f"Rule {rule.get('name') or '(unnamed)'}: pattern must be text"
-        try:
-            _compile_rule_regex(pattern)
-        except ValueError as exc:
-            return (
-                f"Rule {rule.get('name') or pattern[:60]}: invalid regex ({exc}). "
-                "Lookarounds and backreferences are not supported."
-            )
+        fields = ["applies_if"]
+        if rule.get("type") in _REGEX_TYPES:
+            fields = ["pattern", *fields]
+        elif rule.get("type") == _SECTION_TYPE:
+            fields = [*_SECTION_FIELDS, "pattern", *fields]
+            if not rule.get("section"):
+                return f"Rule {rule.get('name') or '(unnamed)'}: a {_SECTION_TYPE} rule needs a section"
+        for field in fields:
+            pattern = rule.get(field) or ""
+            if not isinstance(pattern, str):
+                return f"Rule {rule.get('name') or '(unnamed)'}: {field} must be text"
+            try:
+                _compile_rule_regex(pattern)
+            except ValueError as exc:
+                return (
+                    f"Rule {rule.get('name') or pattern[:60]}: invalid regex ({exc}). "
+                    "Lookarounds and backreferences are not supported."
+                )
     return None
 
 
+# The most of a config a rule regex searches. RE2 is linear-time; the cap
+# still bounds the work per rule. 2MB comfortably covers large chassis configs.
+_MAX_SEARCH = 2_000_000
+
+
+def rule_applies(rule: dict, config_text: str) -> bool:
+    """Whether ``rule`` concerns a device with this configuration: False only
+    when its condition (``rule_condition``) is readable and the whole config
+    does not match it, so any doubt keeps a failure a failure."""
+    applies_if, _ = rule_condition(rule)
+    if not applies_if or not config_text.strip() or len(config_text) > _MAX_SEARCH:
+        return True
+    try:
+        return _compile_rule_regex(applies_if).search(config_text) is not None
+    except ValueError:
+        return True
+
+
+def not_applicable_detail(rule: dict) -> str:
+    """Why a rule with a condition does not apply to a device."""
+    applies_if, applies_when = rule_condition(rule)
+    return f"Not applicable: only checked when {applies_when or f'the configuration matches {applies_if}'}"
+
+
 def _evaluate_rule(rule: dict, config_text: str) -> dict:
-    """Evaluate a single compliance rule against running config.
+    """Evaluate a compliance rule against a running config. A rule that fails
+    but does not apply to the device (``rule_applies``) is no failure: its
+    result has ``passed`` and ``not_applicable`` true and the reason as detail."""
+    result = _evaluate_rule_pattern(rule, config_text)
+    if not result["passed"] and not rule_applies(rule, config_text):
+        result.update(passed=True, not_applicable=True, detail=not_applicable_detail(rule))
+    return result
+
+
+# The line by which an interface takes settings from a template (IOS-XE) or a
+# port profile (NX-OS), and the header of the section that holds them.
+_INHERITS = re.compile(r"^ +(?:source template|inherit port-profile) (\S+)", re.IGNORECASE | re.MULTILINE)
+_TEMPLATE = re.compile(r"(?:template|port-profile(?: type \S+)?) (\S+)$", re.IGNORECASE)
+
+
+def _config_sections(config_text: str) -> list[tuple[str, str]]:
+    """The header and the text of each section of a config, the settings an
+    interface takes from a template among its text."""
+    sections = [(b.header, b.text()) for b in blocks(config_text)]
+    templates = {m[1]: text.partition("\n")[2] for header, text in sections if (m := _TEMPLATE.match(header))}
+    if not templates:
+        return sections
+    return [
+        (header, "\n".join([text, *(templates[name] for name in _INHERITS.findall(text) if name in templates)]))
+        for header, text in sections
+    ]
+
+
+def _evaluate_sections(rule: dict, pattern: str, config_text: str) -> dict:
+    """The outcome of a ``section_match`` rule, as fields of its result: does
+    every section the rule is about match ``pattern``? Those are the sections
+    whose header matches ``section`` and whose text matches ``section_if``,
+    but for those whose text matches ``section_unless``. Where a top-level
+    line matches ``default_if`` (a global command), a section passes too
+    unless its text matches ``default_unless``, and no section need exist.
+    Otherwise no pass without a section; none when the config is too long to
+    read whole; not applicable when all of them are exempt. ``ValueError``
+    when a regex does not compile."""
+    section, only_if, unless, default_if, default_unless = (str(rule.get(field) or "") for field in _SECTION_FIELDS)
+    header, wanted = _compile_rule_regex(section), _compile_rule_regex(pattern)
+    needed, exempt = _compile_rule_regex(only_if), _compile_rule_regex(unless)
+    default, override = _compile_rule_regex(default_if), _compile_rule_regex(default_unless)
+    sections = _config_sections(config_text[:_MAX_SEARCH])
+    by_default = bool(default_if) and any(default.search(name) is not None for name, _ in sections)
+    found = [
+        (name, text)
+        for name, text in sections
+        if section and header.search(name) is not None and needed.search(text) is not None
+    ]
+    checked = [(name, text) for name, text in found if not unless or exempt.search(text) is None]
+    failing = [
+        name
+        for name, text in checked
+        if wanted.search(text) is None and not (by_default and (not default_unless or override.search(text) is None))
+    ]
+    if failing:
+        return {"passed": False, "detail": f"Fails{_in_sections(failing)}"}
+    if len(config_text) > _MAX_SEARCH:
+        return {
+            "passed": False,
+            "detail": f"Only the first {_MAX_SEARCH // 1000}KB of the config was searched: {pattern}",
+        }
+    if by_default:
+        return {"passed": True, "detail": "Set by default, and no section overrides it"}
+    if not found:
+        more = "..." if len(only_if) > _SECTION_NAME_CHARS else ""
+        also = f" and holds: {only_if[:_SECTION_NAME_CHARS]}{more}" if only_if else ""
+        return {"passed": False, "detail": f"No section of the config matches: {section}{also}"}
+    if not checked:
+        detail = f"Not applicable: every section the rule is about ({len(found)}) is exempt"
+        return {"passed": True, "not_applicable": True, "detail": detail}
+    return {"passed": True, "detail": f"Regex matched in every section ({len(checked)})"}
+
+
+def _evaluate_rule_pattern(rule: dict, config_text: str) -> dict:
+    """Evaluate the pattern of a single compliance rule against running config.
 
     Rule types:
       - must_contain: config must contain the pattern (substring or regex)
       - must_not_contain: config must NOT contain the pattern
       - regex_match: config must match the regex pattern
+      - regex_not_match: config must NOT match the regex pattern; one match
+        anywhere fails
+      - section_match: every section the rule's ``section``,
+        ``section_if`` and ``section_unless`` regexes select must match
+        the regex pattern, unless a global command (``default_if``) sets it
       - meraki: not a config rule - evaluated by a Meraki compliance scan
         (see netcontrol.routes.meraki_compliance); filtered out before this
         function is reached by host scans.
@@ -227,20 +420,30 @@ def _evaluate_rule(rule: dict, config_text: str) -> dict:
         result["passed"] = found
         result["detail"] = "Pattern found" if found else f"Missing: {pattern}"
     elif rule_type == "must_not_contain":
-        found = _config_has_directive(config_text, pattern)
-        result["passed"] = not found
-        result["detail"] = "Pattern absent (good)" if not found else f"Prohibited pattern found: {pattern}"
-    elif rule_type == "regex_match":
+        sections = list(_directive_sections(config_text, pattern))
+        result["passed"] = not sections
+        result["detail"] = (
+            f"Prohibited pattern found{_in_sections(sections)}: {pattern}" if sections else "Pattern absent (good)"
+        )
+    elif rule_type in _REGEX_TYPES:
         try:
             compiled = _compile_rule_regex(pattern)
-            # RE2 is linear-time; the cap still bounds the work per rule.
-            # 2MB comfortably covers large chassis configs.
-            _MAX_SEARCH = 2_000_000
             search_text = config_text[:_MAX_SEARCH]
             truncated = len(config_text) > _MAX_SEARCH
             match = compiled.search(search_text)
             result["passed"] = match is not None
-            if match:
+            if rule_type == "regex_not_match":
+                # A match past the search limit is not ruled out: no pass.
+                result["passed"] = match is None and not truncated
+                if match:
+                    result["detail"] = (
+                        f"Prohibited regex matched{_in_sections(_matched_sections(compiled, search_text))}"
+                    )
+                elif truncated:
+                    result["detail"] = f"Only the first {_MAX_SEARCH // 1000}KB of the config was searched: {pattern}"
+                else:
+                    result["detail"] = "Regex absent (good)"
+            elif match:
                 result["detail"] = "Regex matched"
             elif truncated:
                 # Distinguish a genuine miss from a truncation artifact so a
@@ -252,6 +455,12 @@ def _evaluate_rule(rule: dict, config_text: str) -> dict:
                 result["detail"] = f"Regex not matched: {pattern}"
         except ValueError as e:
             result["passed"] = False
+            result["detail"] = f"Invalid regex: {e} (lookarounds and backreferences are not supported)"
+    elif rule_type == _SECTION_TYPE:
+        result.update({field: str(rule[field]) for field in _SECTION_FIELDS if rule.get(field)})
+        try:
+            result.update(_evaluate_sections(rule, pattern, config_text))
+        except ValueError as e:
             result["detail"] = f"Invalid regex: {e} (lookarounds and backreferences are not supported)"
     else:
         result["passed"] = False
@@ -371,12 +580,15 @@ async def _evaluate_host_compliance(
     for rule in rules:
         result = _evaluate_rule(rule, config_text)
         findings.append(result)
+        if result.get("not_applicable"):
+            continue
         if result["passed"]:
             passed += 1
         else:
             failed += 1
 
-    total = len(rules)
+    # Rules that do not apply to the host are listed, not scored.
+    total = passed + failed
     status = "compliant" if failed == 0 else "non-compliant"
     # The head of the config, stored with its secrets masked: the result is
     # read by every compliance user, who may hold no configuration right.
@@ -866,7 +1078,29 @@ async def _require_scan_result(request: Request, result_id: int, *, write: bool 
 @router.get("/api/compliance/results/{result_id}")
 @scoped("host_record")
 async def get_compliance_scan_result(result_id: int, request: Request):
-    return _with_error(_masked_snippet(await _require_scan_result(request, result_id)))
+    """One scan result, with ``host_commands`` (``_host_commands``)."""
+    result = _with_error(_masked_snippet(await _require_scan_result(request, result_id)))
+    result["host_commands"] = await _host_commands(result)
+    return result
+
+
+async def _host_commands(result: dict) -> dict[str, list[str] | None]:
+    """For each rule of a scan result's profile whose fix is fitted to the
+    host it goes to (``commands_for_every_vty``): the commands of the host's
+    latest config backup; None when the host has no backup."""
+    fixes: dict[str, list[str]] = {}
+    for rule in _profile_rule_list(await db.get_compliance_profile(result["profile_id"]) or {}):
+        commands = [str(command) for command in rule.get("remediation") or []]
+        if every_vty_settings(commands):
+            fixes.setdefault(str(rule.get("name") or ""), commands)
+    if not fixes:
+        return {}
+    host_id = result["host_id"]
+    backup = (await db.get_latest_config_texts_for_hosts([host_id])).get(host_id)
+    return {
+        name: commands_for_every_vty(commands, str(backup.get("config_text") or "")) if backup else None
+        for name, commands in fixes.items()
+    }
 
 
 @router.delete("/api/compliance/results/{result_id}")

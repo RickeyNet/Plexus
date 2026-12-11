@@ -166,6 +166,10 @@ class Block:
     header: str
     children: list[tuple[int, str]]
 
+    def text(self) -> str:
+        """The block's lines: the header and its indented lines."""
+        return "\n".join([self.header, *(" " * indent + line for indent, line in self.children)])
+
 
 def blocks(text: str) -> list[Block]:
     """The top-level lines of a configuration with the indented lines under each."""

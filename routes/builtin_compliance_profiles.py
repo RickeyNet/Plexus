@@ -7,8 +7,10 @@ built-in profiles into existing installations on demand.
 Each profile is a tuple of (name, description, severity, rules).
 Rules include optional 'remediation' lists of IOS commands.
 Rules with remediation=None require manual/environment-specific fixes.
+A rule about a feature a device may not use names the condition it applies
+under (the _IF_* constants), so it is not a failure where it has no meaning.
 
-regex_match patterns run through RE2 (routes.user_regex), which has no
+Regex patterns run through RE2 (routes.user_regex), which has no
 lookarounds or backreferences, so negative checks are spelled out below.
 
 What each remediation does, its impact and risk live in
@@ -28,6 +30,157 @@ HOSTNAME_NOT_DEFAULT = (
     r"|r(?:\b|[^\so]\S*|o(?:\b|[^\su]\S*|u(?:\b|[^\st]\S*|t(?:\b|[^\se]\S*|e(?:\b|[^\sr]\S*)))))"
     r"|s(?:\b|[^\sw]\S*|w(?:\b|[^\si]\S*|i(?:\b|[^\st]\S*|t(?:\b|[^\sc]\S*|c(?:\b|[^\sh]\S*))))))"
 )
+
+# Conditions: what a device's config must hold for a rule to concern it
+# (compliance_guidance.rule_condition). A rule that fails on a device without
+# it is "not applicable". Only a feature whose absence the config proves
+# belongs here: a missing baseline control is a finding.
+_IF_OSPF = {"applies_if": r"^router ospf\b", "applies_when": "OSPF is configured"}
+_IF_EIGRP = {"applies_if": r"^router eigrp\b", "applies_when": "EIGRP is configured"}
+_IF_BGP = {"applies_if": r"^router bgp\b", "applies_when": "BGP is configured"}
+_IF_VPN = {
+    "applies_if": (
+        r"^crypto (isakmp (policy|key|profile)|ikev1 (policy|enable)|ikev2 (policy|proposal|profile|keyring|enable)"
+        r"|ipsec (transform-set|profile|ikev[12])|map|dynamic-map|gdoi)\b"
+    ),
+    "applies_when": "a VPN (IKE or IPsec) is configured",
+}
+_IF_SWITCH = {
+    "applies_if": r"^[ \t]+switchport\b|^spanning-tree mode\b",
+    "applies_when": "the device has switch ports",
+}
+# A port set to be an access port; or, on a switch, one with no settings at
+# all: nothing rules out that it is one, so a rule about them is not waived.
+# The port that only reaches the apps a switch hosts (AppGigabitEthernet) is neither.
+_ACCESS_LINE = r"^[ \t]+switchport (mode access|(access|voice) vlan)\b"
+_PORT = r"^interface (?:[^a\s]\S*)?(?:Ethernet|GigE)"
+_BARE_PORT = _PORT + r"\S+[ \t]*\r?\n\S"
+_SWITCH = _IF_SWITCH["applies_if"]
+_IF_ACCESS_PORT = {
+    "applies_if": rf"{_ACCESS_LINE}|({_SWITCH})[\s\S]*{_BARE_PORT}|{_BARE_PORT}[\s\S]*({_SWITCH})",
+    "applies_when": "an access port is configured",
+}
+# A port whose description says that it is not used.
+_UNUSED_LINE = (
+    r"^[ \t]+description(?:[^\r\n]*[^a-z\r\n])(?:un-?used|not[ _-](?:in[ _-]use|used)|spare|vacant)(?:[^a-z]|$)"
+)
+_IF_UNUSED_PORT = {
+    "applies_if": (rf"({_SWITCH})[\s\S]*({_BARE_PORT}|{_UNUSED_LINE})|({_BARE_PORT}|{_UNUSED_LINE})[\s\S]*({_SWITCH})"),
+    "applies_when": "a switch port has no settings, or is described as unused",
+}
+_IF_TRUNK = {
+    "applies_if": r"^[ \t]+switchport (trunk|mode (trunk|dynamic))\b",
+    "applies_when": "a trunk port is configured",
+}
+_IF_SNMP = {"applies_if": r"^snmp-server\b", "applies_when": "SNMP is configured"}
+_IF_COMMUNITY = {"applies_if": r"^snmp-server community\b", "applies_when": "an SNMP community is configured"}
+_IF_NTP = {"applies_if": r"^ntp (server|peer)\b", "applies_when": "an NTP server is configured"}
+# Settings at their default are absent from a plain running config, so these
+# rules concern only a device that moved away from a safe default.
+_IF_LLDP = {"applies_if": r"^(lldp run|feature lldp)\b", "applies_when": "LLDP is turned on"}
+_IF_HTTPS = {"applies_if": r"^ip http secure-server\b", "applies_when": "the HTTPS server is turned on"}
+_IF_SSH_RETRIES = {
+    "applies_if": r"^ip ssh authentication-retries\b",
+    "applies_when": "the SSH retry limit is changed from its default of 3",
+}
+_IF_SNMP_USER = {"applies_if": r"^snmp-server user\b", "applies_when": "the configuration lists SNMP users"}
+
+# The access ports in use, and the trunks. Left out: a port that is off, a
+# member of a port channel (the port channel is checked instead), and one that
+# some other line makes no such port (a trunk may keep the access VLAN it once
+# had, an access port its trunk settings).
+_NOT_IN_USE = r"^[ \t]+(shutdown|no switchport|channel-group .*)$"
+_NOT_AN_ACCESS_PORT = (
+    r"^[ \t]+(shutdown|no switchport|channel-group .*"
+    r"|switchport mode (trunk|dot1q-tunnel|private-vlan|fex-fabric)\b.*)$"
+)
+_NOT_A_TRUNK = (
+    r"^[ \t]+(shutdown|no switchport|channel-group .*"
+    r"|switchport mode (access|dot1q-tunnel|private-vlan|fex-fabric)\b.*)$"
+)
+_EVERY_ACCESS_PORT = {
+    "type": "section_match",
+    "section": r"^interface\s",
+    "section_if": _ACCESS_LINE,
+    "section_unless": _NOT_AN_ACCESS_PORT,
+}
+_EVERY_TRUNK = {
+    "type": "section_match",
+    "section": r"^interface\s",
+    "section_if": _IF_TRUNK["applies_if"],
+    "section_unless": _NOT_A_TRUNK,
+}
+# Root guard, loop guard, or the bridge assurance that takes the place of loop guard.
+_STP_GUARD = r"^[ \t]+spanning-tree (guard (root|loop)|(port type|portfast) network)\b"
+
+# The interfaces the config shows to be untrusted: one with an address that
+# does outside NAT, takes a crypto map, or has a zone or description that says
+# so. One that already checks sources is among them, so that a device whose
+# config shows none passes with one and fails without.
+_URPF = r"^[ \t]+ip verify unicast (source reachable-via|reverse-path)\b"
+_ADDRESS = r"^[ \t]+ip (address (\d|dhcp|negotiated)|unnumbered)"
+_OUTSIDE = (
+    r"^[ \t]+(ip nat outside|crypto map \S|(zone-member security|description) "
+    r"([^\r\n]*[^a-z\r\n])?(outside|untrust(ed)?|internet|isp|wan)([^a-z]|$))"
+)
+_EVERY_UNTRUSTED_INTERFACE = {
+    "type": "section_match",
+    "section": r"^interface\s",
+    "section_if": rf"{_URPF}|({_ADDRESS})[\s\S]*({_OUTSIDE})|({_OUTSIDE})[\s\S]*({_ADDRESS})",
+    # A tunnel's traffic comes from its other end.
+    "section_unless": r"^interface (loopback|tunnel)|^[ \t]+shutdown$",
+}
+
+# The lines of one section up to a nested line: only indented lines lie between.
+_IN_SECTION = r"[^\r\n]*(?:\r?\n[ \t][^\r\n]*)*?\r?\n[ \t]+"
+# An idle timeout of "never" (one left out of the config is 10 minutes).
+_TIMEOUT_OFF = r"exec-timeout 0+(?: 0+)?[ \t]*\r?$"
+# An indented or top-level line up to a word, unless it starts with "no ".
+_NOT_NEGATED = r"^[ \t]*(?:(?:[^\sn]|n[^\so]|no\S)[^\r\n]*\s)?"
+
+
+def _weak_cipher(name: str) -> str:
+    """A pattern for the IKE and IPsec lines that use the cipher ``name``."""
+    return _NOT_NEGATED + rf"(?:encr(?:yption)?\s(?:[^\r\n]*\s)?{name}\b|esp-{name}\b)"
+
+
+def _unlike(word: str) -> str:
+    """A pattern for the start of a word that departs from ``word`` at some
+    letter: RE2 has no lookarounds."""
+    return "(?:" + "|".join(rf"{word[:i]}[^{letter}\s]" for i, letter in enumerate(word)) + ")"
+
+
+def _ikev1_policy_without(word: str) -> str:
+    """A pattern for an IKEv1 policy with no line that starts with ``word``:
+    IOS runs its default for that setting and does not show it."""
+    return rf"^crypto isakmp policy \d+[ \t]*(?:\r?\n[ \t]+{_unlike(word)}[^\r\n]*)*(?:(?:\r?\n)+\S|\s*\z)"
+
+
+_DES = _weak_cipher("des") + "|" + _ikev1_policy_without("encr")
+_IKEV1_DEFAULTS = _ikev1_policy_without("hash") + "|" + _ikev1_policy_without("group")
+_MD5 = _NOT_NEGATED + r"(?:authentication\s+md5\b|(?:hash|integrity|prf)\s(?:[^\r\n]*\s)?md5\b|(?:esp|ah)-md5-hmac\b)"
+# Every policy that sets how an IKE peer is met. An IOS IKEv2 policy names
+# proposals, which are checked themselves (its default one is not shown).
+_IKE_POLICY = {"section": r"^crypto (isakmp policy|ikev1 policy|ikev2 policy|ikev2 proposal)\s"}
+_BY_PROPOSAL = r"|^\s+proposal\s+" + _unlike("default")
+# A line that lists strong choices only; a GCM cipher has a PRF, not a hash.
+_SHA2 = r"(\s+sha(256|384|512))+$"
+_STRONG_HASH = (
+    r"^\s+(hash|integrity)" + _SHA2 + r"|^\s+encryption(\s+aes-gcm(-\d+)?)+$[\s\S]*^\s+prf" + _SHA2 + _BY_PROPOSAL
+)
+_STRONG_GROUP = r"^\s+group(\s+(1[4-9]|2[0-4]|31))+$" + _BY_PROPOSAL
+_TELNET = (
+    r"^[ \t]*transport input telnet\b|^line vty " + _IN_SECTION + r"transport input (?:[^\r\n]*\s)?(?:all|telnet)\b"
+)
+
+_IF_ROUTED = {
+    "applies_if": (
+        r"^ip routing\b|^router \S|^[ \t]+no switchport\b"
+        r"|^interface (Gig|Fast|Ten|Twe|Forty|Fifty|Hundred|App|Eth|Port-channel|Serial|Dialer|Tunnel|Cellular|ATM|BDI|BVI)"
+        r"\S*(\r?\n[ \t][^\r\n]*)*?\r?\n[ \t]+ip address (\d|dhcp|negotiated)"
+    ),
+    "applies_when": "the device routes traffic",
+}
 
 BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
     # ── CIS Cisco IOS Benchmark (essential subset) ───────────────
@@ -53,31 +206,33 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "SSH auth retries limited",
                 "type": "regex_match",
+                **_IF_SSH_RETRIES,
                 "pattern": r"ip ssh authentication-retries\s+[1-3]$",
                 "remediation": ["ip ssh authentication-retries 3"],
             },
             {
                 "name": "No Telnet on VTY lines",
-                "type": "must_not_contain",
-                "pattern": "transport input telnet",
+                "type": "regex_not_match",
+                "pattern": _TELNET,
                 "remediation": ["line vty 0 4", "transport input ssh", "line vty 5 15", "transport input ssh"],
             },
             {
                 "name": "VTY requires SSH",
-                "type": "regex_match",
-                "pattern": r"line vty[\s\S]*?transport input ssh",
+                "type": "section_match",
+                "section": r"^line vty\b",
+                "pattern": r"^\s+transport input (ssh|none)$",
                 "remediation": ["line vty 0 4", "transport input ssh", "line vty 5 15", "transport input ssh"],
             },
             {
                 "name": "Console timeout set",
-                "type": "regex_match",
-                "pattern": r"line con 0[\s\S]*?exec-timeout\s+\d+",
+                "type": "regex_not_match",
+                "pattern": r"^line con 0" + _IN_SECTION + _TIMEOUT_OFF,
                 "remediation": ["line con 0", "exec-timeout 10 0"],
             },
             {
                 "name": "VTY timeout set",
-                "type": "regex_match",
-                "pattern": r"line vty[\s\S]*?exec-timeout\s+\d+",
+                "type": "regex_not_match",
+                "pattern": r"^line vty " + _IN_SECTION + _TIMEOUT_OFF,
                 "remediation": ["line vty 0 4", "exec-timeout 10 0", "line vty 5 15", "exec-timeout 10 0"],
             },
             {
@@ -137,7 +292,8 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "HTTPS server disabled (or secured)",
                 "type": "regex_match",
-                "pattern": r"no ip http secure-server|ip http secure-server",
+                **_IF_HTTPS,
+                "pattern": r"^no ip http secure-server|^ip http access-class\b",
                 "remediation": ["no ip http secure-server"],
             },
         ],
@@ -151,6 +307,7 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "NTP authentication enabled",
                 "type": "must_contain",
+                **_IF_NTP,
                 "pattern": "ntp authenticate",
                 "remediation": ["ntp authenticate"],
             },
@@ -193,6 +350,7 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "SNMPv3 configured",
                 "type": "regex_match",
+                **_IF_SNMP,
                 "pattern": r"snmp-server group\s+\S+\s+v3\s+(auth|priv)",
                 "remediation": ["snmp-server group PLEXUS-RO v3 priv"],
             },
@@ -205,6 +363,7 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "LLDP disabled globally (or per-interface)",
                 "type": "regex_match",
+                **_IF_LLDP,
                 "pattern": r"no lldp run|no lldp transmit",
                 "remediation": ["no lldp run"],
             },
@@ -227,24 +386,27 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
         "CIS Cisco IOS Benchmark v4.1 - data plane security. Covers uRPF, ACLs, CEF, and anti-spoofing protections.",
         "high",
         [
-            {"name": "CEF enabled", "type": "regex_match", "pattern": r"ip cef|ipv6 cef", "remediation": ["ip cef"]},
+            # On by default: the config shows only that it was turned off.
+            {"name": "CEF enabled", "type": "must_not_contain", "pattern": "no ip cef", "remediation": ["ip cef"]},
             {
                 "name": "No IP directed broadcast",
-                "type": "must_contain",
-                "pattern": "no ip directed-broadcast",
-                "remediation": ["no ip directed-broadcast"],
+                # Off by default: the config shows only where it is on.
+                "type": "must_not_contain",
+                "pattern": "ip directed-broadcast",
+                "remediation": ["interface <interface-name>", "no ip directed-broadcast"],
             },
             {
                 "name": "No IP proxy ARP (global or interface)",
                 "type": "regex_match",
-                "pattern": r"no ip proxy-arp",
-                "remediation": ["no ip proxy-arp"],
+                "pattern": r"no ip proxy-arp|^ip arp proxy disable",
+                "remediation": ["ip arp proxy disable"],
             },
             {
                 "name": "uRPF configured on untrusted interfaces",
-                "type": "regex_match",
-                "pattern": r"ip verify unicast source reachable-via",
-                "remediation": ["ip verify unicast source reachable-via rx"],
+                **_EVERY_UNTRUSTED_INTERFACE,
+                **_IF_ROUTED,
+                "pattern": _URPF,
+                "remediation": ["interface <untrusted-interface>", "ip verify unicast source reachable-via rx"],
             },
             {
                 "name": "TCP keepalives in",
@@ -269,63 +431,95 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
         [
             {
                 "name": "STP portfast on access ports",
-                "type": "regex_match",
-                "pattern": r"spanning-tree portfast\s*(edge)?",
+                **_EVERY_ACCESS_PORT,
+                **_IF_ACCESS_PORT,
+                "pattern": r"^[ \t]+spanning-tree (portfast( edge)?( trunk)?|port type edge( trunk)?)$",
+                "default_if": r"^spanning-tree (portfast( edge)?|port type edge) default$",
+                "default_unless": r"^[ \t]+spanning-tree (portfast (disable|network)|port type (normal|network))\b",
                 "remediation": ["spanning-tree portfast default"],
             },
             {
                 "name": "BPDU guard enabled",
-                "type": "regex_match",
-                "pattern": r"spanning-tree\s+(portfast\s+)?bpduguard\s+(enable|default)",
+                **_EVERY_ACCESS_PORT,
+                **_IF_ACCESS_PORT,
+                "pattern": r"^[ \t]+spanning-tree bpduguard enable$",
+                # It guards the ports with PortFast, which a rule of its own checks.
+                "default_if": r"^spanning-tree (portfast (edge )?|port type edge )bpduguard default$",
+                "default_unless": r"^[ \t]+spanning-tree bpduguard disable$",
                 "remediation": ["spanning-tree portfast bpduguard default"],
             },
             {
                 "name": "STP root guard or loop guard",
-                "type": "regex_match",
-                "pattern": r"spanning-tree guard (root|loop)",
+                **_EVERY_TRUNK,
+                # The ports set to trunk, and any other that has it.
+                "section_if": r"^[ \t]+switchport mode (trunk|dynamic)\b|" + _STP_GUARD,
+                "section_unless": _NOT_IN_USE,
+                **_IF_SWITCH,
+                "pattern": _STP_GUARD,
+                "default_if": r"^spanning-tree loopguard default$",
+                "default_unless": r"^[ \t]+spanning-tree guard none$",
                 "remediation": ["spanning-tree loopguard default"],
             },
             {
                 "name": "DHCP snooping enabled",
                 "type": "must_contain",
+                **_IF_SWITCH,
                 "pattern": "ip dhcp snooping",
                 "remediation": ["ip dhcp snooping"],
             },
             {
                 "name": "Dynamic ARP inspection enabled",
                 "type": "regex_match",
+                **_IF_SWITCH,
                 "pattern": r"ip arp inspection vlan\s+\S+",
                 "remediation": ["ip arp inspection vlan 1-4094"],
             },
             {
                 "name": "Storm control configured",
-                "type": "regex_match",
-                "pattern": r"storm-control broadcast level\s+\d+",
+                **_EVERY_ACCESS_PORT,
+                **_IF_ACCESS_PORT,
+                "pattern": r"^[ \t]+storm-control broadcast level\s+((pps|bps)\s+)?\d+",
                 "remediation": None,
             },
             {
                 "name": "Unused ports shutdown",
-                "type": "regex_match",
-                "pattern": r"interface.*\n(?:.*\n)*?\s+shutdown",
+                # A config shows no link: a port with no settings, one described
+                # as unused, and those that are off.
+                "type": "section_match",
+                "section": _PORT + r"\d[\d/]*$",
+                "section_if": r"\A.*\z|^[ \t]+shutdown$|" + _UNUSED_LINE,
+                **_IF_UNUSED_PORT,
+                "pattern": r"^[ \t]+shutdown$",
+                # NX-OS: every port is off until a line of its own turns it on.
+                "default_if": r"^system default switchport shutdown$",
+                "default_unless": r"^[ \t]+no shutdown$",
                 "remediation": None,
             },
             {
                 "name": "Native VLAN is not VLAN 1",
-                "type": "regex_match",
+                **_EVERY_TRUNK,
+                **_IF_TRUNK,
                 # RE2 (no lookarounds): a VLAN number other than exactly 1.
-                "pattern": NATIVE_VLAN_NOT_1,
+                "pattern": r"^[ \t]+" + NATIVE_VLAN_NOT_1,
                 "remediation": None,
             },
             {
                 "name": "VTP mode transparent or off",
                 "type": "regex_match",
+                **_IF_SWITCH,
                 "pattern": r"vtp mode\s+(transparent|off)",
                 "remediation": ["vtp mode transparent"],
             },
             {
                 "name": "Port security enabled on access ports",
-                "type": "regex_match",
-                "pattern": r"switchport port-security",
+                **_EVERY_ACCESS_PORT,
+                # A port channel takes no port security.
+                "section_unless": r"^interface port-channel|" + _NOT_AN_ACCESS_PORT,
+                **_IF_ACCESS_PORT,
+                # The line that turns it on (the others only set limits), or 802.1X in its place.
+                "pattern": (
+                    r"^[ \t]+(switchport port-security|(authentication|access-session|dot1x) port-control auto)$"
+                ),
                 "remediation": None,
             },
         ],
@@ -395,30 +589,39 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "OSPF authentication configured",
                 "type": "regex_match",
+                **_IF_OSPF,
                 "pattern": r"ip ospf (message-digest-key|authentication)",
                 "remediation": None,
             },
             {
                 "name": "EIGRP authentication configured",
                 "type": "regex_match",
-                "pattern": r"ip authentication mode eigrp|ip authentication key-chain eigrp",
+                **_IF_EIGRP,
+                # Classic mode (interface commands), then named mode.
+                "pattern": (
+                    r"ip(v6)? authentication (mode|key-chain) eigrp"
+                    r"|^router eigrp " + _IN_SECTION + r"authentication (mode (md5|hmac-sha-256)|key-chain)\b"
+                ),
                 "remediation": None,
             },
             {
                 "name": "BGP neighbor password set",
                 "type": "regex_match",
+                **_IF_BGP,
                 "pattern": r"neighbor\s+\S+\s+password",
                 "remediation": None,
             },
             {
                 "name": "No default OSPF passive interface",
                 "type": "regex_match",
-                "pattern": r"passive-interface (default|Vlan|Loopback)",
+                **_IF_OSPF,
+                "pattern": r"^router ospf " + _IN_SECTION + r"passive-interface (default|Vlan|Loopback)",
                 "remediation": ["router ospf 1", "passive-interface default"],
             },
             {
                 "name": "Prefix lists or route maps on BGP",
                 "type": "regex_match",
+                **_IF_BGP,
                 "pattern": r"neighbor\s+\S+\s+(prefix-list|route-map)",
                 "remediation": None,
             },
@@ -433,49 +636,68 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
         [
             {
                 "name": "No DES encryption policies",
-                "type": "must_not_contain",
-                "pattern": "encryption des",
+                "type": "regex_not_match",
+                # A policy that names no cipher runs DES.
+                "pattern": _DES,
+                "remediation": None,
+            },
+            {
+                # SHA-1 and group 1, which the config does not show.
+                "name": "No default hash or DH group in IKEv1",
+                "type": "regex_not_match",
+                "pattern": _IKEV1_DEFAULTS,
                 "remediation": None,
             },
             {
                 "name": "No 3DES-only crypto maps",
-                "type": "must_not_contain",
-                "pattern": "encryption 3des",
+                "type": "regex_not_match",
+                "pattern": _weak_cipher("3des"),
                 "remediation": None,
             },
             {
                 "name": "AES-256 or AES-GCM in use",
                 "type": "regex_match",
-                "pattern": r"encryption\s+(aes-256|aes-gcm-256|aes\s+256)",
+                **_IF_VPN,
+                "pattern": (
+                    r"\bencr(yption)?\s[^\r\n]*?\baes([ -]cbc)?[ -]256\b"
+                    r"|\bencryption\s[^\r\n]*?\baes-gcm\b"
+                    r"|\besp-(aes[ -]256|256-aes|gcm)\b"
+                ),
                 "remediation": None,
             },
             {
                 "name": "IKEv2 preferred over IKEv1",
                 "type": "regex_match",
+                **_IF_VPN,
                 "pattern": r"crypto ikev2\s+",
                 "remediation": None,
             },
             {
                 "name": "SHA-256 or higher hash",
-                "type": "regex_match",
-                "pattern": r"integrity\s+sha(256|384|512)|hash\s+sha(256|384|512)",
+                "type": "section_match",
+                **_IF_VPN,
+                **_IKE_POLICY,
+                "pattern": _STRONG_HASH,
                 "remediation": None,
             },
             {
                 "name": "DH group 14 or higher",
-                "type": "regex_match",
-                "pattern": r"group\s+(1[4-9]|2[0-4])",
+                "type": "section_match",
+                **_IF_VPN,
+                **_IKE_POLICY,
+                "pattern": _STRONG_GROUP,
                 "remediation": None,
             },
             {
                 "name": "No MD5 authentication",
-                "type": "must_not_contain",
-                "pattern": "authentication md5",
+                "type": "regex_not_match",
+                "pattern": _MD5,
                 "remediation": None,
             },
             {
                 "name": "IPsec lifetime reasonable",
                 "type": "regex_match",
+                **_IF_VPN,
                 "pattern": r"set security-association lifetime seconds\s+\d+",
                 "remediation": None,
             },
@@ -503,36 +725,43 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "SNMPv3 auth-priv group",
                 "type": "regex_match",
+                **_IF_SNMP,
                 "pattern": r"snmp-server group\s+\S+\s+v3\s+priv",
                 "remediation": ["snmp-server group PLEXUS-RO v3 priv"],
             },
             {
                 "name": "SNMPv3 user configured",
                 "type": "regex_match",
-                "pattern": r"snmp-server user\s+\S+\s+\S+\s+v3\s+auth\s+sha",
+                # IOS keeps v3 users out of the running config.
+                **_IF_SNMP_USER,
+                "pattern": r"snmp-server user\s+\S+\s+\S+\s+(v3\s+)?(encrypted\s+)?auth\s+sha",
                 "remediation": None,
             },
             {
                 "name": "SNMP community with ACL restriction",
                 "type": "regex_match",
+                **_IF_COMMUNITY,
                 "pattern": r"snmp-server community\s+\S+\s+(RO|RW)\s+\S+",
                 "remediation": None,
             },
             {
                 "name": "SNMP trap host configured",
                 "type": "regex_match",
+                **_IF_SNMP,
                 "pattern": r"snmp-server host\s+\S+",
                 "remediation": ["snmp-server host 192.0.2.50 version 3 priv PLEXUS-RO"],
             },
             {
                 "name": "SNMP contact set",
                 "type": "regex_match",
+                **_IF_SNMP,
                 "pattern": r"snmp-server contact\s+\S+",
                 "remediation": ["snmp-server contact NetworkOps"],
             },
             {
                 "name": "SNMP location set",
                 "type": "regex_match",
+                **_IF_SNMP,
                 "pattern": r"snmp-server location\s+\S+",
                 "remediation": ["snmp-server location DataCenter"],
             },
@@ -561,7 +790,7 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "DNS server configured",
                 "type": "regex_match",
-                "pattern": r"ip name-server\s+\d+\.\d+\.\d+\.\d+",
+                "pattern": r"ip name-server\s+(vrf\s+\S+\s+)?\d+\.\d+\.\d+\.\d+",
                 "remediation": ["ip name-server 192.0.2.50"],
             },
             {
@@ -591,7 +820,8 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             {
                 "name": "Crypto key generated",
                 "type": "regex_match",
-                "pattern": r"crypto key generate|crypto pki",
+                # The running config never shows the key itself, only its use.
+                "pattern": r"crypto pki|^ip ssh (version 2|rsa keypair-name)|transport input [^\r\n]*\bssh\b",
                 "remediation": None,
             },
         ],

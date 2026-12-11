@@ -17,15 +17,17 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
 ## Steps
 
 1. Host rules: `_evaluate_rule` knows `must_contain`, `must_not_contain`
-   (line-anchored, a `no ...` line is not a match) and `regex_match` (RE2 via
+   (line-anchored, a `no ...` line is no match), `regex_match`, `regex_not_match`
+   and `section_match` (each section `section`, `section_if` and
+   `section_unless` select; a global command in `default_if` passes them
+   all but those `default_unless` matches; RE2 via
    `routes/user_regex.py`: no lookarounds or backreferences). A new type goes
    there and in `validate_regex_rules` if it takes a pattern.
 2. Built-ins are tuples in `BUILTIN_PROFILES`. `routes/seed.py` creates them on
-   first install only; existing installs get them from
-   `load_builtin_compliance_profiles`, which updates by name. A fix to a
-   pattern users already hold needs a migration (see
-   `0080_compliance_builtin_patterns_re2.py`). Remediation commands and
-   examples use documentation ranges (192.0.2.0/24, example.com) only.
+   first install only; `load_builtin_compliance_profiles` updates existing
+   ones by name. A fix to a pattern users already hold needs a migration (see
+   `0080_compliance_builtin_patterns_re2.py`). Remediation and
+   examples use documentation ranges only.
    A built-in rule with `remediation` needs an entry (description, impact,
    risk, `remediation_needs_edit` for example values) in
    `routes/builtin_compliance_guidance.py` (a test checks it); stored
@@ -41,12 +43,10 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
    `build_sample_compliance_raw`. Rules have type `meraki` and are skipped by
    host scans. No remediation: the finding says what to change. Storage:
    `routes/db/meraki_compliance.py`; export: `meraki/compliance_report.py`.
-5. Frontend: `src/pages/Compliance/` (`Compliance.tsx`, `MerakiTab.tsx`, modals)
-   and `src/api/compliance.ts`.
+5. Frontend: `src/pages/Compliance/`, `src/api/compliance.ts`.
 6. Tests: `tests/test_compliance_rules.py` (evaluator, every built-in compiles),
    `tests/test_compliance_scan_jobs.py` (patch `_evaluate_host_compliance`),
-   `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`
-   (catalog, sample org, API, export). Invented names only.
-7. Docs: `docs/compliance.md` or `docs/meraki-compliance.md` (check tables, API).
+   `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`.
+7. Docs: `docs/compliance.md` or `docs/meraki-compliance.md`.
 
 Finish: `python tools/verify.py`.

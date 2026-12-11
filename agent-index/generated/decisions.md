@@ -177,8 +177,12 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/compliance.py
 
-- `_config_has_directive`: Feature explicitly disabled — the "no ..." line contains the bare directive but must not count as present.
-- `_evaluate_rule`: Rule types: - must_contain: config must contain the pattern (substring or regex) - must_not_contain: config must NOT contain the pattern - regex_match: config must match the regex pattern - meraki: not a config rule - evaluated by a Meraki compliance scan (see netcontrol.routes.meraki_compliance)...
+- `_directive_sections`: Feature explicitly disabled — the "no ..." line contains the bare directive but must not count as present.
+- `_evaluate_rule_pattern`: Rule types: - must_contain: config must contain the pattern (substring or regex) - must_not_contain: config must NOT contain the pattern - regex_match: config must match the regex pattern - regex_not_match: config must NOT match the regex pattern; one match anywhere fails - section_match: every s...
+
+## netcontrol/routes/compliance_remediation.py
+
+- `_fit_to_host`: The commands to push to `host`, and why they must not be pushed ("" when they may).
 
 ## netcontrol/routes/credentials.py
 

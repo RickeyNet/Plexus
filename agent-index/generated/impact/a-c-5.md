@@ -10,17 +10,17 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
 - Queries (18):
   - `routes/db/topology.py` (17): `_scoped_config_backup_summary`, `create_config_backup`, `delete_config_backup` (+14)
   - `routes/db/network_objects.py`: `list_binding_hosts`
-- Callers (32 in 15 files):
+- Callers (34 in 16 files):
   - `netcontrol/routes/config_backups.py` (9): `_require_backup`, `_run_config_backups_once`, `backup_host_outcome` (+6)
   - `netcontrol/mcp/tools/configs.py` (4): `_backup_of`, `diff_device_configs`, `get_device_config` (+1)
   - `netcontrol/routes/intended_config.py`: `_compare`, `_host_remediation`, `get_host_detail`
   - `netcontrol/routes/opnsense_rules.py`: `_backup_of`, `get_host_rules`, `get_host_rules_diff`
+  - `netcontrol/routes/compliance_remediation.py`: `list_remediation_hosts`, `remediate_compliance_finding`
   - `netcontrol/routes/device_config.py`: `get_device_config`, `store_device_config`
-  - `netcontrol/routes/opnsense_backup_encryption.py`: `encrypt_legacy_backups`, `raw_backup_text`
-  - (+9 files)
-- Routes (10): `GET /api/compliance/remediation/hosts`, `GET /api/config-backups`, `GET /api/config-backups/download`, `GET /api/config-backups/search`, `GET /api/config-backups/summary`, `DELETE /api/config-backups/{backup_id}` (+4)
-- Requested by (12): `api/complianceRemediation.ts:useRemediationHosts`, `api/configuration.ts:configBackupBulkDownloadUrl`, `api/configuration.ts:useConfigBackupDiff`, `api/configuration.ts:useConfigBackupSearch`, `api/configuration.ts:useConfigBackupSummary`, `api/configuration.ts:useConfigBackups` (+6)
-- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+28)
+  - (+10 files)
+- Routes (11): `POST /api/compliance/remediate`, `GET /api/compliance/remediation/hosts`, `GET /api/config-backups`, `GET /api/config-backups/download`, `GET /api/config-backups/search`, `GET /api/config-backups/summary` (+5)
+- Requested by (13): `api/complianceRemediation.ts:useRemediateFinding`, `api/complianceRemediation.ts:useRemediationHosts`, `api/configuration.ts:configBackupBulkDownloadUrl`, `api/configuration.ts:useConfigBackupDiff`, `api/configuration.ts:useConfigBackupSearch`, `api/configuration.ts:useConfigBackupSummary` (+7)
+- Candidate tests: `tests/test_config_backups_api.py`, `tests/test_config_backup_search.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_backup_encryption.py`, `tests/test_offloop_cpu_work.py`, `tests/test_config_backup_secrets.py` (+29)
 
 ## `config_baselines`
 

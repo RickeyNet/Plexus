@@ -21,7 +21,7 @@ import { chosenOrFirst } from '@/lib/selection';
 
 import { profileHasHostRules } from './merakiHelpers';
 import { ConfigLines, RemediationCredentialSelect, RemediationPlan, RiskBadge } from './RemediationPlan';
-import { outcomeLabel, outcomeSummary, outcomeTone, ruleRisk } from './remediationHelpers';
+import { groupHostCommands, outcomeLabel, outcomeSummary, outcomeTone, ruleRisk } from './remediationHelpers';
 
 // Hosts whose config lines the confirmation shows; the rest are named only.
 const CONFIG_PREVIEW_HOSTS = 10;
@@ -143,6 +143,7 @@ export function FixAcrossDevices({
     return (
       <RemediationPlan
         rules={[rule]}
+        hostCommands={hosts.data.commands_per_host ? groupHostCommands(chosen) : undefined}
         hostnames={chosen.map((h) => h.hostname)}
         canEditCommands={hosts.data.can_edit_commands}
         busy={bulk.isPending}

@@ -111,9 +111,9 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `routes/db/meraki_compliance.py` (6): `get_meraki_compliance_assignment`, `get_meraki_compliance_assignments_due`, `get_meraki_compliance_result` (+3)
   - `routes/db/reporting.py`: `generate_compliance_report_data`
   - `routes/db/topology.py` (12): `_compliance_host_status`, `create_compliance_profile`, `delete_compliance_profile` (+9)
-- Callers (41 in 9 files):
+- Callers (42 in 9 files):
   - `netcontrol/mcp/tools/compliance.py`: `_latest_results`
-  - `netcontrol/routes/compliance.py` (20): `_assignment_scan_inputs`, `_require_assignment`, `_require_scan_result` (+17)
+  - `netcontrol/routes/compliance.py` (21): `_assignment_scan_inputs`, `_host_commands`, `_require_assignment` (+18)
   - `netcontrol/routes/compliance_remediation.py`: `_require_profile`
   - `netcontrol/routes/lab.py`: `_evaluate_compliance_impact`
   - `netcontrol/routes/meraki_compliance.py` (13): `_get_profile_or_404`, `_run_due_org`, `delete_meraki_assignment_api` (+10)
@@ -138,7 +138,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
 - Routes (5): `GET /api/compliance/results`, `DELETE /api/compliance/results/{result_id}`, `POST /api/compliance/scan`, `GET /api/compliance/summary`, `GET /api/reports/export/compliance`
 - Requested by (4): `api/compliance.ts:useComplianceScanResults`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useRunScan`, `api/deviceDetail.ts:useComplianceResults`
-- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py`, `tests/test_api_token_credential_routes.py` (+8)
+- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+8)
 
 ## `computed_fields`
 

@@ -24,13 +24,19 @@ const RULES_PLACEHOLDER =
 const RULES_HELP = (
   <>
     Rule types: <code>must_contain</code>, <code>must_not_contain</code>,{' '}
-    <code>regex_match</code> (running config; RE2 syntax, no lookarounds or backreferences),{' '}
+    <code>regex_match</code>, <code>regex_not_match</code>, <code>section_match</code> (running config; RE2 syntax, no
+    lookarounds or backreferences; <code>section_match</code> also needs <code>section</code>, and may have{' '}
+    <code>section_if</code> and <code>section_unless</code>, <code>default_if</code> and{' '}
+    <code>default_unless</code>),{' '}
     <code>meraki</code> (Dashboard API check)
     <br />
     Config rule: <code>{'{"name": "...", "type": "...", "pattern": "..."}'}</code>
     <br />
     Meraki rule: <code>{'{"name": "...", "type": "meraki", "check": "<id>", "params": {...}}'}</code>{' '}
     - pick one below to insert it. Host scans skip Meraki rules; Meraki scans skip config rules.
+    <br />
+    Condition (config rules, optional): <code>"applies_if"</code> (a regular expression; a device whose config does
+    not match it gets &quot;N/A&quot; instead of a failure), <code>"applies_when"</code> (that condition in words)
     <br />
     Fix (config rules, optional): <code>"remediation"</code> (list of commands),{' '}
     <code>"remediation_description"</code> (what they change), <code>"remediation_impact"</code> (effect

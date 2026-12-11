@@ -4,6 +4,8 @@ import {
   commandsEdited,
   confirmPhrase,
   findPlaceholders,
+  groupHostCommands,
+  nameList,
   outcomeSummary,
   parseCommands,
   phraseMatches,
@@ -21,6 +23,27 @@ describe('risk', () => {
     expect(riskLabel(null)).toBe('Risk not rated');
     expect(riskTone('high')).toBe('danger');
     expect(riskTone('low')).toBe('success');
+  });
+});
+
+describe('commands per host', () => {
+  it('groups the hosts that get the same commands', () => {
+    const vty = ['line vty 0 4', 'transport input ssh'];
+    expect(
+      groupHostCommands([
+        { hostname: 'sw1', commands: vty },
+        { hostname: 'sw2', commands: null },
+        { hostname: 'sw3', commands: [...vty] },
+      ]),
+    ).toEqual([
+      { hostnames: ['sw1', 'sw3'], commands: vty },
+      { hostnames: ['sw2'], commands: null },
+    ]);
+  });
+
+  it('cuts a long list of names', () => {
+    expect(nameList(['a', 'b'])).toBe('a, b');
+    expect(nameList(['a', 'b', 'c'], 2)).toBe('a, b and 1 more');
   });
 });
 

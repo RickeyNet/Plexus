@@ -83,11 +83,12 @@ export function hostScanOutcome(job: Pick<ComplianceScanJob, 'status' | 'result'
   };
 }
 
-/** PASS / FAIL / UNREADABLE of one finding and its tone. */
-export function findingOutcome(f: { passed: boolean | null; unreadable?: boolean }): {
-  label: 'PASS' | 'FAIL' | 'UNREADABLE';
+/** PASS / FAIL / UNREADABLE / N/A of one finding and its tone. */
+export function findingOutcome(f: { passed: boolean | null; unreadable?: boolean; not_applicable?: boolean }): {
+  label: 'PASS' | 'FAIL' | 'UNREADABLE' | 'N/A';
   tone: Tone;
 } {
+  if (f.not_applicable) return { label: 'N/A', tone: 'neutral' };
   if (f.unreadable) return { label: 'UNREADABLE', tone: 'warning' };
   return f.passed ? { label: 'PASS', tone: 'success' } : { label: 'FAIL', tone: 'danger' };
 }

@@ -16,6 +16,11 @@ copies of built-in rules made before the fields existed lack them, so
 profile and rule name, else rule name), and flags commands that still hold
 documentation addresses or ``<placeholders>``. Nothing here touches the
 database or a device.
+
+A rule may also hold the condition it applies under: ``applies_if``, a
+regular expression the configuration must match for a failure to count, and
+``applies_when``, that condition in words. ``rule_condition`` reads it the
+same way: from the rule, else from the built-in rule it copies unchanged.
 """
 
 from __future__ import annotations
@@ -27,6 +32,8 @@ from collections.abc import Iterable
 
 from routes.builtin_compliance_guidance import RISK_LEVELS
 
+from netcontrol.integrations.pathtrace.ios_config import blocks
+
 GUIDANCE_FIELDS = ("remediation_description", "remediation_impact", "remediation_risk")
 
 # Limits of a rule's remediation commands (stored or edited before a push).
@@ -34,6 +41,7 @@ MAX_COMMANDS = 200
 MAX_COMMAND_CHARS = 1000
 _MAX_DESCRIPTION_CHARS = 2000
 _MAX_IMPACT_CHARS = 4000
+_MAX_CONDITION_CHARS = 500
 
 # Example values that must never reach a device unedited: the documentation
 # address ranges, example domains, and ``<placeholder>`` tokens.
@@ -107,6 +115,34 @@ def _builtin_rules() -> dict[str, list[tuple[str, dict]]]:
     return index
 
 
+@functools.cache
+def _builtin_conditions() -> dict[tuple[str, str, str], tuple[str, str]]:
+    """(name, type, pattern) -> (applies_if, applies_when) of every built-in rule with a condition."""
+    from routes.builtin_compliance_profiles import BUILTIN_PROFILES
+
+    return {
+        (rule["name"], rule["type"], rule["pattern"]): (rule["applies_if"], rule.get("applies_when") or "")
+        for _name, _description, _severity, rules in BUILTIN_PROFILES
+        for rule in rules
+        if rule.get("applies_if")
+    }
+
+
+def rule_condition(rule: dict) -> tuple[str, str]:
+    """The regular expression a configuration must match for ``rule`` to
+    apply, and that condition in words; two empty strings when the rule
+    always applies. A rule without an ``applies_if`` key that is an unchanged
+    copy of a built-in rule (name, type and pattern) has the built-in's; an
+    empty ``applies_if`` turns it off."""
+    if "applies_if" in rule:
+        pattern = rule["applies_if"]
+        if not isinstance(pattern, str) or not pattern:
+            return "", ""
+        return pattern, str(rule.get("applies_when") or "")
+    key = (str(rule.get("name") or ""), str(rule.get("type") or "must_contain"), str(rule.get("pattern") or ""))
+    return _builtin_conditions().get(key, ("", ""))
+
+
 def builtin_rule(profile_name: str, rule_name: str, commands: list[str] | None = None) -> dict | None:
     """The built-in rule a stored rule is a copy of: the one of the same
     profile and rule name, else one with the same name and commands, else
@@ -129,10 +165,15 @@ def with_guidance(rule: dict, profile_name: str = "", *, computed: bool = True) 
     lacks come from the built-in rule it copies; ``remediation_placeholders``
     lists example values in its commands, and ``remediation_needs_edit`` is
     true when there are any (or the built-in says so and the commands are
-    unchanged). ``computed`` False: only the stored fields are filled in
-    (what a rule editor shows and saves back). A rule with no remediation is
-    returned as is."""
+    unchanged). The condition it applies under (``rule_condition``) is filled
+    in too. ``computed`` False: only the stored fields are filled in
+    (what a rule editor shows and saves back). A rule with no remediation
+    gets its condition only."""
     out = dict(rule)
+    applies_if, applies_when = rule_condition(rule)
+    if applies_if and "applies_if" not in rule:
+        out["applies_if"] = applies_if
+        out["applies_when"] = applies_when
     commands = [str(c) for c in rule.get("remediation") or []]
     if not commands:
         return out
@@ -170,6 +211,81 @@ def find_rule(raw_rules: object, rule_name: str, profile_name: str = "") -> dict
     return None
 
 
+def missing_router_sections(commands: Iterable[str], config_text: str) -> list[str]:
+    """The ``router <protocol> <id>`` commands whose process the
+    configuration does not have: pushing one would start a new routing
+    process."""
+    existing = [line.split() for line in config_text.lower().splitlines() if line.startswith("router ")]
+    missing: list[str] = []
+    for command in commands:
+        words = command.lower().split()
+        if words[:1] == ["router"] and not any(line[: len(words)] == words for line in existing):
+            missing.append(command.strip())
+    return missing
+
+
+# The VTY lines every device has, or may have: a fix that gives them all the
+# same settings means every VTY line.
+_DEFAULT_VTY_LINES = range(16)
+_VTY_HEADER = re.compile(r"line vty (\d+)(?: (\d+))?", re.IGNORECASE)
+
+
+def every_vty_settings(commands: Iterable[str]) -> list[str]:
+    """The commands a fix gives every VTY line: what its ``line vty``
+    sections set, when they all set the same and together hold lines 0 to
+    15. Empty for any other fix (chosen lines, or more than VTY lines)."""
+    sections: list[tuple[range, list[str]]] = []
+    for command in (c.strip() for c in commands):
+        header = _VTY_HEADER.fullmatch(command)
+        if header:
+            first, last = int(header[1]), int(header[2] or header[1])
+            sections.append((range(first, last + 1), []))
+        elif not sections:
+            return []
+        else:
+            sections[-1][1].append(command)
+    if not all(any(number in lines for lines, _ in sections) for number in _DEFAULT_VTY_LINES):
+        return []
+    settings = sections[0][1]
+    return settings if all(other == settings for _, other in sections) else []
+
+
+def _idle_seconds(words: list[str]) -> int:
+    """The seconds of a split ``exec-timeout <minutes> [<seconds>]``; 0 is never."""
+    minutes, seconds = ([int(w) for w in words[1:3] if w.isdecimal()] + [0, 0])[:2]
+    return minutes * 60 + seconds
+
+
+def _loosens(command: str, block: list[str]) -> bool:
+    """Whether ``command`` would undo a stricter line of a VTY block: open a
+    closed one, or lengthen its idle timeout."""
+    words = command.lower().split()
+    for theirs in (line.lower().split() for line in block):
+        if words[:2] == ["transport", "input"] and theirs == ["transport", "input", "none"]:
+            return True
+        if words[:1] == theirs[:1] == ["exec-timeout"] and 0 < _idle_seconds(theirs) <= _idle_seconds(words):
+            return True
+    return False
+
+
+def commands_for_every_vty(commands: list[str], config_text: str) -> list[str]:
+    """``commands`` fitted to one device: a fix for every VTY line
+    (``every_vty_settings``) names the VTY blocks its configuration has,
+    rather than lines 0 to 15, and leaves a block's stricter settings. Any
+    other fix, and one for a configuration with no VTY block to change,
+    stays as it is."""
+    settings = every_vty_settings(commands)
+    fitted: list[str] = []
+    for block in blocks(config_text) if settings else []:
+        if not _VTY_HEADER.fullmatch(block.header):
+            continue
+        lines = [line for _indent, line in block.children]
+        wanted = [command for command in settings if not _loosens(command, lines)]
+        if wanted:
+            fitted += [block.header, *wanted]
+    return fitted or list(commands)
+
+
 def clean_commands(commands: object) -> list[str]:
     """Remediation commands as pushed: trailing spaces and blank lines
     dropped. ``ValueError`` (a message for the API) when they are not a list
@@ -190,7 +306,7 @@ def clean_commands(commands: object) -> list[str]:
 
 
 def validate_remediation_fields(rules: object) -> str | None:
-    """The first problem with the remediation fields of ``rules`` as an
+    """The first problem with the remediation and condition fields of ``rules`` as an
     error message for the API, or None when they are valid."""
     if not isinstance(rules, list):
         return None
@@ -206,6 +322,8 @@ def validate_remediation_fields(rules: object) -> str | None:
         for field, limit in (
             ("remediation_description", _MAX_DESCRIPTION_CHARS),
             ("remediation_impact", _MAX_IMPACT_CHARS),
+            ("applies_if", _MAX_CONDITION_CHARS),
+            ("applies_when", _MAX_CONDITION_CHARS),
         ):
             value = rule.get(field)
             if value is not None and (not isinstance(value, str) or len(value) > limit):

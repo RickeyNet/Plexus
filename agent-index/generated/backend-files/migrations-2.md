@@ -40,3 +40,4 @@
 - `0184_ap_planner_sources.py`: Migration 0184: AP planner, the Meraki networks of a site, APs to review and their alert.
 - `0185_software_advisory_kind_bug_ids.py`: Migration 0185: Cisco field notices and bug IDs in the software advisory catalogue.
 - `0186_ap_vendor_name.py`: Migration 0186: AP planner, the Meraki name of an access point.
+- `0187_compliance_builtin_rule_fixes.py`: Migration 0187: correct built-in compliance rules in stored profiles.

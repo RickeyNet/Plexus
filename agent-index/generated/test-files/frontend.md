@@ -118,7 +118,9 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Compliance/
 
+- `FindingsModal.test.tsx`
 - `ProfileModals.test.tsx`
+- `RemediationPlan.test.tsx`
 - `assignPlan.test.ts`
 - `merakiHelpers.test.ts`
 - `remediationHelpers.test.ts`

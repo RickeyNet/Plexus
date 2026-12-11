@@ -11,7 +11,8 @@ compliance_remediation.py -- fix failed host compliance rules on devices.
 - ``POST /api/compliance/remediate-bulk``: fix one rule on chosen hosts as a
   background job, polled at ``GET /api/compliance/remediation-jobs/{id}``.
 
-Every push goes through ``apply_rule_fix``: push the commands (saving to
+Every push goes through ``apply_rule_fix``: fit the commands to the host (a
+fix for every VTY line names the VTY blocks the host has) and push them (saving to
 startup-config unless ``save_config`` is false), audit, re-scan the host and
 say whether the rule now passes. Editing the commands before a push needs
 ``deployments.write`` (the permission that pushes arbitrary configuration
@@ -35,15 +36,20 @@ import netcontrol.routes.state as state
 from netcontrol.compliance_guidance import (
     MAX_COMMANDS,
     clean_commands,
+    commands_for_every_vty,
+    every_vty_settings,
     find_rule,
+    missing_router_sections,
     parse_rules,
     related_config_lines,
     remediation_placeholders,
+    rule_condition,
     rules_with_guidance,
 )
 from netcontrol.object_scope import group_filter, request_scope, require_hosts, scope_exempt, scoped
 from netcontrol.routes import background_jobs
 from netcontrol.routes.config_visibility import holds_mask, mask_config_text, mask_lines
+from netcontrol.routes.device_config import ON_DEMAND_MAX_AGE_SECONDS, get_device_config
 from netcontrol.routes.shared import (
     _audit,
     _corr_id,
@@ -193,6 +199,46 @@ def _refuse_placeholders(commands: list[str]) -> None:
         )
 
 
+async def _fit_to_host(
+    host: dict, profile: dict, rule_name: str, commands: list[str], cred: dict, *, edited: bool
+) -> tuple[list[str], str]:
+    """The commands to push to ``host``, and why they must not be pushed
+    ("" when they may). Reads the host's configuration where the fix depends
+    on it, and refuses when it cannot be read:
+
+    - a rule with a condition (``rule_condition``): the configuration must
+      match it, and the commands may not start a routing process the host
+      does not run;
+    - a fix for every VTY line, unless edited: it is pushed to the VTY
+      blocks the host has (``commands_for_every_vty``)."""
+    rule = find_rule(profile.get("rules"), rule_name, profile.get("name") or "")
+    conditional = rule if rule is not None and rule_condition(rule)[0] else None
+    every_vty = not edited and bool(every_vty_settings(commands))
+    if conditional is None and not every_vty:
+        return commands, ""
+    try:
+        stored = await asyncio.wait_for(
+            get_device_config(host, cred, capture_method="compliance", max_age_seconds=ON_DEMAND_MAX_AGE_SECONDS),
+            timeout=compliance._SCAN_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 - any failure to read refuses the push
+        LOGGER.warning("compliance: config of host_id=%s unreadable before a fix: %s", host["id"], exc)
+        return commands, "The configuration could not be read to check that the fix applies; nothing was changed"
+    if conditional is not None:
+        if not compliance.rule_applies(conditional, stored.config_text):
+            return commands, (
+                f"{compliance.not_applicable_detail(conditional)}; nothing was changed. "
+                "Scan the host again to clear the finding"
+            )
+        missing = missing_router_sections(commands, stored.config_text)
+        if missing:
+            return commands, (
+                f"The host has no '{missing[0]}': the fix would start a new routing process, so nothing was changed. "
+                "Edit the command to the process the host runs"
+            )
+    return (commands_for_every_vty(commands, stored.config_text) if every_vty else commands), ""
+
+
 async def apply_rule_fix(
     host: dict,
     profile: dict,
@@ -205,11 +251,23 @@ async def apply_rule_fix(
     user: str,
     correlation_id: str,
 ) -> dict:
-    """Push ``commands`` to ``host``, audit it, re-scan the host against
-    ``profile`` and report: ``outcome`` ``applied`` (the rule now passes),
-    ``still_failing`` or ``failed`` (the push did not complete; ``error``
-    says why, ``timeout`` when it timed out). Shared by the single and the
-    bulk remediation."""
+    """Push ``commands``, fitted to ``host`` (``_fit_to_host``), audit it,
+    re-scan the host against ``profile`` and report: the ``commands``
+    pushed and ``outcome``: ``applied`` (the rule now passes),
+    ``still_failing``, ``failed`` (the push did not complete; ``error``
+    says why, ``timeout`` when it timed out) or ``skipped`` (nothing was
+    pushed: the fix does not suit the host, ``error`` says why). Shared by
+    the single and the bulk remediation."""
+    commands, refusal = await _fit_to_host(host, profile, rule_name, commands, cred, edited=edited)
+    if refusal:
+        await _audit(
+            "compliance",
+            "remediate.skipped",
+            user=user,
+            detail=f"host_id={host['id']} rule={rule_name} reason={refusal}",
+            correlation_id=correlation_id,
+        )
+        return {"outcome": "skipped", "error": refusal}
     detail = (
         f"host_id={host['id']} rule={rule_name} commands={len(commands)} "
         f"edited={str(edited).lower()} saved={str(save_config).lower()}"
@@ -251,6 +309,7 @@ async def apply_rule_fix(
     passes = rule_finding_state(rescan.get("findings"), rule_name) == "passed"
     return {
         "outcome": "applied" if passes else "still_failing",
+        "commands": commands,
         "output": mask_config_text(output or ""),
         "rule_now_passes": passes,
         "rescan_id": rescan_id,
@@ -269,8 +328,9 @@ async def apply_rule_fix(
 async def remediate_compliance_finding(body: ComplianceRemediateRequest, request: Request):
     """Push the fix of one failed rule to the host of one scan result.
 
-    ``dry_run`` (the default) returns the commands, the rule's guidance and
-    the host without touching the device. A live push saves to
+    ``dry_run`` (the default) returns the commands (fitted to the host's
+    latest config backup), the rule's guidance and the host without
+    touching the device. A live push saves to
     startup-config unless ``save_config`` is false, then re-scans the host
     against the same profile and returns the new score. ``commands``
     replaces the rule's commands (needs deployments.write).
@@ -302,6 +362,10 @@ async def remediate_compliance_finding(body: ComplianceRemediateRequest, request
     }
 
     if body.dry_run:
+        if not edited and every_vty_settings(commands):
+            backup = (await db.get_latest_config_texts_for_hosts([host["id"]])).get(host["id"]) or {}
+            commands = commands_for_every_vty(commands, str(backup.get("config_text") or ""))
+            base["commands"] = commands
         await _audit(
             "compliance",
             "remediate.dryrun",
@@ -327,6 +391,8 @@ async def remediate_compliance_finding(body: ComplianceRemediateRequest, request
         user=user,
         correlation_id=_corr_id(request),
     )
+    if outcome["outcome"] == "skipped":
+        raise HTTPException(status_code=400, detail=outcome["error"])
     if outcome["outcome"] == "failed":
         if outcome["timeout"]:
             raise HTTPException(
@@ -338,7 +404,7 @@ async def remediate_compliance_finding(body: ComplianceRemediateRequest, request
     return {
         "dry_run": False,
         **base,
-        **{k: outcome[k] for k in ("output", "rule_now_passes", "rescan_id", "rescan_status")},
+        **{k: outcome[k] for k in ("commands", "output", "rule_now_passes", "rescan_id", "rescan_status")},
         "rescan_passed": outcome["rescan_passed"],
         "rescan_total": outcome["rescan_total"],
         "message": f"Remediation applied to {host['hostname']}. "
@@ -381,7 +447,9 @@ async def list_remediation_hosts(
     the profile fails ``rule_name``, with ``writable`` (the caller may fix
     it), the finding's detail, and the lines of its latest config backup the
     fix touches (secrets masked; ``None`` with no backup, or past the first
-    100 hosts). Also the rule with its guidance."""
+    100 hosts). Also the rule with its guidance. ``commands_per_host``: the
+    fix is fitted to each host, whose ``commands`` are those its backup
+    gives (``None`` as for the lines)."""
     profile = await _require_profile(profile_id)
     rule = find_rule(profile.get("rules"), rule_name, profile.get("name") or "")
     if rule is None:
@@ -393,10 +461,13 @@ async def list_remediation_hosts(
     failing.sort(key=lambda r: str(r.get("hostname") or "").lower())
     configs = await db.get_latest_config_texts_for_hosts([r["host_id"] for r in failing[:_CONFIG_LINES_HOSTS_MAX]])
     scope = await request_scope(request)
+    commands = [str(command) for command in rule.get("remediation") or []]
+    per_host = bool(every_vty_settings(commands))
     hosts = []
     for row in failing:
         backup = configs.get(row["host_id"])
-        lines = related_config_lines(rule, str(backup.get("config_text") or "")) if backup else None
+        config_text = str(backup.get("config_text") or "") if backup else ""
+        lines = related_config_lines(rule, config_text) if backup else None
         hosts.append(
             {
                 "host_id": row["host_id"],
@@ -409,6 +480,7 @@ async def list_remediation_hosts(
                 "writable": scope.can_write_group(row.get("group_id")),
                 "config_lines": mask_lines(lines) if lines is not None else None,
                 "config_captured_at": backup.get("captured_at") if backup else None,
+                "commands": commands_for_every_vty(commands, config_text) if per_host and backup else None,
             }
         )
     return {
@@ -416,6 +488,7 @@ async def list_remediation_hosts(
         "profile_name": profile.get("name") or "",
         "rule": _rule_view(rule),
         "can_edit_commands": await can_edit_commands(request),
+        "commands_per_host": per_host,
         "hosts": hosts,
     }
 

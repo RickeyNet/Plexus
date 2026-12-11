@@ -72,8 +72,15 @@ Each rule is one JSON object:
 | Key | Meaning |
 |---|---|
 | `name` | Shown in the findings. Fixes are looked up by this name, so keep names unique within a profile. |
-| `type` | `must_contain`, `must_not_contain`, `regex_match` or `meraki`. Default `must_contain`. |
+| `type` | `must_contain`, `must_not_contain`, `regex_match`, `regex_not_match`, `section_match` or `meraki`. Default `must_contain`. |
 | `pattern` | The text or regular expression to look for. |
+| `section` | Required for `section_match`. A regular expression for the first line of the sections to check, such as `^line vty`. |
+| `section_if` | Optional, for `section_match`. A regular expression: of those sections, only the ones it matches are checked. |
+| `section_unless` | Optional, for `section_match`. A regular expression: a section it matches is not checked. |
+| `default_if` | Optional, for `section_match`. A regular expression for a line that is in no section, such as a global command: when the configuration has one, every section passes. |
+| `default_unless` | Optional, with `default_if`. A regular expression: a section it matches overrides that line, so it passes only where `pattern` matches. |
+| `applies_if` | Optional. A regular expression (same syntax as `regex_match`) for the devices the rule concerns. When the rule fails on a device whose configuration does not match it, the result is **N/A** instead of a failure. An empty value turns off the condition of a built-in rule. |
+| `applies_when` | Optional. That condition in words, shown in the finding ("Not applicable: only checked when OSPF is configured"). |
 | `remediation` | Optional. A list of configuration commands that fix a failure. |
 | `remediation_description` | Optional. What the commands change, in plain words. Shown before a fix is applied. |
 | `remediation_impact` | Optional. What the change does to the device and its traffic: sessions dropped, access that can be lost, ports or processes affected, values to edit. |
@@ -85,6 +92,15 @@ gets them from the built-in catalogue when it is read (matched by profile
 and rule name), so nothing has to be reloaded; **Load Built-in** stores
 them.
 
+Built-in rules about a feature a device may not use carry a condition too:
+OSPF, EIGRP and BGP rules need that protocol, the VPN rules an IKE or IPsec
+configuration, the switch port rules switch ports (native VLAN: a trunk;
+PortFast, BPDU guard, port security and storm control: an access port; unused
+ports: a port with no settings or described as unused),
+SNMP rules an SNMP configuration (the community rule: a community), NTP
+authentication an NTP server, and uRPF a routed interface. An unedited
+built-in rule in a stored profile gets its condition without reloading.
+
 How each type matches:
 
 | Type | Passes when |
@@ -92,7 +108,26 @@ How each type matches:
 | `must_contain` | At least one configuration line contains the pattern, ignoring case. A line that starts with `no ` does not count, so `no service password-encryption` does not satisfy `service password-encryption`. A pattern that itself starts with `no ` does match such a line. |
 | `must_not_contain` | No line matches in the way `must_contain` would. |
 | `regex_match` | The regular expression matches the configuration. `^` and `$` match at the start and end of each line. Only the first 2,000,000 characters are searched. |
+| `regex_not_match` | The regular expression matches nowhere in the configuration. Use it for a line no section may have: one VTY block with `exec-timeout 0 0` fails the rule. A configuration over 2,000,000 characters does not pass. |
+| `section_match` | The regular expression `pattern` matches in every section whose first line matches `section`. Use it for a line every section must have. A section is a line that is not indented and the indented lines under it; `pattern` sees one section at a time. `section_if` and `section_unless` narrow the sections by what they hold; an interface also holds the lines of the template or port profile it takes (`source template`, `inherit port-profile`). `default_if` passes them all by a global command. A configuration with no such section, or over 2,000,000 characters, does not pass; one where `section_unless` matches every such section is **N/A**. |
 | `meraki` | Skipped by host scans. Used by [Meraki compliance](meraki-compliance.md). |
+
+A rule that every VTY block allows SSH only:
+
+```json
+{ "name": "VTY is SSH only", "type": "section_match", "section": "^line vty", "pattern": "^ +transport input ssh$" }
+```
+
+A rule that every access port that is not shut down has BPDU guard, from a line
+of its own or from the global command:
+
+```json
+{ "name": "BPDU guard per port", "type": "section_match", "section": "^interface ",
+  "section_if": "^ +switchport mode access$", "section_unless": "^ +shutdown$",
+  "pattern": "^ +spanning-tree bpduguard enable$",
+  "default_if": "^spanning-tree portfast bpduguard default$",
+  "default_unless": "^ +spanning-tree bpduguard disable$" }
+```
 
 Rules worth knowing when you write them:
 
@@ -199,19 +234,65 @@ clean now. Both tables sort by any column; **Status** sorts worst first.
 | **Status** | `compliant` (green): every rule passed. `non-compliant` (red): at least one rule failed. `error` (amber): the scan could not read the configuration, for example a login failure or a timeout. |
 | **Host**, **IP** | The device. |
 | **Profile** | The profile that was tested. |
-| **Score** | Rules passed out of rules tested, for example `18/20 passed`. Meraki rules are not counted. An `error` row shows the reason here instead, for example `Timed out after 300s connecting to 192.0.2.10`. |
+| **Score** | Rules passed out of rules tested, for example `18/20 passed`. Meraki rules and rules that do not apply to the host (**N/A**) are not counted. An `error` row shows the reason here instead, for example `Timed out after 300s connecting to 192.0.2.10`. |
 | **Scanned** | When the scan ran. |
 
 A result with failures has a **View N violation(s)** button. It opens
 **Compliance Findings** with one row per rule: the result, the rule name and
-type, and a detail such as `Missing: ntp server` or `Prohibited pattern
-found: transport input telnet`.
+type, and a detail such as `Missing: ntp server`. A rule that fails in some
+blocks or policies of the configuration names them (the first five):
+`Fails in line vty 5 15, line vty 16 31`, `Prohibited regex matched in crypto
+isakmp policy 20` or `Prohibited pattern found in interface Vlan10: ip
+directed-broadcast`. Results of scans made before an upgrade keep their old
+text until the next scan. A rule about a feature the device does not use
+shows **N/A** (see `applies_if`).
+
+**VTY requires SSH** passes when every `line vty` block has `transport input
+ssh` (or `transport input none`). **SHA-256 or higher hash** and **DH group 14
+or higher** pass when every IKE policy (`crypto isakmp policy`, `crypto ikev1
+policy`, `crypto ikev2 policy` and `crypto ikev2 proposal`) lists only strong
+choices: `group 14 2` fails, and so does a policy with no such line.
+
+These rules check every port or interface of a kind and name the ones that
+fail:
+
+| Rule | Checks | Passes with |
+|---|---|---|
+| **Port security enabled on access ports** | Every access port in use | `switchport port-security`, or 802.1X (`port-control auto`) |
+| **Storm control configured** | Every access port in use | `storm-control broadcast level` |
+| **STP portfast on access ports** | Every access port in use | `spanning-tree portfast`; or globally `spanning-tree portfast default`, where the port has no `portfast disable` |
+| **BPDU guard enabled** | Every access port in use | `spanning-tree bpduguard enable`; or globally `spanning-tree portfast bpduguard default`, where the port has no `bpduguard disable` |
+| **STP root guard or loop guard** | Every trunk in use | `spanning-tree guard root` or `guard loop`, or bridge assurance (`port type network`); or globally `spanning-tree loopguard default`, where the port has no `guard none` |
+| **Native VLAN is not VLAN 1** | Every trunk in use | `switchport trunk native vlan` with another VLAN |
+| **Unused ports shutdown** | Every Ethernet port with no settings, or with a description that says unused, not used, not in use, spare or vacant | `shutdown`; or on NX-OS globally `system default switchport shutdown`, where the port has no `no shutdown` |
+| **uRPF configured on untrusted interfaces** | Every interface with an address that has `ip nat outside`, a crypto map, or a zone or description that says outside, untrust, internet, ISP or WAN | `ip verify unicast source reachable-via` or `reverse-path` |
+
+An access port is an interface with `switchport mode access`, an access VLAN or
+a voice VLAN; a trunk one with `switchport mode trunk` or other trunk settings.
+Ports that are shut down, routed ports and members of a port channel are left
+out (the port channel is checked), and so are ports with no such line: a port
+left at its defaults is not checked. Global BPDU guard acts on ports with
+PortFast only, so read it together with the PortFast rule.
+
+A configuration does not show which ports have a cable, or which interfaces you
+trust: a port that is unused but still has settings, or an internet interface
+that nothing marks as one, is not named. Where nothing marks an interface as
+untrusted, the uRPF rule passes with one interface that has it and fails with
+none.
+
+A running config leaves out settings at their default. The built-in rules about
+a safe default (LLDP off, HTTPS off, SSH retries) show **N/A** until the device moves away
+from it. An unsafe default fails: IOS runs an IKEv1 policy (`crypto isakmp
+policy`) on DES, SHA-1 and Diffie-Hellman group 1 where the policy has no
+`encryption`, `hash` or `group` line, so such a policy fails **No DES encryption
+policies** or **No default hash or DH group in IKEv1**.
 
 ## Fix a failed rule
 
-A failed rule that has `remediation` commands shows its risk, **Fix…** and
-**Fix across devices…** in the findings. Other failed rules show "Manual
-fix required".
+A failed rule that has `remediation` commands shows its risk and a **Fix
+options** button in the findings. The button opens a menu with **Fix this
+host…** and **Fix across devices…**. Other failed rules show "Manual fix
+required".
 
 Before anything is sent, the fix view shows:
 
@@ -235,18 +316,37 @@ marked as needing edits asks you to tick that you checked the commands. A
 high-risk fix asks you to type the hostname (or `APPLY <count>` for several
 hosts).
 
-**One host.** Pick the credential and click **Apply fix**. **Fix all on
+**One host.** Choose **Fix options > Fix this host…**, pick the credential and click **Apply fix**. **Fix all on
 this host…** lists every fixable rule with its risk and applies them one by
 one; rules whose commands hold example values are left out.
 
-**Several hosts.** **Fix across devices…** in the findings, or **Fix a
+**Several hosts.** **Fix options > Fix across devices…** in the findings, or **Fix a
 finding across devices…** on the **Results** and **Status** tabs (pick the
 profile and rule), lists every host whose latest scan for the profile fails
 the rule. Tick the hosts to fix (hosts you may only read cannot be ticked),
 click **Preview fix**, check the commands and each host's config lines,
 then apply. The fix runs in the background on a few hosts at a time and
 ends with one outcome per host: **Fixed**, **Still failing**, **Push
-failed** or **Skipped** (the latest scan no longer fails the rule).
+failed** or **Skipped** (the latest scan no longer fails the rule, or the
+fix does not suit the host).
+
+A rule with a condition (`applies_if`) is checked against the host's
+configuration before the push. The fix is refused when the host does not
+meet the condition, when the commands name a routing process the host does
+not run (`router ospf 1` on a host that runs `router ospf 10`, or no OSPF),
+or when the configuration cannot be read.
+
+A fix that sets the same commands on VTY lines 0 to 15 (the built-in **No
+Telnet on VTY lines**, **VTY requires SSH** and **VTY timeout set**, or a rule
+of your own such as `["line vty 0 15", "exec-timeout 5 0"]`) is pushed to every
+`line vty` block in the host's configuration, those above line 15 included, and to
+no lines the host does not have. A block closed with `transport input none` stays
+closed, and one with a shorter `exec-timeout` keeps it. The fix view lists the
+commands each host gets, from its latest config backup; hosts that get the same
+commands are listed together, and **Edit commands for every host** replaces them
+with one list. A host with no backup (or past the first 100 listed) says that its
+blocks are not known yet: the configuration is read before every push, and the
+fix is refused when it cannot be. Commands you edit are pushed as typed.
 
 After each push Plexus scans the host again against the same profile and
 reports whether the rule now passes and the new score. Every push, failure
@@ -440,7 +540,9 @@ config only. Commands holding example values answer `400`.
 
 List the hosts whose latest scan fails a rule (`writable`: you may fix it;
 `config_lines`: the related lines of its latest config backup, masked;
-`null` with no backup):
+`null` with no backup). When `commands_per_host` is true (a fix for every VTY
+line), `commands` is what the fix pushes to the host by that backup, else
+`null`:
 
 ```json
 GET /api/compliance/remediation/hosts?profile_id=3&rule_name=HTTP%20server%20disabled
@@ -448,11 +550,16 @@ GET /api/compliance/remediation/hosts?profile_id=3&rule_name=HTTP%20server%20dis
 
 ```json
 { "profile_id": 3, "profile_name": "CIS IOS Hardening - Management Plane", "can_edit_commands": false,
+  "commands_per_host": false,
   "rule": { "name": "HTTP server disabled", "remediation": ["no ip http server"], "remediation_risk": "medium", "...": "..." },
   "hosts": [{ "host_id": 41, "hostname": "access-sw-01", "ip_address": "192.0.2.10", "group_id": 7,
               "result_id": 812, "scanned_at": "2026-12-01 08:00:00", "detail": "Missing: no ip http server",
-              "writable": true, "config_lines": ["ip http server"], "config_captured_at": "2026-12-01 07:55:00" }] }
+              "writable": true, "config_lines": ["ip http server"], "config_captured_at": "2026-12-01 07:55:00",
+              "commands": null }] }
 ```
+
+`GET /api/compliance/results/{id}` gives the same commands for the host of one
+scan result in `host_commands`, by rule name (`null` with no backup).
 
 Fix it on chosen hosts in the background (every host must be writable;
 a high-risk fix needs `"acknowledge_risk": true`):
