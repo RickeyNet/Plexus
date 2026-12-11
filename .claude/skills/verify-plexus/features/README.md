@@ -1,0 +1,49 @@
+# Feature map (verify-plexus)
+
+One file per user-facing feature: what a user does, how to reach it, the
+`drive.py` journey that proves it, and what trips it up. Run the journeys
+against an instance you launched with `../SKILL.md`; each one signs in by itself.
+
+| Feature | File | Routes | Seed data | Last proved |
+|---------|------|--------|-----------|-------------|
+| Sign-in and Dashboard (smoke) | [sign-in-and-dashboard.md](sign-in-and-dashboard.md) | `/` | none (fresh database) | 2026-12-09 |
+| Monitoring tabs and sub-tabs | [monitoring-tabs.md](monitoring-tabs.md) | `/monitoring/:tab?/:sub?` | none | 2026-12-09 |
+| Alerts, alert detail, acknowledge | [alerts-and-alert-detail.md](alerts-and-alert-detail.md) | `/monitoring/alerts`, `/monitoring/alerts/:alertId` | two polls of the seeded demo hosts (Poll Now) | 2026-12-09, except "Acknowledge all matching" |
+| Mute integration entities, one or many | [integration-mutes.md](integration-mutes.md) | `/monitoring/availability` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
+| Device page (UPS and NAS cards, subnet card, tabs) | [device-page.md](device-page.md) | `/devices/:hostId` | [device-page.sql](device-page.sql) (UPS and NAS state of two demo hosts) | 2026-12-10 |
+| Wireless access points | [wireless.md](wireless.md) | `/monitoring/devices/wireless` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
+| AP planner on floor plans | [ap-planner.md](ap-planner.md) | `/network-tools/ap-planner` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
+| Compliance scan, findings, fix preview | [compliance.md](compliance.md) | `/compliance/:tab?` | [compliance.sql](compliance.sql) (config backups of two demo hosts) | 2026-12-10 |
+
+## Conventions in the journeys
+
+- `<ui>` is your Vite port. The commands run from the repo root in Git Bash;
+  `MSYS_NO_PATHCONV=1` keeps `/paths` from being rewritten to Windows paths.
+- Stable handles, in this order: a tab bar's `aria-label` with
+  `[role=tab][aria-selected=true]`, the page title `h2.page-title`, a dialog
+  `[role=dialog]`, a form field's `<label>` (`--fill-label`), an `aria-label`,
+  then visible button text (`--click-text`). No coordinates, no tab order.
+- Tab state lives in the URL (`usePathTab`): check `--wait-url` and the
+  selected tab, then shoot. Wait for the end state before `--shot`; a lazy
+  view keeps the old screen up for a moment after the URL changes.
+- `--shot` fails on "Failed to load" (a `QueryError`) or "Something went
+  wrong" (the error boundary).
+- A feature added to the app gets a file here and a row above; a journey that
+  no longer matches the app is fixed here, a broken app is reported, not
+  papered over.
+
+## When Vite refuses to start
+
+"Found another Vite dev process for this project" is another session's server
+on the same cache folder. Leave it running and do not bypass the check: give
+yours its own cache. Save this in your scratch folder, add `--config <file>`
+to the Vite command, and delete the cache folder at cleanup:
+
+```js
+const frontend = 'file:///<repo>/netcontrol/static/frontend/';
+const vite = await import(frontend + 'node_modules/vite/dist/node/index.js');
+export default async (env) => {
+  const base = await vite.loadConfigFromFile(env, '<repo>/netcontrol/static/frontend/vite.config.ts');
+  return vite.mergeConfig(base.config, { cacheDir: 'node_modules/.vite-verify-<ui>' });
+};
+```

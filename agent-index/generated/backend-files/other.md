@@ -4,6 +4,10 @@
 
 Playbooks, tools, scripts, examples. One line per tracked Python file outside `tests/`, from its module docstring.
 
+## .claude/skills/verify-plexus/
+
+- `drive.py`: Drive a running Plexus in a headless Edge or Chrome, as a user would, and keep the evidence.
+
 ## examples/plexus_plugin_example/plexus_plugin_example/
 
 - `__init__.py`: Example Plexus plugin: a spare-parts list.
