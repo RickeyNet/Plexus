@@ -62,6 +62,7 @@ Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgr
 - `test_template_resolution.py`: Tests for Phase 12 - per-device_type template resolution.
 - `test_topology_availability.py`: Tests for availability tracking of topology (API-collected) entities.
 - `test_upgrade_campaign_address_rule.py`: An upgrade campaign that runs later, or for someone other than its credential's owner, sends a personal credential only to an address an ad…
+- `test_upgrade_check.py`: tools/upgrade_check.py: the comparison of stored compliance rules with the built-in ones.
 - `test_upgrade_cli_validation.py`: Regression tests for _validate_cli_inputs (upgrades.py).
 - `test_upgrade_script.py`: deploy/upgrade.sh, run for real against a throwaway checkout.
 - `test_upgrades_activate_commit.py`: Regression guard for the activate-phase commit/verify contract.

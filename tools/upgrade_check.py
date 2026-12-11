@@ -11,12 +11,17 @@ start after an update.
 
 This check does what an update does:
 
-1. ``init_db()`` of the earlier commit (``--from-ref``) makes a database.
+1. ``init_db()`` of the earlier commit (``--from-ref``) makes a database,
+   and the built-in compliance profiles of that commit are stored in it, as
+   its first start stores them.
 2. ``init_db()`` of the working tree starts on it, twice (the update, then
    a restart).
 3. The result is compared with a database the working tree makes from
    nothing: a table or column the new one has and the updated one lacks is
    one the base schema got without a migration.
+4. The stored profiles are compared with the built-in ones of the working
+   tree: a rule that differs was changed without a migration, and an
+   installed profile keeps the old one.
 
 Usage:
     python tools/upgrade_check.py --from-ref <commit, tag or branch>
@@ -32,6 +37,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import io
+import json
 import os
 import subprocess
 import sys
@@ -45,6 +51,28 @@ import asyncpg
 ROOT = Path(__file__).resolve().parent.parent
 # What the app does first at every start (netcontrol/app.py, lifespan).
 START = "import asyncio, routes.database as d; asyncio.run(d.init_db())"
+# What the first start stores besides (routes/seed.py): what a migration of it has to rewrite.
+STORE_PROFILES = """
+import asyncio, json
+import routes.database as d
+from routes.builtin_compliance_profiles import BUILTIN_PROFILES
+
+async def store():
+    for name, description, severity, rules in BUILTIN_PROFILES:
+        await d.create_compliance_profile(name, description, json.dumps(rules), severity, "system")
+
+asyncio.run(store())
+"""
+# The fields of a compliance rule that only explain it. Plexus shows the stored text.
+RULE_TEXT = frozenset(
+    {
+        "applies_when",
+        "remediation_description",
+        "remediation_impact",
+        "remediation_risk",
+        "remediation_needs_edit",
+    }
+)
 # The directories init_db() imports from.
 CODE_PATHS = ("routes", "netcontrol")
 START_TIMEOUT = 600
@@ -107,6 +135,34 @@ async def _columns(url: str) -> set[tuple[str, str]]:
         await conn.close()
 
 
+async def _stored_profiles(url: str) -> dict[str, str]:
+    conn = await asyncpg.connect(url)
+    try:
+        return {row["name"]: row["rules"] for row in await conn.fetch("SELECT name, rules FROM compliance_profiles")}
+    finally:
+        await conn.close()
+
+
+def stale_rules(stored: dict[str, str], builtin: list[tuple[str, str, str, list[dict]]]) -> list[str]:
+    """``profile / rule: the fields that differ`` for each rule of the
+    ``stored`` profiles (name -> rules JSON) that is not as the built-in rule
+    of that profile and name. One without its condition (``applies_if``) is
+    no such rule: Plexus reads that from the built-in rule."""
+    found = []
+    for profile, _description, _severity, rules in builtin:
+        new_rules = {rule["name"]: rule for rule in rules}
+        for old in json.loads(stored.get(profile, "[]")):
+            new = new_rules.get(old["name"])
+            if new is None:
+                continue
+            differs = {field for field in (old.keys() | new.keys()) - RULE_TEXT if old.get(field) != new.get(field)}
+            if "applies_if" not in old:
+                differs.discard("applies_if")
+            if differs:
+                found.append(f"{profile} / {old['name']}: {', '.join(sorted(differs))}")
+    return found
+
+
 def _git(*args: str) -> bytes:
     done = subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, check=False)
     if done.returncode != 0:
@@ -122,12 +178,12 @@ def _checkout(ref: str, target: Path) -> str:
     return commit
 
 
-def _start(code_dir: Path, url: str, what: str) -> bool:
-    """Run ``init_db()`` of the code in ``code_dir`` on ``url``."""
+def _run(code_dir: Path, url: str, what: str, script: str = START) -> bool:
+    """Run ``script`` (``init_db()``) with the code in ``code_dir`` on ``url``."""
     env = {**os.environ, "APP_DB_ENGINE": "postgres", "APP_DATABASE_URL": url, "PYTHONPATH": str(code_dir)}
     try:
         done = subprocess.run(
-            [sys.executable, "-c", START],
+            [sys.executable, "-c", script],
             cwd=code_dir,
             env=env,
             capture_output=True,
@@ -161,6 +217,21 @@ def _report_missing(updated: set[tuple[str, str]], fresh: set[tuple[str, str]]) 
     return False
 
 
+def _report_stale(stored: dict[str, str]) -> bool:
+    sys.path.insert(0, str(ROOT))
+    from routes.builtin_compliance_profiles import BUILTIN_PROFILES
+
+    stale = stale_rules(stored, BUILTIN_PROFILES)
+    if not stale:
+        print(f"ok: the stored compliance profiles ({len(stored)}) have the built-in rules of the working tree")
+        return True
+    print("FAILED: these built-in compliance rules changed, and an installed profile keeps the old ones.")
+    print("Add a migration that rewrites them (as 0187_compliance_builtin_rule_fixes.py does):")
+    for line in stale:
+        print(f"    {line}")
+    return False
+
+
 def check(ref: str) -> bool:
     maintenance, upgrade_url, fresh_url = _database_urls()
     with tempfile.TemporaryDirectory(prefix="plexus-upgrade-check-") as tmp:
@@ -168,13 +239,21 @@ def check(ref: str) -> bool:
         print(f"Update from {ref} ({commit[:12]}) to the working tree")
         asyncio.run(_recreate(maintenance, upgrade_url, fresh_url))
         try:
-            if not _start(Path(tmp), upgrade_url, f"{ref} makes its database"):
+            if not _run(Path(tmp), upgrade_url, f"{ref} makes its database"):
                 raise CheckError(f"the code of {ref} does not start on an empty database, so it is no starting point")
-            passed = (
-                _start(ROOT, upgrade_url, "the working tree starts on that database")
-                and _start(ROOT, upgrade_url, "it starts again")
-                and _start(ROOT, fresh_url, "the working tree makes a new database")
-                and _report_missing(asyncio.run(_columns(upgrade_url)), asyncio.run(_columns(fresh_url)))
+            if not _run(Path(tmp), upgrade_url, f"{ref} stores its compliance profiles", STORE_PROFILES):
+                raise CheckError(f"the code of {ref} does not store its built-in compliance profiles")
+            started = (
+                _run(ROOT, upgrade_url, "the working tree starts on that database")
+                and _run(ROOT, upgrade_url, "it starts again")
+                and _run(ROOT, fresh_url, "the working tree makes a new database")
+            )
+            # Both reports, so that one run shows every migration that is missing.
+            passed = started and all(
+                [
+                    _report_missing(asyncio.run(_columns(upgrade_url)), asyncio.run(_columns(fresh_url))),
+                    _report_stale(asyncio.run(_stored_profiles(upgrade_url))),
+                ]
             )
         finally:
             asyncio.run(_drop(maintenance, upgrade_url, fresh_url))

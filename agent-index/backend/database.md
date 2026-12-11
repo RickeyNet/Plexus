@@ -88,7 +88,7 @@ finally:
   - new table → in `SCHEMA` **and** in a migration;
   - new column → in the table in `SCHEMA` **and** `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` in a migration;
   - an index/constraint/view that uses a new column → **migration only** (in `SCHEMA` it fails with `UndefinedColumnError` on upgrade). Guarded by `tests/test_schema_index_order.py`. <!-- rules: allow doc-name -- an asyncpg error class -->
-- `tools/upgrade_check.py --from-ref <ref>` builds a DB with the old commit's `init_db()`, starts the working tree on it twice, and diffs tables/columns against a fresh DB. CI runs it against the last green default-branch build. Needs `PLEXUS_TEST_PG_URL`.
+- `tools/upgrade_check.py --from-ref <ref>` builds a DB with the old commit's `init_db()`, starts the working tree on it twice, diffs tables/columns against a fresh DB, and fails when a built-in compliance rule stored by the old commit is not rewritten to the tree's. CI runs it against the last green default-branch build. Needs `PLEXUS_TEST_PG_URL`.
 - Plugins: `run_plugin_migrations(db, plugin, package, table_prefix)` with `plugin_statement_violations` guarding table names.
 
 ## Retention

@@ -169,7 +169,8 @@ schema needs no `CREATE EXTENSION`.
   in the same change. Ad hoc: `python tools/coverage_gate.py coverage.json path:min`.
 - **Update check** (`tools/upgrade_check.py`): `init_db()` of the old commit, then the tree's twice; compares
   tables/columns with a fresh DB. Catches a base-schema column without a migration, or a base-schema index on a
-  migration-added column. Exit 0 pass / 1 update fails / 2 could not run. Locally:
+  migration-added column. It also stores the old commit's built-in compliance profiles first: a rule whose fields
+  (type, pattern, sections, fix commands) differ from the tree's afterwards fails, for want of a migration. Exit 0 pass / 1 update fails / 2 could not run. Locally:
   `python tools/upgrade_check.py --from-ref origin/main` (needs `PLEXUS_TEST_PG_URL` and git).
 - **Wiki** (`tools/build_wiki.py --check`, also on a Markdown-only change): every `docs/` file is in `PAGES` or
   `NOT_PUBLISHED` in `netcontrol/docs_catalog.py`; no link to a missing file; no unclosed code fence.
