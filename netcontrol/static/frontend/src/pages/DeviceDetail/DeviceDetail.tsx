@@ -122,6 +122,12 @@ const TAB_HELP: Record<TabId, { title: string; text: string }> = {
   },
 };
 
+// A UPS has its own Overview charts (UpsOverviewTab).
+const UPS_OVERVIEW_HELP: (typeof TAB_HELP)[TabId] = {
+  title: 'UPS Health at a Glance',
+  text: 'Battery capacity, output load, runtime left, voltage, input frequency, temperature, response time, and packet loss for this UPS over the selected range. The first place to look when triaging an alert.',
+};
+
 export function DeviceDetail() {
   const { hostId: hostIdParam } = useParams<{ hostId: string }>();
   const navigate = useNavigate();
@@ -194,6 +200,7 @@ export function DeviceDetail() {
   }
 
   const title = latestPoll?.hostname || `Device #${hostId}`;
+  const help = isUps && tab === 'overview' ? UPS_OVERVIEW_HELP : TAB_HELP[tab];
 
   return (
     <div>
@@ -230,7 +237,7 @@ export function DeviceDetail() {
       />
 
       <div className="card card-sm" style={{ overflow: 'hidden' }}>
-        <PageHelp pageKey={`device-detail.${tab}`} title={TAB_HELP[tab].title} text={TAB_HELP[tab].text} />
+        <PageHelp pageKey={`device-detail.${tab}`} title={help.title} text={help.text} />
         <Suspense fallback={<PageLoader />}>
           {tab === 'overview' &&
             (isUps ? (

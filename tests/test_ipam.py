@@ -1640,6 +1640,28 @@ def test_ipam_address_context_returns_subnet_and_conflict(monkeypatch, request):
         client._client.__exit__(None, None, None)
 
 
+def test_ipam_address_context_of_a_polled_host_is_in_its_vrf(monkeypatch, request):
+    """The device page asks for the address and VRF of the host's newest
+    poll: it gets the subnet of that VRF, not the same range outside it."""
+    import asyncio
+
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed():
+        group_id = await db_module.create_group("vrf-group")
+        await db_module.add_host(group_id, "sw-global", "192.0.2.10")
+        host_id = await db_module.add_host(group_id, "sw-blue", "192.0.2.20", vrf_name="blue")
+        await db_module.create_monitoring_poll(host_id)
+        return host_id
+
+    host_id = asyncio.run(_seed())
+    (poll,) = client.get(f"/api/monitoring/polls/{host_id}/history?limit=1&include_details=true").json()
+    resp = client.get(f"/api/ipam/address/{poll['ip_address']}?vrf={poll['vrf_name']}")
+    assert resp.status_code == 200
+    matched = resp.json()["matched_subnet"]
+    assert (matched["subnet"], matched["vrf_name"]) == ("192.0.2.0/24", "blue")
+
+
 def test_ipam_local_prefix_and_allocation_crud(monkeypatch, request):
     """Native Plexus IPAM: create prefix, allocate IP, verify in overview and detail, then delete both."""
     import asyncio

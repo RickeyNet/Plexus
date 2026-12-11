@@ -629,3 +629,27 @@ async def test_stored_route_capture_keeps_the_path_trace_limit(monkeypatch):
     # The poll row keeps its short preview.
     polls = await db_module.get_monitoring_poll_history(host_id, include_details=True)
     assert len(polls[0]["route_snapshot"]) == 5000
+
+
+@pytest.mark.parametrize("device_type", ["apc_ups", "synology_dsm"])
+async def test_poll_history_carries_the_device_type(device_type):
+    """The device page picks the UPS or NAS status card, and shows **Type**,
+    from the ``device_type`` of the newest poll it asks for."""
+    group_id, _host_id = await _init_clean_db()
+    host_id = await db_module.add_host(group_id, "host-a", "192.0.2.60", device_type)
+    await _make_poll(host_id)
+    for include_details in (True, False):
+        (poll,) = await db_module.get_monitoring_poll_history(host_id, 1, include_details)
+        assert poll["device_type"] == device_type
+
+
+@pytest.mark.parametrize("vrf_name", ["", "blue"])
+async def test_poll_history_carries_the_vrf(vrf_name):
+    """The device page looks its subnet up in IPAM by the address and the
+    ``vrf_name`` of the newest poll it asks for."""
+    group_id, _host_id = await _init_clean_db()
+    host_id = await db_module.add_host(group_id, "host-a", "192.0.2.60", vrf_name=vrf_name)
+    await _make_poll(host_id)
+    for include_details in (True, False):
+        (poll,) = await db_module.get_monitoring_poll_history(host_id, 1, include_details)
+        assert poll["vrf_name"] == vrf_name

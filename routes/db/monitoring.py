@@ -403,7 +403,7 @@ async def get_monitoring_poll_history(
                        p.poll_status, p.poll_error, p.response_time_ms,
                        p.packet_loss_pct, p.icmp_alive, p.icmp_rtt_ms, p.polled_at
                        {detail_cols},
-                       h.hostname, h.ip_address
+                       h.hostname, h.ip_address, h.device_type, h.vrf_name
                FROM monitoring_polls p
                JOIN hosts h ON h.id = p.host_id
                WHERE p.host_id = ?

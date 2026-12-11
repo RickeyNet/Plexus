@@ -2112,7 +2112,7 @@ Open it with **Detail** on the Devices tab or a tile on the Dashboard.
 
 The info bar shows **Hostname**, **IP**, **Type**, **Liveness**, **CPU**,
 **Memory**, **Interfaces** (up / down / admin down), **Uptime** and **Last
-Poll**, and the matching IPAM subnet when there is one. A host serving
+Poll**, and the matching IPAM subnet, in the host's VRF, when there is one. A host serving
 DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Liveness | Meaning |
@@ -2124,7 +2124,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Tab | Shows |
 |---|---|
-| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts |
+| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory |
 | **Interfaces** | Every interface with status, speed, in, out and utilization, traffic charts for the 12 busiest, and the interface addresses |
 | **Interface Errors** | Error and discard counts, trend charts and error events |
 | **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
