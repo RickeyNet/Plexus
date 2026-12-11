@@ -71,7 +71,7 @@ function AlertNotFound() {
       <PageHeader title="Alert not found" />
       <EmptyState
         message="This alert does not exist, or it is not visible to you."
-        description="Alerts are removed by retention after a while, and an alert of a host outside your inventory groups is not shown."
+        description="Alerts are removed by retention after a while, and an alert of a device outside your inventory groups is not shown."
         action={
           <Link className="btn btn-secondary" to="/monitoring/alerts">
             Back to Alerts
@@ -89,7 +89,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const correlation = useAlertCorrelation(alert.id);
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
   const state = alertState(alert);
-  const hostName = host?.hostname || alert.hostname || `Host #${alert.host_id}`;
+  const hostName = host?.hostname || alert.hostname || `Device #${alert.host_id}`;
 
   async function acknowledge() {
     try {
@@ -108,7 +108,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           </BusyButton>
         )}
         <Link className="btn btn-sm btn-secondary" to={hostAlertsLink(alert.host_id)}>
-          All alerts of this host
+          All alerts of this device
         </Link>
         <Link className="btn btn-sm btn-secondary" to={`/devices/${alert.host_id}`}>
           Open device
@@ -148,11 +148,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           <DefinitionList label="Alert facts" rows={alertRows(detail)} />
         </section>
         <section className="card">
-          <h3 style={SECTION_HEADING}>Host</h3>
+          <h3 style={SECTION_HEADING}>Device</h3>
           {host ? (
-            <DefinitionList label="Host facts" rows={hostRows(host)} />
+            <DefinitionList label="Device facts" rows={hostRows(host)} />
           ) : (
-            <EmptyState compact message="The host of this alert is no longer in the inventory." />
+            <EmptyState compact message="The device of this alert is no longer in the inventory." />
           )}
         </section>
       </div>
@@ -224,7 +224,7 @@ function alertRows({ alert, rule }: MonitoringAlertDetail): [string, ReactNode][
 function hostRows(host: AlertHostContext): [string, ReactNode][] {
   const mode = MONITORING_MODE_LABELS[host.effective_monitoring_mode] ?? host.effective_monitoring_mode;
   const rows: [string, ReactNode][] = [
-    ['Name', <Link to={`/devices/${host.host_id}`}>{host.hostname || `Host #${host.host_id}`}</Link>],
+    ['Name', <Link to={`/devices/${host.host_id}`}>{host.hostname || `Device #${host.host_id}`}</Link>],
     ['IP address', host.ip_address || '-'],
     ['Device type', host.device_type || '-'],
     ['Inventory group', host.group_name || '-'],

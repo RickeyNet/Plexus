@@ -63,6 +63,10 @@ describe('classifyDeviceHealth: reachable', () => {
 
   it('lets a warning or a failed poll win over the ping', () => {
     expect(classifyDeviceHealth(device({ poll_status: 'ok', icmp_alive: true, if_down_count: 1 }))).toBe('warning');
+    // Down interfaces the alert scope does not count are not a warning.
+    const unused = device({ poll_status: 'ok', icmp_alive: true, cpu_percent: 10, if_down_count: 20, if_down_alert_count: 0 });
+    expect(classifyDeviceHealth(unused)).toBe('healthy');
+    expect(classifyDeviceHealth({ ...unused, if_down_alert_count: 1 })).toBe('warning');
     expect(classifyDeviceHealth(device({ poll_status: 'ok', icmp_alive: true, packet_loss_pct: 60 }))).toBe('critical');
     expect(classifyDeviceHealth(device({ poll_status: 'error', icmp_alive: true }))).toBe('down');
   });

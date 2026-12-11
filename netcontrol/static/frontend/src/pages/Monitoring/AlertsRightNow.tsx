@@ -22,7 +22,10 @@ export function AlertsRightNow() {
   const dashboard = useDashboard(canUseFeature('dashboard', auth));
   const data = dashboard.data;
   const issues = useMemo(
-    () => (data ? monitoringIssues(data.device_health ?? [], data.topology) : []),
+    () =>
+      data
+        ? monitoringIssues(data.device_health ?? [], data.topology, data.monitoring?.interface_down_alert_scope)
+        : [],
     [data],
   );
   if (issues.length === 0) return null;

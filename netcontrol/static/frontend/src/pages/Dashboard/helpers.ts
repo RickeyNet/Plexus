@@ -102,6 +102,16 @@ export const USAGE_THRESHOLDS = {
   memory: { warning: 80, critical: 95 },
 } as const;
 
+/**
+ * The down interfaces of a device that count as a problem: the ones the
+ * interface down alert scope (Settings > Monitoring) covers, so with
+ * "Critical only" the unused ports of a switch are not counted. Every down
+ * interface from a server that does not say.
+ */
+export function problemDownInterfaces(d: DeviceHealth): number {
+  return d.if_down_alert_count ?? d.if_down_count ?? 0;
+}
+
 export function classifyDeviceHealth(poll: DeviceHealth | undefined | null): HealthStatus {
   if (!poll) return 'unknown';
   if (poll.poll_status === 'error') return 'down';
@@ -117,7 +127,7 @@ export function classifyDeviceHealth(poll: DeviceHealth | undefined | null): Hea
     (cpu != null && cpu >= USAGE_THRESHOLDS.cpu.warning) ||
     (mem != null && mem >= USAGE_THRESHOLDS.memory.warning) ||
     (pktLoss != null && pktLoss >= 10) ||
-    (poll.if_down_count ?? 0) > 0
+    problemDownInterfaces(poll) > 0
   ) {
     return 'warning';
   }

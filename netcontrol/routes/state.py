@@ -278,7 +278,9 @@ MONITORING_DEFAULTS = {
     "poller_offline_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
-    # not raise it (each critical interface raises its own alert).
+    # not raise it (each critical interface raises its own alert). The
+    # Dashboard's interfaces down count follows it
+    # (monitoring.annotate_interface_down_scope).
     "interface_down_alert_scope": "all",
     # Every interface with a CDP / LLDP neighbor that is an inventory host
     # counts as critical, besides the ones an operator flagged.

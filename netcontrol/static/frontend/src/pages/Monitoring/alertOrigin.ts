@@ -23,29 +23,29 @@ export function alertOrigin(alert: OriginAlert, rule: AlertRuleSummary | null): 
   // netcontrol/host_reachability.py, after each poll sweep.
   if (metric === 'host_down') {
     return (
-      'The poller reported this host down: its last polls failed in a row (Settings > Monitoring > ' +
-      'Host down after (polls)), and it is the root cause, not behind another down host.'
+      'The poller reported this device down: its last polls failed in a row (Settings > Monitoring > ' +
+      'Host down after (polls)), and it is the root cause, not behind another down device.'
     );
   }
   if (metric === 'host_unreachable') {
     return (
-      'The poller reported this host down, but every neighbor and parent on the way to it is down too: ' +
-      'it is unreachable behind the down host the message names.'
+      'The poller reported this device down, but every neighbor and parent on the way to it is down too: ' +
+      'it is unreachable behind the down device the message names.'
     );
   }
   // _evaluate_alerts_for_poll / _evaluate_interface_rule: the user's alert rules.
   if (alert.rule_id) {
     if (rule) {
-      return `The alert rule "${rule.name}": a poll of this host found ${rule.metric} ${rule.operator} ${rule.value}.`;
+      return `The alert rule "${rule.name}": a poll of this device found ${rule.metric} ${rule.operator} ${rule.value}.`;
     }
-    return `Alert rule #${alert.rule_id}: a poll of this host met its condition (the rule is not available to you).`;
+    return `Alert rule #${alert.rule_id}: a poll of this device met its condition (the rule is not available to you).`;
   }
   // netcontrol/trap_rules.py and netcontrol/syslog_rules.py (apply_actions).
   if (alert.alert_type === 'trap') {
-    return 'An SNMP trap from this host matched a trap rule (Monitoring > Configure > Syslog Rules).';
+    return 'An SNMP trap from this device matched a trap rule (Monitoring > Configure > Syslog Rules).';
   }
   if (alert.alert_type === 'syslog') {
-    return 'A syslog message from this host matched a syslog rule (Monitoring > Configure > Syslog Rules).';
+    return 'A syslog message from this device matched a syslog rule (Monitoring > Configure > Syslog Rules).';
   }
   // The scheduled SLA evaluation of hosts, services and integration entities.
   if (alert.alert_type === 'sla_breach') {
@@ -59,13 +59,13 @@ export function alertOrigin(alert: OriginAlert, rule: AlertRuleSummary | null): 
   // `topology failover`, `topology certificate`.
   if (source?.key === 'topology') {
     return (
-      'Integration availability: a device, site or link an integration collects, matched to this host, ' +
+      'Integration availability: a device, site or link an integration collects, matched to this inventory device, ' +
       'went down or degraded, failed over, or has a certificate near expiry.'
     );
   }
   // netcontrol/routes/meraki_alerts.py and netcontrol/routes/vendor_alerts.py.
   if (source) {
-    return `The ${source.label} alert feed reported this on the device or resource matched to this host.`;
+    return `The ${source.label} alert feed reported this on the device or resource matched to this inventory device.`;
   }
   return `Alert type: ${alert.alert_type || 'unknown'}.`;
 }

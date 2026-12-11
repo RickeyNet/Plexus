@@ -14,8 +14,13 @@ export interface DashboardGroup {
   name: string;
 }
 
+/** Which down interfaces alert (Settings > Monitoring): every one, or only the critical ones. */
+export type InterfaceDownScope = 'all' | 'critical';
+
 export interface DashboardMonitoring {
   open_alerts?: number;
+  /** The interface down alert scope the device rows were counted with; absent from older servers. */
+  interface_down_alert_scope?: InterfaceDownScope;
 }
 
 export interface DeviceHealth {
@@ -32,6 +37,11 @@ export interface DeviceHealth {
   packet_loss_pct?: number | null;
   if_up_count?: number | null;
   if_down_count?: number | null;
+  /**
+   * The down interfaces the alert scope counts: `if_down_count`, or only the
+   * critical ones with the scope `critical`. Absent from older servers.
+   */
+  if_down_alert_count?: number | null;
   response_time_ms?: number | null;
   uptime_seconds?: number | null;
   polled_at?: string | null;

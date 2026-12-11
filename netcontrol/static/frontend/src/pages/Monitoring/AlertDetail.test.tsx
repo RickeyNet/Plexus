@@ -126,7 +126,7 @@ describe('AlertDetail', () => {
     expect(html).toContain('Escalated');
     expect(html).toContain("Rule &#x27;Branch CPU high&#x27;: cpu = 92.0 &gt;= 85.0");
     // What raised it, from the rule.
-    expect(html).toContain('The alert rule &quot;Branch CPU high&quot;: a poll of this host found cpu &gt;= 85.');
+    expect(html).toContain('The alert rule &quot;Branch CPU high&quot;: a poll of this device found cpu &gt;= 85.');
     for (const label of ['Alert type', 'Value', 'Threshold', 'Original severity', 'Occurrences', 'Escalated at', 'Dedup key']) {
       expect(html).toContain(`>${label}</dt>`);
     }

@@ -11,16 +11,16 @@ const RULE: AlertRuleSummary = { id: 4, name: 'Branch CPU high', metric: 'cpu', 
 describe('alertOrigin', () => {
   it('names the poller for a host down or unreachable', () => {
     const down = alertOrigin({ alert_type: 'status', metric: 'host_down', rule_id: null }, null);
-    expect(down).toContain('reported this host down');
+    expect(down).toContain('reported this device down');
     expect(down).toContain('Host down after (polls)');
     expect(down).toContain('root cause');
     const behind = alertOrigin({ alert_type: 'status', metric: 'host_unreachable', rule_id: null }, null);
-    expect(behind).toContain('unreachable behind the down host');
+    expect(behind).toContain('unreachable behind the down device');
   });
 
   it('names the rule and its condition, or its number when the rule is not readable', () => {
     expect(alertOrigin({ alert_type: 'threshold', metric: 'cpu', rule_id: 4 }, RULE)).toBe(
-      'The alert rule "Branch CPU high": a poll of this host found cpu >= 85.',
+      'The alert rule "Branch CPU high": a poll of this device found cpu >= 85.',
     );
     expect(alertOrigin({ alert_type: 'threshold', metric: 'cpu', rule_id: 4 }, null)).toContain('Alert rule #4');
   });
@@ -38,7 +38,7 @@ describe('alertOrigin', () => {
   it('names the integration feed of every alert source', () => {
     for (const source of ALERT_SOURCES.filter((s) => s.key !== 'topology')) {
       expect(alertOrigin({ alert_type: 'vendor_alert', metric: `${source.key} connectivity`, rule_id: null }, null)).toBe(
-        `The ${source.label} alert feed reported this on the device or resource matched to this host.`,
+        `The ${source.label} alert feed reported this on the device or resource matched to this inventory device.`,
       );
     }
     for (const metric of ['topology device', 'topology failover', 'topology certificate']) {

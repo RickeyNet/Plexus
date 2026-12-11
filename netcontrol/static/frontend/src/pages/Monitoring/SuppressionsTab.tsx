@@ -64,7 +64,7 @@ export function SuppressionsTab() {
             const statusColor = isActive ? 'success' : 'text-muted';
             // Only the description of an inactive window is dimmed; its Delete button stays full strength.
             const dim = isActive ? 1 : INACTIVE_OPACITY;
-            const scope = s.hostname ? `Host: ${s.hostname}` : s.group_name ? `Group: ${s.group_name}` : 'Global';
+            const scope = s.hostname ? `Device: ${s.hostname}` : s.group_name ? `Group: ${s.group_name}` : 'Global';
             return (
               <div key={s.id} className="card card-sm">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -209,9 +209,9 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           </select>
         </div>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Host (overrides group)</label>
+          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
-            <option value="">All Hosts</option>
+            <option value="">All Devices</option>
             {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}

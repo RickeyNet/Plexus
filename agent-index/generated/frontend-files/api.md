@@ -26,7 +26,7 @@
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
 - `customData.ts`: Custom fields and tags: admin-defined fields and tags on every object type of the server's registry (hosts, groups, prefixes, VRFs, VLANs,…
-- `dashboard.ts`: exports DashboardStats, DashboardGroup, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology, DashboardResponse (+39)
+- `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+40)
 - `dcim.ts`: Physical DCIM under /api/dcim: rack roles, racks, reservations, patch panel ports, modules, power panels / feeds / ports / outlets (one set…
 - `deployments.ts`: exports DeploymentStatus, DeploymentSummary, ApprovalStatus, Deployment, DeploymentCheckpoint, DeploymentSnapshot, DeploymentDetail, DeploymentJobStartResult, DeploymentCreatePayload, DeploymentDriftEvent (+21)
 - `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+27)

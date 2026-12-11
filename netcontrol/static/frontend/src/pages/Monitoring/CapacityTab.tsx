@@ -122,7 +122,7 @@ export function CapacityTab() {
           <div className="card">
             <div style={{ fontWeight: 600 }}>{meta?.label ?? metric}</div>
             <div className="text-muted" style={{ fontSize: '0.85em', marginBottom: '0.5rem' }}>
-              Daily average across {hostCount} host{hostCount === 1 ? '' : 's'}, with each host's linear trend
+              Daily average across {hostCount} device{hostCount === 1 ? '' : 's'}, with each device's linear trend
               projected {PROJECTION_DAYS} days ahead.
             </div>
             <TimeSeriesChart
@@ -140,14 +140,14 @@ export function CapacityTab() {
               Threshold Estimates{threshold != null ? `: ${formatCapacityValue(metric, threshold)}` : ''}
             </div>
             {threshold == null ? (
-              <EmptyState compact message="No threshold set" description="Enter a threshold above to estimate when each host reaches it." />
+              <EmptyState compact message="No threshold set" description="Enter a threshold above to estimate when each device reaches it." />
             ) : estimates.length === 0 ? (
-              <EmptyState compact message="No host is trending toward this threshold." />
+              <EmptyState compact message="No device is trending toward this threshold." />
             ) : (
               <DataTable compact>
                 <thead>
                   <tr>
-                    <th>Host</th>
+                    <th>Device</th>
                     <th style={{ textAlign: 'right' }}>Current</th>
                     <th style={{ textAlign: 'right' }}>Days Until</th>
                     <th>Est. Date</th>

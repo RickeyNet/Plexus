@@ -76,7 +76,7 @@ export function SyslogRulesTab() {
     <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
         <span className="text-muted" style={{ fontSize: '0.85em' }}>
-          Rules run on the server against syslog (and, below, SNMP traps) from inventory hosts and raise alerts under
+          Rules run on the server against syslog (and, below, SNMP traps) from inventory devices and raise alerts under
           Monitoring → Alerts.
         </span>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Syslog Rule</button>
@@ -131,7 +131,7 @@ export function SyslogRulesTab() {
                       <LoadingState variant="inline" text="" />
                     ) : counts ? (
                       <>
-                        <span title={counts.hosts ? `From ${countLabel(counts.hosts, 'host', 'hosts')}` : undefined}>{formatCount(counts.raised)}</span>
+                        <span title={counts.hosts ? `From ${countLabel(counts.hosts, 'device', 'devices')}` : undefined}>{formatCount(counts.raised)}</span>
                         {counts.cleared != null && (
                           <div className="text-muted" style={{ fontSize: '0.8em' }}>Cleared {formatCount(counts.cleared)}</div>
                         )}
@@ -331,7 +331,7 @@ function SyslogRuleModal({ rule, isCreate, prefill, onClose }: {
                   </span>
                 ))}
             </div>
-            {result.config_change && <div>Starts a config backup and drift check of the host.</div>}
+            {result.config_change && <div>Starts a config backup and drift check of the device.</div>}
             {result.repoll && <div>{repollLabel(result.repoll)}</div>}
             {result.recollect && <div>{recollectLabel(result.recollect)}</div>}
           </div>

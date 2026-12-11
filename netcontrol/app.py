@@ -317,6 +317,7 @@ from netcontrol.routes.monitoring import (
     _sla_rollup_loop,
     admin_router as monitoring_admin_router,
     annotate_host_reachability,
+    annotate_interface_down_scope,
     router as monitoring_router,
 )
 from netcontrol.routes.network_objects import (
@@ -2804,6 +2805,8 @@ async def _build_dashboard() -> JsonPayload:
     # Monitoring modes: an ``off`` host is not counted, a ``source`` host's
     # state is its topology entity's (netcontrol.monitored_hosts).
     latest_polls = await apply_monitoring_modes(latest_polls)
+    # The down interfaces the alert scope setting counts, per host.
+    monitoring["interface_down_alert_scope"] = await annotate_interface_down_scope(latest_polls)
     return JsonPayload(
         {
             "stats": stats,
@@ -2829,6 +2832,7 @@ async def dashboard(request: Request) -> dict:
         # Names only the down hosts of the caller's own groups.
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
         data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
+        data["monitoring"]["interface_down_alert_scope"] = await annotate_interface_down_scope(data["device_health"])
     else:
         cached = await _dashboard_cache.get_or_build(_DASHBOARD_KEY, _build_dashboard)
         if await caller_features(request) is None:

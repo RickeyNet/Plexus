@@ -273,6 +273,17 @@ def build_critical_sets(
     }
 
 
+def count_critical_down(down: Iterable[tuple[int, str]], critical: Mapping[int, CriticalSet]) -> dict[int, int]:
+    """How many of each host's down interfaces (``(host_id, interface
+    name)`` rows) are critical; a host with none is left out."""
+    counts: dict[int, int] = {}
+    for host_id, name in down:
+        crit = critical.get(int(host_id))
+        if crit is not None and crit.is_critical(name):
+            counts[int(host_id)] = counts.get(int(host_id), 0) + 1
+    return counts
+
+
 def critical_down_checks(host_id: int, if_details: list[dict], critical: CriticalSet) -> list[dict[str, Any]]:
     """The built-in alerts of a host's critical interfaces for a poll that
     read its interface table: one per critical interface that reads

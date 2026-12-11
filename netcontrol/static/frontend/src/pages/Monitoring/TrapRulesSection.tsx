@@ -63,7 +63,7 @@ export function TrapRulesSection() {
         <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Trap Rule</button>
       </div>
       <p className="text-muted" style={{ fontSize: '0.85em', marginTop: '0.25rem' }}>
-        Rules run on the server against traps from inventory hosts that carry the host&apos;s SNMP community (or its
+        Rules run on the server against traps from inventory devices that carry the device&apos;s SNMP community (or its
         SNMPv3 user). Their alerts have metric <code>trap_&lt;rule&gt;</code>, apart from the syslog and polled alerts. A
         Cisco <code>clogMessageGenerated</code> trap also goes through the syslog rules above.
       </p>
@@ -326,8 +326,8 @@ function TrapRuleModal({ rule, isCreate, onClose }: { rule: SyslogRule | null; i
                   </span>
                 ))}
             </div>
-            {result.config_change && <div>Starts a config backup and drift check of the host.</div>}
-            {result.repoll && <div>Re-polls the host.</div>}
+            {result.config_change && <div>Starts a config backup and drift check of the device.</div>}
+            {result.repoll && <div>Re-polls the device.</div>}
             {result.syslog_line && (
               <div>
                 <span className="text-muted">Syslog line:</span> <code>{result.syslog_line}</code>

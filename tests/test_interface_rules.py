@@ -6,6 +6,7 @@ netcontrol/routes/monitoring.py).
                   readings, dedup keys, the cap and the summary
 * critical down - raise / resolve / admin down / missing / unflagged, the
                   automatic link mode, the per-host count alert setting
+* dashboard     - the down interfaces a device row counts follow the setting
 * rules         - one alert per interface, resolve paths, ``consecutive``
                   per interface, unread rates, the cap, held alerts
 * API           - rule validation, the critical-interfaces endpoints
@@ -16,8 +17,11 @@ Invented host names and documentation addresses only.
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
+import json
 
+import netcontrol.app as app_module
 import netcontrol.routes.metrics_engine as metrics_engine
 import netcontrol.routes.monitoring as monitoring
 import netcontrol.routes.state as state
@@ -321,6 +325,81 @@ async def test_the_count_alert_follows_its_setting(monkeypatch):
     assert count_key not in await open_alerts(host_id)
     await evaluate(host_id, group_id, _result(host_id, down))
     assert count_key not in await open_alerts(host_id)
+
+
+def test_critical_down_is_counted_per_host():
+    critical = ir.build_critical_sets([(1, "Te1/1/1"), (2, "Po1")], [(1, "GigabitEthernet1/0/1")])
+    down = [(1, "Te1/1/1"), (1, "Gi1/0/1"), (1, "Gi1/0/9"), (2, "Gi1/0/2"), (3, "Te1/1/1")]
+    assert ir.count_critical_down(down, critical) == {1: 2}
+    assert ir.count_critical_down([], critical) == {}
+
+
+async def test_the_dashboard_count_follows_the_setting(monkeypatch):
+    """``if_down_alert_count`` of a device row: every down interface with
+    the scope ``all``, only the critical ones with ``critical``."""
+    group_id, host_id = await add_host("cisco_ios")
+    other_id = await db.add_host(group_id, "device-b", "192.0.2.91", "cisco_ios")
+    table = [_if(1, "Te1/1/1", "down"), _if(2, "Gi1/0/2", "down"), _if(3, "Gi1/0/3", "down"), _if(4, "Gi1/0/4")]
+    for host in (host_id, other_id):
+        await db.create_monitoring_poll(host, if_up_count=1, if_down_count=3, if_details=json.dumps(table))
+    await _flag(host_id, "Te1/1/1", "Gi1/0/4")
+
+    async def _rows() -> dict[int, dict]:
+        rows = await db.get_latest_monitoring_polls(limit=None)
+        # A host monitored through its source has no interface counts.
+        rows.append({"host_id": 999999, "if_down_count": None})
+        scope = await monitoring.annotate_interface_down_scope(rows)
+        assert scope == state.MONITORING_CONFIG["interface_down_alert_scope"]
+        return {r["host_id"]: r for r in rows}
+
+    rows = await _rows()
+    assert rows[host_id]["if_down_alert_count"] == 3 and rows[other_id]["if_down_alert_count"] == 3
+    assert rows[999999]["if_down_alert_count"] is None
+
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "critical")
+    asked: list[list[int]] = []
+    read = db.list_down_interfaces
+
+    async def _read(host_ids):
+        asked.append(sorted(host_ids))
+        return await read(host_ids)
+
+    monkeypatch.setattr(db, "list_down_interfaces", _read)
+    rows = await _rows()
+    # Only the flagged interface that is down; the unused ports are not counted.
+    assert rows[host_id]["if_down_alert_count"] == 1 and rows[host_id]["if_down_count"] == 3
+    assert rows[other_id]["if_down_alert_count"] == 0
+    assert rows[999999]["if_down_alert_count"] is None
+    # The interface table is read only for the host with critical interfaces.
+    assert asked == [[host_id]]
+    assert await monitoring.annotate_interface_down_scope([]) == "critical"
+
+
+def test_the_dashboard_carries_the_scope_and_the_scoped_count(monkeypatch, request):
+    admin = admin_client(monkeypatch, request)
+    group_id, host_id = _host_via_api(admin, "crit-north", "192.0.2.103")
+    table = [_if(1, "Te1/1/1", "down"), _if(2, "Gi1/0/2", "down")]
+
+    asyncio.run(db.create_monitoring_poll(host_id, if_down_count=2, if_details=json.dumps(table)))
+    flagged = admin.put(f"/api/monitoring/hosts/{host_id}/critical-interfaces", json={"if_names": ["Te1/1/1"]})
+    assert flagged.status_code == 200, flagged.text
+
+    def _device(client) -> tuple[str, dict]:
+        app_module._dashboard_cache.clear()
+        body = client.get("/api/dashboard").json()
+        row = next(d for d in body["device_health"] if d["host_id"] == host_id)
+        return body["monitoring"]["interface_down_alert_scope"], row
+
+    scope, row = _device(admin)
+    assert scope == "all" and row["if_down_alert_count"] == 2
+    monkeypatch.setitem(state.MONITORING_CONFIG, "interface_down_alert_scope", "critical")
+    scope, row = _device(admin)
+    assert scope == "critical" and row["if_down_alert_count"] == 1 and row["if_down_count"] == 2
+
+    # A caller limited to the group gets the same from the scoped dashboard.
+    reader = user_client(admin, "crit-dash", features=["dashboard", "monitoring"], read_groups=[group_id])
+    scope, row = _device(reader)
+    assert scope == "critical" and row["if_down_alert_count"] == 1
 
 
 def test_settings_are_validated():

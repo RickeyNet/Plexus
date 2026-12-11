@@ -100,6 +100,15 @@ describe('AlertsRightNow', () => {
     expect(html).not.toMatch(/entit|\bhosts?\b/i);
   });
 
+  it('counts interfaces down with the alert scope of the summary', () => {
+    state.data = dashboard({
+      device_health: [{ host_id: 3, hostname: 'core-sw-3', poll_status: 'ok', if_down_count: 40, if_down_alert_count: 1 }],
+      topology: undefined,
+      monitoring: { interface_down_alert_scope: 'critical' },
+    });
+    expect(rows(render())).toEqual(['1 critical interface down on 1 device']);
+  });
+
   it('renders nothing when nothing is wrong', () => {
     state.data = dashboard({ device_health: [DEVICES[0]], topology: undefined });
     expect(render()).toBe('');

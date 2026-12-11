@@ -6,6 +6,7 @@ import {
   type DashboardAlert,
   type DashboardTopology,
   type DeviceHealth,
+  type InterfaceDownScope,
   useDashboardPendingAps,
 } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
@@ -24,6 +25,8 @@ interface Props {
   topology?: DashboardTopology;
   /** The user may open the AP Planner (floor-plan): list its APs that need a location. */
   floorPlan?: boolean;
+  /** The interface down alert scope the devices were counted with. */
+  interfaceDownScope?: InterfaceDownScope;
 }
 
 const NO_SOURCES: TopologySource[] = [];
@@ -39,6 +42,7 @@ export function CriticalIssuesBanner({
   sources = NO_SOURCES,
   topology,
   floorPlan = false,
+  interfaceDownScope,
 }: Props) {
   const backups = useLatestConfigBackupsPerHost(DASHBOARD_REFRESH_MS);
   // Not requested without the feature; a failed refresh keeps the last list.
@@ -46,8 +50,18 @@ export function CriticalIssuesBanner({
   const pendingAps = floorPlan ? pending.data : undefined;
 
   const issues = useMemo(
-    () => buildIssues({ devices, alerts, criticalAlertCount, backups: backups.data ?? [], sources, topology, pendingAps }),
-    [devices, alerts, criticalAlertCount, backups.data, sources, topology, pendingAps],
+    () =>
+      buildIssues({
+        devices,
+        alerts,
+        criticalAlertCount,
+        backups: backups.data ?? [],
+        sources,
+        topology,
+        pendingAps,
+        interfaceDownScope,
+      }),
+    [devices, alerts, criticalAlertCount, backups.data, sources, topology, pendingAps, interfaceDownScope],
   );
 
   if (issues.length === 0) {

@@ -1172,6 +1172,45 @@ async def critical_interface_sets() -> dict[int, interface_rules.CriticalSet]:
     return await _critical_sets()
 
 
+def interface_down_alert_scope() -> str:
+    """The ``interface_down_alert_scope`` setting: ``all`` or ``critical``."""
+    return str(
+        state.MONITORING_CONFIG.get(
+            "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
+        )
+    )
+
+
+async def annotate_interface_down_scope(polls: list[dict]) -> str:
+    """Add ``if_down_alert_count`` to each poll row and return the scope
+    setting: the down interfaces the setting counts as a problem. With
+    ``all`` that is ``if_down_count``; with ``critical`` only the down
+    interfaces that are critical (flagged, or a neighbor link in the
+    automatic mode), so the unused ports of a switch are not counted. The
+    interface tables are read only for the hosts that have critical
+    interfaces and a down one."""
+    scope = interface_down_alert_scope()
+    if scope != interface_rules.SCOPE_CRITICAL:
+        for row in polls:
+            row["if_down_alert_count"] = row.get("if_down_count")
+        return scope
+    critical = await _critical_sets() if polls else {}
+    candidates = [
+        int(row["host_id"])
+        for row in polls
+        if row.get("host_id") is not None and (row.get("if_down_count") or 0) > 0 and int(row["host_id"]) in critical
+    ]
+    counts = interface_rules.count_critical_down(await db.list_down_interfaces(candidates), critical)
+    for row in polls:
+        host_id = row.get("host_id")
+        if row.get("if_down_count") is None or host_id is None:
+            # No interface counts (a host monitored through its source).
+            row["if_down_alert_count"] = None
+        else:
+            row["if_down_alert_count"] = counts.get(int(host_id), 0)
+    return scope
+
+
 def _interface_table_read(res: dict) -> bool:
     """Whether the poll read the host's interface table: the only polls
     that raise or resolve the per-interface alerts."""
@@ -1342,10 +1381,7 @@ async def _evaluate_alerts_for_poll(
     # The per-host count of down interfaces; with interface_down_alert_scope
     # "critical" it is not raised (each critical interface raises its own,
     # below) and an open one resolves at the next poll that read the table.
-    count_scope = state.MONITORING_CONFIG.get(
-        "interface_down_alert_scope", state.MONITORING_DEFAULTS["interface_down_alert_scope"]
-    )
-    if res["if_down_count"] > 0 and count_scope != interface_rules.SCOPE_CRITICAL:
+    if res["if_down_count"] > 0 and interface_down_alert_scope() != interface_rules.SCOPE_CRITICAL:
         down_names = [i["name"] for i in res["if_details"] if i.get("status") == "down"]
         if down_names:
             built_in_checks.append(

@@ -1,12 +1,12 @@
 import type { PendingApSite, PendingAps } from '@/api/apPlanner';
 import type { ConfigBackup } from '@/api/configuration';
-import type { DashboardAlert, DashboardTopology, DeviceHealth } from '@/api/dashboard';
+import type { DashboardAlert, DashboardTopology, DeviceHealth, InterfaceDownScope } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
 
 import { deviceName, downDeviceSummaryItems, downDevices } from './availability';
 import { rollUpBackups } from './backupRollup';
 import { apPlannerLink, backupsPanelLink, countNoun, dashboardAnchorLink, devicesPanelLink } from './dashboardLinks';
-import { ISSUE_ANCHORS, classifyDeviceHealth } from './helpers';
+import { ISSUE_ANCHORS, classifyDeviceHealth, problemDownInterfaces } from './helpers';
 import { isCriticalAlert } from './openAlerts';
 import {
   SOURCES_LINK,
@@ -52,6 +52,8 @@ export interface IssueInputs {
   topology?: DashboardTopology;
   /** Access points that need a location in the AP Planner; absent without the floor-plan feature. */
   pendingAps?: PendingAps;
+  /** The interface down alert scope the devices were counted with (`monitoring` of the dashboard). */
+  interfaceDownScope?: InterfaceDownScope;
 }
 
 /** Everything currently wrong, critical first, then by count. */
@@ -63,6 +65,7 @@ export function buildIssues({
   sources,
   topology,
   pendingAps,
+  interfaceDownScope,
 }: IssueInputs): Issue[] {
   const out: Issue[] = [];
 
@@ -94,16 +97,20 @@ export function buildIssues({
     });
   }
 
-  // Interfaces down.
-  const withDownIfaces = devices.filter((d) => (d.if_down_count ?? 0) > 0);
-  const downIfaceTotal = withDownIfaces.reduce((sum, d) => sum + (d.if_down_count ?? 0), 0);
+  // Interfaces down: the ones the alert scope setting counts. With the
+  // scope "critical" only the critical interfaces, which raise critical
+  // alerts, so the unused ports of the switches do not add up to thousands.
+  const criticalOnly = interfaceDownScope === 'critical';
+  const withDownIfaces = devices.filter((d) => problemDownInterfaces(d) > 0);
+  const downIfaceTotal = withDownIfaces.reduce((sum, d) => sum + problemDownInterfaces(d), 0);
   if (downIfaceTotal > 0) {
+    const noun = downIfaceTotal === 1 ? 'interface' : 'interfaces';
     out.push({
       key: 'interfaces-down',
       count: downIfaceTotal,
-      label: `${downIfaceTotal === 1 ? 'interface' : 'interfaces'} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
-      items: withDownIfaces.map((d) => `${deviceName(d)} (${d.if_down_count})`),
-      severity: 'warning',
+      label: `${criticalOnly ? 'critical ' : ''}${noun} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
+      items: withDownIfaces.map((d) => `${deviceName(d)} (${problemDownInterfaces(d)})`),
+      severity: criticalOnly ? 'critical' : 'warning',
       target: ISSUE_ANCHORS.devices,
       action: 'Show devices',
     });
@@ -259,12 +266,16 @@ export const MONITORING_ISSUE_KEYS: readonly string[] = [
  * The monitoring rows of the Needs attention card (devices unreachable or
  * critical, interfaces down, down or degraded on integrations) for another
  * page, Monitoring > Alerts: built by buildIssues from the same Dashboard
- * data, so the two pages cannot disagree. Without the critical alerts row
+ * data (and its interface down alert scope), so the two pages cannot disagree. Without the critical alerts row
  * (that page is the alert list), backups, sources and access points; a row
  * that scrolls to a Dashboard panel links to that panel instead.
  */
-export function monitoringIssues(devices: DeviceHealth[], topology?: DashboardTopology): Issue[] {
-  return buildIssues({ devices, alerts: [], backups: [], sources: [], topology })
+export function monitoringIssues(
+  devices: DeviceHealth[],
+  topology?: DashboardTopology,
+  interfaceDownScope?: InterfaceDownScope,
+): Issue[] {
+  return buildIssues({ devices, alerts: [], backups: [], sources: [], topology, interfaceDownScope })
     .filter((issue) => MONITORING_ISSUE_KEYS.includes(issue.key))
     .map((issue) =>
       typeof issue.target === 'string' ? { ...issue, target: { to: dashboardAnchorLink(issue.target) } } : issue,

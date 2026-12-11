@@ -171,6 +171,7 @@ export function Dashboard() {
           sources={sources}
           topology={topology}
           floorPlan={dashboardLinkAccess(auth).floorPlan}
+          interfaceDownScope={data?.monitoring?.interface_down_alert_scope}
         />
         {/* What can be acted on now comes first, right under what is wrong. */}
         <div id={ISSUE_ANCHORS.alerts}>

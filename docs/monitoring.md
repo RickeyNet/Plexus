@@ -1560,7 +1560,7 @@ the same filters; the feeds are under **Alerts > Vendor alerts**.
 
 ### Devices
 
-**Devices > Devices** (the page's first view). The tiles show **Hosts**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
+**Devices > Devices** (the page's first view). The tiles show **Devices**, **Avg CPU**, **Avg Mem**, **IF Up**, **IF Down**,
 **VPN Up**, **VPN Down**, **Routes** and **Open Alerts**. Each host row
 shows its last poll and its poll interval with where it comes from (own,
 group's or global; see
@@ -1584,9 +1584,12 @@ monitoring rows of the Dashboard's **Needs attention**, counted from the same
 data by the same code: devices unreachable, devices critical, interfaces down
 and what is down or degraded on integrations. They count what is wrong at
 this moment, whether or not it raised an alert: the interfaces down on a
-device raise one alert for the device (none when the interface alert scope
-is **critical** and none of them is, or a suppression covers it), and an
-acknowledged alert leaves the default list. A device row opens the Dashboard's
+device raise one alert for the device (none when a suppression covers it),
+and an acknowledged alert leaves the default list. The interfaces down row
+follows the interface alert scope: with **Critical interfaces only** it
+counts the critical interfaces that are down and reads "critical interfaces
+down", so the unused ports of the switches are not counted
+([the count alert](#critical-interfaces-and-per-interface-rules)). A device row opens the Dashboard's
 **Devices** panel filtered to those devices, an integrations row opens
 **Availability & SLA > Integrations** filtered to that state. The summary is
 the Dashboard's, so it shows only with the `dashboard` feature; it is left
@@ -1643,8 +1646,8 @@ metric, or **Details**, to open the alert's page.
 
 - **The header**: the severity, the state (**Open**, **Acknowledged** with
   **Still active** while the condition is there, or **Cleared**),
-  **Escalated**, the host, the metric and the whole message. **Acknowledge**
-  (on an open alert), **All alerts of this host** (the Alerts tab with
+  **Escalated**, the device, the metric and the whole message. **Acknowledge**
+  (on an open alert), **All alerts of this device** (the Alerts tab with
   `?host=<id>`) and **Open device**.
 - **What raised it**: the poller's host down or unreachable check, the alert
   rule and its condition (only the rule number when the rule is on a group
@@ -1655,7 +1658,7 @@ metric, or **Details**, to open the alert's page.
   before an escalation), occurrences, created, last seen, cleared,
   acknowledged by and at, escalated at and how many times, the rule, the id
   and the dedup key.
-- **Host**: the inventory name (a link to the device page), IP address,
+- **Device**: the inventory name (a link to the device page), IP address,
   device type, inventory group, [monitoring mode](#monitoring-mode-per-group-and-host)
   (**from the group** when the group sets it), who monitors it, and, when
   the host is linked to a device an integration collects, that device: its
@@ -1744,7 +1747,7 @@ use acknowledge and suppressions.
 1. Click **+ New Rule**.
 2. Fill in **Name**, **Metric**, **Operator** (`>=`, `>`, `<=`, `<`, `==`,
    `!=`), **Value** and **Severity** (Warning or Critical).
-3. Optionally set **Scope: Group** or **Scope: Host (overrides group)**.
+3. Optionally set **Scope: Group** or **Scope: Device (overrides group)**.
    Without scope the rule applies to all hosts.
 4. Tick **Notification Channels**, or leave all unticked to use the default
    channel set.
@@ -1823,6 +1826,15 @@ count as before; `critical` does not raise it, and an open one resolves at
 the next poll that read the interface table. A rule on the metric
 `interface_down` (the count) works either way.
 
+The Dashboard and **Alerts > Right now** follow the same setting. With
+`all` the **interfaces down** row counts every interface that is down and
+not admin down, and a device with one is a **Warning** on the Dashboard.
+With `critical` the row counts only the critical interfaces that are down
+(a critical row, "critical interfaces down"), and a device whose only down
+interfaces are not critical is no longer a warning: the unused ports of an
+access switch stop adding up. The interface counts of a device (**IF
+Down**, the **Interfaces** column) stay every down interface either way.
+
 **Per-interface rule metrics.** A rule on one of these metrics is checked
 once per interface, with one alert per interface (dedup key
 `<host id>:<metric>:rule:<rule id>:<interface>`):
@@ -1877,7 +1889,7 @@ Limits:
 ### Suppressions (Configure > Suppressions)
 
 Click **+ New Suppression** and fill in **Name**, **Starts At**, **Ends At**
-(default: now to 2 hours from now), **Scope: Group**, **Scope: Host**,
+(default: now to 2 hours from now), **Scope: Group**, **Scope: Device**,
 **Metric (blank = all)** and **Reason**. While it is active, matching alerts
 are not raised; the poll data is still stored. Each suppression shows
 **Active**, **Scheduled** or **Expired**. Expired suppressions are deleted

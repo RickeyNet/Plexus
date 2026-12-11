@@ -122,7 +122,7 @@ export function DevicesTab() {
             <div style={{ marginTop: '0.5rem', maxHeight: 180, overflow: 'auto', fontSize: '0.85em', fontFamily: 'monospace' }}>
               {(progress.logDropped ?? 0) > 0 && (
                 <div className="text-muted">
-                  Showing the last {progress.log.length.toLocaleString()} hosts; {progress.logDropped?.toLocaleString()} earlier hosts are not shown.
+                  Showing the last {progress.log.length.toLocaleString()} devices; {progress.logDropped?.toLocaleString()} earlier devices are not shown.
                 </div>
               )}
               {progress.log.map((l, i) => (
@@ -146,7 +146,7 @@ export function DevicesTab() {
           message={
             search || monitoredBy
               ? 'No device matches the search and filter.'
-              : 'No inventory devices yet - add hosts in Inventory.'
+              : 'No inventory devices yet - add them in Inventory.'
           }
         />
       )}
@@ -184,7 +184,7 @@ export function DevicesTab() {
 function SummaryCards() {
   const { data: s } = useMonitoringSummary();
   const items = [
-    { label: 'Hosts', value: s?.monitored_hosts ?? '-' },
+    { label: 'Devices', value: s?.monitored_hosts ?? '-' },
     { label: 'Avg CPU', value: s?.avg_cpu != null ? `${s.avg_cpu}%` : '-', danger: s?.avg_cpu != null && s.avg_cpu >= 80 },
     { label: 'Avg Mem', value: s?.avg_memory != null ? `${s.avg_memory}%` : '-', danger: s?.avg_memory != null && s.avg_memory >= 80 },
     { label: 'IF Up', value: s?.interfaces_up ?? '-' },

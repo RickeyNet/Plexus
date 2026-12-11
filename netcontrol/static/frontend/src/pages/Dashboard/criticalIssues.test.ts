@@ -122,6 +122,25 @@ describe('buildIssues', () => {
     expect(issue.items).toEqual(['core-sw-1 (2)', 'core-sw-2 (1)']);
   });
 
+  it('counts the down interfaces the alert scope covers', () => {
+    const devices: DeviceHealth[] = [
+      { host_id: 1, hostname: 'core-sw-1', poll_status: 'ok', if_down_count: 40, if_down_alert_count: 2 },
+      { host_id: 2, hostname: 'access-sw-1', poll_status: 'ok', if_down_count: 30, if_down_alert_count: 0 },
+    ];
+    // Scope "critical": only the critical interfaces, as a critical row.
+    const [issue] = buildIssues(inputs({ devices, interfaceDownScope: 'critical' }));
+    expect(issue).toMatchObject({ key: 'interfaces-down', count: 2, severity: 'critical' });
+    expect(issue.label).toBe('critical interfaces down on 1 device');
+    expect(issue.items).toEqual(['core-sw-1 (2)']);
+    // No critical interface down: no row, however many unused ports are down.
+    expect(buildIssues(inputs({ devices: [devices[1]], interfaceDownScope: 'critical' }))).toEqual([]);
+    expect(monitoringIssues([devices[1]], undefined, 'critical')).toEqual([]);
+    // Scope "all": the server's count is every down interface.
+    const all = devices.map((d) => ({ ...d, if_down_alert_count: d.if_down_count }));
+    const [every] = buildIssues(inputs({ devices: all, interfaceDownScope: 'all' }));
+    expect(every).toMatchObject({ count: 70, label: 'interfaces down on 2 devices', severity: 'warning' });
+  });
+
   it('names a device without a hostname by its id', () => {
     const [issue] = buildIssues(inputs({ devices: [{ host_id: 9, poll_status: 'ok', if_down_count: 1 }] }));
     expect(issue.label).toBe('interface down on 1 device');

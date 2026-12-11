@@ -35,17 +35,17 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
   - `routes/db/topology_overlay.py`: `list_down_interfaces`
-- Callers (17 in 7 files):
+- Callers (18 in 7 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (9): `_current_host_reachability`, `_due_poll_targets`, `_process_poll_result` (+6)
+  - `netcontrol/routes/monitoring.py` (10): `_current_host_reachability`, `_due_poll_targets`, `_process_poll_result` (+7)
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/routes/services.py`: `evaluate_services`
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (4): `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (4): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py`, `tests/test_alert_lifecycle.py`, `tests/test_monitoring.py` (+26)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py` (+26)
 
 ## `object_changes`
 

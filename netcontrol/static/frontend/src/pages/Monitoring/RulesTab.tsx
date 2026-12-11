@@ -149,7 +149,7 @@ export function RulesTab() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           {rules.data.map((r) => {
-            const scope = r.hostname ? `Host: ${r.hostname}` : r.group_name ? `Group: ${r.group_name}` : 'All hosts';
+            const scope = r.hostname ? `Device: ${r.hostname}` : r.group_name ? `Group: ${r.group_name}` : 'All devices';
             // Only the description of a disabled rule is dimmed; its buttons stay full strength.
             const dim = r.enabled ? 1 : INACTIVE_OPACITY;
             return (
@@ -392,9 +392,9 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
           </select>
         </div>
         <div className="form-group">
-          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Host (overrides group)</label>
+          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
-            <option value="">All Hosts</option>
+            <option value="">All Devices</option>
             {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}

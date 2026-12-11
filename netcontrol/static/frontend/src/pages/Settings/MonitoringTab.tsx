@@ -175,6 +175,7 @@ export function MonitoringTab() {
               </select>
               <div className="form-help" id={`${fid}-if-down-scope-help`}>
                 Critical only: no &quot;N interfaces down&quot; warning; critical interfaces and interface rules still alert.
+                The Dashboard and Alerts &gt; Right now count interfaces down the same way.
               </div>
             </div>
             <CheckboxField
