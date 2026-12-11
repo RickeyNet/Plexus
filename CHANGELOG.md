@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dashboard: each alert in **Active Alerts** opens its alert detail page: click the device or the message. Before, the rows opened nothing. See [docs/dashboard.md](docs/dashboard.md#the-panels-top-to-bottom).
+- Monitoring: under **Configure > Suppressions**, the status of a suppression is a badge, **Active**, **Scheduled** or **Expired**, each in its own colour, and only an expired one is dimmed. Before, **Scheduled** and **Expired** looked the same. On **Availability & SLA > SLA**, MTTR and MTTD are shown once, in the cards above **Device SLAs** and **Trends**. Before, the alert counts card under the device table repeated them as **Avg MTTR** and **Avg MTTD**. No API changed. See [docs/monitoring.md](docs/monitoring.md#suppressions-configure--suppressions).
 - Dashboard: **Active Alerts** ends with **View all N in Monitoring → Alerts** when there are more open alerts than the 20 it lists, N being every unacknowledged alert. Before, the list stopped at 20 with nothing to say there were more. See [docs/dashboard.md](docs/dashboard.md#the-panels-top-to-bottom).
 - Fixed: the time axis of every line chart is in your local time, like the rest of the page. Before, a chart whose samples the server sends without a time zone drew them shifted by your offset from UTC: seven hours ahead for a viewer at UTC-7.
 - Fixed: a line chart with two or more lines lists them above the plot. Before, the list was drawn over the time labels under it. With a named value axis ("%", "ms") the name has the line under the list, so such a chart is a little lower in its card.

@@ -228,7 +228,9 @@ function SlaHostsList({
   );
 }
 
-function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved_alerts?: number; mttr_minutes?: number | null; mttd_minutes?: number | null } }) {
+// Alert counts of the period. MTTR and MTTD are in the cards above (SlaGauges);
+// this card only says what they mean.
+function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved_alerts?: number } }) {
   const total = summary?.total_alerts ?? 0;
   const resolved = summary?.resolved_alerts ?? 0;
   const open = total - resolved;
@@ -238,8 +240,6 @@ function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved
         <div><span className="text-muted">Total Alerts:</span> <strong>{total}</strong></div>
         <div><span className="text-muted">Resolved:</span> <strong style={{ color: 'var(--success)' }}>{resolved}</strong></div>
         <div><span className="text-muted">Open:</span> <strong style={{ color: open > 0 ? 'var(--danger)' : 'var(--success)' }}>{open}</strong></div>
-        <div><span className="text-muted">Avg MTTR:</span> <strong>{formatMinutes(summary?.mttr_minutes)}</strong></div>
-        <div><span className="text-muted">Avg MTTD:</span> <strong>{formatMinutes(summary?.mttd_minutes)}</strong></div>
       </div>
       <div className="text-muted" style={{ fontSize: '0.85em' }}>
         <p><strong>MTTR</strong> (Mean Time To Repair): time from alert to acknowledgement.</p>

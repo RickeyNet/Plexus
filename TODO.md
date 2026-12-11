@@ -308,11 +308,6 @@ per-page **H** items.
 - [ ] **L: Dashboards list** — delete button nested inside a link (`CustomDashboards.tsx:78`); switcher duplicates Manage; time-range bar shown where nothing is time-based.
 - [ ] **L: Panel modal** — metric is free text; width/height snap back when cleared (`PanelModal.tsx:143`).
 
-### Monitoring
-
-- [ ] **M: SLA tab** — Trends shows only the first host; MTTR/MTTD shown twice (`SlaTab.tsx:233`).
-- [ ] **M: Suppressions accept an end before the start; Scheduled and Expired look the same** (`SuppressionsTab.tsx:105`).
-
 ### DeviceDetail
 
 - [ ] **M: Doubled padding from the undefined `card-body`**; use the existing `.device-info-bar` (`DeviceDetail.tsx:171`).

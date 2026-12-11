@@ -80,7 +80,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `configureTabs.ts`: Sub-tabs of Monitoring -> Configure, kept apart from ConfigureTab.tsx so the gating can be unit tested (component files may only export com…
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AvailabilityTableView, AVAILABILITY_TABLE_VIEWS, componentLabel, INACTIVE_OPACITY, formatUptimePct, formatUptime (+31)
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AvailabilityTableView, AVAILABILITY_TABLE_VIEWS, componentLabel, INACTIVE_OPACITY, suppressionStatus, formatUptimePct (+32)
 - `interfaceRules.ts`: Per-interface alert rule metrics.
 - `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA), and the paths those views had befor…
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).

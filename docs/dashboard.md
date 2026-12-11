@@ -30,7 +30,7 @@ device detail page and Network Tools, Traffic Analysis.
 | Panel | What it shows | Data source |
 |---|---|---|
 | **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
-| **Active Alerts** | The newest 20 open monitoring alerts, each with **Acknowledge** for users who may change monitoring, and **View all N in Monitoring → Alerts** when there are more (N counts every unacknowledged alert), then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations | Unacknowledged alerts, integration availability |
+| **Active Alerts** | The newest 20 open monitoring alerts, each a link to its alert detail page (click the device or the message) with **Acknowledge** for users who may change monitoring, and **View all N in Monitoring → Alerts** when there are more (N counts every unacknowledged alert), then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
 | **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), devices breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
@@ -93,7 +93,8 @@ offers a button for the next longer range.
    brings it back.
 2. **Triage from Needs attention.** Click a row to go to the detail. The
    tooltip of a row lists every affected item.
-3. **Acknowledge an alert.** In **Active Alerts**, **Acknowledge** takes
+3. **Open or acknowledge an alert.** In **Active Alerts**, click an
+   alert's device or message to open its detail page. **Acknowledge** takes
    the alert off the list at once. It stays in **Monitoring > Alerts**
    under **Acknowledged**. See [Monitoring](monitoring.md).
 4. **Follow the counts.** Every count is a link to exactly what it counted:

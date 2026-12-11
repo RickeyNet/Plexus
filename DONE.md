@@ -405,6 +405,8 @@ items were implemented 2026-07-08 in a follow-up pass:
 - [x] **M: Alert Rules cannot be edited**; disabled rules fade the Enable button too (`RulesTab.tsx:66`).
 - [x] **M: OID Profiles vendor dropdown collapses to the selected vendor** (`OidProfilesTab.tsx:22`).
 - [x] **M: Events tab** — empty state says "syslog" when SNMP Trap is selected; truncated messages have no tooltip; no overflow wrapper (`EventsTab.tsx:83`).
+- [x] **M: SLA tab** — Trends shows only the first host; MTTR/MTTD shown twice (`SlaTab.tsx:233`). *Done 2026-12: Trends has had a device picker since 2026-11; MTTR and MTTD are shown once, in the cards above the sub-tabs, and the alert counts card only says what they mean.*
+- [x] **M: Suppressions accept an end before the start; Scheduled and Expired look the same** (`SuppressionsTab.tsx:105`). *Done 2026-12: the form and the API have refused an end at or before the start since 2026-11; the status is a badge (tones success, info, neutral) and only an expired suppression is dimmed (`suppressionStatus` in `pages/Monitoring/helpers.ts`).*
 
 ### DeviceDetail
 

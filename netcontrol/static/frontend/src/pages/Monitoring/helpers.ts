@@ -1,4 +1,5 @@
-import type { AlertMatchFilter, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
+import type { AlertMatchFilter, AlertSuppression, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
+import { parseBackendDate } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
 import type { Tone } from '@/lib/severity';
 
@@ -58,9 +59,25 @@ export function componentLabel(type?: string | null, id?: string | null): string
   return `${kind}${id ? ` ${id}` : ''}`;
 }
 
-// Opacity of the text of a disabled rule or an inactive suppression. Applied to
+// Opacity of the text of a disabled rule or an expired suppression. Applied to
 // the description only, never to the row's action buttons.
 export const INACTIVE_OPACITY = 0.55;
+
+/**
+ * Where a suppression window stands at `now`: `Active` inside it, `Scheduled`
+ * before it starts, `Expired` once it ended. Only an expired one is dimmed:
+ * a scheduled one is still to come.
+ */
+export function suppressionStatus(
+  suppression: Pick<AlertSuppression, 'starts_at' | 'ends_at'>,
+  now: Date,
+): { label: 'Active' | 'Scheduled' | 'Expired'; tone: Tone; dim: boolean } {
+  const starts = parseBackendDate(suppression.starts_at) ?? new Date(NaN);
+  const ends = parseBackendDate(suppression.ends_at) ?? new Date(NaN);
+  if (ends <= now) return { label: 'Expired', tone: 'neutral', dim: true };
+  if (starts <= now && ends > now) return { label: 'Active', tone: 'success', dim: false };
+  return { label: 'Scheduled', tone: 'info', dim: false };
+}
 
 /** Uptime percentage with two decimals, or "-" when unknown. */
 export function formatUptimePct(pct: number | null | undefined): string {

@@ -5944,6 +5944,20 @@ code {
 .dashboard-alert-msg { flex: 1; color: var(--text-muted); }
 .dashboard-alert-time { font-size: 0.75rem; color: var(--text-muted); white-space: nowrap; }
 
+/* Active Alerts: a row's device and message are one link to the alert's detail page. */
+.dashboard-alert-link {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+}
+
+.dashboard-alert-link.dashboard-count-link:hover .dashboard-alert-msg,
+.dashboard-alert-link.dashboard-count-link:focus-visible .dashboard-alert-msg {
+    color: inherit;
+}
+
 /* Top 5 panels (TopDevicesPanel.tsx): CPU, memory and interface errors. */
 .dashboard-top-grid {
     display: grid;

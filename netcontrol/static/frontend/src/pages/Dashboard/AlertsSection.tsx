@@ -9,6 +9,7 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { alertDetailLink } from '@/pages/Monitoring/helpers';
 import { ALERTS_BASE } from '@/pages/Monitoring/monitoringTabs';
 
 import { CountLink } from './CountLink';
@@ -81,11 +82,19 @@ export function AlertsSection({
         <>
           {alerts.slice(0, ALERT_ROWS).map((a, i) => {
             const sev = (a.severity ?? 'info').toLowerCase();
+            const message = a.message ?? a.metric ?? '-';
             return (
               <div className="dashboard-alert-item" key={a.id ?? `${a.created_at ?? ''}-${i}`}>
                 <SeverityBadge severity={sev} size="sm" />
-                <span className="dashboard-alert-host">{a.hostname ?? '-'}</span>
-                <span className="dashboard-alert-msg">{a.message ?? a.metric ?? '-'}</span>
+                {/* The device and the message are one link to the alert's detail page; plain text without an id. */}
+                <CountLink
+                  to={a.id == null ? null : alertDetailLink(a.id)}
+                  label={`Open the alert on ${a.hostname ?? 'this device'}: ${message}`}
+                  className="dashboard-alert-link"
+                >
+                  <span className="dashboard-alert-host">{a.hostname ?? '-'}</span>
+                  <span className="dashboard-alert-msg">{message}</span>
+                </CountLink>
                 <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
                 {canAcknowledge && a.id != null && (
                   <BusyButton

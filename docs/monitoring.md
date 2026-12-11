@@ -1896,9 +1896,10 @@ Limits:
 Click **+ New Suppression** and fill in **Name**, **Starts At**, **Ends At**
 (default: now to 2 hours from now), **Scope: Group**, **Scope: Device**,
 **Metric (blank = all)** and **Reason**. While it is active, matching alerts
-are not raised; the poll data is still stored. Each suppression shows
-**Active**, **Scheduled** or **Expired**. Expired suppressions are deleted
-by the retention cleanup.
+are not raised; the poll data is still stored. Each suppression has a badge:
+**Active**, **Scheduled** (not started yet) or **Expired** (with its text
+dimmed), each in its own colour. Expired suppressions are deleted by the
+retention cleanup.
 
 ### Events
 

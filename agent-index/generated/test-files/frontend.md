@@ -138,6 +138,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Dashboard/
 
+- `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row opens its alert's detail page, and Acknowledge stays a button be…
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
@@ -234,6 +235,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `RulesTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
+- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM: MTTR and MTTD are shown once, in the cards above the sub-tabs, and the alert counts card only explains…
 - `SourceReadTimes.test.tsx`
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select, the table tabs, the search…
 - `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
@@ -245,6 +247,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `closedModals.test.tsx`
 - `dhcpPools.test.ts`
 - `events.test.ts`
+- `helpers.test.ts`
 - `interfaceRules.test.ts`
 - `monitoringRoutes.test.tsx`: The Monitoring routes of App.tsx: the old paths of the views that became sub-tabs redirect (PathRedirect), keeping the query string and has…
 - `oidProfiles.test.ts`

@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
 import { EmptyState } from '@/components/EmptyState';
@@ -16,10 +17,10 @@ import {
   type AlertSuppression,
   type SuppressionCreate,
 } from '@/api/monitoring';
-import { formatBackendDateTime, parseBackendDate, toLocalInputValue } from '@/lib/datetime';
+import { formatBackendDateTime, toLocalInputValue } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { INACTIVE_OPACITY } from './helpers';
+import { INACTIVE_OPACITY, suppressionStatus } from './helpers';
 import { SYSLOG_BUILTIN_METRICS, TRAP_BUILTIN_METRICS } from './syslogRules';
 
 export function SuppressionsTab() {
@@ -57,19 +58,15 @@ export function SuppressionsTab() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           {suppressions.data.map((s) => {
-            const ends = parseBackendDate(s.ends_at) ?? new Date(NaN);
-            const starts = parseBackendDate(s.starts_at) ?? new Date(NaN);
-            const isActive = ends > now && starts <= now;
-            const status = isActive ? 'Active' : ends <= now ? 'Expired' : 'Scheduled';
-            const statusColor = isActive ? 'success' : 'text-muted';
-            // Only the description of an inactive window is dimmed; its Delete button stays full strength.
-            const dim = isActive ? 1 : INACTIVE_OPACITY;
+            const status = suppressionStatus(s, now);
+            // Only the description of an expired window is dimmed; its Delete button stays full strength.
+            const dim = status.dim ? INACTIVE_OPACITY : 1;
             const scope = s.hostname ? `Device: ${s.hostname}` : s.group_name ? `Group: ${s.group_name}` : 'Global';
             return (
               <div key={s.id} className="card card-sm">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
                   <div style={{ opacity: dim }}>
-                    <span style={{ color: `var(--${statusColor})`, fontSize: '0.8em', fontWeight: 600, textTransform: 'uppercase' }}>{status}</span>
+                    <Badge tone={status.tone} size="sm">{status.label}</Badge>
                     <strong style={{ marginLeft: '0.4rem' }}>{s.name || 'Unnamed'}</strong>
                     <span className="text-muted" style={{ fontSize: '0.85em', marginLeft: '0.5rem' }}>
                       {scope} · {s.metric ? `Metric: ${s.metric}` : 'All metrics'}
