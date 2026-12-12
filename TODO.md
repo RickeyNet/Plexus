@@ -745,7 +745,7 @@ the guide and takes the nearest step that keeps the rules.
   stale "Outages sub-tab"; no heading renamed, so PageHelp anchors hold
   (wiki check, `tests/test_help_docs.py`); Docs changelog entry; files:
   docs/monitoring.md, docs/meraki-topology.md, CHANGELOG.md, TODO.md.*
-- [ ] **MC-22 [hard]: Parity review and next backlog** - compare the
+- [x] **MC-22 [hard]: Parity review and next backlog** - compare the
   monitoring feature as built with SolarWinds NPM, Catalyst Center Assurance
   and NetBrain, capability by capability (device 360, issues and suggested
   actions, alert correlation, maps, path analysis, capacity, reports,
@@ -783,11 +783,172 @@ the guide and takes the nearest step that keeps the rules.
   no inventory device); MC-19 sees them live.
   Builds nothing. *Finish: the backlog is in `TODO.md` and names no
   capability the code already has (grep before listing).*
+  *Done 2026-12-12: the ranked backlog is the section **Monitoring Parity
+  Backlog** below (MP-01 to MP-14): each gap grepped in the code, with its
+  Why and the open item it extends; every leftover above is in MP-02, MP-03
+  or MP-14; the capabilities already at parity are named in its intro so
+  they are not re-listed. Found on the way: the metric baseline rules have
+  an API and no UI (MP-01), sites store coordinates no map draws (MP-13).
+  The guide's two "22" rows now name MP-02 (MC column); files: TODO.md,
+  agent-index/frontend/monitoring-ux.md.*
 - [ ] **MC-23 [hard]: Final check and close** - as MC-09 for everything since;
   the guide and the generated index are true; every item above is ticked or
   its remainder is in the MC-22 backlog; finished items move to `DONE.md`
   under this heading. *Finish: each CI step's result is in the Done note and
   the commit message for the whole backlog is in the final report.*
+
+---
+
+## Monitoring Parity Backlog (2026-12-12, from MC-22)
+
+What the monitoring feature still lacks against SolarWinds NPM, Catalyst
+Center Assurance and NetBrain, and the work MC-01 to MC-21 left over, most
+valuable first. Each gap was checked against the code on 2026-12-12; the
+"Extends" item is the open TODO item it belongs to (finish it there or here,
+not both). Already at parity, not listed: device 360 (health header with every
+open reason, Timeline, row details, `netcontrol/host_health.py`), what to
+check per alert (`netcontrol/alert_guidance.py`), root cause of a down host
+and its dependants, alert correlation with deployments, drift and neighbor
+alerts (`GET /api/monitoring/alerts/{id}/correlation`), the topology
+monitoring overlay, path trace, path tests and probes, CPU / memory / route
+capacity estimates, availability, compliance, interface and IPAM reports,
+wireless AP state and clients count, time-of-day metric baselines
+(`netcontrol/routes/baseline_alerting.py`) and remote pollers for the SNMP
+and ping poll (`docs/remote-pollers.md`). Open TODO items that already name a
+parity gap stay where they are: NOC wall dashboard mode, rogue APs and an AP
+map, what-if failure simulation, device lifecycle (EoL), power and
+environment.
+
+- [ ] **MP-01 [M]: Baseline rules in the UI and the band on charts** -
+  `/api/baseline-rules` and `/api/baselines/{host_id}/{metric}/chart` exist
+  and the poll raises baseline deviation alerts, but no frontend file calls
+  them and no user guide names them: a rule can be made only through the API
+  and no chart shows the learned normal band. Add the rules as a Kind of
+  Configure > Rules and draw the band on the device Overview chart and the
+  alert detail of a deviation. *Why: SolarWinds and Catalyst Center show
+  "normal for this hour" next to the value; built but unreachable is lost.*
+  Extends: **Interface alert follow-ups (2026-11-30)** (no per-interface
+  baseline either).
+- [ ] **MP-02 [M]: Alerts carry the exact link to what they are about** -
+  left by MC-06, MC-08, MC-11, MC-12: a certificate reason (`reasonLink`,
+  `lib/healthReason.ts`) opens `hardware#certificates`, not the
+  certificate's `?cert=` detail (the reason's subject has the id, not the
+  key's source); an AP's and a certificate's alerts are found by a name
+  search (`apAlertsLink`, `certificateAlertsLink`), and a service's by name
+  (`subjectAlertsLink`): no exact `subject_ref` filter on `GET
+  /api/monitoring/alerts`; a vendor feed entry links to its Source, not the
+  entity view (`topologyEntityPath` exists now; the entry would carry the
+  entity key); an entity's related alerts are only its own state, failover
+  and expiry alerts by dedup key, not the Meraki or vendor feed alerts about
+  it; a Cato check finding names its cloud resource as text. *Why: Catalyst
+  Center's issue opens the exact device, client or AP; a name search misses
+  renames and finds look-alikes.* Extends: **Alert lifecycle follow-ups
+  (2026-11-30)**.
+- [ ] **MP-03 [M]: Every alert is a row with a recovery** - left by MC-07
+  and in the alert lifecycle follow-ups: service alerts (`service_down`,
+  `service_degraded`, service SLA) and an integration entity's SLA alert
+  with no inventory device go to the channels only, with no alert row and no
+  recovery notice (`ALERT_SUBJECT_KINDS` in `routes/db/monitoring.py` has
+  `probe`, `path_test`, `vendor_alert`; a `service` and an `entity` kind
+  would carry them, scope by who reads the service or entity); host alerts
+  without a subject send no recovery notice; a feed alert resolved by a mute
+  sends one; the notice timeline starts with migration 0191 and leaves out
+  the hostless Cato check notices. *Why: an alert that is not listed cannot
+  be acknowledged, counted or shown as recovered, unlike all three
+  references.* Extends: **Alert lifecycle follow-ups (2026-11-30)**.
+- [ ] **MP-04 [L]: Health over time** - host health (`ok`, `warning`,
+  `critical`, `down`) is worked out per request and never stored; only up /
+  down transitions are kept (`/api/availability/transitions`). Store the
+  health state changes with their top reason, chart them on the device
+  Overview and roll them up per group and site. *Why: Catalyst Center's
+  Device 360 and site health show the health line over the last day or week;
+  "was it bad last night" has no answer today.* Extends: **Network uptime
+  reports by clinical segment**.
+- [ ] **MP-05 [L]: One incident for one event** - correlation groups a down
+  host with the hosts behind it and shows deployments and drift near one
+  alert, but alerts on many devices from one cause (a site's WAN, a power
+  cut, a core switch's interfaces) stay separate rows; there is no incident
+  record (no `incident` table or route). Group alerts by root cause, site
+  and time window into one incident with its own page, count and notice.
+  *Why: Catalyst Center Issues and SolarWinds alert grouping keep a
+  50-alert outage to one line.* Extends: **User-defined alert correlation
+  rules**.
+- [ ] **MP-06 [M]: Path analysis from where the problem is** - Path Mode on
+  the topology page reads no URL parameter (`pages/Topology/Topology.tsx`
+  keeps only `?sources`), so no alert, path test, probe or device page can
+  open a trace between two addresses; a path test's hops are not drawn on
+  the map. Give the trace a URL (`?trace_src=&trace_dst=`), link it from a
+  path test detail, a probe and the device page, and overlay a run's hops.
+  *Why: NetBrain's A-to-B path and SolarWinds NetPath start from the
+  problem, not from an empty form.* Extends: **Network path testing
+  (traceroute/MTR as a service)**.
+- [ ] **MP-07 [M]: From a busy interface to who is using it** - the device
+  Flow tab (`pages/DeviceDetail/FlowTab.tsx`) keeps its sub-tab and interface
+  in component state, so an interface utilization alert, the interface row
+  detail (`?if=`) and Capacity cannot open the top talkers of that
+  interface. Put the flow view's interface and window in the URL and link
+  them from those three. *Why: SolarWinds NPM links an interface to NTA's
+  top talkers in one click.* Extends: **Interface alert follow-ups
+  (2026-11-30)**.
+- [ ] **MP-08 [M]: Interface capacity estimates** - Monitoring > Capacity
+  estimates CPU, memory, routes, interfaces up and tunnels per host
+  (`CAPACITY_METRICS`, `pages/Monitoring/capacity.ts`); no interface's
+  utilization trend or days to its threshold is estimated. *Why: link
+  exhaustion is the capacity question SolarWinds' capacity forecasting
+  answers first.* Extends: **Interface alert follow-ups (2026-11-30)** (no
+  percentile metric per interface).
+- [ ] **MP-09 [M]: Run what to check** - what to check
+  (`pages/Monitoring/WhatToCheck.tsx`) is text and a tab link; nothing runs
+  the read-only show commands on the device from the alert or keeps their
+  output with it. Add per-entry show commands (per driver) that a user with
+  the jobs feature runs from the alert page, the output stored on the alert,
+  optionally run when the alert is raised. *Why: NetBrain's triggered
+  diagnosis and Catalyst Center's suggested actions collect the evidence at
+  alert time, before the state changes.* Extends: **Alert-triggered
+  auto-remediation**.
+- [ ] **MP-10 [M]: Reports a NOC hands on** - report types are
+  availability, compliance, interface, network documentation and IPAM
+  (`netcontrol/routes/reporting.py`); schedules exist only through the API
+  (`docs/reports.md`: "The web UI has no schedule editor") and nothing mails
+  a run. Add the schedule editor, delivery by a notification channel or
+  email, and SLA, alert (count, MTTR, top talkers of alerts) and capacity
+  report types. *Why: scheduled availability, SLA and alert reports are
+  core in SolarWinds NPM.* Extends: **Scheduled report delivery (email)**.
+- [ ] **MP-11 [L]: Wireless client view** - wireless shows APs and a client
+  count; there is no client endpoint or page (`netcontrol/routes/wireless.py`
+  serves controllers, APs and AP history), signal is read only in
+  `netcontrol/integrations/meraki/radios.py`, and onboarding failures
+  (association, 802.1X, DHCP) are not collected. Add a client search that
+  joins the wired port (MAC tracking) and the AP, with signal and failures
+  where the vendor gives them. *Why: Catalyst Center Client 360 is the
+  wireless half of Assurance.* Extends: **Wireless: rogue APs, interference
+  and AP map**.
+- [ ] **MP-12 [L]: Remote pollers do the rest** - a remote poller runs the
+  SNMP and ping poll only (`netcontrol/remote_poller.py` has no probe, path
+  test, syslog, trap or flow part); probes and path tests run from the
+  central server. *Why: SolarWinds additional polling engines run every
+  check from the site, so "slow from the clinic" is measured at the
+  clinic.* Extends: **Distributed polling agents**.
+- [ ] **MP-13 [M]: Geographic site map** - sites store `lat` / `lng` and
+  `GET /api/geo/overview` counts their devices up and down
+  (`routes/db/geolocation.py`), but nothing draws them: the topology and
+  floor plans place devices, no page places sites on a map with their
+  health state (the up / down counts read `hosts.status`, not
+  `host_health`), and a site opens no list of its flagged devices. *Why: SolarWinds'
+  worldwide map is the NOC's first screen for multi-site networks.* Extends:
+  **Geolocation and floor plan mapping**.
+- [ ] **MP-14 [S]: Drill-down remnants** - left by MC-06, MC-14, MC-18:
+  `RouteSnapshotsModal` names its device only in the dialog title, unlinked
+  (rule 1); an old Graph Templates, Host Templates or Graph Trees link
+  scrolls to its section of Configure > Graphs before the lazy lists above
+  it load, so it can land short; the Inventory host rows (virtualized) and
+  the topology `MerakiDetails` pane are not in the rules suite
+  (`monitoringRules.test.tsx`; no DOM there); `GET /api/monitoring/polls
+  ?problems=true` works out the health of every matching host per request
+  (measure at tens of thousands). *Why: the rules of
+  `agent-index/frontend/monitoring-ux.md` hold everywhere or the next
+  surface copies the exception.* Extends: **Playwright E2E suite** (the live
+  check of the unsuited rows).
 
 ---
 
