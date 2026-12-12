@@ -278,12 +278,21 @@ it reads without colour:
 | Red dotted link, `[DOWN]` in its label | An end of the link read down (oper down, not admin down) at its last poll |
 | Wider link, `[CRITICAL]` in its label | An end of the link is a critical interface |
 
-Clicking the alert pill or the down / unreachable mark opens **Monitoring >
-Alerts** filtered to that host (`/monitoring/alerts?host=<id>`, acknowledged
-alerts included). The details pane of a node starts with the same state,
-one line per fact, and an **Open the alerts of this device** link; for an
-integration device the link opens its source's problems on **Monitoring >
-Availability & SLA > Integrations**. A link's tooltip lists its down and critical interfaces and
+Clicking the down / unreachable mark opens the host's device page, whose
+health header lists every reason it is flagged; for an integration device it
+opens the device's view on **Monitoring > Availability & SLA >
+Integrations** (state, why, history, alerts). Clicking the alert pill opens
+**Monitoring > Alerts** filtered to that host (`/monitoring/alerts?host=<id>`,
+acknowledged alerts included). The details pane of a node starts with the
+same state, one line per fact, an **Open the device page: why it is flagged**
+link (for an integration device, a link to its view) and an **Open the
+alerts of this device** link; for an integration device the second link
+opens its source's problems on **Monitoring > Availability & SLA >
+Integrations**. The pane's title and **Status** of an inventory device open
+its device page; a device only an integration knows has a link to its view
+under the title. In **Link details**, each inventory end opens its device
+page and each port its interface detail; so does a port on the pane's
+**Interfaces** and **Errors** tabs. A link's tooltip lists its down and critical interfaces and
 its open per-interface alerts (critical interface down, per-interface rules).
 The legend shows each mark while the overlay is on.
 
@@ -334,9 +343,10 @@ forwarding and ARP tables.
 ### MAC addresses
 
 Every collection also records the clients Meraki saw in the previous day
-(MAC, IP, VLAN, port or SSID, client name, manufacturer, and the Meraki
-device each was last seen on) in Plexus's MAC tracking, next to the
-forwarding tables Plexus polls from inventory switches. One search covers
+(MAC, IPv4 address, global IPv6 address, VLAN, port or SSID, client name,
+manufacturer, and the Meraki device each was last seen on) in Plexus's MAC
+tracking, next to the forwarding tables Plexus polls from inventory
+switches. A client's link-local IPv6 address is not kept. One search covers
 both:
 
 - **Find MAC/IP/VLAN** on the Topology page lists matches from inventory
@@ -344,8 +354,10 @@ both:
 - **Network Tools > MAC / ARP Tracking** lists the same results in a table;
   Meraki clients are marked **Meraki** and show their network. A MAC can be
   typed in any format (`aa:bb:cc:dd:ee:ff`, `aabb.ccdd.eeff`, or a fragment
-  of six or more hex digits); Meraki clients are also found by client name
-  or device name.
+  of six or more hex digits); Meraki clients are also found by client name,
+  device name or IPv6 address (a whole one in any spelling, or a part of
+  one). The table's **IP Address** column shows a client's IPv4 address;
+  the search API's Meraki rows carry the IPv6 address as `ip6_address`.
 
 A client keeps its first-seen and last-seen times across collections and
 stays searchable after it drops out of Meraki's one-day window or its
@@ -356,6 +368,10 @@ the MAC tracking page polls inventory switches), need the **Clients (MAC /
 IP)** collection option (on by default), and have no move history. IPAM
 counts their addresses as in use (see
 [Addresses in use in IPAM](#addresses-in-use-in-ipam)).
+
+The demo organization's clients are last seen at the time it is loaded or
+refreshed (**Load Sample**); nothing collects it afterwards, so load it
+again to make them fresh.
 
 ### IPAM
 
@@ -391,10 +407,34 @@ translated range as a subnet of the site too ("VPN NAT of VLAN 10 Data
 counts as local. Path Mode applies the translation on traffic that leaves
 over AutoVPN (see [path-trace.md](path-trace.md#nat)).
 
+Whether a site advertises a range into AutoVPN (its reach: routed, local,
+VPN NAT or unknown) is read from the site's **VPN local subnets**: the local
+networks of its Site-to-site VPN settings, each with its **In VPN** setting,
+and the subnets its VPN status reports exported. Each VLAN, single LAN,
+static route and switch SVI of the site is checked against that list:
+
+- A site whose site-to-site VPN is off (mode none) advertises nothing, so
+  every range it holds is local.
+- Otherwise the most specific local network that holds the range decides:
+  the range itself, or a larger network around it. When the MX advertises
+  a static route for 198.51.100.0/24 to an L3 switch, the switch's SVIs
+  198.51.100.0/26 and 198.51.100.64/26 are routed. A VLAN left out of the
+  VPN by its own row stays local, even inside a larger advertised network.
+- A range no local network holds is not advertised, so it is local (a
+  switch SVI the MX has no route for). A static route no local network
+  holds keeps its own **In VPN** setting.
+
+A site with no local networks to read (its VPN settings were not collected
+and its VPN status lists none) keeps its ranges unknown until a reach rule
+says (see [ipam.md](ipam.md#reach-rules)). A site whose VPN is off shows
+**Site-to-site VPN** with **Mode** none in its details; a collection made
+before Plexus recorded that leaves such a site unknown until the next
+collection.
+
 **Overlapping Ranges** lists every range two sites both hold, or a site holds
 inside a VPC or VNet of Cloud Visibility, by whether each site advertises its
-range into the VPN (the **In VPN** column of the site's **VPN local subnets**;
-see [ipam.md](ipam.md#overlapping-ranges)). Branches built from one template
+range into the VPN (its reach, read as above; see
+[ipam.md](ipam.md#overlapping-ranges)). Branches built from one template
 reuse the same VLAN ranges at every site: a range each of them keeps local
 is one **Shared local** entry, template reuse and not a finding. Two sites
 advertising the same range is a **VPN conflict**, the usual AutoVPN problem
@@ -413,10 +453,11 @@ routed at 2**). Each shared range is one entry of `range_groups`; the first
 
 ### Addresses in use in IPAM
 
-Every client a collection stores (see [MAC addresses](#mac-addresses); the
-**Clients (MAC / IP)** option, on by default) that has an IP address is an
-address seen in IPAM for 7 days after the time Meraki last saw it, whatever
-its status, in the global table (a client has no VRF). So a VLAN's subnet
+The addresses of every client a collection stores (see
+[MAC addresses](#mac-addresses); the **Clients (MAC / IP)** option, on by
+default), its IPv4 address and its global IPv6 address, are addresses seen
+in IPAM for 7 days after the time Meraki last saw it, whatever its status,
+in the global table (a client has no VRF). So a VLAN's subnet
 counts the addresses its clients use even when no inventory device's ARP
 table holds them (see
 [Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
@@ -424,10 +465,12 @@ In the subnet drill-down an address nothing else saw reads
 "(Meraki client)", a row nothing records is named after the client's name,
 and users who also have the `mac-tracking` feature see the Meraki device
 and port (or SSID) Meraki last saw the client on, unless an inventory
-switch learned its MAC. The same address in several networks or
-organizations is one seen address, named by the client Meraki saw last.
-Users limited to some inventory groups do not get them. Only a client's
-IPv4 address is stored, so its IPv6 addresses are not seen yet.
+switch learned its MAC. A dual-stack client is two seen addresses, one in
+its IPv4 subnet and one in its IPv6 subnet, with the same name, MAC and
+device. The same address in several networks or organizations is one seen
+address, named by the client Meraki saw last. Users limited to some
+inventory groups do not get them. A client's link-local IPv6 address is not
+stored, so it is never counted.
 
 The Dashboard API does not list who is connected to an MX's Client VPN or
 AnyConnect VPN, but the network's client list holds those clients, with
@@ -709,10 +752,12 @@ discovery (scheduled or **Discover**), also records the state of what it
 reports, so devices Plexus knows only through an API get uptime and outage
 history like polled devices. The results are under **Monitoring > Availability & SLA >
 Integrations**, filtered by source, organization and type, over its own
-**Period**. The **Current state** table also filters by state and has a
-**Search** box that matches the name, site or organization, in any case;
-**Outages** and **State changes** are the other two tables. On screen each
-row is named by its type (device, site, uplink, tunnel...).
+**Period**. The table also filters by state and has a **Search** box that
+matches the name, site or organization, in any case; the period's
+**Outages** are under it. A row opens the entity view: why it is in its
+state, its outages and state changes, measurements, mute, alerts and the
+inventory device it matches (see [Availability](monitoring.md#availability)).
+On screen each row is named by its type (device, site, uplink, tunnel...).
 
 Each one is `up`, `degraded`, `down` or `unknown`:
 
@@ -988,8 +1033,10 @@ How it behaves:
   is first seen. A worse tier replaces the open alert of the tier before
   it, and a renewal (a better tier) resolves its open expiry alerts;
   see [OPNsense certificates](opnsense-topology.md#certificates).
-- Transitions older than the monitoring retention (`retention_days`) are
-  deleted, and so are entities no collection has reported for that long.
+- Transitions are kept for the SLA retention (`sla_retention_days`,
+  default 400), as a device's, so a 365-day SLA covers the whole year;
+  entities no collection has reported for the monitoring retention
+  (`retention_days`) are deleted.
 - Collections are what drive it: AWS, Azure and GCP follow the cloud
   discovery schedule (hourly by default, when enabled under Cloud
   Visibility); Meraki, Cato, FMC, Panorama, Appgate and OPNsense follow the source
@@ -1096,7 +1143,8 @@ with the filters or the search and do the rest in another round. Only the
 rows listed count: a row that a filter or the search hides is not muted or
 unmuted. Moving to another sub-tab clears the selection.
 
-The **Outages** sub-tab then no longer lists those tunnels. Tick **Show
+The **Outages in the last N days** table under the list then no longer
+lists those tunnels. Tick **Show
 muted** to see their outages, marked **Muted**.
 
 ### Removed entities
