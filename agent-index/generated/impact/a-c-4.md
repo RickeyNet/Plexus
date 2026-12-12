@@ -145,7 +145,7 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
   - `routes/seed.py`: `seed`
 - Routes (27): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `PUT /api/compliance/assignments/{assignment_id}`, `GET /api/compliance/export` (+21)
 - Requested by (26): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfile`, `api/compliance.ts:useComplianceProfiles` (+20)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+14)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+15)
 
 ## `compliance_scan_results`
 

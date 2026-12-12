@@ -21,8 +21,11 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
    and `section_match` (each section `section`, `section_if` and
    `section_unless` select; a global command in `default_if` passes them
    all but those `default_unless` matches; RE2 via
-   `routes/user_regex.py`: no lookarounds or backreferences). A new type goes
-   there and in `validate_regex_rules` if it takes a pattern.
+   `routes/user_regex.py`: no lookarounds or backreferences), and
+   `config_check`, for what a pattern cannot ask of every neighbor or interface:
+   a function registered with `@_check` in `netcontrol/compliance_checks.py`
+   (list it in `docs/compliance.md` and `ProfileModals.tsx`). A new type goes
+   there and in `validate_regex_rules`.
 2. Built-ins are tuples in `BUILTIN_PROFILES`. `routes/seed.py` creates them on
    first install only; `load_builtin_compliance_profiles` updates existing
    ones by name. A fix to a pattern users already hold needs a migration (see
@@ -45,6 +48,7 @@ description: Use when adding a Plexus compliance rule type, a built-in complianc
    `routes/db/meraki_compliance.py`; export: `meraki/compliance_report.py`.
 5. Frontend: `src/pages/Compliance/`, `src/api/compliance.ts`.
 6. Tests: `tests/test_compliance_rules.py` (evaluator, every built-in compiles),
+   `tests/test_compliance_checks.py` (`config_check`),
    `tests/test_compliance_scan_jobs.py` (patch `_evaluate_host_compliance`),
    `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`.
 7. Docs: `docs/compliance.md` or `docs/meraki-compliance.md`.

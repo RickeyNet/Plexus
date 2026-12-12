@@ -42,3 +42,4 @@
 - `0186_ap_vendor_name.py`: Migration 0186: AP planner, the Meraki name of an access point.
 - `0187_compliance_builtin_rule_fixes.py`: Migration 0187: correct built-in compliance rules in stored profiles.
 - `0188_meraki_client_ip6.py`: Migration 0188: Meraki clients, the client's IPv6 address.
+- `0189_compliance_config_checks.py`: Migration 0189: the built-in compliance rules about every item, in stored profiles.

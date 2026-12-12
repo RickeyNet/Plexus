@@ -32,7 +32,8 @@ callers, routes, hooks and candidate tests (pipe a large one to grep);
 2. Add `CREATE TABLE IF NOT EXISTS` (or the column) to `SCHEMA` in
    `routes/database.py`. High-volume tables use `BIGINT PRIMARY KEY AUTOINCREMENT`
    (see migration `0177_bigint_event_keys.py`). A main table also gets a line in
-   the module docstring's `Tables:` list.
+   the module docstring's `Tables:` list. Migration-only table: column in the
+   migration alone.
 3. Add `routes/migrations/<next>_<name>.py` with the same DDL (`ADD COLUMN IF NOT
    EXISTS` for columns) plus indexes and constraints. An index, constraint or view
    on a new column goes in the migration only: the base schema runs first on an

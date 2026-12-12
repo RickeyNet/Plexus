@@ -27,6 +27,7 @@ from routes.user_regex import UserRegex, compile_user_regex
 
 import netcontrol.routes.state as state
 from netcontrol.account_rules import API_TOKEN_USER
+from netcontrol.compliance_checks import CHECKS, RULE_TYPE as _CHECK_TYPE, config_blocks
 from netcontrol.compliance_guidance import (
     commands_for_every_vty,
     every_vty_settings,
@@ -43,7 +44,6 @@ from netcontrol.compliance_report import (
     report_workbook as compliance_report_workbook,
 )
 from netcontrol.integrations.meraki.compliance import is_meraki_rule
-from netcontrol.integrations.pathtrace.ios_config import blocks
 from netcontrol.object_scope import (
     group_filter,
     request_scope,
@@ -255,7 +255,7 @@ _SECTION_FIELDS = ("section", "section_if", "section_unless", "default_if", "def
 def validate_regex_rules(rules: object) -> str | None:
     """The first rule whose regex (the pattern of a regex type, a section
     field, an ``applies_if``) does not compile, or that lacks its
-    ``section``, as an error message for the API; None when every one is valid."""
+    ``section`` or ``check``, as an error message for the API; None when every one is valid."""
     if not isinstance(rules, list):
         return None
     for rule in rules:
@@ -268,6 +268,8 @@ def validate_regex_rules(rules: object) -> str | None:
             fields = [*_SECTION_FIELDS, "pattern", *fields]
             if not rule.get("section"):
                 return f"Rule {rule.get('name') or '(unnamed)'}: a {_SECTION_TYPE} rule needs a section"
+        elif rule.get("type") == _CHECK_TYPE and str(rule.get("check") or "") not in CHECKS:
+            return f"Rule {rule.get('name') or '(unnamed)'}: check must be one of {', '.join(CHECKS)}"
         for field in fields:
             pattern = rule.get(field) or ""
             if not isinstance(pattern, str):
@@ -316,23 +318,27 @@ def _evaluate_rule(rule: dict, config_text: str) -> dict:
     return result
 
 
-# The line by which an interface takes settings from a template (IOS-XE) or a
-# port profile (NX-OS), and the header of the section that holds them.
-_INHERITS = re.compile(r"^ +(?:source template|inherit port-profile) (\S+)", re.IGNORECASE | re.MULTILINE)
-_TEMPLATE = re.compile(r"(?:template|port-profile(?: type \S+)?) (\S+)$", re.IGNORECASE)
-
-
-def _config_sections(config_text: str) -> list[tuple[str, str]]:
-    """The header and the text of each section of a config, the settings an
-    interface takes from a template among its text."""
-    sections = [(b.header, b.text()) for b in blocks(config_text)]
-    templates = {m[1]: text.partition("\n")[2] for header, text in sections if (m := _TEMPLATE.match(header))}
-    if not templates:
-        return sections
-    return [
-        (header, "\n".join([text, *(templates[name] for name in _INHERITS.findall(text) if name in templates)]))
-        for header, text in sections
-    ]
+def _evaluate_check(rule: dict, config_text: str) -> dict:
+    """The outcome of a ``config_check`` rule, as fields of its result: do
+    all the items (neighbors, interfaces...) that its check finds pass? No
+    pass without one, with a check that does not exist, or when the config
+    is too long to read; not applicable when the check leaves all out."""
+    check = CHECKS.get(str(rule.get("check") or ""))
+    if check is None:
+        return {"detail": f"Unknown check: {rule.get('check')}"}
+    if len(config_text) > _MAX_SEARCH:
+        return {"detail": f"The config is too long to check (over {_MAX_SEARCH // 1000}KB)"}
+    items = check.evaluate(config_blocks(config_text))
+    checked = [(name, passed) for name, passed in items if passed is not None]
+    failing = [name for name, passed in checked if not passed]
+    if failing:
+        return {"detail": f"Fails{_in_sections(failing)} ({len(failing)} of {len(checked)} checked)"}
+    if not items:
+        return {"detail": f"Found no {check.item} to check"}
+    if not checked:
+        detail = f"Not applicable: every {check.item} is exempt ({len(items)})"
+        return {"passed": True, "not_applicable": True, "detail": detail}
+    return {"passed": True, "detail": f"Every {check.item} checked passes ({len(checked)})"}
 
 
 def _evaluate_sections(rule: dict, pattern: str, config_text: str) -> dict:
@@ -349,7 +355,7 @@ def _evaluate_sections(rule: dict, pattern: str, config_text: str) -> dict:
     header, wanted = _compile_rule_regex(section), _compile_rule_regex(pattern)
     needed, exempt = _compile_rule_regex(only_if), _compile_rule_regex(unless)
     default, override = _compile_rule_regex(default_if), _compile_rule_regex(default_unless)
-    sections = _config_sections(config_text[:_MAX_SEARCH])
+    sections = [(block.header, block.text()) for block in config_blocks(config_text[:_MAX_SEARCH])]
     by_default = bool(default_if) and any(default.search(name) is not None for name, _ in sections)
     found = [
         (name, text)
@@ -393,6 +399,8 @@ def _evaluate_rule_pattern(rule: dict, config_text: str) -> dict:
       - section_match: every section the rule's ``section``,
         ``section_if`` and ``section_unless`` regexes select must match
         the regex pattern, unless a global command (``default_if``) sets it
+      - config_check: the check it names must pass for every item it finds
+        (netcontrol.compliance_checks)
       - meraki: not a config rule - evaluated by a Meraki compliance scan
         (see netcontrol.routes.meraki_compliance); filtered out before this
         function is reached by host scans.
@@ -409,6 +417,11 @@ def _evaluate_rule_pattern(rule: dict, config_text: str) -> dict:
         "detail": "",
         "remediation": remediation,
     }
+
+    if rule_type == _CHECK_TYPE:
+        result["check"] = str(rule.get("check") or "")
+        result.update(_evaluate_check(rule, config_text))
+        return result
 
     if not pattern:
         result["passed"] = True

@@ -115,13 +115,19 @@ def _builtin_rules() -> dict[str, list[tuple[str, dict]]]:
     return index
 
 
+def _rule_key(rule: dict) -> tuple[str, ...]:
+    """What makes a rule an unchanged copy of a built-in one."""
+    fields = (("name", ""), ("type", "must_contain"), ("pattern", ""), ("check", ""))
+    return tuple(str(rule.get(field) or default) for field, default in fields)
+
+
 @functools.cache
-def _builtin_conditions() -> dict[tuple[str, str, str], tuple[str, str]]:
-    """(name, type, pattern) -> (applies_if, applies_when) of every built-in rule with a condition."""
+def _builtin_conditions() -> dict[tuple[str, ...], tuple[str, str]]:
+    """``_rule_key`` -> (applies_if, applies_when) of every built-in rule with a condition."""
     from routes.builtin_compliance_profiles import BUILTIN_PROFILES
 
     return {
-        (rule["name"], rule["type"], rule["pattern"]): (rule["applies_if"], rule.get("applies_when") or "")
+        _rule_key(rule): (rule["applies_if"], rule.get("applies_when") or "")
         for _name, _description, _severity, rules in BUILTIN_PROFILES
         for rule in rules
         if rule.get("applies_if")
@@ -132,15 +138,14 @@ def rule_condition(rule: dict) -> tuple[str, str]:
     """The regular expression a configuration must match for ``rule`` to
     apply, and that condition in words; two empty strings when the rule
     always applies. A rule without an ``applies_if`` key that is an unchanged
-    copy of a built-in rule (name, type and pattern) has the built-in's; an
+    copy of a built-in rule (name, type, pattern and check) has the built-in's; an
     empty ``applies_if`` turns it off."""
     if "applies_if" in rule:
         pattern = rule["applies_if"]
         if not isinstance(pattern, str) or not pattern:
             return "", ""
         return pattern, str(rule.get("applies_when") or "")
-    key = (str(rule.get("name") or ""), str(rule.get("type") or "must_contain"), str(rule.get("pattern") or ""))
-    return _builtin_conditions().get(key, ("", ""))
+    return _builtin_conditions().get(_rule_key(rule), ("", ""))
 
 
 def builtin_rule(profile_name: str, rule_name: str, commands: list[str] | None = None) -> dict | None:

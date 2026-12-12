@@ -6,7 +6,10 @@ Guide: `agent-index/backend/database.md`. Steps: the `add-db-table-or-query` ski
   migrations on every start, and on an installed database
   `CREATE TABLE IF NOT EXISTS` does nothing. A new table goes in `SCHEMA` and in
   a migration; a new column goes in the table in `SCHEMA` and in a migration as
-  `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`.
+  `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. A table only a migration creates
+  (`agent-index/generated/db-tables.md` names no base schema for it) takes the
+  column in a migration alone, under a `# rules: allow
+  migration-column-in-schema -- <why>` comment (`0188_meraki_client_ip6.py`).
 - **Indexes, constraints and views on a new column go in the migration only.**
   In `SCHEMA` they fail with `UndefinedColumnError` on upgrade <!-- rules: allow doc-name -- an asyncpg error class -->
   (`tests/test_schema_index_order.py` guards this).

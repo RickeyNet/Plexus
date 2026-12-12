@@ -590,18 +590,6 @@ BUILTIN_PATTERN_CASES = [
     ("AES-256 or AES-GCM in use", "crypto ikev2 proposal P\n encryption aes-gcm-256\n", True),
     ("AES-256 or AES-GCM in use", "crypto ikev2 policy 1\n encryption aes-256\n", True),
     ("AES-256 or AES-GCM in use", "crypto ipsec transform-set T esp-aes 256 esp-sha256-hmac\n", True),
-    (
-        "EIGRP authentication configured",
-        "router eigrp LAB\n !\n address-family ipv4 unicast autonomous-system 1\n  !\n"
-        "  af-interface default\n   authentication mode hmac-sha-256 x\n",
-        True,
-    ),
-    ("EIGRP authentication configured", "interface Vlan1\n ip authentication mode eigrp 1 md5\n", True),
-    (
-        "EIGRP authentication configured",
-        "router eigrp 1\n network 192.0.2.0\nrouter isis\n authentication mode md5\n",
-        False,
-    ),
     ("No default OSPF passive interface", "router ospf 1\n passive-interface default\n", True),
     ("No default OSPF passive interface", "router ospf 1\n no passive-interface Vlan10\n", False),
     ("No default OSPF passive interface", "router ospf 1\nrouter eigrp 1\n passive-interface default\n", False),
@@ -1076,8 +1064,11 @@ def test_migration_0187_brings_stored_copies_to_the_builtin_rules():
     for (name, rule_type, pattern), change in mod._REWRITES.items():
         stored.append({"name": name, "type": rule_type, "pattern": pattern, "remediation": change.get("old_fix")})
     rewritten = {r["name"]: r for r in json.loads(mod._rewrite(json.dumps(stored)))}
-    for name, rule in rewritten.items():
-        fields = ("type", "section", "section_if", "section_unless", "default_if", "default_unless", "pattern")
+    # 0189 takes one of them further.
+    later = importlib.import_module("routes.migrations.0189_compliance_config_checks")
+    now = {r["name"]: r for r in json.loads(later._rewrite(json.dumps(list(rewritten.values()))))}
+    for name, rule in now.items():
+        fields = ("type", "section", "section_if", "section_unless", "default_if", "default_unless", "pattern", "check")
         assert all(rule.get(key) == builtin[name].get(key) for key in fields), name
         if rule["remediation"]:
             assert rule["remediation"] == builtin[name]["remediation"], name

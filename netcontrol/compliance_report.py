@@ -37,6 +37,7 @@ from datetime import datetime
 from typing import Any
 
 from netcontrol import xlsx
+from netcontrol.compliance_checks import CHECKS, RULE_TYPE as CONFIG_CHECK
 from netcontrol.compliance_guidance import rules_with_guidance
 from netcontrol.csv_cells import csv_text_cell
 
@@ -130,6 +131,7 @@ RULE_TYPE_LABELS = {
     "regex_match": "Must match regex",
     "regex_not_match": "Must not match regex",
     "section_match": "Every section must match regex",
+    CONFIG_CHECK: "Config check",
 }
 
 PROFILE_COLUMNS = (
@@ -190,13 +192,18 @@ FINDING_COLUMNS = (
 CSV_COLUMNS = ("Profile", *FINDING_COLUMNS)
 
 
-def requirement(rule_type: str, pattern: str, section: str = "") -> str:
-    """What a rule asks of the config: ``Must contain: ntp server``; of the
-    sections ``section`` matches, where the rule names them."""
-    if not pattern:
+def requirement(rule: dict[str, Any]) -> str:
+    """What a rule asks of the config: ``Must contain: ntp server``; of some
+    sections, where it names them; in words, where it names a check."""
+    rule_type = str(rule.get("type") or "must_contain")
+    asked = str(rule.get("pattern") or "")
+    if rule_type == CONFIG_CHECK:
+        check = CHECKS.get(str(rule.get("check") or ""))
+        asked = check.description if check else f"unknown check {rule.get('check')}"
+    if not asked:
         return ""
-    label = RULE_TYPE_LABELS.get(rule_type or "must_contain", rule_type)
-    return f"{label} ({section}): {pattern}" if section else f"{label}: {pattern}"
+    label, section = RULE_TYPE_LABELS.get(rule_type, rule_type), _sections_checked(rule)
+    return f"{label} ({section}): {asked}" if section else f"{label}: {asked}"
 
 
 def _sections_checked(rule: dict[str, Any]) -> str:
@@ -317,11 +324,7 @@ def build_report(
                 overall.add(outcome, host_key, name)
             rule = rules.get(name) or {}
             commands = [str(c) for c in rule.get("remediation") or finding.get("remediation") or []]
-            rule_requirement = requirement(
-                str(rule.get("type") or finding.get("type") or ""),
-                str(rule.get("pattern") or finding.get("pattern") or ""),
-                _sections_checked(rule) or _sections_checked(finding),
-            )
+            rule_requirement = requirement(rule or finding)
             detail = str(finding.get("detail") or "")
             if outcome == RESULT_FAIL:
                 item = plan.setdefault(

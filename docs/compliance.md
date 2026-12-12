@@ -72,8 +72,9 @@ Each rule is one JSON object:
 | Key | Meaning |
 |---|---|
 | `name` | Shown in the findings. Fixes are looked up by this name, so keep names unique within a profile. |
-| `type` | `must_contain`, `must_not_contain`, `regex_match`, `regex_not_match`, `section_match` or `meraki`. Default `must_contain`. |
-| `pattern` | The text or regular expression to look for. |
+| `type` | `must_contain`, `must_not_contain`, `regex_match`, `regex_not_match`, `section_match`, `config_check` or `meraki`. Default `must_contain`. |
+| `pattern` | The text or regular expression to look for. Not used by `config_check` and `meraki`. |
+| `check` | Required for `config_check`: the check to run (see "Checks of every neighbor, interface or community"). |
 | `section` | Required for `section_match`. A regular expression for the first line of the sections to check, such as `^line vty`. |
 | `section_if` | Optional, for `section_match`. A regular expression: of those sections, only the ones it matches are checked. |
 | `section_unless` | Optional, for `section_match`. A regular expression: a section it matches is not checked. |
@@ -110,6 +111,7 @@ How each type matches:
 | `regex_match` | The regular expression matches the configuration. `^` and `$` match at the start and end of each line. Only the first 2,000,000 characters are searched. |
 | `regex_not_match` | The regular expression matches nowhere in the configuration. Use it for a line no section may have: one VTY block with `exec-timeout 0 0` fails the rule. A configuration over 2,000,000 characters does not pass. |
 | `section_match` | The regular expression `pattern` matches in every section whose first line matches `section`. Use it for a line every section must have. A section is a line that is not indented and the indented lines under it; `pattern` sees one section at a time. `section_if` and `section_unless` narrow the sections by what they hold; an interface also holds the lines of the template or port profile it takes (`source template`, `inherit port-profile`). `default_if` passes them all by a global command. A configuration with no such section, or over 2,000,000 characters, does not pass; one where `section_unless` matches every such section is **N/A**. |
+| `config_check` | The check named by `check` passes for every item it finds, such as every BGP neighbor. A configuration with no such item, or over 2,000,000 characters, does not pass; one where the check leaves every item out is **N/A**. |
 | `meraki` | Skipped by host scans. Used by [Meraki compliance](meraki-compliance.md). |
 
 A rule that every VTY block allows SSH only:
@@ -134,10 +136,41 @@ Rules worth knowing when you write them:
 - Regular expressions use RE2 syntax: no lookarounds and no
   backreferences. A pattern that does not compile is refused when you save
   the profile.
-- A rule with an empty `pattern` always passes.
+- A rule with an empty `pattern` always passes, unless it is a `config_check`.
+- A `config_check` rule with an unknown `check` is refused when you save the
+  profile.
 - A rule with an unknown `type` always fails.
 - The **Add a Meraki check** picker under the rules box adds a Meraki rule
   for you.
+
+### Checks of every neighbor, interface or community
+
+A `config_check` rule names a ready-made check instead of a pattern:
+
+```json
+{ "name": "BGP passwords", "type": "config_check", "check": "bgp_neighbor_password" }
+```
+
+| `check` | Checks | Passes with | Leaves out |
+|---|---|---|---|
+| `bgp_neighbor_password` | Every BGP neighbor, and every `bgp listen range` | A password, a key chain (IOS-XR) or TCP-AO | Neighbors that are shut down |
+| `bgp_neighbor_policy` | Every BGP neighbor, and every `bgp listen range` | A prefix list, route map or route policy, in any address family and direction | Neighbors that are shut down, and neighbors in the same AS (iBGP) |
+| `ospf_authentication` | Every interface in OSPF (version 2), and every virtual link | `ip ospf authentication` on the interface, or `area N authentication` in its process (for a virtual link: its own, or that of area 0). A key alone does not turn authentication on, and `authentication null` turns it off. | Loopbacks, and interfaces that are shut down or passive |
+| `eigrp_authentication` | Every interface in EIGRP | An MD5 mode and a key chain, both for the AS of the interface; or in named mode HMAC-SHA-256 | Loopbacks, and interfaces that are shut down or passive |
+| `snmp_community_acl` | Every SNMP community | An access list: `RO 10`, or on NX-OS `use-acl` | None |
+
+The five built-in rules **BGP neighbor password set**, **Prefix lists or route
+maps on BGP**, **OSPF authentication configured**, **EIGRP authentication
+configured** and **SNMP community with ACL restriction** use them.
+
+- They read Cisco IOS and IOS-XE, NX-OS, IOS-XR and ASA, and Arista EOS
+  (IOS-XR EIGRP is not read). What a check cannot read fails.
+- Settings from a peer group, a template or an IOS-XR group count. A neighbor
+  address used in two VRFs is two neighbors.
+- The neighbor of an unknown AS is checked as one of another AS.
+- An interface is in OSPF or EIGRP by a command of its own, or by a `network`
+  statement that covers one of its addresses. An address from DHCP is not in
+  the configuration: only a statement for every address is found to cover it.
 
 ## Run a scan now
 
@@ -243,9 +276,11 @@ type, and a detail such as `Missing: ntp server`. A rule that fails in some
 blocks or policies of the configuration names them (the first five):
 `Fails in line vty 5 15, line vty 16 31`, `Prohibited regex matched in crypto
 isakmp policy 20` or `Prohibited pattern found in interface Vlan10: ip
-directed-broadcast`. Results of scans made before an upgrade keep their old
-text until the next scan. A rule about a feature the device does not use
-shows **N/A** (see `applies_if`).
+directed-broadcast`. A `config_check` rule names the neighbors or interfaces:
+`Fails in neighbor 192.0.2.1, neighbor 192.0.2.9 vrf BLUE (2 of 6 checked)`. It
+only counts SNMP communities, as their names are secrets. Results of scans made
+before an upgrade keep their old text until the next scan. A rule about a
+feature the device does not use shows **N/A** (see `applies_if`).
 
 **VTY requires SSH** passes when every `line vty` block has `transport input
 ssh` (or `transport input none`). **SHA-256 or higher hash** and **DH group 14

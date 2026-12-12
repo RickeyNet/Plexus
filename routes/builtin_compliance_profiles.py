@@ -12,6 +12,7 @@ under (the _IF_* constants), so it is not a failure where it has no meaning.
 
 Regex patterns run through RE2 (routes.user_regex), which has no
 lookarounds or backreferences, so negative checks are spelled out below.
+A config_check rule names a check of netcontrol.compliance_checks instead.
 
 What each remediation does, its impact and risk live in
 routes.builtin_compliance_guidance and are merged into the rules here.
@@ -588,27 +589,23 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
         [
             {
                 "name": "OSPF authentication configured",
-                "type": "regex_match",
+                "type": "config_check",
                 **_IF_OSPF,
-                "pattern": r"ip ospf (message-digest-key|authentication)",
+                "check": "ospf_authentication",
                 "remediation": None,
             },
             {
                 "name": "EIGRP authentication configured",
-                "type": "regex_match",
+                "type": "config_check",
                 **_IF_EIGRP,
-                # Classic mode (interface commands), then named mode.
-                "pattern": (
-                    r"ip(v6)? authentication (mode|key-chain) eigrp"
-                    r"|^router eigrp " + _IN_SECTION + r"authentication (mode (md5|hmac-sha-256)|key-chain)\b"
-                ),
+                "check": "eigrp_authentication",
                 "remediation": None,
             },
             {
                 "name": "BGP neighbor password set",
-                "type": "regex_match",
+                "type": "config_check",
                 **_IF_BGP,
-                "pattern": r"neighbor\s+\S+\s+password",
+                "check": "bgp_neighbor_password",
                 "remediation": None,
             },
             {
@@ -620,9 +617,9 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             },
             {
                 "name": "Prefix lists or route maps on BGP",
-                "type": "regex_match",
+                "type": "config_check",
                 **_IF_BGP,
-                "pattern": r"neighbor\s+\S+\s+(prefix-list|route-map)",
+                "check": "bgp_neighbor_policy",
                 "remediation": None,
             },
         ],
@@ -739,9 +736,9 @@ BUILTIN_PROFILES: list[tuple[str, str, str, list[dict]]] = [
             },
             {
                 "name": "SNMP community with ACL restriction",
-                "type": "regex_match",
+                "type": "config_check",
                 **_IF_COMMUNITY,
-                "pattern": r"snmp-server community\s+\S+\s+(RO|RW)\s+\S+",
+                "check": "snmp_community_acl",
                 "remediation": None,
             },
             {
