@@ -16,8 +16,9 @@ VRF, dedup key ``ipam_subnet_full:<subnet>@<vrf>``): a subnet whose in-use
 percent (``used`` of its usable addresses, as the IPAM subnet list shows
 it) is at or above ``warning_pct`` is at warning, at or above
 ``critical_pct`` critical. With ``forecast_days`` above 0, a subnet the
-forecast (``netcontrol.ipam_forecast``, to ``critical_pct``) says reaches the
-critical threshold within that many days is at warning as well. An alert
+forecast (``netcontrol.ipam_forecast``, to ``critical_pct``; none before two
+weeks of snapshots) says reaches the critical threshold within that many
+days is at warning as well. An alert
 keeps its level, never lower, until the subnet is ``HYSTERESIS_PCT`` points
 below ``warning_pct`` with no forecast due; then it resolves. A warning
 that reaches critical is the same alert escalated, and the notification
@@ -148,9 +149,10 @@ def alert_message(row: dict, pct: float, level: str, reason: str, days: float | 
 def forecast_payload(points: list[dict], target_pct: float) -> dict | None:
     """The forecast of one subnet from its snapshot points
     (``db.list_subnet_utilization_points`` rows, oldest first) of the in-use
-    percent to ``target_pct``, as the API answers it; ``None`` with too few
-    points. ``days_to_target`` and ``projected_at`` count from the newest
-    snapshot (``None``: flat or falling, or already at the target)."""
+    percent to ``target_pct``, as the API answers it; ``None`` with too
+    little history (``forecast_to_target``). ``days_to_target`` and
+    ``projected_at`` count from the newest snapshot (``None``: not filling,
+    or at the target, which ``reached`` tells apart)."""
     samples = [(p.get("captured_at"), in_use_pct(p.get("used"), p.get("total"))) for p in points]
     forecast = forecast_to_target(samples, target_pct)
     if forecast is None:
@@ -170,10 +172,10 @@ def forecast_payload(points: list[dict], target_pct: float) -> dict | None:
         "lookback_days": FORECAST_LOOKBACK_DAYS,
         "points": forecast.points,
         "current_pct": last_pct,
-        "slope_pct_per_day": (round(forecast.slope_pct_per_day, 4) if forecast.slope_pct_per_day is not None else None),
+        "slope_pct_per_day": round(forecast.slope_pct_per_day, 4),
         "days_to_target": round(forecast.days_to_target, 1) if forecast.days_to_target is not None else None,
         "projected_at": projected_at,
-        "reached": last_pct >= float(target_pct),
+        "reached": max(last_pct, forecast.newest_pct) >= float(target_pct),
     }
 
 
@@ -185,8 +187,8 @@ async def subnet_forecast(subnet: str, vrf: str) -> dict | None:
 
 
 async def _forecasts(cfg: dict) -> dict[tuple[str, str], Forecast]:
-    """The forecast of every subnet with enough snapshots, by (subnet, VRF):
-    one read of the window."""
+    """The forecast of every subnet with enough history, by (subnet, VRF):
+    one read of the window, fitted off the event loop."""
     grouped: dict[tuple[str, str], list[tuple[Any, float]]] = {}
     for point in await db.list_subnet_utilization_points(FORECAST_LOOKBACK_DAYS):
         key = (str(point["subnet"]), str(point.get("vrf_name") or ""))
@@ -194,12 +196,12 @@ async def _forecasts(cfg: dict) -> dict[tuple[str, str], Forecast]:
             (point.get("captured_at"), in_use_pct(point.get("used"), point.get("total")))
         )
     target = float(cfg["critical_pct"])
-    found: dict[tuple[str, str], Forecast] = {}
-    for key, samples in grouped.items():
-        forecast = forecast_to_target(samples, target)
-        if forecast is not None:
-            found[key] = forecast
-    return found
+
+    def fit() -> dict[tuple[str, str], Forecast]:
+        fitted = ((key, forecast_to_target(samples, target)) for key, samples in grouped.items())
+        return {key: forecast for key, forecast in fitted if forecast is not None}
+
+    return await asyncio.to_thread(fit)
 
 
 # ── Alerts ──────────────────────────────────────────────────────────────────

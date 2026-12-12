@@ -184,7 +184,7 @@ describe('UtilizationTrend', () => {
     expect(html).not.toContain('data-chart');
     expect(html).toContain('the chart appears from the second');
     expect(html).toContain('10% in use · 25 used, 0 reserved, 0 pending, 229 free of 254');
-    expect(html).toContain('No forecast yet: it needs 2 snapshots in the last 30 days.');
+    expect(html).toContain('No forecast yet: it needs two weeks of snapshots in the last 30 days.');
     expect(html).toContain('Take snapshot');
   });
 
@@ -211,7 +211,7 @@ describe('UtilizationTrend', () => {
           basis: 'in_use_pct',
           target_pct: 90,
           lookback_days: 30,
-          points: 2,
+          points: 15,
           current_pct: 85,
           slope_pct_per_day: 5,
           days_to_target: 1,
@@ -223,7 +223,7 @@ describe('UtilizationTrend', () => {
     });
     const html = trend();
     expect(html).toContain('Reaches 90% in about 1 day');
-    expect(html).toContain('from 2 snapshots over 30 days. Plexus takes one every 24 hours.');
+    expect(html).toContain('from 15 snapshots over 30 days. Plexus takes one every 24 hours.');
     expect(html).toContain('class="badge badge-warning"');
     expect(html).toContain('Warning fill alert: 85% in use.');
   });

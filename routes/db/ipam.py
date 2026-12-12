@@ -4088,13 +4088,14 @@ async def generate_ipam_forecast_report_data(
     target_pct: float = 90.0,
     min_points: int = FORECAST_MIN_POINTS,
 ) -> list[dict]:
-    """Project subnet exhaustion using a linear fit over recent snapshots.
+    """Project subnet exhaustion from the trend of recent snapshots.
 
-    Per (subnet, vrf), fit a line through utilization_pct samples in the
+    Per (subnet, vrf), take the trend of the utilization_pct samples in the
     lookback window and project days-until-target
     (``netcontrol.ipam_forecast.forecast_to_target``). Subnets with fewer than
-    `min_points` samples are reported with status="insufficient_data" so the
-    report always covers the full inventory.
+    `min_points` samples, or less history than that rule needs, are reported
+    with status="insufficient_data" so the report always covers the full
+    inventory.
     """
     window, window_args = _time_compare("captured_at", ">=", _days_ago(lookback_days))
     db = await _dbcore.get_db()

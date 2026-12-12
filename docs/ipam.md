@@ -416,8 +416,9 @@ of the usable addresses. It reads the latest 500 snapshots.
 
 The next line is the [forecast](#forecast): when the subnet reaches the
 critical threshold (for example "Reaches 90% in about 13 days"), "Not
-filling" when its use is flat or falling, or that it needs 2 snapshots in
-the last 30 days. An open [fill alert](#fill-alerts) shows as a badge next
+filling" when its use is flat, falling or no higher than a week ago, or
+that it needs two weeks of snapshots in the last 30 days. An open
+[fill alert](#fill-alerts) shows as a badge next
 to the heading, with its level, since when and why.
 
 Plexus takes snapshots on the schedule set under
@@ -838,11 +839,24 @@ subnet and VRF a day.
 
 ### Forecast
 
-The forecast fits a straight line through the in-use percent of a subnet's
-snapshots of the last 30 days and projects when it reaches the critical
-threshold. It needs at least two snapshots. A flat or falling line, or a
-subnet already at the threshold, has no date. The IPAM forecast report
-fits the same line through `utilization_pct` to its own target.
+The forecast projects when the in-use percent of a subnet reaches the
+critical threshold, from its snapshots of the last 30 days:
+
+- It takes the highest in-use percent of each day (UTC) with a snapshot.
+- It needs two weeks of history: snapshots on at least 3 days, the first
+  and the last 14 days or more apart. Before that the subnet has no
+  forecast. The count of a subnet can rise through its first week while
+  Plexus finds the addresses in use on it, which says nothing about its
+  growth.
+- The rate is the median of the rates between every two of those days.
+  One jump (a new source of seen addresses, a batch of new devices) or a
+  weekly rhythm (an office emptier at the weekend) does not change it.
+- A subnet no higher than a week before is not filling, whatever its rate
+  over the 30 days: it rose and stopped.
+
+A subnet that is not filling, or already at the threshold, has no date. The
+IPAM forecast report applies the same rule to `utilization_pct` and its own
+target, and lists a subnet with too little history as `insufficient_data`.
 
 ### Fill alerts
 
@@ -1068,8 +1082,12 @@ in `vrf` (left out: the global table); each is `null` when there is none:
 }
 ```
 
+`forecast` is `null` until the subnet has two weeks of snapshots.
 `days_to_target` and `projected_at` count from the newest snapshot and are
-`null` for a flat or falling line; `reason` is `threshold` or `forecast`.
+`null` for a subnet that is not filling or already at the target
+(`reached`); `slope_pct_per_day` is the rate over the 30 days and can be
+above 0 for a subnet no higher than a week before. `reason` is `threshold`
+or `forecast`.
 `PUT /api/ipam/snapshot-config` answers `{"ok": true, "config": {...}}`
 with every field; a value out of its bounds gives `422`, a warning
 threshold not below the critical one `400`.

@@ -106,10 +106,14 @@ describe('forecastText', () => {
 
   it('names a full, a steady and an unknown subnet', () => {
     expect(forecastText(forecast({ reached: true, days_to_target: null }))).toBe('At or above 90% now.');
-    expect(forecastText(forecast({ days_to_target: null, projected_at: null }))).toBe(
+    expect(forecastText(forecast({ slope_pct_per_day: 0, days_to_target: null, projected_at: null }))).toBe(
       'Not filling: use is flat or falling over the last 30 days.',
     );
-    expect(forecastText(null)).toBe('No forecast yet: it needs 2 snapshots in the last 30 days.');
+    // It rose in the window and has stood still since.
+    expect(forecastText(forecast({ days_to_target: null, projected_at: null }))).toBe(
+      'Not filling: use is no higher than a week ago.',
+    );
+    expect(forecastText(null)).toBe('No forecast yet: it needs two weeks of snapshots in the last 30 days.');
   });
 });
 

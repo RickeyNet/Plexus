@@ -552,8 +552,9 @@ export interface IpamSubnetForecast {
   lookback_days: number;
   points: number;
   current_pct: number;
-  slope_pct_per_day: number | null;
-  /** Days from the newest snapshot; null when flat, falling or already reached. */
+  /** The rate over the window; it can rise while the subnet is no higher than a week ago. */
+  slope_pct_per_day: number;
+  /** Days from the newest snapshot; null when not filling or already reached. */
   days_to_target: number | null;
   projected_at: string | null;
   reached: boolean;

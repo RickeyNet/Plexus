@@ -19,7 +19,12 @@ import netcontrol.ipam_snapshots as snapshots
 import netcontrol.routes.ipam as ipam_routes
 import pytest
 import routes.database as db_module
-from netcontrol.ipam_forecast import FORECAST_LOOKBACK_DAYS, FORECAST_MIN_POINTS, forecast_to_target, in_use_pct
+from netcontrol.ipam_forecast import (
+    FORECAST_LOOKBACK_DAYS,
+    FORECAST_MIN_SPAN_DAYS,
+    forecast_to_target,
+    in_use_pct,
+)
 from netcontrol.routes import notification_channels, state
 from netcontrol.schedule_wake import ScheduleWake, run_on_schedule
 
@@ -263,24 +268,76 @@ async def test_the_snapshot_loop_looks_at_once_when_the_setting_changes(monkeypa
 # ── The forecast ────────────────────────────────────────────────────────────
 
 
+def _daily(percents: list[float], step_days: float = 1.0) -> list[tuple[str, float]]:
+    """One snapshot every ``step_days`` at the percents given, oldest first."""
+    base = datetime(2026, 1, 1, 8)
+    return [((base + timedelta(days=step_days * i)).isoformat(), pct) for i, pct in enumerate(percents)]
+
+
 def _rising(days: int, start_pct: float, per_day: float) -> list[tuple[str, float]]:
-    base = datetime(2026, 1, 1)
-    return [((base + timedelta(days=d)).isoformat(), start_pct + per_day * d) for d in range(days)]
+    return _daily([start_pct + per_day * d for d in range(days)])
 
 
 def test_the_forecast_needs_enough_points_and_a_rising_line():
-    assert forecast_to_target(_rising(FORECAST_MIN_POINTS - 1, 10, 1), 90) is None
-    rising = forecast_to_target(_rising(5, 50, 2), 90)  # 58% on the last day, 2 points a day
-    assert rising is not None and rising.points == 5
-    assert rising.slope_pct_per_day == pytest.approx(2.0)
-    assert rising.days_to_target == pytest.approx(16.0)
-    flat = forecast_to_target(_rising(5, 40, 0), 90)
+    rising = _rising(15, 50, 2)  # 78% on the last day, 2 points a day
+    assert forecast_to_target(rising, 90, min_points=16) is None
+    forecast = forecast_to_target(rising, 90)
+    assert forecast is not None and forecast.points == 15
+    assert forecast.slope_pct_per_day == pytest.approx(2.0)
+    assert forecast.days_to_target == pytest.approx(6.0)
+    flat = forecast_to_target(_rising(15, 40, 0), 90)
     assert flat is not None and flat.days_to_target is None
-    past = forecast_to_target(_rising(3, 92, 1), 90)
+    past = forecast_to_target(_rising(15, 78, 1), 90)  # 92% on the last day
     assert past is not None and past.days_to_target is None
     # A time that does not parse counts as a point, not in the fit.
-    odd = forecast_to_target([("not a time", 10.0), *_rising(2, 50, 2)], 90)
-    assert odd is not None and odd.points == 3 and odd.days_to_target == pytest.approx(19.0)
+    odd = forecast_to_target([("not a time", 10.0), *rising], 90)
+    assert odd is not None and odd.points == 16 and odd.days_to_target == pytest.approx(6.0)
+
+
+def test_the_forecast_needs_two_weeks_of_history():
+    # The third daily snapshot finds 29 of 254 addresses in use where the
+    # first two found none: three days say nothing about growth.
+    assert forecast_to_target(_daily([0.0, 0.0, in_use_pct(29, 254)]), 90) is None
+    # A snapshot every day, the first and the last under two weeks apart.
+    assert forecast_to_target(_rising(FORECAST_MIN_SPAN_DAYS, 10, 5), 90) is None
+    assert forecast_to_target(_rising(FORECAST_MIN_SPAN_DAYS + 1, 10, 5), 90) is not None
+    # Two weeks apart, on two days only.
+    assert forecast_to_target(_daily([10.0, 45.0], step_days=14), 90) is None
+    weekly = forecast_to_target(_daily([10.0, 27.5, 45.0], step_days=7), 90)
+    assert weekly is not None and weekly.slope_pct_per_day == pytest.approx(2.5)
+    assert weekly.days_to_target == pytest.approx(18.0)
+
+
+def test_a_jump_or_a_weekly_rhythm_is_no_trend():
+    # One jump, flat before it and after it. Yesterday's does not move the rate.
+    recent = forecast_to_target(_daily([5.0] * 14 + [45.0]), 90)
+    assert recent is not None and recent.slope_pct_per_day == 0 and recent.days_to_target is None
+    # One in the middle of the window does, but the subnet has not risen for a week.
+    earlier = forecast_to_target(_daily([5.0] * 8 + [45.0] * 8), 90)
+    assert earlier is not None and earlier.slope_pct_per_day > 0 and earlier.days_to_target is None
+    # An office subnet, emptier at the weekend, from a Friday to the Friday two weeks on.
+    week = [40.0, 10.0, 10.0, 40.0, 40.0, 40.0, 40.0]
+    office = forecast_to_target(_daily([*week, *week, 40.0]), 90)
+    assert office is not None and office.slope_pct_per_day == 0 and office.days_to_target is None
+    # The same rhythm on a subnet that gains a point a day is still growth.
+    growing = forecast_to_target(_daily([pct + day for day, pct in enumerate([*week, *week, 40.0])]), 90)
+    assert growing is not None and growing.slope_pct_per_day == pytest.approx(1.0)
+    assert growing.days_to_target == pytest.approx(36.0)  # 54% on the last day
+
+
+def test_the_forecast_takes_the_peak_of_each_day():
+    # Four snapshots a day: 5% at night, the busiest hour a point higher each day.
+    base = datetime(2026, 1, 1)
+    samples = [
+        ((base + timedelta(days=day, hours=hour)).isoformat(), pct)
+        for day in range(15)
+        for hour, pct in ((0, 5.0), (6, 20.0), (12, 40.0 + day), (18, 20.0))
+    ]
+    forecast = forecast_to_target(samples, 90)
+    assert forecast is not None and forecast.points == 60
+    assert forecast.slope_pct_per_day == pytest.approx(1.0)
+    # From the newest day's peak (54%), not its last snapshot (20%).
+    assert forecast.newest_pct == 54.0 and forecast.days_to_target == pytest.approx(36.0)
 
 
 def test_in_use_percent():
@@ -314,8 +371,12 @@ async def _store_points(subnet: str, used_by_day: list[int], total: int = 14, vr
         await db.close()
 
 
+# One more address every two days for two weeks: 7 of 14 in use on the last day.
+_TWO_WEEKS_RISING = [0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7]
+
+
 def test_the_report_and_the_forecast_of_a_subnet_agree(alert_db):
-    asyncio.run(_store_points(LONELY_SUBNET, [2, 3, 4, 5, 6]))
+    asyncio.run(_store_points(LONELY_SUBNET, _TWO_WEEKS_RISING))
     [report] = [
         r
         for r in asyncio.run(db_module.generate_ipam_forecast_report_data(target_pct=90.0))
@@ -323,24 +384,29 @@ def test_the_report_and_the_forecast_of_a_subnet_agree(alert_db):
     ]
     forecast = asyncio.run(snapshots.subnet_forecast(LONELY_SUBNET, ""))
     # Neither reserved nor pending: the in-use percent is the utilization.
-    assert forecast is not None and forecast["points"] == report["samples"] == 5
-    assert forecast["target_pct"] == 90.0 and forecast["current_pct"] == in_use_pct(6, 14)
+    assert forecast is not None and forecast["points"] == report["samples"] == 15
+    assert forecast["target_pct"] == 90.0 and forecast["current_pct"] == in_use_pct(7, 14)
     assert forecast["days_to_target"] == pytest.approx(report["days_to_target"], abs=0.1)
-    assert forecast["projected_at"]
+    assert forecast["projected_at"] and not forecast["reached"]
     assert asyncio.run(snapshots.subnet_forecast(GATEWAY_SUBNET, "")) is None
+    # A history too short for a forecast: none here, insufficient data in the report.
+    asyncio.run(_store_points(GATEWAY_SUBNET, [2, 3, 4, 5, 6]))
+    assert asyncio.run(snapshots.subnet_forecast(GATEWAY_SUBNET, "")) is None
+    [young] = [r for r in asyncio.run(db_module.generate_ipam_forecast_report_data()) if r["subnet"] == GATEWAY_SUBNET]
+    assert (young["samples"], young["status"], young["days_to_target"]) == (5, "insufficient_data", None)
 
 
 def test_the_utilization_api_adds_the_forecast_and_alert_of_one_subnet(monkeypatch, request, cfg):
     admin = admin_client(monkeypatch, request)
-    asyncio.run(_store_points(LONELY_SUBNET, [8, 9, 10, 11, 12]))
+    asyncio.run(_store_points(LONELY_SUBNET, [used + 5 for used in _TWO_WEEKS_RISING]))
     asyncio.run(
         db_module.save_ipam_subnet_alerts(
             [{"subnet": LONELY_SUBNET, "vrf_name": "", "level": "warning", "reason": "threshold", "in_use_pct": 85.71}]
         )
     )
     body = admin.get("/api/ipam/utilization", params={"subnet": LONELY_SUBNET}).json()
-    assert body["count"] == 5 and body["snapshots"][0]["in_use_pct"] == in_use_pct(12, 14)
-    assert body["forecast"]["points"] == 5 and body["forecast"]["target_pct"] == 90.0
+    assert body["count"] == 15 and body["snapshots"][0]["in_use_pct"] == in_use_pct(12, 14)
+    assert body["forecast"]["points"] == 15 and body["forecast"]["target_pct"] == 90.0
     assert body["forecast"]["days_to_target"] is not None
     assert body["alert"]["level"] == "warning" and body["alert"]["since"]
     # Every subnet: no forecast or alert keys; an unknown one: both null.
@@ -482,18 +548,50 @@ def test_a_subnet_gone_from_the_pass_resolves_its_alert(alert_db):
 
 
 def test_a_subnet_forecast_to_fill_soon_is_a_warning(alert_db, cfg):
-    # 1 more address a day: 7 of 14 (50%) today, 90% in about 5.6 days.
-    asyncio.run(_store_points(LONELY_SUBNET, [3, 4, 5, 6, 7]))
+    # 1 more address every two days: 7 of 14 (50%) today, 90% in about 11.2 days.
+    asyncio.run(_store_points(LONELY_SUBNET, _TWO_WEEKS_RISING))
     assert _evaluate(_row(LONELY_SUBNET, 7))["raised"] == 1
     level = _levels()[(LONELY_SUBNET, "")]
     assert (level["level"], level["reason"]) == ("warning", "forecast")
-    assert level["days_to_target"] == pytest.approx(5.6, abs=0.1)
+    assert level["days_to_target"] == pytest.approx(11.2, abs=0.1)
     [event] = [e for e in alert_db["sent"] if e["metric"] == snapshots.METRIC]
     assert "forecast to reach 90%" in event["message"]
 
     # Forecast alerts off: the subnet is far below the thresholds.
     cfg["forecast_days"] = 0
     assert _evaluate(_row(LONELY_SUBNET, 7))["resolved"] == 1
+
+
+def test_a_few_days_of_snapshots_raise_no_forecast_alert(alert_db):
+    # The third daily snapshot finds 29 of 254 addresses (11.42%) where the
+    # first two found none. A line through them reaches 90% in 14 days.
+    office = "203.0.113.0/24"
+    asyncio.run(_store_points(office, [0, 0, 29], total=254))
+    quiet = {"raised": 0, "escalated": 0, "resolved": 0, "suppressed": 0}
+    assert _evaluate(_row(office, 29, total=254)) == quiet
+    assert _levels() == {} and alert_db["sent"] == []
+
+    # Nor does a subnet that rose in one step and has stood still for a week since.
+    asyncio.run(_store_points(LONELY_SUBNET, [1] * 8 + [7] * 8))
+    assert _evaluate(_row(office, 29, total=254), _row(LONELY_SUBNET, 7)) == quiet
+
+    # A forecast warning raised on such a history resolves at the next pass.
+    asyncio.run(
+        db_module.save_ipam_subnet_alerts(
+            [
+                {
+                    "subnet": office,
+                    "vrf_name": "",
+                    "level": "warning",
+                    "reason": "forecast",
+                    "in_use_pct": 11.42,
+                    "days_to_target": 13.8,
+                }
+            ]
+        )
+    )
+    assert _evaluate(_row(office, 29, total=254), _row(LONELY_SUBNET, 7))["resolved"] == 1
+    assert _levels() == {}
 
 
 def test_a_suppression_of_the_metric_holds_the_alert(alert_db):

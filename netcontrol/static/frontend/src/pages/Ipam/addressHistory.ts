@@ -89,13 +89,15 @@ function daysText(days: number): string {
   return `in about ${formatCount(whole)} ${whole === 1 ? 'day' : 'days'}`;
 }
 
-/** The forecast as a sentence (`null`: too few snapshots in the window). */
+/** The forecast as a sentence (`null`: too little snapshot history in the window). */
 export function forecastText(forecast: IpamSubnetForecast | null | undefined, lookbackDays = 30): string {
-  if (!forecast) return `No forecast yet: it needs 2 snapshots in the last ${lookbackDays} days.`;
+  if (!forecast) return `No forecast yet: it needs two weeks of snapshots in the last ${lookbackDays} days.`;
   const target = `${oneDecimal(forecast.target_pct)}%`;
   if (forecast.reached) return `At or above ${target} now.`;
   if (forecast.days_to_target === null) {
-    return `Not filling: use is flat or falling over the last ${forecast.lookback_days} days.`;
+    return forecast.slope_pct_per_day > 0
+      ? 'Not filling: use is no higher than a week ago.'
+      : `Not filling: use is flat or falling over the last ${forecast.lookback_days} days.`;
   }
   const when = forecast.projected_at ? ` (${formatBackendDate(forecast.projected_at)})` : '';
   return (
