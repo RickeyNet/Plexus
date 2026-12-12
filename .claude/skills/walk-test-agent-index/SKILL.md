@@ -33,6 +33,7 @@ An agent with no memory must find where to start from the files alone.
 | A Path Mode trace misses a NAT hop | `extend-topology-or-pathtrace` skill |
 | The Delegator Instructions tab lists a template twice | name table in `agent-index/conventions.md` |
 | Rename the AI access user guide | `write-user-docs` skill → outside consumers in `agent-index/operations.md` |
+| Make a monitoring row clickable | `agent-index/frontend/monitoring-ux.md` |
 | Add an MCP tool | `add-mcp-or-chatops-tool` skill |
 | The CI build-test job fails on ruff | `fix-ci-failure` skill |
 | Extend the SQLite-to-Postgres migration tool | `agent-index/generated/status.md` |

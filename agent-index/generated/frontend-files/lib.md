@@ -29,6 +29,7 @@
 - `dcim.ts`: exports ENDPOINT_TYPE_LABELS, endpointTypeLabel, endpointLabel, traceStatusText, parseUnits, formatUnits, formatWatts, blockUnitsLabel, FieldSpec, fieldValue (+2)
 - `dependsOn.ts`: Form logic of the "Depends on" field (host and group forms): which hosts may be picked, adding and removing a parent, and whether the choic…
 - `deviceModel.ts`: Pure helpers for the device model on hosts: the browser-side facet filter, the select option builders, the host dialog's changed-keys paylo…
+- `devicePath.ts`: The device page URL: `/devices/<hostId>` opens Overview and `/devices/<hostId>/<tab>` another tab.
 - `deviceTypes.ts`: Device types an inventory host can have: the keys the backend drivers are registered under, with the label the host dialogs show.
 - `dynamicGroupFilter.ts`: Dynamic group filter definitions (the `filter` of /api/dynamic-groups) and the form state of the filter builder.
 - `echart-core.ts`

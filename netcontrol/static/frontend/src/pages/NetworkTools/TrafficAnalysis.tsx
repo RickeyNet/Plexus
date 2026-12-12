@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
 import { PageHelp } from '@/components/PageHelp';
 import { QueryError } from '@/components/QueryError';
@@ -30,6 +29,7 @@ import { usePathTab } from '@/lib/usePathTab';
 
 import { FlowAsnAttribution, FlowTalkerAddress } from './FlowAsnDetails';
 import { formatBytes } from './formatting';
+import { DeviceLink } from '@/components/DeviceLink';
 
 type Tab = 'talkers' | 'applications' | 'conversations' | 'timeline' | 'exporters';
 
@@ -403,7 +403,7 @@ function ExportersView() {
               <td>
                 {r.hostname ? (
                   r.host_id ? (
-                    <Link to={`/devices/${r.host_id}`}>{r.hostname}</Link>
+                    <DeviceLink hostId={r.host_id} name={r.hostname} />
                   ) : (
                     r.hostname
                   )

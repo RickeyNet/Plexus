@@ -1,5 +1,4 @@
 import { useId, useState } from 'react';
-import { Link } from 'react-router';
 
 import { type ElevationBlock, usePlaceHost, useRackElevation, useRackPower } from '@/api/dcim';
 import { Callout } from '@/components/Callout';
@@ -15,6 +14,7 @@ import { utilizationTone } from '@/lib/severity';
 
 import { type Option, useCanWriteDcim, useChoices, useHostOptions, useRecordOptions, useSiteOptions } from './hooks';
 import { RecordSection, Val } from './RecordSection';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const UNIT_PX = 22;
 
@@ -283,7 +283,7 @@ export function Elevation({ blocks, onEmptyClick }: { blocks: ElevationBlock[]; 
               }}
             >
               {units}
-              <Link to={`/devices/${b.host_id}`}>{b.name}</Link>
+              <DeviceLink hostId={b.host_id} name={b.name} />
               {!b.mounted_here && <span className="text-muted">(mounted {b.face})</span>}
             </div>
           );

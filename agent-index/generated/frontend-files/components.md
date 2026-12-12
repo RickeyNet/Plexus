@@ -31,6 +31,7 @@
 - `DefinitionList.tsx`: Read-only label / value rows: muted labels in one column, values wrapping beside them.
 - `DeleteButton.tsx`: The one delete button: `.btn.btn-danger`, a danger-tinted button no louder than the secondary Edit button beside it.
 - `DependsOnField.tsx`: exports DependsOnField
+- `DeviceLink.tsx`: The one link to a device page (monitoring-ux rule 1).
 - `DialogProvider-context.ts`: exports ConfirmOptions, AlertOptions, DialogApi, DialogContext, useDialogs
 - `DialogProvider.tsx`: App-wide themed alternatives to the browser's native confirm()/alert(), exposed as promises so imperative handlers can `await confirm(...)`…
 - `Disclosure.tsx`: Collapsible block for a provider, an optional feature or a long form that most visits do not need.

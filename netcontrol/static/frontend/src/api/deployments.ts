@@ -178,6 +178,8 @@ export interface AlertCorrelation {
 export interface CorrelatedAlert {
   id: number;
   host_id: number;
+  /** The alert's device name (null when the host is gone). */
+  hostname?: string | null;
   metric: string;
   message: string;
   dedup_key: string;

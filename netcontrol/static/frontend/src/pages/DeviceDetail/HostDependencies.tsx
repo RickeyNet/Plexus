@@ -1,6 +1,6 @@
-import { Link } from 'react-router';
 
 import { type DependencyHost, useHostDependencies } from '@/api/hostDependencies';
+import { DeviceLink } from '@/components/DeviceLink';
 
 function HostLinks({ hosts }: { hosts: DependencyHost[] }) {
   return (
@@ -8,7 +8,7 @@ function HostLinks({ hosts }: { hosts: DependencyHost[] }) {
       {hosts.map((h, i) => (
         <span key={h.id}>
           {i > 0 && ', '}
-          <Link to={`/devices/${h.id}`}>{h.hostname || h.ip_address}</Link>
+          <DeviceLink hostId={h.id} name={h.hostname} address={h.ip_address} />
         </span>
       ))}
     </>

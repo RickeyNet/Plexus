@@ -6,13 +6,14 @@ import { ChangelogTimeline } from '@/components/ChangelogPanel';
 import { actionLabel, OBJECT_TYPES, objectTypeLabel } from '@/lib/objectChanges';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { FormRow, TextField } from '@/pages/Settings/FormFields';
+import { devicePath } from '@/lib/devicePath';
 
 const ACTIONS = ['create', 'update', 'delete'];
 
 /** Where an object of the change log is shown, when it has a page of its own. */
 function objectLink(change: ObjectChange): string | null {
   if (change.action === 'delete') return null;
-  if (change.object_type === 'host') return `/devices/${change.object_id}`;
+  if (change.object_type === 'host') return devicePath(change.object_id);
   if (change.object_type === 'vlan') return '/ipam/vlans';
   if (change.object_type === 'vrf') return '/ipam/vrfs';
   if (change.object_type === 'group') return '/inventory';

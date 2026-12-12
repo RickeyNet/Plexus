@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
 
 import {
   type Cable,
@@ -28,6 +28,7 @@ import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { useCanWriteDcim, useChoices, useHostOptions, useRecordOptions } from './hooks';
+import { DeviceLink } from '@/components/DeviceLink';
 
 /** The DCIM page's Cables tab: every cable, adding one between two endpoints, and the trace of a cable end. */
 export function CablesTab() {
@@ -216,7 +217,7 @@ export function TraceView({ endpoint }: { endpoint: EndpointInput }) {
       <div style={{ display: 'flex', flexDirection: 'column' }}>{items}</div>
       {t.start.host_id && (
         <p style={{ marginBottom: 0 }}>
-          <Link to={`/devices/${t.start.host_id}`}>Open {t.start.host_name || 'device'}</Link>
+          <DeviceLink hostId={t.start.host_id}>Open {t.start.host_name || 'device'}</DeviceLink>
         </p>
       )}
     </div>

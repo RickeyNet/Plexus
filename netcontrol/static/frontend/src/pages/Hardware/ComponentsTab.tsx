@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router';
 
 import { useInventoryGroups } from '@/api/compliance';
 import { type ComponentQuery, hardwareExportUrl, useHardwareComponents } from '@/api/hardware';
@@ -21,6 +20,7 @@ import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 
 import { ComponentStatusBadge, Revisions, Serial } from './parts';
+import { DeviceLink } from '@/components/DeviceLink';
 
 /** Every component across the fleet: server searched, filtered and paged. */
 export function ComponentsTab() {
@@ -137,9 +137,7 @@ export function ComponentsTab() {
               {rows.map((c) => (
                 <tr key={c.id} className={c.status === 'removed' ? 'text-muted' : undefined}>
                   <td>
-                    <Link to={`/devices/${c.host_id}`} style={{ fontWeight: 600 }}>
-                      {c.hostname || `Host ${c.host_id}`}
-                    </Link>
+                    <DeviceLink hostId={c.host_id} name={c.hostname} style={{ fontWeight: 600 }} />
                   </td>
                   <td>{categoryLabel(c.category)}</td>
                   <td style={{ whiteSpace: 'nowrap' }}>{c.slot || <Dash />}</td>

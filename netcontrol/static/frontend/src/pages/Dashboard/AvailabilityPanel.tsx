@@ -14,6 +14,7 @@ import { type DownKind, describeDownDevice, downDeviceName, downDevices, leastAv
 import { CountLink } from './CountLink';
 import { countNoun, devicesPanelLink } from './dashboardLinks';
 import { AVAILABILITY_LINK } from './sourceHealth';
+import { devicePath } from '@/lib/devicePath';
 
 /** Rows the panel lists before it links to the rest. */
 const DOWN_ROWS = 8;
@@ -69,7 +70,7 @@ export function AvailabilityPanel({ devices }: { devices: DeviceHealth[] }) {
                 </Badge>
                 <span className="dashboard-alert-host">
                   <CountLink
-                    to={row.device.host_id == null ? null : `/devices/${row.device.host_id}`}
+                    to={row.device.host_id == null ? null : devicePath(row.device.host_id)}
                     label={`Open ${downDeviceName(row)}`}
                   >
                     {downDeviceName(row)}
@@ -103,7 +104,7 @@ export function AvailabilityPanel({ devices }: { devices: DeviceHealth[] }) {
               {least.map((h) => (
                 <div className="dashboard-alert-item" key={h.host_id}>
                   <span className="dashboard-alert-host">
-                    <CountLink to={`/devices/${h.host_id}`} label={`Open ${h.hostname ?? h.ip_address ?? 'the device'}`}>
+                    <CountLink to={devicePath(h.host_id)} label={`Open ${h.hostname ?? h.ip_address ?? 'the device'}`}>
                       {h.hostname || h.ip_address || `Host ${h.host_id}`}
                     </CountLink>
                   </span>

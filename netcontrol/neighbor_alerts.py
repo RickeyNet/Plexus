@@ -128,7 +128,7 @@ async def subjects(alert: Mapping[str, Any]) -> set[int]:
 
 
 def _brief(alert: Mapping[str, Any]) -> dict[str, Any]:
-    return {k: alert.get(k) for k in ("id", "host_id", "metric", "message", "dedup_key")}
+    return {k: alert.get(k) for k in ("id", "host_id", "hostname", "metric", "message", "dedup_key")}
 
 
 async def correlate(alert: Mapping[str, Any], readable: frozenset[int] | None) -> dict[str, list[dict]]:

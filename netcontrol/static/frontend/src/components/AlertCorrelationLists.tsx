@@ -2,11 +2,11 @@
 // the alerts tied to it through a dead device, the deployments and the
 // config drift on its host in the 30 minutes before it. Shared by the device
 // page's correlation dialog and the alert detail page.
-import { Link } from 'react-router';
 
 import type { AlertCorrelation } from '@/api/deployments';
 import { correlatedAlerts } from '@/lib/alertCorrelation';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const ROW_STYLE = { padding: '0.4rem 0', borderBottom: '1px solid var(--border)' } as const;
 const SUB_STYLE = { fontSize: '0.85em', color: 'var(--text-muted)' } as const;
@@ -31,7 +31,7 @@ export function AlertCorrelationLists({
           {linked.rows.map((a) => (
             <div key={a.id} style={ROW_STYLE}>
               <div style={{ fontWeight: 600 }}>
-                <Link to={`/devices/${a.host_id}`}>Host #{a.host_id}</Link> - {a.metric}
+                <DeviceLink hostId={a.host_id} name={a.hostname} /> - {a.metric}
               </div>
               <div style={SUB_STYLE}>{a.message}</div>
             </div>

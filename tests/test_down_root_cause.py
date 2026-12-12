@@ -620,8 +620,11 @@ async def test_correlation_ties_neighbor_alerts_to_the_dead_device(sweep):
     bgp = await db_module.get_monitoring_alert(bgp_id)
     related = await neighbor_alerts.correlate(bgp, None)
     assert [a["id"] for a in related["down_host_alerts"]] == [down_alert["id"]]
+    # Each row names its device, so the dialog links it by name.
+    assert [a["hostname"] for a in related["down_host_alerts"]] == ["core-a"]
     related = await neighbor_alerts.correlate(await db_module.get_monitoring_alert(down_alert["id"]), None)
     assert sorted(a["id"] for a in related["neighbor_alerts"]) == sorted([bgp_id, if_id])
+    assert sorted(a["hostname"] for a in related["neighbor_alerts"]) == ["acc-c", "edge-b"]
     # A caller who may not read the neighbors' hosts does not get their alerts.
     related = await neighbor_alerts.correlate(await db_module.get_monitoring_alert(down_alert["id"]), frozenset({dead}))
     assert related["neighbor_alerts"] == []

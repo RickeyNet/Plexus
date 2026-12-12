@@ -32,6 +32,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `ChangelogPanel.test.tsx`
 - `CredentialDeleteDialog.test.tsx`
 - `CustomFieldsForm.test.tsx`
+- `DeviceLink.test.tsx`: The one link to a device page, rendered without a DOM; invented names.
 - `InterfaceAddressesTable.test.tsx`
 - `ModalForm.test.tsx`
 - `MuteEntityModal.test.tsx`
@@ -66,6 +67,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `dcim.test.ts`
 - `dependsOn.test.ts`
 - `deviceModel.test.ts`
+- `devicePath.test.ts`
 - `dynamicGroupFilter.test.ts`
 - `extent.test.ts`
 - `floorImage.test.ts`
