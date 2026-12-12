@@ -17,6 +17,13 @@ Testing and CI live in `agent-index/testing-and-ci.md`; code architecture in `ag
 - `deploy/build-ca/*.crt`: extra PEM CAs trusted by apt/pip/npm during the build (TLS-inspecting proxies); empty by default.
 - Entrypoint `deploy/docker-entrypoint.sh` runs as root, creates/chowns `/app/state/software_images` and
   `/app/state/updates`, then drops to `plexus`. CMD `python templates/run.py --host 0.0.0.0 --port 8080`.
+- Outbound HTTPS trust: before dropping to `plexus` the entrypoint runs `scripts/trusted_ca.py` (the image's
+  root-owned copy, `/usr/local/lib/plexus/trusted_ca.py`, with `python -I`). With a CA certificate in
+  `certs/trusted-ca/` (host directory, read at every start) or `deploy/build-ca/` (in the image), it writes
+  `/etc/ssl/plexus-ca-bundle.pem` (certifi's bundle plus those) and the entrypoint exports `SSL_CERT_FILE`, which
+  `httpx` reads (`outbound_http._system_trust_context`). None added, or `SSL_CERT_FILE` / `SSL_CERT_DIR` set in
+  `.env`: nothing changes. The cloud SDKs do not read it (`known-issues.md`). User steps: `deploy/FIREWALL.md` 7d;
+  the text of a warning that names the directory: `outbound_http.inspection_remedy`. Tests: `tests/test_trusted_ca.py`.
 - Healthcheck: `GET http://127.0.0.1:8080/api/health`. `.dockerignore` excludes `.env`, `*.key`, `*.pem`, `certs/`, `*.db`, venvs, caches.
 
 ## Compose

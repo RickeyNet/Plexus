@@ -108,6 +108,10 @@ RUN useradd -m -u 1000 plexus && chown -R plexus:plexus /app
 
 COPY deploy/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
+# The entrypoint runs this as root (the CA certificates an administrator adds
+# to what outbound HTTPS trusts), so it is kept outside /app, which the app
+# user owns.
+COPY scripts/trusted_ca.py /usr/local/lib/plexus/trusted_ca.py
 
 # Entrypoint runs as root to fix volume permissions, then drops to plexus.
 USER root

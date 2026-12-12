@@ -76,7 +76,13 @@ from netcontrol.integrations.software.cve_enrichment import (
 from netcontrol.integrations.software.psirt import API_URL as PSIRT_API_URL, TOKEN_URL as PSIRT_TOKEN_URL
 from netcontrol.object_scope import ObjectScope
 from netcontrol.routes import meraki_topology, net_guard, software_cve, software_ghsa
-from netcontrol.routes.outbound_http import OutboundRequestError, env_proxy_for, guard_url, send_request
+from netcontrol.routes.outbound_http import (
+    OutboundRequestError,
+    env_proxy_for,
+    guard_url,
+    inspection_remedy,
+    send_request,
+)
 from netcontrol.telemetry import configure_logging
 
 LOGGER = configure_logging("plexus.software")
@@ -586,10 +592,7 @@ def _request_hint(kind: str, host: str, port: int, proxy: str) -> str:
             "Allow outbound HTTPS from the Plexus server."
         )
     if kind == UNREACHABLE_TLS:
-        return (
-            "A firewall or proxy that inspects HTTPS may present its own certificate. Add its CA to the Plexus "
-            f"server's trust store (SSL_CERT_FILE), or exempt {host} from inspection."
-        )
+        return f"A firewall or proxy that inspects HTTPS may present its own certificate: {inspection_remedy(host)}."
     if kind == UNREACHABLE_CONNECT_TIMEOUT:
         return (
             f"Nothing answered the connection: a firewall probably drops outbound TCP/{port} to {host}. "

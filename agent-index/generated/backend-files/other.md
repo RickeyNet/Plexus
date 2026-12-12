@@ -26,6 +26,7 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 - `fetch_pyodide.py`: Fetch the Pyodide runtime the Topology HTML export embeds.
 - `plexus_ansible_inventory.py`: plexus_ansible_inventory.py - Ansible dynamic inventory script for Plexus.
 - `reset_admin_password.py`: Reset or create a local admin account for Plexus.
+- `trusted_ca.py`: The CA bundle the app's outbound HTTPS trusts when an administrator adds CA certificates: the public bundle (the one ``httpx`` reads by def…
 
 ## templates/
 

@@ -363,7 +363,7 @@ async def test_a_timeout_and_a_tls_failure_are_told_apart(monkeypatch):
     assert "a firewall probably drops outbound TCP/443" in nvd["hint"]
     kev = _stages(sources["kev"])["request"]
     assert kev["error"] == "tls" and kev["message"] == "No answer: the server's TLS certificate is not trusted"
-    assert "SSL_CERT_FILE" in kev["hint"]
+    assert f"exempt {HOSTS['kev']} from inspection" in kev["hint"] and "certs/trusted-ca/" in kev["hint"]
     assert sources["kev"]["summary"] == "Live request: No answer: the server's TLS certificate is not trusted"
 
 

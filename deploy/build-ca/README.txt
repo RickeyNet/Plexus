@@ -16,6 +16,12 @@ part of the build context and is empty by default; *.crt files in it are
 ignored by git, so they stay on the build host. This file is only here so the
 directory exists for COPY.
 
+The app in an image built with them trusts them too, for its own outbound
+HTTPS requests (vendor APIs, webhooks, advisory feeds, floor plan images).
+For a running install, or an image pulled from a registry, put the same file
+in certs/trusted-ca/ next to docker-compose.yml and restart the app; nothing
+is rebuilt. See deploy/FIREWALL.md, section 7d.
+
 Export the root CA from the host's trust store, for example on Windows:
 
     $c = Get-ChildItem Cert:\LocalMachine\Root | Where-Object Subject -match 'Cato Networks Root CA'

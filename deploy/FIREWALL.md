@@ -210,20 +210,63 @@ reason:
   time"**: allow the named host on the firewall or proxy.
 - **"does not trust the certificate of the image host"**: a firewall or
   proxy that inspects HTTPS re-signs the host's certificate with its own
-  CA. The HTTPS requests Plexus sends through its outbound address check
-  (this download, the vendor API clients, webhooks) trust the public CA
-  bundle in the image, not the system store: a CA in `deploy/build-ca/` is
-  trusted by the build and not by these requests. Either exempt the
-  storage host from inspection, or set
-  `SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt` in `.env` and restart
-  the stack: these requests then trust the system store, which holds the
-  public CAs and the certificates of `deploy/build-ca/`.
+  CA. Exempt the storage host from inspection, or give Plexus that CA's
+  certificate ([7d](#7d-a-firewall-or-proxy-that-inspects-https)).
 
 ```bash
 # AP planner floor images: outbound to Meraki's image storage (only if
 # outgoing is set to deny; allow the host name on a proxy, its addresses change)
 # sudo ufw allow out to any port 443 proto tcp comment 'Meraki floor plan images (HTTPS)'
 ```
+
+## 7d. A firewall or proxy that inspects HTTPS
+
+A firewall or proxy that inspects HTTPS (Cato, Zscaler, Netskope, Palo
+Alto, ...) re-signs the certificate of each host it inspects with a CA of
+its own. Plexus trusts the public CAs only, so its request to such a host
+fails the certificate check: a floor plan image is "not downloaded" (7c),
+the advisory feed check reports "the server's TLS certificate is not
+trusted", a vendor API collection fails. A browser on the same network
+shows nothing wrong, because the computer it runs on trusts that CA.
+
+Either exempt the named host from inspection, or give Plexus the CA's root
+certificate:
+
+1. Export it as a `.crt`, `.pem` or `.cer` file, PEM or DER
+   (`deploy/build-ca/README.txt` has the commands). A PEM file may hold
+   more than one certificate.
+2. Put it in `certs/trusted-ca/`, next to `docker-compose.yml`, and restart
+   the app:
+
+```bash
+mkdir -p certs/trusted-ca
+cp proxy-root-ca.crt certs/trusted-ca/
+docker compose restart plexus
+docker compose logs --since 5m plexus | grep 'plexus: '
+# plexus: outbound HTTPS also trusts the CA certificates of trusted-ca/proxy-root-ca.crt
+```
+
+Nothing is rebuilt, so this also serves an image pulled from a registry.
+At every start the app container reads that directory, and the
+certificates of `deploy/build-ca/` in an image built on this host (a CA
+the build already trusts needs no second copy), and adds them to the
+public CAs its outbound HTTPS requests trust: the vendor API clients,
+webhooks and notification channels, the advisory feeds, the floor plan
+image download. A file that holds no certificate is skipped and named in
+the log; it does not stop the start. With no certificate in either place,
+nothing changes.
+
+- `SSL_CERT_FILE` or `SSL_CERT_DIR` in `.env` names a CA bundle of your own
+  instead. The two directories are then not read.
+- The AWS, Azure and GCP SDKs keep CA bundles of their own and do not read
+  these directories: exempt the cloud API hosts from inspection.
+- A request still refused after the restart: the warning, or the server
+  log, gives the reason of the check. "unable to get local issuer
+  certificate" means the certificate added is not the one that signs the
+  host's (add the root the firewall presents). A reason about the
+  certificate itself, such as "Missing Authority Key Identifier", means the
+  firewall re-signs with a certificate Python's strict check refuses, which
+  no added CA changes: exempt the host from inspection.
 
 ## 8. Enable and verify
 

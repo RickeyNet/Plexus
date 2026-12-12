@@ -847,7 +847,26 @@ def test_fetch_floor_image_says_when_the_certificate_is_not_trusted():
     with pytest.raises(floor_plans.FloorImageFetchError) as caught:
         _fetch(fail)
     text = str(caught.value)
-    assert "does not trust the certificate of the image host floorplans.example.com" in text
+    assert "does not trust the certificate of the image host floorplans.example.com: " in text
+    assert "CERTIFICATE_VERIFY_FAILED" not in text
+    # What to do names the host to exempt and where the firewall's CA goes.
+    assert "exempt floorplans.example.com from inspection" in text
+    assert "certs/trusted-ca/ and restart Plexus" in text
+
+
+def test_fetch_floor_image_gives_the_reason_the_certificate_was_refused():
+    """The check's own reason tells an unknown CA from a certificate that no
+    added CA makes this server accept."""
+
+    def fail(request):
+        cause = ssl.SSLCertVerificationError(1, "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
+        cause.verify_message = "unable to get local issuer certificate"
+        raise httpx.ConnectError(str(cause), request=request) from cause
+
+    with pytest.raises(floor_plans.FloorImageFetchError) as caught:
+        _fetch(fail)
+    text = str(caught.value)
+    assert "the image host floorplans.example.com (unable to get local issuer certificate): a firewall or proxy" in text
     assert "CERTIFICATE_VERIFY_FAILED" not in text
 
 

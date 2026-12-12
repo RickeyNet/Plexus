@@ -62,6 +62,7 @@ __all__ = [
     "guard_host",
     "guard_url",
     "guarded_transport",
+    "inspection_remedy",
     "pinned_transport",
     "send_request",
     "tls_verify",
@@ -166,9 +167,25 @@ def cached_ssl_context(key: tuple[object, ...], build: Callable[[], ssl.SSLConte
 def _system_trust_context() -> ssl.SSLContext:
     """What ``httpx`` builds for ``verify=True`` (its CA bundle, or the one
     ``SSL_CERT_FILE`` / ``SSL_CERT_DIR`` names), built once instead of per
-    request."""
+    request. In the container the entrypoint sets ``SSL_CERT_FILE`` when an
+    administrator added CA certificates (``scripts/trusted_ca.py``)."""
     env = (os.environ.get("SSL_CERT_FILE") or "", os.environ.get("SSL_CERT_DIR") or "")
     return cached_ssl_context(("httpx-default", *env), lambda: httpx.create_ssl_context(verify=True))
+
+
+# Where an administrator puts the CA certificate of a firewall or proxy that
+# inspects HTTPS, next to docker-compose.yml (``scripts/trusted_ca.py`` reads
+# it at every start).
+TRUSTED_CA_DIR = "certs/trusted-ca/"
+
+
+def inspection_remedy(host: str) -> str:
+    """What an administrator does when this server refuses the certificate
+    ``host`` presents because a firewall or proxy that inspects HTTPS
+    re-signed it: the end of a sentence, for a warning or a hint."""
+    return (
+        f"exempt {host} from inspection, or put the inspecting CA's certificate in {TRUSTED_CA_DIR} and restart Plexus"
+    )
 
 
 # How many approved addresses of one name a request tries before giving up

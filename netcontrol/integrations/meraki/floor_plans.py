@@ -111,7 +111,12 @@ from netcontrol.integrations.meraki.radios import (
     serial_key as _serial,
 )
 from netcontrol.integrations.meraki.wireless import RF_PROFILES_PARAMS, RF_PROFILES_PATH, _is_wireless
-from netcontrol.routes.outbound_http import OutboundRequestError, ResponseTooLargeError, send_request
+from netcontrol.routes.outbound_http import (
+    OutboundRequestError,
+    ResponseTooLargeError,
+    inspection_remedy,
+    send_request,
+)
 
 FLOOR_PLANS_PATH = "networks/{network_id}/floorPlans"
 DEVICES_PATH = "organizations/{org_id}/devices"
@@ -141,27 +146,34 @@ class FloorImageFetchError(RuntimeError):
     """The floor plan image could not be downloaded or is not an image."""
 
 
-def _certificate_refused(exc: BaseException) -> bool:
-    """Whether a failed connect was the TLS certificate check: the error
-    ``httpx`` raises wraps the ``ssl`` one."""
+def _certificate_refusal(exc: BaseException) -> ssl.SSLCertVerificationError | None:
+    """The failed TLS certificate check behind a failed connect, if that is
+    what it was: the error ``httpx`` raises wraps the ``ssl`` one."""
     seen: set[int] = set()
     cause: BaseException | None = exc
     while cause is not None and id(cause) not in seen:
         if isinstance(cause, ssl.SSLCertVerificationError):
-            return True
+            return cause
         seen.add(id(cause))
         cause = cause.__cause__ or cause.__context__
-    return False
+    return None
 
 
 def _connect_failure(exc: httpx.ConnectError, host: str, port: int) -> str:
     """Why the image host was not reached, naming the host: the Dashboard
     API answering proves nothing about it, and an administrator needs the
-    name to allow it. The exception's own text is not shown."""
-    if _certificate_refused(exc):
+    name to allow it. The exception's own text is not shown, but for a
+    refused certificate the reason of the check is (OpenSSL's fixed words,
+    such as "unable to get local issuer certificate"): it tells a CA this
+    server does not know from a certificate no added CA will make it
+    accept."""
+    refusal = _certificate_refusal(exc)
+    if refusal is not None:
+        reason = str(getattr(refusal, "verify_message", "") or "")
         return (
-            f"this server does not trust the certificate of the image host {host}: "
-            "a firewall or proxy that inspects HTTPS re-signs it; exempt the host or trust its certificate authority"
+            f"this server does not trust the certificate of the image host {host}"
+            + (f" ({reason})" if reason else "")
+            + f": a firewall or proxy that inspects HTTPS re-signs it; {inspection_remedy(host)}"
         )
     return (
         f"this server could not connect to the image host {host} on port {port} "

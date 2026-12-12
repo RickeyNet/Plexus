@@ -19,6 +19,6 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/frontend/overview.md` | 17.8 | [frontend-overview](frontend-overview.md) |
 | `agent-index/frontend/shared-ui.md` | 17.3 | [frontend-shared-ui](frontend-shared-ui.md) |
 | `agent-index/known-issues.md` | 8.6 | [known-issues](known-issues.md) |
-| `agent-index/operations.md` | 16.9 | [operations](operations.md) |
+| `agent-index/operations.md` | 17.7 | [operations](operations.md) |
 | `agent-index/testing-and-ci.md` | 19.2 | [testing-and-ci](testing-and-ci.md) |
 | `AGENTS.md` | 10.1 | [agents](agents.md) |
