@@ -232,6 +232,13 @@ without opening the Dashboard:
   Uploading again replaces the image; AP positions stay, since they are
   stored relative to the image.
 
+A floor can hold several plans, uploaded and managed on the Floor Plans page
+([Work with a floor's plans](floor-plan.md#work-with-a-floors-plans)). The AP
+planner, its scale, **Auto-place** and **Export map** use the floor's main
+plan only: **Upload floor image** here replaces the main plan's image, or adds
+the floor's first plan, and a Meraki import stores each floor's image as its
+main plan.
+
 A floor without an image shows "No floor plan image" with
 **Upload floor image**. You can add APs to it; they wait in the tray.
 
@@ -680,12 +687,12 @@ warning names the host and the reason:
 | Warning | What to do |
 |---|---|
 | `could not connect to the image host <host> on port 443` | Allow outbound HTTPS from the Plexus server to that host on the firewall or proxy. |
-| `does not trust the certificate of the image host <host>` | A firewall or proxy that inspects HTTPS re-signs the host's traffic: exempt the host from inspection, or make Plexus trust the inspecting certificate authority with `SSL_CERT_FILE` (see the firewall guide). |
+| `does not trust the certificate of the image host <host>` | A firewall or proxy that inspects HTTPS re-signs the host's traffic: exempt the host from inspection, or put the inspecting certificate authority's certificate in `certs/trusted-ca/` on the Plexus server and restart Plexus (see the firewall guide). The reason of the check follows the host in brackets, for example `(unable to get local issuer certificate)`. |
 | `the image host <host> did not answer in time` | The connection is dropped or too slow: check the same firewall or proxy. |
 | `the image host answered HTTP 403` | The link expired or was refused: run **Sync** again. |
 
-The firewall guide has the rule and the `SSL_CERT_FILE` setting
-([deploy/FIREWALL.md](../deploy/FIREWALL.md)). The server log has the
+The firewall guide has the rule and the steps for an inspecting firewall
+([deploy/FIREWALL.md](../deploy/FIREWALL.md), sections 7c and 7d). The server log has the
 transport's own error for each failed download (logger
 `plexus.ap_planner`). Until the host is reachable, upload the
 same drawing by hand with **Upload floor image** (the same one, so the

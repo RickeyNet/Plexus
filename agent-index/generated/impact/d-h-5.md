@@ -4,6 +4,30 @@
 
 Tables from d to h (part 5 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `host_ip_aliases`
+
+- Created in: base schema, 0053_add_host_ip_aliases
+- Queries (6):
+  - `routes/db/flows.py`: `get_exporter_host_map`
+  - `routes/db/inventory.py`: `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index`, `get_ip_aliases_for_hosts`, `set_host_ip_aliases`
+- Callers (15):
+  - `netcontrol/integrations/apc/traps.py:find_ups_host` uses `find_host_by_ip`
+  - `netcontrol/integrations/meraki/enrich.py:load_inventory_index` uses `get_ip_aliases_for_hosts`
+  - `netcontrol/listener_sources.py:refresh_inventory` uses `get_exporter_host_map`
+  - `netcontrol/mcp/tools/_hosts.py:alias_index` uses `get_ip_aliases_for_hosts`
+  - `netcontrol/mcp/tools/inventory.py:get_host` uses `get_ip_aliases_for_hosts`
+  - `netcontrol/neighbor_alerts.py:subjects` uses `find_hosts_by_ips`
+  - `netcontrol/routes/cato_egress_check.py:_host_of` uses `find_host_by_ip`
+  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `get_host_ip_index`, `set_host_ip_aliases`
+  - `netcontrol/routes/inventory_collection.py:_store_identity` uses `set_host_ip_aliases`
+  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_ip_aliases_for_hosts`
+  - `netcontrol/routes/metrics_engine.py:_resolve_host_id_cached` uses `find_host_by_ip`
+  - `netcontrol/routes/opnsense_netflow.py:_store` uses `set_host_ip_aliases`
+  - `netcontrol/routes/path_tests.py:_name_hops` uses `find_hosts_by_ips`
+  - `netcontrol/routes/routing.py:suggestions` uses `find_host_by_ip` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
+  - `netcontrol/routes/topology.py:_build_topology` uses `get_ip_aliases_for_hosts`
+- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+5)
+
 ## `host_poller_assignments`
 
 - Created in: base schema, 0166_remote_pollers
@@ -134,5 +158,5 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
   - (+110 files)
 - Routes (226): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+220)
-- Requested by (199): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+193)
+- Requested by (206): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+200)
 - Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_network_objects_db.py` (+327)

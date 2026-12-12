@@ -74,8 +74,12 @@ def default_path_limits() -> PathLimits:
     return [
         # Software (firmware) image upload: PLEXUS_MAX_IMAGE_UPLOAD_MB, 2 GB.
         (re.compile(r"/api/upgrades/images"), software_image_bytes + UPLOAD_ALLOWANCE_BYTES),
-        # Floor-plan image upload: 20 MB.
-        (re.compile(r"/api/geo/floors/[0-9]+/image"), floor_image_bytes + UPLOAD_ALLOWANCE_BYTES),
+        # Floor plan image uploads (a floor's main plan, a new plan, a plan's
+        # image): 20 MB.
+        (
+            re.compile(r"/api/geo/floors/[0-9]+/(image|plans|plans/[0-9]+/image)"),
+            floor_image_bytes + UPLOAD_ALLOWANCE_BYTES,
+        ),
     ]
 
 

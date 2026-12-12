@@ -179,8 +179,12 @@ def test_upload_paths_get_their_route_caps():
     mw = BodyLimitMiddleware(None, default_limit=10 * MIB)
     allowance = body_limit.UPLOAD_ALLOWANCE_BYTES
     assert mw.limit_for("/api/upgrades/images") == upgrades._MAX_IMAGE_UPLOAD_BYTES + allowance
-    assert mw.limit_for("/api/geo/floors/12/image") == geolocation._MAX_IMAGE_BYTES + allowance
+    for path in ("/api/geo/floors/12/image", "/api/geo/floors/12/plans", "/api/geo/floors/12/plans/3/image"):
+        assert mw.limit_for(path) == geolocation._MAX_IMAGE_BYTES + allowance, path
     assert mw.limit_for("/api/upgrades/images/5") == 10 * MIB
+    # The plan routes that take JSON or nothing keep the default.
+    for path in ("/api/geo/floors/12/plans/3", "/api/geo/floors/12/plans/x/image", "/api/geo/floors/12/placements/4"):
+        assert mw.limit_for(path) == 10 * MIB, path
     assert mw.limit_for("/api/auth/login") == 10 * MIB
     # An allowlist entry never lowers a path below the default.
     small = BodyLimitMiddleware(None, default_limit=50 * MIB)
@@ -259,12 +263,17 @@ def _session_headers(user: CsrfClient) -> dict[str, str]:
     return {"cookie": cookies, "x-csrf-token": user._csrf}
 
 
-UPLOAD_PATHS = ("/api/upgrades/images", "/api/geo/floors/1/image")
+UPLOAD_PATHS = (
+    "/api/upgrades/images",
+    "/api/geo/floors/1/image",
+    "/api/geo/floors/1/plans",
+    "/api/geo/floors/1/plans/1/image",
+)
 UPLOAD_FEATURES = ["upgrades", "upgrades.write", "floor-plan", "floor-plan.write"]
 
 
 def test_upload_routes_take_no_body_from_a_caller_they_refuse(monkeypatch, request):
-    """The two routes with a raised body limit answer a caller without a
+    """The routes with a raised body limit answer a caller without a
     session, without the feature or outside its object scope before they
     read a byte of the upload."""
     admin = admin_client(monkeypatch, request)
@@ -280,7 +289,12 @@ def test_upload_routes_take_no_body_from_a_caller_they_refuse(monkeypatch, reque
     # Past the feature gate, the route's own check still comes first: a floor
     # the caller cannot change, and the image catalogue for a scoped caller.
     writer = _session_headers(user_client(admin, "uploader", features=UPLOAD_FEATURES))
-    assert _streamed_post(app, "/api/geo/floors/999999/image", writer) == (404, 0)
+    for path in (
+        "/api/geo/floors/999999/image",
+        "/api/geo/floors/999999/plans",
+        "/api/geo/floors/999999/plans/1/image",
+    ):
+        assert _streamed_post(app, path, writer) == (404, 0), path
 
     site = admin.post("/api/inventory", json={"name": "site-a"})
     assert site.status_code in (200, 201), site.text

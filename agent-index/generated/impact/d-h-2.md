@@ -177,11 +177,10 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Queries (14):
   - `routes/db/geo_aps.py` (9): `clear_geo_ap_review_of_source`, `create_geo_ap`, `delete_geo_ap` (+6)
   - `routes/db/geolocation.py` (5): `create_geo_floor`, `get_geo_floor`, `get_geo_floor_by_vendor_ref` (+2)
-- Callers (23 in 4 files):
+- Callers (21 in 3 files):
   - `netcontrol/ap_planner.py` (9): `_apply_aps`, `_new_floor`, `_update_floor` (+6)
-  - `netcontrol/floor_images.py`: `save_floor_image`
   - `netcontrol/routes/geo_aps.py` (8): `_require_ap`, `create_floor_ap_api`, `delete_floor_ap_api` (+5)
-  - `netcontrol/routes/geolocation.py` (5): `_require_floor`, `create_geo_floor_api`, `delete_geo_site_api` (+2)
-- Routes (11): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+5)
-- Requested by (24): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+18)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_dcim.py`, `tests/test_object_scope_features.py`, `tests/test_device_model_db.py`
+  - `netcontrol/routes/geolocation.py` (4): `_require_floor`, `create_geo_floor_api`, `get_geo_site_api` (+1)
+- Routes (10): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+4)
+- Requested by (23): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+17)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`

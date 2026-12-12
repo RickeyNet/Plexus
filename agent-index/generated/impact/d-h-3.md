@@ -19,11 +19,29 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/geo_aps.py:update_ap_source_api` uses `update_geo_ap_source` · `PUT /api/geo/ap-sources/{source_id}` ← `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:useAutoPlaceAps` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useCreateAp` (used by `pages/NetworkTools/ApPlanner/ApDialogs.tsx`), `api/apPlanner.ts:useDeleteAp` (used by `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useDeleteApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`), `api/apPlanner.ts:useResetApPosition` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`), `api/apPlanner.ts:useUpdateAp` (used by `pages/NetworkTools/ApPlanner/ApEditor.tsx`, `pages/NetworkTools/ApPlanner/ApPlanner.tsx`), `api/apPlanner.ts:useUpdateApSource` (used by `pages/NetworkTools/ApPlanner/ApSourcesModal.tsx`)
 - Candidate tests: `tests/test_ap_planner.py`
 
+## `geo_floor_plans`
+
+- Created in: base schema, 0190_geo_floor_plans
+- Queries (12):
+  - `routes/db/geolocation.py`: `_insert_plan`, `_plan_ids`, `_read_plan`, `_sync_floor_image`, `delete_geo_floor_plan`, `geo_floor_image_in_use`, `list_geo_floor_image_files`, `list_geo_floor_plans`, `list_geo_floors`, `set_geo_floor_main_plan_image`, `set_geo_floor_plan_image`, `update_geo_floor_plan`
+- Callers (10):
+  - `netcontrol/ap_planner.py:apply_network` uses `list_geo_floors`
+  - `netcontrol/floor_images.py:delete_floor_plan` uses `delete_geo_floor_plan`
+  - `netcontrol/floor_images.py:remove_unused_floor_image` uses `geo_floor_image_in_use`
+  - `netcontrol/floor_images.py:replace_floor_plan_image` uses `set_geo_floor_plan_image`
+  - `netcontrol/floor_images.py:save_floor_image` uses `set_geo_floor_main_plan_image`
+  - `netcontrol/routes/geolocation.py:_with_plans` uses `list_geo_floor_plans`
+  - `netcontrol/routes/geolocation.py:delete_geo_floor_api` uses `list_geo_floor_image_files` · `DELETE /api/geo/floors/{floor_id}` ← `api/floorPlan.ts:useDeleteGeoFloor`
+  - `netcontrol/routes/geolocation.py:delete_geo_site_api` uses `list_geo_floor_image_files` · `DELETE /api/geo/sites/{site_id}` ← `api/organization.ts:useDeleteSite`
+  - `netcontrol/routes/geolocation.py:get_geo_site_api` uses `list_geo_floors` · `GET /api/geo/sites/{site_id}` ← `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useGeoSite`
+  - `netcontrol/routes/geolocation.py:update_floor_plan_api` uses `update_geo_floor_plan` · `PUT /api/geo/floors/{floor_id}/plans/{plan_id}` ← `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+4)
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_ap_planner.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_body_limit.py`
+
 ## `geo_floors`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (23):
-  - `routes/db/geolocation.py` (10): `_scoped_geo_sites`, `create_geo_floor`, `delete_geo_floor` (+7)
+- Queries (27):
+  - `routes/db/geolocation.py` (14): `_lock_floor`, `_scoped_geo_sites`, `_sync_floor_image` (+11)
   - `routes/db/dcim.py` (8): `_check_floor`, `_delete`, `_merged` (+5)
   - `routes/db/geo_aps.py`: `clear_geo_ap_review_of_source`, `list_pending_geo_aps`, `resolve_geo_ap_alert`
   - `routes/db/object_scope.py`: `get_group_scope_keys`
@@ -37,28 +55,29 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
   - (+7 files)
 - Routes (34): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power` (+28)
-- Requested by (29): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+23)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_csrf_session_binding.py` (+9)
+- Requested by (35): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource`, `api/apPlanner.ts:apPlannerMutations`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useAutoPlaceAps` (+29)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_body_limit.py` (+10)
 
 ## `geo_placements`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (9):
-  - `routes/db/geolocation.py` (7): `_scoped_geo_sites`, `delete_geo_placement`, `get_geo_overview` (+4)
+- Queries (11):
+  - `routes/db/geolocation.py` (9): `_insert_plan`, `_scoped_geo_sites`, `delete_geo_floor_plan` (+6)
   - `routes/db/object_scope.py`: `get_group_scope_keys`
   - `routes/db/organization.py`: `get_location_tree`
-- Callers (20 in 8 files):
+- Callers (20 in 9 files):
   - `netcontrol/ap_planner.py`: `apply_network`
   - `netcontrol/bulk_import.py`: `HostAdapter.load`, `PrefixAdapter.load`, `VlanAdapter.load`
+  - `netcontrol/floor_images.py`: `delete_floor_plan`
   - `netcontrol/graphql_api/context.py`: `(module)`
   - `netcontrol/object_scope.py`: `ObjectScope.reach`
   - `netcontrol/routes/circuits.py`: `_check_new_terminations`, `choices`
-  - `netcontrol/routes/geolocation.py` (7): `_readable_sites`, `delete_floor_placement_api`, `delete_geo_site_api` (+4)
+  - `netcontrol/routes/geolocation.py` (6): `_readable_sites`, `delete_floor_placement_api`, `geo_overview_api` (+3)
   - `netcontrol/routes/organization.py`: `list_sites`, `location_tree`, `readable_site_ids`
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_devices`, `PlexusAdapter._load_sites`
-- Routes (9): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `DELETE /api/geo/sites/{site_id}` (+3)
-- Requested by (10): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useFloorPlacements`, `api/floorPlan.ts:useGeoOverview`, `api/floorPlan.ts:useGeoSite` (+4)
-- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`, `tests/test_sync_framework.py`
+- Routes (8): `GET /api/circuits/choices`, `GET /api/geo/floors/{floor_id}/placements`, `DELETE /api/geo/floors/{floor_id}/placements/{host_id}`, `PUT /api/geo/floors/{floor_id}/placements/{host_id}`, `GET /api/geo/overview`, `GET /api/geo/sites/{site_id}` (+2)
+- Requested by (15): `api/circuits.ts:useCircuitChoices`, `api/floorPlan.ts:floorPlacementsQueryOptions`, `api/floorPlan.ts:floorPlanMutations`, `api/floorPlan.ts:geoSiteQueryOptions`, `api/floorPlan.ts:useDeleteFloorPlacement`, `api/floorPlan.ts:useDeleteFloorPlan` (+9)
+- Candidate tests: `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_body_limit.py`, `tests/test_device_model_db.py`, `tests/test_ap_planner.py`, `tests/test_dcim.py` (+1)
 
 ## `geo_sites`
 
@@ -127,17 +146,3 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
 - Routes (19): `GET /api/graph-image/{host_graph_id}.svg`, `GET /api/graph-templates`, `POST /api/graph-templates`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}` (+13)
 - Requested by (10): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+4)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_batched_writes.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`, `tests/test_feature_write_permissions.py` (+5)
-
-## `graph_tree_nodes`
-
-- Created in: base schema
-- Queries (4):
-  - `routes/db/graphs.py`: `create_graph_tree_node`, `delete_graph_tree_node`, `get_graph_tree`, `update_graph_tree_node`
-- Callers (6):
-  - `netcontrol/routes/graph_templates.py:_tree_nodes` uses `get_graph_tree`
-  - `netcontrol/routes/graph_templates.py:create_graph_tree_node_api` uses `create_graph_tree_node` · `POST /api/graph-trees/{tree_id}/nodes` ← `api/graphTemplates.ts:useCreateGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` uses `delete_graph_tree_node` · `DELETE /api/graph-trees/{tree_id}/nodes/{node_id}` ← `api/graphTemplates.ts:useDeleteGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` uses `update_graph_tree_node` · `PUT /api/graph-trees/{tree_id}/nodes/{node_id}` ← `api/graphTemplates.ts:useUpdateGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
-- Candidate tests: `tests/test_graph_templates_api.py`

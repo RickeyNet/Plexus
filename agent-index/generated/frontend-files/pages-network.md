@@ -6,11 +6,15 @@ Topology, routing, IPAM, floor plan and network tool pages. One line per source 
 
 ## netcontrol/static/frontend/src/pages/FloorPlan/
 
-- `FloorCanvas.tsx`: Renders the floor-plan image with positioned device pins overlaid on top.
+- `FloorCanvas.tsx`: Renders one plan of a floor (its image) with that plan's device pins overlaid on top.
 - `FloorPlan.tsx`: exports FloorPlan
-- `modals.tsx`: exports EditableSite, SiteModal, AddSiteModal, AddFloorModal, EditFloorModal, UploadImageModal
+- `PlanStrip.tsx`: The plan strip of the Floor Plans page, between the toolbar and the canvas: one tab per plan of the floor (the main plan marked "Main") and…
+- `modals.tsx`: exports EditableSite, SiteModal, AddSiteModal, AddFloorModal, EditFloorModal, UploadImageModal, ImageFileModal, FieldRow, ErrorBox
+- `planModals.tsx`: Dialogs for the plans of a floor on the Floor Plans page: upload several images as new plans (one request per file, in order, with progress…
+- `plans.ts`: The plans of a floor on the Floor Plans page: which plan is open, the wording of the Make Main and Delete Plan confirmations, and the image…
 - `statusColor.ts`: Pin/chip color for a host's or access point's status.
 - `useConfirmDeleteFloor.ts`: exports useConfirmDeleteFloor
+- `usePlanActions.ts`: Confirm-then-run actions on the open plan of a floor (Floor Plans page): make it the main plan, delete it.
 
 ## netcontrol/static/frontend/src/pages/Ipam/
 

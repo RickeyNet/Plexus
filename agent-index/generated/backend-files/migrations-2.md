@@ -43,3 +43,4 @@
 - `0187_compliance_builtin_rule_fixes.py`: Migration 0187: correct built-in compliance rules in stored profiles.
 - `0188_meraki_client_ip6.py`: Migration 0188: Meraki clients, the client's IPv6 address.
 - `0189_compliance_config_checks.py`: Migration 0189: the built-in compliance rules about every item, in stored profiles.
+- `0190_geo_floor_plans.py`: Migration 0190: a floor holds several floor plans.

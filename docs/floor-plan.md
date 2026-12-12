@@ -1,9 +1,9 @@
 # Floor plans
 
 The Floor Plans page shows where devices are in a building. You create a
-site, add floors to it, upload an image of each floor, and drag inventory
-hosts onto the image. Each pin takes the color of the host's reachability, so
-you can see which closet or room has a problem.
+site, add floors to it, upload one or more drawings (plans) of each floor,
+and drag inventory hosts onto them. Each pin takes the color of the host's
+reachability, so you can see which closet or room has a problem.
 
 A site here is the same record as the **Site** on a host. See
 [Device model](device-model.md) for how a host's site is set and used.
@@ -20,11 +20,12 @@ positions of a Meraki network, see [AP planner](ap-planner.md).
   (`floor-plan.write`).
 - To place hosts you also need the `inventory` feature. The list of hosts
   you can drag comes from the inventory.
-- Have an image of each floor ready: JPEG, PNG, GIF, WebP or SVG, 20 MB at
-  most.
+- Have the drawings of each floor ready: JPEG, PNG, GIF, WebP or SVG, 20 MB
+  each at most.
 
 The page has two panels. The left panel lists sites, and under the selected
-site, its floors. The right panel shows the selected floor and its toolbar.
+site, its floors. The right panel shows the selected floor: its toolbar, a
+strip with one tab per plan, and the open plan with its pins.
 
 ## Create a site
 
@@ -56,24 +57,59 @@ within its site.
 To change a floor, select it and choose **Edit Floor**. You can change the
 name and the floor number, then select **Save**.
 
-## Upload the floor image
+## Upload floor plans
+
+A floor holds any number of plans, up to 50. Each plan is one drawing with
+its own image and its own pins: for example the whole warehouse, the dock and
+the mezzanine.
 
 1. Select the floor in the left panel.
-2. Select **Upload Floor Plan**.
-3. Choose the image file and select **Upload**.
+2. Select **Upload Floor Plans**.
+3. Choose one or more image files and select **Upload**.
 
-Uploading again replaces the image. The old file is deleted. Pin positions
-are kept, because they are stored relative to the image size (see below).
+Each image becomes a new plan, named after its file without the extension
+(`Dock.png` becomes "Dock"). When the floor already has a plan of that name,
+the new one gets ` (2)`, ` (3)` and so on. The files go one at a time, in the
+order chosen, and the dialog shows how far it is ("Uploading 2 of 4…").
 
-Until a floor has an image, the canvas shows "No floor plan image. Use
-"Upload Floor Plan" to add one."
+- When every file worked, the dialog closes and the page opens the first new
+  plan.
+- When some files fail, the ones that worked stay as plans and the dialog
+  stays open with each failed file and the reason, for example a type that
+  is not an image, a file over 20 MB, or a floor that already holds 50
+  plans. Fix those files, choose them again and select **Upload**, or close
+  the dialog.
+
+Until a floor has a plan, the canvas shows "No floor plan image. Use
+"Upload Floor Plans" to add one or more."
+
+## Work with a floor's plans
+
+Selecting a floor opens its main plan. The strip above the image has one tab
+per plan; **Main** marks the main plan, and a long name is cut short on its
+tab (hover for the whole name). Select a tab to open that plan. The buttons
+on the right act on the open plan:
+
+| Button | What it does |
+|---|---|
+| **Rename** | Changes the plan's name: 1 to 200 characters, unique on the floor. A name in use is refused with "This floor already has a plan named ...". |
+| **Replace Image** | Uploads a new image for this plan. The old file is deleted. The plan's pins stay where they are, because they are stored relative to the image size (see below). |
+| **Make Main** | Makes this plan the main one, after a confirmation. Shown only on a plan that is not the main one. |
+| **Delete Plan** | Deletes the plan, its image and its pins, after a confirmation that names the plan and its number of pins. Hosts are not changed. |
+
+The first plan of a floor is its main plan. The [AP planner](ap-planner.md)
+and its map exports draw a floor on its main plan; the other plans are for
+device pins only. When the floor has access points, the Make Main
+confirmation says so: the access points keep their positions, so check them
+on the new drawing in the AP planner. Deleting the main plan makes the next
+plan the main one.
 
 ## Place hosts on a floor
 
-1. Select the floor.
+1. Select the floor, then the plan's tab.
 2. Tick **Edit pins** in the toolbar. A list named **UNPLACED DEVICES**
    opens below the image. It shows every inventory host that is not yet on
-   this floor, with a dot in its status color.
+   the open plan, with a dot in its status color.
 3. Drag a host from the list and drop it on the image. The pin is saved
    where you drop it.
 4. To move a pin, drag it to a new place while **Edit pins** is ticked. The
@@ -100,49 +136,53 @@ Under each site name, the left panel shows:
 | Item | Meaning |
 |---|---|
 | `N floors` | Floors in the site. |
-| `N pinned` | Pins on all floors of the site. |
+| `N pinned` | Pins on all plans of all floors of the site. A host pinned on two plans counts twice, here and in the dots. |
 | `N hosts` | Inventory hosts whose **Site** is this site, placed or not. |
 | Green dot and number | Pins whose host is `up`. |
 | Red dot and number | Pins whose host is `down`. |
 | Gray dot and number | Pins whose host has another status or none. |
 
-A number in brackets after a floor name is the number of pins on that floor.
+A number in brackets after a floor name is the number of pins on all plans of
+that floor.
 Select **Refresh** to reload the site list.
 
 ## Rules worth knowing
 
 - **Pin positions are relative.** A pin is stored as two numbers from 0 to
   1: its distance across and down the image. Pins stay in the same place on
-  the drawing when the browser scales the image, and after you upload a new
-  image of the same layout.
-- **One pin per host per floor.** Placing a host again on the same floor
-  moves its pin. The same host can be placed on several floors; the
-  **UNPLACED DEVICES** list only checks the floor you have open.
+  the drawing when the browser scales the image, and after **Replace Image**
+  with an image of the same layout.
+- **Pins belong to a plan.** A host has at most one pin per plan; placing
+  it again on the same plan moves that pin. The same host can be placed on
+  several plans of a floor and on several floors. The **UNPLACED DEVICES**
+  list only checks the plan you have open.
+- **At most 50 plans per floor.** Delete a plan to make room for another.
 - **Status comes from monitoring.** Pin colors use the host status that
   polling sets. The floor plan does not poll devices itself.
 - **Deleting a floor** asks first ("Delete floor "..." and all its device
-  pins?"). It deletes the floor, its pins, its access points (see
-  [AP planner](ap-planner.md)) and its image file. Hosts are not changed.
-- **Deleting a site** deletes its floors, their pins, access points and
-  images, and its links to Meraki networks. Hosts
+  pins?"). It deletes the floor, all its plans with their pins and image
+  files, and its access points (see [AP planner](ap-planner.md)). Hosts are
+  not changed.
+- **Deleting a site** deletes its floors, their plans, pins, access points
+  and images, and its links to Meraki networks. Hosts
   that had this site lose it (their **Site** becomes empty). VLANs that
   belong to the site are deleted too; see [VRFs and VLANs](vrfs-and-vlans.md).
   The page has no button for this; use the API.
 - **Not on the page today:** editing a site, deleting a site and removing a
   single pin. The API supports all three (see below).
-- **Deleting a host** removes its pins on every floor.
+- **Deleting a host** removes its pins on every plan of every floor.
 - **SVG images** are served with a strict content security policy, so a
   script inside an uploaded SVG does not run.
-- **Image storage.** Images are stored on the server in the `floor_plans`
-  folder of the installation, or in the folder named by the
+- **Image storage.** Each plan's image is stored on the server in the
+  `floor_plans` folder of the installation, or in the folder named by the
   `GEO_FLOOR_PLAN_DIR` environment variable.
 
 ## Who can do what
 
 | Action | Needs |
 |---|---|
-| See sites, floors, images and pins | The `floor-plan` feature |
-| Create or change sites and floors, upload images | `floor-plan` with Modify (`floor-plan.write`) |
+| See sites, floors, plans and pins | The `floor-plan` feature |
+| Create or change sites and floors; upload, rename, replace, make main or delete plans | `floor-plan` with Modify (`floor-plan.write`) |
 | Place, move or remove pins | `floor-plan` with Modify (`floor-plan.write`) |
 | See the list of hosts to place | The `inventory` feature as well |
 
@@ -166,11 +206,16 @@ POST   /api/geo/sites/{site_id}/floors
 GET    /api/geo/floors/{floor_id}
 PUT    /api/geo/floors/{floor_id}
 DELETE /api/geo/floors/{floor_id}
+POST   /api/geo/floors/{floor_id}/plans
+PUT    /api/geo/floors/{floor_id}/plans/{plan_id}
+DELETE /api/geo/floors/{floor_id}/plans/{plan_id}
+POST   /api/geo/floors/{floor_id}/plans/{plan_id}/image
+GET    /api/geo/floors/{floor_id}/plans/{plan_id}/image
 POST   /api/geo/floors/{floor_id}/image
 GET    /api/geo/floors/{floor_id}/image
-GET    /api/geo/floors/{floor_id}/placements
+GET    /api/geo/floors/{floor_id}/placements?plan_id={plan_id}
 PUT    /api/geo/floors/{floor_id}/placements/{host_id}
-DELETE /api/geo/floors/{floor_id}/placements/{host_id}
+DELETE /api/geo/floors/{floor_id}/placements/{host_id}?plan_id={plan_id}
 ```
 
 Create a site:
@@ -183,22 +228,57 @@ POST /api/geo/sites
 The answer is `201` with the new site. A duplicate name gives `409`.
 `GET /api/geo/sites/{site_id}` returns the site with a `floors` list and
 `ap_sources`, its linked Meraki networks (see
-[AP planner](ap-planner.md#api)).
+[AP planner](ap-planner.md#api)). Each floor in that list carries
+`plan_count`.
+
+`GET /api/geo/floors/{floor_id}` (and the answer of its `PUT`) adds
+`plans`, the floor's plans with the main plan first. The floor's
+`image_filename` is the main plan's file, `null` while the floor has no plan.
+A plan:
+
+```json
+{
+  "id": 12,
+  "floor_id": 4,
+  "name": "Dock",
+  "image_filename": "floor_4_0a1b2c3d4e5f6a7b.png",
+  "sort_order": 1,
+  "is_main": false,
+  "created_at": "2026-11-14 09:30:00",
+  "updated_at": "2026-11-14 09:30:00"
+}
+```
 
 Upload an image as `multipart/form-data` with the file in the `file` field.
 Another file type gives `400`; a file over 20 MB gives `413`.
 
-Place or move a host:
+- `POST /api/geo/floors/{floor_id}/plans` adds a plan (`201`, the plan). The
+  optional query parameter `name` (1 to 200 characters) names it; without
+  it the plan is named after the file, with ` (2)`, ` (3)`... added when
+  that name is taken. A floor that already holds 50 plans gives `409`.
+- `PUT /api/geo/floors/{floor_id}/plans/{plan_id}` takes
+  `{"name": "Dock east"}` to rename (`409` when the floor has a plan of that
+  name) or `{"main": true}` to make it the main plan.
+- `POST /api/geo/floors/{floor_id}/plans/{plan_id}/image` replaces the
+  plan's image; its pins stay.
+- `DELETE /api/geo/floors/{floor_id}/plans/{plan_id}` deletes the plan, its
+  image and its pins; the next plan becomes the main one.
+- `GET /api/geo/floors/{floor_id}/image` serves the main plan's image, and
+  `POST /api/geo/floors/{floor_id}/image` replaces it, or adds the floor's
+  first plan when it has none.
+
+Place or move a host on a plan:
 
 ```json
 PUT /api/geo/floors/4/placements/42
-{ "x_pct": 0.25, "y_pct": 0.6 }
+{ "x_pct": 0.25, "y_pct": 0.6, "plan_id": 12 }
 ```
 
 ```json
 {
   "id": 9,
   "floor_id": 4,
+  "plan_id": 12,
   "host_id": 42,
   "x_pct": 0.25,
   "y_pct": 0.6,
@@ -208,8 +288,12 @@ PUT /api/geo/floors/4/placements/42
 ```
 
 `x_pct` and `y_pct` must be between 0 and 1. An unknown floor or host gives
-`404`. `GET /api/geo/floors/{floor_id}/placements` returns each pin with the
-host's `hostname`, `ip_address` and `status`.
+`404`. `GET /api/geo/floors/{floor_id}/placements?plan_id=12` returns that
+plan's pins, each with its `plan_id` and the host's `hostname`, `ip_address`
+and `status`. `DELETE /api/geo/floors/{floor_id}/placements/{host_id}?plan_id=12`
+removes the host's pin from that plan. In all three, a `plan_id` left out
+means the floor's main plan, and one that is not a plan of the floor gives
+`404`.
 
 A floor also carries `width_m`, `height_m`, `georeferenced`, `vendor`,
 `vendor_source` and `ap_count`, and `PUT /api/geo/floors/{floor_id}` takes `width_m`,

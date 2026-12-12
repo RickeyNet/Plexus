@@ -43,7 +43,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
 - `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
-- `floor_images.py`: Floor plan image storage, shared by the image upload route (``netcontrol/routes/geolocation.py``) and the Meraki floor plan import (``netco…
+- `floor_images.py`: Floor plan image storage, shared by the plan and image upload routes (``netcontrol/routes/geolocation.py``) and the Meraki floor plan impor…
 - `flow_asn.py`: Optional offline GeoLite2 ASN enrichment for ranked flow addresses.
 - `git_sources.py`: Git data sources: remote URL and branch rules, the ``git`` CLI runner and the files a checkout provides.
 - `ha_health.py`: High availability and redundancy state read by the monitoring poll.

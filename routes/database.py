@@ -52,6 +52,9 @@ Tables:
                              radios; floors gain a size, georeferenced corners and a vendor_ref (migration 0183);
                              needs_review (migration 0184); vendor_name, vendor_name_kept: the name in
                              Meraki and the one a person kept theirs over (migration 0186)
+    geo_floor_plans        - the plans (drawings) of a floor, each with its own image and device pins
+                             (geo_placements.plan_id); the first is the main plan, mirrored by
+                             geo_floors.image_filename (migration 0190)
     geo_ap_sources         - the Meraki networks imported into a site by the AP planner, their Sync and
                              auto-sync settings and last outcome (migration 0184)
     geo_ap_alerts          - the open "access points need a location" alert of a site (AP planner;
@@ -2630,20 +2633,39 @@ CREATE TABLE IF NOT EXISTS geo_floors (
 CREATE INDEX IF NOT EXISTS idx_geo_floors_site
     ON geo_floors (site_id);
 
+-- plan_id (0190): the geo_floor_plans row the pin is on, 0 on a floor
+-- without plans. One pin per floor, host and plan: a unique index that
+-- migration 0190 makes (it needs plan_id on an installed database).
 CREATE TABLE IF NOT EXISTS geo_placements (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     floor_id    INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
     host_id     INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    plan_id     INTEGER NOT NULL DEFAULT 0,
     x_pct       REAL    NOT NULL DEFAULT 0.5,
     y_pct       REAL    NOT NULL DEFAULT 0.5,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    updated_at  TEXT    NOT NULL DEFAULT (datetime('now')),
-    UNIQUE(floor_id, host_id)
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_geo_placements_floor
     ON geo_placements (floor_id);
 CREATE INDEX IF NOT EXISTS idx_geo_placements_host
     ON geo_placements (host_id);
+
+-- 0190: the plans (drawings) of a floor, each with its own image file; the
+-- first by (sort_order, id) is the main plan, whose file geo_floors.image_filename
+-- mirrors (routes/db/geolocation.py).
+CREATE TABLE IF NOT EXISTS geo_floor_plans (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    floor_id        INTEGER NOT NULL REFERENCES geo_floors(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    image_filename  TEXT    NOT NULL,
+    sort_order      INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(floor_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_geo_floor_plans_floor
+    ON geo_floor_plans (floor_id);
 
 -- 0183: AP planner. org_ref names a meraki_orgs row (that table and the
 -- foreign key are made by migrations 0064 and 0183).

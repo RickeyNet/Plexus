@@ -1,11 +1,15 @@
-"""geolocation.py - Site, floor plan, and device placement API routes.
+"""geolocation.py - Site, floor, floor plan, and device placement API routes.
+
+A floor holds up to 50 plans (drawings, ``/api/geo/floors/{id}/plans``),
+each with its own image and its own device pins; the first is its main
+plan, whose image ``/api/geo/floors/{id}/image`` reads and replaces.
 
 Object scope: sites and floors follow the ``site`` and ``floor`` models (a
 caller limited to selected inventory groups reads a site that holds one of
 its hosts, or one its tenant or a scope rule grants, and changes one through
-its tenant or a writable rule); device counts cover its hosts, and a
-placement follows its host: it is listed when the host is readable and
-placed or removed when the host is writable.
+its tenant or a writable rule); a floor's plans follow the floor; device
+counts cover its hosts, and a placement follows its host: it is listed when
+the host is readable and placed or removed when the host is writable.
 """
 
 from __future__ import annotations
@@ -13,21 +17,26 @@ from __future__ import annotations
 import os
 
 import routes.database as db
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from starlette.datastructures import UploadFile
 
 from netcontrol.floor_images import (
     ALLOWED_CONTENT_TYPES,
     MAX_IMAGE_BYTES as _MAX_IMAGE_BYTES,
+    PLAN_NAME_MAX,
     TOO_LARGE,
     UNSUPPORTED_TYPE,
     FloorImageError,
+    add_floor_plan,
     content_type_of,
+    delete_floor_plan,
     image_path,
     media_type_for,
-    remove_floor_image,
+    plan_name_from_filename,
+    remove_unused_floor_images,
+    replace_floor_plan_image,
     save_floor_image,
 )
 from netcontrol.object_scope import (
@@ -63,9 +72,9 @@ async def _geo_audit(request: Request, action: str, detail: str) -> None:
 
 
 # Floor plan images are stored by ``netcontrol.floor_images`` (outside the
-# web-served static tree) and served by /api/geo/floors/{id}/image;
-# ``_MAX_IMAGE_BYTES`` is also the body limit of the upload route
-# (``netcontrol/body_limit.py``).
+# web-served static tree) and served by /api/geo/floors/{id}/plans/{id}/image
+# (the main plan's also by /api/geo/floors/{id}/image); ``_MAX_IMAGE_BYTES``
+# is also the body limit of the upload routes (``netcontrol/body_limit.py``).
 
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
@@ -155,8 +164,37 @@ class GeoFloorUpdate(BaseModel):
 
 
 class GeoPlacementUpsert(BaseModel):
+    """``plan_id``: the plan of the floor the pin goes on (left out: the
+    main plan, or 0 on a floor without plans)."""
+
     x_pct: float = Field(..., ge=0.0, le=1.0)
     y_pct: float = Field(..., ge=0.0, le=1.0)
+    plan_id: int | None = Field(default=None, ge=0)
+
+
+class GeoFloorPlanUpdate(BaseModel):
+    """Rename a plan and/or make it the floor's main plan (``main: true``);
+    at least one of the two."""
+
+    name: str | None = Field(default=None, max_length=PLAN_NAME_MAX + 50)
+    main: bool | None = None
+
+    @model_validator(mode="after")
+    def _one_change(self) -> GeoFloorPlanUpdate:
+        if self.name is None and self.main is None:
+            raise ValueError("Send a name or main")
+        if self.name is not None:
+            self.name = _clean_plan_name(self.name)
+        return self
+
+
+def _clean_plan_name(raw: str) -> str:
+    """A plan name a caller sent, trimmed; ``ValueError`` (422) when empty
+    or longer than ``PLAN_NAME_MAX``."""
+    name = raw.strip()
+    if not 1 <= len(name) <= PLAN_NAME_MAX:
+        raise ValueError(f"A plan name has 1 to {PLAN_NAME_MAX} characters")
+    return name
 
 
 # ── Overview ──────────────────────────────────────────────────────────────────
@@ -164,6 +202,7 @@ class GeoPlacementUpsert(BaseModel):
 
 _SITE_NOT_FOUND = "Site not found"
 _FLOOR_NOT_FOUND = "Floor not found"
+_PLAN_NOT_FOUND = "Floor plan not found"
 
 
 async def _readable_sites(request: Request | None) -> list[dict]:
@@ -271,11 +310,10 @@ async def delete_geo_site_api(site_id: int, request: Request):
     if dcim_records:
         held = ", ".join(f"{n} {kind.replace('_', ' ')}" for kind, n in dcim_records.items())
         raise HTTPException(409, f"The site still has {held}; delete or move them first.")
-    # Clean up floor plan images for all floors in this site
-    floors = await db.list_geo_floors(site_id)
-    for floor in floors:
-        remove_floor_image(floor.get("image_filename"))
+    # The image files of every plan of its floors go with it.
+    files = await db.list_geo_floor_image_files(site_id=site_id)
     await db.delete_geo_site(site_id)
+    await remove_unused_floor_images(files)
     await _geo_audit(request, "geo_site_delete", f"Deleted site '{existing.get('name')}'")
     return {"ok": True}
 
@@ -300,10 +338,14 @@ async def create_geo_floor_api(site_id: int, body: GeoFloorCreate, request: Requ
     return floor
 
 
+async def _with_plans(floor: dict) -> dict:
+    return {**floor, "plans": await db.list_geo_floor_plans(int(floor["id"]))}
+
+
 @router.get("/api/geo/floors/{floor_id}")
 @scoped("floor")
 async def get_geo_floor_api(floor_id: int, request: Request = None):  # type: ignore[assignment]
-    return await _require_floor(request, floor_id)
+    return await _with_plans(await _require_floor(request, floor_id))
 
 
 @router.put("/api/geo/floors/{floor_id}")
@@ -320,15 +362,16 @@ async def update_geo_floor_api(floor_id: int, body: GeoFloorUpdate, request: Req
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from None
     await _geo_audit(request, "geo_floor_update", f"Updated floor id={floor_id}")
-    return updated
+    return await _with_plans(updated) if updated else updated
 
 
 @router.delete("/api/geo/floors/{floor_id}")
 @scoped("floor")
 async def delete_geo_floor_api(floor_id: int, request: Request):
     floor = await _require_floor(request, floor_id, write=True)
-    remove_floor_image(floor.get("image_filename"))
+    files = await db.list_geo_floor_image_files(floor_id=floor_id)
     await db.delete_geo_floor(floor_id)
+    await remove_unused_floor_images(files)
     # Its APs went with it: the AP planner's alert of the site may be over
     # (imported here: geo_aps imports this module).
     from netcontrol.ap_planner import resolve_new_ap_alert
@@ -338,24 +381,16 @@ async def delete_geo_floor_api(floor_id: int, request: Request):
     return {"ok": True}
 
 
-# ── Floor plan image upload / download ───────────────────────────────────────
+# ── Floor plans and their images ─────────────────────────────────────────────
 
 
-@router.post("/api/geo/floors/{floor_id}/image", openapi_extra=FILE_UPLOAD_OPENAPI)
-@scoped("floor")
-async def upload_floor_image_api(floor_id: int, request: Request):
-    """Upload a floor plan image (multipart form field ``file``), read
-    only after the caller is checked (``shared.uploaded_file``)."""
-    floor = await _require_floor(request, floor_id, write=True)
-    async with uploaded_file(request) as file:
-        return await _store_floor_image(request, floor_id, floor, file)
-
-
-async def _store_floor_image(request: Request, floor_id: int, floor: dict, file: UploadFile) -> dict:
+async def _read_image_upload(file: UploadFile) -> tuple[bytes, str]:
+    """An uploaded image's bytes and content type, read with the size limit
+    before anything is written: 400 for a type that is not allowed, 413
+    past ``_MAX_IMAGE_BYTES``."""
     content_type = content_type_of(file.content_type)
     if content_type not in ALLOWED_CONTENT_TYPES:
         raise HTTPException(400, UNSUPPORTED_TYPE)
-    # Read with the size limit before anything is written.
     chunks = []
     total = 0
     while True:
@@ -366,19 +401,11 @@ async def _store_floor_image(request: Request, floor_id: int, floor: dict, file:
         if total > _MAX_IMAGE_BYTES:
             raise HTTPException(413, TOO_LARGE)
         chunks.append(chunk)
-    try:
-        filename = await save_floor_image(floor_id, b"".join(chunks), content_type, floor.get("image_filename"))
-    except FloorImageError as exc:
-        raise HTTPException(exc.status_code, exc.message) from None
-    await _geo_audit(request, "geo_floor_image_upload", f"Uploaded floor plan for floor id={floor_id}")
-    return {"ok": True, "filename": filename}
+    return b"".join(chunks), content_type
 
 
-@router.get("/api/geo/floors/{floor_id}/image")
-@scoped("floor")
-async def get_floor_image_api(floor_id: int, request: Request = None):  # type: ignore[assignment]
-    floor = await _require_floor(request, floor_id)
-    filename = floor.get("image_filename")
+def _image_response(filename: str | None) -> FileResponse:
+    """A stored floor plan image; 404 when there is none."""
     if not filename:
         raise HTTPException(404, "No floor plan image uploaded")
     path = image_path(filename)
@@ -398,14 +425,162 @@ async def get_floor_image_api(floor_id: int, request: Request = None):  # type: 
     return FileResponse(path, media_type=media_type, headers=headers)
 
 
+async def _require_plan(request: Request | None, floor_id: int, plan_id: int, *, write: bool = False) -> dict:
+    """Plan ``plan_id`` of a floor the caller may read (or change); 404
+    when it is not a plan of that floor."""
+    await _require_floor(request, floor_id, write=write)
+    plan = await db.get_geo_floor_plan(floor_id, plan_id)
+    if not plan:
+        raise HTTPException(404, _PLAN_NOT_FOUND)
+    return plan
+
+
+@router.post("/api/geo/floors/{floor_id}/image", openapi_extra=FILE_UPLOAD_OPENAPI)
+@scoped("floor")
+async def upload_floor_image_api(floor_id: int, request: Request):
+    """Replace the main plan's image, or add the floor's first plan (named
+    after the file) when it has none. Multipart form field ``file``, read
+    only after the caller is checked (``shared.uploaded_file``)."""
+    await _require_floor(request, floor_id, write=True)
+    async with uploaded_file(request) as file:
+        data, content_type = await _read_image_upload(file)
+        name = plan_name_from_filename(file.filename)
+    try:
+        filename = await save_floor_image(floor_id, data, content_type, plan_name=name)
+    except FloorImageError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
+    await _geo_audit(request, "geo_floor_image_upload", f"Uploaded floor plan for floor id={floor_id}")
+    return {"ok": True, "filename": filename}
+
+
+@router.get("/api/geo/floors/{floor_id}/image")
+@scoped("floor")
+async def get_floor_image_api(floor_id: int, request: Request = None):  # type: ignore[assignment]
+    floor = await _require_floor(request, floor_id)
+    return _image_response(floor.get("image_filename"))
+
+
+@router.post("/api/geo/floors/{floor_id}/plans", status_code=201, openapi_extra=FILE_UPLOAD_OPENAPI)
+@scoped("floor")
+async def create_floor_plan_api(
+    floor_id: int,
+    request: Request,
+    name: str | None = Query(default=None, max_length=PLAN_NAME_MAX + 50),
+):
+    """Add a plan to the floor (multipart form field ``file``, read only
+    after the caller is checked). ``name`` left out: the upload's file name
+    (``Plan N`` without one), made free with `` (2)`` ... when used."""
+    await _require_floor(request, floor_id, write=True)
+    explicit = None
+    if name is not None:
+        try:
+            explicit = _clean_plan_name(name)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+    async with uploaded_file(request) as file:
+        data, content_type = await _read_image_upload(file)
+        auto = plan_name_from_filename(file.filename)
+    try:
+        plan = await add_floor_plan(
+            floor_id, data, content_type, explicit if explicit is not None else auto, auto_name=explicit is None
+        )
+    except FloorImageError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
+    if plan is None:
+        raise HTTPException(404, _FLOOR_NOT_FOUND)
+    await _geo_audit(
+        request, "geo_floor_plan_create", f"Added floor plan '{plan['name']}' (id={plan['id']}) to floor id={floor_id}"
+    )
+    return plan
+
+
+@router.put("/api/geo/floors/{floor_id}/plans/{plan_id}")
+@scoped("floor")
+async def update_floor_plan_api(floor_id: int, plan_id: int, body: GeoFloorPlanUpdate, request: Request):
+    """Rename a plan and/or make it the floor's main plan."""
+    await _require_plan(request, floor_id, plan_id, write=True)
+    try:
+        plan = await db.update_geo_floor_plan(floor_id, plan_id, name=body.name, main=bool(body.main))
+    except ValueError as exc:
+        # The database layer's own message: the name is used on the floor.
+        raise HTTPException(409, str(exc)) from None
+    if plan is None:
+        raise HTTPException(404, _PLAN_NOT_FOUND)
+    changes = [f"name '{body.name}'"] if body.name is not None else []
+    if body.main:
+        changes.append("main plan")
+    await _geo_audit(
+        request,
+        "geo_floor_plan_update",
+        f"Updated floor plan id={plan_id} of floor id={floor_id}: " + ", ".join(changes),
+    )
+    return plan
+
+
+@router.post("/api/geo/floors/{floor_id}/plans/{plan_id}/image", openapi_extra=FILE_UPLOAD_OPENAPI)
+@scoped("floor")
+async def upload_floor_plan_image_api(floor_id: int, plan_id: int, request: Request):
+    """Replace a plan's image (multipart form field ``file``, read only
+    after the caller is checked); its pins stay."""
+    await _require_plan(request, floor_id, plan_id, write=True)
+    async with uploaded_file(request) as file:
+        data, content_type = await _read_image_upload(file)
+    try:
+        plan = await replace_floor_plan_image(floor_id, plan_id, data, content_type)
+    except FloorImageError as exc:
+        raise HTTPException(exc.status_code, exc.message) from None
+    if plan is None:
+        raise HTTPException(404, _PLAN_NOT_FOUND)
+    await _geo_audit(
+        request, "geo_floor_plan_image_upload", f"Replaced the image of floor plan id={plan_id} of floor id={floor_id}"
+    )
+    return plan
+
+
+@router.get("/api/geo/floors/{floor_id}/plans/{plan_id}/image")
+@scoped("floor")
+async def get_floor_plan_image_api(floor_id: int, plan_id: int, request: Request = None):  # type: ignore[assignment]
+    plan = await _require_plan(request, floor_id, plan_id)
+    return _image_response(plan.get("image_filename"))
+
+
+@router.delete("/api/geo/floors/{floor_id}/plans/{plan_id}")
+@scoped("floor")
+async def delete_floor_plan_api(floor_id: int, plan_id: int, request: Request):
+    """Delete a plan and its pins; the next plan becomes the main one."""
+    await _require_plan(request, floor_id, plan_id, write=True)
+    plan = await delete_floor_plan(floor_id, plan_id)
+    if plan is None:
+        raise HTTPException(404, _PLAN_NOT_FOUND)
+    await _geo_audit(
+        request, "geo_floor_plan_delete", f"Deleted floor plan '{plan['name']}' (id={plan_id}) of floor id={floor_id}"
+    )
+    return {"ok": True}
+
+
 # ── Device placements ─────────────────────────────────────────────────────────
+
+
+async def _pin_plan(floor_id: int, plan_id: int | None) -> int:
+    """The plan of the floor a pin request means: ``plan_id`` when it is a
+    plan of the floor (0 only on a floor without plans), the main plan (0
+    without one) when left out; 404 otherwise."""
+    resolved = await db.get_geo_pin_plan_id(floor_id, plan_id)
+    if resolved is None:
+        raise HTTPException(404, _PLAN_NOT_FOUND)
+    return resolved
 
 
 @router.get("/api/geo/floors/{floor_id}/placements")
 @scoped("floor")
-async def get_floor_placements_api(floor_id: int, request: Request = None):  # type: ignore[assignment]
+async def get_floor_placements_api(
+    floor_id: int,
+    request: Request = None,  # type: ignore[assignment]
+    plan_id: int | None = Query(default=None, ge=0),
+):
+    """The pins of one plan of the floor (left out: the main plan)."""
     await _require_floor(request, floor_id)
-    placements = await db.get_geo_placements(floor_id)
+    placements = await db.get_geo_placements(floor_id, await _pin_plan(floor_id, plan_id))
     hosts = await readable_host_ids(request)
     if hosts is not None:
         placements = [p for p in placements if int(p["host_id"]) in hosts]
@@ -428,24 +603,36 @@ async def upsert_floor_placement_api(
     )
     if not host:
         raise HTTPException(404, "Host not found")
-    placement = await db.upsert_geo_placement(floor_id, host_id, body.x_pct, body.y_pct)
+    plan_id = await _pin_plan(floor_id, body.plan_id)
+    placement = await db.upsert_geo_placement(floor_id, host_id, body.x_pct, body.y_pct, plan_id)
+    if placement is None:
+        # The plan or the floor went meanwhile.
+        raise HTTPException(404, _PLAN_NOT_FOUND)
     await _geo_audit(
         request,
         "geo_placement_upsert",
-        f"Placed host id={host_id} on floor id={floor_id} at ({body.x_pct:.3f}, {body.y_pct:.3f})",
+        f"Placed host id={host_id} on floor id={floor_id} plan id={plan_id} at ({body.x_pct:.3f}, {body.y_pct:.3f})",
     )
     return placement
 
 
 @router.delete("/api/geo/floors/{floor_id}/placements/{host_id}")
 @scoped("host")
-async def delete_floor_placement_api(floor_id: int, host_id: int, request: Request):
+async def delete_floor_placement_api(
+    floor_id: int,
+    host_id: int,
+    request: Request,
+    plan_id: int | None = Query(default=None, ge=0),
+):
     if (await request_scope(request)).restricted:
         # An unreadable floor or host answers like a missing placement.
         await _require_floor(request, floor_id, not_found="Placement not found")
         await require_host(request, host_id, write=True, not_found="Placement not found")
-    removed = await db.delete_geo_placement(floor_id, host_id)
+    pin_plan = await _pin_plan(floor_id, plan_id)
+    removed = await db.delete_geo_placement(floor_id, host_id, pin_plan)
     if not removed:
         raise HTTPException(404, "Placement not found")
-    await _geo_audit(request, "geo_placement_delete", f"Removed host id={host_id} from floor id={floor_id}")
+    await _geo_audit(
+        request, "geo_placement_delete", f"Removed host id={host_id} from floor id={floor_id} plan id={pin_plan}"
+    )
     return {"ok": True}

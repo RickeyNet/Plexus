@@ -464,6 +464,35 @@ def test_organization_by_tenant_and_site(estate, writer):
     assert writer.get(f"/api/geo/sites/{estate['sB']}").status_code == 404
 
 
+def test_floor_plans_follow_their_floor(admin, estate, writer):
+    """A floor's plans are read with the floor and changed with it: a site
+    reached through a host only is read only, another site's floor is hidden."""
+    floors, plans = {}, {}
+    for site in ("sA", "sB"):
+        floors[site] = admin.get(f"/api/geo/sites/{estate[site]}").json()["floors"][0]["id"]
+        plans[site] = _run(
+            db.create_geo_floor_plan(floors[site], "Dock", f"floor_{floors[site]}_0000000000000000.png")
+        )["id"]
+    png = {"file": ("dock.png", b"\x89PNG\r\n\x1a\nscope", "image/png")}
+    for site, write_status in (("sA", 403), ("sB", 404)):
+        base = f"/api/geo/floors/{floors[site]}/plans"
+        plan = f"{base}/{plans[site]}"
+        assert writer.post(base, files=png).status_code == write_status
+        assert writer.put(plan, json={"name": "Dock east"}).status_code == write_status
+        assert writer.put(plan, json={"main": True}).status_code == write_status
+        assert writer.post(f"{plan}/image", files=png).status_code == write_status
+        assert writer.delete(plan).status_code == write_status
+    seen = writer.get(f"/api/geo/floors/{floors['sA']}")
+    assert seen.status_code == 200 and [p["name"] for p in seen.json()["plans"]] == ["Dock"]
+    pins = writer.get(f"/api/geo/floors/{floors['sA']}/placements", params={"plan_id": plans["sA"]})
+    assert pins.status_code == 200 and {p["host_id"] for p in pins.json()} == {estate["hA"]}
+    hidden = f"/api/geo/floors/{floors['sB']}"
+    assert writer.get(hidden).status_code == 404
+    assert writer.get(f"{hidden}/plans/{plans['sB']}/image").status_code == 404
+    assert writer.get(f"{hidden}/placements", params={"plan_id": plans["sB"]}).status_code == 404
+    assert admin.get(hidden).json()["plans"][0]["name"] == "Dock"
+
+
 def test_circuits_by_termination_tenant_and_scope_rule(admin, estate, writer):
     provider = admin.post("/api/circuits/providers", json={"name": "carrier-1"}).json()["id"]
     ctype = admin.post("/api/circuits/circuit-types", json={"name": "internet"}).json()["id"]

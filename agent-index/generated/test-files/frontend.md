@@ -10,6 +10,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `authStatus.test.ts`
 - `client.test.ts`
 - `compliance.test.ts`
+- `floorPlan.test.ts`: Floor plan API: the plan routes, the plan-scoped pin routes and what each mutation refreshes or writes into the cached floor.
 - `intendedConfig.test.ts`
 - `inventoryBulkAdd.test.ts`
 - `inventoryDiscoverySync.test.ts`
@@ -171,7 +172,11 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/FloorPlan/
 
+- `FloorCanvas.test.tsx`: The Floor Plans canvas draws the open plan's image and that plan's pins.
+- `PlanStrip.test.tsx`: The plan strip of the Floor Plans page: one tab per plan, the main mark, and the actions on the open plan.
 - `modals.test.tsx`
+- `planModals.test.tsx`: The plan dialogs of the Floor Plans page: several images at once, the list of files that failed, rename and replace image.
+- `plans.test.ts`: The open plan, the plan confirmations' wording and the upload loop of the Floor Plans page.
 
 ## netcontrol/static/frontend/src/pages/GraphTemplates/
 

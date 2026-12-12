@@ -94,6 +94,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `geo_ap_alerts`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
 - `geo_ap_placements`: created in base schema, 0183_ap_planner; used by db/geo_aps, db/geolocation
 - `geo_ap_sources`: created in base schema, 0184_ap_planner_sources; used by db/geo_aps
+- `geo_floor_plans`: created in base schema, 0190_geo_floor_plans; used by db/geolocation
 - `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geo_aps, db/geolocation, db/object_scope, db/organization
 - `geo_placements`: created in base schema, 0020_add_geolocation_tables; used by db/geolocation, db/object_scope, db/organization
 - `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/ipam_model, db/network_objects, db/organization, db/virtualization

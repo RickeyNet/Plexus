@@ -587,10 +587,11 @@ def run_step(page: Page, base: str, folder: Path, kind: str, arg: str, allow_err
         css, _, want = arg.rpartition("=")
         if not css or not want.isdigit():
             raise StepFailed("--count takes CSS=N")
+        # Wrapped in a list: wait() polls for a truthy value, and N may be 0.
         detail["count"] = page.wait(
-            f"const n = [...document.querySelectorAll({json.dumps(css)})].filter(vis).length; return n === {want} ? n : 0;",
+            f"const n = [...document.querySelectorAll({json.dumps(css)})].filter(vis).length; return n === {want} ? [n] : null;",
             f"{want} visible {css}",
-        )
+        )[0]
     elif kind == "press":
         page.press(arg)
     elif kind == "assert":

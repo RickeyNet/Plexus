@@ -4,6 +4,20 @@
 
 Tables from d to h (part 4 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `graph_tree_nodes`
+
+- Created in: base schema
+- Queries (4):
+  - `routes/db/graphs.py`: `create_graph_tree_node`, `delete_graph_tree_node`, `get_graph_tree`, `update_graph_tree_node`
+- Callers (6):
+  - `netcontrol/routes/graph_templates.py:_tree_nodes` uses `get_graph_tree`
+  - `netcontrol/routes/graph_templates.py:create_graph_tree_node_api` uses `create_graph_tree_node` · `POST /api/graph-trees/{tree_id}/nodes` ← `api/graphTemplates.ts:useCreateGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:delete_graph_tree_node_api` uses `delete_graph_tree_node` · `DELETE /api/graph-trees/{tree_id}/nodes/{node_id}` ← `api/graphTemplates.ts:useDeleteGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:get_graph_tree_api` uses `get_graph_tree` · `GET /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useGraphTree` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeFormModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:update_graph_tree_api` uses `get_graph_tree` · `PUT /api/graph-trees/{tree_id}` ← `api/graphTemplates.ts:useUpdateGraphTree` (used by `pages/GraphTemplates/GraphTreeFormModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:update_graph_tree_node_api` uses `update_graph_tree_node` · `PUT /api/graph-trees/{tree_id}/nodes/{node_id}` ← `api/graphTemplates.ts:useUpdateGraphTreeNode` (used by `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
+- Candidate tests: `tests/test_graph_templates_api.py`
+
 ## `graph_trees`
 
 - Created in: base schema
@@ -160,27 +174,3 @@ Tables from d to h (part 4 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
   - `netcontrol/routes/graph_templates.py:update_host_graph_api` uses `get_host_graph`, `update_host_graph` · `PUT /api/host-graphs/{host_graph_id}`
 - Candidate tests: `tests/test_graph_export.py`, `tests/test_api_hardening.py`, `tests/test_batched_writes.py`, `tests/test_csp_headers.py`, `tests/test_sql_scope_paging.py`, `tests/test_graphs_ignored_insert.py`
-
-## `host_ip_aliases`
-
-- Created in: base schema, 0053_add_host_ip_aliases
-- Queries (6):
-  - `routes/db/flows.py`: `get_exporter_host_map`
-  - `routes/db/inventory.py`: `find_host_by_ip`, `find_hosts_by_ips`, `get_host_ip_index`, `get_ip_aliases_for_hosts`, `set_host_ip_aliases`
-- Callers (15):
-  - `netcontrol/integrations/apc/traps.py:find_ups_host` uses `find_host_by_ip`
-  - `netcontrol/integrations/meraki/enrich.py:load_inventory_index` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/listener_sources.py:refresh_inventory` uses `get_exporter_host_map`
-  - `netcontrol/mcp/tools/_hosts.py:alias_index` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/mcp/tools/inventory.py:get_host` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/neighbor_alerts.py:subjects` uses `find_hosts_by_ips`
-  - `netcontrol/routes/cato_egress_check.py:_host_of` uses `find_host_by_ip`
-  - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `get_host_ip_index`, `set_host_ip_aliases`
-  - `netcontrol/routes/inventory_collection.py:_store_identity` uses `set_host_ip_aliases`
-  - `netcontrol/routes/meraki_topology.py:_inventory_forwarding` uses `get_ip_aliases_for_hosts`
-  - `netcontrol/routes/metrics_engine.py:_resolve_host_id_cached` uses `find_host_by_ip`
-  - `netcontrol/routes/opnsense_netflow.py:_store` uses `set_host_ip_aliases`
-  - `netcontrol/routes/path_tests.py:_name_hops` uses `find_hosts_by_ips`
-  - `netcontrol/routes/routing.py:suggestions` uses `find_host_by_ip` · `GET /api/routing/suggestions` ← `api/routing.ts:useRoutingSuggestions` (used by `pages/Routing/SuggestDialog.tsx`)
-  - `netcontrol/routes/topology.py:_build_topology` uses `get_ip_aliases_for_hosts`
-- Candidate tests: `tests/test_opnsense_netflow.py`, `tests/test_discovery_ssh_enrichment.py`, `tests/test_inventory_collection.py`, `tests/test_inventory_discovery_sync.py`, `tests/test_listener_sources.py`, `tests/test_path_tests.py` (+5)

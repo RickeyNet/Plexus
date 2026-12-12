@@ -11,7 +11,7 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | [lib.md](lib.md) | `src/lib/`: shared helpers | 12.4 |
 | [pages-monitoring-1.md](pages-monitoring-1.md) | Monitoring, dashboard, reports and graph pages (part 1 of 2) | 4.6 |
 | [pages-monitoring-2.md](pages-monitoring-2.md) | Monitoring, dashboard, reports and graph pages (part 2 of 2) | 11.7 |
-| [pages-network.md](pages-network.md) | Topology, routing, IPAM, floor plan and network tool pages | 14.2 |
+| [pages-network.md](pages-network.md) | Topology, routing, IPAM, floor plan and network tool pages | 14.9 |
 | [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 10.9 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 8.4 |
 | [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 9.6 |

@@ -8,6 +8,7 @@ import { useDialogs } from '@/components/DialogProvider-context';
 import {
   FloorPlacement,
   GeoFloor,
+  GeoFloorPlan,
   GeoSiteSummary,
   useFloorPlacements,
   useGeoFloor,
@@ -19,16 +20,22 @@ import { type HostOption, useHostOptions } from '@/api/inventory';
 import { clickableProps } from '@/lib/clickable';
 
 import { FloorCanvas } from './FloorCanvas';
-import {
-  AddFloorModal,
-  AddSiteModal,
-  EditFloorModal,
-  UploadImageModal,
-} from './modals';
+import { AddFloorModal, AddSiteModal, EditFloorModal } from './modals';
+import { RenamePlanModal, ReplacePlanImageModal, UploadFloorPlansModal } from './planModals';
+import { activePlan } from './plans';
+import { PlanStrip } from './PlanStrip';
 import { statusColor } from './statusColor';
 import { useConfirmDeleteFloor } from './useConfirmDeleteFloor';
+import { type PlanActionResult, useConfirmDeletePlan, useConfirmMakeMainPlan } from './usePlanActions';
 
-type ModalKind = 'add-site' | 'add-floor' | 'edit-floor' | 'upload-image' | null;
+type ModalKind =
+  | 'add-site'
+  | 'add-floor'
+  | 'edit-floor'
+  | 'upload-plans'
+  | 'rename-plan'
+  | 'replace-plan-image'
+  | null;
 
 const NO_HOSTS: HostOption[] = [];
 
@@ -43,12 +50,17 @@ export function FloorPlan() {
   );
   const [siteId, setSiteId] = useState<number | null>(null);
   const [floorId, setFloorId] = useState<number | null>(null);
+  // The plan chosen on the strip; null shows the floor's main plan. Cleared
+  // wherever the floor changes; a chosen plan that is gone falls back.
+  const [planId, setPlanId] = useState<number | null>(null);
   const [placeMode, setPlaceMode] = useState(false);
   const [modal, setModal] = useState<ModalKind>(null);
 
   const site = useGeoSite(siteId);
   const floor = useGeoFloor(floorId);
-  const placements = useFloorPlacements(floorId);
+  const plan = activePlan(floor.data?.plans, planId);
+  // The pins of the open plan: UNPLACED DEVICES lists the hosts not on it.
+  const placements = useFloorPlacements(floorId, plan?.id ?? null);
 
   // Only fetch inventory groups when the user enters place-mode, matching the
   // legacy module's lazy load.
@@ -66,6 +78,18 @@ export function FloorPlan() {
   );
 
   const confirmDeleteFloor = useConfirmDeleteFloor();
+  const confirmDeletePlan = useConfirmDeletePlan();
+  const confirmMakeMain = useConfirmMakeMainPlan();
+
+  const reportFailure = (result: PlanActionResult, title: string) => {
+    if (result.confirmed && !result.ok) {
+      void alert({
+        title,
+        message: `${result.error}\n\nReload the page and try again.`,
+        variant: 'error',
+      });
+    }
+  };
 
   const sitesError = sites.isError && !sites.data && (
     <QueryError what="sites" query={sites} />
@@ -107,7 +131,7 @@ export function FloorPlan() {
         guide="Floor-Plan"
         pageKey="floor-plan"
         title="Place Devices on Floor Plans"
-        text="Upload floor plan images per site, then drag inventory devices onto them. Devices show live status colors so you can locate problems geographically - handy for closet-based switch ops and physical site reviews."
+        text="Upload one or more floor plan images per floor, then drag inventory devices onto them. Each plan has its own pins; the main plan is the one the AP Planner draws. Devices show live status colors so you can locate problems geographically - handy for closet-based switch ops and physical site reviews."
       />
 
       <div
@@ -130,10 +154,12 @@ export function FloorPlan() {
           onSelectSite={(id) => {
             setSiteId(id);
             setFloorId(null);
+            setPlanId(null);
             setPlaceMode(false);
           }}
           onSelectFloor={(id) => {
             setFloorId(id);
+            setPlanId(null);
             setPlaceMode(false);
           }}
         />
@@ -141,19 +167,35 @@ export function FloorPlan() {
         <CanvasPanel
           site={site.data ?? null}
           floor={floor.data ?? null}
+          plan={plan}
           floorError={floorError || placementsError}
           placements={placements.data ?? []}
-          placementsLoading={floor.data !== null && placements.isPending}
+          placementsLoading={plan !== null && placements.isPending}
           placeMode={placeMode}
           onTogglePlaceMode={() => setPlaceMode((v) => !v)}
           onAddFloor={() => setModal('add-floor')}
-          onUploadImage={() => setModal('upload-image')}
+          onUploadPlans={() => setModal('upload-plans')}
+          onSelectPlan={setPlanId}
+          onRenamePlan={() => setModal('rename-plan')}
+          onReplacePlanImage={() => setModal('replace-plan-image')}
+          onMakeMainPlan={async () => {
+            if (!floor.data || !plan) return;
+            reportFailure(await confirmMakeMain(floor.data, plan), 'The main plan did not change');
+          }}
+          onDeletePlan={async () => {
+            if (!floor.data || !plan) return;
+            const pins = placements.data ? placements.data.length : null;
+            const result = await confirmDeletePlan(floor.data, plan, pins);
+            if (result.confirmed && result.ok) setPlanId(null);
+            reportFailure(result, 'The plan was not deleted');
+          }}
           onEditFloor={() => setModal('edit-floor')}
           onDeleteFloor={async () => {
             if (!floor.data) return;
             const result = await confirmDeleteFloor(floor.data);
             if (result.confirmed && result.ok) {
               setFloorId(null);
+              setPlanId(null);
             } else if (result.confirmed && !result.ok) {
               void alert({
                 message: `Failed to delete floor: ${result.error}`,
@@ -173,8 +215,18 @@ export function FloorPlan() {
       {modal === 'edit-floor' && floor.data && (
         <EditFloorModal floor={floor.data} onClose={() => setModal(null)} />
       )}
-      {modal === 'upload-image' && floorId !== null && (
-        <UploadImageModal floorId={floorId} onClose={() => setModal(null)} />
+      {modal === 'upload-plans' && floorId !== null && (
+        <UploadFloorPlansModal
+          floorId={floorId}
+          onClose={() => setModal(null)}
+          onUploaded={(created) => setPlanId(created[0].id)}
+        />
+      )}
+      {modal === 'rename-plan' && floorId !== null && plan && (
+        <RenamePlanModal floorId={floorId} plan={plan} onClose={() => setModal(null)} />
+      )}
+      {modal === 'replace-plan-image' && floorId !== null && plan && (
+        <ReplacePlanImageModal floorId={floorId} plan={plan} onClose={() => setModal(null)} />
       )}
     </>
   );
@@ -349,13 +401,19 @@ function FloorList({
 function CanvasPanel({
   site,
   floor,
+  plan,
   floorError,
   placements,
   placementsLoading,
   placeMode,
   onTogglePlaceMode,
   onAddFloor,
-  onUploadImage,
+  onUploadPlans,
+  onSelectPlan,
+  onRenamePlan,
+  onReplacePlanImage,
+  onMakeMainPlan,
+  onDeletePlan,
   onEditFloor,
   onDeleteFloor,
   unplaced,
@@ -363,13 +421,20 @@ function CanvasPanel({
 }: {
   site: { name: string } | null;
   floor: GeoFloor | null;
+  /** The open plan of the floor; null when it has none. */
+  plan: GeoFloorPlan | null;
   floorError: ReactNode;
   placements: FloorPlacement[];
   placementsLoading: boolean;
   placeMode: boolean;
   onTogglePlaceMode: () => void;
   onAddFloor: () => void;
-  onUploadImage: () => void;
+  onUploadPlans: () => void;
+  onSelectPlan: (planId: number) => void;
+  onRenamePlan: () => void;
+  onReplacePlanImage: () => void;
+  onMakeMainPlan: () => void;
+  onDeletePlan: () => void;
   onEditFloor: () => void;
   onDeleteFloor: () => void;
   unplaced: HostOption[];
@@ -421,9 +486,9 @@ function CanvasPanel({
             <button
               type="button"
               className="btn btn-sm btn-secondary"
-              onClick={onUploadImage}
+              onClick={onUploadPlans}
             >
-              Upload Floor Plan
+              Upload Floor Plans
             </button>
             <button
               type="button"
@@ -453,13 +518,25 @@ function CanvasPanel({
         )}
       </div>
 
+      {floor && plan && floor.plans && (
+        <PlanStrip
+          plans={floor.plans}
+          active={plan}
+          onSelect={onSelectPlan}
+          onRename={onRenamePlan}
+          onReplaceImage={onReplacePlanImage}
+          onMakeMain={onMakeMainPlan}
+          onDelete={onDeletePlan}
+        />
+      )}
+
       <div
         style={{
           flex: 1,
           overflow: 'auto',
           position: 'relative',
           background: 'var(--bg)',
-          padding: floor?.image_filename ? 0 : '1rem',
+          padding: plan ? 0 : '1rem',
         }}
       >
         {floorError}
@@ -494,14 +571,16 @@ function CanvasPanel({
         )}
         {floor && !placementsLoading && !floorError && (
           <FloorCanvas
+            key={plan?.id ?? 'none'}
             floor={floor}
+            plan={plan}
             placements={placements}
             placeMode={placeMode}
           />
         )}
       </div>
 
-      {placeMode && floor && (
+      {placeMode && floor && plan && (
         <UnplacedDevicesSidebar hosts={unplaced} loadError={unplacedError} />
       )}
     </div>

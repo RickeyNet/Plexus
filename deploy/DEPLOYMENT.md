@@ -305,7 +305,7 @@ the limit get `413`.
 |------|---------------------|
 | everything else | `10m` / `APP_MAX_REQUEST_BODY_MB` (10 MB) |
 | `POST /api/upgrades/images` (software images) | `2100m` / `PLEXUS_MAX_IMAGE_UPLOAD_MB` (2048) + 1 MB |
-| `POST /api/geo/floors/<id>/image` (floor plans) | `25m` / 20 MB + 1 MB |
+| `POST /api/geo/floors/<id>/image`, `/api/geo/floors/<id>/plans`, `/api/geo/floors/<id>/plans/<id>/image` (floor plans) | `25m` / 20 MB + 1 MB |
 
 The upload paths are listed in `location` blocks in `deploy/nginx.conf` and in
 `netcontrol/body_limit.py`; keep the two in agreement. If you raise
