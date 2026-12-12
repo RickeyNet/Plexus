@@ -1,6 +1,6 @@
 ---
 name: work-todo-item
-description: Use when asked to pick the next TODO item, work the backlog, do the next item of a TODO.md audit (Performance Audit, UI Spacing & UX Audit, SNMP trap and syslog coverage gaps), or finish, tick or close a TODO.md item.
+description: Use when asked to pick the next TODO item, work the backlog, do the next item of a TODO.md audit (Performance Audit, UI Spacing & UX Audit, SNMP trap and syslog coverage gaps, Monitoring Parity), or finish, tick or close a TODO.md item.
 ---
 
 # Work a TODO item

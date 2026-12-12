@@ -1,7 +1,7 @@
 # Monitoring UX: rules, target layout, surface map
 
-The guide of the **Monitoring Clarity & Drill-down** backlog in `TODO.md`
-(items MC-01 to MC-23). Read it before making a monitoring row, tile or detail
+The guide of the **Monitoring Clarity & Drill-down** backlog (`DONE.md`;
+open work: MP-xx). Read it before making a monitoring row, tile or detail
 clickable, adding a reason line, or moving a Monitoring or device page tab.
 Paths are under `netcontrol/static/frontend/src/`. Shared parts:
 [shared-ui.md](shared-ui.md); page conventions: [overview.md](overview.md);

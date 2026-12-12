@@ -487,3 +487,655 @@ items were implemented 2026-07-08 in a follow-up pass:
 - [x] **M: Compliance scans run synchronously with only "Scanning…"; Fix All shows no progress** (`pages/Compliance/RunScanModal.tsx:187`, `FindingsModal.tsx:128`). *Done 2026-11: `POST /api/compliance/scan-bulk` and an assignment's `scan-now` return `202 {job_id}` and run on the shared `background_jobs` registry (one runner for both); `GET /api/compliance/scans/{job_id}` reports hosts done of total, violations and errors. `HostScanProgress` shows that with a `ProgressBar` in the Run Scan dialog and above the Assignments list (the job poll hook is shared with Meraki scans). Fix All shows "Fixing i of N: rule" with a bar and a running tally; Fix buttons are busy per rule. The single-host scan stays synchronous.*
 - [x] **M: Up to 500 rows rendered as stacked cards with no sorting** (`Compliance.tsx:650`, `MerakiTab.tsx:339`). *Done 2026-11: host Scan Results / Host Status and Meraki Target Status / Scan Results are compact sticky-header `DataTable`s with click-to-sort headers (new shared `lib/useTableSort.ts` and `components/SortableTh.tsx`, `aria-sort` on the cell) and `useShowMore`. Results default to newest first, status lists to worst status first.*
 - [x] **L: Two findings tables styled differently; second tab bar inside the Meraki tab; rules line not clamped; kind labels duplicated** (`FindingsModal.tsx:214`, `MerakiFindingsModal.tsx:43`, `MerakiTab.tsx:22`, `:62`). *Done 2026-11: both findings modals use `DataTable`, the shared `FindingResultCell`, the same sizes and a Close footer; the Meraki views are a `SegmentedControl` in a `.toolbar`; the profile rules line clamps to two lines (`.line-clamp-2`, full list in `title`); kind labels live in `merakiHelpers.ts`; `formatInterval` has one copy in `lib/datetime.ts`.*
+
+## Monitoring Clarity & Drill-down (2026-12-11)
+
+Goal: every place the monitoring feature lists a device, or another monitored
+thing, says why it is listed and opens its detail in one click, with fewer
+tabs, at the level of SolarWinds node details, Catalyst Center Device 360 and
+NetBrain. The director works it as one mission per item, in list order. A
+mission reads the rules and target layout below, its own item and the guide
+`agent-index/frontend/monitoring-ux.md` (MC-01 writes it); it greps
+`agent-index/generated/` for anything else and does not read the other items.
+
+How every item ends: the covering tests pass as CI runs them
+(run-tests-locally skill), `python tools/verify.py --strict <changed paths>`
+passes, the guide's surface map rows it touched are true, and the item is
+ticked with `*Done <date>: what changed; files: ...*`. A fact the next item
+needs (a component name, an endpoint shape, a decision) goes in the guide, not
+only in the Done note. Work left over goes into **MC-22**, never dropped.
+
+### Survey (2026-12-11, static; MC-01 confirms it in the running app)
+
+Paths are relative to `netcontrol/static/frontend/src/`.
+
+- No shared device link: `/devices/${id}` is written by hand in
+  `pages/Monitoring/AlertDetail.tsx`, `DevicesTab.tsx`, `PathHopsTable.tsx`,
+  `QosTopDropsPanel.tsx`, `pages/Dashboard/AvailabilityPanel.tsx`,
+  `DevicesPanel.tsx`, `TopDevicesPanel.tsx` and
+  `components/AlertCorrelationLists.tsx`.
+- A device is named with no link to its page in `pages/Monitoring/`
+  `AvailabilityTab.tsx`, `CapacityTab.tsx`, `EventsTab.tsx`,
+  `PathTestsTab.tsx`, `ProbesTab.tsx`, `RouteSnapshotsModal.tsx`,
+  `RulesTab.tsx`, `SlaTab.tsx`, `SlaTargetsTab.tsx`, `SuppressionsTab.tsx`
+  and in `pages/Dashboard/` `BackupStatusPanel.tsx`,
+  `BandwidthTrendPanel.tsx`, `DashboardViewer.tsx`, `Panel.tsx`. The alert
+  rows of `pages/Monitoring/AlertsTab.tsx` and
+  `pages/Dashboard/AlertsSection.tsx` open the alert, not the device.
+- Details open as six unlike modals held in component state, so none can be
+  linked to: `AccessPointHistoryModal`, `CertificateDetailModal`,
+  `ProbeResultsModal`, `PathTestDetailModal`, `ServiceDetailModal`,
+  `TopologyEntityMetricsModal`.
+- The device page (`pages/DeviceDetail/DeviceDetail.tsx`) has twelve tabs, the
+  tab is not in the URL, open alerts load only on its Alerts tab, and nothing
+  above the tabs says why the device is flagged.
+- Monitoring has 7 tabs and 21 sub-tabs (`Monitoring.tsx` `TABS`,
+  `monitoringTabs.ts`, `configureTabs.ts`, `serviceMonitoring.ts`), and
+  Availability adds a third row (`AVAILABILITY_TABLE_VIEWS` in `helpers.ts`).
+- An alert with no inventory host (a probe, a path test, a vendor feed) is not
+  in the Alerts list: `monitoring_alerts.host_id` is NOT NULL (see **Network
+  path testing** and **Synthetic monitoring probes** above).
+- The numbers of the Devices summary strip (IF Down, VPN Down, Open Alerts)
+  open nothing.
+
+### Rules
+
+1. **One click to the device.** Wherever an inventory device is named (a row,
+   a tile, a list item, a legend, a modal) its name links to its device page,
+   through the one shared component.
+2. **Say why.** A row that is listed because something is wrong carries one
+   plain line: what was measured, against what, since when, and what raised
+   it. A status badge alone is not a reason. The server supplies the facts and
+   one frontend module writes the line.
+3. **The device page answers first.** It opens with the device's state and
+   every open reason it is flagged, each a link to the alert, interface,
+   certificate, SLA target, probe or service behind it; "Nothing open" when
+   clean.
+4. **Everything has a detail.** A monitored thing that is not an inventory
+   device (an access point, an integration entity, a probe, a path test, a
+   service, a certificate) opens one kind of detail view with the same parts:
+   state, why, history, related alerts and the inventory device it belongs
+   to. The view has a URL.
+5. **Counts open what they count.** A number in a summary strip or a tile
+   links to the list filtered to those rows.
+6. **Fewer tabs.** A tab that only shows more about a row of another tab
+   becomes that row's detail. Views of one kind of thing differ by a filter,
+   not a tab. No third tab row. An old URL redirects to where its content
+   went, query and hash kept (`MOVED_MONITORING_PATHS`).
+7. **Back works.** Filter, sort and page live in the URL, so Back from a
+   detail returns to the same list.
+8. **Keyboard and names.** A clickable row works from the keyboard
+   (`lib/clickable.ts`) and a link's text names its target.
+9. **Nothing lost, nothing opened up.** No function is removed without a new
+   home. A new or changed route has the authorization of the routes it reads
+   beside (the per-group host scope too). The vendor parity standard
+   (`AGENTS.md`) holds for integration entities.
+
+### Target layout
+
+Decided 2026-12-11. A mission that finds a reason against a step writes it in
+the guide and takes the nearest step that keeps the rules.
+
+| Where | Today | Target |
+|-------|-------|--------|
+| Monitoring > Devices | Devices, Wireless, Certificates | unchanged |
+| Monitoring > Alerts | Alerts, Vendor alerts | one list, no sub-tab row: device, probe, path test and vendor alerts and the check findings by the Source filter; feed settings under Configure |
+| Monitoring > Events | Syslog & traps, Security (IDS) | unchanged |
+| Monitoring > Availability & SLA | Devices, Integrations, SLA, each with Current state / Outages / State changes | Devices, Integrations, SLA; no third row: the state table with the period's outages under it, and a row opens that device's or entity's outages and state changes |
+| Monitoring > Services | Services, Probes, Path tests | unchanged |
+| Monitoring > Capacity | one view | unchanged |
+| Monitoring > Configure | 8 sub-tabs | 5: Rules (metric, syslog and trap rules by a Kind filter), Suppressions, SLA Targets, OID Profiles, Graphs (templates, host templates, trees) |
+| Device page | 12 tabs | 7: Overview, Interfaces (errors and QoS per interface), Routes, Flow, Timeline (alerts, syslog, changes, up / down in one list by kind), Compliance, Hardware (certificates with it) |
+
+### Items
+
+- [x] **MC-01 [hard]: Guide and surface map** - write
+  `agent-index/frontend/monitoring-ux.md` (under the guide byte limit of
+  `tools/check_rules.py`): the rules and target layout above, and a surface
+  map with one row per place a device or monitored thing is listed in
+  `pages/Monitoring/`, `pages/Dashboard/`, `pages/DeviceDetail/`, the topology
+  details pane and Inventory: URL, component file, what a row is, what a click
+  opens today, the reason shown today, the gap, the MC item that closes it.
+  Confirm the survey in the running app (verify-plexus skill). Add the guide
+  to **Where to start** in `agent-index/README.md` and this backlog's name to
+  the work-todo-item skill triggers. A gap no item covers is added to the
+  item it belongs with. *Finish: every component file in those folders that
+  renders a host name, entity name or status badge has a row; the walk test
+  (walk-test-agent-index skill) routes "make a monitoring row clickable" to
+  the guide.* *Done 2026-12-11: guide with the rules, the target layout,
+  the survey confirmed on a seeded dev database (corrections under "Survey"
+  in the guide; the topology details pane from the code only, it opens from
+  a canvas click) and a surface map of 41 rows over 79 component files;
+  gaps added to MC-02, MC-03, MC-05, MC-06, MC-08, MC-11 and MC-15; Where to
+  start row, work-todo-item trigger, walk test task; files:
+  agent-index/frontend/monitoring-ux.md, agent-index/README.md,
+  .claude/skills/work-todo-item/SKILL.md,
+  .claude/skills/walk-test-agent-index/SKILL.md, TODO.md,
+  agent-index/generated/ (rebuilt).*
+- [x] **MC-02: One device link** - a shared `DeviceLink` component and a
+  `devicePath(hostId, tab?)` helper; the device page tab moves into the URL
+  (`/devices/:hostId/:tab?`, old links still open Overview); every hand-built
+  `/devices/${...}` in `src/` uses them; a `tools/check_rules.py` rule fails
+  on a new hand-built one; a device link's text is the device's name (not
+  "Host #<id>", as in `components/AlertCorrelationLists.tsx`). *Finish: the rule passes, vitest covers the helper,
+  the link and the tab URL, and Back from a device page returns to the list
+  it came from.* *Done 2026-12-11: `DeviceLink` and
+  `lib/devicePath.ts` (`devicePath`, `DEVICE_ROUTE`, `DEVICE_TABS`,
+  `deviceLabel`); the device page tab is the URL's (`/devices/<id>/<tab>`,
+  bare path = Overview, a tab change replaces the history entry, the Back
+  button goes back when opened from the app); all 27 hand-built links in
+  `src/` replaced, device names also linked in Alerts, Availability and the
+  SLA detail modal; correlated alerts carry `hostname` (no more "Host #");
+  `check_rules.py` rule `device-link` (with `//` pragmas); files:
+  netcontrol/static/frontend/src/lib/devicePath.ts (+test),
+  src/components/DeviceLink.tsx (+test), src/pages/DeviceDetail/DeviceDetail.tsx
+  (+test), src/App.tsx, src/api/deployments.ts,
+  src/components/AlertCorrelationLists.tsx, ChangeManagement/ChangeLogTab.tsx,
+  Circuits/CircuitsTab.tsx, Dashboard/{AvailabilityPanel,DevicesPanel,TopDevicesPanel}.tsx,
+  Dcim/{CablesTab,RacksTab}.tsx, DeviceDetail/HostDependencies.tsx,
+  Hardware/{ChangesTab,ComponentsTab,parts}.tsx, Inventory/HostPanel.tsx,
+  Monitoring/{AlertDetail,AlertsTab,AvailabilityTab,DevicesTab,PathHopsTable,QosTopDropsPanel,SlaTab}.tsx,
+  NetworkTools/TrafficAnalysis.tsx, Software/LifecycleTab.tsx,
+  Virtualization/ClustersTab.tsx; netcontrol/neighbor_alerts.py,
+  routes/db/monitoring.py, tests/test_down_root_cause.py,
+  tools/check_rules.py, tests/test_check_rules.py,
+  agent-index/frontend/monitoring-ux.md, agent-index/frontend/shared-ui.md,
+  TODO.md, agent-index/generated/ (rebuilt).*
+- [x] **MC-03 [hard]: Health reasons on the server** - one module that
+  answers "what is the state of this host and why": the open reasons in order
+  of severity (host down as root cause or unreachable behind which host, open
+  alerts with their measured value, threshold, rule and start, critical
+  interfaces down, SLA targets missed, certificates expiring, failing probes
+  and services the host is a member of, a UPS or NAS vendor state in fault),
+  with suppression and maintenance state. `GET /api/monitoring/hosts/{host_id}/health` returns it; the list
+  routes (`GET /api/monitoring/polls`, `GET /api/dashboard`) carry per host
+  the state, the top reason and the open alert count without a query per
+  host. Reuse `netcontrol/host_reachability.py` and
+  `netcontrol/routes/topology_monitoring.py` (the status overlay's aggregate)
+  so there is one copy. Each alert in `GET /api/monitoring/alerts` carries the
+  facts of its reason line. *Finish: pytest covers every reason kind, a clean
+  host, the per-group host scope (a user sees no reason of a host outside
+  their groups) and the query count of the list routes; add-api-endpoint and
+  add-monitoring-metric-or-alert skills followed.*
+  *Done 2026-12-11: `netcontrol/host_health.py` answers state and reasons
+  (reachability from `annotate_host_reachability`, suppression, maintenance
+  and alert counts from `topology_monitoring`; vendor faults from the
+  vendors' own alert checks), every reason one shape, an alert of a thing
+  merged into its reason; `GET /api/monitoring/hosts/{host_id}/health`;
+  `health` summary on the polls and Dashboard rows (fixed statement count,
+  tested); `reason` and `rule_name` on each alert. Shapes under Decisions in
+  `agent-index/frontend/monitoring-ux.md`. Files: `netcontrol/host_health.py`,
+  `routes/db/host_health.py`, `routes/database.py`, `routes/db/monitoring.py`,
+  `routes/db/vendor_status.py`, `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/services.py`, `netcontrol/routes/topology_monitoring.py`,
+  `netcontrol/app.py`, `tests/test_host_health.py`, `docs/monitoring.md`,
+  `docs/api-reference.md`, `agent-index/backend/monitoring.md`,
+  `agent-index/frontend/monitoring-ux.md`, `CHANGELOG.md`.*
+- [x] **MC-04: Device page health header** - above the tab bar of the device
+  page, on every tab: the state, then each open reason from MC-03 as one line
+  and a link (alert detail, the interface, the certificate, the SLA target,
+  the probe or service), the suppression or maintenance window in force, and
+  "Nothing open" when clean. One module (`lib/`) turns the server's reason
+  facts into the line; `pages/Monitoring/alertOrigin.ts` joins it or is
+  reused, not copied. *Finish: vitest covers each reason kind, the clean
+  state and a device the user may not read; the header is on the verify-plexus
+  device page journey with a screenshot.*
+  *Done 2026-12-11: the device page opens, on every tab, with a health header (state badge, open alert count, one line and link per reason, suppression and maintenance in force, "Nothing open"); `lib/healthReason.ts` writes every reason line and link, and `alertOrigin.ts` now sorts alerts through its `alertOriginKind`; files: `netcontrol/static/frontend/src/lib/healthReason.ts`, `lib/healthReason.test.ts`, `pages/DeviceDetail/DeviceHealthHeader.tsx`, `DeviceHealthHeader.test.tsx`, `DeviceDetail.tsx`, `DeviceDetail.test.tsx`, `pages/Monitoring/alertOrigin.ts`, `pages/Monitoring/helpers.ts`, `api/monitoring.ts`, `api/deviceDetail.ts`, `.claude/skills/verify-plexus/features/device-page.md`, `device-page.sql`, `features/README.md`, `agent-index/frontend/monitoring-ux.md`, `TODO.md`.*
+- [x] **MC-05 [hard]: Device page, 12 tabs to 7** - per the target layout:
+  interface errors and QoS become parts of an interface's row detail under
+  Interfaces; Alerts, Syslog and Changelog become one Timeline with a Kind
+  filter that also lists up / down changes; Certificates joins Hardware. Each
+  alert of the Timeline opens its alert page, and Correlate
+  (`AlertCorrelationModal`) moves there or onto it. Old tab names in a URL
+  land on the new home. *Finish: nothing the twelve tabs
+  showed is missing (list each old tab's parts and their new place in the
+  guide), vitest covers the Timeline merge and the redirects, the device page
+  journey is updated.*
+  *Done 2026-12-11: seven tabs (`DEVICE_TABS`); an interface name opens its
+  row detail (`?if=`: traffic, errors and events, QoS classes) and Errors and
+  QoS by interface sits under the tables; Timeline merges alerts (alert page
+  link, Correlate), syslog, changes and up / down (`?kind=`); certificates
+  under Hardware; old tab URLs land on their new home (`MOVED_DEVICE_TABS`),
+  query and hash kept; each old tab's parts and their place are in the
+  guide's Decisions; journey run (PASS). Files:
+  `lib/devicePath.ts`, `lib/devicePath.test.ts`, `lib/healthReason.ts`,
+  `lib/healthReason.test.ts`, `api/deviceDetail.ts`,
+  `components/DeviceLink.test.tsx`, `pages/DeviceDetail/DeviceDetail.tsx`,
+  `DeviceDetail.test.tsx`, `DeviceHealthHeader.test.tsx`, `TimelineTab.tsx`,
+  `TimelineTab.test.tsx`, `timeline.ts`, `timeline.test.ts`,
+  `InterfaceDetail.tsx`, `interfaceParts.ts`, `interfaceParts.test.ts`,
+  `InterfaceTab.tsx`, `InterfaceTab.test.tsx`, `ErrorTrendingTab.tsx`,
+  `QosTab.tsx`, `qos.ts`, `pages/Monitoring/CertificatesTab.tsx`,
+  `DeviceCertificates.tsx`, `certificates.ts` (under
+  `netcontrol/static/frontend/src/`); `docs/monitoring.md`,
+  `docs/certificate-monitoring.md`, `CHANGELOG.md`,
+  `agent-index/frontend/monitoring-ux.md`,
+  `.claude/skills/verify-plexus/features/device-page.md`.*
+- [x] **MC-06: Monitoring > Devices** - Devices: each device shows its state
+  with the top reason line and an open alert count that opens its alerts; the
+  whole card or row opens the device page; the poll History modal
+  (HostHistoryModal, also opened from the alert rows) becomes part of the
+  device page; the summary strip numbers open the filtered list; a "Problems only" filter in the URL. Wireless: an access
+  point's detail has a URL, says why it is down or busy and links its
+  controller's device page. Certificates: the detail has a URL, says why the
+  certificate is flagged and links its device. *Finish: vitest per view, rules
+  1, 2, 4, 5 and 7 hold on the three views.* *Done 2026-12-12: a device card
+  shows its health state, top reason line and open alert count (opens Alerts
+  `?host=`), the card and name open the device page, the strip counts open
+  the filtered list (`?down=if_down|vpn_down`) or Alerts, "Problems only"
+  (`?problems=1`, server `problems=true`); search, filters and page in the
+  URL (`useFilterOffsetParam`); the poll history moved to the device page's
+  Overview (`PollHistory.tsx`). Wireless: reason lines per AP, controller
+  linked, AP detail at `?ap=<id>` with why, controller device page and
+  alerts link; filters in the URL. Certificates: device linked, reason
+  lines, detail at `?cert=<key>` with why, device page and alerts link;
+  filter and search in the URL. Files: `netcontrol/routes/monitoring.py`,
+  `routes/db/monitoring.py`, `tests/test_host_health.py`,
+  `src/api/monitoring.ts`, `src/lib/useFilterOffset.ts` (+ test),
+  `src/pages/Monitoring/DevicesTab.tsx` (+ test), `devicesList.ts` (+ test),
+  `WirelessTab.tsx` (+ test), `AccessPointTable.tsx`,
+  `AccessPointHistoryModal.tsx`, `wireless.ts` (+ test),
+  `CertificatesTab.tsx` (+ test), `CertificateTable.tsx`,
+  `CertificateDetailModal.tsx`, `certificates.ts`,
+  `src/pages/DeviceDetail/DeviceDetail.tsx`, `PollHistory.tsx`,
+  `docs/monitoring.md`, `docs/certificate-monitoring.md`,
+  `docs/api-reference.md`, `CHANGELOG.md`,
+  `agent-index/frontend/monitoring-ux.md`.*
+- [x] **MC-07 [hard]: Alerts with no inventory host** - a migration lets
+  `monitoring_alerts` hold an alert whose subject is not an inventory host (a
+  subject kind, reference and name beside a nullable `host_id`); probes, path
+  tests and the vendor feeds raise and resolve through it and send recovery
+  notifications; every query, route, MCP tool and report that joins on
+  `host_id` still answers right; who may read a hostless alert is who may read
+  its subject today. Closes the two "not on the Alerts tab" notes under
+  **Network path testing** and **Synthetic monitoring probes**. *Finish:
+  add-db-table-or-query skill followed, the migration tested up from the
+  previous schema, pytest covers raise, resolve, recovery notice and
+  authorization for each subject kind, `agent-index/generated/impact/` callers
+  of `monitoring_alerts` checked one by one.*
+  *Done 2026-12-12: migration 0191 makes `monitoring_alerts.host_id` nullable and adds `subject_kind` (`probe`, `path_test`, `vendor_alert`), `subject_ref` and `subject_name`, a host-or-subject check (NOT VALID) and a subject index; `deliver_alert` takes the subject and always writes an alert row when given one (on the host, else hostless); probes, path tests, the vendor feeds and the Meraki feed pass it and resolve by dedup key whether or not there is a host; `resolve_monitoring_alerts` fires a new resolved hook for alerts with a subject, `notification_channels.on_alert_resolved` sends the recovery notice (RESOLVED title, PagerDuty `resolve`, webhook `monitoring.alert.resolved`). The 69 impact callers were checked one by one: the alert list, count, acknowledge-matching, summary open count and escalation now `LEFT JOIN hosts`; per-host readers (topology overlay, host health) skip NULL hosts; SLA, deployment correlation and the host-keyed readers stay host-only; detail, correlation, acknowledge and bulk acknowledge already 404 / skip a NULL host for scoped callers, so a hostless alert is for unrestricted callers only (the scope of probes, path tests and feed entries today); MCP `list_alerts` and ChatOps name the subject. Frontend: `host_id` nullable in `MonitoringAlert`/`DashboardAlert`, `alertSubjectName` (`lib/healthReason.ts`) names a hostless alert on Alerts, the alert page (no device buttons) and the Dashboard; a feed row's "Device alert" reads "Alert raised". Service alerts still go to the channels only (no subject kind yet), left to MC-22. Files: routes/database.py, routes/migrations/0191_hostless_alerts.py, routes/db/monitoring.py, routes/db/topology_overlay.py, routes/db/host_health.py, netcontrol/app.py, netcontrol/routes/topology_availability.py, netcontrol/routes/synthetic_probes.py, netcontrol/routes/path_tests.py, netcontrol/routes/vendor_alerts.py, netcontrol/routes/meraki_alerts.py, netcontrol/routes/notification_channels.py, netcontrol/mcp/tools/monitoring.py, netcontrol/chatops/commands.py, frontend src/api/monitoring.ts, src/api/dashboard.ts, src/lib/healthReason.ts (+ test), src/pages/Monitoring/AlertsTab.tsx, AlertDetail.tsx, alertFeed.ts, src/pages/Dashboard/AlertsSection.tsx, tests/test_hostless_alerts.py (new), tests/test_synthetic_probes.py, test_path_tests.py, test_cato_alerts.py, test_meraki_alerts.py, test_cloud_alerts.py, docs/monitoring.md, alert-notification-channels.md, path-tests.md, service-monitoring.md, cato-alerts.md, meraki-alerts.md, agent-index/frontend/monitoring-ux.md, CHANGELOG.md.*
+- [x] **MC-08 [hard]: One Alerts list, a complete alert page** - the Vendor
+  alerts sub-tab goes: its alerts and check findings are rows of the one list
+  under the Source filter, its feed settings and Run / Poll buttons move under
+  Configure, `/monitoring/alerts/vendor` redirects. Each row: severity, the
+  subject as a link (device or entity detail), the reason line, since when,
+  state. Each Right now row links to what it counts. The alert page adds what
+  is missing of: the measured value against the threshold over time, the
+  alert's own timeline (raised, notified on which channel, acknowledged,
+  cleared), the rule that raised it as a link, related alerts, and the
+  actions Suppress and Open device; Route history (`RouteSnapshotsModal`)
+  opens from the alert page. *Finish: vitest covers the list, the
+  redirect and each new part; the alerts journey is updated.*
+  *Done 2026-12-12: Alerts is one list with no sub-tab row; `/monitoring/alerts/vendor` redirects to it (`MOVED_MONITORING_PATHS`). The Source filter (`ALERT_SOURCE_FILTERS`) adds Devices, Probes, Path tests and the two Cato checks to the integrations (server: `_alerts_where` `device`, `probe`, `path_test` by subject kind, `cato-egress`, `cato-shared-hosts` by alert type, so list, count and acknowledge-matching agree); a vendor feed or check Source adds its own entries under the list (`AlertSourceEntriesPanel`: the old feed panels, entry subject linked to its matched device, and the check findings). Feed settings with Poll Now and the checks' Run Check are under Configure > Alert Feeds (`AlertFeedsTab`; the settings stay under Topology > Sources and Cloud Visibility too). Each row: severity and state badges, subject link (`DeviceLink`, or `alertSubjectLink` to the probe / path test list or the feed's Source), the reason line (`reasonLine`), "Since", the rule as a link (`?rule=<id>` opens its editor in Alert Rules). Right now's device rows open the Devices list filtered (`?problems=1`, `?down=if_down`). The alert page adds Value over time (stored samples of the metric, threshold line, raised / acknowledged / cleared marks; `alertDetailParts.ts`), a Timeline (raised, each channel notice delivered or given up, escalated, last seen, acknowledged, cleared, recovery; new table `monitoring_alert_notifications`, migration 0192, written by the channel loop, returned as `notifications` by `GET /api/monitoring/alerts/{id}`), Suppress (the suppression form on the device and metric), Route history (route churn), Open <subject> for an alert with no device; Related was already there. Files: routes/database.py, routes/migrations/0192_alert_notifications.py (new), routes/db/monitoring.py, netcontrol/routes/notification_channels.py, netcontrol/routes/monitoring.py, tests/test_alert_one_list.py (new), frontend src/App.tsx, src/api/monitoring.ts, src/lib/breadcrumbs.ts (+ test), src/lib/pageLoaders.ts, src/components/navVisibility.test.ts, src/pages/Dashboard/criticalIssues.ts (+ test), src/pages/Monitoring/AlertViewsTab.tsx, AlertsTab.tsx (+ test), AlertDetail.tsx (+ test), alertDetailParts.ts (+ test, new), AlertSourceEntriesPanel.tsx (new), AlertFeedsTab.tsx (+ test, new), AlertFeedPanel.tsx (+ test), alertFeed.ts (+ test), MerakiAlertsPanel.tsx, VendorAlertsPanel.tsx, CatoCheckPanel.tsx, CatoEgressPanel.tsx, CatoSharedHostPanel.tsx, ConfigureTab.tsx, configureTabs.ts, RulesTab.tsx (+ test), closedModals.test.tsx, SuppressionsTab.tsx, helpers.ts, monitoringTabs.ts, monitoringRoutes.test.tsx, MonitoringSubTabs.test.tsx, Monitoring.tsx, vendorAlertFeeds.ts; removed VendorAlertsTab.tsx, CatoAlertsPanel.tsx; docs/monitoring.md, cato-alerts.md, cloud-alerts.md, meraki-alerts.md, path-trace.md, agent-index/frontend/monitoring-ux.md, overview.md, conventions.md, .claude/skills/verify-plexus/features/alerts-and-alert-detail.md, monitoring-tabs.md, integration-mutes.md, CHANGELOG.md.*
+- [x] **MC-09 [hard]: Check, partway** - run every CI step that covers the
+  files MC-01 to MC-08 changed (their Done notes list them), as
+  `.github/workflows/ci.yml` runs them; fix failures at the root; rebuild the
+  index; re-read the guide against the code. No new feature. *Finish: each
+  step's result is in the Done note, with the steps that could not run here
+  named.*
+  *Done 2026-12-12: build-test: `ruff check .` pass; `ruff format --check` on the 32 backend files pass; `mypy netcontrol templates` pass; update check (`tools/upgrade_check.py --from-ref HEAD`, migrations 0191 and 0192) pass; wiki check pass; agent index rebuilt; pytest (CI's console script, -n 4, scratch Postgres 16) on the 53 files `verify.py` plans for the backend files: 1340 passed, 1 failed, `test_check_rules.py::test_repository_follows_the_rules`, from two doc sizes: the guide (fixed, it is under 20480 bytes again, with 25 to spare: the next item that adds to it trims first) and `.claude/skills/add-compliance-rule-or-profile/SKILL.md` (3311 of 3072 bytes, an uncommitted edit outside this backlog, left to its owner; `check_rules.py` fails on it alone); bandit: one Medium (B104) in `netcontrol/compliance_checks.py`, an untracked file outside this backlog, left to its owner. frontend: `npm run lint` pass (one old warning, `Inventory.tsx`); `npm run typecheck` pass; `vitest related` on the 77 frontend files: 72 files, 574 tests pass. secret-scan: gitleaks on copies of the changed files: no leaks. Guide re-read against the code: every file, constant and function it names exists, tab counts match; one line fixed (the device tabs come from `DEVICE_TABS` in `lib/devicePath.ts`). Not run here, left to CI: the full suite with the coverage gate and `coverage_gate.py`, `npm run build`, `npm run audit:gate`, pip-audit and SBOM, the lock, compose, shellcheck and systemd checks (no file of theirs changed), gitleaks over git history. Files: agent-index/frontend/monitoring-ux.md, TODO.md.*
+- [x] **MC-10: Monitoring > Events** - Syslog & traps and Security (IDS): the
+  device of an event links to its page; a sender that is not in the inventory
+  says so; an event that raised an alert links to it and names the rule; an
+  event row opens the full message with its decoded fields. *Finish: vitest
+  per view, rules 1, 2 and 7 hold.*
+  *Done 2026-12-12: the sender (Syslog & traps) and the device (Security)
+  link to the device page through `DeviceLink`, else show a "Not in
+  inventory" badge; an Alert column links the alert the event raised or
+  counted on, named with its rule (`Alert #<id>: <rule>`), found again by
+  `netcontrol/event_alerts.py` (rule match and dedup key, alert open when
+  the event arrived); a row (keyboard too) opens `?event=<id>`: the full
+  message, facility, transport, decoded tag / program / text or trap name,
+  OID and varbinds, and the rules it raises or clears (new
+  `GET /api/metrics/events/{id}`, host scope; a trap's raw datagram is never
+  returned); a Security row opens every field. Filters, search and page live
+  in the URL; Configure > Syslog Rules' unknown senders link to their
+  messages. Files: netcontrol/event_alerts.py,
+  netcontrol/routes/metrics_engine.py, netcontrol/routes/security_events.py,
+  routes/db/syslog_rules.py, tests/test_event_alerts.py,
+  tests/test_opnsense_ids_alerts.py, api/monitoring.ts,
+  api/securityEvents.ts, pages/Monitoring/EventsTab.tsx, EventDetailModal.tsx,
+  EventParts.tsx, SecurityTab.tsx, SecurityEventDetailModal.tsx,
+  SyslogActivitySection.tsx, events.ts, securityEvents.ts, EventsTab.test.tsx,
+  SecurityTab.test.tsx, events.test.ts, docs/monitoring.md,
+  docs/api-reference.md, agent-index/frontend/monitoring-ux.md.*
+- [x] **MC-11 [hard]: Monitoring > Availability & SLA** - no third tab row
+  (target layout). Devices: the device links to its page; a row opens its
+  outages and state changes for the period. Integrations: an entity opens one
+  detail view with a URL: state, why (the vendor's reported status and
+  reason, the root cause entity), outages, state changes, measurements, mute
+  state, related alerts and the matched inventory device; every provider the
+  panel lists gets the same view (vendor parity). SLA: a missed target says
+  by how much against which target and links the outages that caused it; the
+  SLA host detail (SlaHostDetailModal) gets a URL or joins the device page.
+  Old `?view=` or tab links land right. *Finish: vitest covers the merged
+  page, the entity view for at least three providers and the SLA reason;
+  the monitoring-tabs journey is updated.* *Done 2026-12-12: Devices and Integrations are one page each (state
+  table, then "Outages in the last N days"; no table tabs, an old `?view=`
+  lands there), period in `?days=`, Devices' group in `?group=`. A device
+  row opens `?host=<id>` (its outages and state changes, links to its
+  device page and SLA detail); an integration row or outage name opens the
+  entity view `?entity=<provider>:<org>:<type>:<id>`, one for every
+  provider: state, why (vendor status, root cause it is down behind, not
+  collected, SLA), reported status, matched inventory device, uptime, mute
+  with Mute / Unmute, SLA targets with the miss line, outages, state
+  changes, measurements (was the Measurements modal) and related alerts.
+  New `GET /api/availability/topology/entity`; summary entities carry
+  `behind`; `get_monitoring_alerts(dedup_key=)`. SLA: no Trends tab row
+  (its daily charts are in the device's SLA detail), a row opens
+  `?host=<id>`, its name the device page, a missed target says by how much
+  against which target and window (`slaMiss.ts`) and an uptime target
+  links its outages; `reasonLink` opens the SLA detail. The cross-entity
+  State changes table is per device / entity now. Files:
+  routes/db/topology_availability.py, routes/db/monitoring.py,
+  netcontrol/routes/monitoring.py, tests/test_topology_availability.py,
+  frontend src/api/monitoring.ts, api/monitoringTopologyMutes.test.ts,
+  lib/healthReason.ts (+ test), pages/Monitoring/AvailabilityTab.tsx
+  (+ test, new), AvailabilityHostDetail.tsx (new),
+  AvailabilityPeriodSelect.tsx, TopologyAvailabilityPanel.tsx (+ test),
+  TopologyEntitiesView.tsx (+ test), TopologyEntitiesTable.tsx,
+  TopologyOutagesTable.tsx (+ test), TopologyEntityDetail.tsx (+ test,
+  new), TopologyEntityMeasurements.tsx (new), useEntityMute.ts (new),
+  topologyEntities.ts (+ test), slaMiss.ts (+ test, new), SlaTab.tsx
+  (+ test), helpers.ts; removed TopologyEntityMetricsModal.tsx;
+  docs/monitoring.md, sla-monitoring.md, meraki-topology.md,
+  opnsense-topology.md, api-reference.md, CHANGELOG.md,
+  .claude/skills/verify-plexus/features/monitoring-tabs.md,
+  integration-mutes.md, agent-index/frontend/monitoring-ux.md, TODO.md.*
+- [x] **MC-12: Monitoring > Services** - Services, Probes, Path tests: each
+  detail has a URL; a service says which member or redundancy group brought
+  it down and links each member; a probe or path test says why it failed (the
+  last error, the hop) and links its inventory device and its alerts in the
+  one Alerts list. *Finish: vitest per view, rules 1, 2, 4 and 7 hold.*
+  *Done 2026-12-12: each detail is a parameter of its list (`?service=`,
+  `?probe=`, `?path_test=`, `lib/serviceMonitoringPaths.ts`, opened by
+  `useDetailParam`; a gone id says "not found"); the services list keeps
+  `?days=`. Rows and details carry the why (`serviceCauses` /
+  `serviceReasonLine`, `probeReasonLine`, `pathTestReasonLine` with the
+  farthest hop that answered); members, probe and path test hosts and the
+  last answering hop link their device; details link their alerts in the
+  Alerts list by Source and name (`subjectAlertsLink`). `reasonLink` and
+  `alertSubjectLink` open the details. Frontend only. Files: frontend src
+  lib/serviceMonitoringPaths.ts (+ test, new), lib/useLinkedParam.ts,
+  lib/healthReason.ts (+ test), pages/Monitoring/ServiceListTab.tsx
+  (+ test), ServiceDetailModal.tsx, ServiceMonitoringParts.tsx,
+  ProbesTab.tsx (+ test), ProbeResultsModal.tsx, PathTestsTab.tsx
+  (+ test), PathTestDetailModal.tsx, services.ts (+ test), probes.ts
+  (+ test), pathTests.ts (+ test), serviceMonitoring.ts (+ test),
+  helpers.ts, AlertsTab.test.tsx, AlertDetail.test.tsx;
+  docs/service-monitoring.md, path-tests.md, CHANGELOG.md,
+  agent-index/frontend/monitoring-ux.md, shared-ui.md, TODO.md.*
+- [x] **MC-13: Monitoring > Capacity** - the capacity table, DHCP pools and
+  QoS top drops: each device links to its page; each row says why it is
+  listed (the threshold, the projection date, the level) and opens the chart
+  of that metric on the device page or the pool's history by URL. *Finish:
+  vitest per panel, rules 1, 2 and 5 hold.*
+  *Done 2026-12-12: threshold estimates link the device, say why
+  (`capacityReasonLine`) and open the metric chart on Overview `?metric=`;
+  DHCP pools link the device, say why (`dhcpPoolReason`), history
+  `?pool=<id>`; QoS top drops say why (`qosDropReason`) and open the
+  interface detail; Capacity and pool filters in the URL. Rule 5: no count
+  tile on the page (the level counts sit in the filter's options). Files:
+  netcontrol/static/frontend/src/pages/Monitoring/CapacityTab.tsx (+ test),
+  capacity.ts (+ test), DhcpPoolsPanel.tsx (+ test), dhcpPools.ts
+  (+ test), QosTopDropsPanel.tsx (+ test); pages/DeviceDetail/DeviceDetail.tsx
+  (+ test), qos.ts (+ test); lib/devicePath.ts; docs/monitoring.md,
+  CHANGELOG.md, agent-index/frontend/monitoring-ux.md, TODO.md.*
+- [x] **MC-14 [hard]: Monitoring > Configure, 8 sub-tabs to 5** - per the
+  target layout: Rules lists metric, syslog and trap rules with a Kind
+  filter; Graphs holds templates, host templates and trees; the alert feed
+  settings moved by MC-08 sit here. Each rule shows how many open alerts it
+  raised, as a link to the Alerts list filtered to it; a rule, suppression or
+  SLA target scoped to one host links that host. Old paths redirect
+  (`MOVED_MONITORING_PATHS`, `configureTabs.ts`), gates unchanged
+  (`agent-index/generated/feature-keys/`). *Finish: vitest covers the gating
+  of every sub-tab for a user with and without each feature, the redirects
+  and the Kind filter; the monitoring-tabs journey is updated.*
+  *Done 2026-12-12: Configure has five sub-tabs: Rules (metric, syslog and
+  trap rules and the vendor alert feeds as sections, `?kind=` filter; the
+  feeds are a fourth Kind rather than a sixth sub-tab), Suppressions, SLA
+  Targets, OID Profiles, Graphs (templates, host templates, trees as
+  sections); each rule shows its unacknowledged alerts as "N open", a link
+  to Alerts `?rule=<id>` or `?metric=` (new `rule_id` filter on the list,
+  its total and acknowledge-matching; new `GET
+  /api/monitoring/alert-counts/by-rule`, object scope); a one-device scope
+  of a rule, suppression or SLA target links the device (`ScopeLabel`); the
+  five old paths redirect through `MOVED_MONITORING_PATHS` (a `to` with a
+  query or hash merges, `lib/redirectTarget.ts`); gates unchanged
+  (`monitoring`, Graphs `graph-templates`). Files: routes/db/monitoring.py,
+  netcontrol/routes/monitoring.py, tests/test_monitoring_list_paging.py;
+  under netcontrol/static/frontend/src/: api/monitoring.ts, App.tsx,
+  components/PathRedirect.tsx, components/navVisibility.test.ts,
+  lib/redirectTarget.ts (+ test), pages/Monitoring/configureTabs.ts,
+  monitoringTabs.ts, ConfigureTab.tsx (+ test), ConfigureRulesTab.tsx,
+  GraphsTab.tsx, RuleAlertCount.tsx, ruleAlerts.ts (+ test),
+  ScopeLabel.tsx, RulesTab.tsx (+ test), SyslogRulesTab.tsx,
+  TrapRulesSection.tsx, SuppressionsTab.tsx, SlaTargetsTab.tsx,
+  AlertsTab.tsx (+ test), helpers.ts, AlertFeedsTab.tsx (+ test),
+  Monitoring.tsx, MonitoringSubTabs.test.tsx, monitoringRoutes.test.tsx,
+  closedModals.test.tsx, AlertDetail.tsx (+ test), alertOrigin.ts, and
+  comments in AlertFeedPanel, AlertViewsTab, CatoCheckPanel,
+  MerakiAlertsPanel, VendorAlertsPanel, vendorAlertFeeds, syslogRules,
+  SyslogActivitySection, Settings/EventReceiversTab.tsx; docs/monitoring.md,
+  docs/api-reference.md, docs/syslog-rules.md, docs/snmp-traps.md,
+  docs/cato-alerts.md, docs/cloud-alerts.md, docs/path-trace.md,
+  CHANGELOG.md, agent-index/frontend/monitoring-ux.md,
+  .claude/skills/verify-plexus/features/monitoring-tabs.md,
+  alerts-and-alert-detail.md, TODO.md.*
+- [x] **MC-15: Dashboard and the other pages** - every device named on the
+  Dashboard (alerts, backups, bandwidth, events feed, custom dashboard
+  panels, Needs attention) links to its page and every Needs attention row
+  says why and opens the detail; the integration problem rows of the Alerts
+  card open the entity view of MC-11; the topology details pane and status
+  overlay, and the Inventory status badge, open the device page health
+  header or the alert. add-dashboard-panel skill. *Finish: vitest per panel,
+  rules 1, 2 and 5 hold outside Monitoring.*
+  *Done 2026-12-12: Needs attention / Right now rows list items that each
+  open their detail (device page, interface, alert, entity view) and say
+  why (`IssueItem`, `issueReason`, `deviceWhy`); Active Alerts links the
+  device and the entity view; Backup Status, Recent Events (`GET
+  /api/annotations` adds `host_id`, `hostname`), Busiest Interfaces and
+  custom panels link their hosts; the Devices table and Top CPU / Memory say
+  why; topology pane title and Status, link ends and ports, and the
+  overlay's down mark open the device page (or entity view; the pill still
+  opens the alerts); the Inventory host panel shows the health badge and
+  top reason; files: netcontrol/static/frontend/src/api/dashboard.ts,
+  src/components/IssueList.tsx,
+  src/pages/Dashboard/{criticalIssues,availability,deviceReason,helpers}.ts,
+  Dashboard/{AlertsSection,BackupStatusPanel,BandwidthTrendPanel,Dashboard,DevicesPanel,EventsFeedPanel,Panel,TopDevicesPanel}.tsx,
+  Dashboard/{criticalIssues,helpers}.test.ts,
+  Dashboard/{AlertsSection,panelLinks}.test.tsx,
+  Monitoring/AlertsRightNow.test.tsx,
+  Topology/{NodeDetails,EdgeDetails,HostDataTabs,MonitoringSummary}.tsx,
+  Topology/monitoringOverlay.ts (+test), Topology/{MonitoringSummary,NodeDetails}.test.tsx,
+  Inventory/HostPanel.tsx (+test); netcontrol/static/css/style.css;
+  routes/db/metrics.py, netcontrol/routes/dashboards.py,
+  tests/test_dashboard_panels.py, Dashboard/deviceReason.test.ts; docs/dashboard.md,
+  docs/meraki-topology.md, docs/core-concepts.md, CHANGELOG.md,
+  agent-index/frontend/monitoring-ux.md, agent-index/frontend/shared-ui.md,
+  TODO.md, agent-index/generated/ (rebuilt).*
+- [x] **MC-16 [hard]: Alerts that are true** - an alert still listed must
+  still be wrong: work **Alert lifecycle follow-ups (2026-11-30)** above
+  (baseline deviation alerts and the SLA alerts of API-collected entities
+  resolve; one copy of the resolve statement and of `_counter_delta`), and the
+  SLA retention row of `agent-index/known-issues.md` (topology availability
+  pruned after 30 days against 400 for hosts). *Finish: pytest for each fix,
+  the known-issues row deleted, the follow-ups item ticked or narrowed to what
+  is left.*
+  *Done 2026-12-12: baseline deviation alerts resolve back in band
+  (`baseline_reading`: no baseline resolves nothing) and use the rule cooldown
+  and hold; SLA alerts of integration entities resolve when met
+  (`topology_sla._resolve_met`, `SLA_MET_RESOLVED_BY`); one resolve statement
+  (`_resolve_alerts_where` in `routes/db/monitoring.py`, used by rule, stale
+  and security event resolves); one `_counter_delta` (`metrics_engine`);
+  topology transitions kept for `sla_retention_days`, known-issues row
+  deleted; follow-ups item narrowed. Files:
+  netcontrol/routes/baseline_alerting.py, netcontrol/routes/topology_sla.py,
+  netcontrol/routes/topology.py, netcontrol/routes/monitoring.py,
+  routes/db/monitoring.py, routes/db/security_events.py,
+  routes/db/topology_availability.py, tests/test_alert_lifecycle.py,
+  tests/test_topology_availability.py, tests/test_retention_latest_rows.py,
+  docs/monitoring.md, docs/sla-monitoring.md, docs/meraki-topology.md,
+  CHANGELOG.md, agent-index/known-issues.md, TODO.md, agent-index/generated/
+  (rebuilt).*
+- [x] **MC-17: What to check** - a server-side catalog with, per alert type
+  and built-in rule, a plain description, the likely causes and what to check
+  next, with the device page tab that shows it; shown on the alert page and
+  in the device page health header, returned by the alert routes and the MCP
+  alert tools. Every alert type has an entry (a test fails on a new type
+  without one); integration and vendor alert types included. *Finish: the
+  coverage test passes, vitest covers the alert page part.*
+  *Done 2026-12-12: catalog `netcontrol/alert_guidance.py` (28 alert types,
+  32 built-in syslog / trap rule keys, 15 built-in poll metrics, the health
+  reason kinds; each with description, causes, checks and device tab);
+  `guidance` on the alert detail and each host health reason,
+  `guidance_key` on the alert list, `GET /api/monitoring/alert-guidance`,
+  MCP `list_alerts` `guidance_key` and `what_to_check`; What to check card
+  on the alert page, a disclosure per reason in the health header;
+  `tests/test_alert_guidance.py` scans the source and fails on an alert type
+  without an entry. Meraki and vendor feed conditions (open vocabularies)
+  share their type's entry. Files: netcontrol/alert_guidance.py,
+  netcontrol/host_health.py, netcontrol/routes/monitoring.py,
+  netcontrol/mcp/tools/monitoring.py, src/api/monitoring.ts,
+  src/pages/Monitoring/WhatToCheck.tsx, src/pages/Monitoring/guidanceLink.ts,
+  src/pages/Monitoring/AlertDetail.tsx (+ test),
+  src/pages/DeviceDetail/DeviceHealthHeader.tsx (+ test),
+  tests/test_alert_guidance.py, tests/test_host_health.py,
+  tests/test_mcp_tools_monitoring_topology.py, docs/monitoring.md,
+  docs/api-reference.md, agent-index/frontend/monitoring-ux.md.*
+- [x] **MC-18 [hard]: The rules as tests** - one table-driven vitest suite
+  that renders every surface of the guide's map with invented data and
+  asserts rules 1, 2, 5 and 8 (each device name is a link to its page, each
+  problem row has a reason line, each count is a link, each clickable row
+  takes Enter); a `tools/check_rules.py` or vitest check that a new component
+  under `pages/Monitoring/` naming a device is in the suite. *Finish: the
+  suite fails when a link or reason is removed from any surface (prove it on
+  two), and passes.*
+  *Done 2026-12-12: `monitoringRules.test.tsx` renders 18 surfaces (each
+  Monitoring component naming a device, with its row detail; the Dashboard
+  rings, group health and Needs attention; the device page header,
+  dependencies and Timeline; not the feed settings, syslog activity and
+  Cato check panels, which name no inventory device) from one `SURFACES` table and checks rules 1, 2, 5 (links and
+  count tiles) and 8 (a `clickableProps` spy fires Enter on every row); a
+  component under `pages/Monitoring/` naming a device in no row fails it.
+  Proved: unlinking SlaTab's device and dropping CertificateTable's reason
+  each fail it. Files: `netcontrol/static/frontend/src/pages/Monitoring/monitoringRules.test.tsx`,
+  `agent-index/frontend/monitoring-ux.md`, `TODO.md`.*
+- [x] **MC-19 [hard]: Seen working** - with the verify-plexus skill, on a
+  scratch database with seeded hosts and alerts: from every surface of the
+  map, click a device or thing, land on its detail, read why; every moved tab
+  and old URL; keyboard only on two surfaces; a read-only user and a user
+  scoped to one group. Keep the screenshots; add or update the journeys in
+  `.claude/skills/verify-plexus/features/`. *Finish: one journey per
+  Monitoring tab, the Dashboard and the device page passes; a defect found is
+  fixed or filed in `agent-index/known-issues.md`.*
+  *Done 2026-12-12: eleven journeys pass on a scratch database (one per
+  Monitoring tab, the Dashboard, keyboard only on Devices, Events, Security
+  and Availability, every old URL and moved tab, a read-only user and a
+  one-group user), plus device-page.md and monitoring-tabs.md; screenshots
+  kept under the system temp `plexus-verify` folder. Fixed: Escape in the
+  Events and Security details with focus on a link (`stopActivationKey`),
+  the Availability state read from the inventory status
+  (`get_availability_summary`), a probe alert on a device not opening its
+  probe (`alertCheckLink`), "Failed to load poll history: 404" for another
+  group's device (`isNotAvailable`). Filed: write controls shown without
+  `monitoring.write`. Files: `routes/db/metrics.py`,
+  `tests/test_metrics_set_based_queries.py`, frontend `src/api/client.ts`,
+  `src/api/client.test.ts`, `src/pages/Monitoring/helpers.ts`,
+  `AlertsTab.tsx`, `AlertsTab.test.tsx`, `AlertDetail.tsx`, `EventParts.tsx`,
+  `events.ts`, `events.test.ts`, `src/pages/DeviceDetail/PollHistory.tsx`,
+  `DeviceHealthHeader.tsx`; `.claude/skills/verify-plexus/features/`
+  `monitoring-drilldown.md`, `monitoring-drilldown.sql`,
+  `monitoring-drilldown-seed.py`, `README.md`;
+  `agent-index/frontend/monitoring-ux.md`, `agent-index/known-issues.md`,
+  `CHANGELOG.md`.*
+- [x] **MC-20 [hard]: Review** - review the whole change of MC-01 to MC-19:
+  the authorization of every new or changed route against
+  `agent-index/generated/api-routes/` (fix-security-finding skill; finding
+  details stay out of this repository), the query cost of the list routes
+  (fix-performance-issue skill), reuse (one copy of each helper), loading,
+  empty and error states of every new view (change-existing-ui skill).
+  *Finish: each finding fixed with a test, or filed in
+  `agent-index/known-issues.md` when it is not a security matter.*
+  *Done 2026-12-12: three scope findings fixed with tests (details kept
+  privately): an alert notice's delivery error goes to admins only; a
+  security event's alert only when its host is readable; an integration
+  entity's `behind` names only the caller's root causes
+  (`entity_root_cause.scope_behind`). Query cost: an entity's detail reads
+  only its own measurements; the Devices `problems=true` cost is filed in
+  known-issues. Reuse: one `behind_json` parser (`parse_behind`). States: a
+  security event detail says when the list failed, not "not on the page".
+  Files: `netcontrol/routes/monitoring.py`, `netcontrol/routes/entity_root_cause.py`,
+  `netcontrol/routes/security_events.py`, `netcontrol/event_alerts.py`,
+  `routes/db/host_dependencies.py`, `routes/db/topology_availability.py`,
+  `pages/Monitoring/SecurityEventDetailModal.tsx`, `SecurityTab.tsx`,
+  `SecurityTab.test.tsx`, `tests/test_alert_one_list.py`,
+  `tests/test_opnsense_ids_alerts.py`, `tests/test_topology_availability.py`,
+  `agent-index/frontend/monitoring-ux.md`, `agent-index/known-issues.md`.*
+- [x] **MC-21: Guides and changelog** - `docs/monitoring.md` and the guides
+  it links say how to get from any list to a device and read why it is
+  flagged, the new tab layout and the moved pages; PageHelp anchors and the
+  in-app Help still resolve; `CHANGELOG.md` entry (write-user-docs and
+  write-changelog-entry skills). *Finish: `python tools/verify.py --strict`
+  on the docs passes.* *Done 2026-12-12: Monitoring guide sections "From a
+  list to the device and why it is flagged" (the list rules and where a
+  click on each list leads) and "Moved pages" (every old Monitoring path,
+  sub-tab and device tab to its new place, from `MOVED_MONITORING_PATHS`
+  and `MOVED_DEVICE_TABS`), both linked from "Where it is and what you
+  need"; the device page section describes the Health header; the Devices
+  section drops the removed Detail and History buttons; the Meraki guide's
+  stale "Outages sub-tab"; no heading renamed, so PageHelp anchors hold
+  (wiki check, `tests/test_help_docs.py`); Docs changelog entry; files:
+  docs/monitoring.md, docs/meraki-topology.md, CHANGELOG.md, TODO.md.*
+- [x] **MC-22 [hard]: Parity review and next backlog** - compare the
+  monitoring feature as built with SolarWinds NPM, Catalyst Center Assurance
+  and NetBrain, capability by capability (device 360, issues and suggested
+  actions, alert correlation, maps, path analysis, capacity, reports,
+  wireless, baselines, remote pollers); write what is still missing as a
+  ranked backlog in this file (a new section, each item with its Why and the
+  open TODO item it extends), with the work left over by MC-01 to MC-21.
+  Left over by MC-06: a certificate reason (`reasonLink`) still opens
+  `hardware#certificates`, not the certificate's `?cert=` detail (the
+  reason's subject has the id, not the key's source); an AP's and a
+  certificate's alerts are found by a name search, not by a link the
+  alert carries; `problems=true` works out the health of every matching
+  host per request (fine for hundreds, measure for tens of thousands).
+  Left over by MC-07: service alerts (`service_down`, `service_degraded`,
+  service SLA) still go to the channels only, with no alert row and no
+  recovery notice (a `service` subject kind would carry them; who reads a
+  service decides its scope); host alerts without a subject send no
+  recovery notice; a feed alert resolved by a mute also sends one.
+  Left over by MC-08: a vendor feed entry's subject links to the feed's
+  Source in the list, not to an entity detail (none exists yet; MC-11 adds
+  the integration entity view); a Cato check finding names its cloud
+  resource as text (a finding carries no host or entity id); the notice
+  timeline starts with this version (older alerts show none) and records
+  only stored monitoring alerts, not the hostless Cato check notices.
+  Left over by MC-11: an entity's related alerts are its own state,
+  failover and expiry alerts (by dedup key), not the Meraki or vendor feed
+  alerts about it (other keys; a feed entry could carry the entity key); a
+  vendor feed entry could now open the entity view (`topologyEntityPath`).
+  Left over by MC-14: an old Graph Templates, Host Templates or Graph Trees
+  link scrolls to its section of Configure > Graphs as the page opens,
+  before the lazy lists above it load, so it can land short of it.
+  Left over by MC-18: `RouteSnapshotsModal` (opened from a route churn
+  alert's page) names its device only in the dialog title, unlinked; the
+  Inventory host rows and the topology `MerakiDetails` pane are not in the
+  rules suite (virtualized rows render none without a DOM; the pane names
+  no inventory device); MC-19 sees them live.
+  Builds nothing. *Finish: the backlog is in `TODO.md` and names no
+  capability the code already has (grep before listing).*
+  *Done 2026-12-12: the ranked backlog is the section **Monitoring Parity
+  Backlog** below (MP-01 to MP-14): each gap grepped in the code, with its
+  Why and the open item it extends; every leftover above is in MP-02, MP-03
+  or MP-14; the capabilities already at parity are named in its intro so
+  they are not re-listed. Found on the way: the metric baseline rules have
+  an API and no UI (MP-01), sites store coordinates no map draws (MP-13).
+  The guide's two "22" rows now name MP-02 (MC column); files: TODO.md,
+  agent-index/frontend/monitoring-ux.md.*
+- [x] **MC-23 [hard]: Final check and close** - as MC-09 for everything since;
+  the guide and the generated index are true; every item above is ticked or
+  its remainder is in the MC-22 backlog; finished items move to `DONE.md`
+  under this heading. *Finish: each CI step's result is in the Done note and
+  the commit message for the whole backlog is in the final report.*
+  *Done 2026-12-12: covered the 219 files MC-10 to MC-22 list in their Done notes. build-test: `ruff check .` pass; `mypy netcontrol templates` pass (511 files); update check (`tools/upgrade_check.py --from-ref HEAD`, scratch Postgres 16) pass; wiki check pass (104 pages); agent index check pass; pytest (CI's console script, -n 4) on the 65 files `verify.py` plans: 2129 passed; `check_rules.py`: one failure, the doc size of `.claude/skills/add-compliance-rule-or-profile/SKILL.md` (3311 of 3072 bytes, an uncommitted edit outside this backlog, left to its owner); bandit: one Medium (B104) in `netcontrol/compliance_checks.py`, an untracked file outside this backlog, left to its owner; `ruff format --check` (not a CI step): `netcontrol/routes/metrics_engine.py` would be reformatted in two places that are in HEAD, not in this backlog's diff, left as they are. frontend: `npm run lint` pass (one old warning, `Inventory.tsx`); `npm run typecheck` pass; `vitest related` on the 162 frontend files: 196 files, 1775 tests pass. secret-scan: gitleaks 8.30.1 on copies of the changed files found the invented journey password in `monitoring-drilldown-seed.py` (MC-19); fixed with a `gitleaks:allow` comment that says why; then no leaks. Guide re-read against the code: every file and backticked name it gives exists; its intro and the verify-plexus journey now point at `DONE.md`, and the work-todo-item trigger and the README row at the Monitoring Parity backlog. Every MC item is ticked; the leftovers are MP-01 to MP-14. This section moved to `DONE.md`. Not run here, left to CI: the full suite with the coverage gate and `coverage_gate.py`, `npm run build`, `npm run audit:gate`, pip-audit and SBOM, the lock, compose, shellcheck and systemd checks (no file of theirs changed), gitleaks over git history. Files: TODO.md, DONE.md, agent-index/frontend/monitoring-ux.md, agent-index/README.md, .claude/skills/work-todo-item/SKILL.md, .claude/skills/verify-plexus/features/monitoring-drilldown.md, .claude/skills/verify-plexus/features/monitoring-drilldown-seed.py.*
