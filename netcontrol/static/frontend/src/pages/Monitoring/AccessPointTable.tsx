@@ -1,35 +1,56 @@
-import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useForgetAccessPoint, type AccessPoint } from '@/api/wireless';
 import { Badge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { clickableProps } from '@/lib/clickable';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { AccessPointHistoryModal } from './AccessPointHistoryModal';
+import { AccessPointDetailFromUrl } from './AccessPointHistoryModal';
 import { formatUptime } from './helpers';
 import { RowActions } from './ServiceMonitoringParts';
-import { AP_STATE_LABELS, AP_STATE_TONES, radioText, stateDetail, utilizationTone } from './wireless';
+import { AP_PARAM, AP_STATE_LABELS, AP_STATE_TONES, apReasons, radioText, utilizationTone } from './wireless';
 
 interface AccessPointTableProps {
   aps: AccessPoint[];
   /** The channel utilization alert threshold, for the radio tones. */
   utilThreshold: number;
+  /** The client count alert threshold (0 or absent: none), for the reason lines. */
+  clientsThreshold?: number;
   /** monitoring.write: forget an AP that left its controller. */
   canWrite: boolean;
   /** Hide the controller column (the device page lists one controller's). */
   hideController?: boolean;
+  /** The page mounts the detail itself (`AccessPointDetailFromUrl`), so it opens while the filter hides every row. */
+  detailOutside?: boolean;
 }
 
 // The AP list of Monitoring -> Devices -> Wireless and of a controller's device page:
-// one row per AP, a click opens its history.
-export function AccessPointTable({ aps, utilThreshold, canWrite, hideController = false }: AccessPointTableProps) {
+// one row per AP with why it is down or busy; a click opens its detail, whose
+// URL is the page's with `?ap=<id>` (Back closes it).
+export function AccessPointTable({
+  aps,
+  utilThreshold,
+  clientsThreshold,
+  canWrite,
+  hideController = false,
+  detailOutside = false,
+}: AccessPointTableProps) {
   const confirmDelete = useConfirmDelete();
   const forget = useForgetAccessPoint();
   const forgetting = usePendingKeys<number>();
-  const [detail, setDetail] = useState<AccessPoint | null>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
+  const limits = { utilThreshold, clientsThreshold };
+
+  function openDetail(ap: AccessPoint) {
+    const params = new URLSearchParams(location.search);
+    params.set(AP_PARAM, String(ap.id));
+    void navigate({ pathname: location.pathname, search: `?${params.toString()}` });
+  }
 
   function handleForget(ap: AccessPoint) {
     return forgetting.run(ap.id, () =>
@@ -54,17 +75,23 @@ export function AccessPointTable({ aps, utilThreshold, canWrite, hideController 
         </thead>
         <tbody>
           {aps.map((ap) => (
-            <tr key={ap.id} className="row-clickable" {...clickableProps(() => setDetail(ap), { role: null })}>
+            <tr key={ap.id} className="row-clickable" {...clickableProps(() => openDetail(ap), { role: null })}>
               <td>
                 <strong>{ap.name}</strong>
                 <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>
                   {[ap.mac, ap.location || ap.network].filter(Boolean).join(' · ') || '-'}
                 </div>
               </td>
-              {!hideController && <td>{ap.controller || '-'}</td>}
+              {!hideController && (
+                <td onClick={(e) => e.stopPropagation()}>
+                  <DeviceLink hostId={ap.host_id} name={ap.controller || '-'} />
+                </td>
+              )}
               <td>
                 <Badge tone={AP_STATE_TONES[ap.state]} size="sm">{AP_STATE_LABELS[ap.state]}</Badge>
-                {stateDetail(ap) && <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>{stateDetail(ap)}</div>}
+                {apReasons(ap, limits).map((line) => (
+                  <div key={line} className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>{line}</div>
+                ))}
               </td>
               <td>{ap.clients ?? '-'}</td>
               <td>
@@ -96,7 +123,7 @@ export function AccessPointTable({ aps, utilThreshold, canWrite, hideController 
           ))}
         </tbody>
       </DataTable>
-      {detail && <AccessPointHistoryModal ap={detail} utilThreshold={utilThreshold} onClose={() => setDetail(null)} />}
+      {!detailOutside && <AccessPointDetailFromUrl lookup={aps} limits={limits} />}
     </>
   );
 }

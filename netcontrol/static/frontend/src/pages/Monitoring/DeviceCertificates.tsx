@@ -11,7 +11,7 @@ import { canWriteFeature } from '@/lib/tabGating';
 import { CertificateTable } from './CertificateTable';
 import { checkResultText } from './certificates';
 
-// The device page's Certificates tab: the host's certificates and Check now.
+// The certificates of the device page (under Hardware): the host's certificates and Check now.
 export function DeviceCertificates({ hostId }: { hostId: number }) {
   const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const query = useCertificates(hostId);

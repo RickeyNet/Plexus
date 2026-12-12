@@ -1,6 +1,7 @@
 import type { AlertMatchFilter, AlertSuppression, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
+import { pathTestPath, probePath } from '@/lib/serviceMonitoringPaths';
 import type { Tone } from '@/lib/severity';
 
 import { VENDOR_ALERT_FEEDS } from './vendorAlertFeeds';
@@ -40,14 +41,40 @@ export const AVAILABILITY_PERIODS: readonly { days: number; label: string }[] = 
   { days: 30, label: 'Last 30 days' },
 ];
 
-export type AvailabilityTableView = 'current' | 'outages' | 'changes';
+/**
+ * The period of the Availability & SLA sub-tabs in the URL (`?days=`), so a
+ * link (an SLA target's window) opens them over it and Back keeps it.
+ */
+export const AVAILABILITY_DAYS_PARAM = 'days';
 
-/** The tables of both Availability sub-tabs, under the same words. */
-export const AVAILABILITY_TABLE_VIEWS: readonly { key: AvailabilityTableView; label: string }[] = [
-  { key: 'current', label: 'Current state' },
-  { key: 'outages', label: 'Outages' },
-  { key: 'changes', label: 'State changes' },
-];
+/** `?days=`: a whole number of days from 1 to 365, else null (the sub-tab's default). */
+export function parseAvailabilityDays(value: string | null): number | null {
+  if (!value || !/^\d{1,3}$/.test(value)) return null;
+  const days = parseInt(value, 10);
+  return days >= 1 && days <= 365 ? days : null;
+}
+
+/** The row detail of a device on Availability > Devices and SLA (`?host=<id>`). */
+export const AVAILABILITY_HOST_PARAM = 'host';
+
+/** `?host=`: a positive inventory host id, else null. */
+export function parseAvailabilityHost(value: string | null): number | null {
+  if (!value || !/^\d{1,10}$/.test(value)) return null;
+  const id = parseInt(value, 10);
+  return id > 0 ? id : null;
+}
+
+/** Availability > Devices with one device's outages and state changes open, over `days`. */
+export function availabilityHostPath(hostId: number, days?: number): string {
+  const params = new URLSearchParams({ [AVAILABILITY_HOST_PARAM]: String(hostId) });
+  if (days) params.set(AVAILABILITY_DAYS_PARAM, String(days));
+  return `/monitoring/availability?${params.toString()}`;
+}
+
+/** Availability > SLA with one device's SLA detail open. */
+export function slaHostPath(hostId: number): string {
+  return `/monitoring/availability/sla?${AVAILABILITY_HOST_PARAM}=${hostId}`;
+}
 
 /**
  * The Component column of the device availability tables: `device` for the
@@ -127,7 +154,7 @@ export const ROUTE_CHURN = 'route_churn';
 export const ALERTS_HOST_PARAM = 'host';
 /** The search text. */
 export const ALERTS_SEARCH_PARAM = 'q';
-/** An ``ALERT_SOURCES`` key. */
+/** An ``ALERT_SOURCE_FILTERS`` key. */
 export const ALERTS_SOURCE_PARAM = 'source';
 /** ``critical``, ``warning`` or ``info``. */
 export const ALERTS_SEVERITY_PARAM = 'severity';
@@ -135,6 +162,10 @@ export const ALERTS_SEVERITY_PARAM = 'severity';
 export const ALERTS_ACK_PARAM = 'ack';
 /** ``1``: the route churn alerts only. */
 export const ALERTS_CHURN_PARAM = 'churn';
+/** The id of the alert rule whose alerts it lists (Configure > Rules links here). */
+export const ALERTS_RULE_PARAM = 'rule';
+/** The one metric whose alerts it lists: a syslog or trap rule's ``syslog_<key>``, ``trap_<key>``. */
+export const ALERTS_METRIC_PARAM = 'metric';
 /** The longest search the server takes (``q``). */
 export const ALERTS_SEARCH_MAX = 200;
 
@@ -147,9 +178,30 @@ export function hostAlertsLink(hostId: number): string {
   return `/monitoring/alerts?${ALERTS_HOST_PARAM}=${hostId}`;
 }
 
+/** The Alerts list filtered to the alerts one alert rule raised (unacknowledged: the default). */
+export function ruleAlertsLink(ruleId: number): string {
+  return `/monitoring/alerts?${ALERTS_RULE_PARAM}=${ruleId}`;
+}
+
+/** The Alerts list filtered to one metric (a syslog or trap rule's alerts; unacknowledged: the default). */
+export function metricAlertsLink(metric: string): string {
+  return `/monitoring/alerts?${new URLSearchParams({ [ALERTS_METRIC_PARAM]: metric }).toString()}`;
+}
+
+/** `?metric=`: a metric name (letters, digits, `_`, `-`, `.`, space; at most 200), else null. */
+export function parseAlertsMetric(value: string | null): string | null {
+  return value && value.length <= 200 && /^[\w .-]+$/.test(value) ? value : null;
+}
+
 /** The detail page of one alert (route `/monitoring/alerts/:alertId`). */
-export function alertDetailLink(alertId: number): string {
-  return `/monitoring/alerts/${alertId}`;
+export { alertDetailLink } from '@/lib/healthReason';
+
+/** `?rule=<id>` of Configure > Rules: opens that rule's editor. */
+export const RULES_EDIT_PARAM = 'rule';
+
+/** The rule that raised an alert, opened in its editor under Configure > Rules. */
+export function alertRuleLink(ruleId: number): string {
+  return `/monitoring/configure?${RULES_EDIT_PARAM}=${ruleId}`;
 }
 
 /** The alert id of the detail page's path segment; null when not a positive whole number. */
@@ -187,9 +239,9 @@ export function parseAlertsHost(value: string | null): number | null {
   return id > 0 ? id : null;
 }
 
-/** `?source=`: an ``ALERT_SOURCES`` key, else null. */
+/** `?source=`: an ``ALERT_SOURCE_FILTERS`` key, else null. */
 export function parseAlertsSource(value: string | null): string | null {
-  return value && ALERT_SOURCES.some((s) => s.key === value) ? value : null;
+  return value && ALERT_SOURCE_FILTERS.some((s) => s.key === value) ? value : null;
 }
 
 /** `?severity=`: one of ``ALERT_SEVERITIES``, else null. */
@@ -231,7 +283,13 @@ export function alertsEmptyState(f: {
   source: string;
   routeChurnOnly: boolean;
   hostId: number | null;
+  /** `?rule=` or `?metric=` narrows the list to one rule's alerts. */
+  ruleId?: number | null;
+  metric?: string;
 }): { message: string; showAcknowledged: boolean } {
+  if (f.ruleId != null || f.metric) {
+    return { message: 'No alert of this rule matches the filters.', showAcknowledged: f.ackFilter === 'open' };
+  }
   if (f.routeChurnOnly && !f.search && !f.source) {
     return {
       message: 'No route churn alerts. They are generated when a route table changes between polling cycles.',
@@ -258,6 +316,73 @@ export const ALERT_SOURCES: readonly { key: string; label: string }[] = [
   { key: 'topology', label: 'Integration availability' },
 ];
 
+/** The two Cato checks whose findings the Alerts list shows under their Source. */
+export type CatoCheckKey = 'cato-egress' | 'cato-shared-hosts';
+
+/**
+ * Every choice of the Alerts list's Source filter (``?source=``), each a
+ * filter of GET /api/monitoring/alerts (``routes/db/monitoring.py``
+ * ``_alerts_where``): the alerts raised on a device itself, about a probe
+ * or a path test, by an integration (``ALERT_SOURCES``) or by a Cato check.
+ */
+export const ALERT_SOURCE_FILTERS: readonly { key: string; label: string }[] = [
+  { key: 'device', label: 'Devices (polls, rules, traps, syslog)' },
+  { key: 'probe', label: 'Probes' },
+  { key: 'path_test', label: 'Path tests' },
+  ...ALERT_SOURCES,
+  { key: 'cato-egress', label: 'Cato egress check' },
+  { key: 'cato-shared-hosts', label: 'Cato shared hosts check' },
+];
+
+/**
+ * The entries a Source keeps of its own besides the alerts it raised: a
+ * vendor feed's alerts (info and muted ones and the resolved too) or a Cato
+ * check's findings, listed under the alerts. Null for any other Source.
+ */
+export type AlertSourceEntries =
+  | { kind: 'meraki' }
+  | { kind: 'vendor'; provider: string }
+  | { kind: 'check'; check: CatoCheckKey };
+
+export function alertSourceEntries(source: string | null | undefined): AlertSourceEntries | null {
+  if (source === 'meraki') return { kind: 'meraki' };
+  if (source && source in VENDOR_ALERT_FEEDS) return { kind: 'vendor', provider: source };
+  if (source === 'cato-egress' || source === 'cato-shared-hosts') return { kind: 'check', check: source };
+  return null;
+}
+
+/**
+ * The detail of the probe or path test an alert is about (`?probe=<id>`,
+ * `?path_test=<id>`; the list when the ref is not an id), with or without
+ * the inventory device it is on: a probe on a device raises its alert on
+ * that device, and the alert still opens the probe.
+ */
+export function alertCheckLink(alert: Pick<MonitoringAlert, 'subject_kind' | 'subject_ref'>): string | null {
+  if (alert.subject_kind === 'probe') return probePath(alert.subject_ref);
+  if (alert.subject_kind === 'path_test') return pathTestPath(alert.subject_ref);
+  return null;
+}
+
+/**
+ * Where the subject of an alert with no inventory host opens: its probe or
+ * path test detail (`?probe=<id>`, `?path_test=<id>`; the list when the
+ * ref is not an id), a vendor feed entry the Alerts list kept to that feed
+ * (where the feed's own entries show). Null for a host alert (its name is
+ * a ``DeviceLink``) and a subject with no place of its own.
+ */
+export function alertSubjectLink(
+  alert: Pick<MonitoringAlert, 'host_id' | 'subject_kind' | 'subject_ref'>,
+): string | null {
+  if (alert.host_id != null) return null;
+  const check = alertCheckLink(alert);
+  if (check) return check;
+  if (alert.subject_kind === 'vendor_alert') {
+    const provider = (alert.subject_ref ?? '').split(':')[0];
+    return parseAlertsSource(provider) ? alertsSourceLink(provider) : null;
+  }
+  return null;
+}
+
 /**
  * The server-side filter of the Alerts tab: every control of its toolbar
  * maps to a query parameter of GET /api/monitoring/alerts.
@@ -269,12 +394,14 @@ export function alertsFilter(controls: {
   routeChurnOnly: boolean;
   /** An ``ALERT_SOURCES`` key, or empty for every source. */
   source: string;
+  /** One metric (`?metric=`); Route churn, when on, wins. */
+  metric?: string;
 }): { acknowledged: boolean | null; severity: string; q: string; metric: string; source: string } {
   return {
     acknowledged: controls.ackFilter === 'open' ? false : controls.ackFilter === 'ack' ? true : null,
     severity: controls.severity,
     q: controls.search,
-    metric: controls.routeChurnOnly ? ROUTE_CHURN : '',
+    metric: controls.routeChurnOnly ? ROUTE_CHURN : (controls.metric ?? ''),
     source: controls.source,
   };
 }
@@ -285,10 +412,11 @@ export function alertsFilter(controls: {
  * the acknowledgement filter and paging.
  */
 export function alertMatchFilter(
-  filter: Omit<ReturnType<typeof alertsFilter>, 'acknowledged'> & { host_id?: number | null },
+  filter: Omit<ReturnType<typeof alertsFilter>, 'acknowledged'> & { host_id?: number | null; rule_id?: number | null },
 ): AlertMatchFilter {
   return {
     host_id: filter.host_id ?? null,
+    rule_id: filter.rule_id ?? null,
     severity: filter.severity,
     q: filter.q,
     metric: filter.metric,
@@ -312,7 +440,9 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
  * set, it says this is every open alert.
  */
 export function ackAllMatchingMessage(ackFilter: AlertsAck, total: number, filter: AlertMatchFilter): string {
-  const filtered = Boolean(filter.host_id != null || filter.severity || filter.q || filter.metric || filter.source);
+  const filtered = Boolean(
+    filter.host_id != null || filter.rule_id != null || filter.severity || filter.q || filter.metric || filter.source,
+  );
   const what =
     ackFilter === 'open'
       ? `all ${countLabel(total, 'unacknowledged alert', 'unacknowledged alerts')}`

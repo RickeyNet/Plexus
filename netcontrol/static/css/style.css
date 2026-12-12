@@ -5548,7 +5548,6 @@ code {
     font: inherit;
     font-size: var(--text-sm);
     text-align: left;
-    cursor: pointer;
 }
 
 .dashboard-issue-critical {
@@ -5556,8 +5555,43 @@ code {
 }
 
 .dashboard-issue:hover,
-.dashboard-issue:focus-visible {
+.dashboard-issue:focus-within {
     border-color: var(--issue-color);
+}
+
+/* The count and the action open the list; each named item opens its detail. */
+.dashboard-issue-count,
+.dashboard-issue-action {
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.dashboard-issue-count {
+    flex: 0 0 auto;
+    color: inherit;
+}
+
+.dashboard-issue-count:hover .dashboard-issue-label,
+.dashboard-issue-action:hover,
+.dashboard-issue-item:hover {
+    text-decoration: underline;
+}
+
+.dashboard-issue-item {
+    color: inherit;
+    text-decoration: none;
+}
+
+/* Why the first item is listed (monitoring-ux rule 2). */
+.dashboard-issue-why {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--text-xs);
 }
 
 .dashboard-issue-dot {
@@ -5799,10 +5833,10 @@ code {
 
 .dashboard-events-item {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto 1fr auto auto;
     grid-template-areas:
-        "badge title time"
-        "badge desc  desc";
+        "badge title host time"
+        "badge desc  desc desc";
     column-gap: 0.6rem;
     row-gap: 0.1rem;
     align-items: center;
@@ -5845,6 +5879,13 @@ code {
     font-size: var(--text-xs);
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* The device an event is about: a link to its page. */
+.dashboard-events-host {
+    grid-area: host;
+    font-size: var(--text-sm);
     white-space: nowrap;
 }
 
@@ -5967,6 +6008,27 @@ code {
 .dashboard-top-name { min-width: 0; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dashboard-top-value { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
+/* Busiest Interfaces (BandwidthTrendPanel.tsx): the charted series as links. */
+.dashboard-series-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-2) 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--text-sm);
+}
+.dashboard-series-swatch {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: var(--space-1);
+    border-radius: 2px;
+}
+
+/* Devices table (DevicesPanel.tsx): why a device is not healthy, under its name. */
+.dashboard-device-why { max-width: 32ch; font-size: var(--text-xs); white-space: normal; }
+
 /* ═══════════════════════════════════════════════════════════════════════════════
    Custom Dashboards
    ═══════════════════════════════════════════════════════════════════════════════ */
@@ -6075,6 +6137,18 @@ code {
     min-height: 0;
     padding: var(--space-1);
     overflow: hidden;
+}
+
+/* The hosts a custom dashboard chart shows, each a link to its device page. */
+.panel-hosts {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    gap: var(--space-2);
+    padding: 0 var(--space-2) var(--space-1);
+    overflow-x: auto;
+    font-size: var(--text-xs);
+    white-space: nowrap;
 }
 
 /* Loading, empty and error states fill the panel body like the chart does. */

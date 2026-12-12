@@ -1,12 +1,14 @@
-// The rows of what is wrong right now: one button per issue that names what
-// is affected and goes to where the detail is. The Dashboard's Needs
-// attention card and the Right now summary of Monitoring > Alerts list their
-// issues (pages/Dashboard/criticalIssues.ts) with it, so a row looks and
-// behaves the same on both.
+// The rows of what is wrong right now: one row per issue that says what is
+// wrong, names what is affected (each a link to its detail: the device page,
+// the alert, the integration entity) and why, and goes to where the list is.
+// The Dashboard's Needs attention card and the Right now summary of
+// Monitoring > Alerts list their issues (pages/Dashboard/criticalIssues.ts)
+// with it, so a row looks and behaves the same on both.
 
-import { useNavigate } from 'react-router';
+import { Fragment, type ReactNode } from 'react';
+import { Link } from 'react-router';
 
-import { type Issue, issueSummary } from '@/pages/Dashboard/criticalIssues';
+import { type Issue, issueReason, issueShown, issueTooltip } from '@/pages/Dashboard/criticalIssues';
 
 export function IssueList({ issues }: { issues: readonly Issue[] }) {
   return (
@@ -21,23 +23,55 @@ export function IssueList({ issues }: { issues: readonly Issue[] }) {
 }
 
 function IssueRow({ issue }: { issue: Issue }) {
-  const navigate = useNavigate();
-  const { target } = issue;
+  const { items, more } = issueShown(issue);
+  const why = issueReason(issue);
   return (
-    <button
-      type="button"
-      className={`dashboard-issue dashboard-issue-${issue.severity}`}
-      // The row names the first few; the tooltip lists every one it has.
-      title={issue.items.join('\n') || undefined}
-      onClick={() => (typeof target === 'string' ? scrollToAnchor(target) : navigate(target.to))}
-    >
+    // The row lists every item it has, with why, in its tooltip.
+    <div className={`dashboard-issue dashboard-issue-${issue.severity}`} title={issueTooltip(issue) || undefined}>
       <span className="dashboard-issue-dot" aria-hidden="true" />
-      <span className="dashboard-issue-label">
-        <strong>{issue.count}</strong> {issue.label}
+      {/* The count opens what it counts (rule 5). */}
+      <IssueTarget issue={issue} className="dashboard-issue-count">
+        <span className="dashboard-issue-label">
+          <strong>{issue.count}</strong> {issue.label}
+        </span>
+      </IssueTarget>
+      <span className="dashboard-issue-detail text-muted">
+        {items.map((item, i) => (
+          <Fragment key={`${i}:${item.text}`}>
+            {i > 0 && ', '}
+            {item.to ? (
+              <Link to={item.to} className="dashboard-issue-item">
+                {item.text}
+              </Link>
+            ) : (
+              item.text
+            )}
+          </Fragment>
+        ))}
+        {more > 0 && ` and ${more} more`}
+        {why && <span className="dashboard-issue-why">{why}</span>}
       </span>
-      <span className="dashboard-issue-detail text-muted">{issueSummary(issue)}</span>
-      <span className="dashboard-issue-action">{issue.action} →</span>
-    </button>
+      <IssueTarget issue={issue} className="dashboard-issue-action">
+        {issue.action} →
+      </IssueTarget>
+    </div>
+  );
+}
+
+/** The row's target: a link, or a button that scrolls to a panel of this page. */
+function IssueTarget({ issue, className, children }: { issue: Issue; className: string; children: ReactNode }) {
+  const { target } = issue;
+  if (typeof target === 'string') {
+    return (
+      <button type="button" className={`btn-link ${className}`} onClick={() => scrollToAnchor(target)}>
+        {children}
+      </button>
+    );
+  }
+  return (
+    <Link to={target.to} className={className}>
+      {children}
+    </Link>
   );
 }
 

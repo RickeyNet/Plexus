@@ -101,6 +101,17 @@ most 20 at once, each in a task of its own: a slow or failing probe does not
 hold up the others. With several Plexus processes on one database each check
 is claimed by one of them.
 
+### The probe list and its detail
+
+Each row of **Monitoring > Services > Probes** says why the probe is flagged
+under its status: down since when, the last check's error and the failed
+checks in a row against `failures_to_alert`; a latency above its warning; a
+certificate expired or expiring. The probe's host links to its device page.
+A click on the row opens the probe's detail, which has its own URL
+(`/monitoring/services/probes?probe=<id>`, Back closes it): the same reason,
+the device, a link to its alerts in the Alerts list (Source **Probes**,
+searched for the probe's name), and the checks of a period.
+
 ## Services
 
 A service is a named set of members. A member is an inventory host, one
@@ -131,6 +142,17 @@ Interface names are compared the way the critical interfaces are
 The status of every service is evaluated about once a minute while
 monitoring is enabled (and right after a service is created or changed). A
 new row is written to the status history only when the status changes.
+
+Each row of **Monitoring > Services** says what brought the service down or
+degraded it: each required member that is down, and each redundancy group
+with all or some of its members down (`Redundancy group wan: 2 of 2 members
+down (edge-rtr-1, edge-rtr-2)`). The list keeps its period in the URL
+(`?days=`). A click on the row opens the service's detail, which has its own
+URL (`/monitoring/services?service=<id>`, Back closes it): the same causes,
+a link to the service's alerts in the Alerts list (searched for its name),
+and its members by redundancy group, each linked to what it is: a host to
+its device page, an interface to its row on the device page, a probe to the
+probe's detail.
 
 ### Uptime, latency and loss
 
@@ -170,9 +192,14 @@ without a value. The SLA of every enabled service is evaluated at most every
   alert suppressions and the monitoring cooldown, and resolve on their own
   when the condition clears (a check passes, the latency falls back, a
   renewed certificate is read).
-- A probe without a host, and every service alert, goes straight to the
-  notification channels. There is no alert row, so it is not listed on the
-  Alerts tab and no recovery message is sent.
+- A probe without a host raises a monitoring alert with no host, about the
+  probe: it is listed on the Alerts tab under the probe's name (for users
+  not limited to inventory groups, who are the ones that see the probe) and
+  resolves on its own like one on a host. A probe alert's resolve, with or
+  without a host, sends a recovery notice to the channels.
+- Every service alert goes straight to the notification channels. There is
+  no alert row, so it is not listed on the Alerts tab and no recovery
+  message is sent.
 - Each alert is raised once per episode: a probe that stays down does not
   notify again until it has been up. A service alert is sent when the status
   gets worse than what was sent (degraded, then down) and can be sent again
@@ -274,8 +301,7 @@ A member is `{"member_type", "host_id", "if_name", "probe_id", "group_name"}`
 
 - Probes run from the central Plexus server only, not from remote pollers.
 - HTTP probes send no authentication headers.
-- Alerts of a probe without an inventory host and of services are not
-  listed on the Alerts tab and send no recovery message (an alert row needs
-  a host).
+- Service alerts are not listed on the Alerts tab and send no recovery
+  message (they have no alert row yet; probe alerts do).
 - A service's latency and loss come from its probe members only; host
   members contribute their availability, not the poll's response times.

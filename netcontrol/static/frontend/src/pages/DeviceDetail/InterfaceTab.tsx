@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { Link } from 'react-router';
 
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -61,6 +62,16 @@ interface Props {
   loading?: boolean;
   /** The device: enables the critical interface column. */
   hostId?: number | null;
+  /** The link of an interface's row detail: makes each name a link to it. */
+  linkFor?: (name: string) => string;
+  /** The interface whose detail is open: its row is marked. */
+  selected?: string | null;
+}
+
+/** What a row needs to link and mark its interface. */
+interface RowLinks {
+  linkFor?: (name: string) => string;
+  selected?: string | null;
 }
 
 /** The critical interface state and actions the tables share. */
@@ -117,7 +128,8 @@ const SUMMARY_BAR_HEIGHT = 24;
 
 const formatPercent = (v: number) => `${v}%`;
 
-export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = null }: Props) {
+export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = null, linkFor, selected = null }: Props) {
+  const links: RowLinks = { linkFor, selected };
   const critical = useCriticalControl(hostId);
   const control = critical.control;
   const tsInterfaces = useMemo(
@@ -266,10 +278,10 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
         }}
       >
         <SectionCard title={`Physical Interfaces (${physicals.length})`}>
-          <FullInterfaceTable interfaces={physicals} critical={control} />
+          <FullInterfaceTable interfaces={physicals} critical={control} links={links} />
         </SectionCard>
         <SectionCard title={`VLANs (${vlans.length})`}>
-          <VlanTable interfaces={vlans} />
+          <VlanTable interfaces={vlans} links={links} />
         </SectionCard>
       </div>
 
@@ -283,17 +295,17 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
         >
           {portChannels.length > 0 && (
             <SectionCard title={`Port-Channels (${portChannels.length})`}>
-              <CompactInterfaceTable interfaces={portChannels} critical={control} />
+              <CompactInterfaceTable interfaces={portChannels} critical={control} links={links} />
             </SectionCard>
           )}
           {tunnels.length > 0 && (
             <SectionCard title={`Tunnels (${tunnels.length})`}>
-              <CompactInterfaceTable interfaces={tunnels} critical={control} />
+              <CompactInterfaceTable interfaces={tunnels} critical={control} links={links} />
             </SectionCard>
           )}
           {other.length > 0 && (
             <SectionCard title={`Loopback / Management / Other (${other.length})`}>
-              <CompactInterfaceTable interfaces={other} />
+              <CompactInterfaceTable interfaces={other} links={links} />
             </SectionCard>
           )}
         </div>
@@ -386,6 +398,19 @@ function UtilBar({ pct }: { pct: number | null }) {
   );
 }
 
+/** An interface's name: a link to its row detail when the tab has them. */
+function InterfaceName({ name, links }: { name: string; links: RowLinks }) {
+  if (!links.linkFor) return <strong>{name}</strong>;
+  return (
+    <Link to={links.linkFor(name)} title={`Open the detail of ${name}`}>
+      <strong>{name}</strong>
+    </Link>
+  );
+}
+
+const rowStyle = (links: RowLinks, name: string) =>
+  links.selected === name ? { background: 'var(--bg-secondary)' } : undefined;
+
 function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     // minWidth 0: a grid item defaults to its content width, so a wide table
@@ -400,9 +425,11 @@ function SectionCard({ title, children }: { title: string; children: React.React
 function FullInterfaceTable({
   interfaces,
   critical,
+  links,
 }: {
   interfaces: MergedInterface[];
   critical: CriticalControl | null;
+  links: RowLinks;
 }) {
   if (!interfaces.length)
     return (
@@ -426,9 +453,9 @@ function FullInterfaceTable({
         </thead>
         <tbody>
           {interfaces.map((i) => (
-            <tr key={i.if_index}>
+            <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
-                <strong>{i.name}</strong>
+                <InterfaceName name={i.name} links={links} />
               </td>
               <td>
                 <StatusBadge status={i.status} />
@@ -452,7 +479,7 @@ function FullInterfaceTable({
   );
 }
 
-function VlanTable({ interfaces }: { interfaces: MergedInterface[] }) {
+function VlanTable({ interfaces, links }: { interfaces: MergedInterface[]; links: RowLinks }) {
   if (!interfaces.length)
     return (
       <p className="text-muted" style={{ padding: '0.5rem' }}>
@@ -486,9 +513,9 @@ function VlanTable({ interfaces }: { interfaces: MergedInterface[] }) {
           </thead>
           <tbody>
             {interfaces.map((i) => (
-              <tr key={i.if_index}>
+              <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
                 <td>
-                  <strong>{i.name}</strong>
+                  <InterfaceName name={i.name} links={links} />
                 </td>
                 <td>
                   <StatusBadge status={i.status} />
@@ -507,9 +534,11 @@ function VlanTable({ interfaces }: { interfaces: MergedInterface[] }) {
 function CompactInterfaceTable({
   interfaces,
   critical = null,
+  links,
 }: {
   interfaces: MergedInterface[];
   critical?: CriticalControl | null;
+  links: RowLinks;
 }) {
   if (!interfaces.length) return null;
   return (
@@ -527,9 +556,9 @@ function CompactInterfaceTable({
         </thead>
         <tbody>
           {interfaces.map((i) => (
-            <tr key={i.if_index}>
+            <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
-                <strong>{i.name}</strong>
+                <InterfaceName name={i.name} links={links} />
               </td>
               <td>
                 <StatusBadge status={i.status} />

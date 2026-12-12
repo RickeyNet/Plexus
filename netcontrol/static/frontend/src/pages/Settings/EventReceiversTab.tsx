@@ -196,7 +196,7 @@ export function EventReceiversTab() {
                   The source address of a UDP message can be forged. Off, syslog over UDP is still received and stored but
                   raises no alert and starts no backup, re-poll or re-collection; TCP and TLS messages act as before. Move
                   devices to TCP or TLS first: Received messages under{' '}
-                  <Link to="/monitoring/configure/syslog-rules">Monitoring &gt; Configure &gt; Syslog Rules</Link> shows the
+                  <Link to="/monitoring/configure?kind=syslog">Monitoring &gt; Configure &gt; Rules (syslog)</Link> shows the
                   hosts that still send over UDP.
                 </>
               }

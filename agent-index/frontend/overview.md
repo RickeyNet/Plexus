@@ -83,9 +83,9 @@ Which hook calls a URL, and which handler serves it: grep `agent-index/generated
 - Tabbed pages use one route with optional segments: `/compliance/:tab?`, `/monitoring/:tab?/:sub?`.
 - A detail page inside a tabbed section (`/monitoring/alerts/:alertId`, `AlertDetail`) is its own route; its static
   prefix outranks the tab route. Add its path pattern to `DETAIL_ROUTES` in `lib/pageLoaders.ts` (early load) and
-  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has. A sub-tab under the same
-  prefix (`/monitoring/alerts/vendor`) needs a static route of its own (`ALERT_VIEW_PATHS` in `monitoringTabs.ts`,
-  mapped in `App.tsx`) to outrank the `:alertId` route, and the detail patterns match numeric ids only.
+  a pattern branch in `breadcrumbTrail` (`lib/breadcrumbs.ts`), as `/devices/*` has. A static path under the same
+  prefix (the old `/monitoring/alerts/vendor`, now a `MOVED_MONITORING_PATHS` redirect) outranks the `:alertId`
+  route, and the detail patterns match numeric ids only.
 - Retired paths stay alive as `<Route path="/old" element={<Navigate to="/new/tab" replace />} />`, or
   `<PathRedirect to="/new/tab" />` (`components/PathRedirect.tsx`) to keep the old link's query string and hash
   (the Monitoring views that became sub-tabs: `MOVED_MONITORING_PATHS` in `pages/Monitoring/monitoringTabs.ts`);

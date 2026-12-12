@@ -15,10 +15,11 @@ import { TimeRangeBar } from '@/components/TimeRangeBar';
 import { UpdateBanner } from '@/components/UpdateBanner';
 import { UserMenu } from '@/components/UserMenu';
 import { breadcrumbTrail } from '@/lib/breadcrumbs';
+import { DEVICE_ROUTE } from '@/lib/devicePath';
 import { pageLoaders } from '@/lib/pageLoaders';
 import { clearSessionCaches } from '@/lib/queryClient';
 import { Login } from '@/pages/Login/Login';
-import { ALERT_VIEW_PATHS, MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
+import { MOVED_MONITORING_PATHS } from '@/pages/Monitoring/monitoringTabs';
 import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 
 // Route-level code splitting: each page becomes its own chunk so the initial
@@ -207,7 +208,7 @@ export function App() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/dashboards" element={<CustomDashboards />} />
           <Route path="/dashboards/:id" element={<DashboardViewer />} />
-          <Route path="/devices/:hostId" element={<DeviceDetail />} />
+          <Route path={DEVICE_ROUTE} element={<DeviceDetail />} />
           <Route path="/lab" element={<Lab />} />
           {/* Network Tools: MAC Tracking (default) and Traffic Analysis tabs.
               Their old standalone paths redirect to the matching tab. */}
@@ -243,7 +244,7 @@ export function App() {
           <Route path="/risk-analysis" element={<Navigate to="/change-management" replace />} />
           <Route path="/deployments" element={<Navigate to="/change-management/deployments" replace />} />
           <Route path="/maintenance-windows" element={<Navigate to="/change-management/maintenance" replace />} />
-          <Route path="/graph-templates" element={<Navigate to="/monitoring/configure/graph-templates" replace />} />
+          <Route path="/graph-templates" element={<Navigate to="/monitoring/configure/graphs" replace />} />
           {/* Config Search is the Backups tab's Devices view now. */}
           <Route path="/configuration/search" element={<Navigate to="/configuration/backups" replace />} />
           {/* Delegator: one page renders all its tabs. The legacy paths
@@ -263,20 +264,18 @@ export function App() {
           <Route path="/monitoring/:tab?/:sub?" element={<Monitoring />} />
           {/* One alert's detail page; its static prefix outranks /monitoring/:tab?/:sub?. */}
           <Route path="/monitoring/alerts/:alertId" element={<AlertDetail />} />
-          {/* The Alerts sub-tabs after the first (/monitoring/alerts/vendor): a
-              static path, so it outranks the alert detail page above. */}
-          {ALERT_VIEW_PATHS.map((path) => (
-            <Route key={path} path={path} element={<Monitoring />} />
-          ))}
           {/* Route Churn is now a filter on the Alerts tab. */}
           <Route path="/monitoring/routes" element={<Navigate to="/monitoring/alerts" replace />} />
-          {/* Configuration tabs that moved under Configure. Alert Rules is
+          {/* Configuration tabs that moved under Configure. Rules is
               Configure's default sub-tab, so it lands on /monitoring/configure. */}
           <Route path="/monitoring/rules" element={<Navigate to="/monitoring/configure" replace />} />
           <Route path="/monitoring/suppressions" element={<Navigate to="/monitoring/configure/suppressions" replace />} />
           <Route path="/monitoring/oid-profiles" element={<Navigate to="/monitoring/configure/oid-profiles" replace />} />
           {/* Views that became sub-tabs: Wireless and Certificates under Devices,
-              Security under Events, SLA under Availability & SLA. The query
+              Security under Events, SLA under Availability & SLA; the old Vendor
+              alerts sub-tab (a static path: it outranks the alert detail page)
+              goes to the one Alerts list; Configure's old Syslog Rules and Alert
+              Feeds sub-tabs go to a Kind of Rules, its graph sub-tabs to Graphs. The query
               string and hash of an old link are kept. (An old link to the
               integrations of Availability, /monitoring/availability?source=...,
               is sent on by AvailabilityViewsTab: the path alone does not tell.) */}

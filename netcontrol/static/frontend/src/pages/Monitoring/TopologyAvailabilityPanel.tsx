@@ -1,19 +1,12 @@
 import { useMemo, useState } from 'react';
 
-import {
-  useTopologyAvailabilityOutages,
-  useTopologyAvailabilitySummary,
-  useTopologyAvailabilityTransitions,
-} from '@/api/monitoring';
-import { StatusBadge } from '@/components/Badge';
-import { DataTable } from '@/components/DataTable';
+import { useTopologyAvailabilityOutages, useTopologyAvailabilitySummary } from '@/api/monitoring';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
-import { TabBar } from '@/components/TabBar';
 import { type Tone } from '@/lib/severity';
-import { useLinkedParam } from '@/lib/useLinkedParam';
+import { useLinkedParam, useParamFilter } from '@/lib/useLinkedParam';
 import {
   AVAILABILITY_SOURCE_PARAM,
   AVAILABILITY_STATE_FILTERS,
@@ -21,25 +14,18 @@ import {
   AVAILABILITY_TYPE_PARAM,
   TOPOLOGY_ENTITY_TYPES as ENTITY_TYPES,
   type AvailabilityStateFilter,
-  entityTypeLabel,
   matchesAvailabilityState,
   parseAvailabilityEntityType,
   parseAvailabilitySource,
   parseAvailabilityState,
 } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
-import { formatBackendDateTime } from '@/lib/datetime';
 
 import { AvailabilityPeriodSelect } from './AvailabilityPeriodSelect';
-import {
-  AVAILABILITY_TABLE_MAX_HEIGHT,
-  AVAILABILITY_TABLE_VIEWS,
-  type AvailabilityTableView,
-  countTone,
-  formatUptimePct,
-} from './helpers';
+import { AVAILABILITY_DAYS_PARAM, countTone, formatUptimePct, parseAvailabilityDays } from './helpers';
 import { SourceReadTimes } from './SourceReadTimes';
 import { TopologyEntitiesView } from './TopologyEntitiesView';
+import { TopologyEntityDetailFromUrl } from './TopologyEntityDetail';
 import { TopologyOutagesTable } from './TopologyOutagesTable';
 import { matchesEntitySearch, outagesEmptyMessage } from './topologyEntities';
 
@@ -52,10 +38,15 @@ const SEARCH_MAX = 200;
  * integrations collect (Meraki, Cato, Cisco FMC, Palo Alto Panorama, Appgate
  * SDP, OPNsense, AWS, Azure, GCP): devices, sites, uplinks, tunnels, VPN
  * connections, circuits, peerings and HA links, with uptime over the period
- * picked here.
+ * picked here (`?days=`). One page, no table tabs: the current state table
+ * with the period's outages under it; a row opens the entity's detail
+ * (`?entity=`: its state and why, outages, state changes, measurements,
+ * mute, alerts and inventory device).
  */
 export function TopologyAvailabilityPanel() {
-  const [days, setDays] = useState(7);
+  const [daysParam, setDaysParam] = useParamFilter(AVAILABILITY_DAYS_PARAM, parseAvailabilityDays);
+  const days = daysParam ?? 7;
+  const setDays = (n: number) => setDaysParam(String(n));
   // `?source=<provider>[:<org_ref>]`, `?type=<entity type>` and
   // `?state=<state>` (the Dashboard's integration cards and counts, the
   // Right now rows of Monitoring > Alerts) open the view filtered to them,
@@ -72,12 +63,10 @@ export function TopologyAvailabilityPanel() {
   const [search, setSearch] = useState('');
   // The Outages table leaves out the outages of what is muted unless asked.
   const [showMuted, setShowMuted] = useState(false);
-  const [view, setView] = useState<AvailabilityTableView>('current');
 
   const filters = { provider: provider || null, orgRef, entityType: entityType || null, days };
   const summary = useTopologyAvailabilitySummary(filters);
   const outages = useTopologyAvailabilityOutages({ ...filters, limit: 200, includeMuted: showMuted });
-  const transitions = useTopologyAvailabilityTransitions({ ...filters, limit: 500 });
 
   const s = summary.data;
   const entities = useMemo(
@@ -154,41 +143,31 @@ export function TopologyAvailabilityPanel() {
             <option key={t.key} value={t.key}>{t.label}</option>
           ))}
         </select>
-        {view === 'current' && (
-          <>
-            <label className="text-muted" htmlFor="topo-avail-state">State:</label>
-            <select
-              id="topo-avail-state"
-              className="form-select"
-              value={stateFilter ?? ''}
-              onChange={(e) => {
-                setStateFilter(parseAvailabilityState(e.target.value));
-                clearLinkedState();
-              }}
-            >
-              <option value="">All states</option>
-              {AVAILABILITY_STATE_FILTERS.map((f) => (
-                <option key={f.key} value={f.key}>{f.label}</option>
-              ))}
-            </select>
-            <label className="text-muted" htmlFor="topo-avail-search">Search:</label>
-            <input
-              id="topo-avail-search"
-              className="form-input"
-              type="search"
-              placeholder="Name, site or organization"
-              maxLength={SEARCH_MAX}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </>
-        )}
-        {view === 'outages' && (
-          <label className="form-check">
-            <input type="checkbox" checked={showMuted} onChange={(e) => setShowMuted(e.target.checked)} />
-            Show muted
-          </label>
-        )}
+        <label className="text-muted" htmlFor="topo-avail-state">State:</label>
+        <select
+          id="topo-avail-state"
+          className="form-select"
+          value={stateFilter ?? ''}
+          onChange={(e) => {
+            setStateFilter(parseAvailabilityState(e.target.value));
+            clearLinkedState();
+          }}
+        >
+          <option value="">All states</option>
+          {AVAILABILITY_STATE_FILTERS.map((f) => (
+            <option key={f.key} value={f.key}>{f.label}</option>
+          ))}
+        </select>
+        <label className="text-muted" htmlFor="topo-avail-search">Search:</label>
+        <input
+          id="topo-avail-search"
+          className="form-input"
+          type="search"
+          placeholder="Name, site or organization"
+          maxLength={SEARCH_MAX}
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
       </div>
 
       <StatGrid compact>
@@ -201,30 +180,27 @@ export function TopologyAvailabilityPanel() {
         orgs={orgs.filter((o) => (!provider || o.provider === provider) && (orgRef == null || o.org_ref === orgRef))}
       />
 
-      <TabBar
-        tabs={AVAILABILITY_TABLE_VIEWS}
-        active={view}
-        onChange={setView}
-        size="sm"
-        aria-label="Integration availability views"
-      />
-
-      {view === 'current' && (
-        summary.error && !s ? (
-          <QueryError what="integration availability" query={summary} />
-        ) : summary.isPending ? (
-          <LoadingState />
-        ) : !s?.entities.length ? (
-          <EmptyState message="Nothing tracked yet - collect a topology source or run a cloud discovery." />
-        ) : !entities.length ? (
-          <EmptyState message="Nothing matches these filters." />
-        ) : (
-          <TopologyEntitiesView entities={entities} days={days} />
-        )
+      {summary.error && !s ? (
+        <QueryError what="integration availability" query={summary} />
+      ) : summary.isPending ? (
+        <LoadingState />
+      ) : !s?.entities.length ? (
+        <EmptyState message="Nothing tracked yet - collect a topology source or run a cloud discovery." />
+      ) : !entities.length ? (
+        <EmptyState message="Nothing matches these filters." />
+      ) : (
+        <TopologyEntitiesView entities={entities} />
       )}
 
-      {view === 'outages' && (
-        outages.error && !outages.data ? (
+      <section aria-labelledby="topo-avail-outages" className="stack stack-sm" style={{ marginTop: 'var(--space-4)' }}>
+        <div className="toolbar">
+          <h3 id="topo-avail-outages" style={{ margin: 0 }}>Outages in the last {days} days</h3>
+          <label className="form-check">
+            <input type="checkbox" checked={showMuted} onChange={(e) => setShowMuted(e.target.checked)} />
+            Show muted
+          </label>
+        </div>
+        {outages.error && !outages.data ? (
           <QueryError what="integration outages" query={outages} />
         ) : outages.isPending ? (
           <LoadingState />
@@ -232,43 +208,10 @@ export function TopologyAvailabilityPanel() {
           <EmptyState message={outagesEmptyMessage(days, showMuted, s?.muted)} />
         ) : (
           <TopologyOutagesTable outages={outages.data.outages} />
-        )
-      )}
+        )}
+      </section>
 
-      {view === 'changes' && (
-        transitions.error && !transitions.data ? (
-          <QueryError what="integration state changes" query={transitions} />
-        ) : transitions.isPending ? (
-          <LoadingState />
-        ) : !transitions.data?.transitions.length ? (
-          <EmptyState message={`No state changes recorded in the last ${days} days.`} />
-        ) : (
-          <DataTable stickyHeader maxHeight={AVAILABILITY_TABLE_MAX_HEIGHT}>
-              <thead>
-                <tr>
-                  <th>Time</th>
-                  <th>Name</th>
-                  <th>Source</th>
-                  <th>Type</th>
-                  <th>From</th>
-                  <th>To</th>
-                </tr>
-              </thead>
-              <tbody>
-                {transitions.data.transitions.map((t) => (
-                  <tr key={t.id}>
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(t.transition_at)}</td>
-                    <td>{t.name}</td>
-                    <td>{sourceTypeLabel(t.provider)}</td>
-                    <td>{entityTypeLabel(t.entity_type)}</td>
-                    <td><StatusBadge status={t.old_state} /></td>
-                    <td><StatusBadge status={t.new_state} /></td>
-                  </tr>
-                ))}
-              </tbody>
-          </DataTable>
-        )
-      )}
+      <TopologyEntityDetailFromUrl lookup={s?.entities ?? []} days={days} />
     </div>
   );
 }

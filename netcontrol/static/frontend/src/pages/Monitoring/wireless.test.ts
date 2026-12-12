@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { AccessPoint, AccessPointSample } from '@/api/wireless';
 
 import {
+  apAlertsLink,
+  apReasons,
   apStateCounts,
   clientPoints,
   controllerKey,
   filterAccessPoints,
+  parseApId,
+  parseApState,
   radioText,
-  stateDetail,
   utilizationSeries,
   utilizationTone,
 } from './wireless';
@@ -77,8 +80,38 @@ describe('wireless helpers', () => {
     expect(radioText({ slot: '0', band: '2.4 GHz', channel: 6, utilization: null, clients: 0, enabled: false })).toBe('2.4 GHz: off');
     expect(radioText({ slot: '2', band: '', channel: null, utilization: null, clients: 0, enabled: false })).toBe('Radio 2: off');
     expect(radioText({ slot: '1', band: '5 GHz', channel: 36, utilization: 12, clients: 3, enabled: true })).toBe('5 GHz ch 36: 12%');
-    expect(stateDetail(APS[0])).toBe('');
-    expect(stateDetail(APS[1])).toBe('not joined (absent from the controller)');
+  });
+
+  it('says why an AP is down or busy, against what and since when', () => {
+    const limits = { utilThreshold: 80, clientsThreshold: 40 };
+    expect(apReasons(APS[0], limits)).toEqual([]);
+    expect(apReasons(APS[1], limits)).toEqual([
+      'Not in the controller\'s last read · controller reports "not joined (absent from the controller)"',
+    ]);
+    const now = Date.parse('2026-03-01T12:00:00Z');
+    const down = ap({ state: 'down', raw_status: 'radio fault', state_since: '2026-03-01 10:00:00', alerting: ['down'] });
+    const [line] = apReasons(down, limits, now);
+    expect(line).toMatch(/^Down · controller reports "radio fault" · since .+ \(2h ago\) · alert open$/);
+    const busy = ap({ max_utilization: 91.6, clients: 45, alerting: ['util', 'clients'] });
+    expect(apReasons(busy, limits)).toEqual([
+      'Busiest radio channel utilization 92% against 80% · alert open',
+      '45 clients against 40 · alert open',
+    ]);
+    // Without a client threshold, a busy AP with no open alert says nothing of its clients.
+    expect(apReasons(ap({ clients: 45 }), { utilThreshold: 80 })).toEqual([]);
+    expect(apReasons(APS[3], limits)).toEqual(['Disabled on its controller · controller reports "disabled"']);
+  });
+
+  it('links an AP to its alerts and reads its id and state from the URL', () => {
+    expect(apAlertsLink(APS[0])).toBe('/monitoring/alerts?host=3&q=ap-lobby');
+    expect(apAlertsLink(APS[2])).toBe('/monitoring/alerts?q=mr-cafe');
+    expect(parseApId('12')).toBe(12);
+    expect(parseApId('0')).toBeNull();
+    expect(parseApId('x1')).toBeNull();
+    expect(parseApId(null)).toBeNull();
+    expect(parseApState('down')).toBe('down');
+    expect(parseApState('bogus')).toBeNull();
+    expect(parseApState('')).toBeNull();
   });
 
   it('tones utilization against the threshold', () => {

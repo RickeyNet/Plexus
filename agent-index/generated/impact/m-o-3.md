@@ -23,7 +23,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/route_monitor.py`: `_route_alert_keys`, `apply`
   - (+19 files)
 - Routes (13): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+7)
-- Requested by (12): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeAlert`, `api/monitoring.ts:useAcknowledgeMatchingAlerts` (+6)
+- Requested by (14): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeAlert`, `api/monitoring.ts:useAcknowledgeMatchingAlerts` (+8)
 - Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_lifecycle.py`, `tests/test_sla_evaluation.py` (+55)
 
 ## `monitoring_polls`

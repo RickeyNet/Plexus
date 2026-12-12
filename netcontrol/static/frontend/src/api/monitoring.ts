@@ -68,6 +68,21 @@ export interface MonitoringPoll {
   source_linked?: boolean;
   /** For a `source` host: its source device's state; null with no link or no stored state. */
   source?: MonitoringSource | null;
+  /** Its state and top reason (latest-poll list only; `host_health.summary`). */
+  health?: HostHealthSummary;
+}
+
+/** What a list row carries of a host's health (`netcontrol/host_health.py` `summary`). */
+export interface HostHealthSummary {
+  state: HostHealth['state'];
+  /** The worst open reason; null when nothing is open. */
+  top_reason: HealthReason | null;
+  /** How many reasons are open, the top one included. */
+  reason_count: number;
+  alerts_open: number;
+  alerts_acked: number;
+  suppressed: boolean;
+  maintenance: boolean;
 }
 
 /** How an inventory group or host is monitored (netcontrol.monitoring_mode). */
@@ -94,9 +109,16 @@ export type AlertSeverity = 'critical' | 'warning' | 'info';
 
 export interface MonitoringAlert {
   id: number;
-  host_id: number;
+  /** Null: the alert is about a probe, path test or vendor feed entry with no inventory host. */
+  host_id: number | null;
   hostname?: string | null;
   ip_address?: string | null;
+  /** What the alert is about besides (or instead of) a host: `probe`, `path_test`, `vendor_alert`; '' for a host alert. */
+  subject_kind?: string;
+  /** The subject's id in its own store (a probe or path test id, `<provider>:<alert key>`). */
+  subject_ref?: string;
+  /** The subject's name when the alert was raised. */
+  subject_name?: string;
   /** What kind of check raised it: `threshold`, `status`, `trap`, `syslog`, `sla_breach`, … */
   alert_type?: string;
   metric: string;
@@ -123,6 +145,111 @@ export interface MonitoringAlert {
   cleared_at?: string | null;
   /** 1: acknowledged, but the condition is still there (the alert is held until it clears). */
   still_active?: number | boolean;
+  /** The facts of its reason line (`host_health.alert_reason`): sent with each alert of the list. */
+  reason?: HealthReason;
+  /** The name of the rule that raised it; empty for none. */
+  rule_name?: string;
+  /** The key of its "what to check" entry (`netcontrol/alert_guidance.py`); sent with each alert of the list. */
+  guidance_key?: string;
+}
+
+/**
+ * What an alert (or a health reason) means and what to check next: one
+ * entry of the server's catalog (`netcontrol/alert_guidance.py`).
+ */
+export interface AlertGuidance {
+  /** `type:<alert_type>`, `rule:<built-in rule key>`, `metric:<metric>`, `kind:<reason kind>` or `general`. */
+  key: string;
+  title: string;
+  description: string;
+  causes: string[];
+  checks: string[];
+  /** The device page tab that shows it (a `DEVICE_TABS` id), or null. */
+  tab: string | null;
+}
+
+/** What is behind a health reason (`netcontrol/host_health.py`). */
+export interface HealthReasonSubject {
+  type: 'interface' | 'sla_target' | 'certificate' | 'probe' | 'service' | 'vendor' | string;
+  id: number | null;
+  name: string;
+}
+
+/** A host health reason kind, in the server's order at one severity. */
+export type HealthReasonKind =
+  | 'host_down'
+  | 'host_unreachable'
+  | 'vendor'
+  | 'interface_down'
+  | 'alert'
+  | 'sla_missed'
+  | 'certificate'
+  | 'probe'
+  | 'service';
+
+/** A service member placed on the host (a `service` reason). */
+export interface HealthReasonMember {
+  member_type: string;
+  if_name: string;
+  probe_id: number | null;
+  state: string;
+}
+
+/**
+ * One open reason a host is flagged (`host_health.reason_fields`): the facts
+ * of its reason line, written by `lib/healthReason.ts`.
+ */
+export interface HealthReason {
+  kind: HealthReasonKind | string;
+  severity: string;
+  since: string | null;
+  message: string;
+  subject: HealthReasonSubject | null;
+  alert_id: number | null;
+  alert_type: string;
+  metric: string;
+  value: number | null;
+  threshold: number | null;
+  rule_id: number | null;
+  rule_name: string;
+  acknowledged: boolean;
+  /** host_unreachable: the down hosts it is behind. */
+  behind?: string[];
+  /** sla_missed (`breach`, `warn`), probe, service (`down`, `degraded`). */
+  status?: string;
+  /** sla_missed */
+  target_value?: number | null;
+  warning_value?: number | null;
+  window_days?: number | null;
+  /** certificate */
+  tier?: string;
+  days_left?: number | null;
+  /** probe: the failing checks (`down`, `latency`, `cert`). */
+  failing?: string[];
+  /** service: its members on this host. */
+  members?: HealthReasonMember[];
+  /** vendor: the host_vendor_status kind (`apc_ups`, `synology_dsm`). */
+  vendor?: string;
+  /** What it means and what to check (the host health route only, not the list rows' top reason). */
+  guidance?: AlertGuidance;
+}
+
+/** `GET /api/monitoring/hosts/{id}/health`. */
+export interface HostHealth {
+  host_id: number;
+  state: 'down' | 'unreachable' | 'critical' | 'warning' | 'ok' | string;
+  reachability: string;
+  reasons: HealthReason[];
+  alerts_open: number;
+  alerts_open_worst: string | null;
+  alerts_acked: number;
+  alerts_acked_worst: string | null;
+  /** Active suppressions cover every metric of the host. */
+  suppressed: boolean;
+  /** Else the metrics active suppressions cover. */
+  suppressed_metrics: string[];
+  /** The names of the maintenance windows in force over the host's group. */
+  maintenance: string[];
 }
 
 /** The inventory host of an alert as the alert detail shows it (`monitored_hosts.host_context`). */
@@ -163,6 +290,25 @@ export interface MonitoringAlertDetail {
   host: AlertHostContext | null;
   /** Null with no rule, or one the caller cannot read. */
   rule: AlertRuleSummary | null;
+  /** The notices its notification channels were sent, oldest first (absent from older servers). */
+  notifications?: AlertNotification[];
+  /** What it means and what to check next (absent from older servers). */
+  guidance?: AlertGuidance;
+}
+
+/** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
+export interface AlertNotification {
+  channel_id: string;
+  channel_name: string;
+  /** `email`, `pagerduty`, `webhook`, `teams`, `slack`, ... */
+  channel_type: string;
+  /** `raised` or `resolved` (the recovery notice). */
+  event: string;
+  /** 1: delivered; 0: the channel gave up after its retries. */
+  ok: number | boolean;
+  attempts: number;
+  error: string;
+  sent_at: string;
 }
 
 export interface MonitoringRouteSnapshot {
@@ -463,7 +609,14 @@ export interface MonitoringPollsQuery {
   all_hosts?: boolean | null;
   /** Only the hosts monitored this way. */
   monitored_by?: MonitoredBy | null;
+  /** Only the hosts whose latest poll has a down interface or VPN tunnel. */
+  down?: PollDownFilter | null;
+  /** Only the hosts whose health state is not `ok` (server side, then paged). */
+  problems?: boolean | null;
 }
+
+/** The `down` filter of the latest-poll list (`routes/db/monitoring.py` POLL_DOWN_SQL). */
+export type PollDownFilter = 'if_down' | 'vpn_down';
 
 export interface MonitoringPollsPage {
   polls: MonitoringPoll[];
@@ -485,6 +638,8 @@ export function useMonitoringPolls(q: MonitoringPollsQuery = {}) {
     offset: q.offset ?? 0,
     all_hosts: q.all_hosts ?? null,
     monitored_by: q.monitored_by ?? null,
+    down: q.down ?? null,
+    problems: q.problems || null,
   };
   return useQuery<MonitoringPollsPage>({
     queryKey: ['monitoring-polls', query],
@@ -514,6 +669,8 @@ export interface MonitoringAlertsQuery {
   metric?: string;
   /** Only the alerts an integration raised (`meraki`, `cato`, `aws`, `azure`, `topology`). */
   source?: string;
+  /** Only the alerts this alert rule raised. */
+  rule_id?: number | null;
   limit?: number;
   offset?: number;
 }
@@ -533,6 +690,7 @@ export function monitoringAlertsPath(q: MonitoringAlertsQuery): string {
 export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   const query = {
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
+    ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
     acknowledged: params.acknowledged ?? null,
     severity: params.severity ?? '',
     q: params.q ?? '',
@@ -576,6 +734,25 @@ export function useAlertRules() {
   return useQuery<AlertRule[]>({
     queryKey: ['alert-rules'],
     queryFn: ({ signal }) => apiRequest('/monitoring/rules', { signal }),
+  });
+}
+
+/**
+ * The unacknowledged alerts each rule raised (Configure > Rules): `by_rule`
+ * by alert rule id, `by_metric` by the metric of the alerts no alert rule
+ * raised (`syslog_<key>`, `trap_<key>`). The alert list's object scope applies.
+ */
+export interface OpenAlertCountsByRule {
+  by_rule: Record<string, number>;
+  by_metric: Record<string, number>;
+}
+
+export function useOpenAlertCountsByRule() {
+  return useQuery<OpenAlertCountsByRule>({
+    // Under ['monitoring-alerts'], so acknowledging an alert refreshes the counts.
+    queryKey: ['monitoring-alerts', 'counts-by-rule'],
+    queryFn: ({ signal }) => apiRequest('/monitoring/alert-counts/by-rule', { signal }),
+    refetchInterval: 60_000,
   });
 }
 
@@ -647,24 +824,30 @@ export function useAvailabilitySummary(
   });
 }
 
-export function useAvailabilityOutages(params: { groupId?: number | null; days?: number; limit?: number } = {}) {
+export function useAvailabilityOutages(
+  params: { groupId?: number | null; hostId?: number | null; days?: number; limit?: number } = {},
+) {
   const qs = new URLSearchParams();
   if (params.groupId) qs.set('group_id', String(params.groupId));
+  if (params.hostId != null) qs.set('host_id', String(params.hostId));
   if (params.days) qs.set('days', String(params.days));
   qs.set('limit', String(params.limit ?? 200));
   return useQuery<{ outages: AvailabilityOutage[] }>({
-    queryKey: ['availability-outages', params.groupId ?? null, params.days ?? 7, params.limit ?? 200],
+    queryKey: ['availability-outages', params.groupId ?? null, params.hostId ?? null, params.days ?? 7, params.limit ?? 200],
     queryFn: ({ signal }) => apiRequest(`/availability/outages?${qs}`, { signal }),
   });
 }
 
-export function useAvailabilityTransitions(params: { groupId?: number | null; days?: number; limit?: number } = {}) {
+export function useAvailabilityTransitions(
+  params: { groupId?: number | null; hostId?: number | null; days?: number; limit?: number } = {},
+) {
   const qs = new URLSearchParams();
   if (params.groupId) qs.set('group_id', String(params.groupId));
+  if (params.hostId != null) qs.set('host_id', String(params.hostId));
   if (params.days) qs.set('days', String(params.days));
   qs.set('limit', String(params.limit ?? 500));
   return useQuery<{ transitions: AvailabilityTransition[] }>({
-    queryKey: ['availability-transitions', params.groupId ?? null, params.days ?? null, params.limit ?? 500],
+    queryKey: ['availability-transitions', params.groupId ?? null, params.hostId ?? null, params.days ?? null, params.limit ?? 500],
     queryFn: ({ signal }) => apiRequest(`/availability/transitions?${qs}`, { signal }),
   });
 }
@@ -725,6 +908,7 @@ export function useBulkAcknowledgeAlerts() {
  */
 export interface AlertMatchFilter {
   host_id?: number | null;
+  rule_id?: number | null;
   severity?: string;
   q?: string;
   metric?: string;
@@ -740,6 +924,7 @@ export function useAcknowledgeMatchingAlerts() {
         method: 'POST',
         body: {
           host_id: filter.host_id ?? null,
+          rule_id: filter.rule_id ?? null,
           severity: filter.severity || null,
           q: filter.q ?? '',
           metric: filter.metric || null,
@@ -987,6 +1172,88 @@ export interface SyslogEvent {
   /** A trap: `<name>: <varbinds>` from the trap registry (docs/snmp-traps.md). */
   message?: string;
   event_data?: string;
+  /** The syslog priority's facility code (`23`); empty for a trap. */
+  facility?: string;
+  /** `udp`, `tcp` or `tls`. */
+  transport?: string;
+  /** The sender is an inventory host (`host_id` set); false: an unknown source. */
+  in_inventory?: boolean;
+  /** The alert the event raised or counted on, else null. */
+  alert?: EventAlert | null;
+}
+
+/**
+ * The monitoring alert a received event raised or counted on, and the rule
+ * that raised it (`netcontrol/event_alerts.py`). `rule_source`: `syslog`,
+ * `trap` or `security_event`.
+ */
+export interface EventAlert {
+  id: number;
+  rule_key: string;
+  rule_name: string;
+  rule_source: string;
+  severity: string;
+  acknowledged: boolean;
+}
+
+/** A rule the event raises or clears (`syslog_rules.explain_message`, `trap_rules.explain_trap`). */
+export interface EventRuleMatch {
+  key: string;
+  name: string;
+  builtin: boolean;
+  enabled: boolean;
+  action: 'raise' | 'clear' | string;
+  instance: string;
+}
+
+export interface EventVarbind {
+  oid: string;
+  /** The MIB object's name, '' when unknown. */
+  name: string;
+  index: string;
+  value: string;
+  /** The value as text (an enum's name). */
+  label: string;
+}
+
+/**
+ * The decoded fields of an event: a syslog message's tag, program and text,
+ * or a trap's name, OID and varbinds; both with the rules it matches.
+ */
+export interface EventDecoded {
+  matches: EventRuleMatch[];
+  config_change?: boolean;
+  repoll?: string | boolean;
+  /** Syslog. */
+  tag?: string;
+  match_tag?: string;
+  text?: string;
+  program?: string;
+  /** Trap. */
+  name?: string;
+  trap_oid?: string;
+  varbinds?: EventVarbind[];
+  syslog_line?: string;
+}
+
+/** GET /metrics/events/{id}: one event, its decoded fields and its alert. */
+export interface SyslogEventDetail extends SyslogEvent {
+  id: number;
+  ip_address?: string | null;
+  /** The facility's name (`local7`), else its code. */
+  facility_name?: string;
+  /** A syslog message as received, priority included. */
+  raw?: string;
+  /** Null for a trap that cannot be decoded again (SNMPv3, or cut at 1000 bytes). */
+  decoded: EventDecoded | null;
+}
+
+export function useSyslogEvent(id: number | null) {
+  return useQuery<SyslogEventDetail>({
+    queryKey: ['syslog-event', id],
+    queryFn: ({ signal }) => apiRequest(`/metrics/events/${id}`, { signal }),
+    enabled: id != null,
+  });
 }
 
 export interface SyslogEventsParams {
@@ -1078,6 +1345,8 @@ export interface TopologyAvailabilityFilters {
   provider?: string | null;
   orgRef?: number | null;
   entityType?: string | null;
+  /** One entity (outages and transitions only). */
+  entityId?: string | null;
   days?: number;
   limit?: number;
 }
@@ -1126,7 +1395,46 @@ export interface TopologyAvailabilityEntity {
   avg_in_bps?: number | null;
   avg_out_bps?: number | null;
   sla_status?: SlaStatus | null;
+  /**
+   * What it is down behind (the root cause): the `<type>:<id>` keys and
+   * names of the down entities, and the ids of the down inventory hosts;
+   * null (or absent) when it is not behind anything.
+   */
+  behind?: { keys: string[]; names: string[]; hosts: number[] } | null;
 }
+
+/** The latest evaluation of one SLA target for one integration entity. */
+export interface TopologySlaRow {
+  target_id: number;
+  target_name: string;
+  metric: string;
+  value: number | null;
+  target_value: number;
+  warning_value: number;
+  status: SlaStatus;
+  sample_count: number;
+  window_days: number;
+  window_start: string;
+  window_end: string;
+  evaluated_at: string;
+  status_since: string;
+}
+
+/** GET /availability/topology/entity: one tracked entity for its detail view. */
+export interface TopologyEntityDetail {
+  period_days: number;
+  window_start: string;
+  window_end: string;
+  entity: TopologyAvailabilityEntity;
+  sla: TopologySlaRow[];
+  /** The inventory device it is matched to. */
+  host: { id: number; hostname: string; ip_address: string } | null;
+  /** Its state, failover and expiry alerts, newest first. */
+  alerts: MonitoringAlert[];
+}
+
+/** Which tracked entity: the four parts of its key. */
+export type TopologyEntityRef = Pick<TopologyAvailabilityEntity, 'provider' | 'org_ref' | 'entity_type' | 'entity_id'>;
 
 /** One raw measurement of a topology entity (each value null when not measured). */
 export interface TopologyEntityMetricSample {
@@ -1229,6 +1537,7 @@ function topologyAvailabilityQuery(f: TopologyAvailabilityFilters, defaultLimit?
   if (f.provider) params.set('provider', f.provider);
   if (f.orgRef != null) params.set('org_ref', String(f.orgRef));
   if (f.entityType) params.set('entity_type', f.entityType);
+  if (f.entityId) params.set('entity_id', f.entityId);
   params.set('days', String(f.days ?? 7));
   if (defaultLimit != null) params.set('limit', String(f.limit ?? defaultLimit));
   return params.toString();
@@ -1260,6 +1569,22 @@ export function useTopologyEntityMetrics(
   });
 }
 
+/** One tracked entity with its SLA rows, inventory device and alerts; idle while `entity` is null. */
+export function useTopologyEntityDetail(entity: TopologyEntityRef | null, days = 7) {
+  const params = new URLSearchParams({
+    provider: entity?.provider ?? '',
+    org_ref: String(entity?.org_ref ?? ''),
+    entity_type: entity?.entity_type ?? '',
+    entity_id: entity?.entity_id ?? '',
+    days: String(days),
+  });
+  return useQuery<TopologyEntityDetail>({
+    queryKey: ['topology-entity-detail', entity?.provider, entity?.org_ref, entity?.entity_type, entity?.entity_id, days],
+    queryFn: ({ signal }) => apiRequest(`/availability/topology/entity?${params.toString()}`, { signal }),
+    enabled: entity != null,
+  });
+}
+
 /** The GET /availability/topology/outages query string: the filters, `limit` (200) and `include_muted`. */
 export function topologyOutagesQuery(f: TopologyOutageFilters = {}): string {
   const params = new URLSearchParams(topologyAvailabilityQuery(f, 200));
@@ -1274,6 +1599,7 @@ export function useTopologyAvailabilityOutages(f: TopologyOutageFilters = {}) {
       f.provider ?? null,
       f.orgRef ?? null,
       f.entityType ?? null,
+      f.entityId ?? null,
       f.days ?? 7,
       f.limit ?? 200,
       f.includeMuted ?? true,
@@ -1284,7 +1610,15 @@ export function useTopologyAvailabilityOutages(f: TopologyOutageFilters = {}) {
 
 export function useTopologyAvailabilityTransitions(f: TopologyAvailabilityFilters = {}) {
   return useQuery<{ transitions: TopologyAvailabilityTransition[] }>({
-    queryKey: ['topology-availability-transitions', f.provider ?? null, f.orgRef ?? null, f.entityType ?? null, f.days ?? 7, f.limit ?? 500],
+    queryKey: [
+      'topology-availability-transitions',
+      f.provider ?? null,
+      f.orgRef ?? null,
+      f.entityType ?? null,
+      f.entityId ?? null,
+      f.days ?? 7,
+      f.limit ?? 500,
+    ],
     queryFn: ({ signal }) => apiRequest(`/availability/topology/transitions?${topologyAvailabilityQuery(f, 500)}`, { signal }),
   });
 }
@@ -1330,11 +1664,12 @@ export interface TopologyMuteBulkCreate {
 
 /**
  * Refreshes what a mute changes: the availability summary and outages (the
- * outages list hides muted entities by default), the Dashboard and the
- * Meraki alerts.
+ * outages list hides muted entities by default), an entity's detail, the
+ * Dashboard and the Meraki alerts.
  */
 export function invalidateTopologyMutes(qc: Pick<QueryClient, 'invalidateQueries'>) {
   qc.invalidateQueries({ queryKey: ['topology-availability-summary'] });
+  qc.invalidateQueries({ queryKey: ['topology-entity-detail'] });
   qc.invalidateQueries({ queryKey: ['topology-availability-outages'] });
   qc.invalidateQueries({ queryKey: ['dashboard'] });
   qc.invalidateQueries({ queryKey: ['meraki-alerts'] });

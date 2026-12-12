@@ -21,9 +21,10 @@ gateway alarm, CARP transition, VPN tunnel up / down or configuration save
 starts a collection of the firewall's topology source within seconds (see
 [OPNsense re-collect trigger](#opnsense-re-collect-trigger)).
 
-The rules are set up under **Monitoring > Configure > Syslog Rules**. The
-same engine runs the SNMP trap rules (built-in and custom), listed in that
-tab below the syslog rules, as their own alert family: see
+The rules are set up under **Monitoring > Configure > Rules** (Kind **Syslog rules**,
+`/monitoring/configure?kind=syslog`), each with its open alerts. The
+same engine runs the SNMP trap rules (built-in and custom), listed there
+under Kind **Trap rules**, as their own alert family: see
 [SNMP Traps](snmp-traps.md). A Cisco syslog message sent as an SNMP trap
 goes through the syslog rules too (see
 [below](#cisco-syslog-messages-sent-as-snmp-traps)).
@@ -255,7 +256,7 @@ inventory groups can read the rules but not change them.
 
 The built-in patterns follow the vendors' documentation; your devices may
 log other forms. The **Received messages** section of **Monitoring >
-Configure > Syslog Rules** shows what the rules did with the syslog
+Configure > Rules** (Kind **Syslog rules**) shows what the rules did with the syslog
 messages received in the last 24 hours (or up to 7 days):
 
 - **Matches per rule**: for each rule that matched at least once, how many
@@ -531,7 +532,7 @@ The recommended order:
    (and the TCP listener for devices that cannot send TLS).
 2. Move devices to TCP or TLS, one platform at a time.
 3. Watch the transport counts in **Received messages** (Monitoring >
-   Configure > Syslog Rules): it shows how many messages of inventory
+   Configure > Rules, Kind Syslog rules): it shows how many messages of inventory
    hosts arrived over each transport and how many hosts still send UDP.
 4. When no host you rely on sends UDP, turn **Act on UDP messages** off.
 
@@ -662,7 +663,7 @@ with `logging source-interface` on Cisco IOS.
   temperature, HA, Cisco FTD, IOS XR and Catalyst 4500 forms, were written
   from the vendors' log message references and checked against invented
   samples only. **Received messages** under Monitoring > Configure >
-  Syslog Rules shows whether your devices' messages match them (a **Tag
+  Rules (Kind Syslog rules) shows whether your devices' messages match them (a **Tag
   of** row means a known tag whose text did not match).
 - **Fortinet FortiOS**: the FortiOS Log Message Reference lists each log
   id with its `logdesc` and fields but not the text of its `msg`, so the

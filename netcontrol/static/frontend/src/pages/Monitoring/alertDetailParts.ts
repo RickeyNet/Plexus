@@ -1,0 +1,131 @@
+// The parts of the alert page (/monitoring/alerts/:alertId) worked out from
+// its data, kept apart from AlertDetail.tsx so they are unit tested
+// (component files may only export components): the stored time series of
+// the measured value and the window to chart, and the alert's own timeline.
+import type { MetricSample } from '@/api/dashboard';
+import type { AlertNotification, MonitoringAlert } from '@/api/monitoring';
+import { parseBackendDate } from '@/lib/datetime';
+import type { TimeSeries } from '@/lib/echart';
+import { sampleValue } from '@/pages/Dashboard/helpers';
+
+/**
+ * The stored sample (``metric_samples``, written per poll by
+ * ``metrics_engine.emit_metric_samples_from_poll``) of an alert metric
+ * whose name differs; any other metric of a host alert is sampled under
+ * its own name (health checks, UPS, custom OIDs).
+ */
+const SAMPLE_METRICS: Record<string, string> = {
+  cpu: 'cpu_percent',
+  memory: 'memory_percent',
+  interface_down: 'if_down_count',
+  vpn_down: 'vpn_tunnels_down',
+  route_churn: 'route_count',
+  response_time: 'response_time_ms',
+  packet_loss: 'packet_loss_pct',
+  // Reachability: the ping loss of each poll.
+  host_down: 'packet_loss_pct',
+  host_unreachable: 'packet_loss_pct',
+};
+
+/** The time series to chart for an alert's value; null with no host (nothing sampled). */
+export function alertSampleMetric(alert: Pick<MonitoringAlert, 'host_id' | 'metric'>): string | null {
+  if (alert.host_id == null || !alert.metric) return null;
+  return SAMPLE_METRICS[alert.metric] ?? alert.metric;
+}
+
+/** The ranges ``GET /api/metrics/query`` takes, shortest first, with their length in hours. */
+const RANGES: readonly [string, number][] = [
+  ['1h', 1],
+  ['6h', 6],
+  ['24h', 24],
+  ['7d', 24 * 7],
+  ['30d', 24 * 30],
+];
+
+/**
+ * The shortest range that shows the alert from an hour before it was
+ * raised until now (at most 30 days).
+ */
+export function alertChartRange(createdAt: string | null | undefined, now: number = Date.now()): string {
+  const raised = parseBackendDate(createdAt);
+  if (!raised) return '24h';
+  const hours = (now - raised.getTime()) / 3600_000 + 1;
+  return (RANGES.find(([, h]) => h >= hours) ?? RANGES[RANGES.length - 1])[0];
+}
+
+/**
+ * The measured value as one chart series (oldest first), from the rows of
+ * ``GET /api/metrics/query``; a sample with no value is left out, not
+ * drawn as a measured 0.
+ */
+export function alertValueSeries(rows: readonly MetricSample[] | undefined, name: string): TimeSeries[] {
+  const data = (rows ?? []).flatMap((d) => {
+    const value = sampleValue(d);
+    const time = d.sampled_at || d.period_start || '';
+    return value == null || !time ? [] : [{ time, value }];
+  });
+  data.sort((a, b) => (parseBackendDate(a.time)?.getTime() ?? 0) - (parseBackendDate(b.time)?.getTime() ?? 0));
+  return [{ name, data }];
+}
+
+/** One moment of an alert's timeline. */
+export interface AlertTimelineEntry {
+  at: string;
+  kind: 'raised' | 'notified' | 'notify_failed' | 'escalated' | 'acknowledged' | 'cleared' | 'recovery' | 'last_seen';
+  text: string;
+}
+
+/** The ``acknowledged_by`` of an alert its source closed (``routes/db/monitoring.py`` AUTO_RESOLVED). */
+const AUTO_RESOLVED = 'auto-resolved';
+
+function channelText(n: AlertNotification): string {
+  const name = n.channel_name || n.channel_id;
+  return n.channel_type ? `${name} (${n.channel_type})` : name;
+}
+
+/**
+ * What happened to the alert, oldest first: raised, each notice sent on
+ * which channel (or given up on), escalated, acknowledged, cleared, the
+ * recovery notices, and last seen while it repeats.
+ */
+export function alertTimeline(alert: MonitoringAlert, notifications: readonly AlertNotification[] = []): AlertTimelineEntry[] {
+  const out: AlertTimelineEntry[] = [];
+  const push = (at: string | null | undefined, kind: AlertTimelineEntry['kind'], text: string) => {
+    if (at) out.push({ at, kind, text });
+  };
+  push(alert.created_at, 'raised', `Raised (${alert.severity})`);
+  for (const n of notifications) {
+    const resolved = n.event === 'resolved';
+    if (n.ok) {
+      push(n.sent_at, resolved ? 'recovery' : 'notified', `${resolved ? 'Recovery notice sent' : 'Notified'} on ${channelText(n)}`);
+    } else {
+      const tries = n.attempts === 1 ? '1 attempt' : `${n.attempts} attempts`;
+      push(
+        n.sent_at,
+        'notify_failed',
+        `${resolved ? 'Recovery notice' : 'Notice'} not delivered on ${channelText(n)} after ${tries}${n.error ? `: ${n.error}` : ''}`,
+      );
+    }
+  }
+  if (alert.escalated) {
+    const to = alert.original_severity && alert.original_severity !== alert.severity ? ` to ${alert.severity}` : '';
+    push(alert.escalated_at, 'escalated', `Escalated${to}`);
+  }
+  if ((alert.occurrence_count ?? 1) > 1 && alert.last_seen_at && alert.last_seen_at !== alert.created_at) {
+    push(alert.last_seen_at, 'last_seen', `Last seen (${alert.occurrence_count} occurrences)`);
+  }
+  if (alert.acknowledged && alert.acknowledged_by !== AUTO_RESOLVED) {
+    push(alert.acknowledged_at, 'acknowledged', `Acknowledged${alert.acknowledged_by ? ` by ${alert.acknowledged_by}` : ''}`);
+  }
+  if (alert.cleared_at) {
+    push(alert.cleared_at, 'cleared', 'Cleared: its source saw the condition gone');
+  } else if (alert.acknowledged && alert.acknowledged_by === AUTO_RESOLVED) {
+    push(alert.acknowledged_at, 'cleared', 'Cleared: its source resolved it');
+  }
+  const time = (e: AlertTimelineEntry) => parseBackendDate(e.at)?.getTime() ?? 0;
+  // Stable: two moments at the same second keep the order above.
+  return out
+    .map((e, i) => ({ e, i }))
+    .sort((a, b) => time(a.e) - time(b.e) || a.i - b.i)
+    .map(({ e }) => e);
+}

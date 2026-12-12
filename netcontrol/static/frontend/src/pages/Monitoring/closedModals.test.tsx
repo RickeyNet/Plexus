@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { RulesTab } from './RulesTab';
@@ -43,6 +44,7 @@ vi.mock('@/api/settings', async (importOriginal) => ({
 }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
+  useOpenAlertCountsByRule: () => query({ by_rule: { '4': 2 }, by_metric: {} }),
   useAlertRules: () => query([]),
   useCreateAlertRule: () => mutation,
   useUpdateAlertRule: () => mutation,
@@ -66,7 +68,11 @@ describe('Monitoring form modals while closed', () => {
   });
 
   it('RulesTab does not mount the rule form or start its queries', () => {
-    const html = renderToStaticMarkup(<RulesTab />);
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <RulesTab />
+      </MemoryRouter>,
+    );
     expect(html).not.toContain('role="dialog"');
     expect(mocks.inventoryGroupsFull).not.toHaveBeenCalled();
     // Only the tab's own channel lookup runs, and it does not poll: the list

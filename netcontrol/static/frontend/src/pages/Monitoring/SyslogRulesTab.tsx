@@ -21,13 +21,14 @@ import {
   type SyslogRule,
   type SyslogSeverity,
 } from '@/api/syslogRules';
+import { useOpenAlertCountsByRule } from '@/api/monitoring';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { formatCount } from '@/lib/formatCount';
 
 import { INACTIVE_OPACITY } from './helpers';
+import { RuleAlertCount } from './RuleAlertCount';
 import { RuleNameField, RuleSeverityField, RuleThresholdFields } from './RuleSettingsFields';
 import { SyslogActivitySection } from './SyslogActivitySection';
-import { TrapRulesSection } from './TrapRulesSection';
 import {
   activityByKey,
   activityWindowLabel,
@@ -48,11 +49,12 @@ import {
 } from './syslogRules';
 import { useRuleRowActions } from './useRuleRowActions';
 
-// Monitoring -> Configure -> Syslog Rules: the built-in rules (enable and
-// severity only) and the custom rules that turn received syslog messages
-// into alerts (docs/syslog-rules.md).
+// Monitoring -> Configure -> Rules, Kind Syslog rules: the built-in rules
+// (enable and severity only) and the custom rules that turn received syslog
+// messages into alerts (docs/syslog-rules.md), with the messages received.
 export function SyslogRulesTab() {
   const rules = useSyslogRules();
+  const openCounts = useOpenAlertCountsByRule();
   const { change, remove, pending, deleting } = useRuleRowActions({
     patchBuiltin: usePatchBuiltinSyslogRule(),
     updateCustom: useUpdateSyslogRule(),
@@ -76,8 +78,8 @@ export function SyslogRulesTab() {
     <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
         <span className="text-muted" style={{ fontSize: '0.85em' }}>
-          Rules run on the server against syslog (and, below, SNMP traps) from inventory devices and raise alerts under
-          Monitoring → Alerts.
+          Rules run on the server against syslog from inventory devices and raise alerts under Monitoring → Alerts.
+          A Cisco <code>clogMessageGenerated</code> trap also goes through them.
         </span>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Syslog Rule</button>
       </div>
@@ -93,6 +95,7 @@ export function SyslogRulesTab() {
               <th>Patterns</th>
               <th style={{ whiteSpace: 'nowrap' }}>Matched ({windowLabel})</th>
               <th style={{ whiteSpace: 'nowrap' }}>Last match</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Open alerts</th>
               <th>Severity</th>
               <th>Threshold</th>
               <th>Auto-resolve</th>
@@ -141,6 +144,9 @@ export function SyslogRulesTab() {
                   <td style={{ whiteSpace: 'nowrap' }}>
                     {activity.isPending ? <LoadingState variant="inline" text="" /> : formatBackendDateTime(counts?.last_at)}
                   </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <RuleAlertCount counts={openCounts} rule={{ metric: r.metric }} name={r.name} />
+                  </td>
                   <td>
                     <label className="sr-only" htmlFor={`syslog-sev-${r.key}`}>Severity of {r.name}</label>
                     <select
@@ -171,8 +177,6 @@ export function SyslogRulesTab() {
           </tbody>
         </DataTable>
       ))}
-
-      <TrapRulesSection />
 
       <SyslogActivitySection
         hours={hours}

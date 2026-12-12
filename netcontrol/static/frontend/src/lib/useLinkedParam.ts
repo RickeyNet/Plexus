@@ -73,6 +73,31 @@ export function useParamFilter<T>(
 }
 
 /**
+ * A row detail whose URL is a query parameter of the page listing it
+ * (`?probe=<id>`): the parsed value, `open` (pushes a history entry, so
+ * Back closes the detail; other parameters and the hash kept) and `close`
+ * (drops the parameter as `useSetParams` does).
+ */
+export function useDetailParam<T>(
+  name: string,
+  parse: (value: string | null) => T | null,
+): { value: T | null; open: (value: string | number) => void; close: () => void } {
+  const [value, set] = useParamFilter(name, parse);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const open = useCallback(
+    (next: string | number) => {
+      const params = new URLSearchParams(location.search);
+      params.set(name, String(next));
+      void navigate({ pathname: location.pathname, search: `?${params.toString()}`, hash: location.hash });
+    },
+    [location.hash, location.pathname, location.search, name, navigate],
+  );
+  const close = useCallback(() => set(null), [set]);
+  return { value, open, close };
+}
+
+/**
  * A text box kept in a query parameter (a search box): its text, at most
  * `maxLength` characters, and a setter that writes the parameter too. The
  * box keeps its own state: the router applies a URL change in a

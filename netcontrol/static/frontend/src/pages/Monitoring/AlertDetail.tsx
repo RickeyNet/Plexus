@@ -1,15 +1,20 @@
 // Monitoring > Alerts > one alert (/monitoring/alerts/:alertId): everything
 // known about an alert (GET /api/monitoring/alerts/{id}): its facts, what
-// raised it, its host (inventory record, monitoring mode, the topology
-// source device it is linked to) and the related deployments, drift and
-// alerts. An id that is not a number, unknown or out of the caller's scope
+// raised it (the rule a link to its editor), the measured value against the
+// threshold over time, its own timeline (raised, notified on which channel,
+// escalated, acknowledged, cleared), its host (inventory record, monitoring
+// mode, the topology source device it is linked to), what to check next
+// (the server's catalog, `WhatToCheck`) and the related
+// deployments, drift and alerts; Suppress, Open device and, for route churn,
+// Route history act on it. An id that is not a number, unknown or out of the caller's scope
 // shows a not-found state.
 import type { ReactNode } from 'react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
 import { ApiError } from '@/api/client';
 import { useAlertCorrelation } from '@/api/deployments';
+import { useMetricQuery } from '@/api/deviceDetail';
 import {
   type AlertHostContext,
   type MonitoringAlertDetail,
@@ -26,11 +31,26 @@ import { LoadingState } from '@/components/LoadingState';
 import { PageHeader } from '@/components/PageHeader';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { TimeSeriesChart, type ChartAnnotation } from '@/lib/echart';
+import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
+import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
-import { alertState, hostAlertsLink, parseAlertId } from './helpers';
+import {
+  ROUTE_CHURN,
+  alertCheckLink,
+  alertRuleLink,
+  alertState,
+  alertSubjectLink,
+  hostAlertsLink,
+  parseAlertId,
+} from './helpers';
+import { RouteSnapshotsModal } from './RouteSnapshotsModal';
+import { WhatToCheck } from './WhatToCheck';
+import { CreateSuppressionModal } from './SuppressionsTab';
+import { DeviceLink } from '@/components/DeviceLink';
 
 const SECTION_HEADING = { marginBottom: '0.5rem' } as const;
 const TWO_COLUMNS = {
@@ -88,8 +108,13 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const ackMut = useAcknowledgeAlert();
   const correlation = useAlertCorrelation(alert.id);
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
+  const [suppressing, setSuppressing] = useState(false);
+  const [routeHistory, setRouteHistory] = useState(false);
   const state = alertState(alert);
-  const hostName = host?.hostname || alert.hostname || `Device #${alert.host_id}`;
+  const hostName = host?.hostname || alertSubjectName(alert);
+  // No device: its probe, path test or feed; on a device: the probe or path test too.
+  const subjectLink = alertSubjectLink(alert) ?? alertCheckLink(alert);
+  const subjectName = alertSubjectName({ subject_kind: alert.subject_kind, subject_name: alert.subject_name });
 
   async function acknowledge() {
     try {
@@ -107,12 +132,30 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
             Acknowledge
           </BusyButton>
         )}
-        <Link className="btn btn-sm btn-secondary" to={hostAlertsLink(alert.host_id)}>
-          All alerts of this device
-        </Link>
-        <Link className="btn btn-sm btn-secondary" to={`/devices/${alert.host_id}`}>
-          Open device
-        </Link>
+        {alert.host_id != null && (
+          <>
+            {/* A suppression is by device and metric: one with no device would hide every device's alerts. */}
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSuppressing(true)}>
+              Suppress
+            </button>
+            {alert.metric === ROUTE_CHURN && (
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setRouteHistory(true)}>
+                Route history
+              </button>
+            )}
+            <Link className="btn btn-sm btn-secondary" to={hostAlertsLink(alert.host_id)}>
+              All alerts of this device
+            </Link>
+            <DeviceLink className="btn btn-sm btn-secondary" hostId={alert.host_id}>
+              Open device
+            </DeviceLink>
+          </>
+        )}
+        {subjectLink && (
+          <Link className="btn btn-sm btn-secondary" to={subjectLink}>
+            Open {subjectName}
+          </Link>
+        )}
       </PageHeader>
 
       <section className="card" aria-label="Alert summary">
@@ -139,7 +182,24 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>
-        <p style={{ margin: 0 }}>{alertOrigin(alert, rule)}</p>
+        <p style={{ margin: 0 }}>
+          {alertOrigin(alert, rule)}
+          {rule && (
+            <>
+              {' '}
+              <Link to={alertRuleLink(rule.id)}>Open the rule {rule.name}</Link>
+            </>
+          )}
+        </p>
+      </section>
+
+      <WhatToCheck guidance={detail.guidance} hostId={alert.host_id} />
+
+      <AlertValueSection alert={alert} />
+
+      <section className="card" aria-label="Timeline">
+        <h3 style={SECTION_HEADING}>Timeline</h3>
+        <AlertTimelineList detail={detail} />
       </section>
 
       <div style={TWO_COLUMNS}>
@@ -173,7 +233,81 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
         onClose={() => setDeploymentId(null)}
         deploymentId={deploymentId}
       />
+      {/* Mounted per open: the form starts from this alert's device and metric each time. */}
+      {suppressing && alert.host_id != null && (
+        <CreateSuppressionModal
+          isOpen
+          onClose={() => setSuppressing(false)}
+          initial={{
+            name: `${hostName} ${alert.metric}`.slice(0, 200),
+            hostId: alert.host_id,
+            hostname: hostName,
+            metric: alert.metric,
+          }}
+        />
+      )}
+      {routeHistory && alert.host_id != null && (
+        <RouteSnapshotsModal hostId={alert.host_id} hostname={hostName} onClose={() => setRouteHistory(false)} />
+      )}
     </div>
+  );
+}
+
+/**
+ * The measured value against the threshold over time: the stored samples of
+ * the alert's metric on its device (``alertSampleMetric``) from an hour
+ * before it was raised, the threshold as a line, and raised, acknowledged
+ * and cleared marked. An alert with no device or no stored samples says so.
+ */
+function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] }) {
+  const metric = alertSampleMetric(alert);
+  const range = alertChartRange(alert.created_at);
+  const query = useMetricQuery(metric ?? '', alert.host_id, range, metric != null);
+  const series = useMemo(() => alertValueSeries(query.data?.data, alert.metric), [query.data, alert.metric]);
+  const annotations = useMemo(() => {
+    const marks: ChartAnnotation[] = [];
+    if (alert.created_at) marks.push({ timestamp: alert.created_at, category: 'alert', title: 'Raised' });
+    if (alert.acknowledged_at) marks.push({ timestamp: alert.acknowledged_at, title: 'Acknowledged' });
+    if (alert.cleared_at) marks.push({ timestamp: alert.cleared_at, title: 'Cleared' });
+    return marks;
+  }, [alert.created_at, alert.acknowledged_at, alert.cleared_at]);
+  const threshold = alert.threshold != null ? { value: alert.threshold, label: `Threshold ${alert.threshold}` } : undefined;
+  const measured =
+    alert.value != null
+      ? `Read ${alert.value}${alert.threshold != null ? ` against the threshold ${alert.threshold}` : ''} when it was raised.`
+      : null;
+
+  return (
+    <section className="card" aria-label="Value over time">
+      <h3 style={SECTION_HEADING}>Value over time</h3>
+      {measured && <p style={{ margin: '0 0 var(--space-2)' }}>{measured}</p>}
+      {metric == null ? (
+        <EmptyState compact message="Nothing is measured over time for an alert with no device." />
+      ) : query.isError && !query.data ? (
+        <QueryError what={`the ${alert.metric} samples`} query={query} />
+      ) : !query.data ? (
+        <LoadingState />
+      ) : series[0].data.length === 0 ? (
+        <EmptyState compact message={`No stored ${metric} samples of this device in the last ${range}.`} />
+      ) : (
+        <TimeSeriesChart series={series} yAxisName={alert.metric} threshold={threshold} annotations={annotations} />
+      )}
+    </section>
+  );
+}
+
+/** The alert's own timeline (``alertTimeline``), oldest first. */
+function AlertTimelineList({ detail }: { detail: MonitoringAlertDetail }) {
+  const entries = alertTimeline(detail.alert, detail.notifications ?? []);
+  if (entries.length === 0) return <EmptyState compact message="No moment of this alert is recorded." />;
+  return (
+    <ol className="stack stack-sm" style={{ margin: 0, paddingLeft: 'var(--space-4)' }}>
+      {entries.map((e, i) => (
+        <li key={`${e.kind}-${i}`}>
+          <span className="text-muted">{formatBackendDateTime(e.at)}</span> · {e.text}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -208,7 +342,7 @@ function alertRows({ alert, rule }: MonitoringAlertDetail): [string, ReactNode][
     rows.push([
       'Rule',
       rule ? (
-        <Link to="/monitoring/configure" title="Alert rules are edited under Monitoring > Configure">
+        <Link to={alertRuleLink(rule.id)} title="Open this rule under Monitoring > Configure > Rules">
           {rule.name} (#{rule.id})
         </Link>
       ) : (
@@ -224,7 +358,7 @@ function alertRows({ alert, rule }: MonitoringAlertDetail): [string, ReactNode][
 function hostRows(host: AlertHostContext): [string, ReactNode][] {
   const mode = MONITORING_MODE_LABELS[host.effective_monitoring_mode] ?? host.effective_monitoring_mode;
   const rows: [string, ReactNode][] = [
-    ['Name', <Link to={`/devices/${host.host_id}`}>{host.hostname || `Device #${host.host_id}`}</Link>],
+    ['Name', <DeviceLink hostId={host.host_id} name={host.hostname} address={host.ip_address} />],
     ['IP address', host.ip_address || '-'],
     ['Device type', host.device_type || '-'],
     ['Inventory group', host.group_name || '-'],

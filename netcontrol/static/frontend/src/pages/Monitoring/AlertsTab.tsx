@@ -17,6 +17,7 @@ import { LoadingState } from '@/components/LoadingState';
 import { Pager } from '@/components/Pager';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { alertSubjectName, reasonLine } from '@/lib/healthReason';
 import { countLabel, formatCount } from '@/lib/formatCount';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
@@ -27,28 +28,38 @@ import {
   ALERTS_ACK_PARAM,
   ALERTS_CHURN_PARAM,
   ALERTS_HOST_PARAM,
+  ALERTS_METRIC_PARAM,
+  ALERTS_RULE_PARAM,
   ALERTS_SEARCH_MAX,
   ALERTS_SEARCH_PARAM,
   ALERTS_SEVERITY_PARAM,
   ALERTS_SOURCE_PARAM,
   ALERT_SOURCES,
-  ROUTE_CHURN,
+  ALERT_SOURCE_FILTERS,
   ackAllMatchingMessage,
   alertDetailLink,
   alertMatchFilter,
+  alertRuleLink,
+  alertSourceEntries,
+  alertCheckLink,
+  alertState,
+  alertSubjectLink,
   alertsAckParam,
   alertsEmptyState,
   alertsFilter,
   defaultAlertsAck,
   offersAckAllMatching,
+  parseAlertId,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
+  parseAlertsMetric,
   parseAlertsSeverity,
   parseAlertsSource,
   type AlertsAck,
 } from './helpers';
-import { RouteSnapshotsModal } from './RouteSnapshotsModal';
+import { AlertSourceEntriesPanel } from './AlertSourceEntriesPanel';
+import { DeviceLink } from '@/components/DeviceLink';
 
 export function AlertsTab() {
   const { alert, confirm } = useDialogs();
@@ -61,6 +72,10 @@ export function AlertsTab() {
   const [severityParam, setSeverity] = useParamFilter(ALERTS_SEVERITY_PARAM, parseAlertsSeverity);
   const [ackParam, setAckParam] = useParamFilter(ALERTS_ACK_PARAM, parseAlertsAck);
   const [churnParam, setChurn] = useParamFilter(ALERTS_CHURN_PARAM, parseAlertsChurn);
+  // One rule's alerts: an alert rule by id, a syslog or trap rule by its metric (Configure > Rules links here).
+  const [ruleId, setRuleId] = useParamFilter(ALERTS_RULE_PARAM, parseAlertId);
+  const [metricParam, setMetric] = useParamFilter(ALERTS_METRIC_PARAM, parseAlertsMetric);
+  const metric = metricParam ?? '';
   const setParams = useSetParams();
   const source = sourceParam ?? '';
   const severity = severityParam ?? '';
@@ -68,14 +83,14 @@ export function AlertsTab() {
   // A host's alerts open with the acknowledged ones still active in view too.
   const ackFilter = ackParam ?? defaultAlertsAck(hostId != null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
-  const [historyHost, setHistoryHost] = useState<{ id: number; hostname: string } | null>(null);
 
   // Every filter runs on the server over all alerts; it sends one page,
   // newest first. A new filter starts again on the newest page.
   const search = useDebouncedValue(query.trim());
   const filter = {
-    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly, source }),
+    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly, source, metric }),
     ...(hostId != null ? { host_id: hostId } : {}),
+    ...(ruleId != null ? { rule_id: ruleId } : {}),
   };
   const [offset, setOffset] = useFilterOffset(filter);
   const alerts = useMonitoringAlerts({ ...filter, offset });
@@ -89,7 +104,9 @@ export function AlertsTab() {
   const unackedIds = useMemo(() => rows.filter((a) => !a.acknowledged).map((a) => a.id), [rows]);
   // More alerts match than this page shows: offer to acknowledge them all.
   const showAckMatching = Boolean(alerts.data) && offersAckAllMatching(ackFilter, total, rows.length);
-  const empty = alertsEmptyState({ ackFilter, severity, search, source, routeChurnOnly, hostId });
+  // A vendor feed or Cato check keeps entries of its own, listed under the alerts.
+  const entries = alertSourceEntries(source);
+  const empty = alertsEmptyState({ ackFilter, severity, search, source, routeChurnOnly, hostId, ruleId, metric });
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
     return [...selected].filter((id) => set.has(id));
@@ -183,7 +200,7 @@ export function AlertsTab() {
         />
         <select className="form-select form-select-sm" aria-label="Filter by source" value={source} onChange={(e) => setSource(e.target.value || null)}>
           <option value="">All sources</option>
-          {ALERT_SOURCES.map((s) => (
+          {ALERT_SOURCE_FILTERS.map((s) => (
             <option key={s.key} value={s.key}>
               {s.label}
             </option>
@@ -221,6 +238,16 @@ export function AlertsTab() {
             title="Show the alerts of every device"
           >
             Device: {rows.find((a) => a.host_id === hostId)?.hostname || `#${hostId}`} ×
+          </Badge>
+        )}
+        {ruleId != null && (
+          <Badge tone="info" onClick={() => setRuleId(null)} title="Show the alerts of every rule">
+            Rule: {rows.find((a) => a.rule_id === ruleId)?.rule_name || `#${ruleId}`} ×
+          </Badge>
+        )}
+        {metric && !routeChurnOnly && (
+          <Badge tone="info" onClick={() => setMetric(null)} title="Show the alerts of every metric">
+            Metric: {metric} ×
           </Badge>
         )}
       </div>
@@ -301,23 +328,12 @@ export function AlertsTab() {
             onToggle={(c) => toggleSelect(a.id, c)}
             isAcking={pendingAcks.isPending(a.id)}
             onAck={() => void ackOne(a.id)}
-            onRouteHistory={
-              a.metric === ROUTE_CHURN
-                ? () => setHistoryHost({ id: a.host_id, hostname: a.hostname ?? '' })
-                : undefined
-            }
           />
         ))}
       </div>
       <Pager offset={offset} pageSize={MONITORING_PAGE_SIZE} total={total} onChange={setOffset} />
 
-      {historyHost && (
-        <RouteSnapshotsModal
-          hostId={historyHost.id}
-          hostname={historyHost.hostname}
-          onClose={() => setHistoryHost(null)}
-        />
-      )}
+      {entries && <AlertSourceEntriesPanel key={source} entries={entries} />}
     </div>
   );
 }
@@ -328,17 +344,19 @@ function AlertRow({
   onToggle,
   isAcking,
   onAck,
-  onRouteHistory,
 }: {
   alert: MonitoringAlert;
   checked: boolean;
   onToggle: (checked: boolean) => void;
   isAcking: boolean;
   onAck: () => void;
-  /** Set for route_churn alerts: opens the host's route-table history. */
-  onRouteHistory?: () => void;
 }) {
   const occurrences = alert.occurrence_count ?? 1;
+  const state = alertState(alert);
+  const subjectLink = alertSubjectLink(alert);
+  const checkLink = alertCheckLink(alert);
+  // The reason line (lib/healthReason.ts) says what, against what, since when and what raised it.
+  const reason = alert.reason ? reasonLine(alert.reason, { sources: ALERT_SOURCES }) : '';
   return (
     <div className="card card-sm" style={{ borderLeft: `3px solid ${toneColor(severityTone(alert.severity))}` }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -348,7 +366,7 @@ function AlertRow({
               type="checkbox"
               checked={checked}
               onChange={(e) => onToggle(e.target.checked)}
-              aria-label={`Select alert: ${alert.hostname ?? 'device'} ${alert.metric}`}
+              aria-label={`Select alert: ${alertSubjectName(alert)} ${alert.metric}`}
             />
           )}
           <SeverityBadge severity={alert.severity} />
@@ -363,22 +381,41 @@ function AlertRow({
               {occurrences}x
             </Badge>
           )}
+          <Badge tone={state.tone} size="sm">
+            {state.label}
+          </Badge>
+          {/* No host: the probe, path test or vendor feed entry it is about, linked to its list. */}
+          {subjectLink ? (
+            <Link to={subjectLink} style={{ fontWeight: 600 }}>
+              {alertSubjectName(alert)}
+            </Link>
+          ) : (
+            <DeviceLink
+              hostId={alert.host_id}
+              name={alert.host_id == null ? alertSubjectName(alert) : alert.hostname}
+              address={alert.ip_address}
+              style={{ fontWeight: 600 }}
+            />
+          )}
+          {/* A probe or path test on a device: the device above, the check it raised from here. */}
+          {checkLink && !subjectLink && (
+            <Link to={checkLink}>
+              {alertSubjectName({ subject_kind: alert.subject_kind, subject_name: alert.subject_name })}
+            </Link>
+          )}
           <Link
             to={alertDetailLink(alert.id)}
             title="Open this alert's details"
-            style={{ display: 'inline-flex', alignItems: 'baseline', gap: '0.4rem' }}
+            className="text-muted"
+            style={{ fontSize: '0.85em' }}
           >
-            <strong>{alert.hostname}</strong>
-            <span className="text-muted" style={{ fontSize: '0.85em' }}>{alert.metric}</span>
+            {alert.metric}
           </Link>
         </div>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
           <Link className="btn btn-sm btn-ghost" to={alertDetailLink(alert.id)}>
             Details
           </Link>
-          {onRouteHistory && (
-            <button className="btn btn-sm btn-secondary" onClick={onRouteHistory}>Route history</button>
-          )}
           {alert.acknowledged && alert.still_active ? (
             <Badge tone="warning" size="sm" title="Acknowledged, but the condition is still there. It clears on its own.">
               Still active
@@ -393,12 +430,17 @@ function AlertRow({
           )}
         </div>
       </div>
-      <div style={{ marginTop: '0.3rem', fontSize: '0.9em' }}>{alert.message}</div>
+      <div style={{ marginTop: '0.3rem', fontSize: '0.9em' }}>{reason || alert.message}</div>
       <div className="text-muted" style={{ marginTop: '0.2rem', fontSize: '0.8em' }}>
-        Created: {formatBackendDateTime(alert.created_at)}
+        Since {formatBackendDateTime(alert.created_at)}
         {occurrences > 1 && ` · Last seen: ${formatBackendDateTime(alert.last_seen_at)}`}
         {alert.cleared_at && ` · Cleared: ${formatBackendDateTime(alert.cleared_at)}`}
-        {alert.rule_id ? ` · Rule #${alert.rule_id}` : ''}
+        {alert.rule_id ? (
+          <>
+            {' · Rule: '}
+            <Link to={alertRuleLink(alert.rule_id)}>{alert.rule_name || `#${alert.rule_id}`}</Link>
+          </>
+        ) : null}
       </div>
     </div>
   );

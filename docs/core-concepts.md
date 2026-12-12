@@ -41,6 +41,10 @@ groups scroll, and holds:
 - **Open device page**, **Show on map** and **Edit**. **Show on map** opens
   the Topology map zoomed in on the device with its details pane open
   (`/topology?host=<id>`); a device the map's filters leave out is reported.
+- Its monitoring state (**OK**, **Warning**, **Critical**, **Down**,
+  **Unreachable**), for users with monitoring: the badge opens the device
+  page, whose health header lists every reason it is flagged, and the worst
+  reason is one line with a link to its alert, interface or certificate.
 - The device's newest poll (liveness, CPU, memory, interfaces, uptime).
 - Its inventory record: platform, model, serial, software, site, tenant,
   VRF, VLAN, role, lifecycle status, tags and custom fields.

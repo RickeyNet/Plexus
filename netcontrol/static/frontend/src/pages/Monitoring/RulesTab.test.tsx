@@ -1,5 +1,6 @@
 import { isValidElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { AlertRule } from '@/api/monitoring';
@@ -45,6 +46,7 @@ vi.mock('@/api/settings', async (importOriginal) => ({
 }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
+  useOpenAlertCountsByRule: () => query({ by_rule: { '4': 2 }, by_metric: {} }),
   useAlertRules: () => query(state.rules),
   useCreateAlertRule: () => ({ isPending: false, mutate: state.create }),
   useUpdateAlertRule: () => ({ isPending: false, mutate: state.update, mutateAsync: async () => ({}) }),
@@ -143,8 +145,48 @@ describe('RulesTab interface rules', () => {
 
   it('shows the interface selection on the rule card', () => {
     state.rules = [rule({}), rule({ id: 5, name: 'CPU', metric: 'cpu', interface_scope: '', interface_match: '' })];
-    const html = renderToStaticMarkup(<RulesTab />);
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <RulesTab />
+      </MemoryRouter>,
+    );
     expect(html).toContain(' · Interfaces: critical, Te*');
     expect(html.match(/Interfaces: /g)).toHaveLength(1);
+    expect(html).not.toContain('role="dialog"');
+  });
+
+  it("links each rule's open alerts to the filtered Alerts list, and a one-device scope to the device", () => {
+    state.rules = [
+      rule({ host_id: 12, hostname: 'core-sw-01.example.com' }),
+      rule({ id: 5, name: 'CPU', metric: 'cpu', interface_scope: '', interface_match: '' }),
+    ];
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <RulesTab />
+      </MemoryRouter>,
+    );
+    // Rule 4 has two open alerts (the mocked counts), rule 5 none.
+    expect(html).toContain('href="/monitoring/alerts?rule=4"');
+    expect(html).toContain('>2 open</a>');
+    expect(html).not.toContain('/monitoring/alerts?rule=5');
+    expect(html).toMatch(/Device: <a href="\/devices\/12"[^>]*>core-sw-01\.example\.com<\/a>/);
+  });
+
+  it('opens the editor of the rule an alert page links to (?rule=<id>)', () => {
+    state.rules = [rule({}), rule({ id: 5, name: 'CPU', metric: 'cpu', interface_scope: '', interface_match: '' })];
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/monitoring/configure?rule=5']}>
+        <RulesTab />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toMatch(/<input[^>]*value="CPU"/);
+    // An id no rule has opens nothing.
+    const none = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/monitoring/configure?rule=99']}>
+        <RulesTab />
+      </MemoryRouter>,
+    );
+    expect(none).not.toContain('role="dialog"');
   });
 });

@@ -30,8 +30,8 @@ SNMPv3 user), the server also acts on it:
 APC UPS traps (PowerNet-MIB) keep their own handler, which raises the UPS
 alerts under the poll's keys: see [APC UPS](apc-ups.md#snmp-traps).
 
-The rules are listed under **Monitoring > Configure > Syslog Rules**, in
-the **SNMP trap rules** section below the syslog rules.
+The rules are listed under **Monitoring > Configure > Rules**, Kind **Trap rules**
+(`/monitoring/configure?kind=trap`), each with its open alerts.
 
 ## Intake
 

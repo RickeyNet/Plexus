@@ -148,6 +148,7 @@ function feedRow(over: Partial<AlertFeedRow>): AlertFeedRow {
     via: 'poll',
     alertVia: 'notification',
     muted: false,
+    hostId: null,
     searchText: '',
     ...over,
   };

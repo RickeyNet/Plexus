@@ -8,11 +8,12 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 
 - `useMonitoringSummary`: `GET /api/monitoring/summary` → `netcontrol/routes/monitoring.py:monitoring_summary` · used by `pages/Monitoring/DevicesTab.tsx`
 - `useMonitoringPolls`: `GET /api/monitoring/polls` → `netcontrol/routes/monitoring.py:monitoring_polls` · used by `pages/Monitoring/DevicesTab.tsx`
-- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/Monitoring/DevicesTab.tsx`
+- `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
 - `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
 - `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
+- `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/SyslogRulesTab.tsx`, `pages/Monitoring/TrapRulesSection.tsx`
 - `useAlertSuppressions`: `GET /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:list_alert_suppressions` · used by `pages/Monitoring/SuppressionsTab.tsx`
 - `useSlaSummary`: `GET /api/sla/summary` → `netcontrol/routes/monitoring.py:sla_summary` · used by `pages/Monitoring/SlaTab.tsx`
 - `useSlaHostDetail`: `GET /api/sla/host/{hostId}` → `netcontrol/routes/monitoring.py:sla_host_detail` · used by `pages/Monitoring/SlaTab.tsx`
@@ -20,8 +21,8 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useSlaCompliance`: `GET /api/sla/compliance` → `netcontrol/routes/monitoring.py:sla_compliance` · used by `pages/Monitoring/SlaTab.tsx`
 - `useSlaComplianceHistory`: `GET /api/sla/compliance/history` → `netcontrol/routes/monitoring.py:sla_compliance_history` · used by `pages/Monitoring/SlaTab.tsx`
 - `useAvailabilitySummary`: `GET /api/availability/summary` → `netcontrol/routes/monitoring.py:availability_summary_api` · used by `pages/Dashboard/AvailabilityPanel.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
-- `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityTab.tsx`
-- `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityTab.tsx`
+- `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
+- `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`
 - `useCapacityPlanning`: `GET /api/metrics/capacity-planning` → `netcontrol/routes/metrics_engine.py:capacity_planning` · used by `pages/Monitoring/CapacityTab.tsx`
 - `useAcknowledgeAlert`: `POST /api/monitoring/alerts/{alertId}/acknowledge` → `netcontrol/routes/monitoring.py:acknowledge_alert` · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
 - `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
@@ -38,6 +39,7 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useDeleteSlaTarget`: `DELETE /api/sla/targets/{id}` → `netcontrol/routes/monitoring.py:sla_target_delete` · used by `pages/Monitoring/SlaTargetsTab.tsx`
 - `useEvaluateSla`: `POST /api/sla/evaluate` → `netcontrol/routes/monitoring.py:admin_evaluate_sla` · used by `pages/Monitoring/SlaTargetsTab.tsx`
 - `streamPollNow`: `POST /api/monitoring/poll-now/stream` → `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` · used by `pages/Monitoring/pollNowStore.ts`
+- `useSyslogEvent`: `GET /api/metrics/events/{id}` → `netcontrol/routes/metrics_engine.py:trap_syslog_event_detail` · used by `pages/Monitoring/EventDetailModal.tsx`
 - `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/Monitoring/EventsTab.tsx`
 - `useOidProfiles`: `GET /api/oid-profiles` → `netcontrol/routes/reporting.py:list_oid_profiles` · used by `pages/Monitoring/OidProfilesTab.tsx`, `pages/Monitoring/RulesTab.tsx`
 - `useOidProfile`: `GET /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:get_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
@@ -45,23 +47,18 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useUpdateOidProfile`: `PUT /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:update_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
 - `useDeleteOidProfile`: `DELETE /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:delete_oid_profile` · used by `pages/Monitoring/OidProfilesTab.tsx`
 - `useTopologyAvailabilitySummary`: `GET /api/availability/topology/summary` → `netcontrol/routes/monitoring.py:topology_availability_summary_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
-- `useTopologyEntityMetrics`: `GET /api/availability/topology/metrics` → `netcontrol/routes/monitoring.py:topology_availability_metrics_api` · used by `pages/Monitoring/TopologyEntityMetricsModal.tsx`
-- `useTopologyAvailabilityOutages`: `GET /api/availability/topology/outages` → `netcontrol/routes/monitoring.py:topology_availability_outages_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
-- `useTopologyAvailabilityTransitions`: `GET /api/availability/topology/transitions` → `netcontrol/routes/monitoring.py:topology_availability_transitions_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`
+- `useTopologyEntityMetrics`: `GET /api/availability/topology/metrics` → `netcontrol/routes/monitoring.py:topology_availability_metrics_api` · used by `pages/Monitoring/TopologyEntityMeasurements.tsx`
+- `useTopologyEntityDetail`: `GET /api/availability/topology/entity` → `netcontrol/routes/monitoring.py:topology_availability_entity_api` · used by `pages/Monitoring/TopologyEntityDetail.tsx`
+- `useTopologyAvailabilityOutages`: `GET /api/availability/topology/outages` → `netcontrol/routes/monitoring.py:topology_availability_outages_api` · used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`, `pages/Monitoring/TopologyEntityDetail.tsx`
+- `useTopologyAvailabilityTransitions`: `GET /api/availability/topology/transitions` → `netcontrol/routes/monitoring.py:topology_availability_transitions_api` · used by `pages/Monitoring/TopologyEntityDetail.tsx`
 - `useMuteTopologyEntity`: `POST /api/availability/topology/mutes` → `netcontrol/routes/monitoring.py:create_topology_mute_api` · used by `components/MuteEntityModal.tsx`
-- `useUnmuteTopologyEntity`: `DELETE /api/availability/topology/mutes/{muteId}` → `netcontrol/routes/monitoring.py:delete_topology_mute_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
+- `useUnmuteTopologyEntity`: `DELETE /api/availability/topology/mutes/{muteId}` → `netcontrol/routes/monitoring.py:delete_topology_mute_api` · used by `pages/Monitoring/useEntityMute.ts`
 - `useBulkMuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk` → `netcontrol/routes/monitoring.py:bulk_create_topology_mutes_api` · used by `components/MuteEntityModal.tsx`
 - `useBulkUnmuteTopologyEntities`: `POST /api/availability/topology/mutes/bulk-delete` → `netcontrol/routes/monitoring.py:bulk_delete_topology_mutes_api` · used by `pages/Monitoring/TopologyEntitiesView.tsx`
 - `useCatoEgressFindings`: `GET /api/monitoring/cato-egress/findings` → `netcontrol/routes/cato_egress_check.py:list_cato_egress_findings_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
-- `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/CatoEgressPanel.tsx`
+- `useRunCatoEgressCheck`: `POST /api/monitoring/cato-egress/run` → `netcontrol/routes/cato_egress_check.py:run_cato_egress_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 - `useCatoSharedHostFindings`: `GET /api/monitoring/cato-shared-hosts/findings` → `netcontrol/routes/cato_shared_host_check.py:list_cato_shared_host_findings_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
-- `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/CatoSharedHostPanel.tsx`
-
-## netcontrol/static/frontend/src/api/qos.ts
-
-- `useHostQos`: `GET /api/monitoring/hosts/{hostId}/qos` → `netcontrol/routes/qos.py:get_host_qos` · used by `pages/DeviceDetail/QosTab.tsx`
-- `useQosClassHistory`: `GET /api/monitoring/hosts/{hostId}/qos/history` → `netcontrol/routes/qos.py:get_host_qos_history` · used by `pages/DeviceDetail/QosTab.tsx`
-- `useQosTopDrops`: `GET /api/monitoring/qos/top-drops` → `netcontrol/routes/qos.py:get_qos_top_drops` · used by `pages/Monitoring/QosTopDropsPanel.tsx`
+- `useRunCatoSharedHostCheck`: `POST /api/monitoring/cato-shared-hosts/run` → `netcontrol/routes/cato_shared_host_check.py:run_cato_shared_host_check_api` · used by `pages/Monitoring/AlertFeedsTab.tsx`
 
 ## netcontrol/static/frontend/src/api/reports.ts
 
@@ -84,25 +81,3 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 ## netcontrol/static/frontend/src/api/securityEvents.ts
 
 - `useSecurityEvents`: `GET /api/monitoring/security-events` → `netcontrol/routes/security_events.py:list_security_events_api` · used by `pages/Monitoring/SecurityTab.tsx`
-
-## netcontrol/static/frontend/src/api/serviceMonitoring.ts
-
-- `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
-- `useProbeResults`: `GET /api/monitoring/probes/{id}/results` → `netcontrol/routes/synthetic_probes.py:probe_results` · used by `pages/Monitoring/ProbeResultsModal.tsx`
-- `useCreateProbe`: `POST /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:create_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useUpdateProbe`: `PUT /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:update_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useDeleteProbe`: `DELETE /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:delete_probe` · used by `pages/Monitoring/ProbesTab.tsx`
-- `useRunProbe`: `POST /api/monitoring/probes/{id}/run` → `netcontrol/routes/synthetic_probes.py:run_probe_now` · used by `pages/Monitoring/ProbesTab.tsx`
-- `useTestProbe`: `POST /api/monitoring/probes/test` → `netcontrol/routes/synthetic_probes.py:test_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
-- `useServices`: `GET /api/monitoring/services` → `netcontrol/routes/services.py:list_services` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `useService`: `GET /api/monitoring/services/{id}` → `netcontrol/routes/services.py:get_service` · used by `pages/Monitoring/ServiceDetailModal.tsx`
-- `useCreateService`: `POST /api/monitoring/services` → `netcontrol/routes/services.py:create_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
-- `useUpdateService`: `PUT /api/monitoring/services/{id}` → `netcontrol/routes/services.py:update_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
-- `useDeleteService`: `DELETE /api/monitoring/services/{id}` → `netcontrol/routes/services.py:delete_service` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `useEvaluateServices`: `POST /api/monitoring/services/evaluate` → `netcontrol/routes/services.py:evaluate_services_now` · used by `pages/Monitoring/ServiceListTab.tsx`
-- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Monitoring/PathTestsTab.tsx`
-- `usePathTestRuns`: `GET /api/monitoring/path-tests/{id}/runs` → `netcontrol/routes/path_tests.py:list_path_test_runs` · used by `pages/Monitoring/PathTestDetailModal.tsx`
-- `useCreatePathTest`: `POST /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:create_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
-- `useUpdatePathTest`: `PUT /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:update_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
-- `useDeletePathTest`: `DELETE /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:delete_path_test` · used by `pages/Monitoring/PathTestsTab.tsx`
-- `useRunPathTest`: `POST /api/monitoring/path-tests/{id}/run` → `netcontrol/routes/path_tests.py:run_path_test_now` · used by `pages/Monitoring/PathTestsTab.tsx`

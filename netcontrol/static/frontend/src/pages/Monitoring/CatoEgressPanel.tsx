@@ -1,4 +1,4 @@
-import { useCatoEgressFindings, useRunCatoEgressCheck } from '@/api/monitoring';
+import { useCatoEgressFindings } from '@/api/monitoring';
 
 import { CatoCheckPanel } from './CatoCheckPanel';
 
@@ -19,7 +19,6 @@ export function CatoEgressPanel() {
       emptyText="No findings - collect a Cato account and an AWS, Azure or GCP account."
       ruleHeader="Cloud rule"
       useFindings={useCatoEgressFindings}
-      useRun={useRunCatoEgressCheck}
     />
   );
 }

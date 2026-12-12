@@ -478,6 +478,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `MaintenanceWindowModal`: Seeded once per window: a background refetch must not overwrite edits.
 
+## netcontrol/static/frontend/src/pages/Monitoring/CapacityTab.tsx
+
+- `(module)`: `?threshold=none`: the box was cleared on purpose (no estimate), unlike an absent parameter, which takes the metric's preset.
+
 ## netcontrol/static/frontend/src/pages/NetworkTools/ApPlanner/exportMap.ts
 
 - `(module)`: The page is white with dark ink whatever the app theme, so a printed or shared map reads the same everywhere: fixed colors on purpose, not tokens.

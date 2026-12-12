@@ -4,6 +4,7 @@ import type { DeviceHealth, MetricSample } from '@/api/dashboard';
 import { sortRows } from '@/lib/useTableSort';
 
 import {
+  panelHosts,
   DEVICE_COLUMN_COMPARATORS,
   DEVICE_COLUMN_FIRST_DIR,
   HEALTH_COLORS,
@@ -219,5 +220,19 @@ describe('parsePanelQuery', () => {
     expect(parsePanelQuery('null')).toEqual({});
     expect(parsePanelQuery('[1]')).toEqual({});
     expect(parsePanelQuery('{')).toEqual({});
+  });
+});
+
+describe('panelHosts', () => {
+  it('lists each host of the samples once, with its id', () => {
+    const items: MetricSample[] = [
+      { hostname: 'core-sw-1', host_id: 1, value: 1 },
+      { hostname: 'core-sw-1', host_id: 1, value: 2 },
+      { host_id: 4, value: 3 },
+    ];
+    expect(panelHosts(items)).toEqual([
+      { hostId: 1, name: 'core-sw-1' },
+      { hostId: 4, name: 'host-4' },
+    ]);
   });
 });

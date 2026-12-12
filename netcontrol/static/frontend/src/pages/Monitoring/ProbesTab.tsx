@@ -5,6 +5,7 @@ import { useDeleteProbe, useProbes, useRunProbe, type Probe } from '@/api/servic
 import { BusyButton } from '@/components/BusyButton';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
@@ -12,15 +13,17 @@ import { QueryError } from '@/components/QueryError';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDate, formatBackendDateTime, formatInterval } from '@/lib/datetime';
+import { parseDetailId, PROBE_PARAM } from '@/lib/serviceMonitoringPaths';
+import { useDetailParam } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { INACTIVE_OPACITY } from './helpers';
 import { AppVersionLine } from './ProbeAppFacts';
 import { ProbeFormModal } from './ProbeFormModal';
-import { ProbeResultsModal } from './ProbeResultsModal';
-import { certExpiryState, probeTargetText, probeTypeLabel } from './probes';
+import { ProbeDetailFromUrl } from './ProbeResultsModal';
+import { certExpiryState, probeReasonLine, probeTargetText, probeTypeLabel } from './probes';
 import { formatLossPct, formatMs, sortByStatus } from './serviceMonitoring';
-import { AdminManagedNote, RowActions, StatusCell } from './ServiceMonitoringParts';
+import { AdminManagedNote, ReasonLine, RowActions, StatusCell } from './ServiceMonitoringParts';
 
 function CertCell({ probe }: { probe: Probe }) {
   const state = certExpiryState(probe);
@@ -49,12 +52,12 @@ export function ProbesTab() {
   const run = useRunProbe();
   const running = usePendingKeys<number>();
   const deleting = usePendingKeys<number>();
-  const [resultsId, setResultsId] = useState<number | null>(null);
+  // A probe's detail is `?probe=<id>`, so it has a URL and Back closes it.
+  const detail = useDetailParam(PROBE_PARAM, parseDetailId);
   const [editing, setEditing] = useState<Probe | null>(null);
   const [creating, setCreating] = useState(false);
 
   const probes = useMemo(() => sortByStatus(query.data?.probes ?? []), [query.data]);
-  const resultsProbe = probes.find((p) => p.id === resultsId) ?? null;
 
   function handleRun(p: Probe) {
     return running.run(p.id, async () => {
@@ -107,12 +110,15 @@ export function ProbesTab() {
           </thead>
           <tbody>
             {probes.map((p) => (
-              <tr key={p.id} className="row-clickable" {...clickableProps(() => setResultsId(p.id), { role: null })}>
+              <tr key={p.id} className="row-clickable" {...clickableProps(() => detail.open(p.id), { role: null })}>
                 <td style={{ opacity: p.enabled ? 1 : INACTIVE_OPACITY }}><strong>{p.name}</strong></td>
                 <td>{probeTypeLabel(p.probe_type, p.options?.app)}</td>
                 <td style={{ wordBreak: 'break-all' }}><code>{probeTargetText(p)}</code></td>
-                <td>{p.hostname ?? '-'}</td>
-                <td><StatusCell status={p.status} since={p.status_since} /></td>
+                <td onClick={(e) => e.stopPropagation()}>{p.host_id != null ? <DeviceLink hostId={p.host_id} name={p.hostname} /> : '-'}</td>
+                <td>
+                  <StatusCell status={p.status} since={p.status_since} />
+                  <ReasonLine text={probeReasonLine(p)} />
+                </td>
                 <td>
                   {formatMs(p.last_latency_ms)}
                   {p.probe_type === 'icmp' && p.last_packet_loss_pct != null && (
@@ -141,7 +147,7 @@ export function ProbesTab() {
         </DataTable>
       )}
 
-      {resultsProbe && <ProbeResultsModal probe={resultsProbe} onClose={() => setResultsId(null)} />}
+      <ProbeDetailFromUrl id={detail.value} probes={probes} ready={query.data != null} onClose={detail.close} />
       {(creating || editing) && (
         <ProbeFormModal
           key={editing?.id ?? 'new'}

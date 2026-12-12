@@ -2,10 +2,16 @@ import type { PendingApSite, PendingAps } from '@/api/apPlanner';
 import type { ConfigBackup } from '@/api/configuration';
 import type { DashboardAlert, DashboardTopology, DeviceHealth, InterfaceDownScope } from '@/api/dashboard';
 import type { TopologySource } from '@/api/meraki';
+import { formatRelativeTime } from '@/lib/datetime';
+import { devicePath } from '@/lib/devicePath';
+import { alertDetailLink } from '@/lib/healthReason';
+import { devicesListLink } from '@/pages/Monitoring/devicesList';
+import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 
-import { deviceName, downDeviceSummaryItems, downDevices } from './availability';
+import { describeDownDevice, deviceName, downDeviceSummaryRows, downDevices } from './availability';
 import { rollUpBackups } from './backupRollup';
 import { apPlannerLink, backupsPanelLink, countNoun, dashboardAnchorLink, devicesPanelLink } from './dashboardLinks';
+import { deviceWhy } from './deviceReason';
 import { ISSUE_ANCHORS, classifyDeviceHealth, problemDownInterfaces } from './helpers';
 import { isCriticalAlert } from './openAlerts';
 import {
@@ -22,12 +28,22 @@ import {
 
 export type IssueSeverity = 'critical' | 'warning';
 
+/** One affected thing of an issue: its name, its detail and why it is listed. */
+export interface IssueItem {
+  /** Its name as the card shows it, e.g. "core-sw-1 (2)". */
+  text: string;
+  /** Its detail: the device page, the alert, the entity view...; absent when it has none. */
+  to?: string;
+  /** Why it is listed, one plain line (monitoring-ux rule 2); absent when the label says it all. */
+  why?: string;
+}
+
 export interface Issue {
   key: string;
   count: number;
   label: string;
-  /** The affected things, one per entry; the card shows the first few. */
-  items: string[];
+  /** The affected things, one per entry; the card shows the first few, each a link to its detail. */
+  items: IssueItem[];
   severity: IssueSeverity;
   /**
    * A Dashboard panel anchor (ISSUE_ANCHORS) to scroll to, or `to` a link:
@@ -79,7 +95,11 @@ export function buildIssues({
       key: 'devices-down',
       count: down.length,
       label: down.length === 1 ? 'device unreachable' : 'devices unreachable',
-      items: downDeviceSummaryItems(down),
+      items: downDeviceSummaryRows(down).map(({ row, text }) => ({
+        text,
+        to: deviceTo(row.device),
+        why: (row.device.health?.top_reason ? deviceWhy(row.device) : '') || describeDownDevice(row),
+      })),
       severity: 'critical',
       target: { to: devicesPanelLink('critical') },
       action: 'Show devices',
@@ -90,7 +110,7 @@ export function buildIssues({
       key: 'devices-critical',
       count: critical.length,
       label: critical.length === 1 ? 'device critical' : 'devices critical',
-      items: critical.map(deviceName),
+      items: critical.map((d) => ({ text: deviceName(d), to: deviceTo(d), why: deviceWhy(d) || undefined })),
       severity: 'critical',
       target: { to: devicesPanelLink('critical') },
       action: 'Show devices',
@@ -109,7 +129,11 @@ export function buildIssues({
       key: 'interfaces-down',
       count: downIfaceTotal,
       label: `${criticalOnly ? 'critical ' : ''}${noun} down on ${countNoun(withDownIfaces.length, 'device', 'devices')}`,
-      items: withDownIfaces.map((d) => `${deviceName(d)} (${problemDownInterfaces(d)})`),
+      items: withDownIfaces.map((d) => ({
+        text: `${deviceName(d)} (${problemDownInterfaces(d)})`,
+        to: d.host_id == null ? undefined : devicePath(d.host_id, 'interfaces'),
+        why: countNoun(problemDownInterfaces(d), 'interface down', 'interfaces down'),
+      })),
       severity: criticalOnly ? 'critical' : 'warning',
       target: ISSUE_ANCHORS.devices,
       action: 'Show devices',
@@ -123,7 +147,11 @@ export function buildIssues({
       key: 'backups-failed',
       count: failed.length,
       label: failed.length === 1 ? 'backup failed' : 'backups failed',
-      items: failed.map((r) => r.hostname),
+      items: failed.map((r) => ({
+        text: r.hostname,
+        to: devicePath(r.hostId),
+        why: r.errorMessage ? `Backup failed: ${r.errorMessage}` : 'Last backup failed',
+      })),
       severity: 'critical',
       target: { to: backupsPanelLink('failed') },
       action: 'Show backups',
@@ -139,7 +167,11 @@ export function buildIssues({
       key: 'alerts-critical',
       count: critCount,
       label: critCount === 1 ? 'critical alert' : 'critical alerts',
-      items: critAlerts.map((a) => `${a.hostname ?? '-'}: ${a.message ?? a.metric ?? '-'}`),
+      items: critAlerts.map((a) => ({
+        text: `${a.hostname || a.subject_name || '-'}: ${a.message ?? a.metric ?? '-'}`,
+        to: a.id == null ? undefined : alertDetailLink(a.id),
+        why: a.created_at ? `Critical alert raised ${formatRelativeTime(a.created_at)}` : 'Critical alert',
+      })),
       severity: 'critical',
       target: ISSUE_ANCHORS.alerts,
       action: 'Show alerts',
@@ -158,7 +190,9 @@ export function buildIssues({
       key: `topology-${state}`,
       count,
       label: `${state} on integrations`,
-      items: problems.filter((p) => p.state === state).map(describeProblem),
+      items: problems
+        .filter((p) => p.state === state)
+        .map((p) => ({ text: describeProblem(p), to: topologyEntityPath(p), why: problemWhy(p) })),
       severity: state === 'down' ? 'critical' : 'warning',
       target: { to: topologyAvailabilityLink(null, { state }) },
       action: 'Open availability',
@@ -179,7 +213,7 @@ export function buildIssues({
       key: `sources-${key}`,
       count: list.length,
       label: list.length === 1 ? one : many,
-      items: list.map((s) => (s.message ? `${sourceLabel(s)} - ${s.message}` : sourceLabel(s))),
+      items: list.map((s) => ({ text: sourceLabel(s), to: SOURCES_LINK, why: s.message || undefined })),
       severity,
       target: { to: SOURCES_LINK },
       action: 'Open Sources',
@@ -194,7 +228,11 @@ export function buildIssues({
       key: `aps-pending-${site.site_id}`,
       count: site.count,
       label: pendingApsLabel(site),
-      items: site.aps.map((ap) => `${ap.name} (${ap.floor_name})`),
+      items: site.aps.map((ap) => ({
+        text: `${ap.name} (${ap.floor_name})`,
+        to: apPlannerLink(site.site_id, ap.floor_id, ap.id),
+        why: ap.reason === 'unplaced' ? 'Not placed on its floor' : 'New: needs a location',
+      })),
       severity: 'warning',
       target: { to: apPlannerLink(site.site_id, one?.floor_id ?? site.floor_id, one?.id) },
       action: 'Open AP Planner',
@@ -205,6 +243,18 @@ export function buildIssues({
     if (a.severity !== b.severity) return a.severity === 'critical' ? -1 : 1;
     return b.count - a.count;
   });
+}
+
+/** The device page of a device, when it has an inventory id. */
+function deviceTo(d: DeviceHealth): string | undefined {
+  return d.host_id == null ? undefined : devicePath(d.host_id);
+}
+
+/** "Offline since 2 hours ago": what the integration reports, and since when. */
+function problemWhy(p: DashboardTopology['problems'][number]): string {
+  const status = p.raw_status && p.raw_status !== p.state ? `${p.state} (${p.raw_status})` : p.state;
+  const text = status.charAt(0).toUpperCase() + status.slice(1);
+  return p.since ? `${text} since ${formatRelativeTime(p.since)}` : text;
 }
 
 /**
@@ -228,13 +278,34 @@ export function pendingApsLabel(site: Pick<PendingApSite, 'site_name' | 'count' 
 /** How many of an issue's items the card names before "and N more". */
 export const ISSUE_ITEMS_SHOWN = 3;
 
-/** The first few affected things on one line, with how many more there are. */
-export function issueSummary(issue: Issue, shown: number = ISSUE_ITEMS_SHOWN): string {
-  const names = issue.items.slice(0, shown);
+/** The first few affected things, and how many more items there are. */
+export function issueShown(issue: Issue, shown: number = ISSUE_ITEMS_SHOWN): { items: IssueItem[]; more: number } {
+  const items = issue.items.slice(0, shown);
   // `count` is the true total; `items` may be capped or count something else
   // (interfaces by device), so "more" is only said of the items themselves.
-  const more = issue.items.length - names.length;
-  return more > 0 ? `${names.join(', ')} and ${more} more` : names.join(', ');
+  return { items, more: issue.items.length - items.length };
+}
+
+/** The first few affected things on one line, with how many more there are. */
+export function issueSummary(issue: Issue, shown: number = ISSUE_ITEMS_SHOWN): string {
+  const { items, more } = issueShown(issue, shown);
+  const names = items.map((i) => i.text).join(', ');
+  return more > 0 ? `${names} and ${more} more` : names;
+}
+
+/**
+ * The row's reason line (monitoring-ux rule 2): why its first item is
+ * listed, named when the row lists more than one; "" when no item says why.
+ */
+export function issueReason(issue: Issue): string {
+  const first = issue.items.find((i) => i.why);
+  if (!first?.why) return '';
+  return issue.items.length > 1 ? `${first.text}: ${first.why}` : first.why;
+}
+
+/** Every item with its reason, one per line: the row's tooltip. */
+export function issueTooltip(issue: Issue): string {
+  return issue.items.map((i) => (i.why ? `${i.text}: ${i.why}` : i.text)).join('\n');
 }
 
 /**
@@ -252,6 +323,17 @@ export function watchedSummary({ devices, sources, topology }: Omit<IssueInputs,
   if (entities > 0) parts.push(countNoun(entities, 'integration item', 'integration items'));
   return parts.join(', ');
 }
+
+/**
+ * Where the device rows of Right now go on Monitoring: the Devices list
+ * filtered to what the row counts (devices not OK, devices with an
+ * interface down); the integration rows keep their Availability link.
+ */
+const MONITORING_ISSUE_TARGETS: Record<string, string> = {
+  'devices-down': devicesListLink({ problems: true }),
+  'devices-critical': devicesListLink({ problems: true }),
+  'interfaces-down': devicesListLink({ down: 'if_down' }),
+};
 
 /** The rows of the Needs attention card that come from monitoring alone. */
 export const MONITORING_ISSUE_KEYS: readonly string[] = [
@@ -277,7 +359,10 @@ export function monitoringIssues(
 ): Issue[] {
   return buildIssues({ devices, alerts: [], backups: [], sources: [], topology, interfaceDownScope })
     .filter((issue) => MONITORING_ISSUE_KEYS.includes(issue.key))
-    .map((issue) =>
-      typeof issue.target === 'string' ? { ...issue, target: { to: dashboardAnchorLink(issue.target) } } : issue,
-    );
+    .map((issue) => {
+      // Each row opens the Monitoring list of what it counts.
+      const to = MONITORING_ISSUE_TARGETS[issue.key];
+      if (to) return { ...issue, target: { to } };
+      return typeof issue.target === 'string' ? { ...issue, target: { to: dashboardAnchorLink(issue.target) } } : issue;
+    });
 }

@@ -97,7 +97,8 @@ const list = (supported = true) => ({
   unsupported_reason: supported ? '' : 'No traceroute program was found.',
 });
 
-const inRouter = (node: ReactNode) => renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
+const inRouter = (node: ReactNode, url = '/monitoring/services/path-tests') =>
+  renderToStaticMarkup(<MemoryRouter initialEntries={[url]}>{node}</MemoryRouter>);
 
 describe('PathTestsTab', () => {
   beforeEach(() => {
@@ -132,6 +133,36 @@ describe('PathTestsTab', () => {
     expect(html).toContain('A reached');
   });
 
+  it('says why a test is flagged and links its inventory device in the row', () => {
+    state.list = {
+      path_tests: [
+        pathTest({ id: 4, name: 'D branch', host_id: 7, hostname: 'branch-rtr-1', status: 'error', last_error: 'traceroute timed out' }),
+        pathTest({ id: 5, name: 'E unreached', status: 'unreached', hops: [hop(1, '192.0.2.1', { id: 12, name: 'core-sw-1' }), hop(2, null)] }),
+      ],
+      supported: true,
+      unsupported_reason: '',
+    };
+    const html = inRouter(<PathTestsTab />);
+    expect(html).toContain('href="/devices/7"');
+    expect(html).toContain('>branch-rtr-1</a>');
+    expect(html).toMatch(/Error since [^<]*: traceroute timed out/);
+    expect(html).toContain('198.51.100.10 did not answer; the last answer came from hop 1 (192.0.2.1, core-sw-1) of 2 tried');
+    // No detail open without ?path_test=.
+    expect(html).not.toContain('Path test: ');
+  });
+
+  it('opens the detail the URL names, and says when the test is gone', () => {
+    state.list = list();
+    state.runs = { path_test_id: 2, hours: 24, runs: [] };
+    const html = inRouter(<PathTestsTab />, '/monitoring/services/path-tests?path_test=2');
+    expect(html).toContain('Path test: B unreached');
+    expect(html).toContain('Last hop that answered');
+    expect(html).toContain('href="/monitoring/alerts?source=path_test&amp;q=B+unreached&amp;ack=all"');
+    expect(html).toContain('>Alerts of path test B unreached</a>');
+    const gone = inRouter(<PathTestsTab />, '/monitoring/services/path-tests?path_test=99');
+    expect(gone).toContain('Path test not found');
+  });
+
   it('is read only for a non-admin, with the one-line note', () => {
     state.auth = { role: 'user', feature_access: ['monitoring', 'monitoring.write'] };
     state.list = list();
@@ -157,6 +188,14 @@ describe('PathTestDetailModal', () => {
     expect(html).toContain('Run history');
     expect(html).toContain('Changes only');
     expect(html).toContain('Path changed');
+  });
+
+  it('names its inventory device and says nothing is flagged when the target is reached', () => {
+    state.runs = { path_test_id: 1, hours: 24, runs: [] };
+    const html = inRouter(<PathTestDetailModal test={pathTest({ host_id: 7, hostname: 'branch-rtr-1' })} onClose={() => {}} />);
+    expect(html).toContain('Nothing flagged.');
+    expect(html).toContain('>branch-rtr-1</a>');
+    expect(html).not.toContain('Last hop that answered');
   });
 
   it('says when no run is in the period', () => {

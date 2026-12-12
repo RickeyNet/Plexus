@@ -31,6 +31,8 @@ export interface AlertFeedRow {
   via: string;
   alertVia: string;
   muted: boolean;
+  /** The inventory device the entry was matched to, or null. */
+  hostId: number | null;
   /**
    * The lowered text of the columns the server's search looks in, so the
    * search narrows the rows loaded at once exactly as the server will.
@@ -44,7 +46,8 @@ function haystack(values: readonly (string | null | undefined)[]): string {
 }
 
 export const ALERT_VIA_LABELS: Record<string, string> = {
-  monitoring: 'Device alert',
+  // An alert under Alerts: on the matched device, else with no host (MC-07).
+  monitoring: 'Alert raised',
   notification: 'Notified',
   topology: 'Already notified (availability)',
   muted: 'Muted',
@@ -86,6 +89,7 @@ export function merakiAlertRow(a: MerakiAlert): AlertFeedRow {
     via: a.seen_via.join(', '),
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
+    hostId: a.host_id ?? null,
     // The columns GET /api/monitoring/meraki-alerts searches (``q``).
     searchText: haystack([
       a.title,
@@ -116,6 +120,7 @@ export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
     via: a.event_sub_type || a.event_type,
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
+    hostId: a.host_id ?? null,
     // The columns GET /api/monitoring/vendor-alerts searches (``q``).
     searchText: haystack([
       a.title,

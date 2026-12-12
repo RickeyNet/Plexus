@@ -1,6 +1,9 @@
 // Tests of Monitoring > Availability & SLA > Integrations, rendered without a
-// DOM at a URL: its own period select, the table tabs, the search box, the
-// filters' empty state and the outages request that leaves what is muted out.
+// DOM at a URL: its own period select (in the URL), one page with no table
+// tabs (the state table, the period's outages under it), the search box, the
+// filters' empty state, the outages request that leaves what is muted out,
+// and the entity detail opened by `?entity=`.
+import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -28,6 +31,14 @@ const SUMMARY: TopologyAvailabilitySummary = {
   entities: [tunnelEntity(1), tunnelEntity(2)],
 };
 
+vi.mock('@/components/Modal', () => ({
+  Modal: ({ title, children }: { title?: string; children: ReactNode }) => (
+    <div role="dialog">
+      <h3>{title}</h3>
+      {children}
+    </div>
+  ),
+}));
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }),
 }));
@@ -52,6 +63,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
       return loaded({ outages: [] });
     },
     useTopologyAvailabilityTransitions: () => loaded({ transitions: [] }),
+    // The detail is loading: it shows the row the panel read.
+    useTopologyEntityDetail: () => ({ data: undefined, error: null, isPending: true }),
     useUnmuteTopologyEntity: () => idle,
     useBulkUnmuteTopologyEntities: () => idle,
   };
@@ -70,16 +83,18 @@ beforeEach(() => {
 });
 
 describe('TopologyAvailabilityPanel', () => {
-  it('has its own period, 7 days at first, and the same table tabs as the devices', () => {
+  it('has its own period, 7 days at first, and no table tabs: the outages are under the state table', () => {
     const html = render();
     expect(html).toContain('<label class="text-muted" for="topo-avail-period">Period:</label>');
     expect(html).toMatch(/<option value="7" selected="">Last 7 days<\/option>/);
-    const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*>([^<]+)<\/button>/g)].map((m) => m[1]);
-    expect(tabs).toEqual(['Current state', 'Outages', 'State changes']);
+    expect(html).not.toContain('role="tab"');
     expect(html).toContain('>Tracked<');
+    expect(html.indexOf('Select Branch-1 - Partner VPN')).toBeLessThan(html.indexOf('Outages in the last 7 days'));
+    expect(html).toContain('Show muted');
     // The sub-tab is the panel: no heading or anchor of its own.
     expect(html).not.toContain('id="topology-availability"');
-    expect(html).not.toMatch(/entit/i);
+    // Nor does its text say "entity" (links carry `?entity=`, the words do not).
+    expect(html.replace(/<[^>]+>/g, ' ')).not.toMatch(/entit/i);
   });
 
   it('offers a labelled search over name, site and organization on the Current state table', () => {
@@ -87,13 +102,33 @@ describe('TopologyAvailabilityPanel', () => {
     expect(html).toContain('<label class="text-muted" for="topo-avail-search">Search:</label>');
     expect(html).toMatch(/<input id="topo-avail-search"[^>]*type="search"[^>]*placeholder="Name, site or organization"/);
     expect(html).toContain('aria-label="Select Branch-1 - Partner VPN"');
-    // Show muted belongs to the Outages table.
-    expect(html).not.toContain('Show muted');
   });
 
   it('asks for the outages without what is muted by default', () => {
     render();
     expect(state.outageArgs.at(-1)).toMatchObject({ limit: 200, days: 7, includeMuted: false });
+  });
+
+  it('takes the period from the URL, for the outages too', () => {
+    const html = render('/monitoring/availability/integrations?days=30');
+    expect(html).toMatch(/<option value="30" selected="">Last 30 days<\/option>/);
+    expect(state.outageArgs.at(-1)).toMatchObject({ days: 30 });
+    expect(html).toContain('Outages in the last 30 days');
+  });
+
+  it('lands an old table tab link (`?view=`) on the one page', () => {
+    for (const view of ['current', 'outages', 'changes']) {
+      const html = render(`/monitoring/availability/integrations?view=${view}`);
+      expect(html).toContain('Select Branch-1 - Partner VPN');
+      expect(html).toContain('Outages in the last 7 days');
+    }
+  });
+
+  it('opens the detail of the entity the URL names, with the row it read while it loads', () => {
+    const html = render('/monitoring/availability/integrations?entity=meraki%3A7%3Atunnel%3Avpn%3Apeer%3E2');
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('<h3>Branch-2 - Partner VPN (tunnel)</h3>');
+    expect(render('/monitoring/availability/integrations?entity=bogus')).not.toContain('role="dialog"');
   });
 
   it('says nothing matches the filters when the state filter leaves none', () => {

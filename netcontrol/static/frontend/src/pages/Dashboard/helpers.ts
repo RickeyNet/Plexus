@@ -313,3 +313,16 @@ export function formatUptime(seconds: number | null | undefined): string {
   return `${mins}m`;
 }
 
+
+/**
+ * The hosts a custom dashboard panel's samples are of, in the order the
+ * chart groups them (by name), each once: their links under the chart.
+ */
+export function panelHosts(items: readonly MetricSample[]): { hostId: number | null; name: string }[] {
+  const seen = new Map<string, number | null>();
+  for (const d of items) {
+    const name = d.hostname ?? `host-${d.host_id ?? '?'}`;
+    if (!seen.has(name)) seen.set(name, d.host_id ?? null);
+  }
+  return [...seen].map(([name, hostId]) => ({ hostId, name }));
+}

@@ -8,21 +8,28 @@ import { type MonitoringAlert, monitoringAlertsPath } from '@/api/monitoring';
 import { AlertsTab } from './AlertsTab';
 import {
   ALERT_SOURCES,
+  ALERT_SOURCE_FILTERS,
   ROUTE_CHURN,
   ackAllMatchingMessage,
   alertMatchFilter,
   alertsAckParam,
   alertsEmptyState,
   alertsFilter,
+  alertSourceEntries,
+  alertCheckLink,
+  alertSubjectLink,
   alertsSourceLink,
   defaultAlertsAck,
   hostAlertsLink,
+  metricAlertsLink,
   offersAckAllMatching,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
+  parseAlertsMetric,
   parseAlertsSeverity,
   parseAlertsSource,
+  ruleAlertsLink,
 } from './helpers';
 
 // Rendered without a DOM, at a URL: the offset hook stands in for the
@@ -79,6 +86,10 @@ vi.mock('@/components/BusyButton', () => ({
 }));
 vi.mock('@/components/DialogProvider-context', () => ({
   useDialogs: () => ({ alert: state.alert, confirm: state.confirm }),
+}));
+// A feed's or check's own entries under the list: the mock prints which.
+vi.mock('./AlertSourceEntriesPanel', () => ({
+  AlertSourceEntriesPanel: ({ entries }: { entries: unknown }) => `source-entries ${JSON.stringify(entries)}`,
 }));
 
 // Invented alert in the shape of GET /api/monitoring/alerts.
@@ -258,11 +269,96 @@ describe('AlertsTab', () => {
     expect(html).toContain('aria-label="Filter by source"');
     expect(html).toContain('All sources');
     expect(ALERT_SOURCES.map((s) => s.key)).toEqual(['meraki', 'cato', 'aws', 'azure', 'topology']);
-    for (const s of ALERT_SOURCES) expect(html).toContain(`<option value="${s.key}">${s.label}</option>`);
+    // Every kind of alert of the one list: device, probe, path test, the integrations and the Cato checks.
+    expect(ALERT_SOURCE_FILTERS.map((s) => s.key)).toEqual([
+      'device',
+      'probe',
+      'path_test',
+      'meraki',
+      'cato',
+      'aws',
+      'azure',
+      'topology',
+      'cato-egress',
+      'cato-shared-hosts',
+    ]);
+    for (const s of ALERT_SOURCE_FILTERS) expect(html).toContain(`<option value="${s.key}">${s.label}</option>`);
     const filter = alertsFilter({ ackFilter: 'open', severity: '', search: 'lobby', routeChurnOnly: false, source: 'meraki' });
     expect(monitoringAlertsPath({ ...filter, offset: 0 })).toBe(
       '/monitoring/alerts?acknowledged=false&q=lobby&source=meraki&offset=0&with_total=true',
     );
+  });
+
+  it("lists a vendor feed's or Cato check's own entries under the alerts while it is the Source", () => {
+    expect(render()).not.toContain('source-entries');
+    expect(render('/monitoring/alerts?source=probe')).not.toContain('source-entries');
+    expect(render('/monitoring/alerts?source=meraki')).toContain('source-entries {&quot;kind&quot;:&quot;meraki&quot;}');
+    expect(render('/monitoring/alerts?source=aws')).toContain('&quot;provider&quot;:&quot;aws&quot;');
+    expect(render('/monitoring/alerts?source=cato-egress')).toContain('&quot;check&quot;:&quot;cato-egress&quot;');
+    expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, source: 'cato-egress' });
+    expect(alertSourceEntries('topology')).toBeNull();
+    expect(alertSourceEntries('device')).toBeNull();
+    expect(alertSourceEntries('cato')).toEqual({ kind: 'vendor', provider: 'cato' });
+    expect(alertSourceEntries('cato-shared-hosts')).toEqual({ kind: 'check', check: 'cato-shared-hosts' });
+  });
+
+  it('gives each row its state, reason line, since when and the rule as a link', () => {
+    state.alerts = [
+      {
+        ...ALERT,
+        metric: 'cpu',
+        rule_id: 4,
+        rule_name: 'Branch CPU high',
+        created_at: '2026-01-02 03:04:05',
+        reason: {
+          kind: 'alert',
+          severity: 'warning',
+          since: '2026-01-02 03:04:05',
+          message: 'CPU high',
+          subject: null,
+          alert_id: 11,
+          alert_type: 'threshold',
+          metric: 'cpu',
+          value: 92,
+          threshold: 85,
+          rule_id: 4,
+          rule_name: 'Branch CPU high',
+          acknowledged: false,
+        },
+      },
+    ];
+    const html = render();
+    expect(html).toContain('>Open</span>');
+    expect(html).toMatch(/CPU high · [^<]*92[^<]*85[^<]* · since [^<]* · raised by [^<]*Branch CPU high/);
+    expect(html).toContain('Since ');
+    expect(html).toContain('href="/monitoring/configure?rule=4"');
+    expect(html).toContain('>Branch CPU high</a>');
+    // No Route history in the row: it opens from the alert page now.
+    expect(html).not.toContain('Route history');
+  });
+
+  it('links the subject of an alert with no device to its detail', () => {
+    state.alerts = [
+      { ...ALERT, id: 21, host_id: null, hostname: null, subject_kind: 'path_test', subject_ref: '3', subject_name: 'Branch to DC' },
+      { ...ALERT, id: 22, host_id: null, hostname: null, subject_kind: 'vendor_alert', subject_ref: 'azure:abc', subject_name: 'vm-01' },
+    ];
+    const html = render();
+    expect(html).toContain('href="/monitoring/services/path-tests?path_test=3"');
+    expect(html).toContain('>Path test Branch to DC</a>');
+    expect(html).toContain('href="/monitoring/alerts?source=azure&amp;ack=all"');
+    expect(alertSubjectLink({ host_id: 7, subject_kind: '', subject_ref: '' })).toBeNull();
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'vendor_alert', subject_ref: 'nobody:1' })).toBeNull();
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'probe', subject_ref: '5' })).toBe('/monitoring/services/probes?probe=5');
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'probe', subject_ref: '' })).toBe('/monitoring/services/probes');
+  });
+
+  it('opens the probe or path test of an alert raised on a device', () => {
+    // The row names the device; the check it raised from still opens (seen in MC-19).
+    expect(alertSubjectLink({ host_id: 7, subject_kind: 'probe', subject_ref: '5' })).toBeNull();
+    expect(alertCheckLink({ subject_kind: 'probe', subject_ref: '5' })).toBe('/monitoring/services/probes?probe=5');
+    expect(alertCheckLink({ subject_kind: 'path_test', subject_ref: '3' })).toBe('/monitoring/services/path-tests?path_test=3');
+    expect(alertCheckLink({ subject_kind: 'vendor_alert', subject_ref: 'meraki:1' })).toBeNull();
+    expect(alertCheckLink({ subject_kind: '', subject_ref: '' })).toBeNull();
   });
 
   it('marks an acknowledged alert whose condition is still there, and shows when one cleared', () => {
@@ -342,6 +438,7 @@ describe('AlertsTab', () => {
     // The same filters the list request sent, without the acknowledgement filter.
     expect(state.ackMatching).toHaveBeenCalledWith({
       host_id: 7,
+      rule_id: null,
       severity: 'critical',
       q: 'edge',
       metric: ROUTE_CHURN,
@@ -368,7 +465,7 @@ describe('AlertsTab', () => {
 
   it('says plainly when no filter is set, and when the count is not known', () => {
     const none = alertMatchFilter({ severity: '', q: '', metric: '', source: '' });
-    expect(none).toEqual({ host_id: null, severity: '', q: '', metric: '', source: '' });
+    expect(none).toEqual({ host_id: null, rule_id: null, severity: '', q: '', metric: '', source: '' });
     expect(ackAllMatchingMessage('open', 5123, none)).toBe(
       'Acknowledge all 5,123 unacknowledged alerts? No search or filter is set, so this is every open alert, on every page.',
     );
@@ -378,5 +475,53 @@ describe('AlertsTab', () => {
     expect(ackAllMatchingMessage('open', 201, { ...none, host_id: 7 })).toMatch(
       /^Acknowledge all 201 unacknowledged alerts matching the current filters\?/,
     );
+  });
+});
+
+describe('AlertsTab: one rule\'s alerts (Configure > Rules links here)', () => {
+  beforeEach(() => {
+    state.alertArgs = [];
+    state.paramSets = [];
+    state.alerts = null;
+  });
+
+  it('builds the links and reads their parameters', () => {
+    expect(ruleAlertsLink(7)).toBe('/monitoring/alerts?rule=7');
+    expect(metricAlertsLink('syslog_link_down')).toBe('/monitoring/alerts?metric=syslog_link_down');
+    expect(parseAlertsMetric('trap_custom_4')).toBe('trap_custom_4');
+    expect(parseAlertsMetric('meraki wireless')).toBe('meraki wireless');
+    expect(parseAlertsMetric('<script>')).toBeNull();
+    expect(parseAlertsMetric('x'.repeat(201))).toBeNull();
+    expect(parseAlertsMetric(null)).toBeNull();
+  });
+
+  it('asks the server for one alert rule\'s alerts by ?rule=, with a chip that clears it', () => {
+    state.alerts = [{ ...ALERT, rule_id: 7, rule_name: 'Route churn high' }];
+    const html = render('/monitoring/alerts?rule=7');
+    expect(state.alertArgs.at(-1)).toMatchObject({ rule_id: 7, acknowledged: false });
+    expect(html).toContain('Rule: Route churn high');
+    expect(monitoringAlertsPath({ rule_id: 7 })).toContain('rule_id=7');
+  });
+
+  it('asks the server for a syslog or trap rule\'s alerts by ?metric=', () => {
+    const html = render('/monitoring/alerts?metric=syslog_link_down');
+    expect(state.alertArgs.at(-1)).toMatchObject({ metric: 'syslog_link_down' });
+    expect(html).toContain('Metric: syslog_link_down');
+  });
+
+  it('carries the rule into Acknowledge all matching, and says when the rule has none open', () => {
+    const filter = alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: false, source: '', metric: 'trap_x' });
+    expect(filter.metric).toBe('trap_x');
+    expect(alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: true, source: '', metric: 'trap_x' }).metric).toBe(
+      ROUTE_CHURN,
+    );
+    expect(alertMatchFilter({ ...filter, rule_id: 7 })).toMatchObject({ rule_id: 7, metric: 'trap_x' });
+    expect(ackAllMatchingMessage('open', 300, alertMatchFilter({ ...filter, metric: '', rule_id: 7 }))).toMatch(/matching the current filters/);
+    const none = { ackFilter: 'open' as const, severity: '', search: '', source: '', routeChurnOnly: false, hostId: null };
+    expect(alertsEmptyState({ ...none, ruleId: 7 })).toEqual({
+      message: 'No alert of this rule matches the filters.',
+      showAcknowledged: true,
+    });
+    expect(alertsEmptyState({ ...none, ackFilter: 'all', metric: 'syslog_x' }).showAcknowledged).toBe(false);
   });
 });

@@ -21,8 +21,10 @@ import {
   type TrapCondition,
   type TrapConditionOp,
 } from '@/api/syslogRules';
+import { useOpenAlertCountsByRule } from '@/api/monitoring';
 
 import { INACTIVE_OPACITY } from './helpers';
+import { RuleAlertCount } from './RuleAlertCount';
 import { RuleNameField, RuleSeverityField, RuleThresholdFields } from './RuleSettingsFields';
 import {
   autoResolveLabel,
@@ -40,13 +42,13 @@ import {
 } from './syslogRules';
 import { useRuleRowActions } from './useRuleRowActions';
 
-// Monitoring -> Configure -> Syslog Rules: the SNMP trap rules, listed under
-// the syslog rules. The built-in ones (enable and severity only) and the
+// Monitoring -> Configure -> Rules, Kind Trap rules: the SNMP trap rules. The built-in ones (enable and severity only) and the
 // operator's custom ones (a trap OID, prefix or name, varbind conditions, an
 // instance and an optional clearing trap). Their alerts are their own family,
 // metric trap_<key> (docs/snmp-traps.md).
 export function TrapRulesSection() {
   const rules = useTrapRules();
+  const openCounts = useOpenAlertCountsByRule();
   const { change, remove, pending, deleting } = useRuleRowActions({
     patchBuiltin: usePatchBuiltinTrapRule(),
     updateCustom: useUpdateTrapRule(),
@@ -57,16 +59,15 @@ export function TrapRulesSection() {
   const [editing, setEditing] = useState<SyslogRule | null>(null);
 
   return (
-    <section style={{ marginTop: '1.5rem' }}>
+    <div>
       <div className="toolbar" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <h3 style={{ margin: 0 }}>SNMP trap rules</h3>
+        <span className="text-muted" style={{ fontSize: '0.85em' }}>
+          Rules run on the server against traps from inventory devices that carry the device&apos;s SNMP community (or
+          its SNMPv3 user). Their alerts have metric <code>trap_&lt;rule&gt;</code>, apart from the syslog and polled
+          alerts. A Cisco <code>clogMessageGenerated</code> trap goes through the syslog rules.
+        </span>
         <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Trap Rule</button>
       </div>
-      <p className="text-muted" style={{ fontSize: '0.85em', marginTop: '0.25rem' }}>
-        Rules run on the server against traps from inventory devices that carry the device&apos;s SNMP community (or its
-        SNMPv3 user). Their alerts have metric <code>trap_&lt;rule&gt;</code>, apart from the syslog and polled alerts. A
-        Cisco <code>clogMessageGenerated</code> trap also goes through the syslog rules above.
-      </p>
       {rules.error && !rules.data ? <QueryError what="trap rules" query={rules} /> : rules.isPending && <LoadingState />}
       {rules.data && (rules.data.length === 0 ? (
         <EmptyState message="No trap rules" />
@@ -76,6 +77,7 @@ export function TrapRulesSection() {
             <tr>
               <th>Rule</th>
               <th>Traps</th>
+              <th style={{ whiteSpace: 'nowrap' }}>Open alerts</th>
               <th>Severity</th>
               <th>Threshold</th>
               <th>Auto-resolve</th>
@@ -113,6 +115,9 @@ export function TrapRulesSection() {
                       </>
                     )}
                   </td>
+                  <td style={{ whiteSpace: 'nowrap' }}>
+                    <RuleAlertCount counts={openCounts} rule={{ metric: r.metric }} name={r.name} />
+                  </td>
                   <td>
                     <label className="sr-only" htmlFor={`trap-sev-${r.key}`}>Severity of {r.name}</label>
                     <select
@@ -145,7 +150,7 @@ export function TrapRulesSection() {
       ))}
 
       <TrapRuleModal rule={editing} isCreate={creating} onClose={() => { setEditing(null); setCreating(false); }} />
-    </section>
+    </div>
   );
 }
 

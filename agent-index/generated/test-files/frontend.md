@@ -73,6 +73,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `floorImage.test.ts`
 - `formatCount.test.ts`
 - `hardware.test.ts`
+- `healthReason.test.ts`: The reason line and link of every host health reason kind (netcontrol/host_health.py), the state badge and the windows in force.
 - `help.test.ts`
 - `ipNetwork.test.ts`
 - `ipamModel.test.ts`
@@ -89,11 +90,13 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `pdf.test.ts`
 - `pollInterval.test.ts`
 - `queryClient.test.ts`
+- `redirectTarget.test.ts`
 - `routing.test.ts`
 - `rowSelection.test.ts`: Tests of the row selection rule: ticked AND listed, and the header checkbox state.
 - `secretsProviders.test.ts`
 - `selection.test.ts`
 - `serverFieldErrors.test.ts`
+- `serviceMonitoringPaths.test.ts`
 - `severity.test.ts`
 - `sidebarState.test.ts`
 - `sourceUser.test.ts`
@@ -141,14 +144,16 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/Dashboard/
 
-- `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row opens its alert's detail page, and Acknowledge stays a button be…
+- `AlertsSection.test.tsx`: The Dashboard's Active Alerts card, rendered without a DOM: each alert row's device opens its page and its message the alert's detail page,…
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
 - `dashboardLinks.test.ts`
+- `deviceReason.test.ts`
 - `helpers.test.ts`
 - `integrationCards.test.ts`
 - `openAlerts.test.ts`
+- `panelLinks.test.tsx`: The Dashboard panels outside Active Alerts (AlertsSection.test.tsx), rendered without a DOM with invented data: every device a panel names…
 - `setupGuide.test.ts`
 - `sourceHealth.test.ts`
 - `topDevices.test.ts`
@@ -159,14 +164,19 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 ## netcontrol/static/frontend/src/pages/DeviceDetail/
 
+- `DeviceDetail.test.tsx`: The device page's tab in the URL (/devices/:hostId/:tab?) and its Back button, rendered without a DOM; the API hooks and side panels are mo…
+- `DeviceHealthHeader.test.tsx`: The device page's health header: the state, each open reason as a line and a link, the windows in force, "Nothing open" when clean, and a d…
 - `HardwareTab.test.tsx`
 - `InterfaceTab.test.tsx`
 - `IpsecPeersSection.test.tsx`
 - `SynologyStatusCard.test.tsx`
+- `TimelineTab.test.tsx`: The device page Timeline rendered without a DOM: the four sources merged by time, an alert linking to its alert page with Correlate, the Ki…
 - `UpsStatusCard.test.tsx`
 - `criticalInterfaces.test.ts`
+- `interfaceParts.test.ts`
 - `qos.test.ts`
 - `routeMonitor.test.ts`
+- `timeline.test.ts`
 
 ## netcontrol/static/frontend/src/pages/Federation/
 
@@ -232,39 +242,56 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 - `AlertDetail.test.tsx`: The alert detail page (/monitoring/alerts/:alertId), rendered without a DOM at a URL; the API hooks are mocked with invented data.
 - `AlertFeedPanel.test.tsx`
+- `AlertFeedsTab.test.tsx`: Monitoring > Configure > Rules, Kind Vendor alert feeds: the feed settings and Poll Now moved from the old Vendor alerts sub-tab (administr…
 - `AlertsRightNow.test.tsx`: The Right now summary above the alert list of Monitoring > Alerts, rendered without a DOM: the Dashboard's monitoring rows of Needs attenti…
 - `AlertsTab.test.tsx`
+- `AvailabilityTab.test.tsx`: Tests of Monitoring > Availability & SLA > Devices, rendered without a DOM at a URL: one page with no table tabs (the state table, the peri…
+- `CapacityTab.test.tsx`: Monitoring > Capacity, rendered without a DOM at a URL: each device of the threshold estimates links to its page, says why it is listed (va…
+- `CertificatesTab.test.tsx`
+- `ConfigureTab.test.tsx`: Monitoring > Configure: five sub-tabs (Rules, Suppressions, SLA Targets, OID Profiles, Graphs), each shown only to a user with its feature;…
 - `DevicesTab.test.tsx`
+- `DhcpPoolsPanel.test.tsx`: The DHCP pools panel, rendered without a DOM at a URL: a pool's device links to its page, a pool over a threshold says which one and since…
+- `EventsTab.test.tsx`
 - `Monitoring.test.tsx`
 - `MonitoringSubTabs.test.tsx`: The Monitoring tabs that group views as sub-tabs (Devices, Alerts, Events, Availability & SLA), rendered without a DOM at a URL; the views…
 - `PathTestsTab.test.tsx`
 - `ProbesTab.test.tsx`
+- `QosTopDropsPanel.test.tsx`: The top dropping QoS classes, rendered without a DOM: each row links its device, says why it is listed (drops against offered, at which rea…
 - `RulesTab.test.tsx`
+- `SecurityTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
-- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM: MTTR and MTTD are shown once, in the cards above the sub-tabs, and the alert counts card only explains…
+- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR and MTTD are shown once, in the cards, and the alert counts card only explains them; no…
 - `SourceReadTimes.test.tsx`
-- `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select, the table tabs, the search…
+- `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
+- `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
 - `TopologyEntitiesView.test.tsx`: Tests of the integrations Entities sub-tab: the checkbox column, the selection bar, the bulk unmute and who is shown them, rendered without…
-- `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column and the Muted badge.
+- `TopologyEntityDetail.test.tsx`: Tests of the integration entity detail view, rendered without a DOM: the same parts for a Meraki tunnel, a Cato site and an AWS VPN connect…
+- `TopologyOutagesTable.test.tsx`: Tests of the integrations Outages table: the Site column, the Muted badge and the name that opens the entity's detail.
+- `WirelessTab.test.tsx`
+- `alertDetailParts.test.ts`: The alert page's worked-out parts: which stored series charts an alert's value, over what range, and the alert's own timeline.
 - `alertFeed.test.ts`
 - `alertOrigin.test.ts`: alertOrigin: the "What raised it" line of the alert detail page.
 - `capacity.test.ts`
 - `certificates.test.ts`
 - `closedModals.test.tsx`
+- `devicesList.test.ts`
 - `dhcpPools.test.ts`
 - `events.test.ts`
 - `helpers.test.ts`
 - `interfaceRules.test.ts`
-- `monitoringRoutes.test.tsx`: The Monitoring routes of App.tsx: the old paths of the views that became sub-tabs redirect (PathRedirect), keeping the query string and has…
+- `monitoringRoutes.test.tsx`: The Monitoring routes of App.tsx: the old paths of the views that became sub-tabs, and of Configure's sub-tabs folded into five, redirect (…
+- `monitoringRules.test.tsx`: The monitoring UX rules as tests (agent-index/frontend/monitoring-ux.md): every surface of the guide's surface map, rendered without a DOM…
 - `oidProfiles.test.ts`
 - `pathTests.test.ts`
 - `pollNowStore.test.ts`
 - `probes.test.ts`
 - `reachability.test.ts`
+- `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
 - `securityEvents.test.ts`
 - `serviceMonitoring.test.ts`
 - `services.test.ts`
+- `slaMiss.test.ts`: Tests of the missed SLA target line: by how much, against which target, over which window, for a higher-is-better and a lower-is-better met…
 - `slaTargetScope.test.ts`
 - `syslogRules.test.ts`
 - `topologyEntities.test.ts`: Tests of the integrations panel helpers: row key, search, what a selection mutes or unmutes, the bulk limit note and the Outages empty text.
@@ -345,6 +372,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 ## netcontrol/static/frontend/src/pages/Topology/
 
 - `MonitoringSummary.test.tsx`
+- `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
 - `SourceFormModal.test.tsx`
 - `addSourceOptions.test.ts`
 - `exporters.test.ts`

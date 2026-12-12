@@ -6,6 +6,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import type { EventAlert } from './monitoring';
 
 export type SecurityEventSeverity = 'critical' | 'warning' | 'info' | 'unknown';
 
@@ -35,6 +36,10 @@ export interface SecurityEvent {
   interface: string;
   flow_id: string;
   app_proto: string;
+  /** The device is an inventory host (`host_id` set). */
+  in_inventory?: boolean;
+  /** The alert of its source and signature it counted on, else null. */
+  alert?: EventAlert | null;
 }
 
 export interface SecurityEventCounts {

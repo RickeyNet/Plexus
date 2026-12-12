@@ -1,4 +1,4 @@
-// Pure helpers of Monitoring -> Configure -> Syslog Rules, kept apart from
+// Pure helpers of Monitoring -> Configure -> Rules (syslog and trap kinds), kept apart from
 // the component so they can be unit tested (component files may only export
 // components). Also used by the Suppressions tab for the syslog metrics.
 
@@ -226,7 +226,7 @@ export function bodyFromForm(form: SyslogRuleForm): SyslogRuleBody {
   };
 }
 
-// --- Custom SNMP trap rules (Monitoring -> Configure -> Syslog Rules, trap section) ---
+// --- Custom SNMP trap rules (Monitoring -> Configure -> Rules, Kind Trap rules) ---
 
 export const TRAP_CONDITION_OPS: { value: TrapConditionOp; label: string }[] = [
   { value: 'equals', label: 'equals' },

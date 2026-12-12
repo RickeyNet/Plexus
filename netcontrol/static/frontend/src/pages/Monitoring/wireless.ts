@@ -3,6 +3,10 @@
 import type { AccessPoint, AccessPointRadio, AccessPointSample, AccessPointState } from '@/api/wireless';
 import type { TimeSeries, TimeSeriesPoint } from '@/lib/echart';
 import type { Tone } from '@/lib/severity';
+import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
+
+import { ALERTS_HOST_PARAM, ALERTS_SEARCH_PARAM } from './helpers';
+import { ALERTS_BASE } from './monitoringTabs';
 
 export const AP_STATE_LABELS: Record<AccessPointState, string> = {
   up: 'Joined',
@@ -81,12 +85,6 @@ export function utilizationTone(value: number | null, threshold: number): Tone {
   return 'success';
 }
 
-/** "Down" with why, for an AP not joined. */
-export function stateDetail(ap: AccessPoint): string {
-  if (ap.state === 'up' || !ap.raw_status) return '';
-  return ap.raw_status;
-}
-
 export function clientPoints(samples: AccessPointSample[]): TimeSeriesPoint[] {
   return samples.filter((s) => s.clients != null).map((s) => ({ time: s.sampled_at, value: s.clients as number }));
 }
@@ -113,4 +111,82 @@ export function utilizationSeries(samples: AccessPointSample[]): TimeSeries[] {
     if (names.filter((n) => n === series.name).length > 1) series.name = `${series.name} (radio ${key.split('|')[1]})`;
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The query parameter of the open access point detail (its id), on the Wireless tab and a controller's device page. */
+export const AP_PARAM = 'ap';
+
+/** Wireless tab filters kept in the URL. */
+export const AP_CONTROLLER_PARAM = 'controller';
+export const AP_STATE_PARAM = 'state';
+export const AP_SEARCH_PARAM = 'q';
+
+/** An access point id from the URL: a positive whole number, else null. */
+export function parseApId(value: string | null): number | null {
+  if (!value || !/^\d{1,12}$/.test(value)) return null;
+  const n = Number(value);
+  return n > 0 ? n : null;
+}
+
+/** A state filter from the URL, else null (all states). */
+export function parseApState(value: string | null): AccessPointState | null {
+  return AP_STATE_FILTERS.some((f) => f.key && f.key === value) ? (value as AccessPointState) : null;
+}
+
+/** The thresholds an AP's reasons are measured against (`WirelessSettings`). */
+export interface ApThresholds {
+  utilThreshold: number;
+  /** 0 or absent: no client count alert. */
+  clientsThreshold?: number;
+}
+
+/**
+ * Why an access point is listed as down or busy, one plain line per reason:
+ * what was read, against what, since when, and whether an alert is open
+ * (`alerting`, the open wireless alerts of the AP). Empty for an AP that is
+ * joined and within its thresholds.
+ */
+export function apReasons(ap: AccessPoint, limits: ApThresholds, now: number = Date.now()): string[] {
+  const lines: string[] = [];
+  const alerting = new Set(ap.alerting ?? []);
+  const alerted = (kind: string) => (alerting.has(kind) ? 'alert open' : '');
+  const since = ap.state_since ? `since ${formatBackendDateTime(ap.state_since)} (${formatRelativeTime(ap.state_since, now)})` : '';
+  if (ap.state === 'down' || ap.state === 'joining' || ap.missing) {
+    const what = ap.missing
+      ? 'Not in the controller\'s last read'
+      : ap.state === 'joining'
+        ? 'Joining its controller'
+        : 'Down';
+    const said = ap.raw_status ? `controller reports "${ap.raw_status}"` : '';
+    lines.push([what, said, since, alerted('down')].filter(Boolean).join(' · '));
+  } else if (ap.state === 'disabled') {
+    lines.push(['Disabled on its controller', ap.raw_status ? `controller reports "${ap.raw_status}"` : '', since].filter(Boolean).join(' · '));
+  }
+  const util = ap.max_utilization;
+  if (alerting.has('util') || (util != null && util >= limits.utilThreshold)) {
+    const value = util != null ? `${Math.round(util)}%` : 'high';
+    lines.push(
+      [`Busiest radio channel utilization ${value} against ${Math.round(limits.utilThreshold)}%`, alerted('util')]
+        .filter(Boolean)
+        .join(' · '),
+    );
+  }
+  const maxClients = limits.clientsThreshold ?? 0;
+  if (alerting.has('clients') || (maxClients > 0 && ap.clients != null && ap.clients >= maxClients)) {
+    const against = maxClients > 0 ? ` against ${maxClients}` : '';
+    lines.push([`${ap.clients ?? '-'} clients${against}`, alerted('clients')].filter(Boolean).join(' · '));
+  }
+  return lines;
+}
+
+/**
+ * The alerts of an access point: its controller's alerts searched for its
+ * name (the wireless alert messages name the AP); a Meraki AP, with no
+ * controller host, searches every alert.
+ */
+export function apAlertsLink(ap: Pick<AccessPoint, 'host_id' | 'name' | 'mac'>): string {
+  const params = new URLSearchParams();
+  if (ap.host_id != null) params.set(ALERTS_HOST_PARAM, String(ap.host_id));
+  params.set(ALERTS_SEARCH_PARAM, ap.name || ap.mac);
+  return `${ALERTS_BASE}?${params.toString()}`;
 }

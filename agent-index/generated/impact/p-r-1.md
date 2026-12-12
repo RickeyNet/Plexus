@@ -143,7 +143,7 @@ Tables from p to r (part 1 of 3). Per table, what a change to it moves, first or
   - `routes/db/qos.py`: `delete_qos_snapshot`, `get_qos_snapshot`, `list_qos_snapshots`, `upsert_qos_snapshot`
 - Callers (3):
   - `netcontrol/qos_health.py:record_poll` uses `delete_qos_snapshot`, `upsert_qos_snapshot`
-  - `netcontrol/routes/qos.py:get_host_qos` uses `get_qos_snapshot` · `GET /api/monitoring/hosts/{host_id}/qos` ← `api/qos.ts:useHostQos` (used by `pages/DeviceDetail/QosTab.tsx`)
+  - `netcontrol/routes/qos.py:get_host_qos` uses `get_qos_snapshot` · `GET /api/monitoring/hosts/{host_id}/qos` ← `api/qos.ts:useHostQos` (used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/QosTab.tsx`)
   - `netcontrol/routes/qos.py:get_qos_top_drops` uses `list_qos_snapshots` · `GET /api/monitoring/qos/top-drops` ← `api/qos.ts:useQosTopDrops` (used by `pages/Monitoring/QosTopDropsPanel.tsx`)
 - Candidate tests: `tests/test_qos_health.py`
 

@@ -8,12 +8,13 @@ import {
   useMetricsQuery,
 } from '@/api/dashboard';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { formatBackendDateTime, formatBackendTime } from '@/lib/datetime';
 import { BarChart, GaugeChart, HeatmapChart, TimeSeriesChart } from '@/lib/echart';
 import type { TimeRangePreset } from '@/lib/timeRange-context';
 
-import { MIN_PANEL_ROWS, meanSampleValue, parsePanelQuery, sampleValue } from './helpers';
+import { MIN_PANEL_ROWS, meanSampleValue, panelHosts, parsePanelQuery, sampleValue } from './helpers';
 
 function resolveVariables(value: string | undefined, vars: Record<string, string>): string {
   if (!value) return '';
@@ -94,6 +95,14 @@ export function Panel({ panel, variables, range, editing, onEdit, onDelete }: Pa
           annotations={annotationsQuery.data}
         />
       </div>
+      {/* A chart of hosts names each under it, a link to its device page (rule 1); a table links its rows. */}
+      {['line', 'bar', 'heatmap'].includes(isLine ? 'line' : panel.chart_type) && items.length > 0 && (
+        <div className="panel-hosts" aria-label="Hosts charted">
+          {panelHosts(items).map((h) => (
+            <DeviceLink key={h.name} hostId={h.hostId} name={h.name} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -220,7 +229,9 @@ function TablePanelBody({ items, metric }: { items: MetricSample[]; metric: stri
         <tbody>
           {items.map((d, i) => (
             <tr key={`${d.host_id ?? d.hostname ?? '-'}-${d.sampled_at ?? d.period_start ?? i}`}>
-              <td>{d.hostname ?? `host-${d.host_id ?? '?'}`}</td>
+              <td>
+                <DeviceLink hostId={d.host_id} name={d.hostname ?? `host-${d.host_id ?? '?'}`} />
+              </td>
               <td>
                 {formatBackendDateTime(d.sampled_at ?? d.period_start)}
               </td>

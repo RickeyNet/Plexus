@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Probe } from '@/api/serviceMonitoring';
@@ -105,6 +106,8 @@ const haFacts = {
 const haProbe = () =>
   probe({ id: 9, name: 'E home', probe_type: 'app', target: 'https://ha.example.com:8123', options: { app: 'home_assistant' }, has_credential: true, app: haFacts, last_detail: 'Home Assistant 2026.11.3' });
 
+const inRouter = (node: ReactNode, url = '/monitoring/services/probes') =>
+  renderToStaticMarkup(<MemoryRouter initialEntries={[url]}>{node}</MemoryRouter>);
 const renderForm = (p: Probe | null) => renderToStaticMarkup(<ProbeFormModal probe={p} onClose={() => {}} />);
 
 describe('ProbesTab', () => {
@@ -115,7 +118,7 @@ describe('ProbesTab', () => {
   });
 
   it('shows the empty state with the add button for an admin', () => {
-    const html = renderToStaticMarkup(<ProbesTab />);
+    const html = inRouter(<ProbesTab />);
     expect(html).toContain('No probes defined');
     expect(html).toContain('+ Add probe');
     expect(html).not.toContain('managed by administrators');
@@ -123,7 +126,7 @@ describe('ProbesTab', () => {
 
   it('lists probes down first, with the TCP port, loss, certificate and row actions', () => {
     state.probes = { probes: list() };
-    const html = renderToStaticMarkup(<ProbesTab />);
+    const html = inRouter(<ProbesTab />);
     expect(html.indexOf('B database port')).toBeLessThan(html.indexOf('C ping'));
     expect(html.indexOf('C ping')).toBeLessThan(html.indexOf('A portal'));
     expect(html).toContain('192.0.2.20:5432');
@@ -135,10 +138,33 @@ describe('ProbesTab', () => {
     expect(html).toContain('Delete probe A portal');
   });
 
+  it('says why a probe is down and links its inventory device', () => {
+    state.probes = { probes: [probe({ id: 2, name: 'B database port', status: 'down', last_detail: 'connection refused', hostname: 'db-1', host_id: 5, consecutive_failures: 3 })] };
+    const html = inRouter(<ProbesTab />);
+    expect(html).toContain('href="/devices/5"');
+    expect(html).toContain('>db-1</a>');
+    expect(html).toMatch(/Down since [^<]*: connection refused · 3 failed checks in a row \(alerts at 2\)/);
+    expect(html).not.toContain('Probe: ');
+  });
+
+  it('opens the detail the URL names, with why, the device and the alerts, and says when the probe is gone', () => {
+    state.probes = { probes: list() };
+    state.results = { probe_id: 2, hours: 24, results: [], summary: { checks: 0, up_checks: 0, uptime_pct: null, latency_avg_ms: null, latency_max_ms: null, packet_loss_avg_pct: null } };
+    const html = inRouter(<ProbesTab />, '/monitoring/services/probes?probe=2');
+    expect(html).toContain('Probe: B database port');
+    expect(html).toMatch(/<dt[^>]*>Why<\/dt><dd[^>]*>Down[^<]*connection refused/);
+    expect(html).toContain('href="/monitoring/alerts?source=probe&amp;q=B+database+port&amp;ack=all"');
+    expect(html).toContain('>Alerts of probe B database port</a>');
+    const gone = inRouter(<ProbesTab />, '/monitoring/services/probes?probe=99');
+    expect(gone).toContain('Probe not found');
+    const bad = inRouter(<ProbesTab />, '/monitoring/services/probes?probe=abc');
+    expect(bad).not.toContain('not found');
+  });
+
   it('is read only for a non-admin, with the one-line note', () => {
     state.auth = { role: 'user', feature_access: ['monitoring', 'monitoring.write'] };
     state.probes = { probes: list() };
-    const html = renderToStaticMarkup(<ProbesTab />);
+    const html = inRouter(<ProbesTab />);
     expect(html).toContain('managed by administrators');
     expect(html).not.toContain('+ Add probe');
     expect(html).not.toContain('Run now');
@@ -147,7 +173,7 @@ describe('ProbesTab', () => {
 
   it('shows an application probe by its application, version and pending update', () => {
     state.probes = { probes: [haProbe()] };
-    const html = renderToStaticMarkup(<ProbesTab />);
+    const html = inRouter(<ProbesTab />);
     expect(html).toContain('>Home Assistant<');
     expect(html).toContain('Home Assistant 2026.11.3');
     expect(html).toContain('update available');
@@ -237,7 +263,7 @@ describe('ProbeResultsModal', () => {
       ],
       summary: { checks: 2, up_checks: 1, uptime_pct: 50, latency_avg_ms: 12, latency_max_ms: 12, packet_loss_avg_pct: 50 },
     };
-    const html = renderToStaticMarkup(<ProbeResultsModal probe={probe({ probe_type: 'icmp', target: '192.0.2.1' })} onClose={() => {}} />);
+    const html = inRouter(<ProbeResultsModal probe={probe({ probe_type: 'icmp', target: '192.0.2.1' })} onClose={() => {}} />);
     expect(html).toContain('50.00%');
     expect(html).toContain('1 of 2 checks up');
     expect(html).toContain('Avg loss');
@@ -248,12 +274,12 @@ describe('ProbeResultsModal', () => {
 
   it('shows what an application reported', () => {
     state.results = { probe_id: 9, hours: 24, results: [], summary: { checks: 0, up_checks: 0, uptime_pct: null, latency_avg_ms: null, latency_max_ms: null, packet_loss_avg_pct: null } };
-    const html = renderToStaticMarkup(<ProbeResultsModal probe={haProbe()} onClose={() => {}} />);
+    const html = inRouter(<ProbeResultsModal probe={haProbe()} onClose={() => {}} />);
     expect(html).toContain('Application versions');
     expect(html).toContain('Home Assistant OS');
     expect(html).toContain('up to date');
     expect(html).toContain('RUNNING');
-    const unread = renderToStaticMarkup(<ProbeResultsModal probe={{ ...haProbe(), app: null }} onClose={() => {}} />);
+    const unread = inRouter(<ProbeResultsModal probe={{ ...haProbe(), app: null }} onClose={() => {}} />);
     expect(unread).toContain('Nothing read from the application yet.');
   });
 });

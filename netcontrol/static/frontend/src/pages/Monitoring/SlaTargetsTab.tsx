@@ -22,6 +22,7 @@ import {
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { providerLabel } from '@/pages/Topology/helpers';
 
+import { ScopeLabel } from './ScopeLabel';
 import { ENTITY_TYPE_LABELS, INTEGRATION_PROVIDERS, slaTargetScopeLabel, type TargetScope } from './slaTargetScope';
 
 // SLA targets are configuration (Monitoring -> Configure -> SLA Targets). The
@@ -95,7 +96,6 @@ export function SlaTargetsTab() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
           {targets.map((t) => {
-            const scope = slaTargetScopeLabel(t);
             return (
               <div key={t.id} className="card card-sm">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
@@ -113,7 +113,14 @@ export function SlaTargetsTab() {
                   <div><span className="text-muted">Target:</span> <strong style={{ color: 'var(--success)' }}>{t.target_value}</strong></div>
                   <div><span className="text-muted">Warning:</span> <strong style={{ color: 'var(--warning)' }}>{t.warning_value}</strong></div>
                   <div><span className="text-muted">Window:</span> {t.window_days ?? DEFAULT_WINDOW_DAYS} days</div>
-                  <div><span className="text-muted">Scope:</span> {scope}</div>
+                  <div>
+                    <span className="text-muted">Scope:</span>{' '}
+                    {t.provider ? (
+                      slaTargetScopeLabel(t)
+                    ) : (
+                      <ScopeLabel hostId={t.host_id} hostName={t.host_name} groupName={t.group_name} everything="Global" />
+                    )}
+                  </div>
                 </div>
               </div>
             );

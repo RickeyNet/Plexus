@@ -4,6 +4,28 @@
 
 Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/serviceMonitoring.ts
+
+- `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
+- `useProbeResults`: `GET /api/monitoring/probes/{id}/results` → `netcontrol/routes/synthetic_probes.py:probe_results` · used by `pages/Monitoring/ProbeResultsModal.tsx`
+- `useCreateProbe`: `POST /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:create_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
+- `useUpdateProbe`: `PUT /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:update_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
+- `useDeleteProbe`: `DELETE /api/monitoring/probes/{id}` → `netcontrol/routes/synthetic_probes.py:delete_probe` · used by `pages/Monitoring/ProbesTab.tsx`
+- `useRunProbe`: `POST /api/monitoring/probes/{id}/run` → `netcontrol/routes/synthetic_probes.py:run_probe_now` · used by `pages/Monitoring/ProbesTab.tsx`
+- `useTestProbe`: `POST /api/monitoring/probes/test` → `netcontrol/routes/synthetic_probes.py:test_probe` · used by `pages/Monitoring/ProbeFormModal.tsx`
+- `useServices`: `GET /api/monitoring/services` → `netcontrol/routes/services.py:list_services` · used by `pages/Monitoring/ServiceListTab.tsx`
+- `useService`: `GET /api/monitoring/services/{id}` → `netcontrol/routes/services.py:get_service` · used by `pages/Monitoring/ServiceDetailModal.tsx`
+- `useCreateService`: `POST /api/monitoring/services` → `netcontrol/routes/services.py:create_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
+- `useUpdateService`: `PUT /api/monitoring/services/{id}` → `netcontrol/routes/services.py:update_service` · used by `pages/Monitoring/ServiceFormModal.tsx`
+- `useDeleteService`: `DELETE /api/monitoring/services/{id}` → `netcontrol/routes/services.py:delete_service` · used by `pages/Monitoring/ServiceListTab.tsx`
+- `useEvaluateServices`: `POST /api/monitoring/services/evaluate` → `netcontrol/routes/services.py:evaluate_services_now` · used by `pages/Monitoring/ServiceListTab.tsx`
+- `usePathTests`: `GET /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:list_path_tests` · used by `pages/Monitoring/PathTestsTab.tsx`
+- `usePathTestRuns`: `GET /api/monitoring/path-tests/{id}/runs` → `netcontrol/routes/path_tests.py:list_path_test_runs` · used by `pages/Monitoring/PathTestDetailModal.tsx`
+- `useCreatePathTest`: `POST /api/monitoring/path-tests` → `netcontrol/routes/path_tests.py:create_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
+- `useUpdatePathTest`: `PUT /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:update_path_test` · used by `pages/Monitoring/PathTestFormModal.tsx`
+- `useDeletePathTest`: `DELETE /api/monitoring/path-tests/{id}` → `netcontrol/routes/path_tests.py:delete_path_test` · used by `pages/Monitoring/PathTestsTab.tsx`
+- `useRunPathTest`: `POST /api/monitoring/path-tests/{id}/run` → `netcontrol/routes/path_tests.py:run_path_test_now` · used by `pages/Monitoring/PathTestsTab.tsx`
+
 ## netcontrol/static/frontend/src/api/syslogRules.ts
 
 - `useSyslogRules`: `GET /api/monitoring/syslog-rules` → `netcontrol/routes/syslog_rules.py:list_syslog_rules` · used by `pages/Monitoring/SyslogRulesTab.tsx`
@@ -25,7 +47,7 @@ Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported
 - `useVendorAlerts`: `GET /api/monitoring/vendor-alerts` → `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` · used by `pages/Monitoring/VendorAlertsPanel.tsx`
 - `useVendorAlertSettings`: `GET /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:get_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
 - `useUpdateVendorAlertSettings`: `PUT /api/monitoring/vendor-alerts/{provider}/settings` → `netcontrol/routes/vendor_alerts.py:update_vendor_alert_settings_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
-- `usePollVendorAlerts`: `POST /api/monitoring/vendor-alerts/{provider}/poll` → `netcontrol/routes/vendor_alerts.py:poll_vendor_alerts_now_api` · used by `pages/Monitoring/VendorAlertsPanel.tsx`, `pages/Topology/VendorAlertsSettings.tsx`
+- `usePollVendorAlerts`: `POST /api/monitoring/vendor-alerts/{provider}/poll` → `netcontrol/routes/vendor_alerts.py:poll_vendor_alerts_now_api` · used by `pages/Topology/VendorAlertsSettings.tsx`
 
 ## netcontrol/static/frontend/src/api/wireless.ts
 

@@ -1,4 +1,5 @@
-import { useId, useState } from 'react';
+import { useId } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useSecurityEvents } from '@/api/securityEvents';
 import { Badge, SeverityBadge } from '@/components/Badge';
@@ -7,19 +8,33 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { StatGrid, StatTile } from '@/components/StatTile';
+import { clickableProps } from '@/lib/clickable';
 import { formatBackendTimestamp } from '@/lib/datetime';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useFilterOffset } from '@/lib/useFilterOffset';
+import { useFilterOffsetParam } from '@/lib/useFilterOffset';
+import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
 
+import { EventAlertLink, EventSender } from './EventParts';
 import { countTone } from './helpers';
+import { SecurityEventDetailFromUrl } from './SecurityEventDetailModal';
 import {
   actionBadge,
   addressPort,
   eventDevice,
   pageLabel,
+  parseSecurityAction,
+  parseSecurityHours,
+  parseSecuritySeverity,
+  SECURITY_ACTION_PARAM,
   SECURITY_ACTIONS,
+  SECURITY_DEFAULT_HOURS,
+  SECURITY_EVENT_PARAM,
+  SECURITY_HOURS_PARAM,
+  SECURITY_OFFSET_PARAM,
   SECURITY_PAGE_SIZE,
+  SECURITY_SEARCH_PARAM,
   SECURITY_SEVERITIES,
+  SECURITY_SEVERITY_PARAM,
   SECURITY_WINDOWS,
 } from './securityEvents';
 
@@ -29,16 +44,32 @@ import {
  * for a firewall that is an inventory host, by every monitoring poll, and the
  * IPS events of the Cato events feed. Alerting happens on the server (one
  * alert per source and signature, see the Alerts tab); this list is read-only.
+ * The device links to its page (or says it is not in the inventory), an event
+ * that counted on an alert links to it, and a row opens every field of the
+ * event (`?event=<id>`). Window, filters and page live in the URL.
  */
 export function SecurityTab() {
   const fid = useId();
-  const [hours, setHours] = useState(24);
-  const [severity, setSeverity] = useState('');
-  const [action, setAction] = useState('');
-  const [search, setSearch] = useState('');
+  const navigate = useNavigate();
+  const location = useLocation();
+  const setParams = useSetParams();
+  const [hoursParam] = useParamFilter(SECURITY_HOURS_PARAM, parseSecurityHours);
+  const [severityParam] = useParamFilter(SECURITY_SEVERITY_PARAM, parseSecuritySeverity);
+  const [actionParam] = useParamFilter(SECURITY_ACTION_PARAM, parseSecurityAction);
+  const [search, setSearch] = useParamText(SECURITY_SEARCH_PARAM);
+  const hours = hoursParam ?? SECURITY_DEFAULT_HOURS;
+  const severity = severityParam ?? '';
+  const action = actionParam ?? '';
   const q = useDebouncedValue(search.trim());
-  // A new filter starts again at the first page.
-  const [offset, setOffset] = useFilterOffset({ hours, severity, action, q });
+  // A new filter starts again at the first page (the setters drop the offset too).
+  const [offset, setOffset] = useFilterOffsetParam({ hours, severity, action, q }, SECURITY_OFFSET_PARAM);
+  const setFilter = (name: string, value: string | null) => setParams({ [name]: value, [SECURITY_OFFSET_PARAM]: null });
+
+  function openDetail(id: number) {
+    const params = new URLSearchParams(location.search);
+    params.set(SECURITY_EVENT_PARAM, String(id));
+    void navigate({ pathname: location.pathname, search: `?${params.toString()}` });
+  }
 
   const query = useSecurityEvents({ hours, severity, action, q, limit: SECURITY_PAGE_SIZE, offset });
   const data = query.data;
@@ -61,7 +92,10 @@ export function SecurityTab() {
             id={`${fid}-window`}
             className="form-select"
             value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              setFilter(SECURITY_HOURS_PARAM, next === SECURITY_DEFAULT_HOURS ? null : String(next));
+            }}
           >
             {SECURITY_WINDOWS.map((w) => <option key={w.hours} value={w.hours}>{w.label}</option>)}
           </select>
@@ -72,7 +106,7 @@ export function SecurityTab() {
             id={`${fid}-severity`}
             className="form-select"
             value={severity}
-            onChange={(e) => setSeverity(e.target.value)}
+            onChange={(e) => setFilter(SECURITY_SEVERITY_PARAM, e.target.value || null)}
           >
             {SECURITY_SEVERITIES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
@@ -83,7 +117,7 @@ export function SecurityTab() {
             id={`${fid}-action`}
             className="form-select"
             value={action}
-            onChange={(e) => setAction(e.target.value)}
+            onChange={(e) => setFilter(SECURITY_ACTION_PARAM, e.target.value || null)}
           >
             {SECURITY_ACTIONS.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
@@ -135,13 +169,14 @@ export function SecurityTab() {
                 <th>Destination</th>
                 <th>Protocol</th>
                 <th>Device</th>
+                <th>Alert</th>
               </tr>
             </thead>
             <tbody>
               {events.map((e) => {
                 const done = actionBadge(e.action);
                 return (
-                  <tr key={e.id}>
+                  <tr key={e.id} className="row-clickable" {...clickableProps(() => openDetail(e.id), { role: null })}>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatBackendTimestamp(e.occurred_at)}</td>
                     <td><SeverityBadge severity={e.severity} /></td>
                     <td><Badge tone={done.tone} size="sm">{done.text}</Badge></td>
@@ -160,9 +195,14 @@ export function SecurityTab() {
                       {e.app_proto && e.app_proto !== 'failed' ? ` / ${e.app_proto}` : ''}
                     </td>
                     <td>
-                      {eventDevice(e)}
+                      <EventSender
+                        hostId={e.host_id}
+                        name={eventDevice(e)}
+                        inInventory={e.in_inventory ?? e.host_id != null}
+                      />
                       {e.interface && <div className="text-muted" style={{ fontSize: '0.85em' }}>{e.interface}</div>}
                     </td>
+                    <td><EventAlertLink alert={e.alert} /></td>
                   </tr>
                 );
               })}
@@ -191,6 +231,7 @@ export function SecurityTab() {
           </div>
         </>
       )}
+      <SecurityEventDetailFromUrl events={events} loading={query.isPending} failed={!!query.error && !data} />
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { Service, ServiceDetail, ServiceMember } from '@/api/serviceMonitoring';
@@ -81,6 +82,9 @@ function service(over: Partial<Service>): Service {
   };
 }
 
+const inRouter = (node: ReactNode, url = '/monitoring/services') =>
+  renderToStaticMarkup(<MemoryRouter initialEntries={[url]}>{node}</MemoryRouter>);
+
 const rows = () => [
   service({ id: 1, name: 'Alpha up' }),
   service({
@@ -102,7 +106,7 @@ describe('ServiceListTab', () => {
   });
 
   it('shows the empty state, and the add button to a user who may write', () => {
-    const html = renderToStaticMarkup(<ServiceListTab />);
+    const html = inRouter(<ServiceListTab />);
     expect(html).toContain('No services defined');
     expect(html).toContain('+ Add service');
     expect(html).toContain('Evaluate now');
@@ -110,7 +114,7 @@ describe('ServiceListTab', () => {
 
   it('lists down and degraded services first, with members down and the SLA badges', () => {
     state.services = { services: rows() };
-    const html = renderToStaticMarkup(<ServiceListTab />);
+    const html = inRouter(<ServiceListTab />);
     const order = ['Charlie down', 'Bravo degraded', 'Delta unknown', 'Alpha up'].map((n) => html.indexOf(n));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(html).toContain('(1 down)');
@@ -124,10 +128,28 @@ describe('ServiceListTab', () => {
     expect(html).toContain('Delete service Charlie down');
   });
 
+  it('says which member or redundancy group brought each service down', () => {
+    state.services = { services: rows() };
+    const html = inRouter(<ServiceListTab />);
+    expect(html).toContain('Degraded: Redundancy group wan: 1 of 2 members down (edge-rtr-1)');
+    expect(html).toContain('Down: Required member edge-rtr-1 down');
+    expect(html).toContain('Unknown: The service has no members');
+    expect(html).not.toContain('Service: ');
+  });
+
+  it('keeps the period in the URL and opens the detail the URL names', () => {
+    state.services = { services: rows() };
+    state.detail = { ...rows()[2], history: [], daily: [] };
+    const html = inRouter(<ServiceListTab />, '/monitoring/services?days=90&service=3');
+    expect(html).toContain('Uptime (90d)');
+    expect(html).toContain('Service: Charlie down');
+    expect(inRouter(<ServiceListTab />, '/monitoring/services?days=12')).toContain('Uptime (30d)');
+  });
+
   it('is read only without monitoring.write', () => {
     state.auth = { role: 'user', feature_access: ['monitoring'] };
     state.services = { services: rows() };
-    const html = renderToStaticMarkup(<ServiceListTab />);
+    const html = inRouter(<ServiceListTab />);
     expect(html).not.toContain('+ Add service');
     expect(html).not.toContain('Evaluate now');
     expect(html).not.toContain('>Edit<');
@@ -136,7 +158,7 @@ describe('ServiceListTab', () => {
   it('lets monitoring.write change services, but leaves Evaluate now to admins', () => {
     state.auth = { role: 'user', feature_access: ['monitoring', 'monitoring.write'] };
     state.services = { services: rows() };
-    const html = renderToStaticMarkup(<ServiceListTab />);
+    const html = inRouter(<ServiceListTab />);
     expect(html).toContain('+ Add service');
     expect(html).toContain('>Edit<');
     expect(html).not.toContain('Evaluate now');
@@ -192,12 +214,35 @@ describe('ServiceDetailModal', () => {
       daily: [{ day: '2026-11-29', uptime_pct: 99.1 }, { day: '2026-11-30', uptime_pct: null }],
     };
     state.detail = detail;
-    const html = renderToStaticMarkup(<ServiceDetailModal serviceId={1} days={30} onClose={() => {}} />);
+    const html = inRouter(<ServiceDetailModal serviceId={1} days={30} onClose={() => {}} />);
     expect(html).toContain('Service: Imaging backbone');
     expect(html.indexOf('>Required<')).toBeLessThan(html.indexOf('Redundancy group: core'));
     expect(html).toContain('host down');
     expect(html).toContain('uptime-chart');
     expect(html).toContain('Status history');
     expect(html).toContain('>now<');
+  });
+
+  it('says what brought it down and links each member and its alerts', () => {
+    state.detail = {
+      ...service({
+        name: 'Imaging backbone',
+        status: 'down',
+        members: [
+          member({ id: 1, group_name: 'wan', state: 'down', detail: 'host down' }),
+          member({ id: 2, group_name: 'wan', member_type: 'interface', if_name: 'Gi0/1', state: 'down', detail: 'oper down' }),
+          member({ id: 3, member_type: 'probe', host_id: null, hostname: null, probe_id: 4, probe_name: 'Portal health' }),
+        ],
+      }),
+      history: [],
+      daily: [],
+    } satisfies ServiceDetail;
+    const html = inRouter(<ServiceDetailModal serviceId={1} days={30} onClose={() => {}} />);
+    expect(html).toContain('Redundancy group wan: all 2 members down (edge-rtr-1, edge-rtr-1 Gi0/1)');
+    expect(html).toContain('>all down<');
+    expect(html).toContain('href="/devices/12"');
+    expect(html).toContain('href="/devices/12/interfaces?if=Gi0%2F1"');
+    expect(html).toContain('href="/monitoring/services/probes?probe=4"');
+    expect(html).toContain('href="/monitoring/alerts?q=Imaging+backbone&amp;ack=all"');
   });
 });

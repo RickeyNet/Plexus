@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { pendingApsQueryOptions } from './apPlanner';
 import { apiRequest } from './client';
+import type { HostHealthSummary } from './monitoring';
 
 export interface DashboardStats {
   total_hosts?: number;
@@ -55,12 +56,18 @@ export interface DeviceHealth {
   down_since?: string | null;
   /** For `unreachable`: the names of the down hosts it is behind. */
   unreachable_behind?: string[];
+  /** Its state and top reason (`host_health.summary`); absent from older servers. */
+  health?: HostHealthSummary;
 }
 
 export interface DashboardAlert {
   id?: number;
   severity?: string;
-  hostname?: string;
+  /** Null for an alert of a probe, path test or vendor feed entry with no inventory host. */
+  host_id?: number | null;
+  hostname?: string | null;
+  subject_kind?: string;
+  subject_name?: string;
   message?: string;
   metric?: string;
   created_at?: string;
@@ -426,6 +433,10 @@ export interface Annotation {
   title?: string;
   description?: string;
   user?: string;
+  /** The inventory host the event names; null when it names none. */
+  host_id?: number | null;
+  /** Its name; null when the host is gone (the event is then not linked). */
+  hostname?: string | null;
 }
 
 interface AnnotationsResponse {

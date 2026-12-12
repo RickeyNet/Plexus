@@ -1,4 +1,4 @@
-import { useCatoSharedHostFindings, useRunCatoSharedHostCheck } from '@/api/monitoring';
+import { useCatoSharedHostFindings } from '@/api/monitoring';
 
 import { CatoCheckPanel } from './CatoCheckPanel';
 
@@ -21,7 +21,6 @@ export function CatoSharedHostPanel() {
       emptyText="No findings - collect a Cato account with Shared Hosts rules and an Azure account."
       ruleHeader="Route or rule"
       useFindings={useCatoSharedHostFindings}
-      useRun={useRunCatoSharedHostCheck}
     />
   );
 }

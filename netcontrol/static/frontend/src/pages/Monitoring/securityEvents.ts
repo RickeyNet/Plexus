@@ -50,3 +50,29 @@ export function pageLabel(offset: number, shown: number, total: number): string 
   if (!total || !shown) return `0 of ${total}`;
   return `Showing ${offset + 1}-${offset + shown} of ${total}`;
 }
+
+// ── The URL of Monitoring > Events > Security ────────────────────────────────
+// Window, filters, page and the open event live in the query string
+// (monitoring-ux rule 7), so Back from a device or alert page returns here.
+
+export const SECURITY_HOURS_PARAM = 'hours';
+export const SECURITY_SEVERITY_PARAM = 'severity';
+export const SECURITY_ACTION_PARAM = 'action';
+export const SECURITY_SEARCH_PARAM = 'q';
+export const SECURITY_OFFSET_PARAM = 'offset';
+/** The event whose detail is open (its stored id). */
+export const SECURITY_EVENT_PARAM = 'event';
+export const SECURITY_DEFAULT_HOURS = 24;
+
+export function parseSecurityHours(value: string | null): number | null {
+  const hours = Number(value);
+  return SECURITY_WINDOWS.some((w) => w.hours === hours) ? hours : null;
+}
+
+export function parseSecuritySeverity(value: string | null): string | null {
+  return value && SECURITY_SEVERITIES.some((s) => s.value === value) ? value : null;
+}
+
+export function parseSecurityAction(value: string | null): string | null {
+  return value && SECURITY_ACTIONS.some((a) => a.value === value) ? value : null;
+}

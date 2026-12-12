@@ -1,22 +1,23 @@
-import { useState, useSyncExternalStore } from 'react';
-import { useNavigate } from 'react-router';
+import { useSyncExternalStore } from 'react';
+import { Link, useNavigate } from 'react-router';
 
 import { Badge } from '@/components/Badge';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
-import { Modal } from '@/components/Modal';
 import { Pager } from '@/components/Pager';
 import {
   MONITORING_PAGE_SIZE,
-  useMonitoringPollHistory,
   useMonitoringPolls,
   useMonitoringSummary,
-  type MonitoredBy,
   type MonitoringPoll,
 } from '@/api/monitoring';
 import { StatGrid, StatTile } from '@/components/StatTile';
+import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
+import { countLabel } from '@/lib/formatCount';
+import { healthState, reasonLine } from '@/lib/healthReason';
 import {
   MONITORED_BY_FILTERS,
   monitoredByLabel,
@@ -26,30 +27,71 @@ import {
 import { describePollInterval } from '@/lib/pollInterval';
 import { polledByText } from '@/lib/remotePollers';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
-import { useFilterOffset } from '@/lib/useFilterOffset';
-import { formatUptime, reachabilityBadge } from './helpers';
+import { useFilterOffsetParam } from '@/lib/useFilterOffset';
+import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
+import {
+  DEVICES_BY_PARAM,
+  DEVICES_DOWN_PARAM,
+  DEVICES_OFFSET_PARAM,
+  DEVICES_PROBLEMS_PARAM,
+  DEVICES_SEARCH_MAX,
+  DEVICES_SEARCH_PARAM,
+  DOWN_FILTER_LABELS,
+  parseDownFilter,
+  parseMonitoredBy,
+  parseProblems,
+  summaryTiles,
+} from './devicesList';
+import { ALERT_SOURCES, formatUptime, hostAlertsLink, reachabilityBadge } from './helpers';
 import {
   dismissPollProgress,
   getPollProgress,
   startPollNow,
   subscribePollProgress,
 } from './pollNowStore';
+import { devicePath } from '@/lib/devicePath';
 
+// Monitoring > Devices > Devices: every inventory device with its state, the
+// line saying why it is flagged and its open alerts; a card opens the device
+// page. Search, filters and page live in the URL (devicesList.ts), so Back
+// from a device page returns to the same list.
 export function DevicesTab() {
   const navigate = useNavigate();
-  const [query, setQuery] = useState('');
   // The server searches hostname and IP address over the whole fleet and
-  // sends one page; a new search starts again on the first page.
+  // sends one page; a new search or filter starts again on the first page.
+  const [query, setQueryText] = useParamText(DEVICES_SEARCH_PARAM, DEVICES_SEARCH_MAX);
   const search = useDebouncedValue(query.trim());
   // Every inventory host once, also those not polled (monitoring mode source or off).
-  const [monitoredBy, setMonitoredBy] = useState<MonitoredBy | ''>('');
-  const [offset, setOffset] = useFilterOffset({ search, monitoredBy });
-  const polls = useMonitoringPolls({ q: search, offset, all_hosts: true, monitored_by: monitoredBy || null });
-  const [historyHost, setHistoryHost] = useState<{ id: number; hostname: string } | null>(null);
+  const [monitoredByParam] = useParamFilter(DEVICES_BY_PARAM, parseMonitoredBy);
+  const [problemsParam] = useParamFilter(DEVICES_PROBLEMS_PARAM, parseProblems);
+  const [down] = useParamFilter(DEVICES_DOWN_PARAM, parseDownFilter);
+  const setParams = useSetParams();
+  const monitoredBy = monitoredByParam ?? '';
+  const problems = problemsParam === true;
+  const [offset, setOffset] = useFilterOffsetParam({ search, monitoredBy, problems, down }, DEVICES_OFFSET_PARAM);
+  const polls = useMonitoringPolls({
+    q: search,
+    offset,
+    all_hosts: true,
+    monitored_by: monitoredBy || null,
+    down,
+    problems: problems || null,
+  });
   const progress = useSyncExternalStore(subscribePollProgress, getPollProgress, getPollProgress);
 
   const rows = polls.data?.polls ?? [];
   const total = polls.data?.total ?? 0;
+  const filtered = Boolean(search || monitoredBy || problems || down);
+
+  /** A filter change: written to the URL with the page back at the first. */
+  function setFilter(name: string, value: string | null) {
+    setParams({ [name]: value, [DEVICES_OFFSET_PARAM]: null });
+  }
+
+  function setQuery(text: string) {
+    setQueryText(text);
+    if (offset) setParams({ [DEVICES_OFFSET_PARAM]: null });
+  }
 
   function pollNow() {
     void startPollNow();
@@ -75,7 +117,7 @@ export function DevicesTab() {
           className="form-select"
           aria-label="Monitored by"
           value={monitoredBy}
-          onChange={(e) => setMonitoredBy(e.target.value as MonitoredBy | '')}
+          onChange={(e) => setFilter(DEVICES_BY_PARAM, e.target.value || null)}
           style={{ width: 'auto' }}
         >
           {MONITORED_BY_FILTERS.map((f) => (
@@ -84,6 +126,24 @@ export function DevicesTab() {
             </option>
           ))}
         </select>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', whiteSpace: 'nowrap' }}>
+          <input
+            type="checkbox"
+            checked={problems}
+            onChange={(e) => setFilter(DEVICES_PROBLEMS_PARAM, e.target.checked ? '1' : null)}
+          />
+          Problems only
+        </label>
+        {down && (
+          <Badge
+            tone="primary"
+            pressed
+            onClick={() => setFilter(DEVICES_DOWN_PARAM, null)}
+            title="Clear this filter"
+          >
+            {DOWN_FILTER_LABELS[down]} ×
+          </Badge>
+        )}
         <button className="btn btn-primary" onClick={pollNow} disabled={progress.active}>
           {progress.active ? 'Polling…' : 'Poll Now'}
         </button>
@@ -144,21 +204,18 @@ export function DevicesTab() {
       {polls.data && rows.length === 0 && (
         <EmptyState
           message={
-            search || monitoredBy
-              ? 'No device matches the search and filter.'
-              : 'No inventory devices yet - add them in Inventory.'
+            problems && !search && !monitoredBy && !down
+              ? 'No device has a problem open.'
+              : filtered
+                ? 'No device matches the search and filter.'
+                : 'No inventory devices yet - add them in Inventory.'
           }
         />
       )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
         {rows.map((p) => (
-          <PollRow
-            key={p.host_id}
-            poll={p}
-            onDetail={() => navigate(`/devices/${p.host_id}`)}
-            onHistory={() => setHistoryHost({ id: p.host_id, hostname: p.hostname ?? '' })}
-          />
+          <PollRow key={p.host_id} poll={p} onOpen={() => void navigate(devicePath(p.host_id))} />
         ))}
       </div>
       <Pager
@@ -169,47 +226,36 @@ export function DevicesTab() {
         previousLabel="Previous"
         nextLabel="Next"
       />
-
-      {historyHost && (
-        <HostHistoryModal
-          hostId={historyHost.id}
-          hostname={historyHost.hostname}
-          onClose={() => setHistoryHost(null)}
-        />
-      )}
     </div>
   );
 }
 
+// Each count opens the rows it counts (monitoring-ux rule 5): the list
+// filtered here, or the open alerts.
 function SummaryCards() {
+  const navigate = useNavigate();
   const { data: s } = useMonitoringSummary();
-  const items = [
-    { label: 'Devices', value: s?.monitored_hosts ?? '-' },
-    { label: 'Avg CPU', value: s?.avg_cpu != null ? `${s.avg_cpu}%` : '-', danger: s?.avg_cpu != null && s.avg_cpu >= 80 },
-    { label: 'Avg Mem', value: s?.avg_memory != null ? `${s.avg_memory}%` : '-', danger: s?.avg_memory != null && s.avg_memory >= 80 },
-    { label: 'IF Up', value: s?.interfaces_up ?? '-' },
-    { label: 'IF Down', value: s?.interfaces_down ?? '-', warning: (s?.interfaces_down ?? 0) > 0 },
-    { label: 'VPN Up', value: s?.vpn_tunnels_up ?? '-' },
-    { label: 'VPN Down', value: s?.vpn_tunnels_down ?? '-', warning: (s?.vpn_tunnels_down ?? 0) > 0 },
-    { label: 'Routes', value: s?.total_routes ?? '-' },
-    { label: 'Open Alerts', value: s?.open_alerts ?? '-', danger: (s?.open_alerts ?? 0) > 0 },
-  ];
   return (
     <StatGrid compact minTileWidth={110}>
-      {items.map((it) => (
-        <StatTile
-          key={it.label}
-          center
-          label={it.label}
-          value={it.value}
-          tone={it.danger ? 'danger' : it.warning ? 'warning' : undefined}
-        />
-      ))}
+      {summaryTiles(s).map((it) => {
+        const to = it.to;
+        return (
+          <StatTile
+            key={it.label}
+            center
+            label={it.label}
+            value={it.value}
+            tone={it.tone}
+            title={it.title}
+            onClick={to ? () => void navigate(to) : undefined}
+          />
+        );
+      })}
     </StatGrid>
   );
 }
 
-function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail: () => void; onHistory: () => void }) {
+function PollRow({ poll, onOpen }: { poll: MonitoringPoll; onOpen: () => void }) {
   const cpuColor = poll.cpu_percent == null ? 'text-muted' : poll.cpu_percent >= 90 ? 'danger' : poll.cpu_percent >= 70 ? 'warning' : 'success';
   const memColor = poll.memory_percent == null ? 'text-muted' : poll.memory_percent >= 90 ? 'danger' : poll.memory_percent >= 70 ? 'warning' : 'success';
   const polled = showsPollMetrics(poll);
@@ -222,15 +268,25 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
   const reach = reachabilityBadge(poll);
   const interval = describePollInterval(poll.poll_interval_seconds, poll.poll_interval_source);
   const remote = polledByText(poll.poller);
+  const health = poll.health;
+  const state = health ? healthState(health.state) : null;
+  const top = health?.top_reason ?? null;
+  const more = health ? health.reason_count - (top ? 1 : 0) : 0;
+  const openAlerts = health ? health.alerts_open + health.alerts_acked : 0;
   return (
-    <div className="card">
+    // The whole card opens the device page; the links inside open their own
+    // target (stopPropagation keeps the card from opening it too).
+    <div className="card card-clickable" aria-label={`Open device page of ${poll.hostname || poll.ip_address || `device ${poll.host_id}`}`} {...clickableProps(onOpen)}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
           <span style={{ width: 8, height: 8, borderRadius: '50%', background: `var(--${statusDot})`, display: 'inline-block' }} />
-          <strong>{poll.hostname || 'Unknown'}</strong>
+          <strong onClick={(e) => e.stopPropagation()}>
+            <DeviceLink hostId={poll.host_id} name={poll.hostname} address={poll.ip_address} />
+          </strong>
           <span className="text-muted" style={{ fontSize: '0.85em' }}>{poll.ip_address}</span>
           <span className="text-muted" style={{ fontSize: '0.8em' }}>{poll.device_type}</span>
-          {reach && (
+          {state && <Badge tone={state.tone} size="sm">{state.label}</Badge>}
+          {!state && reach && (
             <Badge
               tone={reach.tone}
               size="sm"
@@ -245,11 +301,18 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
             </Badge>
           )}
         </div>
-        <div style={{ display: 'flex', gap: '0.4rem' }}>
-          <button className="btn btn-sm btn-secondary" onClick={onDetail}>Detail</button>
-          <button className="btn btn-sm btn-secondary" onClick={onHistory}>History</button>
-        </div>
+        {openAlerts > 0 && (
+          <Link to={hostAlertsLink(poll.host_id)} onClick={(e) => e.stopPropagation()} style={{ fontSize: '0.85em' }}>
+            {countLabel(openAlerts, 'open alert', 'open alerts')}
+          </Link>
+        )}
       </div>
+      {top && (
+        <div style={{ marginTop: '0.4rem', fontSize: '0.9em' }}>
+          {reasonLine(top, { sources: ALERT_SOURCES })}
+          {more > 0 && <span className="text-muted">{` · ${countLabel(more, 'more reason', 'more reasons')}`}</span>}
+        </div>
+      )}
       {polled && (
       <div style={{ display: 'flex', gap: '1.5rem', marginTop: '0.75rem', flexWrap: 'wrap', fontSize: '0.9em' }}>
         <div><span className="text-muted">CPU:</span> <span style={{ color: `var(--${cpuColor})`, fontWeight: 600 }}>{cpuVal}</span></div>
@@ -294,52 +357,5 @@ function PollRow({ poll, onDetail, onHistory }: { poll: MonitoringPoll; onDetail
         )}
       </div>
     </div>
-  );
-}
-
-function HostHistoryModal({ hostId, hostname, onClose }: { hostId: number; hostname: string; onClose: () => void }) {
-  const history = useMonitoringPollHistory(hostId, 50);
-  return (
-    <Modal isOpen onClose={onClose} title={`${hostname} - Poll History`} size="medium">
-      {history.error && !history.data ? (
-        <QueryError what="poll history" query={history} />
-      ) : (
-        history.isPending && <LoadingState />
-      )}
-      {history.data && (history.data.length === 0 ? (
-        <EmptyState message="No history available" />
-      ) : (
-        <div style={{ maxHeight: 400, overflow: 'auto' }}>
-          <table className="data-table table-sm">
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th style={{ textAlign: 'right' }}>CPU</th>
-                <th style={{ textAlign: 'right' }}>Memory</th>
-                <th style={{ textAlign: 'center' }}>IF Up/Down</th>
-                <th style={{ textAlign: 'center' }}>VPN Up/Down</th>
-                <th style={{ textAlign: 'right' }}>Routes</th>
-                <th style={{ textAlign: 'center' }}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {history.data.map((p, idx) => (
-                <tr key={idx}>
-                  <td>{formatBackendDateTime(p.polled_at)}</td>
-                  <td style={{ textAlign: 'right' }}>{p.cpu_percent != null ? `${p.cpu_percent}%` : '-'}</td>
-                  <td style={{ textAlign: 'right' }}>{p.memory_percent != null ? `${p.memory_percent}%` : '-'}</td>
-                  <td style={{ textAlign: 'center' }}>{p.if_up_count}/{p.if_down_count}</td>
-                  <td style={{ textAlign: 'center' }}>{p.vpn_tunnels_up}/{p.vpn_tunnels_down}</td>
-                  <td style={{ textAlign: 'right' }}>{p.route_count}</td>
-                  <td style={{ textAlign: 'center', color: p.poll_status === 'error' ? 'var(--danger)' : 'var(--success)' }}>
-                    {p.poll_status === 'error' ? 'err' : 'ok'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      ))}
-    </Modal>
   );
 }

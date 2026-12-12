@@ -18,7 +18,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_track_availability_from_poll` uses `get_last_availability_states`, `record_availability_transitions_batch`
   - `netcontrol/routes/monitoring.py:availability_outages_api` uses `get_outage_history` · `GET /api/availability/outages` ← `api/monitoring.ts:useAvailabilityOutages`
   - `netcontrol/routes/monitoring.py:availability_summary_api` uses `get_availability_summary` · `GET /api/availability/summary` ← `api/monitoring.ts:useAvailabilitySummary`
-  - `netcontrol/routes/monitoring.py:availability_transitions_api` uses `get_availability_transitions` · `GET /api/availability/transitions` ← `api/monitoring.ts:useAvailabilityTransitions`
+  - `netcontrol/routes/monitoring.py:availability_transitions_api` uses `get_availability_transitions` · `GET /api/availability/transitions` ← `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityTransitions`
   - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_availability_report_data`
   - `netcontrol/routes/reporting.py:export_availability_csv` uses `generate_availability_report_data` · `GET /api/reports/export/availability`
   - `netcontrol/routes/services.py:evaluate_services` uses `get_service_member_inputs`

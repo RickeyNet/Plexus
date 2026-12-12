@@ -29,7 +29,7 @@
 - `dashboard.ts`: exports DashboardStats, DashboardGroup, InterfaceDownScope, DashboardMonitoring, DeviceHealth, DashboardAlert, TopologyStateCounts, TopologyProblem, TopologySourceTypeCounts, DashboardTopology (+40)
 - `dcim.ts`: Physical DCIM under /api/dcim: rack roles, racks, reservations, patch panel ports, modules, power panels / feeds / ports / outlets (one set…
 - `deployments.ts`: exports DeploymentStatus, DeploymentSummary, ApprovalStatus, Deployment, DeploymentCheckpoint, DeploymentSnapshot, DeploymentDetail, DeploymentJobStartResult, DeploymentCreatePayload, DeploymentDriftEvent (+21)
-- `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+27)
+- `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+29)
 - `deviceModel.ts`: Device model: the manufacturer, device type, role and lifecycle status catalogues under /api/dcim, and bulk edit of those values (plus site…
 - `dhcpPools.ts`: DHCP pool utilization (docs/monitoring.md#dhcp-pool-utilization): the pools of Cisco IOS DHCP servers, Meraki appliances and IPAM DHCP serv…
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.
@@ -55,7 +55,7 @@
 - `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+4)
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+75)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
-- `monitoring.ts`: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
+- `monitoring.ts` **[large: ~1k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
 - `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+32)
 - `objectChanges.ts`: exports ObjectChangeAction, ObjectChangeType, FieldChange, ObjectChange, ObjectChangePage, ObjectChangeFilter, useObjectChanges

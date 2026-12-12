@@ -1,16 +1,27 @@
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 
 import { useDeleteCertificate, type Certificate } from '@/api/certificates';
 import { Badge } from '@/components/Badge';
 import { DataTable } from '@/components/DataTable';
 import { DeleteButton } from '@/components/DeleteButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDate } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { CertificateDetailModal } from './CertificateDetailModal';
-import { certificateWhere, daysLeftText, keyText, SOURCE_LABEL, TIER_TONE, trustText } from './certificates';
+import { CertificateDetailFromUrl } from './CertificateDetailModal';
+import {
+  CERT_PARAM,
+  certificateReasons,
+  certificateWhere,
+  daysLeftText,
+  keyText,
+  SOURCE_LABEL,
+  TIER_TONE,
+  trustText,
+} from './certificates';
 import { ManualCertificateModal } from './ManualCertificateModal';
 import { RowActions } from './ServiceMonitoringParts';
 
@@ -20,16 +31,26 @@ interface CertificateTableProps {
   canWrite: boolean;
   /** Hide the host column (the device page lists one host's). */
   hideHost?: boolean;
+  /** The page mounts the detail itself (`CertificateDetailFromUrl`), so it opens while the filter hides every row. */
+  detailOutside?: boolean;
 }
 
 // The certificate list of Monitoring -> Devices -> Certificates and of the device page:
-// one row per certificate, a click opens its detail.
-export function CertificateTable({ certificates, canWrite, hideHost = false }: CertificateTableProps) {
+// one row per certificate with why it is flagged; a click opens its detail,
+// whose URL is the page's with `?cert=<key>` (Back closes it).
+export function CertificateTable({ certificates, canWrite, hideHost = false, detailOutside = false }: CertificateTableProps) {
   const confirmDelete = useConfirmDelete();
   const del = useDeleteCertificate();
   const deleting = usePendingKeys<number>();
-  const [detail, setDetail] = useState<Certificate | null>(null);
+  const navigate = useNavigate();
+  const location = useLocation();
   const [editing, setEditing] = useState<Certificate | null>(null);
+
+  function openDetail(c: Certificate) {
+    const params = new URLSearchParams(location.search);
+    params.set(CERT_PARAM, c.key);
+    void navigate({ pathname: location.pathname, search: `?${params.toString()}`, hash: location.hash });
+  }
 
   function handleDelete(c: Certificate) {
     if (c.id == null) return;
@@ -57,9 +78,16 @@ export function CertificateTable({ certificates, canWrite, hideHost = false }: C
         </thead>
         <tbody>
           {certificates.map((c) => (
-            <tr key={c.key} className="row-clickable" {...clickableProps(() => setDetail(c), { role: null })}>
+            <tr key={c.key} className="row-clickable" {...clickableProps(() => openDetail(c), { role: null })}>
               <td>
-                <strong>{hideHost && c.source === 'scan' ? `Port ${c.port}` : certificateWhere(c)}</strong>
+                {hideHost || c.host_id == null ? (
+                  <strong>{hideHost && c.source === 'scan' ? `Port ${c.port}` : certificateWhere(c)}</strong>
+                ) : (
+                  <strong onClick={(e) => e.stopPropagation()}>
+                    <DeviceLink hostId={c.host_id} name={c.hostname} address={c.ip_address} />
+                    {c.source === 'scan' ? `:${c.port}` : ` · ${certificateWhere(c)}`}
+                  </strong>
+                )}
                 {c.status === 'missing' && <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>No longer served</div>}
                 {c.location && c.source !== 'scan' && <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>{c.location}</div>}
               </td>
@@ -68,6 +96,9 @@ export function CertificateTable({ certificates, canWrite, hideHost = false }: C
               <td>{formatBackendDate(c.not_after)}</td>
               <td>
                 <Badge tone={TIER_TONE[c.tier]} size="sm" solid={c.tier === 'expired'}>{daysLeftText(c.days_left)}</Badge>
+                {certificateReasons(c).length > 0 && (
+                  <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>{certificateReasons(c)[0]}</div>
+                )}
                 {c.covered_by && <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>Alerted by {c.covered_by}</div>}
               </td>
               <td>
@@ -94,7 +125,7 @@ export function CertificateTable({ certificates, canWrite, hideHost = false }: C
           ))}
         </tbody>
       </DataTable>
-      {detail && <CertificateDetailModal cert={detail} onClose={() => setDetail(null)} />}
+      {!detailOutside && <CertificateDetailFromUrl lookup={certificates} />}
       {editing && <ManualCertificateModal key={editing.key} cert={editing} onClose={() => setEditing(null)} />}
     </>
   );

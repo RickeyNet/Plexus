@@ -24,14 +24,16 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 
 ## netcontrol/static/frontend/src/api/deviceDetail.ts
 
-- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`
+- `useMetricQuery`: `GET /api/metrics/query` → `netcontrol/routes/metrics_engine.py:metrics_query` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/AlertDetail.tsx`
 - `useVendorStatus`: `GET /api/monitoring/hosts/{hostId}/vendor-status` → `netcontrol/routes/monitoring.py:monitoring_vendor_status` · used by `pages/DeviceDetail/DeviceDetail.tsx`
+- `useHostHealth`: `GET /api/monitoring/hosts/{hostId}/health` → `netcontrol/routes/monitoring.py:monitoring_host_health` · used by `pages/DeviceDetail/DeviceHealthHeader.tsx`, `pages/Inventory/HostPanel.tsx`
 - `useInterfaceTimeSeries`: `GET /api/metrics/interfaces/{hostId}` → `netcontrol/routes/metrics_engine.py:interface_timeseries` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`
-- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/DeviceDetail.tsx`
+- `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/DeviceDetail/TimelineTab.tsx`
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Inventory/HostPanel.tsx`
 - `useComplianceResults`: `GET /api/compliance/results` → `netcontrol/routes/compliance.py:list_compliance_scan_results` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/DeviceDetail/DeviceDetail.tsx`
-- `useInterfaceErrorSummary`: `GET /api/interfaces/{hostId}/errors` → `netcontrol/routes/interface_errors.py:interface_error_summary` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`
+- `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/DeviceDetail/TimelineTab.tsx`
+- `useHostTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/DeviceDetail/TimelineTab.tsx`
+- `useInterfaceErrorSummary`: `GET /api/interfaces/{hostId}/errors` → `netcontrol/routes/interface_errors.py:interface_error_summary` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`
 - `useInterfaceErrorEvents`: `GET /api/interface-error-events` → `netcontrol/routes/interface_errors.py:list_error_events` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`
 - `useInterfaceErrorDetail`: `GET /api/interfaces/{hostId}/port/{ifIndex}/errors` → `netcontrol/routes/interface_errors.py:interface_error_detail` · used by `pages/DeviceDetail/ErrorChart.tsx`
 - `useIpamAddressContext`: `GET /api/ipam/address/{ip}` → `netcontrol/routes/ipam.py:ipam_address_context_api` · used by `pages/DeviceDetail/DeviceDetail.tsx`
@@ -74,9 +76,3 @@ Modules imported mostly by `pages-devices` files (part 2 of 4). Each exported `s
 - `useHardwareEvents`: `GET /api/hardware/events` → `netcontrol/routes/hardware_components.py:list_events` · used by `pages/Hardware/ChangesTab.tsx`
 - `useRefreshHostHardware`: `POST /api/hosts/{hostId}/hardware/refresh` → `netcontrol/routes/hardware_components.py:refresh_host_hardware` · used by `pages/DeviceDetail/HardwareTab.tsx`
 - `hardwareExportUrl`: `/api/hardware/components/export` (link) → `netcontrol/routes/hardware_components.py:export_components_csv` · used by `pages/Hardware/ComponentsTab.tsx`
-
-## netcontrol/static/frontend/src/api/hostDependencies.ts
-
-- `useHostDependencies`: `GET /api/hosts/{hostId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_host_dependencies` · used by `lib/useDependsOnDraft.ts`, `pages/DeviceDetail/HostDependencies.tsx`
-- `useGroupDependencies`: `GET /api/inventory/{groupId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_group_dependencies` · used by `lib/useDependsOnDraft.ts`
-- `useSaveDependencies`: `PUT /api/hosts/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_host_dependencies`; `PUT /api/inventory/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_group_dependencies` · used by `lib/useDependsOnDraft.ts`

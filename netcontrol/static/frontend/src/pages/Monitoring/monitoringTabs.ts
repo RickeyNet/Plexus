@@ -1,5 +1,5 @@
 // Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts,
-// Events, Availability & SLA), and the paths those views had before. Kept
+// Events, Availability & SLA; Alerts is one list), and the paths those views had before. Kept
 // apart from the components so App.tsx and the tests can read them
 // (component files may only export components). No imports: App.tsx loads
 // this file with the app shell.
@@ -17,7 +17,6 @@ export interface MonitoringSubTab<K extends string> {
 }
 
 export type DeviceView = 'devices' | 'wireless' | 'certificates';
-export type AlertView = 'alerts' | 'vendor';
 export type EventView = 'syslog' | 'security';
 export type AvailabilityView = 'devices' | 'integrations' | 'sla';
 
@@ -34,36 +33,15 @@ export const DEVICE_VIEWS: MonitoringSubTab<DeviceView>[] = [
   { key: 'certificates', label: 'Certificates', feature: 'monitoring' },
 ];
 
-/** Where Monitoring > Alerts is: its first sub-tab here, the others at `<base>/<key>`. */
+/** Where Monitoring > Alerts is: one list, no sub-tabs (its Source filter picks the kind of alert). */
 export const ALERTS_BASE = '/monitoring/alerts';
 
-/** Monitoring > Alerts: `/monitoring/alerts`, `/monitoring/alerts/vendor`. */
-export const ALERT_VIEWS: MonitoringSubTab<AlertView>[] = [
-  {
-    key: 'alerts',
-    label: 'Alerts',
-    feature: 'monitoring',
-    note:
-      'The alerts raised on inventory devices by the polls, the rules and the integrations. While something is ' +
-      'down or degraded right now, a summary above the list counts it, whether or not it raised an alert.',
-  },
-  {
-    key: 'vendor',
-    label: 'Vendor alerts',
-    feature: 'monitoring',
-    note:
-      'The alerts Meraki, Cato, AWS and Azure report themselves, and the findings of the Cato egress and shared ' +
-      'host checks. The alerts on an inventory device also appear in the Alerts list (Source filter).',
-  },
-];
-
-/**
- * The paths of the Alerts sub-tabs after the first, each declared as its own
- * route in App.tsx: a static path outranks the alert detail page
- * (`/monitoring/alerts/:alertId`), which would otherwise take
- * `/monitoring/alerts/vendor` for an alert id.
- */
-export const ALERT_VIEW_PATHS: readonly string[] = ALERT_VIEWS.slice(1).map((v) => `${ALERTS_BASE}/${v.key}`);
+/** The muted line above the one Alerts list: what it holds and how to narrow it. */
+export const ALERTS_NOTE =
+  'Every alert in one list: raised on inventory devices by the polls, the rules, traps and syslog, on probes and ' +
+  'path tests, and the alerts Meraki, Cato, AWS and Azure report, with the findings of the Cato checks. The Source ' +
+  'filter keeps one kind; a vendor feed or check adds its own entries below the list. The feed settings are under ' +
+  'Configure > Rules (Kind: Vendor alert feeds).';
 
 /** Monitoring > Events: `/monitoring/events`, `/monitoring/events/security`. */
 export const EVENT_VIEWS: MonitoringSubTab<EventView>[] = [
@@ -110,12 +88,24 @@ export const AVAILABILITY_VIEWS: MonitoringSubTab<AvailabilityView>[] = [
 ];
 
 /**
- * The views that were top-level Monitoring tabs: their old path and where it
- * leads now. App.tsx redirects each, keeping the query string and hash.
+ * The views that were top-level Monitoring tabs or sub-tabs: their old path
+ * and where it leads now. App.tsx redirects each (`PathRedirect`), keeping the
+ * old link's query string and hash; a `to` with a query or hash of its own
+ * merges them.
  */
 export const MOVED_MONITORING_PATHS: readonly { from: string; to: string }[] = [
   { from: '/monitoring/wireless', to: '/monitoring/devices/wireless' },
   { from: '/monitoring/certificates', to: '/monitoring/devices/certificates' },
   { from: '/monitoring/security', to: '/monitoring/events/security' },
   { from: '/monitoring/sla', to: '/monitoring/availability/sla' },
+  // The Vendor alerts sub-tab: its alerts are rows of the one list (Source filter).
+  { from: '/monitoring/alerts/vendor', to: '/monitoring/alerts' },
+  // Configure's nine sub-tabs folded to five (MC-14, configureTabs.ts): the
+  // syslog and trap rules and the alert feeds are kinds of Rules (`?kind=`),
+  // the three graph sub-tabs sections of Graphs (`#<section>`).
+  { from: '/monitoring/configure/syslog-rules', to: '/monitoring/configure?kind=syslog' },
+  { from: '/monitoring/configure/alert-feeds', to: '/monitoring/configure?kind=feed' },
+  { from: '/monitoring/configure/graph-templates', to: '/monitoring/configure/graphs#graph-templates' },
+  { from: '/monitoring/configure/host-templates', to: '/monitoring/configure/graphs#host-templates' },
+  { from: '/monitoring/configure/graph-trees', to: '/monitoring/configure/graphs#graph-trees' },
 ];

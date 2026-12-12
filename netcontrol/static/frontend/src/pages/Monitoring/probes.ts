@@ -13,9 +13,9 @@ import type {
   ProbeSeverity,
   ProbeType,
 } from '@/api/serviceMonitoring';
-import { parseBackendDate } from '@/lib/datetime';
+import { formatBackendDate, formatRelativeTime, parseBackendDate } from '@/lib/datetime';
 
-import { intInRange, numberText, optionalPositive } from './serviceMonitoring';
+import { formatMs, intInRange, numberText, optionalPositive } from './serviceMonitoring';
 
 export const PROBE_TYPES: { value: ProbeType; label: string }[] = [
   { value: 'http', label: 'HTTP(S)' },
@@ -347,4 +347,44 @@ export function failedChecks(results: readonly ProbeResult[], limit = 50): Probe
     if (results[i].status === 'down') failed.push(results[i]);
   }
   return failed;
+}
+
+/**
+ * Why a probe is flagged, one plain line from what its last check stored:
+ * down (since when, the last check's error, the failed checks in a row
+ * against the number that raises the alert), latency above its warning,
+ * the certificate expired or expiring. '' for a probe with nothing wrong.
+ */
+export function probeReasonLine(
+  p: Pick<
+    Probe,
+    | 'status'
+    | 'status_since'
+    | 'last_detail'
+    | 'consecutive_failures'
+    | 'failures_to_alert'
+    | 'last_latency_ms'
+    | 'latency_warn_ms'
+    | 'cert_expires_at'
+    | 'options'
+  >,
+  now: number = Date.now(),
+): string {
+  const parts: string[] = [];
+  if (p.status === 'down') {
+    const since = p.status_since ? ` since ${formatRelativeTime(p.status_since, now)}` : '';
+    parts.push(`Down${since}: ${p.last_detail || 'the last check failed'}`);
+    if (p.consecutive_failures > 0) {
+      parts.push(
+        `${p.consecutive_failures} failed check${p.consecutive_failures === 1 ? '' : 's'} in a row (alerts at ${p.failures_to_alert})`,
+      );
+    }
+  }
+  if (p.status === 'up' && p.latency_warn_ms != null && p.last_latency_ms != null && p.last_latency_ms > p.latency_warn_ms) {
+    parts.push(`Latency ${formatMs(p.last_latency_ms)} above the ${formatMs(p.latency_warn_ms)} warning`);
+  }
+  const cert = certExpiryState(p, now);
+  if (cert === 'expired') parts.push(`Certificate expired ${formatBackendDate(p.cert_expires_at)}`);
+  else if (cert === 'soon') parts.push(`Certificate expires ${formatBackendDate(p.cert_expires_at)}`);
+  return parts.join(' · ');
 }

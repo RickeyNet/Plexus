@@ -1,0 +1,101 @@
+import { useMemo } from 'react';
+import { Link } from 'react-router';
+
+import { type InterfaceTimeSeriesResult, type MonitoringPoll, useInterfaceErrorSummary } from '@/api/deviceDetail';
+import { useHostQos } from '@/api/qos';
+import { EmptyState } from '@/components/EmptyState';
+import { LoadingState } from '@/components/LoadingState';
+import { TimeSeriesChart } from '@/lib/echart';
+import type { TimeRangePreset } from '@/lib/timeRange-context';
+import { toDays } from '@/lib/timeRangeMap';
+
+import { InterfaceErrors } from './ErrorTrendingTab';
+import { pollInterfaces, resolveIfIndex } from './interfaceParts';
+import { InterfaceQos } from './QosTab';
+
+/**
+ * The detail of one interface row of the Interfaces tab (`?if=<name>`): its
+ * state, its traffic over the range, its errors and error events, and the
+ * classes of its QoS policies.
+ */
+export function InterfaceDetail({
+  hostId,
+  range,
+  name,
+  ifData,
+  latestPoll,
+  closeTo,
+}: {
+  hostId: number;
+  range: TimeRangePreset;
+  name: string;
+  ifData: InterfaceTimeSeriesResult | undefined;
+  latestPoll: MonitoringPoll | null;
+  /** The Interfaces tab without this detail. */
+  closeTo: string;
+}) {
+  const errors = useInterfaceErrorSummary(hostId, toDays(range));
+  const qos = useHostQos(hostId);
+  const ifIndex = resolveIfIndex(name, {
+    poll: latestPoll,
+    ifData,
+    errors: errors.data?.interfaces,
+    qos: qos.data?.classes,
+  });
+  const status = pollInterfaces(latestPoll).find((i) => i.if_index === ifIndex)?.status;
+  const traffic = useMemo(() => {
+    const rows = (ifData?.data || ifData?.interfaces || []).filter((d) => d.if_index === ifIndex);
+    return [
+      { name: 'In (bps)', data: rows.map((d) => ({ time: d.sampled_at, value: d.in_rate_bps || 0 })), color: 'var(--info)' },
+      { name: 'Out (bps)', data: rows.map((d) => ({ time: d.sampled_at, value: d.out_rate_bps || 0 })), color: 'var(--warning)' },
+    ];
+  }, [ifData, ifIndex]);
+
+  const stillLoading = ifIndex == null && (errors.isLoading || qos.isLoading);
+  return (
+    <section id="interface-detail" className="card-inset stack" style={{ minWidth: 0 }} aria-label={`Interface ${name}`}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--space-2)' }}>
+        <h4 style={{ margin: 0, fontSize: '0.95rem' }}>
+          Interface {name}
+          {status && (
+            <span
+              className={`badge ${status === 'up' ? 'badge-success' : status === 'admin_down' ? 'badge-secondary' : 'badge-danger'}`}
+              style={{ marginLeft: 'var(--space-2)' }}
+            >
+              {status === 'admin_down' ? 'Admin Down' : status === 'up' ? 'Up' : 'Down'}
+            </span>
+          )}
+        </h4>
+        <Link to={closeTo} className="btn btn-sm btn-ghost" aria-label={`Close the detail of ${name}`}>
+          Close
+        </Link>
+      </div>
+      {stillLoading ? (
+        <LoadingState text="Loading the interface…" />
+      ) : ifIndex == null ? (
+        <EmptyState compact message={`No interface named ${name} on this device`} />
+      ) : (
+        <>
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Traffic</div>
+            {traffic[0].data.length ? (
+              <TimeSeriesChart height={180} area yAxisName="bps" series={traffic} />
+            ) : (
+              <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+                No traffic samples in this range.
+              </p>
+            )}
+          </div>
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>Errors and discards</div>
+            <InterfaceErrors hostId={hostId} range={range} ifIndex={ifIndex} />
+          </div>
+          <div>
+            <div style={{ fontWeight: 600, marginBottom: 'var(--space-1)' }}>QoS</div>
+            <InterfaceQos hostId={hostId} range={range} ifIndex={ifIndex} />
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

@@ -1,6 +1,9 @@
 // The Outages table of Monitoring > Availability & SLA > Integrations: what
 // was out (name, source, type and site), when it started and ended, and a
-// Muted badge on the outages of what is muted (listed on request).
+// Muted badge on the outages of what is muted (listed on request). A name
+// opens the entity's detail (`?entity=`), the filters kept.
+
+import { Link, useLocation } from 'react-router';
 
 import type { TopologyAvailabilityOutage } from '@/api/monitoring';
 import { Badge } from '@/components/Badge';
@@ -10,8 +13,10 @@ import { entityTypeLabel } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
 import { AVAILABILITY_TABLE_MAX_HEIGHT, formatUptime } from './helpers';
+import { withEntityParam } from './topologyEntities';
 
 export function TopologyOutagesTable({ outages }: { outages: readonly TopologyAvailabilityOutage[] }) {
+  const location = useLocation();
   return (
     <DataTable stickyHeader maxHeight={AVAILABILITY_TABLE_MAX_HEIGHT}>
       <thead>
@@ -29,7 +34,7 @@ export function TopologyOutagesTable({ outages }: { outages: readonly TopologyAv
         {outages.map((o) => (
           <tr key={`${o.provider}:${o.org_ref}:${o.entity_type}:${o.entity_id}:${o.started_at}`}>
             <td>
-              {o.name}
+              <Link to={{ search: withEntityParam(location.search, o) }}>{o.name}</Link>
               {o.muted && (
                 <Badge size="sm" style={{ marginLeft: 'var(--space-1)' }}>
                   Muted

@@ -1,7 +1,10 @@
 import { useMemo } from 'react';
+import { Link } from 'react-router';
 
 import { DASHBOARD_REFRESH_MS, useTopInterfaces, type TopInterface } from '@/api/dashboard';
+import { DeviceLink } from '@/components/DeviceLink';
 import { ClampedRangeHint } from '@/components/TimeRangeBar';
+import { devicePath } from '@/lib/devicePath';
 import { TimeSeriesChart, type TimeSeries } from '@/lib/echart';
 import { SERIES_COLORS } from '@/lib/themeColors';
 import { useTimeRange } from '@/lib/timeRange-context';
@@ -59,7 +62,26 @@ export function BandwidthTrendPanel() {
           hint="Bandwidth is sampled from the interface counters of devices polled over SNMP."
         />
       ) : (
-        <TimeSeriesChart series={series} area yAxisName="bps" height={PANEL_BODY_HEIGHT} />
+        <>
+          <TimeSeriesChart series={series} area yAxisName="bps" height={PANEL_BODY_HEIGHT} />
+          {/* The chart's series, each device a link to its page and each port to its interface detail (rule 1). */}
+          <ul className="dashboard-series-links" aria-label="Interfaces charted">
+            {(data ?? []).map((iface, i) => (
+              <li key={`${iface.host_id}:${iface.if_index}`}>
+                <span
+                  className="dashboard-series-swatch"
+                  style={{ background: LINE_COLORS[i % LINE_COLORS.length] }}
+                  aria-hidden="true"
+                />
+                <DeviceLink hostId={iface.host_id} name={iface.hostname} />
+                {': '}
+                <Link to={devicePath(iface.host_id, 'interfaces', { if: iface.if_name || undefined })}>
+                  {iface.if_name || `if ${iface.if_index}`}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
     </div>
   );

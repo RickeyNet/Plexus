@@ -29,22 +29,22 @@ device detail page and Network Tools, Traffic Analysis.
 
 | Panel | What it shows | Data source |
 |---|---|---|
-| **Needs attention** / **All clear** | Every current problem, critical first. Each row names what is affected and opens the panel or page with the detail. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
-| **Active Alerts** | The newest 20 open monitoring alerts, each a link to its alert detail page (click the device or the message) with **Acknowledge** for users who may change monitoring, and **View all N in Monitoring → Alerts** when there are more (N counts every unacknowledged alert), then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations | Unacknowledged alerts, integration availability |
+| **Needs attention** / **All clear** | Every current problem, critical first. Each row counts what is wrong (the count opens the panel or page with the list), names the first few affected things, each a link to its own detail (a device to its device page, an interface to its detail on the device page, an alert to its alert page, a site, uplink or tunnel to its view under **Availability & SLA > Integrations**), and says on one line why the first is listed: the device's worst reason (what was measured, against what, since when, what raised it), "Last poll failed", "CPU 97% (critical from 90%)", the backup error, what the integration reports and since when. For devices that are down it names the cause first, with the number of devices behind it. Its device, interface and integration rows are repeated as **Right now** on **Monitoring > Alerts** | Device polls, open alerts, latest backups, topology sources, integration availability, AP Planner access points |
+| **Active Alerts** | The newest 20 open monitoring alerts: the device opens its device page and the message its alert detail page, with **Acknowledge** for users who may change monitoring, and **View all N in Monitoring → Alerts** when there are more (N counts every unacknowledged alert), then up to 20 sites, devices, uplinks or tunnels down or degraded on integrations, each opening its view under **Monitoring > Availability & SLA > Integrations** (state, why, history, alerts) | Unacknowledged alerts, integration availability |
 | **Get started with Plexus** | A setup checklist, until every step it shows is done | Sources, hosts, the polling setting, devices with SNMP data, SNMP profiles, the service credential, backup policies, notification channels |
 | **Integrations** | One card per connected Meraki, Cato, FMC, Panorama, Appgate, AWS, Azure or GCP source | Topology sources and their availability counts |
 | **Checks** | One tile per kind of check you have: services down or degraded, probes down, path tests failing (unreached or error), devices breaching their SLA, and devices with open software advisories (with how many are critical or high). Each count opens its page | Service, probe and path test states, SLA evaluations, software advisory alerts |
 | **Overall Health** | A donut of polled devices per health bucket. Under it, a line counts the devices that answer ping only | Latest poll of each device |
 | **Group Health** | One tile per inventory group with polled devices | Latest poll of each device |
 | **Availability** | The average uptime of the inventory devices over the last 24 hours and the last 7 days, the number of outages in those 7 days, and the devices that are down now. When none is down: the 5 devices with the least uptime in the last 7 days | Availability history (from the poll results), latest poll of each device |
-| **Top CPU**, **Top Memory** | The 5 devices with the highest CPU and the highest memory use at their last poll. Each row has a bar, the percentage, and a **Warning** or **Critical** badge at the [device health](#device-health) levels | Latest SNMP poll of each device |
+| **Top CPU**, **Top Memory** | The 5 devices with the highest CPU and the highest memory use at their last poll. Each row has a bar, the percentage, and a **Warning** or **Critical** badge that names the [device health](#device-health) level crossed (**Critical from 90%**); the device opens its device page | Latest SNMP poll of each device |
 | **Top Interface Errors** | The 5 interfaces with the highest average error rate (in plus out errors per second; discards are not counted) in the selected time range, up to 24 hours. Each row shows in and out; hover the total for the peak | Interface error counters from SNMP polls |
 | **Average Response Time** | The mean response time of all polled devices, with **Avg** and **Peak** | Metric `response_time_ms` |
-| **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out). Shown once a polled device has SNMP data | Interface counters from SNMP polls |
+| **Busiest Interfaces** | The 5 interfaces with the highest peak bandwidth, one line each (in + out); under the chart each device links to its device page and each port to its interface detail. Shown once a polled device has SNMP data | Interface counters from SNMP polls |
 | **Top Talkers** | The 10 IP addresses with the most bytes, by **Source** or **Destination**. With the [optional ASN database](../deploy/DEPLOYMENT.md#netflow-network-labels-optional), public IPs can show their network operator; hover for the full label and ASN. | NetFlow / sFlow collector |
-| **Devices** | Every polled device, filtered by health bucket and group, as **Tiles** (worst first, coloured by health; the first 500 show) or as a **Table** (status, name, address, group, model, CPU, memory, interfaces, response, uptime, last poll; the first 200 rows show). Click a column header to sort, again to reverse. A tile or a device name opens the device detail page. **Show more** adds the rest. The view you pick is remembered in your browser | Latest poll of each device |
-| **Backup Status** | Hosts per backup state and a list of problem hosts | Configuration backups |
-| **Recent Events** | Up to 50 deployments, configuration changes and alerts, filtered by **Deploy**, **Config** or **Alert** | Event annotations |
+| **Devices** | Every polled device, filtered by health bucket and group, as **Tiles** (worst first, coloured by health; the first 500 show) or as a **Table** (status, name, address, group, model, CPU, memory, interfaces, response, uptime, last poll; the first 200 rows show). Click a column header to sort, again to reverse. A tile or a device name opens the device detail page; a device that is not healthy says why under its name in the table (and in a tile's tooltip). **Show more** adds the rest. The view you pick is remembered in your browser | Latest poll of each device |
+| **Backup Status** | Hosts per backup state and a list of problem hosts, each a link to its device page | Configuration backups |
+| **Recent Events** | Up to 50 deployments, configuration changes and alerts, filtered by **Deploy**, **Config** or **Alert**; an event about an inventory device links it to its device page | Event annotations |
 | Stat rings | **Total Devices**, **Playbooks**, **Total Jobs**, and **Sources Healthy** (or **Up on Integrations** when there are no sources) | Inventory, jobs, topology sources |
 | **Not set up yet** | The panels left out because what they need is not set up, with a link to set it up | Setup state |
 
@@ -91,10 +91,12 @@ offers a button for the next longer range.
    Authentication**. Steps you cannot do (most are admin-only) are not
    shown. **Hide guide** hides the card; **Setup guide** in the page header
    brings it back.
-2. **Triage from Needs attention.** Click a row to go to the detail. The
-   tooltip of a row lists every affected item.
+2. **Triage from Needs attention.** Click a device, alert or integration
+   item a row names to open its detail, or the count to open the list. The
+   tooltip of a row lists every affected item with why it is listed.
 3. **Open or acknowledge an alert.** In **Active Alerts**, click an
-   alert's device or message to open its detail page. **Acknowledge** takes
+   alert's message to open its detail page, or its device for the device
+   page. **Acknowledge** takes
    the alert off the list at once. It stays in **Monitoring > Alerts**
    under **Acknowledged**. See [Monitoring](monitoring.md).
 4. **Follow the counts.** Every count is a link to exactly what it counted:

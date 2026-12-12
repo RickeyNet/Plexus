@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router';
 
 import { useMerakiNodeDetails } from '@/api/meraki';
 import {
@@ -8,7 +9,9 @@ import {
   type TopologyNode,
   useUpdateHostCategory,
 } from '@/api/topology';
+import { DeviceLink } from '@/components/DeviceLink';
 import { TabBar } from '@/components/TabBar';
+import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 import {
   abbreviateInterface,
   DETAILS_PANEL_MIN_WIDTH,
@@ -304,7 +307,10 @@ export function NodeDetails({
             marginBottom: '0.5rem',
           }}
         >
-          <h4 style={{ margin: 0, minWidth: 0, overflowWrap: 'anywhere' }}>{node.label || 'Unknown'}</h4>
+          <h4 style={{ margin: 0, minWidth: 0, overflowWrap: 'anywhere' }}>
+            {/* An inventory device's name opens its device page (rule 1). */}
+            {hostId != null ? <DeviceLink hostId={hostId} name={node.label || null} address={node.ip} /> : node.label || 'Unknown'}
+          </h4>
           <button
             type="button"
             className="modal-close"
@@ -317,6 +323,21 @@ export function NodeDetails({
         </div>
 
         {monitoring && <MonitoringSummary mark={monitoring} />}
+        {/* A device only an integration knows: its own view, state, why, history and alerts (rule 4); the overlay's summary links it when shown. */}
+        {!monitoring && hostId == null && node.meraki && (
+          <p style={{ margin: '0 0 var(--space-2)', fontSize: '0.85rem' }}>
+            <Link
+              to={topologyEntityPath({
+                provider: node.meraki.provider || 'meraki',
+                org_ref: node.meraki.org_ref,
+                entity_type: 'device',
+                entity_id: node.meraki.node_id,
+              })}
+            >
+              Open {node.label || 'this device'}: state, why and history
+            </Link>
+          </p>
+        )}
 
         <TabBar
           size="sm"
@@ -464,7 +485,16 @@ function OverviewTab(props: {
           </>
         )}
         <span className="text-muted">Status</span>
-        <span className={`badge badge-${node.status === 'up' ? 'success' : node.status === 'down' ? 'danger' : node.status === 'alerting' ? 'warning' : 'secondary'}`}>{node.status || 'unknown'}</span>
+        {/* An inventory device's status opens its device page, whose health header says why. */}
+        <span>
+          <DeviceLink
+            hostId={node.in_inventory ? Number(node.id) : null}
+            className={`badge badge-${node.status === 'up' ? 'success' : node.status === 'down' ? 'danger' : node.status === 'alerting' ? 'warning' : 'secondary'}`}
+            title={node.in_inventory ? `Open the device page: why it is ${node.status || 'unknown'}` : undefined}
+          >
+            {node.status || 'unknown'}
+          </DeviceLink>
+        </span>
         {node.group_name && (
           <>
             <span className="text-muted">Group</span>

@@ -15,15 +15,17 @@ import {
   useCreateAlertRule,
   useDeleteAlertRule,
   useOidProfiles,
+  useOpenAlertCountsByRule,
   useUpdateAlertRule,
   type AlertRule,
   type AlertRuleCreate,
 } from '@/api/monitoring';
 import { useNotificationChannels } from '@/api/settings';
 import { parseBoundedInt } from '@/lib/numberInput';
+import { useParamFilter } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
-import { INACTIVE_OPACITY } from './helpers';
+import { INACTIVE_OPACITY, RULES_EDIT_PARAM, parseAlertId } from './helpers';
 import {
   INTERFACE_MATCH_MAX,
   INTERFACE_METRIC_OPTIONS,
@@ -32,6 +34,8 @@ import {
   isInterfaceMetric,
 } from './interfaceRules';
 import { customMetricOptions } from './oidProfiles';
+import { RuleAlertCount } from './RuleAlertCount';
+import { ScopeLabel } from './ScopeLabel';
 
 const METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'cpu', label: 'CPU %' },
@@ -100,6 +104,8 @@ function parseChannelIds(raw?: string | null): string[] {
 export function RulesTab() {
   const { confirm, alert } = useDialogs();
   const rules = useAlertRules();
+  // The open alerts each rule raised, each a link to the Alerts list filtered to them.
+  const openCounts = useOpenAlertCountsByRule();
   const deleteMut = useDeleteAlertRule();
   const updateMut = useUpdateAlertRule();
   // Not live: the list shows channel names only, so the delivery-stats poll is not needed.
@@ -109,6 +115,10 @@ export function RulesTab() {
   );
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<AlertRule | null>(null);
+  // `?rule=<id>` (an alert page's rule link) opens that rule's editor once the rules load.
+  const [linkedId, setLinkedId] = useParamFilter(RULES_EDIT_PARAM, parseAlertId);
+  const linked = linkedId != null && !editing && !creating ? (rules.data?.find((r) => r.id === linkedId) ?? null) : null;
+  const shown = editing ?? linked;
   const toggling = usePendingKeys<number>();
   const deleting = usePendingKeys<number>();
 
@@ -149,7 +159,6 @@ export function RulesTab() {
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
           {rules.data.map((r) => {
-            const scope = r.hostname ? `Device: ${r.hostname}` : r.group_name ? `Group: ${r.group_name}` : 'All devices';
             // Only the description of a disabled rule is dimmed; its buttons stay full strength.
             const dim = r.enabled ? 1 : INACTIVE_OPACITY;
             return (
@@ -163,7 +172,10 @@ export function RulesTab() {
                     </span>
                     {!r.enabled && <span className="text-muted" style={{ fontSize: '0.75em', marginLeft: '0.3rem' }}>(disabled)</span>}
                   </div>
-                  <div style={{ display: 'flex', gap: '0.4rem' }}>
+                  <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.85em', marginRight: '0.4rem', whiteSpace: 'nowrap' }}>
+                      <RuleAlertCount counts={openCounts} rule={{ ruleId: r.id }} name={r.name} />
+                    </span>
                     <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>
                     <BusyButton className="btn btn-sm btn-secondary" busy={toggling.isPending(r.id)} onClick={() => void toggleEnabled(r)}>
                       {r.enabled ? 'Disable' : 'Enable'}
@@ -172,7 +184,7 @@ export function RulesTab() {
                   </div>
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
-                  {scope}
+                  <ScopeLabel hostId={r.host_id} hostName={r.hostname} groupName={r.group_name} everything="All devices" />
                   {interfaceScopeText(r)}
                   {(r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
                   {` · Cooldown: ${r.cooldown_minutes}m`}
@@ -192,11 +204,15 @@ export function RulesTab() {
 
       {/* Mounted only while open: the form's inventory and channel queries
           should not run behind a closed modal. */}
-      {(creating || editing) && (
+      {(creating || shown) && (
         <RuleFormModal
-          key={editing?.id ?? 'new'}
-          rule={editing}
-          onClose={() => { setEditing(null); setCreating(false); }}
+          key={shown?.id ?? 'new'}
+          rule={shown}
+          onClose={() => {
+            setEditing(null);
+            setCreating(false);
+            if (linkedId != null) setLinkedId(null);
+          }}
         />
       )}
     </div>

@@ -9,7 +9,3 @@ Modules imported mostly by `components` files. Each exported `src/api/` function
 - `importTemplateUrl`: `/api/import/{family}/{type}/template` (link) → `netcontrol/routes/bulk_import.py:inventory_template` or `netcontrol/routes/bulk_import.py:ipam_template` · used by `components/ImportDialog.tsx`
 - `usePreviewImport`: `POST /api/import/{family}/{type}/preview` → `netcontrol/routes/bulk_import.py:inventory_preview` or `netcontrol/routes/bulk_import.py:ipam_preview` · used by `components/ImportDialog.tsx`
 - `useCommitImport`: `POST /api/import/{family}/{type}/commit` → `netcontrol/routes/bulk_import.py:inventory_commit` or `netcontrol/routes/bulk_import.py:ipam_commit` · used by `components/ImportDialog.tsx`
-
-## netcontrol/static/frontend/src/api/objectChanges.ts
-
-- `useObjectChanges`: `GET /api/changes` → `netcontrol/routes/object_changes.py:list_changes` · used by `components/ChangelogPanel.tsx`

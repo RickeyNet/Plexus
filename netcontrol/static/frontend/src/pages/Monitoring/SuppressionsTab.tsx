@@ -21,6 +21,8 @@ import { formatBackendDateTime, toLocalInputValue } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { INACTIVE_OPACITY, suppressionStatus } from './helpers';
+import { INTERFACE_METRIC_OPTIONS } from './interfaceRules';
+import { ScopeLabel } from './ScopeLabel';
 import { SYSLOG_BUILTIN_METRICS, TRAP_BUILTIN_METRICS } from './syslogRules';
 
 export function SuppressionsTab() {
@@ -61,7 +63,6 @@ export function SuppressionsTab() {
             const status = suppressionStatus(s, now);
             // Only the description of an expired window is dimmed; its Delete button stays full strength.
             const dim = status.dim ? INACTIVE_OPACITY : 1;
-            const scope = s.hostname ? `Device: ${s.hostname}` : s.group_name ? `Group: ${s.group_name}` : 'Global';
             return (
               <div key={s.id} className="card card-sm">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
@@ -69,7 +70,8 @@ export function SuppressionsTab() {
                     <Badge tone={status.tone} size="sm">{status.label}</Badge>
                     <strong style={{ marginLeft: '0.4rem' }}>{s.name || 'Unnamed'}</strong>
                     <span className="text-muted" style={{ fontSize: '0.85em', marginLeft: '0.5rem' }}>
-                      {scope} · {s.metric ? `Metric: ${s.metric}` : 'All metrics'}
+                      <ScopeLabel hostId={s.host_id} hostName={s.hostname} groupName={s.group_name} everything="Global" />
+                      {` · ${s.metric ? `Metric: ${s.metric}` : 'All metrics'}`}
                     </span>
                   </div>
                   <DeleteButton busy={deleting.isPending(s.id)} onClick={() => void handleDelete(s)} />
@@ -91,7 +93,24 @@ export function SuppressionsTab() {
   );
 }
 
-function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
+/** A suppression drafted from one alert (the alert page's Suppress): its device and metric. */
+export interface SuppressionDraft {
+  name: string;
+  hostId: number;
+  hostname: string;
+  metric: string;
+}
+
+export function CreateSuppressionModal({
+  isOpen,
+  onClose,
+  initial,
+}: {
+  isOpen: boolean;
+  onClose: () => void;
+  /** Starts the form on one device and metric (the alert page). */
+  initial?: SuppressionDraft;
+}) {
   const formId = useId();
   const createMut = useCreateSuppression();
   // Kept mounted so a cancelled draft survives a reopen; only the query waits for the open.
@@ -99,12 +118,12 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
   const hosts = useHostOptions(isOpen);
 
   const now = new Date();
-  const [name, setName] = useState('');
+  const [name, setName] = useState(initial?.name ?? '');
   const [starts, setStarts] = useState(toLocalInputValue(now));
   const [ends, setEnds] = useState(toLocalInputValue(new Date(now.getTime() + 2 * 3600_000)));
   const [groupId, setGroupId] = useState('');
-  const [hostId, setHostId] = useState('');
-  const [metric, setMetric] = useState('');
+  const [hostId, setHostId] = useState(initial ? String(initial.hostId) : '');
+  const [metric, setMetric] = useState(initial?.metric ?? '');
   const [reason, setReason] = useState('');
   const [startsError, setStartsError] = useState('');
   const [endsError, setEndsError] = useState('');
@@ -209,6 +228,10 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
           <select id={`${formId}-scope-host`} className="form-select" value={hostId} onChange={(e) => setHostId(e.target.value)}>
             <option value="">All Devices</option>
+            {/* The drafted device, named while the device list loads. */}
+            {initial && !(hosts.data ?? []).some((h) => h.id === initial.hostId) && (
+              <option value={initial.hostId}>{initial.hostname}</option>
+            )}
             {(hosts.data ?? []).map((h) => (
               <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>
             ))}
@@ -218,9 +241,14 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
           <label className="form-label" htmlFor={`${formId}-metric`}>Metric (blank = all)</label>
           <select id={`${formId}-metric`} className="form-select" value={metric} onChange={(e) => setMetric(e.target.value)}>
             <option value="">All Metrics</option>
+            {/* The alert's own metric, first (it may also be one of the choices below). */}
+            {initial?.metric && (
+              <option value={initial.metric}>{initial.metric} (this alert)</option>
+            )}
             <option value="cpu">CPU</option>
             <option value="memory">Memory</option>
-            <option value="interface_down">Interfaces Down</option>
+            <option value="interface_down">Interfaces Down (count per device)</option>
+            <option value="interface_critical_down">Critical Interface Down</option>
             <option value="vpn_down">VPN Down</option>
             <option value="module_down">Hardware Module Down</option>
             <option value="power_supply_down">Power Supply Down</option>
@@ -260,6 +288,10 @@ function CreateSuppressionModal({ isOpen, onClose }: { isOpen: boolean; onClose:
             <option value="ups_communication">UPS Communication Lost</option>
             {SYSLOG_BUILTIN_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
             {TRAP_BUILTIN_METRICS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            {/* The alerts of the alert rules on a per-interface metric: a suppression matches them by the rule's metric. */}
+            <optgroup label="Per-interface alert rules">
+              {INTERFACE_METRIC_OPTIONS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+            </optgroup>
           </select>
         </div>
         <div className="form-group">

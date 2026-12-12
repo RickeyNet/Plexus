@@ -10,6 +10,16 @@ Path tests are on the Monitoring page. Reading them needs the `monitoring`
 feature; creating, changing, deleting and running one is for admins only
 (see [Permissions](#permissions)).
 
+Each row of **Monitoring > Services > Path tests** says why the test is
+flagged under its status: the error of the last run, or, when the target
+did not answer, the farthest hop that did (`hop 4 (192.0.2.9, core-sw-1) of
+6 tried`), or a round trip above its warning. The test's inventory device
+links to its device page. A click on the row opens the test's detail, which
+has its own URL (`/monitoring/services/path-tests?path_test=<id>`, Back
+closes it): the same reason, the last hop that answered with a link to its
+device, the test's device, a link to its alerts in the Alerts list (Source
+**Path tests**, searched for the test's name), the hops and the run history.
+
 ## What a run does
 
 A run sends probes with a growing TTL (1, 2, 3 ...) towards the target. Each
@@ -152,10 +162,14 @@ Where the alert goes depends on the test's inventory host (`host_id`):
   channels when it is opened, resolves by itself when the condition clears,
   and honours the alert suppressions of that host, its group or the metric.
   An operator acknowledgement holds the alert until it resolves.
-- **With no host**: the alert goes straight to the notification channels.
-  There is no alert row (monitoring alerts need a host), so it is not listed
-  on the Alerts tab and nothing is resolved; only a global suppression of
-  the metric holds it back.
+- **With no host**: a monitoring alert with no host, about the test. It is
+  listed on the Alerts tab under the test's name (to administrators and
+  other users not limited to inventory groups, who are the ones that see
+  the test), goes to the notification channels and resolves by itself like
+  one on a host; only a global suppression of the metric holds it back.
+
+Either way, when the alert resolves the channels get a recovery notice
+([Alert notification channels](alert-notification-channels.md#routing)).
 
 Disabling or deleting a test resolves its open alerts.
 
@@ -238,6 +252,4 @@ target 400, an unknown inventory host 400, a name in use 409, an unknown test
 - No alert on the latency or loss of a single hop, only on the destination's
   round trip time.
 - The path is not drawn on the topology map.
-- Alerts of a test with no inventory host are not listed on the Alerts tab
-  and are not resolved (see [Alerts](#alerts)).
 - No continuous (MTR-style) runs and no reverse DNS names for the hops.

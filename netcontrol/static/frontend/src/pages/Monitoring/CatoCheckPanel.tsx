@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import type { UseMutationResult, UseQueryResult } from '@tanstack/react-query';
+import type { UseQueryResult } from '@tanstack/react-query';
 
-import type { CatoCheckFinding, CatoCheckRunResult } from '@/api/monitoring';
+import type { CatoCheckFinding } from '@/api/monitoring';
 import { SeverityBadge } from '@/components/Badge';
-import { useDialogs } from '@/components/DialogProvider-context';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
@@ -22,36 +21,21 @@ export interface CatoCheckPanelProps {
   ruleHeader: string;
   /** The findings hook of the check, called with "include resolved". */
   useFindings: (includeResolved: boolean) => UseQueryResult<{ findings: CatoCheckFinding[] }>;
-  /** The "run now" hook of the check. */
-  useRun: () => UseMutationResult<CatoCheckRunResult, Error, void>;
 }
 
 /**
- * The findings of one server-side Cato check (Monitoring > Alerts > Vendor alerts):
- * a "Show resolved" toggle, a Run Check button and the findings table. The
- * checks store their findings in one table, so they share this panel.
+ * The findings of one server-side Cato check, under the Alerts list while
+ * its Source is picked: a "Show resolved" toggle and the findings table.
+ * The checks store their findings in one table, so they share this panel;
+ * Run Check is under Monitoring > Configure > Rules (Kind: Vendor alert feeds).
  */
-export function CatoCheckPanel({ title, description, what, emptyText, ruleHeader, useFindings, useRun }: CatoCheckPanelProps) {
+export function CatoCheckPanel({ title, description, what, emptyText, ruleHeader, useFindings }: CatoCheckPanelProps) {
   const [includeResolved, setIncludeResolved] = useState(false);
   const findings = useFindings(includeResolved);
-  const run = useRun();
-  const { alert } = useDialogs();
   const rows = findings.data?.findings ?? [];
 
-  function handleRun() {
-    run.mutate(undefined, {
-      onSuccess: (r) => {
-        const text = r.ok
-          ? `Check complete: ${r.findings} finding(s), ${r.warnings} warning(s), ${r.alerted} new alert(s).`
-          : `Check failed: ${r.error ?? 'unknown error'}.`;
-        void alert(text);
-      },
-      onError: (e) => { void alert({ message: e.message, variant: 'error' }); },
-    });
-  }
-
   return (
-    <div style={{ marginTop: '1.5rem' }}>
+    <section aria-label={title} style={{ marginTop: '1.5rem' }}>
       <h3 style={{ marginBottom: '0.5rem' }}>{title}</h3>
       <p className="text-muted" style={{ marginTop: 0, fontSize: '0.85em' }}>{description}</p>
       <div className="toolbar">
@@ -59,9 +43,6 @@ export function CatoCheckPanel({ title, description, what, emptyText, ruleHeader
           <input type="checkbox" checked={includeResolved} onChange={(e) => setIncludeResolved(e.target.checked)} />
           Show resolved
         </label>
-        <button className="btn btn-sm btn-secondary" onClick={handleRun} disabled={run.isPending}>
-          {run.isPending ? 'Checking…' : 'Run Check'}
-        </button>
       </div>
 
       {findings.error && !findings.data ? (
@@ -112,6 +93,6 @@ export function CatoCheckPanel({ title, description, what, emptyText, ruleHeader
           </table>
         </div>
       )}
-    </div>
+    </section>
   );
 }

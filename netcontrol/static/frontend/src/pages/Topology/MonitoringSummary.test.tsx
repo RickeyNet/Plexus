@@ -39,6 +39,8 @@ describe('MonitoringSummary', () => {
     expect(html).toContain('2!! open');
     expect(html).toContain('Down since 2026-01-02 11:57:00 (root cause)');
     expect(html).toContain('href="/monitoring/alerts?host=7"');
+    // The device page first: its health header says why it is flagged.
+    expect(html).toContain('<a href="/devices/7" data-discover="true">Open the device page: why it is flagged</a>');
   });
 
   it('names the host an unreachable one is behind', () => {

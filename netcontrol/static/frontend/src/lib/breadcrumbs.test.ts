@@ -71,7 +71,7 @@ describe('breadcrumbTrail', () => {
       { label: 'Monitoring', to: '/monitoring' },
       { label: 'Availability & SLA' },
     ]);
-    // A sub-tab of Alerts, not an alert's detail page.
+    // The old Vendor alerts sub-tab (it redirects to Alerts), not an alert's detail page.
     expect(breadcrumbTrail('/monitoring/alerts/vendor')).toEqual([
       { label: 'Monitoring', to: '/monitoring' },
       { label: 'Alerts' },

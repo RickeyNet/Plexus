@@ -1,242 +1,261 @@
+import { Link } from 'react-router';
+
 import {
   InterfaceErrorEvent,
-  InterfaceErrorSummaryEntry,
   useAcknowledgeErrorEvent,
   useInterfaceErrorEvents,
   useInterfaceErrorSummary,
   useResolveErrorEvent,
 } from '@/api/deviceDetail';
+import { useHostQos } from '@/api/qos';
 import { SeverityBadge } from '@/components/Badge';
+import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
+import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import type { TimeRangePreset } from '@/lib/timeRange-context';
 import { toDays } from '@/lib/timeRangeMap';
 
 import { ErrorChart } from './ErrorChart';
+import { ERROR_METRIC_LABELS, ERROR_METRICS, type ErrorMetric, errorsQosRows } from './interfaceParts';
 
-export function ErrorTrendingTab({ hostId, range }: { hostId: number; range: TimeRangePreset }) {
+// The interface errors of the device page, once the Interface Errors tab:
+// the device's open error events and its interfaces with errors or a QoS
+// policy (ErrorsQosSummary, on the Interfaces tab), and one interface's
+// counts, chart and events (InterfaceErrors, in its detail).
+
+const rangeText = (days: number) => (days === 1 ? '24h' : `${days}d`);
+
+function CountCell({ value }: { value: number | null | undefined }) {
+  if (value == null) return <span className="text-muted">0</span>;
+  const color = value > 100 ? 'var(--danger)' : value > 0 ? 'var(--warning)' : 'var(--text-light)';
+  return <span style={{ color, fontWeight: value > 0 ? 600 : 400 }}>{value.toLocaleString()}</span>;
+}
+
+/**
+ * The device's open interface error events (Ack, Resolve) and one row per
+ * interface with errors or discards in the range, or a QoS policy; a name
+ * opens that interface's detail (`linkFor`).
+ */
+export function ErrorsQosSummary({
+  hostId,
+  range,
+  linkFor,
+}: {
+  hostId: number;
+  range: TimeRangePreset;
+  linkFor: (name: string) => string;
+}) {
+  const days = toDays(range);
+  const summary = useInterfaceErrorSummary(hostId, days);
+  const events = useInterfaceErrorEvents(hostId);
+  const qos = useHostQos(hostId);
+  const ack = useAcknowledgeErrorEvent();
+  const resolve = useResolveErrorEvent();
+
+  const active = (events.data ?? []).filter((e) => !e.resolved_at);
+  const rows = errorsQosRows(summary.data?.interfaces ?? [], qos.data?.classes ?? []);
+  const loading = summary.isLoading || events.isLoading || qos.isLoading;
+
+  return (
+    <section id="errors-qos" className="card-inset stack stack-sm" style={{ minWidth: 0 }} aria-label="Errors and QoS by interface">
+      <h4 style={{ margin: 0, fontSize: '0.95rem' }}>Errors and QoS by interface (last {rangeText(days)})</h4>
+      {summary.isError && !summary.data && <QueryError what="the interface error counts" query={summary} />}
+      {events.isError && !events.data && <QueryError what="the interface error events" query={events} />}
+      {qos.isError && !qos.data && <QueryError what="the QoS statistics of this device" query={qos} />}
+      {active.length > 0 && (
+        <div style={{ borderLeft: '3px solid var(--danger)', paddingLeft: 'var(--space-2)' }}>
+          <div style={{ fontWeight: 600, color: 'var(--danger)', marginBottom: 'var(--space-1)' }}>
+            {active.length} Active Error Event{active.length > 1 ? 's' : ''}
+          </div>
+          <ErrorEventsTable
+            events={active}
+            linkFor={linkFor}
+            onAck={(id) => ack.mutate(id)}
+            onResolve={(id) => resolve.mutate(id)}
+          />
+        </div>
+      )}
+      {loading && !rows.length ? (
+        <LoadingState text="Loading interface errors and QoS…" />
+      ) : rows.length === 0 ? (
+        <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>
+          No interface had errors or discards in this range, and no QoS policy was read. Error counters are
+          collected during SNMP polls from the second poll on.
+        </p>
+      ) : (
+        <div style={{ overflowX: 'auto' }}>
+          <DataTable compact aria-label="Errors and QoS by interface">
+            <thead>
+              <tr>
+                <th>Interface</th>
+                {ERROR_METRICS.map((m) => (
+                  <th key={m}>{ERROR_METRIC_LABELS[m]}</th>
+                ))}
+                <th>QoS policy</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.ifIndex}>
+                  <td>
+                    <Link to={linkFor(r.name)}>
+                      <strong>{r.name}</strong>
+                    </Link>
+                  </td>
+                  {ERROR_METRICS.map((m) => (
+                    <td key={m}>
+                      <CountCell value={r.counts[m]} />
+                    </td>
+                  ))}
+                  <td>
+                    {r.policies.join(', ') || <span className="text-muted">-</span>}
+                    {r.alertingClasses > 0 && (
+                      <span className="badge badge-danger" style={{ marginLeft: 'var(--space-2)' }}>
+                        {r.alertingClasses} dropping
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </DataTable>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** One interface's error counts in the range, its error chart and its error events. */
+export function InterfaceErrors({ hostId, range, ifIndex }: { hostId: number; range: TimeRangePreset; ifIndex: number }) {
   const days = toDays(range);
   const summary = useInterfaceErrorSummary(hostId, days);
   const events = useInterfaceErrorEvents(hostId);
   const ack = useAcknowledgeErrorEvent();
   const resolve = useResolveErrorEvent();
 
-  if (summary.isLoading || events.isLoading) {
-    return <LoadingState text="Loading error trending…" />;
-  }
-  if (summary.isError && events.isError) {
-    return <p className="text-muted">Could not load interface error data</p>;
-  }
-
-  const interfaces = summary.data?.interfaces || [];
-  const errorEvents = events.data || [];
-  const activeEvents = errorEvents.filter((e) => !e.resolved_at);
-  const resolvedEvents = errorEvents.filter((e) => e.resolved_at);
-
-  if (!interfaces.length && !errorEvents.length) {
-    return (
-      <EmptyState compact message="No interface error data available. Error counters are collected during SNMP polls
-        and will appear here after two or more polling cycles." />
-    );
-  }
-
-  const withErrors = interfaces
-    .filter((iface) => Object.values(iface.metrics || {}).some((d) => (d?.max_value ?? 0) > 0))
-    .slice(0, 8);
+  if (summary.isLoading || events.isLoading) return <LoadingState text="Loading interface errors…" />;
+  const entry = summary.data?.interfaces?.find((i) => i.if_index === ifIndex);
+  const mine = (events.data ?? []).filter((e) => e.if_index === ifIndex);
+  const active = mine.filter((e) => !e.resolved_at);
+  const resolved = mine.filter((e) => e.resolved_at);
 
   return (
-    <div className="stack">
-      {activeEvents.length > 0 && (
-        <div className="card-inset" style={{ borderLeft: '3px solid var(--danger)' }}>
-          <h4 style={{ margin: '0 0 var(--space-2)', color: 'var(--danger)' }}>
-            {activeEvents.length} Active Error Event{activeEvents.length > 1 ? 's' : ''}
-          </h4>
-          <ActiveEventsTable
-            events={activeEvents}
-            onAck={(id) => ack.mutate(id)}
-            onResolve={(id) => resolve.mutate(id)}
-          />
-        </div>
+    <div className="stack stack-sm">
+      {summary.isError && !summary.data && <QueryError what="the interface error counts" query={summary} />}
+      {events.isError && !events.data && <QueryError what="the interface error events" query={events} />}
+      <div style={{ display: 'flex', gap: 'var(--space-4)', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+        {ERROR_METRICS.map((m: ErrorMetric) => (
+          <span key={m}>
+            {ERROR_METRIC_LABELS[m]} (last {rangeText(days)}): <CountCell value={entry?.metrics?.[m]?.max_value} />
+          </span>
+        ))}
+      </div>
+      <ErrorChart hostId={hostId} ifIndex={ifIndex} />
+      {active.length > 0 && (
+        <>
+          <div style={{ fontWeight: 600, color: 'var(--danger)' }}>Active error events</div>
+          <ErrorEventsTable events={active} onAck={(id) => ack.mutate(id)} onResolve={(id) => resolve.mutate(id)} />
+        </>
       )}
-
-      {interfaces.length > 0 && (
-        <div className="card-inset">
-          <h4 style={{ margin: '0 0 var(--space-2)' }}>Interface Error Summary (Last {days === 1 ? '24h' : `${days}d`})</h4>
-          <ErrorSummaryTable interfaces={interfaces} />
-        </div>
+      {resolved.length > 0 && (
+        <>
+          <div style={{ fontWeight: 600 }}>Recent error events</div>
+          <ErrorEventsTable events={resolved.slice(0, 20)} />
+        </>
       )}
-
-      {withErrors.length > 0 && (
-        <div>
-          <h4 style={{ margin: '0 0 var(--space-2)' }}>Error Trending Charts</h4>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(360px, 1fr))',
-              gap: 'var(--space-3)',
-            }}
-          >
-            {withErrors.map((iface) => (
-              <div key={iface.if_index} className="card-inset">
-                <div
-                  className="card-title"
-                  style={{ fontSize: 'var(--text-base)', marginBottom: 'var(--space-2)' }}
-                >
-                  {iface.if_name || `idx-${iface.if_index}`} - Errors
-                </div>
-                <ErrorChart hostId={hostId} ifIndex={iface.if_index} />
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {resolvedEvents.length > 0 && (
-        <div className="card-inset">
-          <h4 style={{ margin: '0 0 var(--space-2)' }}>Recent Error Events</h4>
-          <ResolvedEventsTable events={resolvedEvents.slice(0, 20)} />
-        </div>
-      )}
+      {!mine.length && !entry && <EmptyState compact message="No error data for this interface yet" />}
     </div>
   );
 }
 
-function ActiveEventsTable({
+/**
+ * Error events: open ones with Ack and Resolve (when `onAck` is given),
+ * resolved ones with their category. With `linkFor` an interface name opens
+ * its detail.
+ */
+function ErrorEventsTable({
   events,
+  linkFor,
   onAck,
   onResolve,
 }: {
   events: InterfaceErrorEvent[];
-  onAck: (id: number) => void;
-  onResolve: (id: number) => void;
+  linkFor?: (name: string) => string;
+  onAck?: (id: number) => void;
+  onResolve?: (id: number) => void;
 }) {
+  const open = onAck != null;
   return (
-    <table className="data-table table-sm">
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>Interface</th>
-          <th>Metric</th>
-          <th>Rate</th>
-          <th>Severity</th>
-          <th>Root Cause</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody>
-        {events.map((e) => {
-          return (
-            <tr key={e.id}>
-              <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(e.created_at)}</td>
-              <td>
-                <strong>{e.if_name || `idx-${e.if_index}`}</strong>
-              </td>
-              <td>{e.metric_name}</td>
-              <td>
-                {e.current_rate != null ? `${e.current_rate.toFixed(2)}/s` : '-'}{' '}
-                <span className="text-muted">
-                  ({e.spike_factor != null ? e.spike_factor.toFixed(1) : '?'}× baseline)
-                </span>
-              </td>
-              <td>
-                <SeverityBadge severity={e.severity} />
-              </td>
-              <td style={{ maxWidth: 300 }}>
-                {e.root_cause_hint || e.root_cause_category || 'unknown'}
-              </td>
-              <td>
-                <button
-                  className="btn btn-xs btn-secondary"
-                  onClick={() => onAck(e.id)}
-                >
-                  {e.acknowledged ? 'Acked' : 'Ack'}
-                </button>{' '}
-                <button
-                  className="btn btn-xs btn-secondary"
-                  onClick={() => onResolve(e.id)}
-                >
-                  Resolve
-                </button>
-              </td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-function ErrorSummaryTable({
-  interfaces,
-}: {
-  interfaces: InterfaceErrorSummaryEntry[];
-}) {
-  const fmtMetric = (entry: InterfaceErrorSummaryEntry, key: string) => {
-    const d = entry.metrics?.[key];
-    if (!d || d.max_value == null) return <span className="text-muted">0</span>;
-    const val = d.max_value;
-    const color = val > 100 ? 'var(--danger)' : val > 0 ? 'var(--warning)' : 'var(--text-light)';
-    return (
-      <span style={{ color, fontWeight: val > 0 ? 600 : 400 }}>{val.toLocaleString()}</span>
-    );
-  };
-  return (
-    <table className="data-table table-sm">
-      <thead>
-        <tr>
-          <th>Interface</th>
-          <th>In Errors</th>
-          <th>Out Errors</th>
-          <th>In Discards</th>
-          <th>Out Discards</th>
-        </tr>
-      </thead>
-      <tbody>
-        {interfaces.map((iface) => (
-          <tr key={iface.if_index}>
-            <td>
-              <strong>{iface.if_name || `idx-${iface.if_index}`}</strong>
-            </td>
-            <td>{fmtMetric(iface, 'if_in_errors')}</td>
-            <td>{fmtMetric(iface, 'if_out_errors')}</td>
-            <td>{fmtMetric(iface, 'if_in_discards')}</td>
-            <td>{fmtMetric(iface, 'if_out_discards')}</td>
+    <div style={{ overflowX: 'auto' }}>
+      <DataTable compact aria-label={open ? 'Active error events' : 'Recent error events'}>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Interface</th>
+            <th>Metric</th>
+            {open ? <th>Rate</th> : <th>Category</th>}
+            {open && <th>Severity</th>}
+            <th>{open ? 'Root Cause' : 'Hint'}</th>
+            <th>{open ? 'Actions' : 'Status'}</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {events.map((e) => {
+            const name = e.if_name || `idx-${e.if_index}`;
+            return (
+              <tr key={e.id}>
+                <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(e.created_at)}</td>
+                <td>
+                  {linkFor && e.if_name ? (
+                    <Link to={linkFor(e.if_name)}>
+                      <strong>{name}</strong>
+                    </Link>
+                  ) : (
+                    <strong>{name}</strong>
+                  )}
+                </td>
+                <td>{e.metric_name}</td>
+                {open ? (
+                  <td>
+                    {e.current_rate != null ? `${e.current_rate.toFixed(2)}/s` : '-'}{' '}
+                    <span className="text-muted">
+                      ({e.spike_factor != null ? e.spike_factor.toFixed(1) : '?'}× baseline)
+                    </span>
+                  </td>
+                ) : (
+                  <td>
+                    <span className="badge badge-secondary">{e.root_cause_category || 'unknown'}</span>
+                  </td>
+                )}
+                {open && (
+                  <td>
+                    <SeverityBadge severity={e.severity} />
+                  </td>
+                )}
+                <td style={{ maxWidth: 300 }}>
+                  {open ? e.root_cause_hint || e.root_cause_category || 'unknown' : e.root_cause_hint || ''}
+                </td>
+                <td>
+                  {open ? (
+                    <>
+                      <button type="button" className="btn btn-xs btn-secondary" onClick={() => onAck?.(e.id)}>
+                        {e.acknowledged ? 'Acked' : 'Ack'}
+                      </button>{' '}
+                      <button type="button" className="btn btn-xs btn-secondary" onClick={() => onResolve?.(e.id)}>
+                        Resolve
+                      </button>
+                    </>
+                  ) : (
+                    'Resolved'
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </DataTable>
+    </div>
   );
 }
-
-function ResolvedEventsTable({ events }: { events: InterfaceErrorEvent[] }) {
-  return (
-    <table className="data-table table-sm">
-      <thead>
-        <tr>
-          <th>Time</th>
-          <th>Interface</th>
-          <th>Metric</th>
-          <th>Category</th>
-          <th>Hint</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {events.map((e) => (
-          <tr key={e.id}>
-            <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(e.created_at)}</td>
-            <td>{e.if_name}</td>
-            <td>{e.metric_name}</td>
-            <td>
-              <span className="badge badge-secondary">{e.root_cause_category || 'unknown'}</span>
-            </td>
-            <td style={{ maxWidth: 300 }}>{e.root_cause_hint || ''}</td>
-            <td>Resolved</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-

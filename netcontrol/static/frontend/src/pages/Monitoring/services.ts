@@ -1,5 +1,6 @@
-// Services (Monitoring -> Services -> Services): counts, member grouping and
-// the add / edit form's state, validation and request body.
+// Services (Monitoring -> Services -> Services): counts, member grouping,
+// the add / edit form's state, validation and request body, and why a
+// service is down or degraded (`serviceCauses`, `serviceReasonLine`).
 
 import type {
   MemberType,
@@ -9,6 +10,7 @@ import type {
   ServiceSla,
   ServiceStatus,
 } from '@/api/serviceMonitoring';
+import { formatRelativeTime } from '@/lib/datetime';
 
 import { intInRange, numberText } from './serviceMonitoring';
 
@@ -242,4 +244,89 @@ export function serviceFormBody(form: ServiceForm): ServiceInput {
       group_name: r.group_name.trim(),
     })),
   };
+}
+
+// ── Why a service is down or degraded ─────────────────────────────────────
+
+/** One cause of a service's status: a required member, or a redundancy group with its members. */
+export interface ServiceCause<M> {
+  /** "" for a required member. */
+  group: string;
+  members: M[];
+  /** The plain line: what is down and what that does to the service. */
+  text: string;
+}
+
+type CauseMember = Pick<
+  ServiceMember,
+  'member_type' | 'host_id' | 'hostname' | 'if_name' | 'probe_id' | 'probe_name' | 'group_name' | 'state' | 'detail'
+>;
+
+function memberDown<M extends CauseMember>(m: M): string {
+  return `${memberLabel(m)} down${m.detail ? ` (${m.detail})` : ''}`;
+}
+
+/**
+ * What brought a service down or degraded it, from the member states the
+ * server evaluated (`netcontrol/routes/services.py`): each required member
+ * that is down, each redundancy group with every member down (down) or
+ * some down (degraded). An unknown service lists the members of no known
+ * state. Empty for a service that is up.
+ */
+export function serviceCauses<M extends CauseMember>(service: { status: ServiceStatus; members: readonly M[] }): ServiceCause<M>[] {
+  const causes: ServiceCause<M>[] = [];
+  if (service.status === 'up') return causes;
+  if (service.status === 'unknown') {
+    const unknown = service.members.filter((m) => m.state === 'unknown');
+    if (service.members.length === 0) return [{ group: '', members: [], text: 'The service has no members' }];
+    if (unknown.length > 0) {
+      causes.push({
+        group: '',
+        members: unknown,
+        text: `No state known for ${unknown.map((m) => memberLabel(m)).join(', ')}`,
+      });
+    }
+    return causes;
+  }
+  for (const g of groupMembers(service.members)) {
+    const down = g.members.filter((m) => m.state === 'down');
+    if (down.length === 0) continue;
+    if (!g.name) {
+      for (const m of down) causes.push({ group: '', members: [m], text: `Required member ${memberDown(m)}` });
+    } else if (down.length === g.members.length) {
+      causes.push({
+        group: g.name,
+        members: down,
+        text: `Redundancy group ${g.name}: ${g.members.length === 1 ? 'its only member' : `all ${g.members.length} members`} down (${down.map((m) => memberLabel(m)).join(', ')})`,
+      });
+    } else {
+      causes.push({
+        group: g.name,
+        members: down,
+        text: `Redundancy group ${g.name}: ${down.length} of ${g.members.length} members down (${down.map((m) => memberLabel(m)).join(', ')})`,
+      });
+    }
+  }
+  // Down is decided by a required member or a whole group: list those first.
+  return causes.sort((a, b) => Number(isPartial(a, service.members)) - Number(isPartial(b, service.members)));
+}
+
+function isPartial<M extends CauseMember>(c: ServiceCause<M>, members: readonly M[]): boolean {
+  if (!c.group) return false;
+  return members.filter((m) => m.group_name.trim() === c.group).length > c.members.length;
+}
+
+/**
+ * The reason line of a service row: its status, since when, and the
+ * causes (`serviceCauses`); '' for a service that is up.
+ */
+export function serviceReasonLine(
+  service: { status: ServiceStatus; status_since: string | null; members: readonly CauseMember[] },
+  now: number = Date.now(),
+): string {
+  const causes = serviceCauses(service);
+  if (service.status === 'up') return '';
+  const label = service.status === 'down' ? 'Down' : service.status === 'degraded' ? 'Degraded' : 'Unknown';
+  const since = service.status_since ? ` since ${formatRelativeTime(service.status_since, now)}` : '';
+  return `${label}${since}${causes.length ? `: ${causes.map((c) => c.text).join('; ')}` : ''}`;
 }

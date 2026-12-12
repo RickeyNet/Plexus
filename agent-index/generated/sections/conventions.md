@@ -10,4 +10,4 @@ Each heading with its first line, its length in lines (subsections included) and
 - Agent docs (checked): line 35, 43 lines, 2.8 KB
 - Working tree gotchas: line 78, 26 lines, 1.5 KB
 - Code gotchas: line 104, 19 lines, 1.1 KB
-- UI names and code names: line 123, 36 lines, 3.2 KB
+- UI names and code names: line 123, 36 lines, 3.3 KB

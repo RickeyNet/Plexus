@@ -27,12 +27,13 @@ describe('topologyOutagesQuery', () => {
 });
 
 describe('invalidateTopologyMutes', () => {
-  it('refreshes the outages list along with the summary, the Dashboard and the Meraki alerts', async () => {
+  it('refreshes the outages list along with the summary, the entity detail, the Dashboard and the Meraki alerts', async () => {
     const qc = new QueryClient();
     const keys = [
       ['topology-availability-summary', null, null, null, 7],
-      ['topology-availability-outages', null, null, null, 7, 200, false],
-      ['topology-availability-transitions', null, null, null, 7, 500],
+      ['topology-availability-outages', null, null, null, null, 7, 200, false],
+      ['topology-availability-transitions', null, null, null, null, 7, 500],
+      ['topology-entity-detail', 'meraki', 7, 'tunnel', 'vpn:peer>1', 7],
       ['dashboard'],
       ['meraki-alerts'],
     ];
@@ -48,6 +49,7 @@ describe('invalidateTopologyMutes', () => {
       'meraki-alerts',
       'topology-availability-outages',
       'topology-availability-summary',
+      'topology-entity-detail',
     ]);
   });
 });

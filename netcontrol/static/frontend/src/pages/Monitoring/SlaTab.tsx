@@ -1,49 +1,75 @@
 import { useId, useMemo, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
 import { QueryError } from '@/components/QueryError';
-import { TabBar } from '@/components/TabBar';
 import {
   useSlaCompliance,
   useSlaComplianceHistory,
   useSlaHostDetail,
   useSlaSummary,
   type SlaComplianceCounts,
+  type SlaComplianceRow,
   type SlaDailyPoint,
   type SlaHostSummary,
 } from '@/api/monitoring';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart } from '@/lib/echart';
-import { formatMinutes, slaStatusBadge } from './helpers';
+import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
+import {
+  AVAILABILITY_DAYS_PARAM,
+  AVAILABILITY_HOST_PARAM,
+  availabilityHostPath,
+  formatMinutes,
+  parseAvailabilityDays,
+  parseAvailabilityHost,
+  slaStatusBadge,
+} from './helpers';
+import { formatSlaValue, slaMissFromOutages, slaMisses, slaMissLine } from './slaMiss';
+import { DeviceLink } from '@/components/DeviceLink';
 
-type SubTab = 'hosts' | 'trends';
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
-const SUB_TABS: { key: SubTab; label: string }[] = [
-  { key: 'hosts', label: 'Device SLAs' },
-  { key: 'trends', label: 'Trends' },
-];
-
+/**
+ * Monitoring -> Availability & SLA -> SLA (/monitoring/availability/sla):
+ * the SLA figures of the polled devices over the period (`?days=`) and how
+ * each compares with its targets; a missed target says by how much. A row
+ * opens the device's SLA detail (`?host=<id>`: its targets, daily trends
+ * and the outages behind a missed uptime target), its name the device page.
+ */
 export function SlaTab() {
   const fid = useId();
-  const [days, setDays] = useState(30);
-  const [subTab, setSubTab] = useState<SubTab>('hosts');
+  const [daysParam, setDaysParam] = useParamFilter(AVAILABILITY_DAYS_PARAM, parseAvailabilityDays);
+  const days = daysParam ?? 30;
   const summary = useSlaSummary(days);
+  const compliance = useSlaCompliance();
   const [hostQuery, setHostQuery] = useState('');
-  const [detailHostId, setDetailHostId] = useState<number | null>(null);
+  const [detailHostId] = useParamFilter(AVAILABILITY_HOST_PARAM, parseAvailabilityHost);
+  const setParams = useSetParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  /** Open a device's SLA detail: a history entry, so Back closes it. */
+  function openHost(hostId: number) {
+    const params = new URLSearchParams(location.search);
+    params.set(AVAILABILITY_HOST_PARAM, String(hostId));
+    void navigate({ pathname: location.pathname, search: `?${params.toString()}` });
+  }
 
   return (
     <div className="stack stack-sm">
       <div className="toolbar">
         <label className="text-muted" htmlFor={`${fid}-period`}>Period:</label>
-        <select id={`${fid}-period`} className="form-select" value={days} onChange={(e) => setDays(parseInt(e.target.value, 10))}>
+        <select id={`${fid}-period`} className="form-select" value={days} onChange={(e) => setDaysParam(e.target.value)}>
           <option value={7}>Last 7 days</option>
           <option value={30}>Last 30 days</option>
           <option value={90}>Last 90 days</option>
           <option value={365}>Last 365 days</option>
+          {![7, 30, 90, 365].includes(days) && <option value={days}>Last {days} days</option>}
         </select>
       </div>
 
@@ -59,9 +85,7 @@ export function SlaTab() {
         </>
       )}
 
-      <TabBar tabs={SUB_TABS} active={subTab} onChange={setSubTab} size="sm" aria-label="SLA views" />
-
-      {subTab === 'hosts' && summary.data && (
+      {summary.data && (
         <>
           <input
             className="form-input"
@@ -72,19 +96,20 @@ export function SlaTab() {
           />
           <SlaHostsList
             summary={summary.data}
+            compliance={compliance.data ?? []}
             query={hostQuery}
-            onSelect={setDetailHostId}
+            onSelect={openHost}
           />
           <SlaIncidents summary={summary.data} />
         </>
       )}
-      {subTab === 'trends' && summary.data && <SlaTrends summary={summary.data} days={days} />}
 
       {detailHostId != null && (
         <SlaHostDetailModal
+          key={detailHostId}
           hostId={detailHostId}
           days={days}
-          onClose={() => setDetailHostId(null)}
+          onClose={() => setParams({ [AVAILABILITY_HOST_PARAM]: null })}
         />
       )}
     </div>
@@ -171,10 +196,13 @@ function SlaGauges({ summary }: { summary?: { avg_uptime_pct?: number | null; av
 
 function SlaHostsList({
   summary,
+  compliance,
   query,
   onSelect,
 }: {
   summary?: { hosts: SlaHostSummary[] };
+  /** The latest evaluation of every (target, device): the missed ones say why a row is listed as missed. */
+  compliance: readonly SlaComplianceRow[];
   query: string;
   onSelect: (id: number) => void;
 }) {
@@ -203,6 +231,7 @@ function SlaHostsList({
       {filtered.map((h) => {
         const uptimeColor = (h.uptime_pct ?? 0) >= 99.9 ? 'success' : (h.uptime_pct ?? 0) >= 99 ? 'warning' : 'danger';
         const badge = slaStatusBadge(h.sla_status);
+        const miss = slaMisses(compliance.filter((r) => r.host_id === h.host_id))[0];
         return (
           <tr
             key={h.host_id}
@@ -210,7 +239,9 @@ function SlaHostsList({
             {...clickableProps(() => onSelect(h.host_id), { role: null })}
           >
             <td>
-              <strong>{h.hostname}</strong>
+              <strong onClick={stop}>
+                <DeviceLink hostId={h.host_id} name={h.hostname} address={h.ip_address} />
+              </strong>
               <span className="text-muted" style={{ fontSize: '0.8em', marginLeft: '0.4rem' }}>{h.ip_address}</span>
             </td>
             <td style={{ color: `var(--${uptimeColor})`, fontWeight: 600 }}>{h.uptime_pct != null ? `${h.uptime_pct.toFixed(2)}%` : '-'}</td>
@@ -219,6 +250,11 @@ function SlaHostsList({
             <td>{h.avg_packet_loss_pct != null ? `${h.avg_packet_loss_pct.toFixed(2)}%` : '-'}</td>
             <td>
               <span className={badge.cls}>{badge.label}</span>
+              {miss && (
+                <div className="text-muted" style={{ fontSize: '0.8em' }}>
+                  {miss.line}
+                </div>
+              )}
             </td>
           </tr>
         );
@@ -245,45 +281,6 @@ function SlaIncidents({ summary }: { summary?: { total_alerts?: number; resolved
         <p><strong>MTTR</strong> (Mean Time To Repair): time from alert to acknowledgement.</p>
         <p><strong>MTTD</strong> (Mean Time To Detect): time from first failure to alert creation.</p>
       </div>
-    </div>
-  );
-}
-
-function SlaTrends({ summary, days }: { summary?: { hosts: SlaHostSummary[] }; days: number }) {
-  const fid = useId();
-  const hosts = summary?.hosts ?? [];
-  const [pickedHostId, setPickedHostId] = useState<number | null>(null);
-  // The picked host, or the first one until the user picks (or when the picked host left the list).
-  const hostId = hosts.some((h) => h.host_id === pickedHostId) ? pickedHostId : (hosts[0]?.host_id ?? null);
-  const detail = useSlaHostDetail(hostId, days);
-  if (hostId == null) {
-    return <EmptyState message="No trend data available." />;
-  }
-  const daily = detail.data?.daily ?? [];
-  return (
-    <div className="stack stack-sm">
-      <div className="toolbar">
-        <label className="text-muted" htmlFor={`${fid}-host`}>Device:</label>
-        <select
-          id={`${fid}-host`}
-          className="form-select"
-          value={hostId}
-          onChange={(e) => setPickedHostId(parseInt(e.target.value, 10))}
-        >
-          {hosts.map((h) => (
-            <option key={h.host_id} value={h.host_id}>
-              {h.hostname || `Device #${h.host_id}`}{h.ip_address ? ` (${h.ip_address})` : ''}
-            </option>
-          ))}
-        </select>
-      </div>
-      {detail.error && !detail.data ? (
-        <QueryError what="SLA trends" query={detail} />
-      ) : detail.isPending ? (
-        <LoadingState />
-      ) : (
-        <SlaDailyCharts daily={daily} />
-      )}
     </div>
   );
 }
@@ -367,7 +364,7 @@ function SlaHostDetailModal({ hostId, days, onClose }: { hostId: number; days: n
       {detail.data && (
         <div className="stack">
           <div style={{ display: 'flex', gap: 'var(--space-5)', flexWrap: 'wrap', fontSize: '0.9em' }}>
-            <div><span className="text-muted">Device:</span> <strong>{detail.data.hostname}</strong></div>
+            <div><span className="text-muted">Device:</span> <strong><DeviceLink hostId={hostId} name={detail.data.hostname} address={detail.data.ip_address} /></strong></div>
             <div><span className="text-muted">IP:</span> {detail.data.ip_address}</div>
             <div><span className="text-muted">Type:</span> {detail.data.device_type ?? '-'}</div>
             <div><span className="text-muted">Period:</span> {detail.data.period_days} days</div>
@@ -386,15 +383,9 @@ function SlaHostDetailModal({ hostId, days, onClose }: { hostId: number; days: n
   );
 }
 
-const SLA_METRIC_UNITS: Record<string, string> = { uptime: '%', latency: ' ms', jitter: ' ms', packet_loss: '%' };
-
-function formatSlaValue(metric: string, value: number | null | undefined): string {
-  if (value == null) return '-';
-  return `${value.toFixed(metric === 'uptime' ? 3 : 2)}${SLA_METRIC_UNITS[metric] ?? ''}`;
-}
-
-// The host's SLA targets as last evaluated on the server, and the recent
-// status changes.
+// The host's SLA targets as last evaluated on the server (a missed one says
+// by how much, and an uptime target links the outages over its window), and
+// the recent status changes.
 function SlaHostTargets({ hostId }: { hostId: number }) {
   const compliance = useSlaCompliance(hostId);
   const history = useSlaComplianceHistory(hostId, 10);
@@ -424,13 +415,22 @@ function SlaHostTargets({ hostId }: { hostId: number }) {
           <tbody>
             {rows.map((r) => {
               const badge = slaStatusBadge(r.status);
+              const line = slaMissLine(r);
               return (
                 <tr key={r.target_id}>
                   <td>{r.target_name}</td>
                   <td>{formatSlaValue(r.metric, r.value)}</td>
                   <td>{formatSlaValue(r.metric, r.target_value)} / {formatSlaValue(r.metric, r.warning_value)}</td>
                   <td>{r.window_days} days</td>
-                  <td><span className={badge.cls}>{badge.label}</span></td>
+                  <td>
+                    <span className={badge.cls}>{badge.label}</span>
+                    {line && <div style={{ fontSize: '0.85em' }}>{line}</div>}
+                    {line && slaMissFromOutages(r) && (
+                      <Link to={availabilityHostPath(hostId, r.window_days)} style={{ fontSize: '0.85em' }}>
+                        Outages over the {r.window_days} days
+                      </Link>
+                    )}
+                  </td>
                   <td>{formatBackendDateTime(r.status_since)}</td>
                 </tr>
               );

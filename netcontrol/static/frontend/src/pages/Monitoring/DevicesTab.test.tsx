@@ -6,20 +6,17 @@ import { MONITORING_PAGE_SIZE, type MonitoringPoll, monitoringPollsPath } from '
 
 import { DevicesTab } from './DevicesTab';
 
-// The tests render without a DOM, so typing and clicking are stood in for:
-// the debounce hook returns what "was typed", the offset hook what the pager
-// last set, and the Pager mock records the props the tab gives it.
+// The tests render without a DOM, so the URL stands in for typing and
+// clicking: the search, filters and page are read from the query string, and
+// the Pager mock records the props the tab gives it.
 const state = vi.hoisted(() => ({
-  typed: '',
-  offset: 0,
-  setOffset: vi.fn(),
   pollArgs: [] as unknown[],
   pager: null as null | Record<string, unknown>,
   total: 450,
+  polls: [] as unknown[],
 }));
 
-vi.mock('@/lib/useDebouncedValue', () => ({ useDebouncedValue: () => state.typed }));
-vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
+vi.mock('@/lib/useDebouncedValue', () => ({ useDebouncedValue: (v: unknown) => v }));
 vi.mock('@/components/Pager', () => ({
   Pager: (props: Record<string, unknown>) => {
     state.pager = props;
@@ -27,7 +24,7 @@ vi.mock('@/components/Pager', () => ({
   },
 }));
 
-// Invented host in the shape of GET /api/monitoring/polls.
+// Invented hosts in the shape of GET /api/monitoring/polls.
 const POLL: MonitoringPoll = {
   host_id: 7,
   hostname: 'edge-sw-09.example.com',
@@ -40,6 +37,45 @@ const POLL: MonitoringPoll = {
   vpn_tunnels_down: 0,
   route_count: 3,
   poll_status: 'ok',
+  health: {
+    state: 'ok',
+    top_reason: null,
+    reason_count: 0,
+    alerts_open: 0,
+    alerts_acked: 0,
+    suppressed: false,
+    maintenance: false,
+  },
+};
+
+const FLAGGED: MonitoringPoll = {
+  ...POLL,
+  host_id: 8,
+  hostname: 'core-rt-02.example.com',
+  ip_address: '192.0.2.10',
+  health: {
+    state: 'warning',
+    top_reason: {
+      kind: 'alert',
+      severity: 'warning',
+      since: null,
+      message: 'CPU 95%',
+      subject: null,
+      alert_id: 41,
+      alert_type: 'threshold',
+      metric: 'cpu',
+      value: 95,
+      threshold: 90,
+      rule_id: 3,
+      rule_name: 'High CPU',
+      acknowledged: false,
+    },
+    reason_count: 3,
+    alerts_open: 2,
+    alerts_acked: 1,
+    suppressed: false,
+    maintenance: false,
+  },
 };
 
 vi.mock('@/api/monitoring', async (importOriginal) => {
@@ -48,54 +84,104 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     ...real,
     useMonitoringPolls: (q: unknown) => {
       state.pollArgs.push(q);
-      return { data: { polls: [POLL], total: state.total }, isPending: false, error: null };
+      return { data: { polls: state.polls, total: state.total }, isPending: false, error: null };
     },
-    useMonitoringSummary: () => ({ data: undefined }),
-    useMonitoringPollHistory: () => ({ data: undefined }),
+    useMonitoringSummary: () => ({
+      data: { monitored_hosts: 12, interfaces_up: 40, interfaces_down: 3, vpn_tunnels_up: 2, vpn_tunnels_down: 1, open_alerts: 5 },
+    }),
   };
 });
 
-function render(): string {
+function render(url = '/monitoring'): string {
   return renderToStaticMarkup(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[url]}>
       <DevicesTab />
     </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
-  state.typed = '';
-  state.offset = 0;
-  state.setOffset.mockReset();
   state.pollArgs = [];
   state.pager = null;
+  state.total = 450;
+  state.polls = [POLL];
 });
 
 describe('DevicesTab', () => {
-  it('sends what is typed in the search box to the server as q', () => {
-    state.typed = 'edge-sw-09';
-    const html = render();
-    expect(state.pollArgs.at(-1)).toEqual({ q: 'edge-sw-09', offset: 0, all_hosts: true, monitored_by: null });
+  it('sends the search of the URL to the server as q', () => {
+    const html = render('/monitoring?q=edge-sw-09');
+    expect(state.pollArgs.at(-1)).toEqual({
+      q: 'edge-sw-09',
+      offset: 0,
+      all_hosts: true,
+      monitored_by: null,
+      down: null,
+      problems: null,
+    });
     expect(html).toContain('edge-sw-09.example.com');
     expect(monitoringPollsPath({ q: 'edge-sw-09', limit: MONITORING_PAGE_SIZE, offset: 0 })).toBe(
       '/monitoring/polls?q=edge-sw-09&limit=200&offset=0&with_total=true',
     );
   });
 
-  it('pages with the pager: Previous / Next move the offset the request carries', () => {
-    render();
-    expect(state.pager).toMatchObject({
-      offset: 0,
-      pageSize: MONITORING_PAGE_SIZE,
-      total: 450,
-      previousLabel: 'Previous',
-      nextLabel: 'Next',
+  it('keeps the page, Problems only and the down filter in the URL', () => {
+    const html = render('/monitoring?offset=200&problems=1&down=if_down&by=remote');
+    expect(state.pollArgs.at(-1)).toEqual({
+      q: '',
+      offset: 200,
+      all_hosts: true,
+      monitored_by: 'remote',
+      down: 'if_down',
+      problems: true,
     });
-    (state.pager?.onChange as (o: number) => void)(200);
-    expect(state.setOffset).toHaveBeenCalledWith(200);
+    expect(state.pager).toMatchObject({ offset: 200, pageSize: MONITORING_PAGE_SIZE, total: 450 });
+    expect(html).toMatch(/<input type="checkbox" checked=""\/>Problems only/);
+    expect(html).toContain('With an interface down ×');
+  });
 
-    state.offset = 200;
-    render();
-    expect(state.pollArgs.at(-1)).toEqual({ q: '', offset: 200, all_hosts: true, monitored_by: null });
+  it('ignores a filter value the URL should not hold', () => {
+    render('/monitoring?offset=-5&problems=yes&down=cpu&by=nobody');
+    expect(state.pollArgs.at(-1)).toMatchObject({ offset: 0, problems: null, down: null, monitored_by: null });
+  });
+
+  it('opens the device page from the whole card and from the name', () => {
+    const html = render();
+    expect(html).toContain('href="/devices/7"');
+    expect(html).toContain('aria-label="Open device page of edge-sw-09.example.com"');
+    expect(html).toMatch(/class="card card-clickable"[^>]*role="button"[^>]*tabindex="0"/);
+    // The History modal moved to the device page (Overview, Poll history).
+    expect(html).not.toContain('>History<');
+    expect(html).not.toContain('>Detail<');
+  });
+
+  it('shows the state, the top reason line and the open alert count, which opens the alerts', () => {
+    state.polls = [FLAGGED];
+    const html = render();
+    expect(html).toContain('>Warning<');
+    expect(html).toContain('CPU 95% · cpu 95 against 90 · raised by');
+    expect(html).toContain('2 more reasons');
+    expect(html).toContain('href="/monitoring/alerts?host=8"');
+    expect(html).toContain('3 open alerts');
+  });
+
+  it('a clean device shows OK and no reason line or alert link', () => {
+    const html = render();
+    expect(html).toContain('>OK<');
+    expect(html).not.toContain('alerts?host=');
+    expect(html).not.toContain('raised by');
+  });
+
+  it('says so when no device has a problem', () => {
+    state.polls = [];
+    state.total = 0;
+    expect(render('/monitoring?problems=1')).toContain('No device has a problem open.');
+  });
+
+  it('makes the summary counts buttons that open what they count', () => {
+    const html = render();
+    expect(html).toContain('title="Show the devices with an interface down"');
+    expect(html).toContain('title="Show the devices with a VPN tunnel down"');
+    expect(html).toContain('title="Show the open alerts"');
+    expect(html).toContain('title="Show every device"');
   });
 });

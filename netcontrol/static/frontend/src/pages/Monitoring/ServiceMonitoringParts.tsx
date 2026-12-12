@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
 import { StatusBadge } from '@/components/Badge';
+import { EmptyState } from '@/components/EmptyState';
+import { Modal } from '@/components/Modal';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
 
 import { ADMIN_MANAGED_NOTE } from './serviceMonitoring';
@@ -55,4 +57,22 @@ export function RowActions({ children }: { children: ReactNode }) {
       <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>{children}</div>
     </td>
   );
+}
+
+/** A detail URL (`?probe=<id>`) whose thing the list does not hold: gone, or not visible. */
+export function DetailNotFound({ what, onClose }: { what: string; onClose: () => void }) {
+  return (
+    <Modal isOpen onClose={onClose} title={`${what[0].toUpperCase()}${what.slice(1)} not found`} size="small">
+      <EmptyState compact message={`This ${what} does not exist, or you cannot see it.`} />
+    </Modal>
+  );
+}
+
+/**
+ * The "why" of a row: the one reason line in a muted small line under the
+ * status; nothing when the line is empty.
+ */
+export function ReasonLine({ text }: { text: string }) {
+  if (!text) return null;
+  return <div className="text-muted" style={{ fontSize: '0.8em' }}>{text}</div>;
 }

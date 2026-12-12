@@ -12,7 +12,7 @@ import { AlertViewsTab } from './AlertViewsTab';
 import { AvailabilityViewsTab } from './AvailabilityViewsTab';
 import { DeviceViewsTab } from './DeviceViewsTab';
 import { EventViewsTab } from './EventViewsTab';
-import { ALERT_VIEWS, AVAILABILITY_VIEWS, DEVICE_VIEWS, EVENT_VIEWS } from './monitoringTabs';
+import { AVAILABILITY_VIEWS, DEVICE_VIEWS, EVENT_VIEWS } from './monitoringTabs';
 
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { role: 'admin', feature_access: [] } }) }));
 // <Navigate> moves in an effect, which a server render never runs; the mock
@@ -30,7 +30,6 @@ vi.mock('./WirelessTab', () => ({ WirelessTab: () => 'wireless-body' }));
 vi.mock('./CertificatesTab', () => ({ CertificatesTab: () => 'certificates-body' }));
 vi.mock('./AlertsRightNow', () => ({ AlertsRightNow: () => 'right-now-body' }));
 vi.mock('./AlertsTab', () => ({ AlertsTab: () => 'alert-list-body' }));
-vi.mock('./VendorAlertsTab', () => ({ VendorAlertsTab: () => 'vendor-alerts-body' }));
 vi.mock('./EventsTab', () => ({ EventsTab: () => 'syslog-body' }));
 vi.mock('./SecurityTab', () => ({ SecurityTab: () => 'security-body' }));
 vi.mock('./AvailabilityTab', () => ({ AvailabilityTab: () => 'device-availability-body' }));
@@ -70,22 +69,15 @@ describe('Monitoring sub-tabs', () => {
     expect(certificates).toContain('certificates-body');
   });
 
-  it('Alerts: Right now above the alert list at /monitoring/alerts, the vendor feeds at /monitoring/alerts/vendor', async () => {
+  it('Alerts: one list with no sub-tab row, Right now above it', async () => {
     const alerts = await renderAt('/monitoring/alerts', <AlertViewsTab />);
-    expect(tabs(alerts)).toEqual({ labels: ['Alerts', 'Vendor alerts'], active: 'Alerts' });
-    expect(alerts).toContain('aria-label="Alert views"');
+    expect(tabs(alerts).labels).toEqual([]);
+    expect(alerts).not.toContain('Vendor alerts');
     // The summary first, then the list.
     expect(alerts.indexOf('right-now-body')).toBeGreaterThan(-1);
     expect(alerts.indexOf('right-now-body')).toBeLessThan(alerts.indexOf('alert-list-body'));
-    expect(alerts).not.toContain('vendor-alerts-body');
-    expect(alerts).toContain('whether or not it raised an alert');
-
-    const vendor = await renderAt('/monitoring/alerts/vendor', <AlertViewsTab />);
-    expect(tabs(vendor).active).toBe('Vendor alerts');
-    expect(vendor).toContain('vendor-alerts-body');
-    expect(vendor).not.toContain('alert-list-body');
-    expect(vendor).not.toContain('right-now-body');
-    expect(vendor).toContain('The alerts Meraki, Cato, AWS and Azure report themselves');
+    expect(alerts).toContain('The Source filter keeps one kind');
+    expect(alerts).toContain('Configure &gt; Rules (Kind: Vendor alert feeds)');
   });
 
   it('Events: syslog and traps at /monitoring/events, the IDS events at /monitoring/events/security', async () => {
@@ -135,27 +127,21 @@ describe('Monitoring sub-tabs', () => {
   });
 
   it('gates every sub-tab on monitoring, like the top row', () => {
-    for (const view of [...DEVICE_VIEWS, ...ALERT_VIEWS, ...EVENT_VIEWS, ...AVAILABILITY_VIEWS]) {
+    for (const view of [...DEVICE_VIEWS, ...EVENT_VIEWS, ...AVAILABILITY_VIEWS]) {
       expect(view.feature).toBe('monitoring');
     }
-    // A user without monitoring sees none of the Alerts and Availability & SLA sub-tabs, one with it every one.
-    const views = [...ALERT_VIEWS, ...AVAILABILITY_VIEWS];
+    // A user without monitoring sees none of the Availability & SLA sub-tabs, one with it every one.
+    const views = AVAILABILITY_VIEWS;
     const user = (features: string[]) => ({ role: 'user', feature_access: features }) as unknown as AuthStatus;
     expect(visibleTabs(views, user(['dashboard']))).toEqual([]);
     expect(visibleTabs(views, user(['monitoring'])).map((v) => v.key)).toEqual([
-      'alerts',
-      'vendor',
       'devices',
       'integrations',
       'sla',
     ]);
   });
 
-  it('lists the Alerts and Availability & SLA sub-tabs in order', () => {
-    expect(ALERT_VIEWS.map((v) => [v.key, v.label])).toEqual([
-      ['alerts', 'Alerts'],
-      ['vendor', 'Vendor alerts'],
-    ]);
+  it('lists the Availability & SLA sub-tabs in order', () => {
     expect(AVAILABILITY_VIEWS.map((v) => [v.key, v.label])).toEqual([
       ['devices', 'Devices'],
       ['integrations', 'Integrations'],

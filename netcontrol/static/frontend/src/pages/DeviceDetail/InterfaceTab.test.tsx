@@ -1,5 +1,6 @@
 import type { ButtonHTMLAttributes } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
@@ -279,5 +280,22 @@ describe('InterfaceTab critical interfaces', () => {
     const html = renderDevice();
     expect(html).toContain('Failed to load critical interfaces');
     expect(html).not.toContain('<th>Critical</th>');
+  });
+});
+
+describe('InterfaceTab row detail links', () => {
+  it('makes each name a link to its detail and marks the open one', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <InterfaceTab ifData={{ data: [] }} latestPoll={POLL} hostId={7} linkFor={(n) => `/x?if=${n}`} selected="Gi1/0/1" />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('title="Open the detail of Gi1/0/1" href="/x?if=Gi1/0/1" data-discover="true"><strong>Gi1/0/1</strong></a>');
+    expect(html).toContain('href="/x?if=Po1"');
+    expect(html).toMatch(/<tr aria-current="true"[^>]*><td><a [^>]*href="\/x\?if=Gi1\/0\/1"/);
+  });
+
+  it('shows plain names without links', () => {
+    expect(renderDevice()).not.toContain('Open the detail of');
   });
 });

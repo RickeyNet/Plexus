@@ -15,22 +15,24 @@ import type { TimeRangePreset } from '@/lib/timeRange-context';
 import { bytesText, classBadge, emptyReason, groupClasses, historySeries, pctText, rateText } from './qos';
 
 /**
- * The device page's QoS tab: the classes of every service policy per
- * interface and direction (nested policies under their parent class) with
- * their offered and drop rates, drop % and queue depth at the last read, and
- * the history of the class picked.
+ * The QoS of one interface, once the device page's QoS tab: the classes of
+ * each service policy on `ifIndex` per direction (nested policies under their
+ * parent class) with their offered and drop rates, drop % and queue depth at
+ * the last read, and the history of the class picked. Renders nothing on an
+ * interface without a policy when the device has classes elsewhere.
  */
-export function QosTab({ hostId, range }: { hostId: number; range: TimeRangePreset }) {
+export function InterfaceQos({ hostId, range, ifIndex }: { hostId: number; range: TimeRangePreset; ifIndex: number }) {
   const qos = useHostQos(hostId);
   const [picked, setPicked] = useState<string | null>(null);
-  const groups = useMemo(() => groupClasses(qos.data?.classes ?? []), [qos.data?.classes]);
+  const classes = useMemo(() => (qos.data?.classes ?? []).filter((c) => c.if_index === ifIndex), [qos.data?.classes, ifIndex]);
+  const groups = useMemo(() => groupClasses(classes), [classes]);
 
   if (qos.isError && !qos.data) return <QueryError what="the QoS statistics of this device" query={qos} />;
   if (qos.isPending) return <LoadingState text="Loading QoS statistics…" />;
   const data = qos.data;
-  const reason = emptyReason(data);
-  if (reason) return <EmptyState compact message="No QoS classes" description={reason} />;
-  const selected = data.classes.find((c) => c.labels === picked) ?? null;
+  const reason = emptyReason(data) || (classes.length ? '' : 'No service policy on this interface.');
+  if (reason) return <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>{reason}</p>;
+  const selected = classes.find((c) => c.labels === picked) ?? null;
 
   return (
     <div className="stack">
@@ -40,18 +42,18 @@ export function QosTab({ hostId, range }: { hostId: number; range: TimeRangePres
       </div>
       {data.truncated > 0 && (
         <Callout tone="warning">
-          {data.truncated} of {data.class_count} classes are past the per-device cap (Settings &gt; Monitoring) and
-          are not read.
+          {data.truncated} of {data.class_count} classes of this device are past the per-device cap (Settings &gt;
+          Monitoring) and are not read.
         </Callout>
       )}
       {groups.map((group) => (
         <section key={group.key} className="stack stack-sm" aria-label={`${group.interface} ${group.direction}`}>
-          <h3>
+          <div style={{ fontWeight: 600 }}>
             {group.interface} <span className="text-muted">{group.direction}</span>{' '}
             <span className="text-muted" style={{ fontWeight: 'normal' }}>
               policy {group.policy}
             </span>
-          </h3>
+          </div>
           <DataTable compact aria-label={`QoS classes of ${group.interface} ${group.direction}`}>
             <thead>
               <tr>

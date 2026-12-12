@@ -5,12 +5,15 @@ import type { DashboardAlert, TopologyProblem } from '@/api/dashboard';
 import { useAcknowledgeAlert } from '@/api/monitoring';
 import { Badge, SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
+import { DeviceLink } from '@/components/DeviceLink';
 import { useDialogs } from '@/components/DialogProvider-context';
 import { MuteEntityModal } from '@/components/MuteEntityModal';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
+import { alertSubjectName } from '@/lib/healthReason';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { alertDetailLink } from '@/pages/Monitoring/helpers';
 import { ALERTS_BASE } from '@/pages/Monitoring/monitoringTabs';
+import { topologyEntityPath } from '@/pages/Monitoring/topologyEntities';
 
 import { CountLink } from './CountLink';
 import { ALERT_ROWS, alertsBeyondCard } from './openAlerts';
@@ -83,16 +86,19 @@ export function AlertsSection({
           {alerts.slice(0, ALERT_ROWS).map((a, i) => {
             const sev = (a.severity ?? 'info').toLowerCase();
             const message = a.message ?? a.metric ?? '-';
+            const about = a.hostname || alertSubjectName(a);
             return (
               <div className="dashboard-alert-item" key={a.id ?? `${a.created_at ?? ''}-${i}`}>
                 <SeverityBadge severity={sev} size="sm" />
-                {/* The device and the message are one link to the alert's detail page; plain text without an id. */}
+                {/* The device opens its page (rule 1); the message, why it is listed, opens the alert's detail page. */}
+                <span className="dashboard-alert-host">
+                  {a.host_id != null ? <DeviceLink hostId={a.host_id} name={a.hostname} /> : about}
+                </span>
                 <CountLink
                   to={a.id == null ? null : alertDetailLink(a.id)}
-                  label={`Open the alert on ${a.hostname ?? 'this device'}: ${message}`}
+                  label={`Open the alert on ${about}: ${message}`}
                   className="dashboard-alert-link"
                 >
-                  <span className="dashboard-alert-host">{a.hostname ?? '-'}</span>
                   <span className="dashboard-alert-msg">{message}</span>
                 </CountLink>
                 <span className="dashboard-alert-time">{a.created_at ? formatRelativeTime(a.created_at) : ''}</span>
@@ -100,7 +106,7 @@ export function AlertsSection({
                   <BusyButton
                     className="btn btn-sm btn-secondary"
                     busy={pendingAcks.isPending(a.id)}
-                    aria-label={`Acknowledge the alert on ${a.hostname ?? 'this device'}`}
+                    aria-label={`Acknowledge the alert on ${about}`}
                     onClick={() => void acknowledge(a.id!)}
                   >
                     Acknowledge
@@ -138,11 +144,18 @@ export function AlertsSection({
                   <span className="dashboard-alert-host">
                     {p.provider_label} {p.type_label}
                   </span>
-                  <span className="dashboard-alert-msg">
-                    {p.name}
-                    {problemLocation(p) ? ` ${problemLocation(p)}` : ''}
-                    {p.raw_status && p.raw_status !== p.state ? ` - ${p.raw_status}` : ''}
-                  </span>
+                  {/* The entity opens its view on Availability & SLA > Integrations: state, why, history, alerts. */}
+                  <CountLink
+                    to={topologyEntityPath(p)}
+                    label={`Open ${p.provider_label} ${p.type_label} ${p.name}`}
+                    className="dashboard-alert-link"
+                  >
+                    <span className="dashboard-alert-msg">
+                      {p.name}
+                      {problemLocation(p) ? ` ${problemLocation(p)}` : ''}
+                      {p.raw_status && p.raw_status !== p.state ? ` - ${p.raw_status}` : ''}
+                    </span>
+                  </CountLink>
                   <span
                     className="dashboard-alert-time"
                     title={p.since ? `${p.state} since ${formatBackendDateTime(p.since)}` : undefined}

@@ -13,6 +13,24 @@ import { alertDetailLink, alertState, parseAlertId } from './helpers';
 const state = vi.hoisted(() => ({
   asked: [] as (number | null)[],
   result: null as null | Record<string, unknown>,
+  metrics: [] as { metric: string; hostId: number | null; range: string; enabled: boolean }[],
+  samples: [] as { sampled_at: string; value: number }[],
+}));
+
+vi.mock('@/api/deviceDetail', () => ({
+  useMetricQuery: (metric: string, hostId: number | null, range: string, enabled = true) => {
+    state.metrics.push({ metric, hostId, range, enabled });
+    return { data: enabled ? { data: state.samples } : undefined, isError: false, isPending: !enabled };
+  },
+}));
+// The chart draws on a canvas in an effect; the mock prints what it was given.
+vi.mock('@/lib/echart', () => ({
+  TimeSeriesChart: ({ series, threshold, annotations }: {
+    series: { data: unknown[] }[];
+    threshold?: { value: number };
+    annotations?: { title?: string }[];
+  }) =>
+    `chart points=${series[0].data.length} threshold=${threshold?.value ?? '-'} marks=${(annotations ?? []).map((a) => a.title).join(',')}`,
 }));
 
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }) }));
@@ -115,6 +133,8 @@ function render(url = alertDetailLink(42)) {
 beforeEach(() => {
   state.asked = [];
   state.result = ok(DETAIL);
+  state.metrics = [];
+  state.samples = [];
 });
 
 describe('AlertDetail', () => {
@@ -131,14 +151,106 @@ describe('AlertDetail', () => {
       expect(html).toContain(`>${label}</dt>`);
     }
     expect(html).toContain('<code>7:cpu:rule:4</code>');
-    expect(html).toContain('href="/monitoring/configure"');
+    // The rule opens in its editor under Configure > Rules.
+    expect(html).toContain('href="/monitoring/configure?rule=4"');
     expect(html).toContain('>Branch CPU high (#4)</a>');
+    expect(html).toContain('>Open the rule Branch CPU high</a>');
+    expect(html).toContain('>Suppress</button>');
+    expect(html).not.toContain('Route history');
     expect(html).toContain('>Acknowledge</button>');
     expect(html).toContain('href="/monitoring/alerts?host=7"');
     expect(html).toContain('href="/devices/7"');
     // The related deployments of the correlation, in the shared lists.
     expect(html).toContain('Push NTP servers');
     expect(html).toContain('Possibly Related Deployments');
+  });
+
+  it('says what to check: what it means, likely causes, next steps and the device tab that shows it', () => {
+    state.result = ok({
+      ...DETAIL,
+      guidance: {
+        key: 'metric:cpu',
+        title: 'CPU is high',
+        description: 'The device CPU use passed the built-in CPU threshold.',
+        causes: ['A busy process.'],
+        checks: ['Open CPU on the Overview.', 'Check the Timeline.'],
+        tab: 'timeline',
+      },
+    });
+    const html = render().replaceAll(' data-discover="true"', '');
+    expect(html).toContain('aria-label="What to check"');
+    expect(html).toContain('What to check: CPU is high');
+    expect(html).toContain('The device CPU use passed the built-in CPU threshold.');
+    expect(html).toContain('<li>A busy process.</li>');
+    expect(html).toContain('<li>Open CPU on the Overview.</li><li>Check the Timeline.</li>');
+    expect(html).toContain('href="/devices/7/timeline">Open the Timeline tab</a>');
+  });
+
+  it('shows no what-to-check without guidance, and no tab link for an alert with no device', () => {
+    expect(render()).not.toContain('What to check');
+    state.result = ok({
+      ...DETAIL,
+      alert: { ...DETAIL.alert, host_id: null, subject_kind: 'probe', subject_ref: '3', subject_name: 'web check' },
+      host: null,
+      guidance: { key: 'type:synthetic_probe', title: 'A probe is failing', description: 'd', causes: ['c'], checks: ['k'], tab: 'overview' },
+    });
+    const html = render();
+    expect(html).toContain('What to check: A probe is failing');
+    expect(html).not.toContain('Open the Overview tab');
+  });
+
+  it('charts the measured value against the threshold, with raised, acknowledged and cleared marked', () => {
+    state.samples = [
+      { sampled_at: '2026-01-02 03:00:00', value: 40 },
+      { sampled_at: '2026-01-02 03:05:00', value: 92 },
+    ];
+    let html = render();
+    // cpu is sampled as cpu_percent on the alert's device.
+    expect(state.metrics.at(-1)).toMatchObject({ metric: 'cpu_percent', hostId: 7, enabled: true });
+    expect(html).toContain('Value over time');
+    expect(html).toContain('Read 92 against the threshold 85 when it was raised.');
+    expect(html).toContain('chart points=2 threshold=85 marks=Raised');
+    state.samples = [];
+    html = render();
+    expect(html).toMatch(/No stored cpu_percent samples of this device in the last \w+\./);
+  });
+
+  it('lists its own timeline: raised, notified on which channel, escalated, acknowledged, cleared', () => {
+    state.result = ok({
+      ...DETAIL,
+      alert: { ...DETAIL.alert, acknowledged: true, acknowledged_by: 'operator', acknowledged_at: '2026-01-02 03:40:00' },
+      notifications: [
+        { channel_id: 'c1', channel_name: 'NOC email', channel_type: 'email', event: 'raised', ok: 1, attempts: 1, error: '', sent_at: '2026-01-02 03:04:06' },
+        { channel_id: 'c2', channel_name: 'On-call', channel_type: 'pagerduty', event: 'raised', ok: 0, attempts: 4, error: 'HTTP 503', sent_at: '2026-01-02 03:05:00' },
+      ],
+    });
+    const html = render();
+    const order = ['Raised (critical)', 'Notified on NOC email (email)', 'Notice not delivered on On-call (pagerduty) after 4 attempts: HTTP 503', 'Last seen (2 occurrences)', 'Escalated to critical', 'Acknowledged by operator'];
+    let at = -1;
+    for (const text of order) {
+      const next = html.indexOf(text);
+      expect(next, text).toBeGreaterThan(at);
+      at = next;
+    }
+  });
+
+  it('opens the route history of a route churn alert from the page', () => {
+    state.result = ok({ ...DETAIL, alert: { ...DETAIL.alert, metric: 'route_churn' } });
+    expect(render()).toContain('>Route history</button>');
+  });
+
+  it('links an alert with no device to its subject, without Suppress or a chart', () => {
+    state.result = ok({
+      ...DETAIL,
+      host: null,
+      alert: { ...DETAIL.alert, host_id: null, hostname: null, subject_kind: 'probe', subject_ref: '5', subject_name: 'Intranet portal', metric: 'probe_down' },
+    });
+    const html = render();
+    expect(html).toContain('href="/monitoring/services/probes?probe=5"');
+    expect(html).toContain('Open Probe Intranet portal');
+    expect(html).not.toContain('>Suppress</button>');
+    expect(html).toContain('Nothing is measured over time for an alert with no device.');
+    expect(state.metrics.at(-1)?.enabled).toBe(false);
   });
 
   it('says what the host is and the topology source it came from', () => {

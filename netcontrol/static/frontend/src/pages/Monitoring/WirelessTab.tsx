@@ -1,30 +1,49 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo } from 'react';
 
 import { useAuthStatus } from '@/api/auth';
 import { useWireless, type AccessPointState } from '@/api/wireless';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DataTable } from '@/components/DataTable';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { canWriteFeature } from '@/lib/tabGating';
+import { useParamFilter, useParamText } from '@/lib/useLinkedParam';
 
+import { AccessPointDetailFromUrl } from './AccessPointHistoryModal';
 import { AccessPointTable } from './AccessPointTable';
-import { AP_STATE_FILTERS, VENDOR_LABELS, apStateCounts, filterAccessPoints, utilizationTone } from './wireless';
+import {
+  AP_CONTROLLER_PARAM,
+  AP_SEARCH_PARAM,
+  AP_STATE_FILTERS,
+  AP_STATE_PARAM,
+  VENDOR_LABELS,
+  apStateCounts,
+  filterAccessPoints,
+  parseApState,
+  utilizationTone,
+} from './wireless';
 
 // Monitoring -> Devices -> Wireless: the controllers Plexus reads (Cisco and Aruba over
 // SNMP, Meraki organizations) with their totals, and every access point with
-// its state, clients and channel use; a row opens the AP's history.
+// its state, why it is down or busy, clients and channel use; a row opens the
+// AP's detail (`?ap=<id>`). The filters live in the URL, so Back from a
+// device page returns to the same list.
 export function WirelessTab() {
   const fid = useId();
   const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const query = useWireless();
-  const [controller, setController] = useState('');
-  const [state, setState] = useState<AccessPointState | ''>('');
-  const [search, setSearch] = useState('');
+  const [controllerParam, setControllerParam] = useParamFilter(AP_CONTROLLER_PARAM, (v) => (v ? v.slice(0, 100) : null));
+  const [stateParam, setStateParam] = useParamFilter(AP_STATE_PARAM, parseApState);
+  const [search, setSearch] = useParamText(AP_SEARCH_PARAM);
+  const controller = controllerParam ?? '';
+  const state: AccessPointState | '' = stateParam ?? '';
+  const setController = (key: string) => setControllerParam(key || null);
+  const setState = (key: AccessPointState | '') => setStateParam(key || null);
 
   const controllers = useMemo(() => query.data?.controllers ?? [], [query.data]);
   const aps = useMemo(() => query.data?.access_points ?? [], [query.data]);
@@ -79,7 +98,9 @@ export function WirelessTab() {
                   aria-selected={controller === c.key}
                   {...clickableProps(() => setController(controller === c.key ? '' : c.key), { role: null })}
                 >
-                  <td><strong>{c.name}</strong></td>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <strong><DeviceLink hostId={c.host_id} name={c.name} /></strong>
+                  </td>
                   <td>{VENDOR_LABELS[c.vendor] ?? (c.vendor || '-')}</td>
                   <td>{`${c.aps_joined} of ${c.aps_total} joined`}</td>
                   <td>{c.aps_down > 0 ? <Badge tone="danger" size="sm">{c.aps_down}</Badge> : 0}</td>
@@ -121,8 +142,15 @@ export function WirelessTab() {
           {shown.length === 0 ? (
             <EmptyState message="No access point matches" description="Clear the search or pick another controller or state." />
           ) : (
-            <AccessPointTable aps={shown} utilThreshold={threshold} canWrite={canWrite} />
+            <AccessPointTable
+              aps={shown}
+              utilThreshold={threshold}
+              clientsThreshold={settings?.clients_threshold}
+              canWrite={canWrite}
+              detailOutside
+            />
           )}
+          <AccessPointDetailFromUrl lookup={aps} limits={{ utilThreshold: threshold, clientsThreshold: settings?.clients_threshold }} />
         </>
       )}
     </div>

@@ -1,7 +1,10 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import { usePathTestRuns, type PathTest } from '@/api/serviceMonitoring';
 import { Badge, StatusBadge } from '@/components/Badge';
+import { DefinitionList } from '@/components/DefinitionList';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
@@ -10,19 +13,47 @@ import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 
 import { PathHopsTable } from './PathHopsTable';
-import { baselineRun, changedHopTtls } from './pathTests';
-import { formatMs, HOUR_WINDOWS } from './serviceMonitoring';
-import { PeriodSelect, StatusCell } from './ServiceMonitoringParts';
+import { baselineRun, changedHopTtls, hopText, lastAnsweringHop, pathTestReasonLine } from './pathTests';
+import { formatMs, HOUR_WINDOWS, subjectAlertsLink } from './serviceMonitoring';
+import { DetailNotFound, PeriodSelect, StatusCell } from './ServiceMonitoringParts';
 
 const PERIODS = HOUR_WINDOWS.map((w) => ({ value: w.hours, label: w.label }));
 
-/** One path test: the hops of the newest run (or a chosen one) and the run history. */
+/**
+ * The detail of the path test the URL names (`?path_test=<id>`,
+ * `lib/serviceMonitoringPaths.ts`) among the listed `tests`, or nothing.
+ * `ready`: the list has loaded, so an id it lacks is a test that is gone.
+ */
+export function PathTestDetailFromUrl({
+  id,
+  tests,
+  ready,
+  onClose,
+}: {
+  id: number | null;
+  tests: readonly PathTest[];
+  ready: boolean;
+  onClose: () => void;
+}) {
+  if (id == null || !ready) return null;
+  const test = tests.find((t) => t.id === id);
+  if (!test) return <DetailNotFound what="path test" onClose={onClose} />;
+  return <PathTestDetailModal key={test.id} test={test} onClose={onClose} />;
+}
+
+/**
+ * One path test: its state, why it is flagged (the error, the farthest hop
+ * that answered), its inventory device and its alerts, the hops of the
+ * newest run (or a chosen one) and the run history.
+ */
 export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose: () => void }) {
   const fid = useId();
   const [hours, setHours] = useState(24);
   const [changesOnly, setChangesOnly] = useState(false);
   const [runId, setRunId] = useState<number | null>(null);
   const query = usePathTestRuns(test.id, hours, changesOnly);
+  const why = pathTestReasonLine(test);
+  const stopHop = lastAnsweringHop(test.hops ?? []);
   const runs = useMemo(() => query.data?.runs ?? [], [query.data]);
 
   const index = runId == null ? -1 : runs.findIndex((r) => r.id === runId);
@@ -41,8 +72,25 @@ export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose
           <div><span className="text-muted">Target:</span> <code>{test.target}</code></div>
           <div><span className="text-muted">Protocol:</span> {test.protocol === 'udp' ? `UDP ${test.port ?? ''}` : 'ICMP'}</div>
           <div><span className="text-muted">Max hops:</span> {test.max_hops}</div>
-          {test.last_error && <div style={{ color: 'var(--danger)' }}>{test.last_error}</div>}
         </div>
+
+        <DefinitionList
+          label="Path test"
+          rows={[
+            ['Why', why || 'Nothing flagged.'],
+            ...(stopHop && test.status === 'unreached'
+              ? ([[
+                  'Last hop that answered',
+                  <span key="hop">
+                    {hopText(stopHop)}
+                    {stopHop.host_id != null && <> · <DeviceLink hostId={stopHop.host_id} name={stopHop.hostname} /></>}
+                  </span>,
+                ]] as [string, ReactNode][])
+              : []),
+            ['Device', test.host_id != null ? <DeviceLink key="d" hostId={test.host_id} name={test.hostname} /> : 'None (not on an inventory device)'],
+            ['Alerts', <Link key="a" to={subjectAlertsLink('path_test', test.name)}>{`Alerts of path test ${test.name}`}</Link>],
+          ]}
+        />
 
         <div className="card card-sm">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.5rem' }}>

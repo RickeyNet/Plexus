@@ -14,6 +14,7 @@ import { SegmentedControl } from '@/components/SegmentedControl';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { formatCount } from '@/lib/formatCount';
 
+import { eventsLink, NOT_IN_INVENTORY } from './events';
 import {
   activitySummary,
   activityWindowLabel,
@@ -31,7 +32,7 @@ const WINDOW_OPTIONS = SYSLOG_ACTIVITY_WINDOWS.map((w) => ({ key: String(w.hours
 
 const SAMPLE_STYLE = { maxWidth: '24rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } as const;
 
-// Monitoring -> Configure -> Syslog Rules -> Received messages: what the
+// Monitoring -> Configure -> Rules (Kind Syslog rules) -> Received messages: what the
 // syslog messages of the selected window did, the ones no rule acted on
 // (each can become a custom rule) and the senders that match no inventory host.
 export function SyslogActivitySection({ hours, onHoursChange, activity, rules, onCreateRule }: {
@@ -115,14 +116,22 @@ export function SyslogActivitySection({ hours, onHoursChange, activity, rules, o
               </p>
               <DataTable compact aria-label="Syslog from unknown sources">
                 <thead>
-                  <tr><th>Source address</th><th>Messages</th><th>Last seen</th></tr>
+                  <tr><th>Source address</th><th>Messages</th><th>Last seen</th><th aria-label="Messages received" /></tr>
                 </thead>
                 <tbody>
                   {data.unknown_sources.map((s) => (
                     <tr key={s.source_ip}>
-                      <td><code>{s.source_ip}</code></td>
+                      <td>
+                        <code>{s.source_ip}</code>{' '}
+                        <Badge tone="neutral" size="sm" title={NOT_IN_INVENTORY.title}>{NOT_IN_INVENTORY.text}</Badge>
+                      </td>
                       <td>{formatCount(s.count)}</td>
                       <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(s.last_at)}</td>
+                      <td>
+                        <Link to={eventsLink({ q: s.source_ip })} style={{ whiteSpace: 'nowrap' }}>
+                          {`Messages from ${s.source_ip}`}
+                        </Link>
+                      </td>
                     </tr>
                   ))}
                 </tbody>

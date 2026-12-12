@@ -69,4 +69,4 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useMerakiAlerts`: `GET /api/monitoring/meraki-alerts` → `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` · used by `pages/Monitoring/MerakiAlertsPanel.tsx`
 - `useMerakiAlertSettings`: `GET /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:get_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
 - `useUpdateMerakiAlertSettings`: `PUT /api/monitoring/meraki-alerts/settings` → `netcontrol/routes/meraki_alerts.py:update_meraki_alert_settings_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`
-- `usePollMerakiAlerts`: `POST /api/monitoring/meraki-alerts/poll` → `netcontrol/routes/meraki_alerts.py:poll_meraki_alerts_now_api` · used by `pages/Monitoring/MerakiAlertsPanel.tsx`, `pages/Topology/MerakiAlertsSettings.tsx`
+- `usePollMerakiAlerts`: `POST /api/monitoring/meraki-alerts/poll` → `netcontrol/routes/meraki_alerts.py:poll_meraki_alerts_now_api` · used by `pages/Topology/MerakiAlertsSettings.tsx`

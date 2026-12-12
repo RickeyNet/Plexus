@@ -7,7 +7,6 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/` → `Dashboard` (`@/pages/Dashboard/Dashboard`)
 - `/dashboards` → `CustomDashboards` (`@/pages/Dashboard/CustomDashboards`)
 - `/dashboards/:id` → `DashboardViewer` (`@/pages/Dashboard/DashboardViewer`)
-- `/devices/:hostId` → `DeviceDetail` (`@/pages/DeviceDetail/DeviceDetail`)
 - `/lab` → `Lab` (`@/pages/Lab`)
 - `/network-tools/:tab?/:sub?` → `NetworkTools` (`@/pages/NetworkTools/NetworkTools`)
 - `/mac-tracking` → redirect to `/network-tools`
@@ -33,7 +32,7 @@ Every route in `App.tsx`, the element it renders and where that component is imp
 - `/risk-analysis` → redirect to `/change-management`
 - `/deployments` → redirect to `/change-management/deployments`
 - `/maintenance-windows` → redirect to `/change-management/maintenance`
-- `/graph-templates` → redirect to `/monitoring/configure/graph-templates`
+- `/graph-templates` → redirect to `/monitoring/configure/graphs`
 - `/configuration/search` → redirect to `/configuration/backups`
 - `/assignments` → `Jobs` (`@/pages/Jobs/Jobs`)
 - `/approvals` → `Jobs` (`@/pages/Jobs/Jobs`)

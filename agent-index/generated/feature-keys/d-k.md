@@ -42,7 +42,7 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `graph-templates`, `graph-templates.write`.
 - Routes: `netcontrol/routes/cdef_engine.py` 10 routes `/api/cdefs`, `/api/data-sources`, `/api/hosts` (`require_feature`, `require_feature_method`); `netcontrol/routes/graph_templates.py` 34 routes `/api/data-source-profiles`, `/api/graph-templates`, `/api/graph-trees` +3 more (`require_feature_method`)
-- Frontend: `components/Sidebar.tsx`: nav `/monitoring`; `pages/Monitoring/configureTabs.ts`: tab `graph-templates`, tab `graph-trees`, tab `host-templates`
+- Frontend: `components/Sidebar.tsx`: nav `/monitoring`; `pages/Monitoring/configureTabs.ts`: tab `graphs`
 
 ## `graphql` (GraphQL API)
 

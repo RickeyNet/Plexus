@@ -4,6 +4,12 @@
 
 Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/hostDependencies.ts
+
+- `useHostDependencies`: `GET /api/hosts/{hostId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_host_dependencies` · used by `lib/useDependsOnDraft.ts`, `pages/DeviceDetail/HostDependencies.tsx`
+- `useGroupDependencies`: `GET /api/inventory/{groupId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_group_dependencies` · used by `lib/useDependsOnDraft.ts`
+- `useSaveDependencies`: `PUT /api/hosts/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_host_dependencies`; `PUT /api/inventory/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_group_dependencies` · used by `lib/useDependsOnDraft.ts`
+
 ## netcontrol/static/frontend/src/api/inventory.ts
 
 - `inventoryGroupsQueryOptions`: `GET /api/inventory` → `netcontrol/routes/inventory.py:list_groups`
@@ -60,6 +66,16 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useSaveLifecycleSettings`: `PUT /api/lifecycle/settings` → `netcontrol/routes/hardware_lifecycle.py:update_settings` · used by `pages/Software/LifecycleModals.tsx`
 - `useRunLifecycleCheck`: `POST /api/lifecycle/check` → `netcontrol/routes/hardware_lifecycle.py:check_now` · used by `pages/Software/LifecycleTab.tsx`
 - `lifecycleExportUrl`: `/api/lifecycle/status/export` (link) → `netcontrol/routes/hardware_lifecycle.py:export_status_csv` · used by `pages/Software/LifecycleTab.tsx`
+
+## netcontrol/static/frontend/src/api/objectChanges.ts
+
+- `useObjectChanges`: `GET /api/changes` → `netcontrol/routes/object_changes.py:list_changes` · used by `components/ChangelogPanel.tsx`, `pages/DeviceDetail/TimelineTab.tsx`
+
+## netcontrol/static/frontend/src/api/qos.ts
+
+- `useHostQos`: `GET /api/monitoring/hosts/{hostId}/qos` → `netcontrol/routes/qos.py:get_host_qos` · used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`, `pages/DeviceDetail/QosTab.tsx`
+- `useQosClassHistory`: `GET /api/monitoring/hosts/{hostId}/qos/history` → `netcontrol/routes/qos.py:get_host_qos_history` · used by `pages/DeviceDetail/QosTab.tsx`
+- `useQosTopDrops`: `GET /api/monitoring/qos/top-drops` → `netcontrol/routes/qos.py:get_qos_top_drops` · used by `pages/Monitoring/QosTopDropsPanel.tsx`
 
 ## netcontrol/static/frontend/src/api/routeMonitor.ts
 

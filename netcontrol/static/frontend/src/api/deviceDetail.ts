@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import { apiRequest } from './client';
+import type { AvailabilityTransition, HostHealth } from './monitoring';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -284,6 +285,16 @@ export function useVendorStatus(hostId: number | null, enabled = true) {
   });
 }
 
+/** What state the host is in and why (`netcontrol/host_health.py`); 404 for a host the caller cannot read. */
+export function useHostHealth(hostId: number | null) {
+  return useQuery<HostHealth>({
+    queryKey: ['device-health', hostId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/health`, { signal }),
+    enabled: hostId != null,
+    retry: false,
+  });
+}
+
 export function useInterfaceTimeSeries(
   hostId: number | null,
   range: string,
@@ -362,6 +373,15 @@ export function useSyslogEvents(hostId: number | null, limit = 100, enabled = tr
       );
       return Array.isArray(data) ? { events: data } : data;
     },
+    enabled: hostId != null && enabled,
+  });
+}
+
+/** The host's and its interfaces' up / down changes, newest first (the device page Timeline). */
+export function useHostTransitions(hostId: number | null, limit = 100, enabled = true) {
+  return useQuery<{ transitions: AvailabilityTransition[] }>({
+    queryKey: ['host-availability-transitions', hostId, limit],
+    queryFn: ({ signal }) => apiRequest(`/availability/transitions?host_id=${hostId}&limit=${limit}`, { signal }),
     enabled: hostId != null && enabled,
   });
 }

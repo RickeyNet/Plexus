@@ -8,20 +8,34 @@ import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { canWriteFeature } from '@/lib/tabGating';
+import { useParamFilter, useParamText } from '@/lib/useLinkedParam';
 
+import { CertificateDetailFromUrl } from './CertificateDetailModal';
 import { CertificateTable } from './CertificateTable';
-import { CERTIFICATE_FILTERS, filterCounts, visibleCertificates, type CertificateFilter } from './certificates';
+import {
+  CERT_FILTER_PARAM,
+  CERT_SEARCH_PARAM,
+  CERTIFICATE_FILTERS,
+  filterCounts,
+  parseCertFilter,
+  visibleCertificates,
+  type CertificateFilter,
+} from './certificates';
 import { ManualCertificateModal } from './ManualCertificateModal';
 
 // Monitoring -> Devices -> Certificates: every certificate Plexus knows of, the
 // checked ones of inventory hosts, manual entries and the OPNsense
-// firewalls' own, fewest days left first.
+// firewalls' own, fewest days left first. The filter and search live in the
+// URL, and a certificate's detail is `?cert=<key>`, so Back returns to the
+// same list.
 export function CertificatesTab() {
   const auth = useAuthStatus().data;
   const canWrite = canWriteFeature('monitoring', auth);
   const query = useCertificates();
-  const [filter, setFilter] = useState<CertificateFilter>('all');
-  const [search, setSearch] = useState('');
+  const [filterParam, setFilterParam] = useParamFilter(CERT_FILTER_PARAM, parseCertFilter);
+  const filter: CertificateFilter = filterParam ?? 'all';
+  const setFilter = (key: CertificateFilter) => setFilterParam(key === 'all' ? null : key);
+  const [search, setSearch] = useParamText(CERT_SEARCH_PARAM);
   const [adding, setAdding] = useState(false);
 
   const all = useMemo(() => query.data?.certificates ?? [], [query.data]);
@@ -68,13 +82,14 @@ export function CertificatesTab() {
       ) : all.length === 0 ? (
         <EmptyState
           message="No certificates yet"
-          description="Hosts are checked at a random time within the first interval after they are added; use Check now on a device's Certificates tab to read one at once."
+          description="Hosts are checked at a random time within the first interval after they are added; use Check now on a device page's Hardware tab to read one at once."
         />
       ) : shown.length === 0 ? (
         <EmptyState message="No certificate matches" description="Clear the search or pick another filter." />
       ) : (
-        <CertificateTable certificates={shown} canWrite={canWrite} />
+        <CertificateTable certificates={shown} canWrite={canWrite} detailOutside />
       )}
+      <CertificateDetailFromUrl lookup={all} />
       {adding && <ManualCertificateModal cert={null} onClose={() => setAdding(false)} />}
     </div>
   );

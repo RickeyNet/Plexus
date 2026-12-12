@@ -80,7 +80,7 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (8): `GET /api/availability/topology/entity`, `GET /api/monitoring/alerts`, `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `POST /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}` (+2)
-- Requested by (7): `api/deviceDetail.ts:useMonitoringAlerts`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules`, `api/monitoring.ts:useCreateAlertRule`, `api/monitoring.ts:useDeleteAlertRule`, `api/monitoring.ts:useMonitoringAlerts` (+1)
+- Requested by (8): `api/deviceDetail.ts:useMonitoringAlerts`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules`, `api/monitoring.ts:useCreateAlertRule`, `api/monitoring.ts:useDeleteAlertRule`, `api/monitoring.ts:useMonitoringAlerts` (+2)
 - Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+44)
 
 ## `alert_suppressions`

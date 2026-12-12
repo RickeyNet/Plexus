@@ -3,8 +3,9 @@
 // a path change moved).
 
 import type { PathHop, PathTest, PathTestInput, PathTestProtocol, PathTestRun } from '@/api/serviceMonitoring';
+import { formatRelativeTime } from '@/lib/datetime';
 
-import { intInRange, numberText, optionalPositive } from './serviceMonitoring';
+import { formatMs, intInRange, numberText, optionalPositive } from './serviceMonitoring';
 
 export const DEFAULT_UDP_PORT = 33434;
 
@@ -137,4 +138,41 @@ export function changedHopTtls(hops: readonly PathHop[], baseline: readonly Path
     }
   }
   return changed;
+}
+
+/** The farthest hop that answered (highest TTL with an address), or null. */
+export function lastAnsweringHop<H extends Pick<PathHop, 'ttl' | 'address'>>(hops: readonly H[]): H | null {
+  let last: H | null = null;
+  for (const h of hops) if (h.address != null && (last == null || h.ttl > last.ttl)) last = h;
+  return last;
+}
+
+/** A hop named for a reason line: TTL, address and its inventory host. */
+export function hopText(hop: Pick<PathHop, 'ttl' | 'address' | 'hostname'>): string {
+  return `hop ${hop.ttl} (${hopAddressText(hop)}${hop.hostname ? `, ${hop.hostname}` : ''})`;
+}
+
+/**
+ * Why a path test is flagged, one plain line from its newest run: not
+ * reached (since when, the farthest hop that answered, of how many tried),
+ * an error (the run's error), the round trip above its warning. '' for a
+ * test with nothing wrong.
+ */
+export function pathTestReasonLine(
+  t: Pick<PathTest, 'status' | 'status_since' | 'last_error' | 'hops' | 'last_rtt_ms' | 'latency_warn_ms' | 'target'>,
+  now: number = Date.now(),
+): string {
+  const since = t.status_since ? ` since ${formatRelativeTime(t.status_since, now)}` : '';
+  if (t.status === 'error') return `Error${since}: ${t.last_error || 'the last run failed'}`;
+  if (t.status === 'unreached') {
+    const hop = lastAnsweringHop(t.hops ?? []);
+    const where = hop
+      ? `the last answer came from ${hopText(hop)} of ${t.hops.length} tried`
+      : 'no hop answered';
+    return `Not reached${since}: ${t.target} did not answer; ${where}${t.last_error ? ` (${t.last_error})` : ''}`;
+  }
+  if (t.status === 'reached' && t.latency_warn_ms != null && t.last_rtt_ms != null && t.last_rtt_ms > t.latency_warn_ms) {
+    return `Round trip ${formatMs(t.last_rtt_ms)} above the ${formatMs(t.latency_warn_ms)} warning`;
+  }
+  return '';
 }

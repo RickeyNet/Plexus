@@ -1,24 +1,31 @@
-import { Link } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { useQosTopDrops } from '@/api/qos';
 import { DataTable } from '@/components/DataTable';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
-import { classBadge, pctText, rateText } from '@/pages/DeviceDetail/qos';
+import { DeviceLink } from '@/components/DeviceLink';
+import { clickableProps } from '@/lib/clickable';
+import { devicePath } from '@/lib/devicePath';
+import { classBadge, pctText, qosDropReason, rateText } from '@/pages/DeviceDetail/qos';
 
 /**
  * The QoS classes dropping the most at their device's last read, across the
- * devices the user may read (Monitoring > Capacity).
+ * devices the user may read (Monitoring > Capacity). A row says why it is
+ * listed and opens its interface's detail on the device page, where the
+ * class's drop history is charted.
  */
 export function QosTopDropsPanel() {
   const top = useQosTopDrops(20);
+  const navigate = useNavigate();
   return (
     <section className="card stack stack-sm" aria-label="Top dropping QoS classes">
       <h3>Top Dropping QoS Classes</h3>
       <div className="text-muted" style={{ fontSize: 'var(--text-sm)' }}>
         Classes of Cisco IOS / IOS XE service policies with drops at their device&apos;s last QoS read, most bits per
-        second first. Drops in class-default under congestion are normal.
+        second first. Drops in class-default under congestion are normal. Select a class for its interface and drop
+        history on the device page.
       </div>
       {top.isError && !top.data ? (
         <QueryError what="the top dropping QoS classes" query={top} />
@@ -42,17 +49,26 @@ export function QosTopDropsPanel() {
           <tbody>
             {top.data.classes.map((c) => {
               const badge = classBadge(c);
+              const ifName = c.if_name || c.interface;
+              const detail = devicePath(c.host_id, 'interfaces', { if: ifName });
               return (
-                <tr key={`${c.host_id}-${c.labels}`}>
-                  <td>
-                    <Link to={`/devices/${c.host_id}`}>{c.hostname || `Host ${c.host_id}`}</Link>
+                <tr
+                  key={`${c.host_id}-${c.labels}`}
+                  className="row-clickable"
+                  {...clickableProps(() => void navigate(detail), { role: null })}
+                >
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <DeviceLink hostId={c.host_id} name={c.hostname} />
                   </td>
-                  <td>
-                    {c.interface} <span className="text-muted">{c.direction}</span>
+                  <td onClick={(e) => e.stopPropagation()}>
+                    <Link to={detail}>{c.interface}</Link> <span className="text-muted">{c.direction}</span>
                   </td>
                   <td>
                     {c.parent ? `${c.parent} / ` : ''}
                     {c.policy} / {c.class}
+                    <div className="text-muted" style={{ fontSize: 'var(--text-xs)' }}>
+                      {qosDropReason(c, c.read_at)}
+                    </div>
                   </td>
                   <td>
                     <span className={`badge ${badge.tone}`}>{badge.label}</span>

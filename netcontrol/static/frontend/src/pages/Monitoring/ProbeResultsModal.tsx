@@ -1,6 +1,9 @@
 import { useId, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { useProbeResults, type Probe } from '@/api/serviceMonitoring';
+import { DefinitionList } from '@/components/DefinitionList';
+import { DeviceLink } from '@/components/DeviceLink';
 import { EmptyState } from '@/components/EmptyState';
 import { LoadingState } from '@/components/LoadingState';
 import { Modal } from '@/components/Modal';
@@ -11,13 +14,39 @@ import { TimeSeriesChart } from '@/lib/echart';
 
 import { formatUptimePct } from './helpers';
 import { AppFactsPanel } from './ProbeAppFacts';
-import { failedChecks, latencyPoints, probeTargetText } from './probes';
-import { formatLossPct, formatMs, HOUR_WINDOWS } from './serviceMonitoring';
-import { PeriodSelect, StatusCell } from './ServiceMonitoringParts';
+import { failedChecks, latencyPoints, probeReasonLine, probeTargetText } from './probes';
+import { formatLossPct, formatMs, HOUR_WINDOWS, subjectAlertsLink } from './serviceMonitoring';
+import { DetailNotFound, PeriodSelect, StatusCell } from './ServiceMonitoringParts';
 
 const PERIODS = HOUR_WINDOWS.map((w) => ({ value: w.hours, label: w.label }));
 
-/** The checks of one probe over a period: summary, latency chart and the failed checks. */
+/**
+ * The detail of the probe the URL names (`?probe=<id>`, `lib/serviceMonitoringPaths.ts`)
+ * among the listed `probes`, or nothing. `ready`: the list has loaded, so an
+ * id it lacks is a probe that is gone or not visible.
+ */
+export function ProbeDetailFromUrl({
+  id,
+  probes,
+  ready,
+  onClose,
+}: {
+  id: number | null;
+  probes: readonly Probe[];
+  ready: boolean;
+  onClose: () => void;
+}) {
+  if (id == null || !ready) return null;
+  const probe = probes.find((p) => p.id === id);
+  if (!probe) return <DetailNotFound what="probe" onClose={onClose} />;
+  return <ProbeResultsModal key={probe.id} probe={probe} onClose={onClose} />;
+}
+
+/**
+ * One probe: its state, why it is flagged, its inventory device and its
+ * alerts, then the checks of a period (summary, latency chart, the failed
+ * checks).
+ */
 export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: () => void }) {
   const fid = useId();
   const [hours, setHours] = useState(24);
@@ -29,6 +58,7 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
   );
   const failed = useMemo(() => failedChecks(results ?? []), [results]);
   const summary = query.data?.summary;
+  const why = probeReasonLine(probe);
 
   return (
     <Modal isOpen onClose={onClose} title={`Probe: ${probe.name}`} size="large">
@@ -42,6 +72,15 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
             <PeriodSelect id={`${fid}-period`} value={hours} options={PERIODS} onChange={setHours} />
           </div>
         </div>
+
+        <DefinitionList
+          label="Probe"
+          rows={[
+            ['Why', why || 'Nothing flagged.'],
+            ['Device', probe.host_id != null ? <DeviceLink hostId={probe.host_id} name={probe.hostname} /> : 'None (not on an inventory device)'],
+            ['Alerts', <Link key="a" to={subjectAlertsLink('probe', probe.name)}>{`Alerts of probe ${probe.name}`}</Link>],
+          ]}
+        />
 
         {query.error && !query.data ? (
           <QueryError what="probe results" query={query} />

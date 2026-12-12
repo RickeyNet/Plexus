@@ -1,20 +1,27 @@
 // The Current state table of Monitoring > Availability & SLA > Integrations:
 // a checkbox per row with a tri-state header checkbox over the rows listed,
-// each row's state, uptime and traffic, and its row actions. The
-// checkboxes and Mute / Unmute show only where the account may use them.
+// each row's state and why it is not up, uptime and traffic, and its row
+// actions. A row (or its name) opens the entity's detail (`?entity=`), the
+// filters kept. The checkboxes and Mute / Unmute show only where the
+// account may use them.
+
+import { Link, useLocation, useNavigate } from 'react-router';
 
 import type { TopologyAvailabilityEntity } from '@/api/monitoring';
 import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { DataTable } from '@/components/DataTable';
+import { clickableProps } from '@/lib/clickable';
 import { formatBackendDateTime } from '@/lib/datetime';
 import type { HeaderCheck } from '@/lib/rowSelection';
 import { entityTypeLabel, muteBadgeTitle } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
 import { AVAILABILITY_TABLE_MAX_HEIGHT, formatUptimePct } from './helpers';
-import { topologyEntityKey } from './topologyEntities';
-import { formatTraffic, hasEntityMetrics } from './topologyMetrics';
+import { topologyEntityKey, topologyEntityReasons, withEntityParam } from './topologyEntities';
+import { formatTraffic } from './topologyMetrics';
+
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 
 export function TopologyEntitiesTable({
   entities,
@@ -27,7 +34,6 @@ export function TopologyEntitiesTable({
   isUnmuting,
   onMute,
   onUnmute,
-  onMeasure,
 }: {
   entities: readonly TopologyAvailabilityEntity[];
   /** The account may mute at all: without it the table has no checkbox column. */
@@ -42,8 +48,9 @@ export function TopologyEntitiesTable({
   isUnmuting: (muteId: number) => boolean;
   onMute: (e: TopologyAvailabilityEntity) => void;
   onUnmute: (e: TopologyAvailabilityEntity) => void;
-  onMeasure: (e: TopologyAvailabilityEntity) => void;
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   return (
     <DataTable stickyHeader maxHeight={AVAILABILITY_TABLE_MAX_HEIGHT}>
       <thead>
@@ -77,10 +84,16 @@ export function TopologyEntitiesTable({
         {entities.map((e) => {
           const key = topologyEntityKey(e);
           const changeable = canChange(e);
+          const detail = withEntityParam(location.search, e);
+          const why = topologyEntityReasons(e)[0];
           return (
-            <tr key={key}>
+            <tr
+              key={key}
+              className="row-clickable"
+              {...clickableProps(() => void navigate({ pathname: location.pathname, search: detail }), { role: null })}
+            >
               {selectable && (
-                <td>
+                <td onClick={stop}>
                   {changeable && (
                     <input
                       type="checkbox"
@@ -91,7 +104,11 @@ export function TopologyEntitiesTable({
                   )}
                 </td>
               )}
-              <td title={e.model || undefined}>{e.name}</td>
+              <td title={e.model || undefined}>
+                <Link to={{ search: detail }} onClick={stop}>
+                  {e.name}
+                </Link>
+              </td>
               <td>
                 {sourceTypeLabel(e.provider)}
                 {e.org_name && <span className="text-muted" style={{ fontSize: '0.85em' }}> {e.org_name}</span>}
@@ -105,28 +122,17 @@ export function TopologyEntitiesTable({
                     Muted
                   </Badge>
                 )}
-                {e.missing && (
-                  <span className="text-muted" style={{ fontSize: '0.8em', marginLeft: '0.3rem' }}>
-                    not in last collection
-                  </span>
+                {why && (
+                  <div className="text-muted" style={{ fontSize: '0.8em' }}>
+                    {why}
+                  </div>
                 )}
               </td>
               <td style={{ textAlign: 'right' }}>{formatUptimePct(e.uptime_pct)}</td>
               <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(e.last_change)}</td>
               <td style={{ textAlign: 'right' }}>{e.outage_count}</td>
               <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{formatTraffic(e.avg_in_bps, e.avg_out_bps)}</td>
-              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>
-                {hasEntityMetrics(e) && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-secondary"
-                    aria-label={`Show measurements of ${e.name}`}
-                    style={{ marginRight: 'var(--space-1)' }}
-                    onClick={() => onMeasure(e)}
-                  >
-                    Measurements
-                  </button>
-                )}
+              <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }} onClick={stop}>
                 {!changeable ? null : e.muted ? (
                   e.mute && (
                     <BusyButton

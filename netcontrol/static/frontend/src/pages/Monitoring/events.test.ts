@@ -1,6 +1,20 @@
 import { describe, expect, it } from 'vitest';
 
-import { EVENT_TYPES, eventHostLabel, eventRowKey, trapName } from './events';
+import {
+  EVENT_TYPES,
+  stopActivationKey,
+  eventAlertText,
+  eventHostLabel,
+  eventRowKey,
+  eventsLink,
+  matchActionText,
+  parseEventId,
+  parseEventSeverity,
+  parseEventType,
+  searchEvents,
+  senderInInventory,
+  trapName,
+} from './events';
 
 describe('eventRowKey', () => {
   it('keys a row by its stored id wherever it sits in the list', () => {
@@ -44,5 +58,65 @@ describe('trapName', () => {
     expect(trapName('SNMP trap from 192.0.2.5 (120 bytes)')).toBe('');
     expect(trapName('')).toBe('');
     expect(trapName(undefined)).toBe('');
+  });
+});
+
+describe('the Events URL', () => {
+  it('reads an event id and the filters, ignoring what it does not know', () => {
+    expect(parseEventId('41')).toBe(41);
+    expect(parseEventId('0')).toBeNull();
+    expect(parseEventId('4x')).toBeNull();
+    expect(parseEventId(null)).toBeNull();
+    expect(parseEventType('trap')).toBe('trap');
+    expect(parseEventType('snmp_trap')).toBeNull();
+    expect(parseEventSeverity('error')).toBe('error');
+    expect(parseEventSeverity('')).toBeNull();
+    expect(parseEventSeverity('bad')).toBeNull();
+  });
+
+  it('links to a sender\'s messages', () => {
+    expect(eventsLink()).toBe('/monitoring/events');
+    expect(eventsLink({ q: '198.51.100.9' })).toBe('/monitoring/events?q=198.51.100.9');
+    expect(eventsLink({ type: 'trap', q: 'x' })).toBe('/monitoring/events?type=trap&q=x');
+    expect(eventsLink({ type: 'syslog' })).toBe('/monitoring/events');
+  });
+});
+
+describe('event rows', () => {
+  it('searches sender, message and OID', () => {
+    const rows = [
+      { id: 1, hostname: 'core-sw1', message: 'link down' },
+      { id: 2, source_ip: '198.51.100.9', oid: '1.3.6.1.6.3.1.1.5.3' },
+    ];
+    expect(searchEvents(rows, 'CORE').map((e) => e.id)).toEqual([1]);
+    expect(searchEvents(rows, '1.5.3').map((e) => e.id)).toEqual([2]);
+    expect(searchEvents(rows, '  ')).toHaveLength(2);
+  });
+
+  it('says whether the sender is in the inventory', () => {
+    expect(senderInInventory({ in_inventory: false, host_id: 3 })).toBe(false);
+    expect(senderInInventory({ host_id: 3 })).toBe(true);
+    expect(senderInInventory({})).toBe(false);
+  });
+
+  it('names the alert and the rule, and what a rule does', () => {
+    expect(eventAlertText({ id: 12, rule_name: 'Interface down' })).toBe('Alert #12: Interface down');
+    expect(matchActionText('raise')).toBe('Raises');
+    expect(matchActionText('clear')).toBe('Clears');
+    expect(matchActionText('')).toBe('-');
+  });
+});
+
+describe('stopActivationKey', () => {
+  it('keeps Enter and Space off the row and lets Escape reach the dialog', () => {
+    const stopped = (key: string) => {
+      let stop = false;
+      stopActivationKey({ key, stopPropagation: () => (stop = true) });
+      return stop;
+    };
+    expect(stopped('Enter')).toBe(true);
+    expect(stopped(' ')).toBe(true);
+    expect(stopped('Escape')).toBe(false);
+    expect(stopped('Tab')).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-// Certificates (Monitoring -> Devices -> Certificates, the device page's Certificates
+// Certificates (Monitoring -> Devices -> Certificates, the device page's Hardware
 // tab, Settings -> Monitoring): the list filters, the labels and tones, the
 // manual entry form and the port list of the settings.
 
@@ -10,6 +10,10 @@ import type {
   ManualCertificateInput,
 } from '@/api/certificates';
 import type { Tone } from '@/lib/severity';
+import { formatBackendDate } from '@/lib/datetime';
+
+import { ALERTS_HOST_PARAM, ALERTS_SEARCH_PARAM } from './helpers';
+import { ALERTS_BASE } from './monitoringTabs';
 
 export type CertificateFilter = 'all' | 'expiring' | 'expired' | 'self-signed' | 'weak';
 
@@ -201,4 +205,66 @@ export function portsText(ports: readonly number[]): string {
 export function validateCertificateSettings(s: CertificateSettings): string | null {
   if (s.critical_days >= s.warning_days) return 'Critical must be fewer days than Warning.';
   return null;
+}
+
+/** The query parameter of the open certificate detail (its `key`), on the Certificates tab and the device page. */
+export const CERT_PARAM = 'cert';
+/** The Certificates tab's filter and search in the URL. */
+export const CERT_FILTER_PARAM = 'filter';
+export const CERT_SEARCH_PARAM = 'q';
+
+/** A certificate key from the URL (`scan:12`, `manual:3`, `opnsense:<source>:<entity>`), else null. */
+export function parseCertKey(value: string | null): string | null {
+  if (!value || value.length > 300 || !/^(scan|manual|opnsense):\S+$/.test(value)) return null;
+  return value;
+}
+
+/** A list filter from the URL, else null (all). */
+export function parseCertFilter(value: string | null): CertificateFilter | null {
+  return CERTIFICATE_FILTERS.some((f) => f.key !== 'all' && f.key === value) ? (value as CertificateFilter) : null;
+}
+
+/** The id of a checked or manual certificate from its key; null for an OPNsense one (no id). */
+export function certIdOfKey(key: string): number | null {
+  const m = /^(?:scan|manual):(\d+)$/.exec(key);
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Why a certificate is flagged, one plain line per finding: the expiry
+ * against today, a certificate no longer served, trust, name and weak key
+ * findings, and who alerts on it when another source does. Empty when
+ * nothing is wrong.
+ */
+export function certificateReasons(cert: Certificate): string[] {
+  const lines: string[] = [];
+  const on = cert.not_after ? formatBackendDate(cert.not_after) : '';
+  if (cert.tier === 'expired') {
+    lines.push(`Expired on ${on}` + (cert.days_left != null && cert.days_left < 0 ? ` (${daysLeftText(cert.days_left)})` : ''));
+  } else if (cert.tier === 'critical' || cert.tier === 'expiring') {
+    const left = cert.days_left === 0 ? 'today' : `in ${daysLeftText(cert.days_left)}`;
+    lines.push(`Expires on ${on}, ${left} (${cert.tier === 'critical' ? 'critical' : 'warning'} window)`);
+  }
+  if (cert.source === 'scan' && cert.status === 'missing') {
+    lines.push(`No longer served on port ${cert.port ?? '-'}` + (cert.detail ? ` (${cert.detail})` : ''));
+  }
+  if (cert.source === 'scan' && cert.trusted === false) {
+    lines.push(cert.self_signed ? 'Not trusted: self-signed' : 'Not trusted: the chain does not lead to a trusted authority');
+  }
+  if (cert.name_matches === false) lines.push('Name does not match the host it is served on');
+  if (cert.weak.length) lines.push(`Weak: ${cert.weak.join(', ')}`);
+  if (lines.length && cert.covered_by) lines.push(`Expiry alerts raised by ${cert.covered_by}`);
+  return lines;
+}
+
+/**
+ * The alerts of a certificate: its device's alerts searched for the name
+ * the certificate alerts carry (`cert_inventory.label`); without a device,
+ * every alert searched for it.
+ */
+export function certificateAlertsLink(cert: Certificate): string {
+  const params = new URLSearchParams();
+  if (cert.host_id != null) params.set(ALERTS_HOST_PARAM, String(cert.host_id));
+  params.set(ALERTS_SEARCH_PARAM, certificateWhere(cert));
+  return `${ALERTS_BASE}?${params.toString()}`;
 }

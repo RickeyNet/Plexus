@@ -72,7 +72,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `routes/db/metrics.py`: `get_interface_error_stats_for_host`, `get_interface_error_summary`, `upsert_interface_error_stats_batch`
 - Callers (4):
   - `netcontrol/mcp/tools/monitoring.py:get_device_health` uses `get_interface_error_stats_for_host`
-  - `netcontrol/routes/interface_errors.py:interface_error_summary` uses `get_interface_error_summary` · `GET /api/interfaces/{host_id}/errors` ← `api/deviceDetail.ts:useInterfaceErrorSummary` (used by `pages/DeviceDetail/ErrorTrendingTab.tsx`), `api/host-details.ts:useHostInterfaceErrors` (used by `pages/Topology/HostDataTabs.tsx`)
+  - `netcontrol/routes/interface_errors.py:interface_error_summary` uses `get_interface_error_summary` · `GET /api/interfaces/{host_id}/errors` ← `api/deviceDetail.ts:useInterfaceErrorSummary` (used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`), `api/host-details.ts:useHostInterfaceErrors` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_error_stats_for_host`
   - `netcontrol/routes/metrics_engine.py:store_interface_error_metrics_from_poll` uses `upsert_interface_error_stats_batch`
 - Candidate tests: `tests/test_interface_errors.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_sample_timestamptz.py`

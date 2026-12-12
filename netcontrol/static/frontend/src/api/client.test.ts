@@ -8,6 +8,7 @@ import {
   errorMessage,
   formatErrorDetail,
   getCsrfToken,
+  isNotAvailable,
   setCsrfToken,
   USER_IDLE_HEADER,
 } from './client';
@@ -164,5 +165,15 @@ describe('formatErrorDetail', () => {
   it('drops loc container prefixes but keeps nested field paths', () => {
     const detail = [{ msg: 'too long', loc: ['body', 'image_map', 'key'] }];
     expect(formatErrorDetail(detail)).toBe('image_map.key: too long');
+  });
+});
+
+describe('isNotAvailable', () => {
+  it('is true for a 403 or 404 only', () => {
+    expect(isNotAvailable(new ApiError(404, null, 'Host not found'))).toBe(true);
+    expect(isNotAvailable(new ApiError(403, null, 'Forbidden'))).toBe(true);
+    expect(isNotAvailable(new ApiError(500, null, 'Server error'))).toBe(false);
+    expect(isNotAvailable(new Error('offline'))).toBe(false);
+    expect(isNotAvailable(null)).toBe(false);
   });
 });

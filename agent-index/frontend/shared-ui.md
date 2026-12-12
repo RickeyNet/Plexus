@@ -33,7 +33,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `SeverityBadge` / `StatusBadge` | Badge coloured by `severityTone` / `statusTone` (`kind: 'run'\|'compliance'`). `severity` / `status` |
 | `StatTile` + `StatGrid` | KPI tile (`label`, `value`, `hint`, `tone`, `icon`, `compact`, `onClick`) in an auto-fit grid (`compact`, `minTileWidth`) |
 | `SummaryStrip` | Compact counters above a list. `items: {label,value,hint?,tone?}[]` |
-| `IssueList` | The rows of what is wrong right now (`Issue[]` from `pages/Dashboard/criticalIssues.ts`): count, label, the first few names, an action that scrolls to an anchor or navigates. The Dashboard's Needs attention and Monitoring > Alerts' Right now |
+| `IssueList` | The rows of what is wrong right now (`Issue[]` from `pages/Dashboard/criticalIssues.ts`): the count and an action that scroll to an anchor or navigate, the first few items each a link to its detail (`IssueItem.to`), and a line saying why (`issueReason`). The Dashboard's Needs attention and Monitoring > Alerts' Right now |
 | `ProgressBar` | Progress / share meter. `value` (0-100 or null), `tone`, `size`, `label` |
 | `TagChips` / `TagChip` | Read-only tag chips. `tags`, `max` / `color`, `children` |
 | `GitOwnedBadge` | "Git: source @ commit" pill. `record: GitOwnership` |
@@ -44,6 +44,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `ChangelogPanel`, `ChangelogTimeline`, `ChangeEntry`, `ChangeDiff` | Object change history. `ChangelogPanel` per object (`objectId` or `objectLabel`); `ChangelogTimeline {filter, pageSize, showObject}` |
 | `ObjectDataPanel` | Tags, custom fields, computed fields and relationships of one object with edit. `objectType`, `objectId` |
 | `InterfaceAddressesTable` | A device's interface IPs. `hostId`, `dense` |
+| `DeviceLink` | The one link to a device page: text is the device's name (`name`, else `address`), `tab`, `children` for a button's text; no `hostId` renders plain text. Never hand-build `/devices/${id}` (`device-link` rule) |
 | `CatalogueParts`: `CardHeader {title, sub, actions}`, `CatalogueBody {query, what, rows, empty}`, `RowActions {label, onEdit, onDelete, deleting}`, `Dash`, `DescriptionInput`, `SaveFailure {what, message}` | Building blocks of record catalogue pages (device model, VRFs, VLANs, intended config) |
 
 ### Feedback states
@@ -62,7 +63,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 |---|---|
 | `Modal` | The only modal primitive (portal, pinned header/footer, focus trap, Escape stack). `isOpen`, `onClose`, `title`, `size: small\|default\|medium\|large`, `footer`, `dismissible` |
 | `ModalForm` | The body as a `<form>` so Enter submits. `id` (from `useId()`), `onSubmit()`, `disabled`; other buttons need `type="button"` |
-| `ModalActions` | Cancel + primary footer. `onClose`, `primaryLabel`, `formId` or `onPrimary`, `primaryDisabled`, `primaryBusy`, `primaryBusyLabel` |
+| `ModalActions` | Cancel + primary footer. `onClose`, `primaryLabel`, `formId` or `onPrimary`, `primaryDisabled`, `primaryBusy`, `primaryBusyLabel`, `cancelLabel` ("Close" once part of the dialog's work is done and kept) |
 | `useDialogs()` (`DialogProvider-context.ts`) | `await confirm({title, message, confirmLabel, cancelLabel?, confirmVariant?})` -> boolean; `await alert({title?, message, variant?})` or `alert('text')`. Provider mounted in `main.tsx` |
 | `useConfirmDelete()` | Returns `(what, name, remove, note?) => Promise<boolean>`: confirm, delete, explain a 409 "in use" |
 | `ConfirmDialog` / `AlertDialog` | Declarative versions (`isOpen`, `title`, `message`, `confirmLabel`, `loading`, `onConfirm`, `onCancel`); prefer `useDialogs` |
@@ -112,9 +113,10 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `useTableSort` | `(rows, COMPARATORS, initial) => { rows, sort, toggle }`; comparators `compareText/compareNumber/compareDate/passRatio` |
 | `usePendingKeys` | `<K>() => { isPending(key), anyPending, run(key, task) }`: per-row busy state |
 | `useFilterOffset` | `(filter) => [offset, setOffset]`: resets to 0 when the filter changes (during render) |
+| `useFilterOffsetParam` | `useFilterOffset` with the offset in a query parameter (`?offset=`), so Back returns to the same page; the page's filter setters also drop the parameter (`lib/useFilterOffset.ts`) |
 | `useDebouncedValue` | `(value, delayMs = 250)`: for search boxes that query the server |
 | `useFlashMessage` | `(timeoutMs = 8000) => { message, flash }`: short-lived result shown as a Callout |
-| `useLinkedParam` / `useParamFilter` | Query param that deep-links an open dialog (value + drop) / a URL-backed filter |
+| `useLinkedParam` / `useParamFilter` / `useDetailParam` | Query param that deep-links an open dialog (value + drop) / a URL-backed filter / a row detail's URL (`?probe=<id>`: open pushes, close drops) |
 | `useJobSocket` | `(path \| null, handlers)`: `/ws/<path>` socket for job streams; `jobSocketUrl`, `parseSocketMessage` |
 | `useBufferedLog` (`logBuffer.ts`) | Frame-batched, capped log lines for streaming output |
 | `useCustomDataDraft` / `saveCustomDataDraft` | Draft of tags + custom fields for an object form |
@@ -134,6 +136,9 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `severity.ts` | `Tone` type, `toneColor`, `severityTone`, `severityRank`, `normalizeSeverity`, `statusTone`, `complianceStatusTone`, `utilizationTone` |
 | `tabGating.ts` | `visibleTabs(tabs, auth)`, `canUseFeature(f, auth)`, `canWriteFeature(f, auth)`, `resolveTab` |
 | `tabPath.ts` | `resolvePathTab`, `pathForTab`, `tabFromPath` (pure) |
+| `serviceMonitoringPaths.ts` | Detail URLs of Monitoring > Services: `servicePath`, `probePath`, `pathTestPath` (`?service=`, `?probe=`, `?path_test=`), `parseDetailId` |
+| `devicePath.ts` | `devicePath(hostId, tab?)` (a device page path where a string is needed: `CountLink`, `navigate`), `DEVICE_TABS`, `DEVICE_ROUTE`, `deviceLabel` |
+| `healthReason.ts` | `reasonLine(reason, {sources, now})` (the one line of a host health reason: what was measured, against what, since when, what raised it), `reasonLink(reason, hostId)`, `healthState`, `healthWindows`, `alertOriginKind`, `alertDetailLink`: every reason line goes through it (`agent-index/frontend/monitoring-ux.md`) |
 | `clickable.ts` | `clickableProps(onActivate, opts?)`: keyboard-accessible clickable row/card |
 | `serverFieldErrors.ts` | `serverFieldErrors(err)`, `pickFieldErrors(err, mapping)` |
 | `recordSave.ts` | `runSave(save, nameField, setFailure, onClose, handle?)`: catalogue dialog save with 409 -> name taken |
@@ -145,7 +150,7 @@ Full file list with one-line purposes: [../generated/frontend-files/](../generat
 | `csv.ts` | `toCsv(rows)` (RFC 4180, formula-safe text cells), `downloadText(filename, text, mime?)` (BOM for CSV) and `downloadBlob(filename, blob)` (a fetched or built file), `safeFileName(parts, ext)`, `safeFileStem(parts)` (also a zip entry name): every file a page saves from the browser goes through these (Topology JSON/SVG export, Reports export, AP Planner CSV and map export) |
 | `zip.ts` | `buildZip(entries)`: a store-only zip (CRC-32, UTF-8 names), `crc32`, `ZipTooLargeError` past the non-Zip64 limits (AP Planner map export) |
 | `pdf.ts` | `buildPdf(pages, {title})`: a PDF of JPEG pictures, one per page, long edge `PDF_LONG_EDGE_PT` (842 pt); `jpegInfo(bytes)` (AP Planner map export) |
-| `floorImage.ts` | `pointToPct(clientX, clientY, rect)`, `clamp01`, `useFloorImageCacheKey(floorId, imageFilename)`: positions as 0..1 of a displayed floor image (Floor Plans pins, AP Planner); `loadImage(src)` (an image to draw on a canvas) |
+| `floorImage.ts` | `pointToPct(clientX, clientY, rect)`, `clamp01`, `useFloorImageCacheKey(floorId, imageFilename)` (AP Planner; Floor Plans passes a plan's `image_filename` to `floorPlanImageUrl` instead): positions as 0..1 of a displayed floor image (Floor Plans pins, AP Planner); `loadImage(src)` (an image to draw on a canvas) |
 | `extent.ts` | `maxOf`, `minOf` over iterables (no spread into `Math.max`) |
 | `tree.ts` | `treeOrder`, `descendantIdsOf` for parent/child records |
 | `themeColors.ts` | `themeColor`, `themeColorReader`, `resolveThemeVars`, `withAlpha`, `mixColors`, `subscribeThemeChange`, `SERIES_COLORS` |

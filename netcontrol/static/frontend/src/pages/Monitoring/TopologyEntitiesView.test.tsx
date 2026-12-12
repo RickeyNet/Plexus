@@ -4,6 +4,7 @@
 // records its props (a recorded onClick stands in for a click).
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { topologyEntityKey } from './topologyEntities';
@@ -89,7 +90,11 @@ const ROWS = [
 
 function render(rows = ROWS): string {
   state.buttons = [];
-  return renderToStaticMarkup(<TopologyEntitiesView entities={rows} days={7} />);
+  return renderToStaticMarkup(
+    <MemoryRouter initialEntries={['/monitoring/availability/integrations?provider=meraki']}>
+      <TopologyEntitiesView entities={rows} />
+    </MemoryRouter>,
+  );
 }
 
 function pick(...rows: { provider: string; org_ref: number; entity_type: string; entity_id: string }[]) {
@@ -245,6 +250,20 @@ describe('TopologyEntitiesView', () => {
     await vi.waitFor(() => expect(state.alert).toHaveBeenCalled());
     expect(state.alert).toHaveBeenCalledWith({ message: 'You may not change the mute of Branch-2', variant: 'error' });
     expect(state.clear).not.toHaveBeenCalled();
+  });
+});
+
+describe('TopologyEntitiesView rows', () => {
+  it('links each name to the entity detail, the filters kept, and says why a row is not up', () => {
+    const html = render([tunnelEntity(1, { last_change: '2026-12-01 10:00:00' })]);
+    expect(html).toContain(
+      'href="/monitoring/availability/integrations?provider=meraki&amp;entity=meraki%3A7%3Atunnel%3Avpn%3Apeer%3E1"',
+    );
+    expect(html).toContain('>Branch-1 - Partner VPN</a>');
+    expect(html).toContain('Meraki reports the tunnel &quot;down&quot;: down since');
+    expect(html).toMatch(/<tr class="row-clickable" tabindex="0">/);
+    // The measurements are in the detail now.
+    expect(html).not.toContain('Measurements');
   });
 });
 

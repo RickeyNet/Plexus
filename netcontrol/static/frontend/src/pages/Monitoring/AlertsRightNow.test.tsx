@@ -95,6 +95,10 @@ describe('AlertsRightNow', () => {
     for (const issue of expected) {
       if (issueSummary(issue)) expect(html).toContain(issueSummary(issue));
     }
+    // Each named device opens its page, and the row says why (rules 1 and 2).
+    expect(html).toContain('<a class="dashboard-issue-item" href="/devices/2" data-discover="true">edge-rtr-1</a>');
+    expect(html).toContain('<a class="dashboard-issue-item" href="/devices/3/interfaces" data-discover="true">core-sw-3 (4)</a>');
+    expect(html).toContain('<span class="dashboard-issue-why">Last poll failed</span>');
     expect(html).toContain('aria-label="Right now"');
     expect(html).toContain(`${expected.length} issues from the latest polls and collections`);
     expect(html).not.toMatch(/entit|\bhosts?\b/i);

@@ -2,24 +2,7 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 7 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
-
-## `vlan_definitions`
-
-- Created in: 0042_add_audit_report_tables
-- Queries (7):
-  - `routes/db/network_objects.py`: `_vlan_counts`, `ensure_vlans_for_host`, `get_host_vlans_for_hosts`, `get_vlan_detail`
-  - `routes/db/topology.py`: `delete_vlan_definitions_except`, `get_vlan_definitions_for_host`, `upsert_vlan_definition`
-- Callers (8):
-  - `netcontrol/graphql_api/context.py:GraphQLContext._load_host_vlans` uses `get_host_vlans_for_hosts`
-  - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_vlan_definitions_for_host`
-  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_vlan_definitions_for_host`
-  - `netcontrol/routes/audit.py:VlanConsistencyRule.evaluate` uses `get_vlan_definitions_for_host`
-  - `netcontrol/routes/audit.py:list_host_vlans` uses `get_vlan_definitions_for_host` · `GET /api/hosts/{host_id}/vlans` ← `api/host-details.ts:useHostVlans` (used by `pages/Topology/HostDataTabs.tsx`)
-  - `netcontrol/routes/inventory_collection.py:_store_vlans` uses `delete_vlan_definitions_except`, `ensure_vlans_for_host`, `upsert_vlan_definition`
-  - `netcontrol/routes/mac_tracking.py:_collect_interface_inventory` uses `ensure_vlans_for_host`, `upsert_vlan_definition`
-  - `netcontrol/routes/network_objects.py:get_vlan` uses `get_vlan_detail` · `GET /api/ipam/vlans/{vlan_id}` ← `api/networkObjects.ts:useVlan` (used by `pages/Ipam/VlansTab.tsx`)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_inventory_collection.py`, `tests/test_meraki_topology.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`
+Tables from s to z (part 7 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
 ## `vlan_groups`
 
@@ -182,4 +165,16 @@ Tables from s to z (part 7 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_aps` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
   - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`, `list_wireless_aps`
   - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`, `list_wireless_aps`
+- Candidate tests: `tests/test_wireless_health.py`
+
+## `wireless_controllers`
+
+- Created in: base schema, 0162_wireless_monitoring
+- Queries (3):
+  - `routes/db/wireless.py`: `get_wireless_controller`, `list_wireless_controllers`, `save_wireless_controller`
+- Callers (4):
+  - `netcontrol/routes/wireless.py:wireless_host_access_points` uses `get_wireless_controller` · `GET /api/monitoring/wireless/hosts/{host_id}/access-points` ← `api/wireless.ts:useHostAccessPoints` (used by `pages/Monitoring/WirelessApsPanel.tsx`)
+  - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_controllers` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
+  - `netcontrol/wireless_health.py:_read_and_store` uses `save_wireless_controller`
+  - `netcontrol/wireless_health.py:collect_in_poll` uses `get_wireless_controller`
 - Candidate tests: `tests/test_wireless_health.py`

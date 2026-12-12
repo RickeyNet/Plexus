@@ -670,7 +670,7 @@ Several candidate addresses are carried to a cloud's security groups and
 network ACLs; any other device on the way (a Meraki or FTD inbound rule
 behind a public address) sees the first of them.
 
-#### The egress check (Monitoring > Alerts > Vendor alerts)
+#### The egress check (Monitoring > Alerts, Source Cato egress check)
 
 The same evaluation also runs on its own, without a trace, as the **Cato
 egress vs cloud allow-lists** check
@@ -678,7 +678,9 @@ egress vs cloud allow-lists** check
 `netcontrol/routes/cato_egress_check.py`). It runs on the server after every
 stored Cato collection and every AWS, Azure or GCP discovery (scheduled or
 manual, so hourly by default), and on demand (**Run Check** on Monitoring >
-Alerts > Vendor alerts, or `POST /api/monitoring/cato-egress/run`). For the latest
+Configure > Rules, Kind Vendor alert feeds, or `POST /api/monitoring/cato-egress/run`). Its
+findings are listed under Monitoring > Alerts with the **Source** filter on
+**Cato egress check**. For the latest
 snapshot of every Cato account it:
 
 1. finds every collected instance with a public address (an EC2 public or

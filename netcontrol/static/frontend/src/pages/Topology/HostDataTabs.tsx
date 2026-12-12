@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router';
 
 import { useConfigBackupDetail } from '@/api/configuration';
 import {
@@ -18,6 +19,7 @@ import {
 import { SeverityBadge } from '@/components/Badge';
 import { InterfaceAddressesTable } from '@/components/InterfaceAddressesTable';
 import { Modal } from '@/components/Modal';
+import { devicePath } from '@/lib/devicePath';
 
 import { abbreviateInterface, DETAIL_CELL_STYLE, SCROLL_X_STYLE } from './helpers';
 
@@ -51,7 +53,7 @@ function InterfaceInventoryTable({ hostId }: { hostId: number }) {
     <CompactTable
       columns={['Port', 'Admin', 'Oper', 'Speed', 'Duplex', 'VLAN', 'Description']}
       rows={rows.map((r: InterfaceInventoryRow) => [
-        abbreviateInterface(r.name) || `if${r.if_index}`,
+        <PortLink hostId={hostId} name={r.name} fallback={`if${r.if_index}`} />,
         <StateBadge value={r.admin_state} />,
         <StateBadge value={r.oper_state} />,
         r.speed_mbps ? `${r.speed_mbps} Mbps` : '-',
@@ -260,7 +262,7 @@ export function HostErrorsTab({ hostId }: { hostId: number }) {
         Object.entries(row.metrics)
           .filter(([, m]) => (m.max_value ?? 0) > 0)
           .map(([metric, m]) => [
-            abbreviateInterface(row.if_name) || `if${row.if_index ?? '?'}`,
+            <PortLink hostId={hostId} name={row.if_name} fallback={`if${row.if_index ?? '?'}`} />,
             metric,
             m.avg_value != null ? String(m.avg_value) : '-',
             m.max_value != null ? String(m.max_value) : '-',
@@ -408,4 +410,15 @@ function truncateList(csv: string, max = 8): string {
   const parts = csv.split(',').map((s) => s.trim()).filter(Boolean);
   if (parts.length <= max) return parts.join(',');
   return `${parts.slice(0, max).join(',')}…`;
+}
+
+/** A port of the selected device: its interface detail on the device page (errors, state, traffic). */
+function PortLink({ hostId, name, fallback }: { hostId: number; name: string | null | undefined; fallback: string }) {
+  const text = abbreviateInterface(name) || fallback;
+  if (!name) return <>{text}</>;
+  return (
+    <Link to={devicePath(hostId, 'interfaces', { if: name })} title={`Open interface ${name}`}>
+      {text}
+    </Link>
+  );
 }

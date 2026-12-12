@@ -1,5 +1,6 @@
 // The Monitoring routes of App.tsx: the old paths of the views that became
-// sub-tabs redirect (PathRedirect), keeping the query string and hash, and
+// sub-tabs, and of Configure's sub-tabs folded into five, redirect
+// (PathRedirect), keeping the query string and hash, and
 // the alert detail page still outranks the tab route.
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes, matchRoutes, type To } from 'react-router';
@@ -7,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { PathRedirect } from '@/components/PathRedirect';
 
-import { ALERT_VIEW_PATHS, MOVED_MONITORING_PATHS } from './monitoringTabs';
+import { MOVED_MONITORING_PATHS } from './monitoringTabs';
 
 // <Navigate> moves in an effect, which a server render never runs; the mock
 // prints where it would go instead.
@@ -25,7 +26,6 @@ const TABS_ROUTE = '/monitoring/:tab?/:sub?';
 const ROUTES = [
   { path: TABS_ROUTE },
   { path: '/monitoring/alerts/:alertId' },
-  ...ALERT_VIEW_PATHS.map((path) => ({ path })),
   ...MOVED_MONITORING_PATHS.map(({ from }) => ({ path: from })),
 ];
 const routeOf = (pathname: string) => matchRoutes(ROUTES, pathname)?.at(-1)?.route.path;
@@ -45,17 +45,36 @@ function open(url: string): string {
 }
 
 describe('Monitoring routes', () => {
-  it('moves the four old tab paths under their new tabs', () => {
+  it('moves the old tab paths under their new tabs, and Vendor alerts into the one Alerts list', () => {
     expect(Object.fromEntries(MOVED_MONITORING_PATHS.map(({ from, to }) => [from, to]))).toEqual({
       '/monitoring/wireless': '/monitoring/devices/wireless',
       '/monitoring/certificates': '/monitoring/devices/certificates',
       '/monitoring/security': '/monitoring/events/security',
       '/monitoring/sla': '/monitoring/availability/sla',
+      '/monitoring/alerts/vendor': '/monitoring/alerts',
+      '/monitoring/configure/syslog-rules': '/monitoring/configure?kind=syslog',
+      '/monitoring/configure/alert-feeds': '/monitoring/configure?kind=feed',
+      '/monitoring/configure/graph-templates': '/monitoring/configure/graphs#graph-templates',
+      '/monitoring/configure/host-templates': '/monitoring/configure/graphs#host-templates',
+      '/monitoring/configure/graph-trees': '/monitoring/configure/graphs#graph-trees',
     });
   });
 
+  it("folds Configure's old sub-tabs into Rules (by Kind) and Graphs (by section), merging the old link's query and hash", () => {
+    expect(open('/monitoring/configure/syslog-rules')).toBe('replace /monitoring/configure?kind=syslog');
+    expect(open('/monitoring/configure/syslog-rules?q=LINK#top')).toBe('replace /monitoring/configure?kind=syslog&amp;q=LINK#top');
+    // The target's own Kind wins over one the old link carried.
+    expect(open('/monitoring/configure/alert-feeds?kind=metric')).toBe('replace /monitoring/configure?kind=feed');
+    expect(open('/monitoring/configure/graph-trees')).toBe('replace /monitoring/configure/graphs#graph-trees');
+    expect(open('/monitoring/configure/host-templates?x=1')).toBe('replace /monitoring/configure/graphs?x=1#host-templates');
+    // An old link's own hash is kept over the section's.
+    expect(open('/monitoring/configure/graph-templates#mine')).toBe('replace /monitoring/configure/graphs#mine');
+    for (const path of ['/monitoring/configure', '/monitoring/configure/graphs']) expect(open(path)).toBe('monitoring-page');
+  });
+
   it('redirects each old path, keeping its query string and hash, to a path the Monitoring page shows', () => {
-    for (const { from, to } of MOVED_MONITORING_PATHS) {
+    // The Configure ones carry a query or hash of their own: the test above.
+    for (const { from, to } of MOVED_MONITORING_PATHS.filter((m) => !/[?#]/.test(m.to))) {
       expect(routeOf(from)).toBe(from);
       expect(open(from)).toBe(`replace ${to}`);
       // The markup escapes the & of the query string.
@@ -65,10 +84,10 @@ describe('Monitoring routes', () => {
     }
   });
 
-  it('opens the Vendor alerts sub-tab on the Monitoring page, not as an alert id', () => {
-    expect(ALERT_VIEW_PATHS).toEqual(['/monitoring/alerts/vendor']);
+  it('redirects the old Vendor alerts sub-tab, not open it as an alert id', () => {
     // The static path outranks /monitoring/alerts/:alertId; a number still opens the alert.
     expect(routeOf('/monitoring/alerts/vendor')).toBe('/monitoring/alerts/vendor');
+    expect(open('/monitoring/alerts/vendor')).toBe('replace /monitoring/alerts');
     expect(routeOf('/monitoring/alerts/123')).toBe('/monitoring/alerts/:alertId');
     expect(routeOf('/monitoring/alerts')).toBe(TABS_ROUTE);
   });
@@ -88,6 +107,9 @@ describe('Monitoring routes', () => {
       '/monitoring/availability/sla',
       '/monitoring/services/probes',
       '/monitoring/configure/suppressions',
+      '/monitoring/configure/sla-targets',
+      '/monitoring/configure/oid-profiles',
+      '/monitoring/configure/graphs',
     ]) {
       expect(routeOf(path)).toBe(TABS_ROUTE);
     }

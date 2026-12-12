@@ -11,7 +11,7 @@ vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: { role: 'operator' 
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn() }) }));
 
 // Invented rows in the shape the Meraki and vendor feed panels pass.
-function row(title: string, source: string, orgRef = 1, muted = false): AlertFeedRow {
+function row(title: string, source: string, orgRef = 1, muted = false, hostId: number | null = null): AlertFeedRow {
   return {
     key: title,
     severity: 'warning',
@@ -27,6 +27,7 @@ function row(title: string, source: string, orgRef = 1, muted = false): AlertFee
     via: 'poll',
     alertVia: 'notification',
     muted,
+    hostId,
     searchText: `${title}\nap-lobby-01\nlobby\n${source}`.toLowerCase(),
   };
 }
@@ -41,19 +42,15 @@ function render(
         title="Meraki alerts"
         description="Alerts from the dashboard."
         what="Meraki alerts"
-        sourceNoun="organization"
         emptyText="No Meraki alerts."
         rows={rows}
         total={over.total}
         sources={over.sources}
         filter={over.filter ?? EMPTY_FEED_FILTER}
         onFilterChange={vi.fn()}
-        alertsSource="meraki"
         query={{ isPending: false, error: null, refetch: vi.fn() } as never}
         includeResolved={false}
         onIncludeResolved={vi.fn()}
-        pollBusy={false}
-        onPoll={vi.fn()}
       />
     </MemoryRouter>,
   );
@@ -76,11 +73,12 @@ describe('AlertFeedPanel', () => {
     expect(html).not.toContain('Showing');
   });
 
-  it('links to the alerts the feed raised on the Alerts tab', () => {
-    const html = render([row('APs went down', 'Example Org A')]);
-    expect(html).toContain('href="/monitoring/alerts?source=meraki&amp;ack=all"');
-    expect(html).toContain('>Open in Alerts</a>');
-    expect(html).toContain('title="The alerts this feed raised on inventory devices, in the Alerts list"');
+  it('links an entry matched to an inventory device to its page; Poll Now is under Configure now', () => {
+    const html = render([row('APs went down', 'Example Org A', 1, false, 7), row('Uplink down', 'Example Org A')]);
+    expect(html).toContain('href="/devices/7"');
+    expect(html).toContain('>ap-lobby-01</a>');
+    expect(html).not.toContain('Poll Now');
+    expect(html).not.toContain('Open in Alerts');
   });
 
   it('offers the organizations when the alerts come from more than one', () => {

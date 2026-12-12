@@ -443,7 +443,7 @@ show a **Traffic** section with the totals and the rate since the
 previous reading (or why there is none), and the rate is stored like a
 gateway's latency: raw samples for the monitoring retention, one row per
 day (`traffic_in`, `traffic_out`) for the SLA retention. The **Integrations** sub-tab shows each tunnel's
-average traffic over the period, and **Measurements** charts its samples.
+average traffic over the period, and its entity view (a click on the row) charts its samples.
 
 No rate is stored, rather than a wrong one, when:
 

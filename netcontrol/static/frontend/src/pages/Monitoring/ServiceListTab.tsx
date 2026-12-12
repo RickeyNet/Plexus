@@ -12,15 +12,17 @@ import { SummaryStrip } from '@/components/SummaryStrip';
 import { useConfirmDelete } from '@/components/useConfirmDelete';
 import { BusyButton } from '@/components/BusyButton';
 import { clickableProps } from '@/lib/clickable';
+import { parseDetailId, SERVICE_PARAM } from '@/lib/serviceMonitoringPaths';
+import { useDetailParam, useParamFilter } from '@/lib/useLinkedParam';
 import { canWriteFeature } from '@/lib/tabGating';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
 import { countTone, formatUptimePct, INACTIVE_OPACITY, slaStatusBadge } from './helpers';
-import { ServiceDetailModal } from './ServiceDetailModal';
+import { ServiceDetailFromUrl } from './ServiceDetailModal';
 import { ServiceFormModal } from './ServiceFormModal';
-import { DAY_WINDOWS, formatMs, sortByStatus } from './serviceMonitoring';
-import { PeriodSelect, RowActions, StatusCell } from './ServiceMonitoringParts';
-import { hasSlaTarget, memberCounts, serviceCounts } from './services';
+import { DAY_WINDOWS, DEFAULT_SERVICE_DAYS, formatMs, parseServiceDays, SERVICE_DAYS_PARAM, sortByStatus } from './serviceMonitoring';
+import { PeriodSelect, ReasonLine, RowActions, StatusCell } from './ServiceMonitoringParts';
+import { hasSlaTarget, memberCounts, serviceCounts, serviceReasonLine } from './services';
 
 const PERIODS = DAY_WINDOWS.map((w) => ({ value: w.days, label: w.label }));
 
@@ -49,12 +51,16 @@ export function ServiceListTab() {
   const isAdmin = auth?.role === 'admin';
   const { alert } = useDialogs();
   const confirmDelete = useConfirmDelete();
-  const [days, setDays] = useState(30);
+  // The period (`?days=`) and the open detail (`?service=<id>`) live in the
+  // URL, so a detail can be linked to and Back returns to the same list.
+  const [daysParam, setDaysParam] = useParamFilter(SERVICE_DAYS_PARAM, parseServiceDays);
+  const days = daysParam ?? DEFAULT_SERVICE_DAYS;
+  const setDays = (d: number) => setDaysParam(d === DEFAULT_SERVICE_DAYS ? null : String(d));
+  const detail = useDetailParam(SERVICE_PARAM, parseDetailId);
   const query = useServices(days);
   const del = useDeleteService();
   const evaluate = useEvaluateServices();
   const deleting = usePendingKeys<number>();
-  const [detailId, setDetailId] = useState<number | null>(null);
   const [editing, setEditing] = useState<Service | null>(null);
   const [creating, setCreating] = useState(false);
 
@@ -128,13 +134,16 @@ export function ServiceListTab() {
               {services.map((s) => {
                 const m = memberCounts(s.members);
                 return (
-                  <tr key={s.id} className="row-clickable" {...clickableProps(() => setDetailId(s.id), { role: null })}>
+                  <tr key={s.id} className="row-clickable" {...clickableProps(() => detail.open(s.id), { role: null })}>
                     <td style={{ opacity: s.enabled ? 1 : INACTIVE_OPACITY }}>
                       <strong>{s.name}</strong>
                       {!s.enabled && <span className="text-muted" style={{ fontSize: '0.8em', marginLeft: '0.4rem' }}>(disabled)</span>}
                       {s.description && <div className="text-muted" style={{ fontSize: '0.8em' }}>{s.description}</div>}
                     </td>
-                    <td><StatusCell status={s.status} since={s.status_since} /></td>
+                    <td>
+                      <StatusCell status={s.status} since={s.status_since} />
+                      <ReasonLine text={serviceReasonLine({ ...s, status_since: null })} />
+                    </td>
                     <td>
                       {m.total}
                       {m.down > 0 && <span style={{ color: 'var(--danger)', marginLeft: '0.4rem' }}>({m.down} down)</span>}
@@ -160,7 +169,7 @@ export function ServiceListTab() {
         </>
       )}
 
-      {detailId != null && <ServiceDetailModal serviceId={detailId} days={days} onClose={() => setDetailId(null)} />}
+      <ServiceDetailFromUrl id={detail.value} days={days} onClose={detail.close} />
       {/* Mounted only while open so the pickers' queries do not run behind a closed modal. */}
       {(creating || editing) && (
         <ServiceFormModal
