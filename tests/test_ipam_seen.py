@@ -1,9 +1,10 @@
-"""IPAM's live addresses: the addresses ARP and NDP tables, DHCP leases and
-Meraki clients saw in the last SEEN_WINDOW_DAYS days, counted in the subnet
-list, the subnet drill-down, the address lookup, next-IP and the
-utilization snapshots.
+"""IPAM's live addresses: the addresses ARP and NDP tables, DHCP leases,
+Meraki clients and cloud resources saw or held in the last SEEN_WINDOW_DAYS
+days, counted in the subnet list, the subnet drill-down, the address
+lookup, next-IP and the utilization snapshots.
 
-Every name, address, MAC and serial below is invented test data.
+Every name, address, MAC and serial below is invented test data; the cloud
+sample accounts are the bundled demo data (``sample.py``).
 """
 
 from __future__ import annotations
@@ -11,11 +12,19 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 import routes.database as db_module
+from netcontrol.integrations.aws.sample import build_sample as build_aws_sample
+from netcontrol.integrations.azure.sample import build_sample as build_azure_sample
+from netcontrol.integrations.cloud_addresses import ADDRESS_HOLDER_TYPES, held_addresses
+from netcontrol.integrations.cloud_alerts import utc_text
+from netcontrol.integrations.gcp.sample import build_sample as build_gcp_sample
+from netcontrol.integrations.meraki.clients import client_records
 from netcontrol.routes import state
-from routes.db.ipam import SEEN_WINDOW_DAYS, _address_pattern, _SeenIndex
+from netcontrol.routes.meraki_topology import SAMPLE_AWS_NAME, SAMPLE_AZURE_NAME, SAMPLE_GCP_NAME
+from routes.db.ipam import SEEN_WINDOW_DAYS, _address_pattern, _json_address_pattern, _SeenIndex
 
 from mcp_helpers import CsrfClient, admin_client, user_client
 from query_counter import statements_counted
@@ -113,13 +122,14 @@ def _stamp(ago: timedelta) -> str:
 
 def _client(ip: str, mac: str, ago: timedelta = timedelta(hours=1), **fields) -> dict:
     """A Meraki client record (``client_records``' shape) Meraki last saw
-    ``ago`` before now: a wired client of switch branch-ms-01 unless
-    ``fields`` say otherwise."""
+    ``ago`` before now: a wired client of switch branch-ms-01 with no IPv6
+    address unless ``fields`` say otherwise."""
     record = {
         "network_id": "N_100",
         "network_name": "Example branch",
         "mac_address": mac,
         "ip_address": ip,
+        "ip6_address": "",
         "vlan": 10,
         "device_serial": "Q2AA-0000-0001",
         "device_name": "branch-ms-01",
@@ -555,6 +565,9 @@ def test_address_patterns_hold_every_address_of_the_network():
     assert _address_pattern(ipaddress.ip_network("192.0.2.7/32")) == "192.0.2.7"
     assert _address_pattern(ipaddress.ip_network("0.0.0.0/0")) == "%"
     assert _address_pattern(ipaddress.ip_network("2001:db8::/32")) == "%:%"
+    # In a cloud resource's metadata JSON an address is a quoted string.
+    assert _json_address_pattern(ipaddress.ip_network("192.0.2.0/24")) == '%"192.0.2.%'
+    assert _json_address_pattern(ipaddress.ip_network("192.0.2.7/32")) == '%"192.0.2.7"%'
 
 
 def test_the_seen_index_lists_a_range_per_vrf():
@@ -694,3 +707,567 @@ def test_snapshots_count_meraki_clients_as_used(admin, live, clients):
     assert row is not None and (row["used"], row["reserved"]) == (8 + 3, 9)
     # VRF blue: the allocation .30 (no VRF) and blue's .50; no Meraki client.
     assert asyncio.run(db_module.snapshot_subnet_utilization(SUBNET, "blue"))["used"] == 2
+
+
+# ── Meraki clients' IPv6 addresses ───────────────────────────────────────────
+
+
+def _v6(host: str) -> str:
+    """An address of the live fixture's /64 (``V6_SUBNET``)."""
+    return f"2001:db8:0:10::{host}"
+
+
+@pytest.fixture
+def v6_clients(live) -> None:
+    """Meraki clients with a global IPv6 address (Meraki's ``ip6``) in the
+    live fixture's /64: a dual-stack kiosk (192.0.2.120 and ::120), a
+    wireless phone with an IPv6 address only (::121), a stale one (::122),
+    one with the address the NDP row ::40 has, and one with ::41, which an
+    ARP row of the core switch spells out in full; and, read through
+    ``client_records``, a client whose IPv6 addresses are link-local only."""
+    asyncio.run(_sightings(arp=[(live["core_sw"], "2001:DB8:0:10:0:0:0:41", _mac("41"), "", False)], leases=[]))
+    link_local = client_records(
+        {
+            "networks_detail": {
+                "N_100": {
+                    "clients": [
+                        {"mac": _mac("b9"), "ip6": "fe80::b9", "ip6Local": "fe80::1:b9", "description": "ll-only"}
+                    ]
+                }
+            }
+        }
+    )
+    asyncio.run(
+        _meraki_clients(
+            "Example Dual Stack",
+            [
+                _client("192.0.2.120", _mac("b0"), description="dual-120", ip6_address=_v6("120")),
+                _client(
+                    "",
+                    _mac("b1"),
+                    description="phone-121",
+                    ip6_address=_v6("121"),
+                    device_serial="Q2AA-0000-0002",
+                    device_name="",
+                    port_name="",
+                    ssid="Example-Staff",
+                ),
+                _client(
+                    "",
+                    _mac("b2"),
+                    timedelta(days=SEEN_WINDOW_DAYS + 1),
+                    description="stale-122",
+                    ip6_address=_v6("122"),
+                ),
+                _client("", _mac("b3"), description="ndp-40", ip6_address=_v6("40")),
+                _client("", _mac("41"), description="arp-41", ip6_address=_v6("41")),
+                *link_local,
+            ],
+        )
+    )
+
+
+def test_meraki_clients_count_their_ipv6_addresses_as_seen(admin, live, v6_clients):
+    summary, subnets = _overview(admin)
+    v6 = subnets[(V6_SUBNET, "")]
+    # The NDP row ::40 (a client has it too: one address), ::41 (an ARP row in
+    # another spelling and a client: one), ::120 and the IPv6-only ::121; not
+    # the stale ::122 or a link-local address.
+    assert (v6["seen_address_count"], v6["unrecorded_address_count"], v6["in_use_address_count"]) == (4, 4, 4)
+    assert not any(key[0].startswith("fe80") for key in subnets)
+    # The dual-stack client's IPv4 address is seen in its own subnet.
+    sub = subnets[(SUBNET, "")]
+    assert (sub["seen_address_count"], sub["unrecorded_address_count"]) == (7 + 1, 3 + 1)
+    assert (summary["seen_address_count"], summary["unrecorded_address_count"]) == (9 + 4, 5 + 4)
+    # The link-local only client is stored without an IPv6 address.
+    (stored,) = asyncio.run(db_module.search_meraki_clients("ll-only"))
+    assert (stored["ip_address"], stored["ip6_address"]) == ("", "")
+
+
+def test_the_drilldown_of_an_ipv6_subnet_names_its_meraki_clients(admin, live, v6_clients, monkeypatch):
+    with statements_counted(monkeypatch) as statements:
+        resp = admin.get(f"/api/ipam/subnets/{V6_SUBNET}")
+    assert resp.status_code == 200, resp.text
+    assert sum("meraki_clients" in sql for sql in statements) == 1
+    detail = resp.json()
+    seen = [row for row in detail["allocations"] if row["source_type"] == "seen"]
+    assert sorted(row["ip_address"] for row in seen) == sorted(_v6(n) for n in ("120", "121", "40", "41"))
+    rows = {row["ip_address"]: row for row in seen}
+    dual = rows[_v6("120")]
+    assert (dual["hostname"], dual["seen_via"], dual["mac_address"]) == ("dual-120", ["meraki"], _mac("b0"))
+    assert dual["location"] == {
+        "host_id": None,
+        "hostname": "branch-ms-01",
+        "port_name": "5",
+        "vlan": 10,
+        "last_seen": dual["last_seen"],
+    }
+    # Its IPv4 address is an entry of its own with the same name, MAC and place.
+    v4 = next(
+        r for r in admin.get(f"/api/ipam/subnets/{SUBNET}").json()["allocations"] if r["ip_address"] == "192.0.2.120"
+    )
+    assert {k: v4[k] for k in ("hostname", "seen_via", "mac_address", "location", "last_seen")} == {
+        k: dual[k] for k in ("hostname", "seen_via", "mac_address", "location", "last_seen")
+    }
+    phone = rows[_v6("121")]
+    assert (phone["hostname"], phone["location"]["hostname"], phone["location"]["port_name"]) == (
+        "phone-121",
+        "Q2AA-0000-0002",
+        "SSID Example-Staff",
+    )
+    # Seen by NDP or ARP and by a Meraki client: one row each, the ARP MAC.
+    assert rows[_v6("40")]["seen_via"] == ["arp", "meraki"] and rows[_v6("40")]["hostname"] == "ndp-40"
+    assert rows[_v6("41")]["seen_via"] == ["arp", "meraki"] and rows[_v6("41")]["mac_address"] == _mac("41")
+    assert (detail["summary"]["seen_address_count"], detail["summary"]["unrecorded_address_count"]) == (4, 4)
+
+
+def test_the_address_lookup_reports_a_meraki_clients_ipv6_address(admin, live, v6_clients):
+    for spelling in (_v6("121"), "2001:DB8:0:10:0:0:0:121"):
+        body = admin.get(f"/api/ipam/address/{spelling}").json()
+        seen = body["seen"]
+        assert (seen["ip_address"], seen["seen_via"], seen["client_name"]) == (_v6("121"), ["meraki"], "phone-121")
+        assert seen["mac_address"] == _mac("b1") and seen["location"]["port_name"] == "SSID Example-Staff"
+        assert body["matched_subnet"]["subnet"] == V6_SUBNET
+    assert admin.get(f"/api/ipam/address/{_v6('122')}").json()["seen"] is None
+    rows = asyncio.run(db_module.get_seen_addresses(V6_SUBNET))
+    assert [row["ip_address"] for row in rows] == [_v6(n) for n in ("40", "41", "120", "121")]
+
+
+def test_ipv6_meraki_clients_stay_out_of_a_named_vrf_and_a_scoped_view(admin, live, v6_clients):
+    assert admin.get(f"/api/ipam/address/{_v6('121')}?vrf=blue").json()["seen"] is None
+    blue = admin.get(f"/api/ipam/subnets/{V6_SUBNET}", params={"vrf": "blue"}).json()
+    assert blue["allocations"] == [] and blue["summary"]["seen_address_count"] == 0
+    reader = user_client(admin, "live-reader-v6", features=["ipam", "mac-tracking"], read_groups=[live["core"]])
+    _, subnets = _overview(reader)
+    # The core switch's NDP and ARP rows ::40 and ::41 only.
+    assert subnets[(V6_SUBNET, "")]["seen_address_count"] == 2
+    detail = reader.get(f"/api/ipam/subnets/{V6_SUBNET}").json()
+    assert sorted(row["ip_address"] for row in detail["allocations"]) == [_v6("40"), _v6("41")]
+    assert all("meraki" not in row["seen_via"] for row in detail["allocations"])
+    assert reader.get(f"/api/ipam/address/{_v6('121')}").json()["seen"] is None
+
+
+def test_next_ip_skips_an_ipv6_address_a_meraki_client_holds(admin, live):
+    v6_next = "2001:db8:0:20::/64"
+    assert admin.post("/api/ipam/prefixes", json={"subnet": v6_next}).status_code == 201
+    asyncio.run(
+        _meraki_clients(
+            "Example Next V6 Org",
+            [
+                _client("", _mac("c1"), description="phone-v6-1", ip6_address="2001:db8:0:20::1"),
+                _client(
+                    "",
+                    _mac("c2"),
+                    timedelta(days=SEEN_WINDOW_DAYS + 1),
+                    description="gone-v6-2",
+                    ip6_address="2001:db8:0:20::2",
+                ),
+            ],
+        )
+    )
+    assert admin.get(f"/api/ipam/subnets/{v6_next}").json()["available_preview"][0] == "2001:db8:0:20::2"
+    assert asyncio.run(db_module.allocate_next_ip(subnet=v6_next))["address"] == "2001:db8:0:20::2"
+    # In VRF blue a Meraki client (no VRF) takes no address.
+    blue = admin.get(f"/api/ipam/subnets/{v6_next}", params={"vrf": "blue"}).json()
+    assert "2001:db8:0:20::1" in blue["available_preview"]
+
+
+def test_snapshots_count_ipv6_meraki_clients_as_used(admin, live, v6_clients):
+    row = asyncio.run(db_module.snapshot_subnet_utilization(V6_SUBNET))
+    # ::40, ::41, ::120 and ::121.
+    assert row is not None and row["used"] == 4
+    one_pass = {(r["subnet"], r["vrf_name"]): r for r in asyncio.run(db_module.capture_subnet_utilization())}
+    assert one_pass[(V6_SUBNET, "")]["used"] == 4
+    assert one_pass[(SUBNET, "")]["used"] == 8 + 1
+
+
+# ── Cloud resources ──────────────────────────────────────────────────────────
+
+CLOUD_SUBNET = "192.0.2.128/26"
+
+
+def _cloud_resource(
+    provider: str, name: str, resource_type: str, metadata: dict, ago: timedelta | None = None, cidr: str = ""
+) -> dict:
+    """A resource as a cloud discovery stores it; ``ago``: discovered that
+    long before now (left out: by this discovery)."""
+    record: dict[str, Any] = {
+        "provider": provider,
+        "resource_uid": f"{provider}:{resource_type}:{name}",
+        "resource_type": resource_type,
+        "name": name,
+        "cidr": cidr,
+        "status": "running",
+        "metadata": metadata,
+    }
+    if ago is not None:
+        record["updated_at"] = (datetime.now(UTC) - ago).isoformat()
+    return record
+
+
+async def _cloud_account(provider: str, name: str, resources: list[dict]) -> None:
+    """Store ``resources`` as a discovery of an invented ``provider`` account would."""
+    account = await db_module.create_cloud_account(
+        provider=provider, name=name, account_identifier=name.lower().replace(" ", "-")
+    )
+    assert account is not None
+    assert (await db_module.replace_cloud_discovery_snapshot(account["id"], resources=resources))["ok"]
+
+
+@pytest.fixture
+def cloud(live) -> dict[str, str]:
+    """Cloud accounts beside the live fixture's sightings. Example AWS: the
+    subnet 192.0.2.128/26 (``CLOUD_SUBNET``); instance web-01, eth0 .129
+    (MAC d0) and eth1 .10 and .70 (MAC d2; an ARP table saw .70 as well),
+    with a public and a link-local address; old-01 (.130), discovered
+    longer ago than the window; NAT gateway nat-01 (.140); cache-01 (.133),
+    discovered two hours ago; a customer gateway (an on-premises address).
+    Example Azure: VM app-01 with .133 too, discovered a minute ago (its MAC
+    as Azure writes it), and 2001:db8:0:10::c1. Example GCP: instance db-01
+    (.150) with an alias range."""
+    newer = datetime.now(UTC) - timedelta(minutes=1)
+    asyncio.run(
+        _cloud_account(
+            "aws",
+            "Example AWS",
+            [
+                _cloud_resource("aws", "app-subnet", "subnet", {"vpc_id": "vpc-0example1"}, cidr=CLOUD_SUBNET),
+                _cloud_resource(
+                    "aws",
+                    "web-01",
+                    "instance",
+                    {
+                        "private_ip": "192.0.2.129",
+                        "public_ip": "203.0.113.50",
+                        "interfaces": [
+                            {
+                                "id": "eni-0ex1",
+                                "mac": _mac("d0"),
+                                "private_ips": ["192.0.2.129"],
+                                "public_ips": ["203.0.113.50"],
+                            },
+                            {
+                                "id": "eni-0ex2",
+                                "mac": _mac("d2"),
+                                "private_ips": ["192.0.2.10", "192.0.2.70", "fe80::5"],
+                            },
+                        ],
+                    },
+                ),
+                _cloud_resource(
+                    "aws",
+                    "old-01",
+                    "instance",
+                    {"private_ip": "192.0.2.130", "interfaces": [{"mac": _mac("d3"), "private_ips": ["192.0.2.130"]}]},
+                    timedelta(days=SEEN_WINDOW_DAYS + 1),
+                ),
+                _cloud_resource(
+                    "aws", "nat-01", "nat_gateway", {"private_ips": ["192.0.2.140"], "public_ips": ["203.0.113.40"]}
+                ),
+                _cloud_resource(
+                    "aws",
+                    "cache-01",
+                    "instance",
+                    {"private_ip": "192.0.2.133", "interfaces": [{"mac": _mac("d4"), "private_ips": ["192.0.2.133"]}]},
+                    timedelta(hours=2),
+                ),
+                _cloud_resource("aws", "cgw-01", "customer_gateway", {"ip_address": "192.0.2.170"}),
+            ],
+        )
+    )
+    azure_vm = _cloud_resource(
+        "azure",
+        "app-01",
+        "vm",
+        {
+            "private_ip": "192.0.2.133",
+            "interfaces": [
+                {"name": "app-01-nic0", "mac": "00-00-5E-00-53-D5", "private_ips": ["192.0.2.133", "2001:db8:0:10::c1"]}
+            ],
+        },
+    )
+    azure_vm["updated_at"] = newer.isoformat()
+    asyncio.run(_cloud_account("azure", "Example Azure", [azure_vm]))
+    gcp_instance = {
+        "private_ip": "192.0.2.150",
+        "interfaces": [{"name": "nic0", "private_ips": ["192.0.2.150"], "alias_ranges": ["192.0.2.160/28"]}],
+    }
+    asyncio.run(_cloud_account("gcp", "Example GCP", [_cloud_resource("gcp", "db-01", "instance", gcp_instance)]))
+    return {"newer": utc_text(newer)}
+
+
+def _cloud_reads(statements: list[str]) -> int:
+    """The statements of a list that read the cloud resources holding seen addresses."""
+    return sum("cloud_resources" in sql and "cr.updated_at" in sql for sql in statements)
+
+
+def test_cloud_resources_count_as_seen_in_the_global_table(admin, live, cloud):
+    summary, subnets = _overview(admin)
+    # The seven of test_the_overview_counts_seen_unrecorded_and_in_use and
+    # web-01's .10 (its .70 an ARP table saw already; its .129 is in the
+    # more specific cloud subnet).
+    sub = subnets[(SUBNET, "")]
+    assert (sub["seen_address_count"], sub["unrecorded_address_count"], sub["in_use_address_count"]) == (8, 4, 8)
+    assert sub["available_address_count"] == 254 - 10 - 7
+    # The cloud subnet: web-01's .129, .133 (two accounts: one address),
+    # nat-01's .140 and db-01's .150; not old-01's .130 (too long ago).
+    cloud_sub = subnets[(CLOUD_SUBNET, "")]
+    assert (cloud_sub["seen_address_count"], cloud_sub["unrecorded_address_count"]) == (4, 4)
+    assert cloud_sub["in_use_address_count"] == 4 and cloud_sub["utilization_pct"] == round(4 / 62 * 100, 1)
+    # A cloud resource has no VRF: blue's row is as it was.
+    blue = subnets[(SUBNET, "blue")]
+    assert (blue["seen_address_count"], blue["unrecorded_address_count"], blue["in_use_address_count"]) == (1, 1, 1)
+    # app-01's IPv6 address beside the NDP row ::40.
+    v6 = subnets[(V6_SUBNET, "")]
+    assert (v6["seen_address_count"], v6["unrecorded_address_count"]) == (2, 2)
+    assert (summary["seen_address_count"], summary["unrecorded_address_count"]) == (9 + 6, 5 + 6)
+    # Counted whether or not the list shows the cloud subnets.
+    body = admin.get("/api/ipam/overview", params={"include_cloud": "false"}).json()
+    rows = {(s["subnet"], s["vrf_name"] or ""): s for s in body["subnets"]}
+    assert (CLOUD_SUBNET, "") not in rows and rows[(SUBNET, "")]["seen_address_count"] == 8 + 4
+
+
+def test_cloud_resources_are_read_once_per_call(admin, live, cloud, monkeypatch):
+    # The first call after an account changes builds the cloud topology
+    # entries the list reads (then cached): not counted.
+    _overview(admin)
+    with statements_counted(monkeypatch) as before:
+        _overview(admin)
+    more = [_cloud_resource("aws", f"more-{n}", "instance", {"private_ip": f"192.0.2.{171 + n}"}) for n in range(20)]
+    asyncio.run(_cloud_account("aws", "Example AWS More", more))
+    _overview(admin)
+    with statements_counted(monkeypatch) as after:
+        _, subnets = _overview(admin)
+    assert subnets[(CLOUD_SUBNET, "")]["seen_address_count"] == 4 + 20
+    # No query per resource, account or subnet: as many statements either way.
+    assert len(after) == len(before)
+    assert _cloud_reads(after) == 1
+    with statements_counted(monkeypatch) as statements:
+        assert admin.get(f"/api/ipam/subnets/{CLOUD_SUBNET}").status_code == 200
+    assert _cloud_reads(statements) == 1
+    with statements_counted(monkeypatch, executemany=True) as statements:
+        asyncio.run(db_module.capture_subnet_utilization())
+    assert _cloud_reads(statements) == 1
+
+
+def test_the_drilldown_names_the_cloud_resource_that_holds_an_address(admin, live, cloud):
+    detail = admin.get(f"/api/ipam/subnets/{CLOUD_SUBNET}").json()
+    rows = {row["ip_address"]: row for row in detail["allocations"]}
+    assert sorted(rows) == ["192.0.2.129", "192.0.2.133", "192.0.2.140", "192.0.2.150"]
+    assert {row["source_type"] for row in rows.values()} == {"seen"}
+    web = rows["192.0.2.129"]
+    assert (web["hostname"], web["seen_via"], web["mac_address"]) == ("web-01", ["cloud"], _mac("d0"))
+    assert web["cloud"] == {
+        "provider": "aws",
+        "resource_type": "instance",
+        "name": "web-01",
+        "account_name": "Example AWS",
+    }
+    assert web["location"] is None and web["lease"] is None and web["last_seen"]
+    # Two accounts hold .133: one row, the newer resource names it, with its
+    # interface's MAC in the usual form.
+    shared = rows["192.0.2.133"]
+    assert (shared["hostname"], shared["mac_address"], shared["last_seen"]) == (
+        "app-01",
+        "00:00:5e:00:53:d5",
+        cloud["newer"],
+    )
+    assert (shared["cloud"]["provider"], shared["cloud"]["resource_type"], shared["cloud"]["account_name"]) == (
+        "azure",
+        "vm",
+        "Example Azure",
+    )
+    # No MAC where the provider gives none.
+    nat = rows["192.0.2.140"]
+    assert (nat["hostname"], nat["cloud"]["resource_type"], nat["mac_address"]) == ("nat-01", "nat_gateway", "")
+    assert rows["192.0.2.150"]["cloud"]["provider"] == "gcp"
+    # old-01's address is free again: the first one of the preview.
+    assert detail["available_preview"][0] == "192.0.2.130"
+    assert detail["summary"]["seen_address_count"] == detail["summary"]["unrecorded_address_count"] == 4
+    assert [c["name"] for c in detail["cloud_resources"]] == ["app-subnet"]
+
+    rows = {row["ip_address"]: row for row in admin.get(f"/api/ipam/subnets/{SUBNET}").json()["allocations"]}
+    # web-01's second interface: named after it, with that interface's MAC.
+    second = rows["192.0.2.10"]
+    assert (second["source_type"], second["hostname"], second["mac_address"]) == ("seen", "web-01", _mac("d2"))
+    # Seen in an ARP table too: both, the ARP MAC, and the cloud holder.
+    both = rows["192.0.2.70"]
+    assert both["seen_via"] == ["arp", "cloud"] and both["mac_address"] == _mac("70")
+    assert both["cloud"]["name"] == "web-01"
+    # Seen by no cloud resource: none.
+    assert rows["192.0.2.4"]["cloud"] is None and rows["192.0.2.20"]["cloud"] is None
+
+    # Without MAC tracking: the holder and when, no MAC.
+    ipam_only = user_client(admin, "ipam-only-cloud", features=["ipam"])
+    rows = {r["ip_address"]: r for r in ipam_only.get(f"/api/ipam/subnets/{CLOUD_SUBNET}").json()["allocations"]}
+    web = rows["192.0.2.129"]
+    assert (web["hostname"], web["cloud"]["name"], web["mac_address"], web["location"]) == (
+        "web-01",
+        "web-01",
+        "",
+        None,
+    )
+
+
+def test_the_address_lookup_reports_a_cloud_resource(admin, live, cloud):
+    body = admin.get("/api/ipam/address/192.0.2.129").json()
+    seen = body["seen"]
+    assert (seen["seen_via"], seen["mac_address"], seen["location"]) == (["cloud"], _mac("d0"), None)
+    assert seen["cloud"] == {
+        "provider": "aws",
+        "resource_type": "instance",
+        "name": "web-01",
+        "account_name": "Example AWS",
+    }
+    assert "client_location" not in seen
+    v6 = admin.get("/api/ipam/address/2001:db8:0:10::c1").json()["seen"]
+    assert (v6["cloud"]["name"], v6["mac_address"]) == ("app-01", "00:00:5e:00:53:d5")
+    # Never a public, link-local, stale, alias range or on-premises address.
+    for address in ("203.0.113.50", "fe80::5", "192.0.2.130", "192.0.2.161", "192.0.2.170"):
+        assert admin.get(f"/api/ipam/address/{address}").json()["seen"] is None, address
+    rows = asyncio.run(db_module.get_seen_addresses(CLOUD_SUBNET))
+    assert [row["ip_address"] for row in rows] == ["192.0.2.129", "192.0.2.133", "192.0.2.140", "192.0.2.150"]
+
+
+def test_cloud_resources_stay_out_of_a_named_vrf_and_a_scoped_view(admin, live, cloud):
+    blue = admin.get(f"/api/ipam/subnets/{SUBNET}", params={"vrf": "blue"}).json()
+    assert [row["ip_address"] for row in blue["allocations"]] == ["192.0.2.50"]
+    assert "192.0.2.10" in blue["available_preview"]
+    assert admin.get("/api/ipam/address/192.0.2.129?vrf=blue").json()["seen"] is None
+    reader = user_client(admin, "live-reader-cloud", features=["ipam", "mac-tracking"], read_groups=[live["core"]])
+    _, subnets = _overview(reader)
+    assert subnets[(SUBNET, "")]["seen_address_count"] == 5 and (CLOUD_SUBNET, "") not in subnets
+    detail = reader.get(f"/api/ipam/subnets/{SUBNET}").json()
+    assert "192.0.2.10" not in {row["ip_address"] for row in detail["allocations"]}
+    assert all("cloud" not in row["seen_via"] and row["cloud"] is None for row in detail["allocations"])
+    assert reader.get("/api/ipam/address/192.0.2.129").json()["seen"] is None
+
+
+def test_next_ip_skips_an_address_a_cloud_resource_holds(admin, live, cloud):
+    assert admin.get(f"/api/ipam/subnets/{SUBNET}").json()["available_preview"][:3] == [
+        "192.0.2.2",
+        "192.0.2.3",
+        "192.0.2.5",
+    ]
+    assert "192.0.2.10" not in admin.get(f"/api/ipam/subnets/{SUBNET}").json()["available_preview"]
+    # .129 is web-01's; old-01's .130 is free again.
+    assert asyncio.run(db_module.allocate_next_ip(subnet=CLOUD_SUBNET))["address"] == "192.0.2.130"
+
+
+def test_snapshots_count_cloud_addresses_as_used(admin, live, cloud):
+    row = asyncio.run(db_module.snapshot_subnet_utilization(SUBNET))
+    # The eight of test_snapshots_count_seen_addresses_as_used and .10, .129,
+    # .133, .140 and .150.
+    assert row is not None and (row["used"], row["reserved"]) == (8 + 5, 9)
+    assert asyncio.run(db_module.snapshot_subnet_utilization(CLOUD_SUBNET))["used"] == 4
+    # VRF blue: the allocation .30 (no VRF) and blue's .50; no cloud resource.
+    assert asyncio.run(db_module.snapshot_subnet_utilization(SUBNET, "blue"))["used"] == 2
+    one_pass = {(r["subnet"], r["vrf_name"]): r for r in asyncio.run(db_module.capture_subnet_utilization())}
+    assert one_pass[(CLOUD_SUBNET, "")]["used"] == 4 and one_pass[(SUBNET, "")]["used"] == 8 + 5
+    assert one_pass[(V6_SUBNET, "")]["used"] == 2
+
+
+# The bundled demo account of each cloud: an address of one of its instances
+# or VMs (an AWS instance's second interface), its subnet and its holder.
+_SAMPLE_HOLDERS = [
+    ("aws", "10.210.0.11", "10.210.0.0/24", ("instance", "ftdv-ravpn-1", SAMPLE_AWS_NAME)),
+    ("azure", "10.231.10.21", "10.231.10.0/24", ("vm", "app-vm-1", SAMPLE_AZURE_NAME)),
+    ("gcp", "10.241.10.21", "10.241.10.0/24", ("instance", "app-1", SAMPLE_GCP_NAME)),
+]
+
+
+@pytest.mark.parametrize(("provider", "address", "subnet", "holder"), _SAMPLE_HOLDERS)
+def test_a_sample_cloud_accounts_addresses_are_seen(admin, provider, address, subnet, holder):
+    assert admin.post(f"/api/sources/sample?provider={provider}").status_code == 201
+    resource_type, name, account = holder
+    seen = admin.get(f"/api/ipam/address/{address}").json()["seen"]
+    assert seen["seen_via"] == ["cloud"] and seen["last_seen"]
+    assert seen["cloud"] == {
+        "provider": provider,
+        "resource_type": resource_type,
+        "name": name,
+        "account_name": account,
+    }
+    _, subnets = _overview(admin)
+    row = subnets[(subnet, "")]
+    assert row["seen_address_count"] == row["unrecorded_address_count"] >= 1
+    detail = admin.get(f"/api/ipam/subnets/{subnet}").json()
+    found = next(r for r in detail["allocations"] if r["ip_address"] == address)
+    assert (found["source_type"], found["hostname"], found["cloud"]["name"]) == ("seen", name, name)
+
+
+_SAMPLES = {"aws": build_aws_sample, "azure": build_azure_sample, "gcp": build_gcp_sample}
+
+
+def _values_under(value: Any, keys: tuple[str, ...]) -> list[str]:
+    """Every text stored under one of ``keys`` anywhere in ``value``."""
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if key in keys:
+                found.extend(str(v) for v in (item if isinstance(item, list) else [item]) if v)
+            else:
+                found.extend(_values_under(item, keys))
+    elif isinstance(value, list):
+        for item in value:
+            found.extend(_values_under(item, keys))
+    return found
+
+
+@pytest.mark.parametrize(
+    ("provider", "held_too", "never"),
+    [
+        # A NAT gateway, a load balancer's interface, a Redshift endpoint; a
+        # customer gateway's on-premises address.
+        ("aws", {"10.200.10.5", "10.200.10.80", "10.200.20.50"}, {"198.51.100.10"}),
+        # An Azure Firewall, a load balancer frontend, a private endpoint; an
+        # on-premises BGP peer.
+        ("azure", {"10.230.1.4", "10.231.10.100", "10.231.20.40"}, {"10.10.0.1", "198.51.100.20"}),
+        # An internal load balancer, a Private Service Connect endpoint, Cloud
+        # SQL; a Cloud Router's link-local address, a subnet's gateway, an
+        # alias range.
+        ("gcp", {"10.241.20.100", "10.240.1.50", "10.241.200.3"}, {"169.254.0.1", "10.240.1.1", "10.241.128.17"}),
+    ],
+)
+def test_the_cloud_address_extractor_reads_each_sample(provider, held_too, never):
+    resources, _connections = _SAMPLES[provider]()
+    held: set[str] = set()
+    for resource in resources:
+        held.update(str(a) for a in held_addresses(resource["resource_type"], resource.get("metadata")))
+    # Every instance or VM: its primary address and each interface's.
+    compute = [r for r in resources if r["resource_type"] in ("instance", "vm")]
+    assert compute
+    for resource in compute:
+        wanted = set(_values_under(resource["metadata"], ("private_ip", "private_ips")))
+        assert wanted and wanted <= held, resource["name"]
+    assert held_too <= held and not never & held
+    # Never a public address (an AWS, Azure or GCP one, of any resource).
+    public = set(_values_under([r.get("metadata") for r in resources], ("public_ip", "public_ips")))
+    assert public and not public & held
+    assert not any(ipaddress.ip_address(a).is_link_local for a in held)
+    # Every resource type that keeps a private address is one the query reads.
+    for resource in resources:
+        if _values_under(resource.get("metadata"), ("private_ip", "private_ips", "ip_addresses")):
+            assert resource["resource_type"] in ADDRESS_HOLDER_TYPES, resource["resource_type"]
+
+
+def test_a_network_interface_of_its_own_holds_its_private_addresses():
+    found = held_addresses(
+        "network_interface",
+        {
+            "mac": "00-00-5E-00-53-E1",
+            "private_ips": ["192.0.2.9", "2001:db8::9", "fe80::9", "192.0.2.16/28", "not an address"],
+            "public_ips": ["203.0.113.9"],
+        },
+    )
+    assert found == {
+        ipaddress.ip_address("192.0.2.9"): "00:00:5e:00:53:e1",
+        ipaddress.ip_address("2001:db8::9"): "00:00:5e:00:53:e1",
+    }
+    # An instance's primary address takes its interface's MAC.
+    assert held_addresses(
+        "INSTANCE", {"private_ip": "192.0.2.9", "interfaces": [{"mac": _mac("e2"), "private_ips": ["192.0.2.9"]}]}
+    ) == {ipaddress.ip_address("192.0.2.9"): _mac("e2")}
+    # A type that holds no address, or no metadata: nothing.
+    assert held_addresses("subnet", {"private_ip": "192.0.2.9"}) == {}
+    assert held_addresses("vm", None) == {}

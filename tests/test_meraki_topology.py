@@ -13,16 +13,18 @@ Covers the whole pipeline with no network access:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx
 import netcontrol.app as app_module
 import pytest
 import routes.database as db_module
 from netcontrol.integrations.meraki.client import MerakiApiError, MerakiClient, pacer_for_org, validate_base_url
-from netcontrol.integrations.meraki.clients import client_records
+from netcontrol.integrations.meraki.clients import client_records, search_entry
 from netcontrol.integrations.meraki.collector import collect_organization, sanitize_options, scrub_secrets
 from netcontrol.integrations.meraki.enrich import enrich_snapshot, load_inventory_index, show_commands_for
 from netcontrol.integrations.meraki.forwarding import UPLINK_NAT_MODE, appliance_block, meraki_addresses
@@ -39,6 +41,8 @@ from netcontrol.integrations.meraki.unified import (
     node_details,
     search_index,
 )
+
+import pg_raw
 
 # ── Client ───────────────────────────────────────────────────────────────────
 
@@ -397,6 +401,72 @@ def test_client_records_normalize_and_deduplicate():
     # No usable time from Meraki: the collection time stands in.
     assert wireless["vlan"] == 0 and len(wireless["last_seen"]) == 19 and wireless["last_seen"] > "2026-01-02"
     assert client_records({}) == []
+
+
+def _one_client(**client) -> dict:
+    """The record ``client_records`` makes of one client of network N1."""
+    (record,) = client_records({"networks_detail": {"N1": {"clients": [{"mac": "aa:bb:cc:00:00:03", **client}]}}})
+    return record
+
+
+def test_client_records_keep_the_global_ipv6_address_only():
+    # Meraki's ip6, in canonical text; ip6Local (link-local) is never stored.
+    dual = _one_client(ip="192.0.2.15", ip6="2001:DB8:0:0:0:0:0:15", ip6Local="fe80::aabb:ccff:fe00:3")
+    assert (dual["ip_address"], dual["ip6_address"]) == ("192.0.2.15", "2001:db8::15")
+    assert search_entry(dual)["ip6_address"] == "2001:db8::15"
+    only_v6 = _one_client(ip=None, ip6="2001:db8::16")
+    assert (only_v6["ip_address"], only_v6["ip6_address"]) == ("", "2001:db8::16")
+    # No global IPv6 address: none stored.
+    for not_global in (None, "", "fe80::1", "fe80::1%eth0", "::", "192.0.2.15", "not an address"):
+        assert _one_client(ip6=not_global, ip6Local="fe80::2")["ip6_address"] == "", not_global
+    assert search_entry({})["ip6_address"] == ""
+
+
+@pytest.mark.asyncio
+async def test_stored_clients_keep_their_ipv6_address_and_are_found_by_it():
+    await db_module.init_db()
+    org = await db_module.create_meraki_org("Example Dual Stack", org_id="example-dual-stack")
+
+    async def collect(last_seen: str, **client) -> dict:
+        seen = {"mac": "aa:bb:cc:00:00:04", "description": "cam-04", "lastSeen": last_seen, **client}
+        assert await db_module.upsert_meraki_clients(
+            org["id"], client_records({"networks_detail": {"N1": {"clients": [seen]}}})
+        )
+        (row,) = await db_module.search_meraki_clients("cam-04")
+        return row
+
+    row = await collect("2026-01-01T00:00:00Z", ip="192.0.2.40", ip6="2001:db8::40")
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.40", "2001:db8::40")
+    # A collection that saw no IPv6 address keeps the stored one, as for IPv4.
+    row = await collect("2026-01-02T00:00:00Z", ip="192.0.2.41", ip6=None)
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.41", "2001:db8::40")
+    # A new one replaces it.
+    row = await collect("2026-01-03T00:00:00Z", ip6="2001:db8::41")
+    assert (row["ip_address"], row["ip6_address"]) == ("192.0.2.41", "2001:db8::41")
+    # Found by its IPv6 address, in any spelling, or by a part of it.
+    for query in ("2001:db8::41", "2001:DB8:0:0:0:0:0:41", "db8::4"):
+        assert [r["mac_address"] for r in await db_module.search_meraki_clients(query)] == ["aa:bb:cc:00:00:04"]
+    assert await db_module.search_meraki_clients("2001:db8::40") == []
+
+
+@pytest.mark.asyncio
+async def test_migration_0188_is_idempotent():
+    import importlib
+
+    migration = importlib.import_module("routes.migrations.0188_meraki_client_ip6")
+    await db_module.init_db()
+    conn = await db_module.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)
+        cursor = await conn.execute(
+            """SELECT column_name FROM information_schema.columns
+               WHERE table_name = 'meraki_clients' AND column_name = 'ip6_address'"""
+        )
+        assert len(await cursor.fetchall()) == 1
+    finally:
+        await conn.close()
+    assert migration.VERSION == 188
 
 
 def test_empty_organization_builds_an_empty_snapshot():
@@ -1315,7 +1385,12 @@ def test_api_meraki_clients_join_mac_tracking(api):
     hit = hits[0]
     assert hit["source"] == "meraki" and hit["host_id"] is None and hit["org_ref"] == org_ref
     assert hit["mac_address"] == "3c:22:fb:01:01:02" and hit["vlan"] == 20 and hit["port_name"] == "2"
-    assert hit["hostname"] and hit["entry_type"] == "wired" and hit["last_seen"] == "2026-01-01 00:00:00"
+    assert hit["hostname"] and hit["entry_type"] == "wired"
+    # The demo build stamps its clients with the time of the build, so they
+    # are fresh: IPAM counts their addresses as seen.
+    seen_at = datetime.strptime(hit["last_seen"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
+    assert timedelta(0) <= datetime.now(UTC) - seen_at < timedelta(minutes=5)
+    assert api.get(f"/api/ipam/address/{hit['ip_address']}").json()["seen"]["seen_via"] == ["meraki"]
     on_map = {
         (n["meraki"]["org_ref"], n["meraki"]["node_id"])
         for n in api.get("/api/topology").json()["nodes"]
@@ -1324,6 +1399,12 @@ def test_api_meraki_clients_join_mac_tracking(api):
     assert (hit["org_ref"], hit["node_id"]) in on_map
     # IP and client name match too; wireless clients carry their SSID.
     assert any(h["mac_address"] == hit["mac_address"] for h in _mac_search(api, hit["ip_address"]))
+    # A laptop is dual stack: any spelling of its IPv6 address finds it. The
+    # phone has none, and no link-local address is kept.
+    (laptop,) = _mac_search(api, "2001:DB8:1:10:0:0:0:61")
+    assert (laptop["mac_address"], laptop["ip_address"]) == ("3c:22:fb:01:01:01", "10.1.10.61")
+    assert (laptop["ip6_address"], hit["ip6_address"]) == ("2001:db8:1:10::61", "")
+    assert _mac_search(api, "fe80::3e22") == []
     guest = _mac_search(api, "GUEST-1-1")
     assert [(g["ssid"], g["entry_type"]) for g in guest] == [("Guest", "wireless")]
     assert _mac_search(api, "zz-no-such-client") == []
@@ -1332,7 +1413,10 @@ def test_api_meraki_clients_join_mac_tracking(api):
     assert api.post("/api/sources/sample").json()["clients_tracked"] == tracked
     assert api.get("/api/mac-tracking/stats").json()["meraki_clients"] == tracked
 
-    # Clients outlive their snapshot but not their organization.
+    # Clients outlive their snapshot but not their organization: the cleanup
+    # keeps the fresh ones and removes those not seen for its days.
+    assert api.post("/api/mac-tracking/cleanup", params={"days": 1}).json()["removed"] == 0
+    _age_meraki_clients(3)
     assert api.post("/api/mac-tracking/cleanup", params={"days": 1}).json()["removed"] == tracked
     assert api.post("/api/sources/sample").json()["clients_tracked"] == tracked
     assert api.delete(f"/api/sources/{org_ref}").status_code == 200
@@ -1341,6 +1425,25 @@ def test_api_meraki_clients_join_mac_tracking(api):
 
 def _mac_search(api, query: str) -> list[dict]:
     return api.get("/api/mac-tracking/search", params={"query": query}).json()
+
+
+def _age_meraki_clients(days: int) -> None:
+    """Move the ``last_seen`` of every stored Meraki client ``days`` days back."""
+    stamp = (datetime.now(UTC) - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+    asyncio.run(pg_raw.execute("UPDATE meraki_clients SET last_seen = $1", stamp))
+
+
+def test_sample_clients_are_last_seen_at_the_build_time():
+    def last_seen(raw: dict) -> set[str]:
+        return {c["lastSeen"] for detail in raw["networks_detail"].values() for c in detail.get("clients") or []}
+
+    # Without a time the payload is the same on every call.
+    assert last_seen(build_sample_raw()) == {"2026-01-01T00:00:00Z"}
+    assert build_sample_raw() == build_sample_raw()
+    built_at = datetime(2026, 3, 4, 5, 6, 7, tzinfo=timezone(timedelta(hours=2)))
+    raw = build_sample_raw(now=built_at)
+    assert last_seen(raw) == {"2026-03-04T03:06:07Z"}
+    assert {record["last_seen"] for record in client_records(raw)} == {"2026-03-04 03:06:07"}
 
 
 def test_api_meraki_neighbor_collapses_into_inventory_host(api):

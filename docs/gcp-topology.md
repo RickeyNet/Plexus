@@ -208,6 +208,13 @@ all subnets of the network (a vMX or a Cato vSocket there) sits in it (see
 under its primary range, under each secondary range (the pod and service
 ranges of a GKE cluster) and under its IPv6 range (`ipv6_cidr` in the
 subnet's `metadata`), so the next free subnet never lies in one of them.
+IPAM counts the internal addresses of the instances' network interfaces,
+internal load balancers, Private Service Connect endpoints, Cloud SQL and
+Memorystore instances as addresses in use in their subnets ("Seen 2h ago
+(GCP instance db-01)"), for 7 days after the discovery that last found
+them. An instance's alias IP ranges, external addresses and the addresses
+Google keeps in each subnet are not counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
 
 A Cloud Router lists its interfaces, BGP sessions (peer, ASN, state) and
 learned routes; an HA VPN gateway and an external VPN gateway list their

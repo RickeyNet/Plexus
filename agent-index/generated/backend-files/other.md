@@ -8,6 +8,10 @@ Playbooks, tools, scripts, examples. One line per tracked Python file outside `t
 
 - `drive.py`: Drive a running Plexus in a headless Edge or Chrome, as a user would, and keep the evidence.
 
+## .claude/skills/verify-plexus/features/
+
+- `monitoring-drilldown-seed.py`: Seed of monitoring-drilldown.md, through the API as the dev admin.
+
 ## examples/plexus_plugin_example/plexus_plugin_example/
 
 - `__init__.py`: Example Plexus plugin: a spare-parts list.

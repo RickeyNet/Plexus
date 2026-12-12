@@ -59,8 +59,9 @@ every collection of that source, as the ARP table of its inventory host
 
 IPAM reads these tables too: an address in an ARP or NDP table in the last
 7 days counts as in use in its subnet, and the subnet drill-down shows the
-switch port its MAC address was last learned on. So does an address a
-Meraki client listed here had in the last 7 days (in the global table). See
+switch port its MAC address was last learned on. So do the IPv4 and IPv6
+addresses a Meraki client listed here had in the last 7 days (in the global
+table). See
 [Addresses seen on the network](ipam.md#addresses-seen-on-the-network).
 
 ### Search for a device
@@ -69,7 +70,9 @@ Meraki client listed here had in the last 7 days (in the global table). See
 2. Type a MAC address, an IP address, a port name, or a Meraki client name
    in the search box. MAC addresses match in any format: with `:`, `-`, `.`
    or no separator. Part of a value also matches, for example the first 6
-   hex digits of a MAC address.
+   hex digits of a MAC address. A Meraki client's IPv6 address finds it
+   too, a whole one in any spelling; its row shows the client's IPv4
+   address.
 3. Select **Search**. Select **Clear** to go back to the full list.
 
 With no search, the list shows the most recently seen entries.

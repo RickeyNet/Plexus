@@ -572,7 +572,15 @@ software tracker (the version is shown in the service's table), and the on-premi
 Direct Connect (a Direct Connect is the edge of the map). The subnets also
 appear in IPAM's cloud CIDR view, where each VPC's range is checked against
 the ranges of every Meraki, Cato and Cisco FMC site under **Overlapping
-Ranges** (see the [Meraki guide](meraki-topology.md#ipam)).
+Ranges** (see the [Meraki guide](meraki-topology.md#ipam)). IPAM counts
+the private addresses of the instances, their network interfaces, NAT
+gateways, load balancers, VPC endpoints and the managed services' endpoints
+that report an address (EFS, FSx, MSK, Redshift; RDS, ElastiCache and
+OpenSearch report DNS names only) as
+addresses in use in those subnets ("Seen 2h ago (AWS instance web-01)"),
+for 7 days after the discovery that last found them; public and Elastic IP
+addresses are not counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
 
 **Secondary CIDR blocks.** A VPC can hold more than one IPv4 range.
 Discovery keeps every associated block of a VPC, the primary one first, as

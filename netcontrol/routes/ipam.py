@@ -500,9 +500,11 @@ async def ipam_address_context_api(
 
     ``interfaces``: the device interfaces that carry the address (of that VRF
     when `vrf` is provided). ``seen``: when the address was last seen live
-    (an ARP or NDP table, a DHCP lease, a Meraki client; ``None``: not in the last
-    ``seen_window_days`` days), with its MAC address and switch port for a
-    caller who has MAC Tracking.
+    (an ARP or NDP table, a DHCP lease, a Meraki client, a cloud resource
+    that holds it; ``None``: not in the last ``seen_window_days`` days),
+    with the holder its lease or cloud resource names (``lease``,
+    ``cloud``) and, for a caller who has MAC Tracking, its MAC address and
+    switch port.
     """
     try:
         addr = ipaddress.ip_address(ip)
@@ -579,7 +581,8 @@ async def ipam_subnet_detail_api(
     ``custom_fields`` of the prefix (``subnet`` in ``vrf``) and the device
     ``interfaces`` of that VRF whose address is inside it (at most
     ``SUBNET_INTERFACES_LIMIT``). Each address row says when it was last
-    seen live; its MAC address and switch port only for a caller who has
+    seen live and the holder its lease or cloud resource names (``lease``,
+    ``cloud``); its MAC address and switch port only for a caller who has
     MAC Tracking (``mac_visible``). ``cloud_resources``: the cloud networks
     and subnets that hold the range (``include_cloud``; never for a scoped
     caller or in a named VRF)."""

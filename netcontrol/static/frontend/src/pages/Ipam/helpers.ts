@@ -11,7 +11,7 @@ import type {
   IpamReachCounts,
   IpamSubnet,
 } from '@/api/ipam';
-import { cloudProviderTerms } from '@/lib/cloudProviderTerms';
+import { cloudProviderTerms, cloudResourceWords } from '@/lib/cloudProviderTerms';
 import { type CustomDataFilterValue, isEmptyFilter, matchesCustomData } from '@/lib/customData';
 import { formatRelativeTime } from '@/lib/datetime';
 import { formatCount, joinNames } from '@/lib/formatCount';
@@ -48,11 +48,14 @@ function onlySeenBy(via: string[]): string {
  * was seen on: "On branch-ms-01 port 5", "On office-ap SSID Example-Guest")
  * are only there for a caller with MAC Tracking. A lease of a
  * topology collection names its holder ("Seen 2h ago (Cato remote user
- * alex@example.com)"); otherwise "(DHCP lease)" or "(Meraki client)" says
- * what saw the address when nothing else did. */
+ * alex@example.com)"), else the cloud resource that holds the address
+ * does ("Seen 2h ago (AWS instance web-01)", "(Azure VM app-01)");
+ * otherwise "(DHCP lease)" or "(Meraki client)" says what saw the address
+ * when nothing else did. */
 export function addressSighting(item: IpamAllocation, now: number = Date.now()): string | null {
   if (!item.last_seen) return null;
-  const holder = leaseHolderLabel(item.lease) ?? onlySeenBy(item.seen_via ?? []);
+  const cloud = item.cloud ? cloudResourceWords(item.cloud.provider, item.cloud.resource_type, item.cloud.name) : null;
+  const holder = leaseHolderLabel(item.lease) ?? cloud ?? onlySeenBy(item.seen_via ?? []);
   const how = holder ? ` (${holder})` : '';
   const parts = [`Seen ${formatRelativeTime(item.last_seen, now)}${how}`];
   if (item.mac_address) parts.push(`MAC ${item.mac_address}`);
@@ -304,16 +307,12 @@ export function providerLabel(provider: string | undefined): string {
   }
 }
 
-const CLOUD_RESOURCE_TYPES: Record<string, string> = { vpc: 'VPC', vnet: 'VNet', subnet: 'subnet' };
-
 /**
  * A cloud network or subnet that holds a range, as the subnet drill-down
  * names it: "AWS VPC prod-core-vpc (Example Account)".
  */
 export function cloudResourceLabel(item: IpamCloudResource): string {
-  const type = (item.resource_type ?? '').toLowerCase();
-  const words = [providerLabel(item.provider) || 'Cloud', CLOUD_RESOURCE_TYPES[type] ?? type, item.name];
-  const label = words.filter(Boolean).join(' ');
+  const label = cloudResourceWords(item.provider, item.resource_type, item.name);
   return item.account_name ? `${label} (${item.account_name})` : label;
 }
 

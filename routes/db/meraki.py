@@ -6,6 +6,7 @@ keeps its full public surface.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -422,6 +423,7 @@ _CLIENT_FIELDS = (
     "network_name",
     "mac_address",
     "ip_address",
+    "ip6_address",
     "vlan",
     "device_serial",
     "device_name",
@@ -440,7 +442,9 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
 
     One row per (organization, network, MAC): a client seen again has its
     location and ``last_seen`` refreshed while ``first_seen`` is kept, and a
-    client missing from this collection is left as it was.
+    client missing from this collection is left as it was. A new address
+    (``ip_address``, ``ip6_address``) or description replaces the stored
+    one; an empty one keeps it.
     """
     if not clients:
         return 0
@@ -457,6 +461,10 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
                  ip_address = CASE
                      WHEN excluded.ip_address <> '' THEN excluded.ip_address
                      ELSE meraki_clients.ip_address
+                 END,
+                 ip6_address = CASE
+                     WHEN excluded.ip6_address <> '' THEN excluded.ip6_address
+                     ELSE meraki_clients.ip6_address
                  END,
                  description = CASE
                      WHEN excluded.description <> '' THEN excluded.description
@@ -478,8 +486,9 @@ async def upsert_meraki_clients(org_ref: int, clients: list[dict]) -> int:
 
 
 async def search_meraki_clients(query: str, limit: int = 100) -> list[dict]:
-    """Clients matching a MAC (any format), IP, port, client name or device
-    name. A blank query returns the most recently seen clients."""
+    """Clients matching a MAC (any format), IP, IPv6 address (any spelling
+    of a whole one: ``ip6_address`` is canonical text), port, client name or
+    device name. A blank query returns the most recently seen clients."""
     raw = query.strip()
     where = ""
     params: list = []
@@ -491,12 +500,17 @@ async def search_meraki_clients(query: str, limit: int = 100) -> list[dict]:
             mac_clause, mac_pattern = "REPLACE(c.mac_address, ':', '') LIKE ?", f"%{normalized}%"
         else:
             mac_clause, mac_pattern = "c.mac_address LIKE ?", pattern
+        try:
+            ip6_pattern = f"%{ipaddress.IPv6Address(raw)}%"
+        except ValueError:
+            ip6_pattern = pattern
         where = f"""WHERE {mac_clause}
                        OR c.ip_address LIKE ?
+                       OR c.ip6_address LIKE ?
                        OR LOWER(c.port_name) LIKE ?
                        OR LOWER(c.description) LIKE ?
                        OR LOWER(c.device_name) LIKE ?"""
-        params = [mac_pattern, pattern, pattern, pattern, pattern]
+        params = [mac_pattern, pattern, ip6_pattern, pattern, pattern, pattern]
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(

@@ -291,8 +291,8 @@ Select **Drilldown** on a row. The **Subnet Drilldown** panel on the right
 shows that subnet in the row's VRF. The list has the same range once per
 VRF, and each drill-down lists only the inventory hosts, local and external
 allocations, device interface addresses and ARP sightings of its VRF; a
-DHCP lease and a Meraki client have no VRF and show only in the drill-down
-without a VRF (the global table). Reserved ranges have no VRF: a range reserved in the
+DHCP lease, a Meraki client and a cloud resource have no VRF and show only
+in the drill-down without a VRF (the global table). Reserved ranges have no VRF: a range reserved in the
 subnet holds its addresses in every VRF's drill-down.
 
 - The VRF under the subnet ("VRF blue", or "No VRF"), the usable address
@@ -314,13 +314,18 @@ subnet holds its addresses in every VRF's drill-down.
   "Seen 2h ago · MAC 00:00:5e:00:53:04 · On access-sw-01 Gi1/0/4 (VLAN 10)":
   when it was last seen, "(DHCP lease)" when only a lease reported it,
   "(Meraki client)" when only a Meraki collection's client list had it,
-  and, for users who also have the `mac-tracking` feature, its MAC address
-  and the switch port that MAC was last learned on. When no inventory
+  the cloud resource that holds it when a cloud discovery found one
+  ("Seen 2h ago (AWS instance web-01)", "(Azure VM app-01)", "(GCP
+  instance db-01)", "(AWS network interface eni-0abc)"), and, for users
+  who also have the `mac-tracking` feature, its MAC address and the switch
+  port that MAC was last learned on. When no inventory
   switch learned the MAC, an address a Meraki client list had names the
   Meraki device and port Meraki last saw the client on instead: "On
   branch-ms-01 port 5 (VLAN 10)", or "On office-ap SSID Example-Guest" for
-  a wireless client. A row only seen on the network is named by its DHCP
-  lease, else by the name the Meraki client reports. An address a topology
+  a wireless client. A cloud resource gives no port; its MAC is the cloud
+  interface's when nothing else saw the address. A row only seen on the
+  network is named by its DHCP lease, else by the name the Meraki client
+  reports, else by the cloud resource that holds it. An address a topology
   collection reported names its holder instead, such as
   "Seen 2h ago (Cato remote user alex@example.com)", "(Appgate SDP remote
   user dana.reyes)", "(Cato known host)", "(Cato static host)" or
@@ -449,8 +454,9 @@ allocation addresses outside the reserved ranges.
 
 An address is **seen** when, in the last 7 days, an inventory device's ARP
 table had it (or, for IPv6, its NDP table: OPNsense collections read both),
-a DHCP server reported a lease that holds it, or Meraki last saw a client
-with it. A lease that is free,
+a DHCP server reported a lease that holds it, Meraki last saw a client
+with it, or a cloud discovery found a cloud resource that holds it. A lease
+that is free,
 expired, released or a failover peer's backup holds nothing. The ARP tables
 come from MAC tracking collections (IPv4) and OPNsense collections (ARP and
 NDP), the leases from the [DHCP servers](#dhcp-servers) sync and from the
@@ -475,19 +481,47 @@ seen.
 
 Meraki clients: every Meraki collection with the **Clients (MAC / IP)**
 option (on by default) stores the clients Meraki saw in each network (MAC,
-IP, VLAN, switchport or SSID, the client's name and the Meraki device it
-was last seen on; see [MAC addresses](meraki-topology.md#mac-addresses)).
-A client with an address counts as seen for 7 days after the time Meraki
-last saw it, whatever its status, so a Meraki VLAN's subnet counts the
-addresses its clients use even when no inventory device's ARP table holds
-them. The same address in several Meraki networks or organizations (reused
-private ranges) is one seen address; the client Meraki saw last names it.
-Plexus stores only a client's IPv4 address, so the IPv6 addresses of
-Meraki clients are not seen yet.
+IPv4 address, global IPv6 address, VLAN, switchport or SSID, the client's
+name and the Meraki device it was last seen on; see
+[MAC addresses](meraki-topology.md#mac-addresses)). A client's addresses
+count as seen for 7 days after the time Meraki last saw it, whatever its
+status, so a Meraki VLAN's subnet counts the addresses its clients use even
+when no inventory device's ARP table holds them. A dual-stack client's IPv4
+and IPv6 addresses are two seen addresses, each in its own subnet, with the
+same name, MAC and device; a client with only an IPv6 address counts too.
+Its link-local address is not stored, and Meraki reports one IPv6 address
+per client, so its other ones (temporary privacy addresses, for example)
+are not seen. The same address in several Meraki
+networks or organizations (reused private ranges) is one seen address; the
+client Meraki saw last names it. An address an ARP or NDP table and a
+Meraki client both had, in any spelling (`2001:db8::10` and
+`2001:DB8:0:0:0:0:0:10`), is one seen address too.
+
+Cloud resources: every AWS, Azure and GCP account discovery stores the
+resources it found (see [Cloud Visibility](cloud-visibility.md)). The
+private addresses of the ones that hold an address count as seen for 7 days
+after the discovery that last found them, whatever their state (a stopped
+instance keeps its private address): an instance's or VM's addresses and
+those of each of its network interfaces, a network interface of its own,
+a NAT gateway, an Azure Firewall, a load balancer, a VPC or private
+endpoint, and the private endpoints of a managed service that reports
+an address (an EFS or FSx file system, an MSK or Redshift cluster, a
+Cloud SQL or Memorystore instance, an Azure application gateway, a GCP
+Private Service Connect endpoint...); a service that reports only a DNS
+name (RDS, ElastiCache, OpenSearch) adds none. So a
+cloud subnet's in-use count and its [fill alerts](#fill-alerts)
+follow the addresses its resources use. Never counted: a public address, a
+range (a GCP alias IP range), a subnet's gateway or the addresses the
+provider keeps for itself, an on-premises peer's address, and an IPv6
+link-local address. The same address in several accounts (reused private
+ranges) is one seen address; the resource discovered last names it. An
+address an ARP table and a cloud resource both had is one seen address,
+named by the resource, with the ARP table's MAC.
 
 A seen address counts in the most specific subnet that holds it, in the VRF
-of the ARP table that had it, as an inventory host does. A lease and a
-Meraki client have no VRF and count in the global table. An address no
+of the ARP table that had it, as an inventory host does. A lease, a
+Meraki client and a cloud resource have no VRF and count in the global
+table, whether or not the list shows the cloud subnets. An address no
 subnet holds (an IPv6 link-local address, for example) is not counted.
 
 A seen address is **unrecorded** when no inventory host, device interface
@@ -495,7 +529,7 @@ or IPAM allocation has it and no reserved range holds it: a device that is
 on the network but not in any record.
 
 Users limited to some inventory groups see the addresses their groups'
-devices saw, and no DHCP lease or Meraki client.
+devices saw, and no DHCP lease, Meraki client or cloud resource.
 
 The tiles at the top of the page. Click one to go to what it counts:
 
@@ -979,14 +1013,15 @@ findings, `vpn_overlap_count` and `shadowed_overlap_count` those kinds, and
 (`/api/ipam/subnets/{subnet}`) reads one VRF, `vrf` (left out or empty: the
 global table), and answers it as `vrf_name`: the inventory hosts,
 allocations, device `interfaces`, ARP sightings and `prefixes` of that VRF,
-DHCP leases and Meraki clients only in the global table, and the subnet's reserved ranges
+DHCP leases, Meraki clients and cloud resources only in the global table, and the subnet's reserved ranges
 (they have no VRF); its summary counts what the overview row of the same
 subnet and VRF counts. A scoped user reads the VRF's subnet only when their
 overview lists it. `cloud_resources` names the cloud networks and subnets
 that hold exactly the range (`provider`, `resource_type` `vpc`, `vnet` or
 `subnet`, `name`, `account_name`); it is empty in a named VRF, with
 `include_cloud=false` and for a scoped user. The drill-down's address rows carry `last_seen`,
-`seen_via` (`arp`, `dhcp`, `meraki`), `mac_address` and `location` (`host_id`,
+`seen_via` (`arp`, `dhcp`, `meraki`, `cloud`), `mac_address` (else the
+cloud interface's) and `location` (`host_id`,
 `hostname`, `port_name`, `vlan`; for a Meraki client's device `host_id` is
 null, `hostname` the device and `port_name` its switchport or "SSID <name>";
 MAC and location only when `mac_visible` is true), and
@@ -994,9 +1029,15 @@ MAC and location only when `mac_visible` is true), and
 lease): `provider` and `server_name` of its DHCP server, `client_id` (the
 user of a remote access lease) and `source` (`remote_user`,
 `static_ip_allocation`, `known_host` or `static_host` for an address a
-topology collection reported; empty for a lease a DHCP server handed out).
-`/api/ipam/address/{ip}` answers `seen` for the address, with
-`dhcp_hostname` (its lease's) and `client_name` (its Meraki client's). Host and
+topology collection reported; empty for a lease a DHCP server handed out),
+and `cloud`, the cloud resource that holds the address, the one discovered
+last (null without one): `provider` (`aws`, `azure`, `gcp`),
+`resource_type` (`instance`, `vm`, `network_interface`, `nat_gateway`,
+`load_balancer`...), `name` and `account_name`; a seen row without a lease
+or a Meraki client takes its `hostname` from it.
+`/api/ipam/address/{ip}` answers `seen` for the address (`cloud` too), with
+`dhcp_hostname` (its lease's) and `client_name` (its Meraki client's, for
+its IPv4 or its IPv6 address). Host and
 allocation rows also carry `vrf_name`, the VRF their address history is
 kept under (the drill-down's). A local allocation is added in `vrf_name`
 (empty or left out: the global table; 200 characters at most), its address
@@ -1113,7 +1154,7 @@ inventory host, an allocation, a reserved range or another pending
 allocation holds it, or when it was seen on the network in the last 7 days
 (see [Addresses seen on the network](#addresses-seen-on-the-network)). With
 a `vrf_name`, the hosts, pending allocations and ARP rows of other VRFs do
-not count, nor does a DHCP lease or a Meraki client (they have no VRF); an allocation with no VRF
+not count, nor does a DHCP lease, a Meraki client or a cloud resource (they have no VRF); an allocation with no VRF
 counts in every VRF. Confirm it with `POST /api/ipam/allocate/{id}/commit`
 (the allocation it makes is in the same VRF, and so is its address history)
 or give it back with `POST /api/ipam/allocate/{id}/release`. A full subnet

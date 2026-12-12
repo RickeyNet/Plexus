@@ -36,7 +36,7 @@ export interface IpamSummary {
   shared_local_count?: number;
   /** Site ranges inside a VPC or VNet that are not findings (`cloud_ranges`). */
   cloud_range_count?: number;
-  /** The days an address counts as seen after an ARP, NDP, DHCP lease or Meraki client sighting. */
+  /** The days an address counts as seen after an ARP, NDP, DHCP lease or Meraki client sighting, or a cloud discovery that found it held. */
   seen_window_days?: number;
   /** Addresses seen live in the subnets listed. */
   seen_address_count?: number;
@@ -52,7 +52,7 @@ export interface IpamSubnet {
   available_address_count?: number;
   /** Distinct inventory host addresses in the subnet. */
   allocated_address_count?: number;
-  /** Addresses seen live (ARP, NDP, a DHCP lease, a Meraki client) in the last seen_window_days days. */
+  /** Addresses seen live (ARP, NDP, a DHCP lease, a Meraki client, a cloud resource that holds it) in the last seen_window_days days. */
   seen_address_count?: number;
   /** Seen, but no host, device interface or allocation has them and no reserved range holds them. */
   unrecorded_address_count?: number;
@@ -232,14 +232,16 @@ export interface IpamAllocation {
   tenant_name?: string | null;
   /** When the address was last seen live (null: not in the seen window). */
   last_seen?: string | null;
-  /** How it was seen: "arp" (ARP or NDP table), "dhcp" (a lease), "meraki" (a Meraki client). */
+  /** How it was seen: "arp" (ARP or NDP table), "dhcp" (a lease), "meraki" (a Meraki client), "cloud" (a cloud resource holds it). */
   seen_via?: string[];
-  /** The MAC address it was seen with (empty without MAC Tracking access). */
+  /** The MAC address it was seen with, else its cloud interface's (empty without MAC Tracking access). */
   mac_address?: string;
   /** The switch and access port the MAC was last learned on, else the Meraki device a Meraki client was seen on. */
   location?: IpamAddressLocation | null;
   /** Who the newest lease of the address names as its holder (null: no lease saw it). */
   lease?: IpamLeaseHolder | null;
+  /** The newest cloud resource that holds the address: an instance, a VM, a network interface... (null: none). */
+  cloud?: IpamCloudResource | null;
   /** The VRF of a host or allocation row ('' none): the key of its address history. Absent on seen rows. */
   vrf_name?: string;
 }
@@ -295,9 +297,12 @@ export interface IpamSubnetDetailSummary {
   seen_window_days?: number;
 }
 
+/** A cloud resource: a network or subnet that holds a range, or what holds a seen address. */
 export interface IpamCloudResource {
+  /** "aws", "azure", "gcp". */
   provider?: string;
   name?: string;
+  /** "vpc", "vnet", "subnet"; for an address "instance", "vm", "network_interface", "load_balancer"... */
   resource_type?: string;
   account_name?: string;
 }

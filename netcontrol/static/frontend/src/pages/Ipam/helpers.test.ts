@@ -586,4 +586,30 @@ describe('addressSighting', () => {
     expect(leaseHolderLabel(lease)).toBeNull();
     expect(leaseHolderLabel(null)).toBeNull();
   });
+
+  it('names the cloud resource that holds the address', () => {
+    const seen = { ip_address: '192.0.2.16', last_seen: '2026-07-07 10:00:00', seen_via: ['cloud'], mac_address: '' };
+    const aws = { provider: 'aws', resource_type: 'instance', name: 'web-01', account_name: 'Example AWS' };
+    expect(addressSighting({ ...seen, cloud: aws }, now)).toBe('Seen 2h ago (AWS instance web-01)');
+    expect(addressSighting({ ...seen, cloud: { ...aws, provider: 'azure', resource_type: 'vm', name: 'app-01' } }, now)).toBe(
+      'Seen 2h ago (Azure VM app-01)',
+    );
+    expect(addressSighting({ ...seen, cloud: { ...aws, provider: 'gcp', name: 'db-01' } }, now)).toBe(
+      'Seen 2h ago (GCP instance db-01)',
+    );
+    const eni = { ...aws, resource_type: 'network_interface', name: 'eni-0abc' };
+    expect(addressSighting({ ...seen, cloud: eni }, now)).toBe('Seen 2h ago (AWS network interface eni-0abc)');
+    // Another type reads as the provider names it.
+    const msk = { ...aws, resource_type: 'msk_cluster', name: 'events-1' };
+    expect(addressSighting({ ...seen, cloud: msk }, now)).toBe('Seen 2h ago (AWS MSK cluster events-1)');
+    // Seen in an ARP table too: still named, with the ARP MAC.
+    expect(
+      addressSighting({ ...seen, seen_via: ['arp', 'cloud'], mac_address: '00:00:5e:00:53:d0', cloud: aws }, now),
+    ).toBe('Seen 2h ago (AWS instance web-01) · MAC 00:00:5e:00:53:d0');
+    // A lease that names its holder still wins.
+    const lease = { provider: 'cato', server_name: 'Example (Cato)', source: 'known_host', client_id: '' };
+    expect(addressSighting({ ...seen, seen_via: ['dhcp', 'cloud'], lease, cloud: aws }, now)).toBe(
+      'Seen 2h ago (Cato known host)',
+    );
+  });
 });

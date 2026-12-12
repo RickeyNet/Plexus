@@ -7,6 +7,7 @@ them straight from the raw collection (``networks_detail[...]["clients"]``).
 
 from __future__ import annotations
 
+import ipaddress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -46,6 +47,19 @@ def _text(raw: Any, limit: int = 200) -> str:
     return str(raw if raw is not None else "").strip()[:limit]
 
 
+def _global_ipv6(raw: Any) -> str:
+    """The canonical text of a client's IPv6 address (Meraki's ``ip6``), or
+    ``""`` when ``raw`` is none or one no subnet holds: link-local (Meraki's
+    ``ip6Local`` is one), unspecified, or with a zone."""
+    try:
+        addr = ipaddress.IPv6Address(str(raw or "").strip())
+    except ValueError:
+        return ""
+    if addr.is_link_local or addr.is_unspecified or addr.scope_id:
+        return ""
+    return str(addr)
+
+
 def search_entry(row: dict[str, Any]) -> dict[str, Any]:
     """A stored client in the shape of a MAC tracking search result.
 
@@ -61,6 +75,7 @@ def search_entry(row: dict[str, Any]) -> dict[str, Any]:
         "host_ip": "",
         "mac_address": row.get("mac_address") or "",
         "ip_address": row.get("ip_address") or "",
+        "ip6_address": row.get("ip6_address") or "",
         "vlan": row.get("vlan") or 0,
         "port_name": row.get("port_name") or "",
         "port_index": 0,
@@ -83,7 +98,9 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
 
     ``last_seen`` / ``first_seen`` are Meraki's own times when it reports
     them, else the time of the collection. A MAC listed twice in one network
-    keeps its most recent sighting.
+    keeps its most recent sighting. ``ip_address`` is Meraki's ``ip`` (IPv4)
+    and ``ip6_address`` its ``ip6``, the global IPv6 address
+    (``_global_ipv6``); the link-local ``ip6Local`` is not kept.
     """
     now = (collected_at or datetime.now(UTC)).astimezone(UTC).strftime(_STAMP_FORMAT)
     network_names = {n.get("id"): n.get("name") for n in raw.get("networks") or [] if isinstance(n, dict)}
@@ -102,6 +119,7 @@ def client_records(raw: dict[str, Any], collected_at: datetime | None = None) ->
                 "network_name": _text(network_names.get(net_id)),
                 "mac_address": mac,
                 "ip_address": _text(client.get("ip")),
+                "ip6_address": _global_ipv6(client.get("ip6")),
                 "vlan": _vlan(client.get("vlan")),
                 "device_serial": serial,
                 "device_name": _text(client.get("recentDeviceName") or device_names.get(serial)),

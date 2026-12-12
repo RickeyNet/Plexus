@@ -68,7 +68,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/opnsense_ids.py:read_state` uses `security_event_categories`, `security_event_watermark`
   - `netcontrol/routes/security_events.py:list_security_events_api` uses `list_security_events` · `GET /api/monitoring/security-events` ← `api/securityEvents.ts:useSecurityEvents` (used by `pages/Monitoring/SecurityTab.tsx`)
   - `netcontrol/routes/security_events.py:record_events` uses `insert_security_events`, `latest_alerting_security_events`, `trim_security_events`
-- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+23)
+- Candidate tests: `tests/test_opnsense_ids_alerts.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+24)
 
 ## `server_agents`
 

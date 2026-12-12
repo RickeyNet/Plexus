@@ -27,7 +27,7 @@ Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud p
 - `TrafficTab.tsx`: exports TrafficTab
 - `accountForm.ts`: What the cloud account form asks for, per provider.
 - `analytics.ts`: View filters and timeline shaping shared by the Flow and Traffic tabs.
-- `helpers.ts`: exports providerLabel, providerFullLabel, addProviderFromSearch, PullOutcome, pullOutcome, skippedNote, discoverOutcome, liveMissingDependencies, liveUnavailableReason, formatBytes (+15)
+- `helpers.ts`: exports providerLabel, providerFullLabel, addProviderFromSearch, PullOutcome, pullOutcome, skippedNote, discoverOutcome, liveMissingDependencies, liveUnavailableReason, formatBytes (+13)
 
 ## netcontrol/static/frontend/src/pages/Dcim/
 

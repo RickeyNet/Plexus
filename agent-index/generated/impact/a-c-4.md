@@ -4,6 +4,28 @@
 
 Tables from a to c (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `cloud_resources`
+
+- Created in: base schema, 0011_add_cloud_visibility_tables
+- Queries (15):
+  - `routes/db/cloud.py` (8): `get_cloud_account`, `get_cloud_connections`, `get_cloud_hybrid_links` (+5)
+  - `routes/db/ipam.py` (4): `_cloud_subnet_resources`, `_seen_addresses`, `_seen_details` (+1)
+  - `routes/db/virtualization.py`: `get_cloud_resource_ref`, `get_virtual_machine`, `list_virtual_machines`
+- Callers (35 in 10 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/routes/cloud_alert_feeds.py`: `cloud_sources`, `load_account`
+  - `netcontrol/routes/cloud_flow_pullers.py`: `pull_flow_logs_all_accounts`
+  - `netcontrol/routes/cloud_metric_pullers.py`: `pull_traffic_metrics_all_accounts`
+  - `netcontrol/routes/cloud_visibility.py` (15): `_discover_cloud_account`, `cloud_accounts_api`, `cloud_connections_api` (+12)
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/ipam_model.py`: `known_subnets`
+  - `netcontrol/routes/meraki_topology.py` (4): `_build_cloud_sample`, `_cloud_rows`, `_discovered_accounts` (+1)
+  - `netcontrol/routes/source_status.py`: `_cloud_sources`, `_read_cloud`
+  - `netcontrol/routes/virtualization.py` (7): `_cloud_link`, `_require_vm`, `_sync_account` (+4)
+- Routes (17): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+11)
+- Requested by (12): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useCloudPolicyEffective`, `api/cloud.ts:useCloudPolicyRules`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull` (+6)
+- Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_hot_handler_json_path.py`, `tests/test_virtualization.py`, `tests/test_cloud_visibility.py` (+13)
+
 ## `cloud_traffic_metric_sync_cursors`
 
 - Created in: base schema, 0016_add_cloud_traffic_metric_sync_cursors
@@ -139,28 +161,3 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 - Routes (5): `GET /api/compliance/results`, `DELETE /api/compliance/results/{result_id}`, `POST /api/compliance/scan`, `GET /api/compliance/summary`, `GET /api/reports/export/compliance`
 - Requested by (4): `api/compliance.ts:useComplianceScanResults`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useRunScan`, `api/deviceDetail.ts:useComplianceResults`
 - Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+8)
-
-## `computed_fields`
-
-- Created in: 0109_add_custom_data_everywhere
-- Queries (5):
-  - `routes/db/custom_fields.py`: `create_computed_field`, `delete_computed_field`, `get_computed_field`, `list_computed_fields`, `update_computed_field`
-- Callers (5):
-  - `netcontrol/routes/custom_fields.py:create_computed` uses `create_computed_field` · `POST /api/computed-fields` ← `api/customData.ts:useSaveComputedField` (used by `pages/Settings/ComputedRelationshipSections.tsx`)
-  - `netcontrol/routes/custom_fields.py:delete_computed` uses `delete_computed_field`, `get_computed_field` · `DELETE /api/computed-fields/{field_id}` ← `api/customData.ts:useDeleteComputedField` (used by `pages/Settings/ComputedRelationshipSections.tsx`)
-  - `netcontrol/routes/custom_fields.py:list_computed` uses `list_computed_fields` · `GET /api/computed-fields` ← `api/customData.ts:useComputedFields` (used by `components/ObjectDataPanel.tsx`, `pages/Settings/ComputedRelationshipSections.tsx`)
-  - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `list_computed_fields`
-  - `netcontrol/routes/custom_fields.py:update_computed` uses `get_computed_field`, `update_computed_field` · `PUT /api/computed-fields/{field_id}` ← `api/customData.ts:useSaveComputedField` (used by `pages/Settings/ComputedRelationshipSections.tsx`)
-- Candidate tests: `tests/test_custom_fields_everywhere.py`, `tests/test_graphql_models.py`
-
-## `config_backup_policies`
-
-- Created in: base schema
-- Queries (9):
-  - `routes/db/topology.py` (9): `_scoped_config_backup_summary`, `create_config_backup_policy`, `delete_config_backup_policy` (+6)
-- Callers (10 in 2 files):
-  - `netcontrol/routes/config_backups.py` (9): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+6)
-  - `netcontrol/routes/source_import.py`: `import_devices_api`
-- Routes (6): `GET /api/config-backups/policies`, `DELETE /api/config-backups/policies/{policy_id}`, `PUT /api/config-backups/policies/{policy_id}`, `POST /api/config-backups/policies/{policy_id}/run-now`, `GET /api/config-backups/summary`, `POST /api/sources/{org_ref}/import-devices`
-- Requested by (6): `api/configuration.ts:useConfigBackupPolicies`, `api/configuration.ts:useConfigBackupSummary`, `api/configuration.ts:useDeleteBackupPolicy`, `api/configuration.ts:useRunBackupPolicy`, `api/configuration.ts:useUpdateBackupPolicy`, `api/sourceImport.ts:useImportSourceDevices`
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_object_scope_config_api.py`, `tests/test_opnsense_topology.py`, `tests/test_config_backups_api.py`, `tests/test_credential_usage.py`, `tests/test_source_import.py` (+6)

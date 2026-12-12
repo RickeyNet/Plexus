@@ -157,6 +157,15 @@ Each stored discovery also mirrors the account's compute instances (AWS
 EC2, Azure VMs, GCP Compute Engine) as virtual machines under **Assets >
 Virtualization**; see [Virtualization](virtualization.md#cloud-instances-as-virtual-machines).
 
+IPAM counts the private addresses the discovered resources hold (an
+instance's or VM's, each of its network interfaces', a NAT gateway's, a
+load balancer's, a managed service's private endpoints) as
+[addresses seen on the network](ipam.md#addresses-seen-on-the-network) for
+7 days after the discovery that last found them, so a cloud subnet's in-use
+count and fill alerts follow what its resources use. The subnet drill-down
+names the holder: "Seen 2h ago (AWS instance web-01)". Public addresses
+are not counted.
+
 ## Rules worth knowing
 
 - **One entry per account.** One entry reads one AWS account, one Azure

@@ -18,6 +18,7 @@ live organization device list carries it; the floor plan reads copy it.
 from __future__ import annotations
 
 import math
+from datetime import UTC, datetime
 from typing import Any
 
 from netcontrol.floor_geometry import EARTH_RADIUS_M, pct_to_latlng
@@ -292,9 +293,23 @@ def _network_names(branches: int) -> list[str]:
     return ["HQ-DataCenter", "DR-DataCenter"] + [f"Branch-{c}" for c in _BRANCH_CITIES[:branches]]
 
 
-def build_sample_raw(branches: int = 10) -> dict[str, Any]:
-    """Two VPN hubs plus ``branches`` spoke sites."""
+def _client_seen(now: datetime | None) -> str:
+    """When Meraki last saw a sample client (``lastSeen``): ``now``, else the
+    fixed sample date."""
+    if now is None:
+        return SAMPLE_METRICS_END
+    return now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def build_sample_raw(branches: int = 10, *, now: datetime | None = None) -> dict[str, Any]:
+    """Two VPN hubs plus ``branches`` spoke sites.
+
+    ``now`` (an aware time) is when Meraki last saw the clients: the demo
+    build passes the time of the build, so its clients are fresh in MAC
+    tracking and count as seen in IPAM. Without it they keep the fixed
+    sample date and the payload is the same on every call."""
     branches = max(1, min(int(branches), len(_BRANCH_CITIES)))
+    client_seen = _client_seen(now)
     names = _network_names(branches)
     networks: list[dict] = []
     devices: list[dict] = []
@@ -572,12 +587,15 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
             {
                 "mac": f"3c:22:fb:{idx:02x}:{n:02x}:{c:02x}",
                 "ip": f"10.{idx}.{20 if c == 2 else 10}.{50 + n * 10 + c}",
+                # The laptops are dual stack; a phone has no IPv6 address.
+                "ip6": None if c == 2 else f"2001:db8:{idx}:10::{50 + n * 10 + c}",
+                "ip6Local": f"fe80::3e22:fbff:fe{idx:02x}:{n:02x}{c:02x}",
                 "vlan": 20 if c == 2 else 10,
                 "switchport": str(c),
                 "description": f"{'phone' if c == 2 else 'laptop'}-{idx}-{n}-{c}",
                 "manufacturer": "Cisco" if c == 2 else "Dell",
                 "status": "Online",
-                "lastSeen": "2026-01-01T00:00:00Z",
+                "lastSeen": client_seen,
                 "recentDeviceSerial": serial,
                 "recentDeviceName": f"{name}-SW{n}",
             }
@@ -592,7 +610,7 @@ def build_sample_raw(branches: int = 10) -> dict[str, Any]:
                 "manufacturer": "Apple",
                 "ssid": "Guest",
                 "status": "Online",
-                "lastSeen": "2026-01-01T00:00:00Z",
+                "lastSeen": client_seen,
                 "recentDeviceSerial": serial,
                 "recentDeviceName": f"{name}-AP{n}",
             }

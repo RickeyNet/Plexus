@@ -1919,7 +1919,9 @@ async def build_sample_topology_api(request: Request, provider: str = Query(defa
         org = await db.create_meraki_org(SAMPLE_ORG_NAME, org_id="sample", base_url=DEFAULT_BASE_URL, created_by=user)
     if not org:
         raise HTTPException(status_code=500, detail="Could not create the sample organization")
-    raw = build_sample_raw()
+    # Clients last seen at the time of the build: fresh in MAC tracking and
+    # seen in IPAM, as a live collection's are.
+    raw = build_sample_raw(now=datetime.now(UTC))
     snapshot = build_snapshot(raw)
     result = await _store_snapshot(org, snapshot, user=user, started=started)
     result["clients_tracked"] = await _track_clients(org, raw)

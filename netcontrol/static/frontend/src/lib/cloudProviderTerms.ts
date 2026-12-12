@@ -157,3 +157,110 @@ export function cloudTerms(provider?: string | null): CloudProviderTerms {
 export function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
+
+/** A snake_case name in title case: "private_link_service" reads "Private Link Service". */
+export function topologyLabel(value: unknown): string {
+  const normalized = String(value ?? '').trim();
+  if (!normalized) return '';
+  return normalized
+    .split('_')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  vnet: 'VNet',
+  subnet: 'Subnet',
+  vm: 'Virtual machine',
+  route_table: 'Route table',
+  route_entry: 'Route entry',
+  transit_gateway: 'Transit Gateway',
+  transit_gateway_route_table: 'Transit Gateway route table',
+  direct_connect: 'Direct Connect',
+  direct_connect_gateway: 'Direct Connect gateway',
+  internet_gateway: 'Internet gateway',
+  nat_gateway: 'NAT gateway',
+  vpn_gateway: 'Virtual private gateway',
+  vpn_connection: 'Site-to-site VPN',
+  customer_gateway: 'Customer gateway',
+  expressroute: 'ExpressRoute',
+  virtual_network_gateway: 'Virtual network gateway',
+  local_network_gateway: 'Local network gateway',
+  azure_firewall: 'Azure Firewall',
+  cloud_router: 'Cloud Router',
+  ha_vpn_gateway: 'HA VPN gateway',
+  vpn_tunnel: 'VPN tunnel',
+  security_group: 'Security group',
+  network_acl: 'Network ACL',
+  network_security_group: 'Network security group',
+  firewall_rule: 'Firewall rule',
+  firewall_policy: 'Firewall policy',
+  public_ip: 'Public IP',
+  network_interface: 'Network interface',
+  fsx_file_system: 'FSx file system',
+  fsx_storage_virtual_machine: 'FSx storage virtual machine',
+  rds_db_instance: 'RDS DB instance',
+  rds_db_cluster: 'RDS DB cluster',
+  rds_db_proxy: 'RDS proxy',
+  load_balancer: 'Load balancer',
+  vpc_endpoint: 'VPC endpoint',
+  efs_file_system: 'EFS file system',
+  elasticache_replication_group: 'ElastiCache replication group',
+  elasticache_cache_cluster: 'ElastiCache cluster',
+  elasticache_serverless_cache: 'ElastiCache serverless cache',
+  opensearch_domain: 'OpenSearch domain',
+  msk_cluster: 'MSK cluster',
+  redshift_cluster: 'Redshift cluster',
+  redshift_serverless_workgroup: 'Redshift Serverless workgroup',
+  psc_endpoint: 'Private Service Connect endpoint',
+  service_attachment: 'Service attachment',
+  collection_warning: 'Collection warning',
+};
+
+/** A resource type as the provider names it. */
+export function topologyResourceTypeLabel(t: string | undefined, provider?: string | null): string {
+  const n = String(t ?? '').toLowerCase();
+  const pk = String(provider ?? '').toLowerCase();
+  if (n === 'vpc') return pk === 'gcp' ? 'VPC network' : 'VPC';
+  if (n === 'instance') {
+    if (pk === 'aws' || pk === 'azure' || pk === 'gcp') return capitalize(cloudProviderTerms(pk).compute);
+    return 'Instance';
+  }
+  if (n === 'interconnect_attachment') return pk === 'gcp' ? 'Interconnect attachment' : 'Interconnect';
+  if (n === 'internet_gateway' && pk === 'gcp') return 'Default internet gateway';
+  return RESOURCE_TYPE_LABELS[n] ?? topologyLabel(n || t || 'resource');
+}
+
+/**
+ * The generic resource types in the short words a sentence uses ("AWS
+ * instance web-01"); every other type reads as the provider names it
+ * (`topologyResourceTypeLabel`).
+ */
+const RESOURCE_WORDS: Record<string, string> = {
+  vpc: 'VPC',
+  vnet: 'VNet',
+  subnet: 'subnet',
+  instance: 'instance',
+  vm: 'VM',
+  network_interface: 'network interface',
+  load_balancer: 'load balancer',
+  azure_firewall: 'Firewall',
+  private_endpoint: 'private endpoint',
+};
+
+/**
+ * A cloud resource in words: its provider, its type and its name, such as
+ * "AWS instance web-01", "Azure VM app-01", "GCP subnet db" or "AWS MSK
+ * cluster events" ("Cloud" when the provider is not known).
+ */
+export function cloudResourceWords(
+  provider: string | null | undefined,
+  resourceType: string | null | undefined,
+  name?: string | null,
+): string {
+  const type = String(resourceType ?? '').trim().toLowerCase();
+  const kind = type ? (RESOURCE_WORDS[type] ?? topologyResourceTypeLabel(type, provider)) : '';
+  const words = [cloudProviderTerms(provider).label || 'Cloud', kind, String(name ?? '').trim()];
+  return words.filter(Boolean).join(' ');
+}

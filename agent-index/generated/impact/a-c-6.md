@@ -4,6 +4,54 @@
 
 Tables from a to c (part 6 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `credentials`
+
+- Created in: base schema
+- Queries (14):
+  - `routes/db/credentials.py` (5): `clear_finished_job_credentials`, `create_credential`, `delete_credential` (+2)
+  - `routes/db/secrets_providers.py`: `delete_secrets_provider`, `get_secrets_provider`, `list_secrets_providers`
+  - `routes/db/git_sources.py`: `get_git_source`, `list_git_sources`
+  - `routes/db/sync.py`: `get_connection`, `list_connections`
+  - `routes/db/users.py`: `delete_user`, `delete_user_guarded`
+- Callers (44 in 13 files):
+  - `netcontrol/routes/credentials.py` (10): `_delete_with_usage`, `create_credential`, `create_service_credential` (+7)
+  - `netcontrol/routes/git_sources.py` (9): `_auth_for`, `_check_credential`, `delete_source` (+6)
+  - `netcontrol/routes/sync.py` (7): `_connection_values`, `_job_values`, `delete_connection` (+4)
+  - `netcontrol/routes/secrets_providers.py`: `_provider`, `delete_provider`, `list_providers`
+  - `netcontrol/sync/runner.py`: `connection_secret`, `execute_run`, `test_connection`
+  - `netcontrol/routes/admin.py`: `admin_create_user`, `admin_delete_user`
+  - (+7 files)
+- Routes (24): `POST /api/admin/users`, `DELETE /api/admin/users/{user_id}`, `POST /api/credentials`, `GET /api/credentials/secrets-providers`, `POST /api/credentials/service`, `DELETE /api/credentials/service/{cred_id}` (+18)
+- Requested by (20): `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/inventory.ts:useDiscoverySshDefaults`, `api/jobs.ts:useCreateCredential`, `api/jobs.ts:useCredentialUsage` (+14)
+- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+78)
+
+## `critical_interfaces`
+
+- Created in: base schema, 0152_interface_rules
+- Queries (2):
+  - `routes/db/critical_interfaces.py`: `list_critical_interfaces`, `replace_critical_interfaces`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:_load_critical_sets` uses `list_critical_interfaces`
+  - `netcontrol/routes/monitoring.py:put_critical_interfaces` uses `replace_critical_interfaces` · `PUT /api/monitoring/hosts/{host_id}/critical-interfaces` ← `api/monitoring.ts:useSetCriticalInterfaces` (used by `pages/DeviceDetail/InterfaceTab.tsx`)
+- Candidate tests: `tests/test_interface_rules.py`, `tests/test_topology_monitoring_overlay.py`
+
+## `custom_field_values`
+
+- Created in: 0083_add_custom_fields_and_tags
+- Queries (8):
+  - `routes/db/custom_fields.py` (7): `count_custom_field_values`, `delete_custom_field`, `find_object_keys` (+4)
+  - `routes/db/dynamic_groups.py`: `find_object_keys_with_field`
+- Callers (22 in 6 files):
+  - `netcontrol/bulk_import.py` (5): `Adapter.apply_custom`, `Adapter.load_custom`, `_extra_row_errors` (+2)
+  - `netcontrol/data_validation.py`: `custom_values`, `rule_fields`
+  - `netcontrol/dynamic_groups.py`: `_clean_custom_fields`, `_custom_field_keys`, `_tagged_keys`
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext.tagged_keys`
+  - `netcontrol/routes/custom_fields.py` (10): `_read_object`, `_save_object`, `attach_custom_data` (+7)
+  - `netcontrol/routes/ipam.py`: `export_ipam_subnets_api`
+- Routes (5): `POST /api/computed-fields/preview`, `GET /api/custom-fields`, `DELETE /api/custom-fields/{field_id}`, `PUT /api/custom-fields/{field_id}`, `GET /api/ipam/export`
+- Requested by (5): `api/customData.ts:useCustomFields`, `api/customData.ts:useDeleteCustomField`, `api/customData.ts:usePreviewComputedField`, `api/customData.ts:useUpdateCustomField`, `api/ipam.ts:ipamExportUrl`
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_api.py`, `tests/test_dynamic_groups.py` (+5)
+
 ## `custom_fields`
 
 - Created in: 0083_add_custom_fields_and_tags

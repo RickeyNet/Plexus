@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { providerForm } from '@/pages/CloudVisibility/accountForm';
-import { ANY_CLOUD_TERMS, cloudProviderTerms, cloudTerms } from './cloudProviderTerms';
+import { ANY_CLOUD_TERMS, cloudProviderTerms, cloudResourceWords, cloudTerms } from './cloudProviderTerms';
 
 describe('cloudProviderTerms', () => {
   it('names each provider in its own words', () => {
@@ -48,5 +48,19 @@ describe('cloudTerms', () => {
     expect(cloudTerms(null)).toBe(ANY_CLOUD_TERMS);
     expect(cloudTerms('all')).toBe(ANY_CLOUD_TERMS);
     expect(cloudTerms('azure').scopeTitle).toBe('Azure subscription');
+  });
+});
+
+describe('cloudResourceWords', () => {
+  it('names the provider, the kind of resource and its name', () => {
+    expect(cloudResourceWords('aws', 'instance', 'web-01')).toBe('AWS instance web-01');
+    expect(cloudResourceWords('azure', 'VM', 'app-01')).toBe('Azure VM app-01');
+    expect(cloudResourceWords('gcp', 'network_interface', 'nic0')).toBe('GCP network interface nic0');
+    expect(cloudResourceWords('azure', 'vnet', ' hub ')).toBe('Azure VNet hub');
+    // Another type reads as the provider names it; an unknown provider as "Cloud".
+    expect(cloudResourceWords('aws', 'msk_cluster', 'events')).toBe('AWS MSK cluster events');
+    expect(cloudResourceWords('azure', 'azure_firewall', 'fw-hub')).toBe('Azure Firewall fw-hub');
+    expect(cloudResourceWords('gcp', 'psc_endpoint', 'psc-db')).toBe('GCP Private Service Connect endpoint psc-db');
+    expect(cloudResourceWords(null, null)).toBe('Cloud');
   });
 });

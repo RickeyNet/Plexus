@@ -151,6 +151,14 @@ wherever the details name the subnet they give every prefix: "batch
 (198.51.100.0/24, 2001:db8:10::/64)". Path Mode finds the VNet from an
 address in any of them.
 
+**Addresses in use in IPAM.** IPAM counts the private addresses of the
+VMs' network interfaces (IPv6 ones included), Azure Firewalls, load
+balancer and application gateway frontends and private endpoints as
+addresses in use in their subnets ("Seen 2h ago (Azure VM app-01)"), for
+7 days after the discovery that last found them; public addresses are not
+counted (see
+[Addresses seen on the network](ipam.md#addresses-seen-on-the-network)).
+
 A VPN gateway and a local network gateway list their connections (status,
 BGP or static, bytes in and out, remote address space). An ExpressRoute
 circuit lists its provider, bandwidth and peerings. An Azure Firewall lists
