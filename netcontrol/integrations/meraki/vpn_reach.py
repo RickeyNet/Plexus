@@ -17,8 +17,8 @@ import ipaddress
 from collections import deque
 from typing import Any
 
-from netcontrol.integrations.meraki.subnets import _cell, _cidr, _rows, subnet_index
-from netcontrol.prefix_index import longest_prefix_match, longest_prefix_matches
+from netcontrol.integrations.meraki.subnets import VpnLocalSubnets, subnet_index
+from netcontrol.prefix_index import longest_prefix_matches
 
 OK, BLOCKED, UNKNOWN = "ok", "blocked", "unknown"
 # Tunnel states the Dashboard reports for a tunnel that is not up.
@@ -128,11 +128,15 @@ class VpnCarrier:
     def _near_side(self, inside: _Network) -> Step:
         """Does the appliance advertise ``inside`` so that other sites route to it."""
         where = f"{self.name}, VPN local subnets"
-        rows = _rows(self._site.get("sections") or [], "VPN local subnets")
-        cidrs = ((_cidr(_cell(row, 0)), row) for row in rows)
-        holder = longest_prefix_match(inside, [(ipaddress.ip_network(cidr), row) for cidr, row in cidrs if cidr])
-        advertised: bool | None = None if holder is None else _cell(holder, 1) == "Yes"
-        if not rows:
+        vpn = VpnLocalSubnets(self._site.get("sections") or [])
+        advertised = vpn.listed(inside)
+        if vpn.off:
+            return (
+                BLOCKED,
+                where,
+                f"Site-to-site VPN is off at the appliance's network, so other sites have no route to {inside}.",
+            )
+        if not vpn.rows:
             return UNKNOWN, where, "The VPN settings of the appliance's network were not collected."
         if advertised is None:
             return (

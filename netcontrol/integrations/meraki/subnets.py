@@ -27,6 +27,8 @@ import ipaddress
 from collections.abc import Iterable
 from typing import Any
 
+from netcontrol.prefix_index import Network, PrefixIndex
+
 # A VPC's own router owns its subnets even when the VPC holds an appliance.
 _GATEWAY_ORDER = ("vpc", "appliance", "switch", "wireless")
 _NOT_A_GATEWAY = ("wan", "external", "vpn_peer", "cloud", "users", "user")
@@ -73,6 +75,52 @@ def _table(sections: list[dict], title: str) -> tuple[dict[str, int], list[list[
 
 def _named(row: list[str], columns: dict[str, int], name: str) -> str:
     return _cell(row, columns[name]) if name in columns else ""
+
+
+def _vpn_off(sections: list[dict]) -> bool:
+    """Whether a site's site-to-site VPN settings were read and turn the VPN
+    off: its "Site-to-site VPN" section's Mode reads none. A snapshot from
+    before that section was kept for such a site has none: not known."""
+    for section in sections:
+        if section.get("title") == "Site-to-site VPN" and section.get("kind") == "kv":
+            rows = [row for row in section.get("rows") or [] if isinstance(row, list)]
+            return any(_cell(row, 0) == "Mode" and _cell(row, 1).strip().lower() == "none" for row in rows)
+    return False
+
+
+class VpnLocalSubnets:
+    """What a site's sections say about the local networks it advertises
+    into the site-to-site VPN: its "VPN local subnets" table (the local
+    networks of its VPN settings, then those its VPN status reports
+    exported), indexed for longest-prefix lookups, and whether its VPN is
+    off. ``rows`` is the table as the snapshot holds it."""
+
+    def __init__(self, sections: list[dict]) -> None:
+        self.rows = _rows(sections, "VPN local subnets")
+        held = [
+            (ipaddress.ip_network(cidr), _cell(row, 1) == "Yes") for row in self.rows if (cidr := _cidr(_cell(row, 0)))
+        ]
+        self._index: PrefixIndex[bool] = PrefixIndex(held)
+        self._listed = bool(held)
+        self.off = _vpn_off(sections)
+
+    def listed(self, network: Network) -> bool | None:
+        """The "In VPN" of the most specific row that holds ``network`` (the
+        network itself or a larger one of the same IP version; the first
+        of rows listing one network twice): ``None`` when no row does."""
+        return self._index.match(network)
+
+    def advertises(self, network: Network) -> bool | None:
+        """Whether the site advertises ``network`` into the VPN: never when
+        its VPN is off; ``None`` (not known) when the table lists no
+        network; else as the most specific row that holds it says, so an
+        exact row excluded from the VPN stays out under a larger advertised
+        network, and not when no row holds it."""
+        if self.off:
+            return False
+        if not self._listed:
+            return None
+        return self.listed(network) is True
 
 
 def site_gateways(nodes: Iterable[dict]) -> dict[str, str]:
@@ -127,7 +175,16 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     site's appliance, the L3 switch holding the SVI, the non-Meraki VPN
     peer the subnet sits behind, or the remote user whose client holds the
     address. ``in_vpn`` is whether the site advertises the
-    subnet into the VPN (``None`` when the snapshot does not say). A host
+    subnet into the VPN (``None`` when the snapshot does not say). For a
+    range of a Meraki site (a VLAN, the single LAN, a static route, a VPN
+    local network, a switch SVI) it is ``VpnLocalSubnets.advertises``:
+    ``False`` when the site's VPN is off, ``None`` when the snapshot lists
+    no VPN local subnets for the site, else the "In VPN" of the most
+    specific VPN local subnet that holds the range (the range itself or a
+    larger network), ``False`` when none does; a static route no VPN local
+    subnet holds keeps its own "In VPN". A Cato network range is always
+    advertised; a pool, a cloud subnet or host, a firewall's connected
+    subnet or route, a peer's subnet and a remote user are ``None``. A host
     listed with a DNS name (an FSx or service endpoint) also has
     ``dns_names``, lower case. A VLAN has ``vpn_nat_subnet``: the range it
     is advertised into the VPN as under Meraki VPN subnet translation
@@ -160,16 +217,17 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
             },
         )
 
-    vpn_by_site: dict[str, dict[str, bool]] = {}
+    # What each site's VPN settings say it advertises (``VpnLocalSubnets``):
+    # every range of a Meraki site takes its ``in_vpn`` from there.
+    vpn_by_site: dict[str, VpnLocalSubnets] = {}
+
+    def advertised(vpn: VpnLocalSubnets | None, cidr: str) -> bool | None:
+        return vpn.advertises(ipaddress.ip_network(cidr)) if vpn is not None and cidr else None
+
     for site in snapshot.get("sites") or []:
         sections = site.get("sections") or []
-        in_vpn = {_cidr(_cell(r, 0)): _cell(r, 1) == "Yes" for r in _rows(sections, "VPN local subnets")}
-        in_vpn.pop("", None)
-        vpn_by_site[site["id"]] = in_vpn
+        vpn = vpn_by_site[site["id"]] = VpnLocalSubnets(sections)
         gateway = gateways.get(site["id"], "")
-
-        def advertised(cidr: str, known: dict[str, bool] = in_vpn) -> bool | None:
-            return known.get(cidr) if known else None
 
         # A VLAN's "VPN NAT subnet" (Meraki VPN subnet translation): the
         # range the VPN carries for it in its place. By name: older
@@ -179,7 +237,7 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         vlan_columns = _table(sections, "VLANs")[0]
         for row in _rows(sections, "VLANs"):
             cidr = _cidr(_cell(row, 2))
-            add(cidr, gateway, site["id"], "vlan", f"VLAN {_cell(row, 0)} {_cell(row, 1)}", advertised(cidr))
+            add(cidr, gateway, site["id"], "vlan", f"VLAN {_cell(row, 0)} {_cell(row, 1)}", advertised(vpn, cidr))
             entry = entries.get((cidr, gateway))
             if entry is not None and entry["kind"] == "vlan":
                 entry["vpn_nat_subnet"] = _cidr(_named(row, vlan_columns, "VPN NAT subnet"))
@@ -228,35 +286,30 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
         for row in _rows(sections, "Single LAN"):
             if _cell(row, 0) == "Subnet":
                 cidr = _cidr(_cell(row, 1))
-                add(cidr, gateway, site["id"], "lan", "Single LAN", advertised(cidr))
+                add(cidr, gateway, site["id"], "lan", "Single LAN", advertised(vpn, cidr))
         for row in _rows(sections, "Static routes"):
             if _cell(row, 3) == "No":
                 continue
             cidr = _cidr(_cell(row, 1))
-            listed = advertised(cidr)
+            # A route no VPN local subnet holds keeps its own "In VPN".
+            listed = vpn.listed(ipaddress.ip_network(cidr)) if cidr else None
             add(
                 cidr,
                 gateway,
                 site["id"],
                 "static",
                 f"Static route {_cell(row, 0)}",
-                listed if listed is not None else _cell(row, 4) == "Yes",
+                False if vpn.off else listed if listed is not None else _cell(row, 4) == "Yes",
             )
         # The local networks the site advertises into AutoVPN that are none of
         # the above: those an MX in VPN concentrator mode is given on its VPN
         # page, or a subnet the VPN status reports exported (a learned route)
         # with no VLAN or static route of its own collected. A row of the
         # table that is a VLAN or a static route already has its entry.
-        for row in _rows(sections, "VPN local subnets"):
+        for row in vpn.rows:
             name = _cell(row, 2).strip()
-            add(
-                _cidr(_cell(row, 0)),
-                gateway,
-                site["id"],
-                "vpn",
-                f"VPN local network {name}".strip(),
-                _cell(row, 1) == "Yes",
-            )
+            cidr = _cidr(_cell(row, 0))
+            add(cidr, gateway, site["id"], "vpn", f"VPN local network {name}".strip(), advertised(vpn, cidr))
         for row in _rows(sections, "Effective routes (derived)"):
             peer = peers.get(_cell(row, 2))
             if _cell(row, 1) == "Non-Meraki VPN" and peer:
@@ -319,7 +372,7 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
     for node in nodes:
         if node.get("kind") != "switch" or not node.get("site"):
             continue
-        known = vpn_by_site.get(node["site"]) or {}
+        site_vpn = vpn_by_site.get(node["site"])
         for row in _rows(node.get("sections") or [], "Layer 3 interfaces (SVIs)"):
             cidr = _cidr(_cell(row, 2))
             add(
@@ -328,7 +381,7 @@ def subnet_index(snapshot: dict[str, Any]) -> list[dict[str, Any]]:
                 node["site"],
                 "svi",
                 f"VLAN {_cell(row, 1)} {_cell(row, 0)}",
-                known.get(cidr) if known else None,
+                advertised(site_vpn, cidr),
             )
 
     # A user connected with a remote access client (a Cato Client, an Appgate

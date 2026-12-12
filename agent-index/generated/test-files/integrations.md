@@ -65,7 +65,7 @@ Vendor integrations, path trace, software and CVEs, MCP, ChatOps, sync, federati
 - `test_mcp_tools_traffic_audit.py`: MCP traffic tools (MAC/IP location, flow rankings) and the audit log tool.
 - `test_meraki_alerts.py`: Near-real-time Meraki alerts: the normaliser (``netcontrol.integrations.meraki.alerts``), the pipeline, the poll and the webhook receiver (…
 - `test_meraki_compliance.py`: Tests for Meraki security compliance.
-- `test_meraki_topology.py` **[large: ~1k lines]**: Tests for the Meraki topology integration.
+- `test_meraki_topology.py` **[large: ~2k lines]**: Tests for the Meraki topology integration.
 - `test_netgear_drivers.py`: Netgear support: the managed switch driver (SSH) and the SNMP-only smart switch and access point types.
 - `test_opnsense_alias_tables.py`: OPNsense alias tables: the pf tables behind the aliases config.xml cannot resolve, read by the collection and used by the path trace.
 - `test_opnsense_backup_encryption.py`: OPNsense config backups are encrypted at rest (``netcontrol.routes.opnsense_backup_encryption``): ``config_backups.config_text`` holds the…

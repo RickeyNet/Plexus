@@ -28,6 +28,8 @@ import { runSave } from '@/lib/recordSave';
 import { serverFieldErrors } from '@/lib/serverFieldErrors';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 
+import { REACH_LABELS, REACH_TITLES } from './helpers';
+
 /**
  * The IPAM page's Reach rules tab: whether a range is routed across the
  * network or stays local at a site, for the sources that do not report it
@@ -36,11 +38,6 @@ import { usePendingKeys } from '@/lib/usePendingKeys';
 
 const NOTE_MAX = 500;
 const EVERY_SITE = 'Every site';
-const REACH_LABEL: Record<RuleReach, string> = { local: 'Local', routed: 'Routed' };
-const REACH_TITLE: Record<RuleReach, string> = {
-  local: 'Stays at the site: no other site reaches it',
-  routed: 'Advertised into the site-to-site VPN: other sites route to it',
-};
 const REACH_ORDER: readonly RuleReach[] = ['local', 'routed'];
 // The form fields a server field error can name.
 const FIELDS = ['subnet', 'site_key', 'site_label', 'reach', 'note'];
@@ -229,11 +226,11 @@ export function ReachRuleModal({
           >
             {REACH_ORDER.map((r) => (
               <option key={r} value={r}>
-                {REACH_LABEL[r]}
+                {REACH_LABELS[r]}
               </option>
             ))}
           </select>
-          <div className="form-help">{REACH_TITLE[reach]}.</div>
+          <div className="form-help">{REACH_TITLES[reach]}.</div>
           <FieldError id={`${id}-reach-error`}>{errors.reach}</FieldError>
         </div>
         <div className="form-group">
@@ -311,8 +308,8 @@ export function ReachRulesTab() {
                 <td>{rule.subnet}</td>
                 <td>{rule.site_key ? siteName(rule) : <span className="text-muted">{EVERY_SITE}</span>}</td>
                 <td>
-                  <Badge size="sm" tone={rule.reach === 'routed' ? 'info' : 'neutral'} title={REACH_TITLE[rule.reach]}>
-                    {REACH_LABEL[rule.reach] ?? rule.reach}
+                  <Badge size="sm" tone={rule.reach === 'routed' ? 'info' : 'neutral'} title={REACH_TITLES[rule.reach]}>
+                    {REACH_LABELS[rule.reach] ?? rule.reach}
                   </Badge>
                 </td>
                 <td>{rule.note || <Dash />}</td>

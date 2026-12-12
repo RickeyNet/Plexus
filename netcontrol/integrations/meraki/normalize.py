@@ -1140,7 +1140,10 @@ class _Builder:
     def _site_vpn(self, sections: list[dict], net_id: str, detail: dict, vpn: dict) -> None:
         s2s = detail.get("site_to_site_vpn") or {}
         mode = vpn.get("vpnMode") or s2s.get("mode")
-        if mode and str(mode).lower() != "none":
+        # Whenever the API gave the mode, so a site whose site-to-site VPN is
+        # off says so (Mode none: it advertises nothing, ``subnet_index``).
+        # A failed fetch gives no mode and no section: not known.
+        if mode:
             _add(
                 sections,
                 kv_section(

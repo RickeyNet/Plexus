@@ -10,7 +10,7 @@ import ipaddress
 import random
 import time
 
-from netcontrol.integrations.meraki.vpn_reach import OK, UNKNOWN, VpnCarrier
+from netcontrol.integrations.meraki.vpn_reach import BLOCKED, OK, UNKNOWN, VpnCarrier
 from netcontrol.ipam_model import containing_aggregate
 from netcontrol.prefix_index import PrefixIndex, longest_prefix_match, longest_prefix_matches
 from netcontrol.routes.topology import _build_ipam_subnet_index, _match_ipam_subnet
@@ -218,6 +218,17 @@ def test_vpn_near_side_reads_the_most_specific_advertised_row() -> None:
     assert "excluded" in carrier._near_side(_n("198.51.100.5/32"))[2]
     assert carrier._near_side(_n("198.51.100.100/32"))[0] == OK
     assert carrier._near_side(_n("203.0.113.1/32"))[0] == UNKNOWN
+
+
+def test_vpn_near_side_knows_a_site_whose_vpn_is_off() -> None:
+    # No rows and nothing else: the VPN settings were not collected.
+    assert VpnCarrier(_vpn_snapshot([]), "mx-a", [])._near_side(_n("198.51.100.5/32"))[0] == UNKNOWN
+    # The settings were read and turn the VPN off: nothing is advertised, whatever the rows say.
+    for rows in ([], [["198.51.100.0/24", "Yes"]]):
+        snapshot = _vpn_snapshot(rows)
+        snapshot["sites"][0]["sections"].append({"title": "Site-to-site VPN", "kind": "kv", "rows": [["Mode", "none"]]})
+        status, _where, text = VpnCarrier(snapshot, "mx-a", [])._near_side(_n("198.51.100.5/32"))
+        assert status == BLOCKED and "VPN is off" in text
 
 
 def test_index_lookups_are_faster_than_the_scan_at_map_scale() -> None:

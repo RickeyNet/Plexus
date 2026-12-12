@@ -8,6 +8,7 @@ import type {
   IpamOverlapKind,
   IpamOverlapSide,
   IpamRangeGroup,
+  IpamReach,
   IpamReachCounts,
   IpamSubnet,
 } from '@/api/ipam';
@@ -127,6 +128,52 @@ export function reachSplit(counts: Partial<IpamReachCounts> | undefined): string
 /** How many sites and VPCs hold a range (the sum of its reach counts). */
 export function reachHolderCount(counts: Partial<IpamReachCounts> | undefined): number {
   return Object.values(counts ?? {}).reduce((sum, n) => sum + (n ?? 0), 0);
+}
+
+/** The name of each reach, as the Reach filter, the row badge and the Reach rules tab show it. */
+export const REACH_LABELS: Record<IpamReach, string> = {
+  routed: 'Routed',
+  local: 'Local',
+  nat: 'VPN NAT',
+  unknown: 'Unknown',
+};
+
+/** What each reach means, as a tooltip. */
+export const REACH_TITLES: Record<IpamReach, string> = {
+  routed: 'Advertised into the site-to-site VPN: other sites route to it',
+  local: 'Stays at the site: no other site reaches it',
+  nat: 'Stays at the site: the VPN carries it under a translated range',
+  unknown: 'Nothing says whether other sites reach it; a reach rule can set it',
+};
+
+/** The reaches in the order the Reach filter offers them. */
+export const REACH_FILTER_ORDER: readonly IpamReach[] = ['routed', 'local', 'nat', 'unknown'];
+
+/** The reach of a range exactly one site or VPC holds; null when none or several hold it. */
+export function soleReach(counts: Partial<IpamReachCounts> | undefined): IpamReach | null {
+  if (reachHolderCount(counts) !== 1) return null;
+  return REACH_FILTER_ORDER.find((reach) => (counts?.[reach] ?? 0) > 0) ?? null;
+}
+
+/**
+ * The subnets a site or VPC holds with `reach`. A range local at some sites
+ * and routed at another is in both lists. An empty reach returns `subnets`
+ * unchanged.
+ */
+export function filterSubnetsByReach(subnets: IpamSubnet[], reach: IpamReach | ''): IpamSubnet[] {
+  if (!reach) return subnets;
+  return subnets.filter((item) => (item.reach_counts?.[reach] ?? 0) > 0);
+}
+
+/** How many of `subnets` each choice of the Reach filter keeps. */
+export function reachSubnetCounts(subnets: IpamSubnet[]): IpamReachCounts {
+  const counts: IpamReachCounts = { routed: 0, local: 0, nat: 0, unknown: 0 };
+  for (const item of subnets) {
+    for (const reach of REACH_FILTER_ORDER) {
+      if ((item.reach_counts?.[reach] ?? 0) > 0) counts[reach] += 1;
+    }
+  }
+  return counts;
 }
 
 export const OVERLAP_KIND_LABELS: Record<IpamOverlapKind, string> = {

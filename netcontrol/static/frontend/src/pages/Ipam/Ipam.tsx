@@ -3,7 +3,7 @@ import { type UseQueryResult, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 
 import { groupLabel } from '@/api/inventory';
-import { StatusBadge } from '@/components/Badge';
+import { Badge, StatusBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { CustomDataFilter } from '@/components/CustomDataFilter';
 import { EmptyState } from '@/components/EmptyState';
@@ -34,6 +34,7 @@ import { bringIntoView, splitGridStyle, useWideDetail } from '@/lib/wideDetail';
 
 import {
   type DhcpServer,
+  type IpamReach,
   type IpamSource,
   type IpamSubnet,
   type IpamSyncConfig,
@@ -75,15 +76,21 @@ import {
   driftLabel,
   filterSubnetsByCustomData,
   filterSubnetsByKind,
+  filterSubnetsByReach,
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
   providerLabel,
+  REACH_FILTER_ORDER,
+  REACH_LABELS,
+  REACH_TITLES,
   reachHolderCount,
   reachSplit,
+  reachSubnetCounts,
   SUBNET_KIND_LABELS,
   type SubnetKind,
   searchSubnets,
+  soleReach,
   subnetCapacity,
   usedByCounts,
   vlanLink,
@@ -182,6 +189,9 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
   const [usedByOnly, setUsedByOnly] = useState(false);
   // The kind a summary tile narrowed the list to ("Cloud CIDRs"...).
   const [kind, setKind] = useState<SubnetKind | ''>('');
+  // The reach the list is narrowed to: the subnets a site or VPC holds
+  // routed, local, under VPN NAT or with no known reach.
+  const [reach, setReach] = useState<IpamReach | ''>('');
   const [modal, setModal] = useState<ModalState>({ kind: 'none' });
   const drilldownRef = useRef<HTMLDivElement>(null);
   // Widened, the side cards go full width under the subnet list.
@@ -220,9 +230,16 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     () => filterSubnetsBySource(allSubnets ?? [], usedBy, usedByOnly),
     [allSubnets, usedBy, usedByOnly],
   );
+  const reachCounts = useMemo(() => reachSubnetCounts(sourceSubnets), [sourceSubnets]);
+  // Offered once a site or VPC holds a subnet of the source; a pick stays listed.
+  const reachChoices = REACH_FILTER_ORDER.filter((r) => reachCounts[r] > 0 || r === reach);
   const filteredSubnets = useMemo(
-    () => searchSubnets(filterSubnetsByKind(filterSubnetsByCustomData(sourceSubnets, dataFilter), kind), search),
-    [sourceSubnets, dataFilter, kind, search],
+    () =>
+      searchSubnets(
+        filterSubnetsByReach(filterSubnetsByKind(filterSubnetsByCustomData(sourceSubnets, dataFilter), kind), reach),
+        search,
+      ),
+    [sourceSubnets, dataFilter, kind, reach, search],
   );
   const {
     rows: subnets,
@@ -235,12 +252,13 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
     { firstDir: SUBNET_FIRST_DIR, tieBreak: subnetTieBreak },
   );
   const { visible: visibleSubnets, hiddenCount, showMore } = useShowMore(subnets);
-  const hasDataFilter = !isEmptyFilter(dataFilter) || kind !== '';
+  const hasDataFilter = !isEmptyFilter(dataFilter) || kind !== '' || reach !== '';
   const hasSearch = search.trim() !== '';
   const isFiltered = hasDataFilter || hasSearch;
   const clearFilters = () => {
     setDataFilter(EMPTY_CUSTOM_DATA_FILTER);
     setKind('');
+    setReach('');
     setSearch('');
   };
   // The Source picker: every subnet, an inventory group's ("g:<id>") or
@@ -417,7 +435,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
           className="btn btn-secondary"
           href={ipamExportUrl(groupId, includeCloud, includeTopology, includeInferred, usedBy, usedByOnly)}
           download
-          title="Download every subnet of the selected source as an Excel workbook, each with who uses it. The search box, the tag and field filter and the summary tiles do not narrow it."
+          title="Download every subnet of the selected source as an Excel workbook, each with who uses it. The search box, the Reach choice, the tag and field filter and the summary tiles do not narrow it."
         >
           Export to Excel
         </a>
@@ -499,6 +517,23 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
               )}
             </div>
             <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+              {reachChoices.length > 0 && (
+                <select
+                  className="form-select form-select-sm"
+                  aria-label="Reach"
+                  title="List only the subnets a site or cloud network holds with this reach: routed across the network (advertised into the site-to-site VPN), local to the site, under VPN NAT, or not known. A range local at some sites and routed at another is in both lists."
+                  value={reach}
+                  onChange={(e) => setReach(e.target.value as IpamReach | '')}
+                  style={{ width: 'auto' }}
+                >
+                  <option value="">Any reach</option>
+                  {reachChoices.map((r) => (
+                    <option key={r} value={r}>
+                      {REACH_LABELS[r]} ({formatCount(reachCounts[r])})
+                    </option>
+                  ))}
+                </select>
+              )}
               <input
                 type="search"
                 className="form-input form-input-sm"
@@ -591,7 +626,10 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                   const rowVrf = item.vrf_name ?? '';
                   const isSelected = selectedSubnet === item.subnet && selectedVrf === rowVrf;
                   // Held by several sites or VPCs: how each reaches it.
-                  const reach = reachHolderCount(item.reach_counts) > 1 ? reachSplit(item.reach_counts) : '';
+                  const reachOfHolders = reachHolderCount(item.reach_counts) > 1 ? reachSplit(item.reach_counts) : '';
+                  // Held by one: its reach, when something says.
+                  const ownReach = soleReach(item.reach_counts);
+                  const knownReach = ownReach && ownReach !== 'unknown' ? ownReach : null;
                   return (
                     <tr
                       key={`${item.subnet}|${rowVrf}`}
@@ -609,7 +647,11 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                             <TagChips tags={item.tags} max={3} />
                           </div>
                         )}
-                        {(item.vrf_name || vlans.length > 0 || (item.overlap_count ?? 0) > 0 || reach) && (
+                        {(item.vrf_name ||
+                          vlans.length > 0 ||
+                          (item.overlap_count ?? 0) > 0 ||
+                          reachOfHolders ||
+                          knownReach) && (
                           <div style={{ marginTop: '0.25rem' }}>
                             {(item.overlap_count ?? 0) > 0 && (
                               <button
@@ -622,7 +664,17 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                                 {item.overlap_count} overlap{item.overlap_count === 1 ? '' : 's'}
                               </button>
                             )}
-                            {reach && (
+                            {knownReach && (
+                              <Badge
+                                size="sm"
+                                tone={knownReach === 'routed' ? 'info' : 'neutral'}
+                                title={`The site or cloud network that holds this range: ${REACH_TITLES[knownReach]}`}
+                                style={{ marginRight: '0.3rem' }}
+                              >
+                                {REACH_LABELS[knownReach]}
+                              </Badge>
+                            )}
+                            {reachOfHolders && (
                               <button
                                 type="button"
                                 className="badge badge-secondary"
@@ -630,7 +682,7 @@ function SubnetsView({ tabBar }: { tabBar: ReactNode }) {
                                 title="Several sites or cloud networks hold this range; whether each advertises it into the VPN: show them"
                                 onClick={() => showOverlapsOf(item.subnet)}
                               >
-                                {reach}
+                                {reachOfHolders}
                               </button>
                             )}
                             {item.vrf_name && (

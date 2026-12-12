@@ -677,6 +677,159 @@ def test_subnet_index_lists_the_local_networks_a_site_advertises_into_the_vpn():
     assert subnets_containing(index, "10.1.1.1") == [] and subnets_containing(index, "guest") == []
 
 
+def _vpn_reach_snapshot() -> dict:
+    """Three sites whose ranges take their reach from the VPN settings: a
+    campus whose MX advertises a static route to its L3 switch, a branch
+    whose site-to-site VPN is off, and a site whose VPN settings were not
+    collected."""
+
+    def table(title: str, columns: list[str], rows: list[list[str]]) -> dict:
+        return {"title": title, "kind": "table", "columns": columns, "rows": rows}
+
+    def vlans(*rows: list[str]) -> dict:
+        return table("VLANs", ["VLAN", "Name", "Subnet"], list(rows))
+
+    def routes(*rows: list[str]) -> dict:
+        return table("Static routes", ["Name", "Subnet", "Gateway IP", "Enabled", "In VPN"], list(rows))
+
+    def svis(*rows: list[str]) -> dict:
+        return table("Layer 3 interfaces (SVIs)", ["Name", "VLAN", "Subnet"], list(rows))
+
+    def local_subnets(*rows: list[str]) -> dict:
+        return table("VPN local subnets", ["Subnet", "In VPN", "Name"], list(rows))
+
+    return {
+        "sites": [
+            {
+                "id": "N1",
+                "name": "Campus",
+                "sections": [
+                    {"title": "Site-to-site VPN", "kind": "kv", "rows": [["Mode", "spoke"]]},
+                    vlans(["10", "Data", "198.51.100.128/26"], ["30", "Lab", "198.51.100.192/26"]),
+                    routes(
+                        ["Core", "198.51.100.0/24", "198.51.100.130", "Yes", "Yes"],
+                        ["Partner", "203.0.113.0/26", "198.51.100.131", "Yes", "Yes"],
+                        ["Legacy", "203.0.113.64/26", "198.51.100.132", "Yes", "No"],
+                    ),
+                    local_subnets(
+                        ["198.51.100.0/24", "Yes", "Core"],
+                        ["198.51.100.128/26", "Yes", "Data"],
+                        ["198.51.100.192/26", "No", "Lab"],
+                    ),
+                ],
+            },
+            {
+                "id": "N2",
+                "name": "Branch",
+                "sections": [
+                    {"title": "Site-to-site VPN", "kind": "kv", "rows": [["Mode", "none"]]},
+                    vlans(["10", "Data", "192.0.2.0/26"]),
+                    {"title": "Single LAN", "kind": "kv", "rows": [["Subnet", "192.0.2.64/26"]]},
+                    routes(["Lab", "192.0.2.128/26", "192.0.2.1", "Yes", "Yes"]),
+                    local_subnets(["192.0.2.0/26", "Yes", "Data"], ["2001:db8:2::/64", "Yes", "Data v6"]),
+                ],
+            },
+            {
+                "id": "N3",
+                "name": "Older",
+                "sections": [
+                    vlans(["10", "Data", "203.0.113.128/26"]),
+                    routes(["Lab", "203.0.113.192/26", "203.0.113.129", "Yes", "Yes"]),
+                ],
+            },
+        ],
+        "nodes": [
+            {"id": "mx-1", "kind": "appliance", "site": "N1", "label": "campus-mx"},
+            {
+                "id": "sw-1",
+                "kind": "switch",
+                "site": "N1",
+                "label": "campus-core",
+                "sections": [svis(["Servers", "100", "198.51.100.0/26"], ["Printers", "110", "198.51.100.64/26"])],
+            },
+            {
+                "id": "sw-9",
+                "kind": "switch",
+                "site": "N1",
+                "label": "campus-annex",
+                "sections": [svis(["Annex", "120", "192.0.2.192/26"])],
+            },
+            {"id": "mx-2", "kind": "appliance", "site": "N2", "label": "branch-mx"},
+            {
+                "id": "sw-2",
+                "kind": "switch",
+                "site": "N2",
+                "label": "branch-sw",
+                "sections": [svis(["Voice", "20", "198.51.100.0/27"])],
+            },
+            {"id": "mx-3", "kind": "appliance", "site": "N3", "label": "older-mx"},
+            {
+                "id": "sw-3",
+                "kind": "switch",
+                "site": "N3",
+                "label": "older-sw",
+                "sections": [svis(["Voice", "20", "198.51.100.32/27"])],
+            },
+        ],
+    }
+
+
+def test_subnet_index_detects_which_ranges_a_meraki_site_routes_into_the_vpn():
+    index = {(e["site_id"], e["cidr"], e["kind"]): e["in_vpn"] for e in subnet_index(_vpn_reach_snapshot())}
+    assert index == {
+        # The MX advertises its static route to the L3 switch: the switch's
+        # SVIs inside it are routed. A VLAN excluded from the VPN by a row of
+        # its own stays local under the advertised network.
+        ("N1", "198.51.100.0/24", "static"): True,
+        ("N1", "198.51.100.0/26", "svi"): True,
+        ("N1", "198.51.100.64/26", "svi"): True,
+        ("N1", "198.51.100.128/26", "vlan"): True,
+        ("N1", "198.51.100.192/26", "vlan"): False,
+        # An SVI no VPN local subnet holds is not advertised: local.
+        ("N1", "192.0.2.192/26", "svi"): False,
+        # A static route no VPN local subnet holds keeps its own column.
+        ("N1", "203.0.113.0/26", "static"): True,
+        ("N1", "203.0.113.64/26", "static"): False,
+        # Site-to-site VPN off: every range of the site is local, whatever
+        # its own settings say.
+        ("N2", "192.0.2.0/26", "vlan"): False,
+        ("N2", "192.0.2.64/26", "lan"): False,
+        ("N2", "192.0.2.128/26", "static"): False,
+        ("N2", "198.51.100.0/27", "svi"): False,
+        ("N2", "2001:db8:2::/64", "vpn"): False,
+        # VPN settings not collected: not known, a static route as it says.
+        ("N3", "203.0.113.128/26", "vlan"): None,
+        ("N3", "198.51.100.32/27", "svi"): None,
+        ("N3", "203.0.113.192/26", "static"): True,
+    }
+
+
+def test_subnet_index_reads_a_site_whose_site_to_site_vpn_is_off():
+    raw = build_sample_raw(branches=2)
+    # The first branch has its site-to-site VPN turned off (it is no longer
+    # in the VPN statuses); the second one's VPN settings failed to load.
+    off, failed = "N_1002", "N_1003"
+    raw["networks_detail"][off]["site_to_site_vpn"] = {"mode": "none", "hubs": [], "subnets": []}
+    raw["networks_detail"][failed]["site_to_site_vpn"] = None
+    raw["org"]["vpn_statuses"] = [s for s in raw["org"]["vpn_statuses"] if s["networkId"] not in (off, failed)]
+    snap = build_snapshot(raw)
+    sites = {s["id"]: s for s in snap["sites"]}
+    # The settings were read and say the VPN is off; the failed fetch says nothing.
+    assert _section(sites[off], "Site-to-site VPN")["rows"] == [["Mode", "none"]]
+    titles = {s["title"] for s in sites[failed]["sections"]}
+    assert "Site-to-site VPN" not in titles and "VPN local subnets" not in titles
+    assert "Site-to-site VPN firewall rules" not in {s["title"] for s in sites[off]["sections"]}
+    reach: dict[str, set] = {}
+    for entry in subnet_index(snap):
+        reach.setdefault(entry["site_id"], set()).add((entry["kind"], entry["in_vpn"]))
+    assert reach[off] == {("vlan", False), ("static", False)}
+    assert reach[failed] == {("vlan", None), ("static", False)}
+    # A hub's switch SVI that no VPN local subnet holds is local, its VLANs as listed.
+    hub = {(e["kind"], e["cidr"]): e["in_vpn"] for e in subnet_index(snap) if e["site_id"] == "N_1000"}
+    assert hub[("svi", "10.0.100.0/24")] is False
+    assert (hub[("vlan", "10.0.10.0/24")], hub[("vlan", "10.0.30.0/24")]) == (True, False)
+
+
 def _vpn_nat_snapshot() -> dict:
     """A branch whose Data VLAN is advertised into the VPN under VPN subnet
     translation (and whose Guest VLAN would be, were it in the VPN), and a

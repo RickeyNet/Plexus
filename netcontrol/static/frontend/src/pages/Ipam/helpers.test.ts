@@ -12,6 +12,7 @@ import {
   driftLabel,
   filterSubnetsByCustomData,
   filterSubnetsByKind,
+  filterSubnetsByReach,
   filterSubnetsBySource,
   formatSubnetPreview,
   isCollectionFed,
@@ -26,8 +27,10 @@ import {
   rangeGroupsOfSubnet,
   reachHolderCount,
   reachSplit,
+  reachSubnetCounts,
   sideReachText,
   searchSubnets,
+  soleReach,
   subnetCapacity,
   usedByCounts,
   validateConnectionForm,
@@ -438,6 +441,48 @@ describe('ranges inside cloud networks', () => {
     expect(cloudRangesOfSubnet(entries, '198.51.100.0/26')).toEqual([inVnet]);
     expect(cloudRangesOfSubnet(entries, '192.0.2.0/24')).toEqual([unused]);
     expect(cloudRangesOfSubnet(entries, '203.0.113.0/24')).toEqual([]);
+  });
+});
+
+describe('the reach of the subnets in the list', () => {
+  const none = { routed: 0, local: 0, nat: 0, unknown: 0 };
+  const subnets = [
+    { subnet: '192.0.2.0/26', reach_counts: { ...none, routed: 1 } },
+    { subnet: '192.0.2.64/26', reach_counts: { ...none, local: 38, routed: 2 } },
+    { subnet: '192.0.2.128/26', reach_counts: { ...none, local: 1 } },
+    { subnet: '198.51.100.0/24', reach_counts: { ...none, nat: 1 } },
+    { subnet: '203.0.113.0/24', reach_counts: { ...none, unknown: 1 } },
+    { subnet: '203.0.113.128/25', reach_counts: none },
+    { subnet: '2001:db8::/64' },
+  ];
+  const names = (rows: Array<{ subnet: string }>) => rows.map((r) => r.subnet);
+
+  it('names the reach of a range one site or VPC holds', () => {
+    expect(subnets.map((s) => soleReach(s.reach_counts))).toEqual([
+      'routed',
+      null,
+      'local',
+      'nat',
+      'unknown',
+      null,
+      null,
+    ]);
+  });
+
+  it('returns the list unchanged with no reach', () => {
+    expect(filterSubnetsByReach(subnets, '')).toBe(subnets);
+  });
+
+  it('keeps the subnets some holder has with the reach', () => {
+    expect(names(filterSubnetsByReach(subnets, 'routed'))).toEqual(['192.0.2.0/26', '192.0.2.64/26']);
+    expect(names(filterSubnetsByReach(subnets, 'local'))).toEqual(['192.0.2.64/26', '192.0.2.128/26']);
+    expect(names(filterSubnetsByReach(subnets, 'nat'))).toEqual(['198.51.100.0/24']);
+    expect(names(filterSubnetsByReach(subnets, 'unknown'))).toEqual(['203.0.113.0/24']);
+  });
+
+  it('counts the subnets each reach keeps', () => {
+    expect(reachSubnetCounts(subnets)).toEqual({ routed: 2, local: 2, nat: 1, unknown: 1 });
+    expect(reachSubnetCounts([])).toEqual(none);
   });
 });
 

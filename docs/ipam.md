@@ -97,6 +97,14 @@ The controls at the top of the page:
   [Custom fields and tags](custom-fields-and-tags.md).
 - **Refresh** reloads every panel on the page.
 
+**Reach**, beside the search box, lists only the subnets a site or a cloud
+network holds with one reach: **Routed** (advertised into the site-to-site
+VPN, so the rest of the network routes to it), **Local** (kept at the
+site), **VPN NAT** or **Unknown**, each with its number of subnets. A range
+that is local at some sites and routed at another is in both lists. The
+choice is offered once a site or a cloud network holds a subnet of the
+source. See [Reach rules](#reach-rules).
+
 The search box above the subnet list narrows it as you type:
 
 - An address, such as `192.0.2.10` or `2001:db8::10`, finds every subnet
@@ -144,8 +152,8 @@ every column and columns as wide as their text.
 
 The export covers the **Source** (with **Only there**), **Include Cloud
 CIDRs**, **Include Topology Subnets** and **Include Inferred Subnets**
-choices, and the **Summary** sheet names them. The search box, **Filter**
-and the summary tiles do not narrow it.
+choices, and the **Summary** sheet names them. The search box, **Reach**,
+**Filter** and the summary tiles do not narrow it.
 
 ## Define a subnet
 
@@ -249,6 +257,30 @@ range into the VPN (a Meraki network's site-to-site VPN settings), that is
 the range's reach, whatever a rule says. A **reach rule** fills in where the
 platform says nothing: firewall ranges, VPN address pools, and sites whose
 VPN settings were not collected.
+
+For a Meraki network the reach comes from its site-to-site VPN, hub or
+spoke alike: the local networks of its VPN settings, each in or out of the
+VPN, and the subnets its VPN status reports exported (see
+[Meraki topology](meraki-topology.md#ipam)):
+
+- A VLAN, a single LAN, a static route or a switch SVI takes the VPN
+  setting of the most specific of those local networks that holds it. The
+  SVI `192.0.2.64/26` of an L3 switch is routed when the appliance
+  advertises a static route for `192.0.2.0/24`; a VLAN left out of the VPN
+  stays local inside a larger network that is advertised.
+- A range none of them holds is local: the site does not advertise it. A
+  static route none of them holds keeps its own **In VPN** setting.
+- A network with site-to-site VPN off advertises nothing: every range it
+  holds is local. This is read at the next Topology collection.
+- A network with no local networks to read (its VPN settings were not
+  collected and its VPN status lists none) has no reach from the platform
+  (**Unknown** until a rule sets it).
+
+The subnet list shows the reach as a badge under the subnet: **Routed**,
+**Local** or **VPN NAT** for a range one site or cloud network holds (none
+while it is unknown), and the count of each reach for a range several
+hold. **Reach** above the list keeps the subnets of one reach (see
+[Filter the list](#filter-the-list)).
 
 A rule names a subnet, **Every site** or one site, and the reach (**Local**
 or **Routed**):
@@ -431,7 +463,7 @@ refreshes. Without a snapshot the section says "No snapshots yet."
 
 | Column | Meaning |
 |---|---|
-| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids, the number of overlap findings (**2 overlaps**) and, for a range several sites or VPCs hold, their reach (**local at 38 · routed at 2**); click the overlaps or reach badge to see them in [Overlapping ranges](#overlapping-ranges), or a VLAN badge to open that VLAN on the **VLANs** tab. |
+| **Subnet** | The CIDR, IP version, prefix length and address count. Badges show tags, the VRF, VLAN ids, the number of overlap findings (**2 overlaps**), the reach of a range one site or VPC holds (**Routed**, **Local** or **VPN NAT**; none while it is unknown) and, for a range several sites or VPCs hold, their reach (**local at 38 · routed at 2**); click the overlaps badge or the reach counts to see them in [Overlapping ranges](#overlapping-ranges), or a VLAN badge to open that VLAN on the **VLANs** tab. |
 | **Capacity** | Addresses in use and available; then allocated, seen, unrecorded and reserved; and the percent used with a bar: amber from 75%, red from 90%. |
 | **Groups** | Inventory groups with hosts in the subnet. |
 | **Used by** | Who holds the subnet (see above). |

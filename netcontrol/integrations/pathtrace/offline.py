@@ -66,6 +66,7 @@ MODULES = (
     "netcontrol/integrations/pathtrace/ports.py",
     "netcontrol/integrations/pathtrace/services.py",
     "netcontrol/integrations/traffic.py",
+    "netcontrol/prefix_index.py",
 )
 
 # Cloud provider -> the routes and filtering rules engine Path Mode asks.
