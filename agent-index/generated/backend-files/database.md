@@ -48,6 +48,7 @@
 - `hardware_lifecycle.py`: Hardware lifecycle: end-of-life notices, support contracts and the devices they cover, the settings and the alert state of the lifecycle ch…
 - `health_memory.py`: The polled health checks' per-host memory: storage only (what is remembered and when it is written is ``netcontrol.health_memory``).
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
+- `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``).
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
 - `inventory.py`: Inventory persistence helpers.
 - `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
@@ -98,7 +99,7 @@
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
 - `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
-- `topology_availability.py`: Availability tracking of topology (API-collected) entities.
+- `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.

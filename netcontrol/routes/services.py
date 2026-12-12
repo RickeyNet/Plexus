@@ -367,9 +367,15 @@ def _within(hosts: list[int | None], allowed: frozenset[int] | None) -> bool:
     return bool(hosts) and all(h is not None and h in allowed for h in hosts)
 
 
+def service_readable(service: dict, allowed: frozenset[int] | None) -> bool:
+    """Whether a caller who reads ``allowed`` hosts (None: every host) may
+    read the service: every member placed on a host they read."""
+    return _within(_member_hosts(service), allowed)
+
+
 async def _visible(request: Request, services: list[dict]) -> list[dict]:
     allowed = await readable_host_ids(request)
-    return [s for s in services if _within(_member_hosts(s), allowed)]
+    return [s for s in services if service_readable(s, allowed)]
 
 
 async def _require_service(request: Request, service_id: int, *, write: bool = False) -> dict:

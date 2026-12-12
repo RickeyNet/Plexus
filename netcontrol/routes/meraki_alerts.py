@@ -21,11 +21,14 @@ Two ingest paths share one normaliser
 each new warning or critical alert once, server-side, like the Cato egress
 check and the topology availability tracker: on the inventory host the
 Meraki device matches (``create_monitoring_alert``, alert type
-``meraki_alert``), otherwise straight to the notification channels. A
+``meraki_alert``), otherwise as a monitoring alert with no host; either
+way its subject is the feed entry (``subject_kind`` ``vendor_alert``,
+``subject_ref`` ``meraki:<alert key>``). A
 device-down alert whose device the topology availability tracker has already
 alerted on is recorded without a second notification, and the tracker skips
 a device a Meraki alert already covers. When an alert resolves, its
-monitoring alert is acknowledged as ``auto-resolved``. Best-effort
+monitoring alert is acknowledged as ``auto-resolved``, which sends a
+recovery notice. Best-effort
 throughout: a failure is logged (exception type only) and never breaks the
 loop or the webhook response.
 
@@ -271,7 +274,7 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
         return "topology", None
     host = await _host_for(row, index, tracked)
     name = str(row.get("device_name") or serial or row.get("network_name") or row.get("org_name") or "")
-    # The shared delivery: a monitoring alert on the host, else the channels.
+    # The shared delivery: a monitoring alert, on the host when there is one.
     via = await deliver_alert(
         host_id=int(host["id"]) if host else None,
         name=str(host.get("hostname") or name) if host else name,
@@ -280,6 +283,9 @@ async def _raise_alert(row: dict, index: InventoryIndex) -> tuple[str, int | Non
         message=_message(row),
         severity=severity,
         dedup_key=dedup_key(key),
+        subject_kind="vendor_alert",
+        subject_ref=f"meraki:{key}",
+        subject_name=name,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 

@@ -259,9 +259,12 @@ async def test_topology_availability_and_metric_retention():
             " VALUES ('aws', 'instance', ?, ?)",
             (f"perf-state-{i}", stamp),
         )
-    assert await db_module.purge_topology_availability(30) == 4
-    assert len(await _rows("SELECT id FROM topology_availability_transitions")) == 1
+    # Transitions keep the SLA retention: none is that old; a stale entity goes.
+    assert await db_module.purge_topology_availability(30, 36500) == 1
+    assert len(await _rows("SELECT id FROM topology_availability_transitions")) == 4
     assert len(await _rows("SELECT id FROM topology_entity_state")) == 1
+    assert await db_module.purge_topology_availability(30) == 3
+    assert len(await _rows("SELECT id FROM topology_availability_transitions")) == 1
 
 
 async def test_ipam_report_and_flow_retention():

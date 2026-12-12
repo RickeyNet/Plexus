@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+222)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+225)
 
 ## `service_members`
 
@@ -94,7 +94,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `routes/db/services.py`: `_attach_members`, `_replace_members`, `apply_service_evaluation`, `get_service_member_inputs`
 - Callers (1):
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `get_service_member_inputs`
-- Candidate tests: `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
 
 ## `service_status_history`
 
@@ -114,8 +114,9 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 - Created in: base schema, 0155_probes_and_services
 - Queries (9):
   - `routes/db/services.py`: `apply_service_evaluation`, `count_services`, `create_service`, `delete_service`, `get_service`, `list_services`, `record_service_sla`, `service_name_taken`, `update_service`
-- Callers (9):
+- Callers (10):
   - `netcontrol/dashboard_checks.py:_services` uses `list_services`
+  - `netcontrol/host_health.py:_reads` uses `list_services`
   - `netcontrol/routes/services.py:_evaluate_sla` uses `record_service_sla`
   - `netcontrol/routes/services.py:_payload_of` uses `get_service`
   - `netcontrol/routes/services.py:_require_service` uses `get_service`
@@ -124,7 +125,7 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
 
 ## `sla_metrics`
 
@@ -139,12 +140,14 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 ## `sla_target_status`
 
 - Created in: 0074_sla_rollups_and_target_status
-- Queries (2):
+- Queries (3):
+  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
   - `routes/db/monitoring.py`: `_sla_compliance`, `get_sla_compliance`
-- Callers (2):
+- Callers (3):
+  - `netcontrol/host_health.py:_reads` uses `list_sla_misses_for_hosts`
   - `netcontrol/mcp/tools/monitoring.py:get_sla_status` uses `get_sla_compliance`
   - `netcontrol/routes/monitoring.py:sla_compliance` uses `get_sla_compliance` · `GET /api/sla/compliance` ← `api/monitoring.ts:useSlaCompliance` (used by `pages/Monitoring/SlaTab.tsx`)
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_topology_availability.py`, `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_topology_availability.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
 
 ## `sla_target_status_history`
 
@@ -159,15 +162,17 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
 ## `sla_targets`
 
 - Created in: base schema
-- Queries (9):
+- Queries (10):
+  - `routes/db/host_health.py`: `list_sla_misses_for_hosts`
   - `routes/db/monitoring.py` (7): `create_sla_target`, `delete_sla_target`, `get_sla_compliance` (+4)
   - `routes/db/topology_availability.py`: `get_topology_sla_compliance`, `get_topology_sla_compliance_history`
-- Callers (11 in 2 files):
+- Callers (12 in 3 files):
+  - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (10): `_require_sla_target`, `evaluate_sla_targets`, `run_sla_cycle` (+7)
-- Routes (7): `GET /api/availability/topology/summary`, `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}` (+1)
-- Requested by (7): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useTopologyAvailabilitySummary` (+1)
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_alert_lifecycle.py`, `tests/test_dashboard_checks.py` (+4)
+  - `netcontrol/routes/monitoring.py` (10): `_add_topology_entity_facts`, `_require_sla_target`, `evaluate_sla_targets` (+7)
+- Routes (6): `GET /api/sla/compliance`, `GET /api/sla/compliance/history`, `GET /api/sla/targets`, `POST /api/sla/targets`, `DELETE /api/sla/targets/{target_id}`, `PUT /api/sla/targets/{target_id}`
+- Requested by (6): `api/monitoring.ts:useCreateSlaTarget`, `api/monitoring.ts:useDeleteSlaTarget`, `api/monitoring.ts:useSlaComplianceHistory`, `api/monitoring.ts:useSlaCompliance`, `api/monitoring.ts:useSlaTargets`, `api/monitoring.ts:useUpdateSlaTarget`
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_sla_evaluation.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_alert_lifecycle.py`, `tests/test_dashboard_checks.py` (+3)
 
 ## `snmp_data_sources`
 
@@ -188,14 +193,4 @@ Tables from s to z (part 1 of 8). Per table, what a change to it moves, first or
   - `routes/db/snmp_engine.py`: `start_snmp_local_engine`
 - Callers (1):
   - `netcontrol/snmpv3_engine.py:start` uses `start_snmp_local_engine`
-- Candidate tests: `tests/test_snmpv3_engine_state.py`
-
-## `snmpv3_replay_state`
-
-- Created in: 0139_add_snmp_engine_state
-- Queries (2):
-  - `routes/db/snmp_engine.py`: `load_snmpv3_replay_state`, `save_snmpv3_replay_state`
-- Callers (2):
-  - `netcontrol/snmpv3_engine.py:persist_replay` uses `save_snmpv3_replay_state`
-  - `netcontrol/snmpv3_engine.py:restore_replay` uses `load_snmpv3_replay_state`
 - Candidate tests: `tests/test_snmpv3_engine_state.py`

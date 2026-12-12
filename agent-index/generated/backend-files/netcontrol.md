@@ -9,6 +9,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `__init__.py`: Netcontrol package.
 - `account_rules.py`: Rules for account names and local passwords.
 - `admin_settings.py`: Admin settings stored as one JSON object under an ``auth_settings`` key.
+- `alert_guidance.py`: alert_guidance.py -- what an alert means and what to check next.
 - `ap_planner.py`: AP planner: Wi-Fi access points on floor plans.
 - `app.py` **[large: ~3k lines]**: app.py - Plexus FastAPI Application
 - `approvals.py`: approvals.py -- the shared pieces of Plexus's four-eyes approval workflows.
@@ -40,6 +41,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
 - `environment_health.py`: Power supply, fan, temperature and optics state read by the monitoring poll.
+- `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.
 - `floor_geometry.py`: Floor plan geometry: where a GPS position lies on a floor plan image.
@@ -51,6 +53,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `hardware_lifecycle.py`: Hardware lifecycle: end-of-life notices and support contracts, the rules and the per-device status, with no I/O.
 - `health_checks.py`: Which state-based SNMP health checks the monitoring poll runs per device type, the reading of them, and their metric values.
 - `health_memory.py`: The polled health checks' per-host memory, saved to the database so it survives a restart.
+- `host_health.py`: Host health: what state an inventory host is in, and why.
 - `host_reachability.py`: Host down or unreachable: which down hosts are the root cause.
 - `http_middleware.py`: One pure ASGI middleware for every HTTP request the app serves.
 - `idle_accounts.py`: Disable external accounts that have not been used for a while.

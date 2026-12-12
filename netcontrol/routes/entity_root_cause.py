@@ -218,3 +218,56 @@ async def evaluate(
     except Exception as exc:  # noqa: BLE001 - the collection is already stored
         LOGGER.warning("entity root cause: %s org %s not evaluated: %s", provider, org_ref, type(exc).__name__)
         return Decision()
+
+
+async def scope_behind(entities: list[dict], readable: frozenset[int] | None) -> None:
+    """Keep in each entity's ``behind`` (the availability summary's
+    ``{keys, names, hosts}``) only the root causes a caller who reads the
+    ``readable`` hosts may see: an inventory host it reads, an entity matched
+    to one. The rest are counted in ``names`` ("2 others outside your
+    groups"), never named. ``readable`` None (every host): unchanged."""
+    if readable is None:
+        return
+    rows = [e for e in entities if e.get("behind")]
+    if not rows:
+        return
+
+    def hosts_of(behind: Mapping[str, Any]) -> set[int]:
+        found = {int(h) for h in behind.get("hosts") or []}
+        return found | {h for h in map(host_of_key, behind.get("keys") or []) if h is not None}
+
+    sources = {(str(e["provider"]), int(e["org_ref"])) for e in rows if e["behind"].get("keys")}
+    known: dict[tuple[str, int, str], dict] = {}
+    for provider, org_ref in sorted(sources):
+        for state in await db.list_topology_entity_states(provider, org_ref):
+            known[(provider, org_ref, entity_key(str(state["entity_type"]), str(state["entity_id"])))] = state
+    wanted = sorted({h for e in rows for h in hosts_of(e["behind"]) if h in readable})
+    hostnames = {
+        int(h["id"]): str(h.get("hostname") or h.get("ip_address") or "") for h in await db.get_hosts_by_ids(wanted)
+    }
+    for entity in rows:
+        behind = entity["behind"]
+        keys, names = [], []
+        for key in behind.get("keys") or []:
+            host_id = host_of_key(key)
+            if host_id is not None:
+                if host_id in hostnames:
+                    keys.append(key)
+                continue
+            row = known.get((str(entity["provider"]), int(entity["org_ref"]), key))
+            if row and row.get("host_id") is not None and int(row["host_id"]) in readable:
+                keys.append(key)
+                names.append(str(row.get("name") or row["entity_id"]))
+        hosts = sorted(h for h in hosts_of(behind) if h in hostnames)
+        stored_hosts = {int(h) for h in behind.get("hosts") or []}
+        names.extend(hostnames[h] for h in hosts)
+        # The stored names are those of every root cause, entities and hosts.
+        hidden = len(behind.get("names") or []) - len(names)
+        names.sort(key=str.lower)
+        if hidden > 0:
+            names.append(f"{hidden} {'other' if hidden == 1 else 'others'} outside your groups")
+        entity["behind"] = {
+            "keys": keys,
+            "names": names,
+            "hosts": [h for h in hosts if h in stored_hosts],
+        }

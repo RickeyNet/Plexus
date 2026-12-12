@@ -7,7 +7,9 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 ## tests/
 
 - `snmp_health_fakes.py`: A fake SNMP agent for the poll's state-based health checks (netcontrol/snmp_health.py and the vendor tables on it), and the poll and alert-…
+- `test_alert_guidance.py`: The "what to check" catalog (netcontrol/alert_guidance.py): every alert type the code raises and every built-in syslog and trap rule has an…
 - `test_alert_lifecycle.py`: The poll alert lifecycle.
+- `test_alert_one_list.py`: The one Alerts list and the alert page's timeline (MC-08).
 - `test_app_monitors.py`: Application checks: Home Assistant and Jellyfin read over their own API (netcontrol/integrations/apps, the ``app`` probe type of netcontrol…
 - `test_billing_interface_match.py`: 95th percentile billing reads the circuit's own interface, from the rows the poll writes.
 - `test_capacity_per_host.py`: Capacity planning groups the daily rollups per host, not per hostname.
@@ -20,6 +22,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_dashboard_topology.py`: Tests for the topology section of GET /api/dashboard.
 - `test_down_root_cause.py`: Down root cause beyond the neighbor links (Known gap 12).
 - `test_environment_health.py`: Power supply, fan, temperature and optics state in the monitoring poll (netcontrol/environment_health.py on netcontrol/snmp_health.py).
+- `test_event_alerts.py`: Monitoring > Events: the alert a stored syslog message or trap raised, and the event detail route (``netcontrol.event_alerts``, ``GET /api/…
 - `test_flow_asn.py`: defines test_public_ips_only_and_missing_asn_records, test_reload_after_first_download_and_keep_last_good_reader, test_invalid_mmdb_without_previous_copy, test_top_talkers_enrich_only_scoped_rows_and_keep_rank
 - `test_flow_collector.py`: Tests for the NetFlow/sFlow/IPFIX collector.
 - `test_flow_collector_limits.py`: Hard limits on the NetFlow v9/IPFIX template cache and decoder, and on the sFlow sampling-rate map.
@@ -30,7 +33,9 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_health_checks.py`: Which SNMP health checks the poll runs per device type, the fallback and empty-table memory of their reads, and their metric values (netcon…
 - `test_health_memory.py`: The polled health checks' memory survives a restart (netcontrol/health_memory.py, routes/db/health_memory.py).
 - `test_health_state_persist.py`: An open alert of the IPsec, layer 2 and QoS health reads survives a restart (netcontrol/health_memory.py): it is neither raised again nor c…
+- `test_host_health.py`: Host health reasons (``netcontrol.host_health``): ``GET /api/monitoring/hosts/{host_id}/health``, the ``health`` summary of ``GET /api/moni…
 - `test_host_snmp_profile.py`: Tests for per-host SNMP profiles (``hosts.snmp_profile_id``).
+- `test_hostless_alerts.py`: Alerts whose subject is not an inventory host (MC-07, migration 0191).
 - `test_interface_errors.py`: Tests for interface error/discard trending with root-cause correlation.
 - `test_interface_rules.py`: Critical interfaces and per-interface alert rules (netcontrol/interface_rules.py and the poll path in netcontrol/routes/monitoring.py).
 - `test_interface_ts_multi.py`: Regression test for query_interface_ts_multi (dashboard bandwidth N+1 fix).

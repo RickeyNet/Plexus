@@ -218,7 +218,8 @@ async def set_topology_entities_behind(provider: str, org_ref: int, behind: Mapp
         await db.close()
 
 
-def _behind(text: Any) -> dict:
+def parse_behind(text: Any) -> dict:
+    """A stored ``behind_json`` as a dict (``{}`` when empty or not readable)."""
     try:
         value = json.loads(text) if text else {}
     except TypeError, ValueError:
@@ -239,7 +240,7 @@ async def list_topology_entity_behind(provider: str, org_ref: int) -> dict[tuple
         rows = rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
-    return {(str(r["entity_type"]), str(r["entity_id"])): _behind(r["behind_json"]) for r in rows}
+    return {(str(r["entity_type"]), str(r["entity_id"])): parse_behind(r["behind_json"]) for r in rows}
 
 
 async def count_topology_entities_behind_hosts() -> dict[int, int]:
@@ -256,7 +257,7 @@ async def count_topology_entities_behind_hosts() -> dict[int, int]:
         await db.close()
     counts: dict[int, int] = {}
     for row in rows:
-        for host_id in _behind(row["behind_json"]).get("hosts") or []:
+        for host_id in parse_behind(row["behind_json"]).get("hosts") or []:
             if isinstance(host_id, int) and not isinstance(host_id, bool):
                 counts[host_id] = counts.get(host_id, 0) + 1
     return counts

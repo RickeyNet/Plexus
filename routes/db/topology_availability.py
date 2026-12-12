@@ -34,6 +34,7 @@ from netcontrol.integrations.availability import METRIC_KEYS
 
 import routes.database as _dbcore
 from routes.database import rows_to_list
+from routes.db.host_dependencies import parse_behind
 from routes.db.inventory import group_ids_condition
 from routes.db.monitoring import record_target_statuses
 
@@ -139,6 +140,16 @@ _EDGE_TYPES = ("uplink", "tunnel", "link", "service", "certificate")
 # besides ``through_device`` and ``device_name`` (see ``_entity_mute``).
 _ENTITY_MUTE_FIELDS = ("id", "scope", "site", "reason", "created_by", "created_at")
 _MUTE_COLUMNS = "id, provider, org_ref, scope, entity_type, entity_id, site, reason, created_by, created_at"
+
+
+def _behind(text: Any) -> dict | None:
+    """What a state row's ``behind_json`` says the entity is down behind
+    (``keys``, ``names``, ``hosts``: see ``routes.db.host_dependencies``),
+    or ``None`` when nothing (or not readable)."""
+    value = parse_behind(text)
+    if not (value.get("keys") or value.get("hosts")):
+        return None
+    return {k: list(value.get(k) or []) for k in ("keys", "names", "hosts")}
 
 
 def _mute_row(row: dict) -> dict:
@@ -770,13 +781,19 @@ async def delete_topology_site_mutes_except(provider: str, org_ref: int, site_na
         await db.close()
 
 
-async def purge_topology_availability(retention_days: int) -> int:
-    """Delete transitions older than ``retention_days`` and the state of
-    entities no collection has reported for that long (a deleted
-    organization or account, a decommissioned device). Returns the number
-    of rows deleted."""
-    cutoff = _fmt(datetime.now(UTC).replace(tzinfo=None) - timedelta(days=max(1, int(retention_days))))
-    deleted = await _dbcore.chunked_delete("topology_availability_transitions", "transition_at < ?", (cutoff,))
+async def purge_topology_availability(retention_days: int, sla_retention_days: int | None = None) -> int:
+    """Delete transitions older than ``sla_retention_days`` (default
+    ``retention_days``) and the state of entities no collection has
+    reported for ``retention_days`` (a deleted organization or account, a
+    decommissioned device). The transitions are the availability record the
+    SLA reports compute from, so they live as long as a host's
+    (``delete_old_availability_transitions``). Returns the number of rows
+    deleted."""
+    today = datetime.now(UTC).replace(tzinfo=None)
+    cutoff = _fmt(today - timedelta(days=max(1, int(retention_days))))
+    sla_days = retention_days if sla_retention_days is None else sla_retention_days
+    sla_cutoff = _fmt(today - timedelta(days=max(1, int(sla_days))))
+    deleted = await _dbcore.chunked_delete("topology_availability_transitions", "transition_at < ?", (sla_cutoff,))
     deleted += await _dbcore.chunked_delete("topology_entity_state", "last_seen < ?", (cutoff,))
     return deleted
 
@@ -922,20 +939,24 @@ async def get_topology_availability_summary(
     *,
     now: str | None = None,
     host_ids: Iterable[int] | None = None,
+    entity_id: str | None = None,
 ) -> dict[str, Any]:
     """Per-entity uptime over the last ``days``, with current state, last
     change and outage count, plus the totals and the organizations /
     accounts tracked (unfiltered, for the filter). A muted entity carries
     its ``mute`` (see ``_entity_mute``) and is left out of the state counts, the average uptime
     and the outage total (``muted`` counts it; ``entity_count`` still does).
+    Each entity carries ``behind``: what it is down behind (the root
+    causes' ``keys``, ``names`` and inventory ``hosts``), else ``None``.
     ``host_ids`` keeps only the entities matched to those inventory hosts,
-    for the entities, the totals and the organizations (object scope)."""
+    for the entities, the totals and the organizations (object scope);
+    ``entity_id`` (with the other filters) only that entity."""
     window_start, now = _window(days, now)
     index = await load_topology_mute_index(provider, org_ref)
     scope_sql, scope_params = group_ids_condition("host_id", host_ids)
     db = await _dbcore.get_db(read_only=True)
     try:
-        clauses, params = _filters("s", provider, org_ref, entity_type)
+        clauses, params = _filters("s", provider, org_ref, entity_type, entity_id)
         state_sql, state_params = group_ids_condition("s.host_id", host_ids)
         if state_sql:
             clauses.append(state_sql)
@@ -949,7 +970,7 @@ async def get_topology_availability_summary(
         states = [_state_row(r) for r in rows_to_list(await cursor.fetchall())]
         matched = [(row, index.match(row)) for row in states]
         device_names = await _muting_device_names(db, matched, host_ids)
-        t_clauses, t_params = _filters("t", provider, org_ref, entity_type)
+        t_clauses, t_params = _filters("t", provider, org_ref, entity_type, entity_id)
         before, inside = await _window_history(db, t_clauses, t_params, window_start)
         cursor = await db.execute(
             f"""SELECT provider, org_ref, MAX(org_name) AS org_name, COUNT(*) AS entity_count
@@ -984,6 +1005,7 @@ async def get_topology_availability_summary(
                 **stats,
                 "muted": mute is not None,
                 "mute": _entity_mute(row, mute, device_names) if mute else None,
+                "behind": _behind(row.get("behind_json")),
             }
         )
     counted = [e for e in entities if not e["muted"]]

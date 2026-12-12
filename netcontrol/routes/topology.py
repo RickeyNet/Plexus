@@ -39,6 +39,7 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.prefix_index import PrefixIndex
 from netcontrol.routes import topology_monitoring
+from netcontrol.routes.metrics_engine import _counter_delta
 from netcontrol.routes.shared import DISCOVERY_RUNS, LIVE_STREAMS, fan_out
 from netcontrol.routes.snmp import (  # noqa: F401
     _discover_neighbors,
@@ -301,25 +302,6 @@ def _weathermap_width(utilization_pct: float) -> int:
     if pct < 85:
         return 6
     return 8
-
-
-def _counter_delta(prev: int, cur: int) -> int | None:
-    """Delta between two monotonic SNMP octet counters.
-
-    A negative delta means either a 32-bit counter wrap or a counter reset
-    (device reboot / SNMP agent restart). High-capacity Counter64 values do
-    not realistically wrap, so a negative delta on 64-bit-range samples is a
-    reset and the interval is unusable (returns None) rather than being
-    "corrected" by +2**32, which fabricated a huge utilization spike after
-    every reboot. Only a genuine 32-bit counter (both samples < 2**32) gets
-    the +2**32 wrap correction.
-    """
-    delta = cur - prev
-    if delta >= 0:
-        return delta
-    if prev < 2**32 and cur < 2**32:
-        return delta + 2**32
-    return None
 
 
 def _calc_interface_utilization(stat: dict) -> dict | None:
@@ -986,9 +968,7 @@ async def _correlate_fdb_topology(
     return inferred_by_host
 
 
-_SNMP_NOT_ENABLED_DETAIL = (
-    "SNMP is not enabled for this group or any of its hosts. Configure an SNMP profile first."
-)
+_SNMP_NOT_ENABLED_DETAIL = "SNMP is not enabled for this group or any of its hosts. Configure an SNMP profile first."
 
 
 def _snmp_hosts(hosts: list[dict], group_id: int | None) -> tuple[list[dict], dict[int, dict]]:
@@ -1940,7 +1920,9 @@ async def _merge_meraki(
 # still builds its own edge list (they filter edges differently). Entries are
 # unscoped; a scoped caller's links are filtered after the cache.
 _UTIL_CACHE_TTL = 4.0  # seconds
-_UTIL_CACHE: PayloadCache[tuple[list, dict]] = PayloadCache("topology-utilization", ttl=_UTIL_CACHE_TTL, max_entries=256)
+_UTIL_CACHE: PayloadCache[tuple[list, dict]] = PayloadCache(
+    "topology-utilization", ttl=_UTIL_CACHE_TTL, max_entries=256
+)
 
 
 async def _compute_util_map_and_links(group_id: int | None) -> tuple[list, dict]:

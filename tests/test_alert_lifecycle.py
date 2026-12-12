@@ -11,7 +11,12 @@
 * rules        - ``consecutive``, a rule removed resolves its alerts,
                  per-rule escalation
 * events       - route churn resolves an hour after the last change
-* SLA          - a target met again resolves its alert
+* SLA          - a target met again resolves its alert, a host's and a
+                 topology entity's alike; no data resolves nothing
+* baseline     - a value back in its band resolves the deviation alert;
+                 no baseline for the hour resolves nothing; cooldown and
+                 hold as the poll alerts
+* one resolve  - the security event alerts resolve with the same statement
 * migration    - 0150 backfills cleared_at
 """
 
@@ -373,6 +378,155 @@ async def test_an_sla_target_met_again_resolves_its_alert():
     assert result["met"] == 1
     [alert] = await _alerts(host_id)
     assert alert["acknowledged_by"] == "auto-resolved (target met)"
+
+
+async def test_a_topology_sla_target_met_again_resolves_its_alert(monkeypatch):
+    from netcontrol.routes import topology_sla
+
+    _, host_id = await _host()
+    target = {
+        "id": 7001,
+        "enabled": 1,
+        "provider": "meraki",
+        "org_ref": 5,
+        "metric": "latency",
+        "target_value": 10.0,
+        "warning_value": 100.0,
+        "window_days": 7,
+    }
+    entities = [
+        {"provider": "meraki", "org_ref": 5, "entity_type": "uplink", "entity_id": eid, "name": eid, "host_id": host_id}
+        for eid in ("uplink-met", "uplink-no-data")
+    ]
+
+    async def _entities(_target):
+        return entities
+
+    async def _values(_days, now=None):
+        return {
+            "window_start": "2026-01-01 00:00:00",
+            "window_end": "2026-01-08 00:00:00",
+            "entities": {("meraki", 5, "uplink", "uplink-met"): {"avg_latency_ms": 4.0, "latency_samples": 12}},
+        }
+
+    async def _record(results, _at):
+        return [dict(r, previous_status="breach") for r in results]
+
+    monkeypatch.setattr(topology_sla, "_entities", _entities)
+    monkeypatch.setattr(db_module, "get_topology_entity_metric_values", _values)
+    monkeypatch.setattr(db_module, "record_topology_sla_target_statuses", _record)
+    keys = {}
+    for eid in ("uplink-met", "uplink-no-data"):
+        keys[eid] = f"sla:topo:7001:meraki:5:uplink:{eid}"
+        await db_module.create_monitoring_alert(
+            host_id=host_id,
+            poll_id=None,
+            alert_type="sla_breach",
+            metric="sla_latency",
+            message="latency above target",
+            dedup_key=keys[eid],
+        )
+
+    result = await topology_sla.evaluate_topology_sla_targets([target])
+    assert (result["met"], result["no_data"], result["resolved"]) == (1, 1, 1)
+    by_key = {a["dedup_key"]: a for a in await _alerts(host_id)}
+    assert by_key[keys["uplink-met"]]["acknowledged_by"] == monitoring.SLA_MET_RESOLVED_BY
+    assert by_key[keys["uplink-met"]]["cleared_at"]
+    assert by_key[keys["uplink-no-data"]]["acknowledged"] == 0
+
+
+# ── baseline deviation ───────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def baseline(monkeypatch):
+    """One baseline rule on cpu_percent (cooldown 30 minutes) and a
+    baseline of 50 ± 5 for every hour; ``set(None)`` takes it away."""
+    from netcontrol.routes import baseline_alerting
+
+    found: dict = {"row": {"baseline_avg": 50.0, "baseline_stddev": 5.0, "sample_count": 100}}
+    rule = {
+        "id": 1,
+        "host_id": None,
+        "group_id": None,
+        "metric_name": "cpu_percent",
+        "sensitivity": 2.0,
+        "severity": "warning",
+        "cooldown_minutes": 30,
+    }
+
+    async def _rules(enabled_only=False):
+        return [rule]
+
+    async def _baseline(*_args, **_kwargs):
+        return found["row"]
+
+    monkeypatch.setattr(db_module, "list_baseline_alert_rules", _rules)
+    monkeypatch.setattr(db_module, "get_metric_baseline", _baseline)
+
+    async def _poll_value(host_id: int, value: float) -> int:
+        poll_id = await db_module.create_monitoring_poll(host_id)
+        return await baseline_alerting.evaluate_baseline_alerts_for_poll(
+            {"host_id": host_id, "cpu_percent": value}, poll_id
+        )
+
+    found["poll"] = _poll_value
+    found["module"] = baseline_alerting
+    return found
+
+
+async def test_a_baseline_alert_resolves_back_in_band_not_without_a_baseline(baseline):
+    _, host_id = await _host()
+    assert await baseline["poll"](host_id, 90.0) == 1
+    [alert] = await _alerts(host_id)
+    assert alert["alert_type"] == "baseline_deviation" and alert["acknowledged"] == 0
+
+    # No baseline for the hour: nothing can be said, the alert stays.
+    saved, baseline["row"] = baseline["row"], None
+    assert await baseline["poll"](host_id, 52.0) == 0
+    assert (await _alerts(host_id))[0]["acknowledged"] == 0
+
+    # Back in its band: resolved.
+    baseline["row"] = saved
+    assert await baseline["poll"](host_id, 52.0) == 0
+    [alert] = await _alerts(host_id)
+    assert alert["acknowledged_by"] == baseline["module"].BACK_IN_BAND_RESOLVED_BY and alert["cleared_at"]
+
+
+async def test_a_baseline_alert_uses_the_rule_cooldown_and_holds_when_acknowledged(baseline, _quiet):
+    _, host_id = await _host()
+    await baseline["poll"](host_id, 90.0)
+    await baseline["poll"](host_id, 52.0)
+    # Out of band again within the rule's 30 minutes: the same alert reopens.
+    await baseline["poll"](host_id, 90.0)
+    [alert] = await _alerts(host_id)
+    assert alert["acknowledged"] == 0 and alert["occurrence_count"] == 2
+    assert len([s for s in _quiet if s.get("alert_type") == "baseline_deviation"]) == 1
+
+    # Acknowledged while still out of band: held, no new alert.
+    await db_module.acknowledge_monitoring_alert(alert["id"], "operator")
+    await baseline["poll"](host_id, 90.0)
+    [held] = await _alerts(host_id)
+    assert held["acknowledged_by"] == "operator" and held["auto_clear"] == 1
+
+
+# ── one resolve statement ────────────────────────────────────────────────────
+
+
+async def test_security_event_alerts_resolve_by_prefix_with_the_one_statement():
+    _, host_id = await _host()
+    ids = {}
+    for key in ("ids:opnsense:1:a", "ids:opnsense:1:b", "ids:opnsense:2:a"):
+        ids[key] = await db_module.create_monitoring_alert(
+            host_id=host_id, poll_id=None, alert_type="security_event", metric="ids", message="m", dedup_key=key
+        )
+    await db_module.acknowledge_monitoring_alert(ids["ids:opnsense:1:b"], "operator")
+    assert await db_module.resolve_security_event_alerts("security_event", "ids:opnsense:1:", "muted") == 1
+    by_key = {a["dedup_key"]: a for a in await _alerts(host_id)}
+    assert by_key["ids:opnsense:1:a"]["acknowledged_by"] == "muted" and by_key["ids:opnsense:1:a"]["cleared_at"]
+    assert by_key["ids:opnsense:1:b"]["acknowledged_by"] == "operator" and by_key["ids:opnsense:1:b"]["cleared_at"]
+    assert by_key["ids:opnsense:2:a"]["acknowledged"] == 0
+    assert await db_module.resolve_security_event_alerts("security_event", "", "muted") == 0
 
 
 # ── migration ────────────────────────────────────────────────────────────────

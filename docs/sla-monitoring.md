@@ -96,9 +96,18 @@ recorded.
 An administrator can run a pass at once with **Evaluate Now** on the SLA
 Targets tab (`POST /api/sla/evaluate`), for example after adding a target.
 
-**Availability & SLA > SLA** shows a compliance strip (devices per worst target status), a
-status badge per device under **Device SLAs** and, in the device detail, each target's value, status and
-recent status changes.
+**Availability & SLA > SLA** shows a compliance strip (devices per worst target status) and a
+status badge per device. A missed target says by how much under the badge, against which target
+and window: "Uptime 99.120% is 0.780% below the target 99.900% of Core uptime over 30 days
+(warning; breach below 99.000%)". A device's name opens its device page; its row opens its SLA
+detail (`/monitoring/availability/sla?host=<id>`, a link of its own, also from the device page's
+**SLA target** reason): each target's value, status and the same line when missed, a link to the
+outages over the window of a missed uptime target (**Availability & SLA > Devices**, that device
+open), the recent status changes and the daily uptime, latency, jitter and loss charts (the former
+**Trends** view). The period is kept in the address (`?days=`).
+
+An integration entity's targets show the same way in its entity view under
+**Availability & SLA > Integrations** (see [Availability](monitoring.md#availability)).
 
 ## Targets on integrations
 
@@ -159,7 +168,9 @@ Results go to `topology_sla_target_status` and its history. A status that
 gets worse (to warning, or to breach) raises an `sla_breach` alert once, on
 its inventory device when it has one, else straight to the
 notification channels; it is not raised again while the status stays the
-same. What is muted (see [Muting](meraki-topology.md#muting)) is evaluated
+same. Its alert resolves (`auto-resolved (target met)`) at the first pass
+that finds the target met again, as a host's; no data resolves nothing.
+What is muted (see [Muting](meraki-topology.md#muting)) is evaluated
 and recorded but raises nothing. Host alert suppressions do not apply to
 these targets.
 

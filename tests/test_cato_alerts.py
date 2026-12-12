@@ -19,6 +19,7 @@ import netcontrol.routes.topology_availability as tracking
 import netcontrol.routes.vendor_alerts as feeds
 import pytest
 import routes.database as db_module
+import routes.db.monitoring as db_monitoring
 from netcontrol.integrations.cato import events_feed, sample
 
 from test_meraki_topology import _CsrfClient, api  # noqa: F401 - the fixture is used by name
@@ -45,6 +46,9 @@ def notifications(monkeypatch):
         events.append(event)
 
     monkeypatch.setattr(tracking.notification_channels, "on_alert_created", _capture)
+    # An alert no host matched is a monitoring alert with no host (MC-07): its
+    # notification goes through the alert-created hook.
+    monkeypatch.setattr(db_monitoring, "_alert_created_hook", _capture)
     return events
 
 
@@ -121,7 +125,12 @@ def test_one_shot_and_info_events():
     assert quality["detail"]["link_health_pkt_loss"] == "4.5"
     assert port["severity"] == "info" and port["entity_type"] == "port"
     # Unmapped sub-types and records with no site are ignored.
-    assert _alerts(7, sample.feed_event("BGP Session"), sample.feed_event("Disconnected", src_site_id="", src_site_name="")) == []
+    assert (
+        _alerts(
+            7, sample.feed_event("BGP Session"), sample.feed_event("Disconnected", src_site_id="", src_site_name="")
+        )
+        == []
+    )
 
 
 @pytest.mark.parametrize(
@@ -150,7 +159,12 @@ def test_an_ips_event_is_a_security_event():
     assert monitored["action"] == "allowed" and monitored["severity"] == "info"
     # A signature that is no number still groups by a stable number.
     assert monitored["signature_id"] == events_feed.signature_number({"signature_id": "ab-12"})
-    assert monitored["event_key"] == _security(sample.ips_event(action="Monitor", risk_level="Low", signature_id="ab-12", event_id=None))[0]["event_key"]
+    assert (
+        monitored["event_key"]
+        == _security(sample.ips_event(action="Monitor", risk_level="Low", signature_id="ab-12", event_id=None))[0][
+            "event_key"
+        ]
+    )
     assert _security(sample.ips_event(risk_level="", severity="Medium"))[0]["severity"] == "warning"
     assert _security(sample.ips_event(risk_level="", severity=""))[0]["severity"] == "unknown"
 
@@ -176,7 +190,10 @@ async def test_a_disconnect_alerts_once_and_its_recovery_clears_it(notifications
     assert event["alert_type"] == "vendor_alert" and event["severity"] == "critical"
     assert event["dedup_key"] == f"vendor_alert:{down['key']}" and "Branch-Denver" in event["message"]
     (row,) = await db_module.list_vendor_alerts(provider="cato")
-    assert row["alert_via"] == "notification" and row["occurrences"] == 2 and row["alert_state"] == "critical"
+    # No inventory host: a monitoring alert with no host, about the feed entry (MC-07).
+    assert row["alert_via"] == "monitoring" and row["occurrences"] == 2 and row["alert_state"] == "critical"
+    assert event["host_id"] is None and event["subject_kind"] == "vendor_alert"
+    assert event["subject_ref"] == f"cato:{down['key']}"
 
     (up,) = _alerts(org["id"], sample.site_connected())
     result = await feeds.ingest("cato", [up])
@@ -215,7 +232,9 @@ async def test_an_alert_on_an_inventory_socket_is_a_monitoring_alert_cleared_on_
     (alert,) = await db_module.get_monitoring_alerts(host_id=9611)
     assert alert["alert_type"] == "vendor_alert" and alert["severity"] == "critical"
     (row,) = await db_module.list_vendor_alerts(provider="cato")
-    assert row["alert_via"] == "monitoring" and row["host_id"] == 9611 and notifications == []
+    assert row["alert_via"] == "monitoring" and row["host_id"] == 9611
+    (event,) = notifications  # the monitoring alert's own hook notifies, once
+    assert event["host_id"] == 9611 and event["subject_kind"] == "vendor_alert"
     result = await feeds.ingest("cato", _alerts(org["id"], sample.site_connected()))
     assert result["alerts_cleared"] == 1
     (cleared,) = await db_module.get_monitoring_alerts(host_id=9611)
@@ -224,7 +243,9 @@ async def test_an_alert_on_an_inventory_socket_is_a_monitoring_alert_cleared_on_
 
 async def test_info_events_are_listed_never_raised(notifications):
     org = await _source()
-    result = await feeds.ingest("cato", _alerts(org["id"], sample.feed_event("LAN port disconnected", socket_interface="LAN 03")))
+    result = await feeds.ingest(
+        "cato", _alerts(org["id"], sample.feed_event("LAN port disconnected", socket_interface="LAN 03"))
+    )
     assert result["new"] == 1 and result["alerted"] == 0 and notifications == []
 
 
@@ -271,9 +292,11 @@ async def test_a_muted_site_alert_is_stored_not_raised(notifications):
     await _mute_denver(org["id"])
     result = await feeds.ingest("cato", _alerts(org["id"], sample.site_disconnected(), sample.link_disconnected()))
     assert result["muted"] == 1 and result["alerted"] == 1 and len(notifications) == 1
-    listed = (await feeds.list_vendor_alerts_api(provider="cato", include_resolved=False, org_ref=None, limit=500))["alerts"]
+    listed = (await feeds.list_vendor_alerts_api(provider="cato", include_resolved=False, org_ref=None, limit=500))[
+        "alerts"
+    ]
     flags = {r["site"]: (r["muted"], r["alert_via"]) for r in listed}
-    assert flags == {"Branch-Denver": (True, "muted"), "Branch-Madison": (False, "notification")}
+    assert flags == {"Branch-Denver": (True, "muted"), "Branch-Madison": (False, "monitoring")}
 
 
 async def test_muting_acknowledges_the_open_alert(notifications):
@@ -403,7 +426,9 @@ async def test_the_list_filters_severity_and_counts_past_its_limit():
     assert await db_module.count_vendor_alerts(provider="cato") == 5
     assert await db_module.count_vendor_alerts() == 6  # every feed
 
-    page = await feeds.list_vendor_alerts_api(provider="cato", include_resolved=False, org_ref=None, limit=1, q="austin")
+    page = await feeds.list_vendor_alerts_api(
+        provider="cato", include_resolved=False, org_ref=None, limit=1, q="austin"
+    )
     assert len(page["alerts"]) == 1 and page["total"] == 3
     # The sources ignore the search, severity and source filters, per feed.
     assert page["sources"] == [
@@ -419,7 +444,9 @@ async def test_the_list_filters_severity_and_counts_past_its_limit():
     assert aws["sources"] == [{"provider": "aws", "org_ref": ORG_A, "org_name": "Example Account", "count": 1}]
 
     # A resolved alert leaves the open list, its count and its source's count.
-    await db_module.apply_vendor_alert_events("cato", [dict(_listed("v5", ORG_B), state="resolved", resolved_at=T1)], now=T1)
+    await db_module.apply_vendor_alert_events(
+        "cato", [dict(_listed("v5", ORG_B), state="resolved", resolved_at=T1)], now=T1
+    )
     assert await db_module.count_vendor_alerts(provider="cato", search="500") == 0
     assert await db_module.count_vendor_alerts(provider="cato", search="500", include_resolved=True) == 1
     assert [s["count"] for s in await db_module.list_vendor_alert_sources(provider="cato")] == [2, 2]
@@ -447,7 +474,9 @@ def _snapshot(site_status: str, uplink_status: str = "active") -> dict:
             {"id": "d:5003", "kind": "appliance", "label": "Branch-Madison", "site": "1002", "status": "online"},
             {"id": "d:5004", "kind": "appliance", "label": "Branch-Denver", "site": "1003", "status": "online"},
         ],
-        "edges": [{"id": "e1", "a": "w:madison", "b": "d:5003", "kind": "uplink", "label": "WAN 02", "status": uplink_status}],
+        "edges": [
+            {"id": "e1", "a": "w:madison", "b": "d:5003", "kind": "uplink", "label": "WAN 02", "status": uplink_status}
+        ],
         "sites": [
             {"id": "1002", "name": "Branch-Madison", "status": "online"},
             {"id": "1003", "name": "Branch-Denver", "status": site_status},
@@ -492,14 +521,36 @@ async def test_a_feed_alert_resolves_when_the_tracker_shows_it_cleared(notificat
 def test_tracker_coverage_and_clearing_rules():
     site = {"alert_key": "a", "status": "open", "tracker_scope": "entity", "entity_type": "site", "entity_id": "1003",
             "site": "Branch-Denver", "last_seen": T0}  # fmt: skip
-    link = {**site, "alert_key": "b", "tracker_scope": "site_links", "entity_type": "uplink", "entity_id": "1003:WAN 02"}
+    link = {
+        **site,
+        "alert_key": "b",
+        "tracker_scope": "site_links",
+        "entity_type": "uplink",
+        "entity_id": "1003:WAN 02",
+    }
     once = {**site, "alert_key": "c", "auto_expire": True}
-    down_site = {"entity_type": "site", "entity_id": "1003", "site": "Branch-Denver", "state": "down", "alert_state": "critical"}
-    up_uplink = {"entity_type": "uplink", "entity_id": "x", "site": "Branch-Denver", "state": "up", "alert_state": "", "last_seen": T1}
+    down_site = {
+        "entity_type": "site",
+        "entity_id": "1003",
+        "site": "Branch-Denver",
+        "state": "down",
+        "alert_state": "critical",
+    }
+    up_uplink = {
+        "entity_type": "uplink",
+        "entity_id": "x",
+        "site": "Branch-Denver",
+        "state": "up",
+        "alert_state": "",
+        "last_seen": T1,
+    }
     assert feeds.tracker_covered(site, [down_site]) and not feeds.tracker_covered(link, [down_site])
     assert feeds.tracker_covered(link, [{**up_uplink, "state": "down", "alert_state": "warning"}])
     assert not feeds.tracker_covered({**site, "tracker_scope": ""}, [down_site])
-    assert feeds.cleared_keys([site, link, once], [{**down_site, "state": "up", "last_seen": T1}, up_uplink]) == ["a", "b"]
+    assert feeds.cleared_keys([site, link, once], [{**down_site, "state": "up", "last_seen": T1}, up_uplink]) == [
+        "a",
+        "b",
+    ]
     assert feeds.cleared_keys([link], []) == []
 
 
@@ -515,7 +566,10 @@ async def test_ips_events_are_security_events_per_site(notifications, monkeypatc
     assert totals == {"stored": 2, "alerted": 1, "muted": 1}
     found = await db_module.list_security_events(provider="cato", since="2000-01-01 00:00:00")
     assert found["total"] == 2
-    assert {e["source_name"] for e in found["events"]} == {"Example Cato / Branch-Madison", "Example Cato / Branch-Denver"}
+    assert {e["source_name"] for e in found["events"]} == {
+        "Example Cato / Branch-Madison",
+        "Example Cato / Branch-Denver",
+    }
     assert len(notifications) == 1 and notifications[0]["alert_type"] == "security_event"
     # The same events read again are stored once.
     assert (await feeds.record_security("cato", org, events))["stored"] == 0
@@ -615,7 +669,9 @@ async def test_a_source_another_worker_polls_is_skipped(monkeypatch):
     result = await feeds.run_poll_cycle("cato", force=True)
     assert result["polled"] == 0 and result["sources"][0]["skipped"] == "polled by another worker" and calls == []
     # A lease that ran out (its worker died) is taken over.
-    assert await db_module.claim_vendor_alert_feed("cato", org["id"], "events_feed", "mine", 60, now="2099-01-01 00:00:00")
+    assert await db_module.claim_vendor_alert_feed(
+        "cato", org["id"], "events_feed", "mine", 60, now="2099-01-01 00:00:00"
+    )
 
 
 async def test_excluded_sources_polling_off_and_skipped_sources(monkeypatch):
@@ -657,14 +713,17 @@ def test_settings_are_admin_only_and_clamped(api):  # noqa: F811
 
 def test_poll_now_is_audited_and_the_alerts_are_listed(api, monkeypatch, notifications):  # noqa: F811
     created = api.post(
-        "/api/sources", json={"name": "Example Cato", "provider": "cato", "org_id": sample.EVENTS_ACCOUNT_ID, "api_key": "k"}
+        "/api/sources",
+        json={"name": "Example Cato", "provider": "cato", "org_id": sample.EVENTS_ACCOUNT_ID, "api_key": "k"},
     )
     assert created.status_code == 201, created.text
     calls: list[dict] = []
     monkeypatch.setattr(
         cato_routes,
         "_TRANSPORT",
-        _transport([sample.feed_page([], marker="m-1"), sample.feed_page([sample.site_disconnected()], marker="m-2")], calls),
+        _transport(
+            [sample.feed_page([], marker="m-1"), sample.feed_page([sample.site_disconnected()], marker="m-2")], calls
+        ),
     )
     for _ in range(2):
         resp = api.post("/api/monitoring/vendor-alerts/cato/poll")

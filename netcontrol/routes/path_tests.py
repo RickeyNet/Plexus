@@ -13,10 +13,11 @@ A run (``run_path_test``) stores one ``path_test_runs`` row with its hops
 (each hop address matched to the inventory host that owns it, one query per
 run), updates the test's status and path state in the same transaction and
 raises or resolves its alerts (``path_unreachable``, ``path_changed``,
-``path_latency``) through ``topology_availability.deliver_alert``: with an
-inventory host a monitoring alert on it, honouring the alert suppressions
-of that host and metric; with none straight to the notification channels
-(no alert row, so nothing to resolve).
+``path_latency``) through ``topology_availability.deliver_alert``: a
+monitoring alert whose subject is the test (``subject_kind`` ``path_test``),
+on its inventory host when it has one (honouring the alert suppressions of
+that host and metric), else with no host (listed for unrestricted callers
+only, as the test is). A resolve sends a recovery notice.
 
 The scheduler (``path_test_loop``) wakes every ``TICK_SECONDS`` while
 monitoring is enabled, claims the due tests in the database (so several app
@@ -161,21 +162,12 @@ async def _name_hops(hops: list[dict]) -> list[dict]:
 
 
 async def _resolve_alerts(test: dict, metrics: tuple[str, ...] | list[str]) -> int:
-    """Resolve the open (or held) alerts of these metrics of a test.
-    Nothing to do for a test with no host: its alerts have no row."""
-    if not test.get("host_id"):
-        return 0
+    """Resolve the open (or held) alerts of these metrics of a test, with
+    or without a host (the dedup key names the test)."""
     resolved = 0
     try:
-        open_keys = set(
-            await db.list_open_monitoring_alert_keys(
-                int(test["host_id"]), alert_type=engine.ALERT_TYPE, include_held=True
-            )
-        )
         for metric in metrics:
-            key = engine.dedup_key(int(test["id"]), metric)
-            if key in open_keys:
-                resolved += await db.resolve_monitoring_alerts(key)
+            resolved += await db.resolve_monitoring_alerts(engine.dedup_key(int(test["id"]), metric))
     except Exception as exc:  # noqa: BLE001 - best effort
         LOGGER.warning("path tests: resolving alerts of test %s failed: %s", test.get("id"), type(exc).__name__)
     return resolved
@@ -209,6 +201,9 @@ async def _apply_alerts(test: dict, evaluation: engine.RunEvaluation) -> engine.
                 value=action.value,
                 threshold=action.threshold,
                 hold_acknowledged=True,
+                subject_kind="path_test",
+                subject_ref=str(int(test["id"])),
+                subject_name=str(test.get("name") or ""),
             )
         except Exception as exc:  # noqa: BLE001 - delivery never fails the run
             st.alerted[action.metric] = False

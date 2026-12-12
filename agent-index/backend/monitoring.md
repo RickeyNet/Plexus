@@ -14,7 +14,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 |---|---|
 | Poll loop, alert evaluation, SLA, availability, monitoring API (4k lines) | `netcontrol/routes/monitoring.py`: `_monitoring_poll_loop`, `_run_monitoring_poll_once`, `_poll_host_monitoring`, `_process_poll_result`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `run_sla_cycle`, `evaluate_sla_targets`, `_run_retention_cleanup_throttled` |
 | Monitoring settings + defaults | `netcontrol/routes/state.py` (`MONITORING_DEFAULTS`, `EVENT_RECEIVER_DEFAULTS`, flow collector config) |
-| Storage (polls, alerts, rules, suppressions, SLA) | `routes/db/monitoring.py` (`create_monitoring_alert`, `set_alert_created_hook`, `resolve_monitoring_alerts`, `rollup_sla_metrics`) |
+| Storage (polls, alerts, rules, suppressions, SLA) | `routes/db/monitoring.py` (`create_monitoring_alert`, `set_alert_created_hook`, `resolve_monitoring_alerts` (every resolve goes through `_resolve_alerts_where`), `rollup_sla_metrics`) |
 | Who is polled, how often | `netcontrol/poll_schedule.py`, `netcontrol/monitoring_mode.py` (`full`/`ping`/`source`/`off`), `netcontrol/monitored_hosts.py`, `netcontrol/managed_targets.py` |
 | SNMP helpers (get/walk, engine, secrets) | `netcontrol/routes/snmp.py` (no routes), `netcontrol/snmp_health.py` (`HealthCheck`), `netcontrol/health_checks.py` (`CHECKS`, `METRICS`) |
 | Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids` (all `netcontrol/*.py`) |
@@ -31,6 +31,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_protocol.py`, `remote_pollers.py` (central split + `poller_offline`), `netcontrol/routes/remote_pollers.py` |
 | FDM API poll | `netcontrol/integrations/cisco_fdm/collector.py` (`fdm_poll_loop` -> `_process_poll_result`) |
 | Topology overlay of alerts | `netcontrol/routes/topology_monitoring.py`, `routes/db/topology_overlay.py` |
+| Host health reasons (state and why, per host) | `netcontrol/host_health.py`, `routes/db/host_health.py`; `GET /api/monitoring/hosts/{id}/health`, the `health` of poll and Dashboard rows, the `reason` of each alert |
 
 Docs: `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/snmp-traps.md`,
 `docs/syslog-rules.md`, `docs/flow-collector.md`, `docs/alert-notification-channels.md`,
@@ -90,9 +91,9 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | Ingest | `_process_poll_result` in `netcontrol/routes/monitoring.py` accepts central, manual and remote poll results; the inventory FDM loop also calls it. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
 | Persist | `create_monitoring_poll` in `routes/db/monitoring.py` writes `monitoring_polls`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` in `routes/db/metrics.py`. | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full collections also call `record_topology_entity_metrics` for reported measurements. |
 | Read the window | `get_sla_host_metrics` in `routes/db/monitoring.py` combines polls with hourly/daily `sla_metrics` from `rollup_sla_metrics`. **SLA uptime is successful polls divided by total polls.** The separate Availability summary (`get_availability_summary` in `routes/db/metrics.py`) calculates duration from transitions. | `get_topology_availability_summary` and `topology_uptime` in `routes/db/topology_availability.py` calculate **time-weighted uptime**: degraded counts as available; unknown time is excluded. `get_topology_entity_metric_values` reads latency, jitter and loss from available vendor samples and daily rollups. |
-| Retain | `_run_retention_cleanup_throttled` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | The same cleanup calls `purge_topology_availability` with the **raw** `retention_days`. Transitions and stale entities are pruned at that cutoff. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`; those rollups do **not** preserve uptime transitions. See the [known SLA retention gap](../known-issues.md#bugs-and-parity-gaps). |
+| Retain | `_run_retention_cleanup_throttled` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | The same cleanup calls `purge_topology_availability(retention_days, sla_retention_days)`: transitions keep `sla_retention_days` (as a host's), entities unseen for `retention_days` are pruned. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`. |
 | Evaluate and record | `evaluate_sla_targets` in `netcontrol/routes/monitoring.py` evaluates enabled targets without a provider, for eligible host/group members, and writes `sla_target_status` and `sla_target_status_history`. | `evaluate_topology_sla_targets` in `netcontrol/routes/topology_sla.py` evaluates enabled provider targets, optionally narrowed by source and entity type/ID. It writes `topology_sla_target_status` and `topology_sla_target_status_history`. |
-| Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows use the `on_alert_created` hook in `netcontrol/routes/notification_channels.py`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` in `netcontrol/routes/topology_availability.py` stores a monitoring alert for a matched inventory host; otherwise it calls `on_alert_created` directly. This evaluator has no host-style `met` resolution pass. |
+| Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows use the `on_alert_created` hook in `netcontrol/routes/notification_channels.py`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` in `netcontrol/routes/topology_availability.py` stores a monitoring alert for a matched inventory host; otherwise it calls `on_alert_created` directly. `met` resolves a stored alert (`_resolve_met`, `SLA_MET_RESOLVED_BY`, as a host's); a channel-only notice has nothing to resolve. |
 
 **Start with these tests**, not the whole monitoring suite:
 
@@ -106,8 +107,8 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 
 | Data | Kept | Setting |
 |---|---|---|
-| `monitoring_polls`, `monitoring_alerts`, route snapshots, topology raw metrics, topology transitions, vendor/Meraki alerts | 30 d | `retention_days` |
-| `sla_metrics` (hourly/daily), host `availability_transitions`, SLA status history, topology metric daily rollups, service history | 400 d | `sla_retention_days` (365-day window must be real) |
+| `monitoring_polls`, `monitoring_alerts`, route snapshots, topology raw metrics, vendor/Meraki alerts | 30 d | `retention_days` |
+| `sla_metrics` (hourly/daily), host `availability_transitions`, topology transitions, SLA status history, topology metric daily rollups, service history | 400 d | `sla_retention_days` (365-day window must be real) |
 | `metric_samples` raw / hourly / daily | 48 h / 30 d / 365 d | `metrics_engine.run_retention_cleanup` constants |
 | `interface_ts` + rollups | 35 d | `INTERFACE_TS_RETENTION_DAYS` |
 | `trap_syslog_events` | 30 d | hard-coded in `run_retention_cleanup` |
@@ -169,6 +170,7 @@ Steps: the `add-monitoring-metric-or-alert` skill (`.claude/skills/add-monitorin
   levels: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
   (`ipam_subnet_alerts`; one key per subnet and VRF, raised to critical with `db.escalate_alert`).
 - Threshold compare: `_check_threshold`; SLA classification: `classify_sla_value`.
+- A host's state and open reasons (down, alerts, interfaces, SLA, certificates, probes, services, vendor faults): `host_health.health_for_hosts` (set-based, any number of hosts), `host_health.alert_reason` for one alert row.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
 - Interface rates/counters: `metrics_engine.compute_interface_rates`, `_counter_delta`.
 - Item health tables: `snmp_health.select`, `alert_checks`, `cleared_keys`.

@@ -22,9 +22,11 @@ feed from a cursor; everything else is shared:
     warning or critical alert once, server-side: on the inventory host the
     entity matches (by Socket / device serial, else the host the topology
     availability tracker matched to the entity or to a device of its site)
-    as a monitoring alert (alert type ``vendor_alert``), otherwise straight
-    to the notification channels (``topology_availability.deliver_alert``).
-    It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
+    as a monitoring alert (alert type ``vendor_alert``), otherwise as a
+    monitoring alert with no host (``topology_availability.deliver_alert``);
+    either way its subject is the feed entry (``subject_kind``
+    ``vendor_alert``, ``subject_ref`` ``<provider>:<alert key>``), and
+    clearing it sends a recovery notice. It is cleared (acknowledged ``auto-resolved``) when its row resolves: a
     recovery event, a one-shot event's open TTL (``open_ttl_hours``) or the
     condition clearing in the tracker (:func:`resolve_cleared`).
   - **No double notification with the availability tracker.** An alert
@@ -86,7 +88,8 @@ is no longer polled (an account removed, disabled or opted out) are
 resolved at the next cycle (:func:`resolve_orphaned`).
 
 Object scope: a caller limited to selected inventory groups lists only the
-alerts raised on an inventory host it may read.
+alerts raised on an inventory host it may read (a monitoring alert with no
+host is for unrestricted callers only).
 """
 
 from __future__ import annotations
@@ -370,7 +373,11 @@ def host_id_for(row: dict, index: InventoryIndex | None, tracked: list[dict]) ->
                 return int(t["host_id"])
     site = str(row.get("site") or "")
     devices = sorted(
-        (t for t in tracked if t.get("entity_type") == "device" and t.get("host_id") and site and t.get("site") == site),
+        (
+            t
+            for t in tracked
+            if t.get("entity_type") == "device" and t.get("host_id") and site and t.get("site") == site
+        ),
         key=lambda t: str(t.get("entity_id") or ""),
     )
     return int(devices[0]["host_id"]) if devices else None
@@ -415,6 +422,9 @@ async def _raise(row: dict, index: InventoryIndex | None, tracked: list[dict]) -
         message=message_of(row),
         severity=str(row.get("severity") or "warning"),
         dedup_key=dedup_key(str(row["alert_key"])),
+        subject_kind="vendor_alert",
+        subject_ref=f"{row.get('provider')}:{row['alert_key']}",
+        subject_name=name,
     )
     return via, (int(host["id"]) if host and via == "monitoring" else None)
 
@@ -561,7 +571,9 @@ async def mute_covered(provider: str, org_ref: int, index: db.TopologyMuteIndex)
                 continue
             key = str(row["alert_key"])
             acknowledged += await db.resolve_monitoring_alerts(dedup_key(key), MUTED_BY)
-            await db.set_vendor_alert_raised(provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id"))
+            await db.set_vendor_alert_raised(
+                provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id")
+            )
     return acknowledged
 
 
@@ -753,7 +765,9 @@ async def run_poll_cycle(provider: str, trigger: str = "scheduled", *, force: bo
         results = [await poll_source(feed, s, force=force) for s in sources]
         polled = [r for r in results if not r.get("skipped")]
         failed = [r for r in polled if not r["ok"]]
-        summary = {name: sum(int(r.get(name) or 0) for r in polled) for name in ("new", "resolved", "alerted", "security")}
+        summary = {
+            name: sum(int(r.get(name) or 0) for r in polled) for name in ("new", "resolved", "alerted", "security")
+        }
         summary["resolved"] += orphaned
         if summary["new"] or summary["resolved"] or summary["security"]:
             LOGGER.info(
@@ -956,4 +970,3 @@ async def poll_vendor_alerts_now_api(provider: str, request: Request):
         correlation_id=_corr_id(request),
     )
     return result
-

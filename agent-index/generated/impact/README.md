@@ -6,32 +6,32 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 
 | File | Area | KB |
 |------|------|----|
-| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.8 |
+| [a-c-1.md](a-c-1.md) | Tables from a to c (part 1 of 6) | 15.2 |
 | [a-c-2.md](a-c-2.md) | Tables from a to c (part 2 of 6) | 15.3 |
 | [a-c-3.md](a-c-3.md) | Tables from a to c (part 3 of 6) | 13.9 |
 | [a-c-4.md](a-c-4.md) | Tables from a to c (part 4 of 6) | 15.0 |
 | [a-c-5.md](a-c-5.md) | Tables from a to c (part 5 of 6) | 14.5 |
-| [a-c-6.md](a-c-6.md) | Tables from a to c (part 6 of 6) | 8.1 |
+| [a-c-6.md](a-c-6.md) | Tables from a to c (part 6 of 6) | 8.2 |
 | [d-h-1.md](d-h-1.md) | Tables from d to h (part 1 of 5) | 15.7 |
 | [d-h-2.md](d-h-2.md) | Tables from d to h (part 2 of 5) | 14.3 |
 | [d-h-3.md](d-h-3.md) | Tables from d to h (part 3 of 5) | 14.7 |
 | [d-h-4.md](d-h-4.md) | Tables from d to h (part 4 of 5) | 15.3 |
-| [d-h-5.md](d-h-5.md) | Tables from d to h (part 5 of 5) | 15.0 |
+| [d-h-5.md](d-h-5.md) | Tables from d to h (part 5 of 5) | 15.1 |
 | [i-l-1.md](i-l-1.md) | Tables from i to l (part 1 of 4) | 14.3 |
 | [i-l-2.md](i-l-2.md) | Tables from i to l (part 2 of 4) | 14.6 |
 | [i-l-3.md](i-l-3.md) | Tables from i to l (part 3 of 4) | 15.1 |
 | [i-l-4.md](i-l-4.md) | Tables from i to l (part 4 of 4) | 4.9 |
-| [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 3) | 14.7 |
-| [m-o-2.md](m-o-2.md) | Tables from m to o (part 2 of 3) | 15.0 |
+| [m-o-1.md](m-o-1.md) | Tables from m to o (part 1 of 3) | 14.9 |
+| [m-o-2.md](m-o-2.md) | Tables from m to o (part 2 of 3) | 15.7 |
 | [m-o-3.md](m-o-3.md) | Tables from m to o (part 3 of 3) | 10.0 |
 | [p-r-1.md](p-r-1.md) | Tables from p to r (part 1 of 3) | 15.5 |
 | [p-r-2.md](p-r-2.md) | Tables from p to r (part 2 of 3) | 15.7 |
 | [p-r-3.md](p-r-3.md) | Tables from p to r (part 3 of 3) | 5.5 |
 | [s-z-1.md](s-z-1.md) | Tables from s to z (part 1 of 8) | 15.7 |
-| [s-z-2.md](s-z-2.md) | Tables from s to z (part 2 of 8) | 15.1 |
-| [s-z-3.md](s-z-3.md) | Tables from s to z (part 3 of 8) | 14.8 |
+| [s-z-2.md](s-z-2.md) | Tables from s to z (part 2 of 8) | 15.5 |
+| [s-z-3.md](s-z-3.md) | Tables from s to z (part 3 of 8) | 14.9 |
 | [s-z-4.md](s-z-4.md) | Tables from s to z (part 4 of 8) | 14.9 |
-| [s-z-5.md](s-z-5.md) | Tables from s to z (part 5 of 8) | 15.0 |
-| [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 8) | 15.5 |
+| [s-z-5.md](s-z-5.md) | Tables from s to z (part 5 of 8) | 15.3 |
+| [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 8) | 14.2 |
 | [s-z-7.md](s-z-7.md) | Tables from s to z (part 7 of 8) | 15.7 |
 | [s-z-8.md](s-z-8.md) | Tables from s to z (part 8 of 8) | 2.0 |

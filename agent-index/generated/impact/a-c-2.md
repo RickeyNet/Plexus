@@ -37,7 +37,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:list_rules` uses `list_baseline_alert_rules` · `GET /api/baseline-rules`
   - `netcontrol/routes/baseline_alerting.py:run_baseline_computation_cycle` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:update_rule` uses `get_baseline_alert_rule`, `update_baseline_alert_rule` · `PUT /api/baseline-rules/{rule_id}`
-- Candidate tests: `tests/test_feature_write_permissions.py`
+- Candidate tests: `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`
 
 ## `bgp_peer_groups`
 

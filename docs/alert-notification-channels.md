@@ -140,3 +140,12 @@ the optional, separate command path.
   overflow) and exponential-backoff retry, so a wedged endpoint never blocks
   alert creation. Repeated occurrences of the same alert are de-duplicated and
   do **not** re-notify.
+- **Recovery notices.** When the source resolves an alert of a synthetic
+  probe, a path test or a vendor alert feed entry (Meraki, Cato, AWS,
+  Azure), whether it has an inventory host or not, the channels that got it
+  are sent a recovery notice: the same alert with `event: resolved`. Its
+  title reads `[Plexus][RESOLVED] <name>: <metric>`; the webhook body's
+  `event` is `monitoring.alert.resolved` (it also carries `subject_kind` and
+  `subject_ref`); PagerDuty gets `event_action: resolve` with the alert's
+  dedup key, which closes its incident. Other alerts (the poll's thresholds,
+  syslog, traps) send no recovery notice.

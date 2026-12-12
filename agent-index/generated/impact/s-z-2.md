@@ -4,6 +4,16 @@
 
 Tables from s to z (part 2 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `snmpv3_replay_state`
+
+- Created in: 0139_add_snmp_engine_state
+- Queries (2):
+  - `routes/db/snmp_engine.py`: `load_snmpv3_replay_state`, `save_snmpv3_replay_state`
+- Callers (2):
+  - `netcontrol/snmpv3_engine.py:persist_replay` uses `save_snmpv3_replay_state`
+  - `netcontrol/snmpv3_engine.py:restore_replay` uses `load_snmpv3_replay_state`
+- Candidate tests: `tests/test_snmpv3_engine_state.py`
+
 ## `software_advisories`
 
 - Created in: 0067_add_software_tables

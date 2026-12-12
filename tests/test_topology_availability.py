@@ -555,6 +555,55 @@ async def test_entity_of_an_inventory_host_raises_a_monitoring_alert(notificatio
     assert alerts[0]["alert_type"] == "topology_availability" and alerts[0]["severity"] == "critical"
     assert alerts[0]["dedup_key"] == f"topo:meraki:13:device:{node['id']}"
     assert notifications == []  # the monitoring alert's own hook notifies
+    # The entity's detail finds its alerts by its dedup key (and the keys under it), not a key it prefixes.
+    found = await db_module.get_monitoring_alerts(dedup_key=f"topo:meraki:13:device:{node['id']}")
+    assert [a["id"] for a in found] == [alerts[0]["id"]]
+    assert await db_module.get_monitoring_alerts(dedup_key=f"topo:meraki:13:device:{node['id'][:-1]}") == []
+
+
+async def test_summary_says_what_a_down_entity_is_behind(notifications):
+    base = SNAPSHOTS["cato"]()
+    await tracking.record_snapshot_states("cato", 14, base, now=T0)
+    site = next(s["id"] for s in base["sites"] if not s["id"].startswith("__"))
+    await db_module.set_topology_entities_behind(
+        "cato", 14, {("site", site): {"keys": ["host:1"], "names": ["core-sw-1"], "hosts": [1]}}
+    )
+    summary = await db_module.get_topology_availability_summary("cato", 14, "site", 1, now=T1, entity_id=site)
+    assert [e["entity_id"] for e in summary["entities"]] == [site]
+    assert summary["entities"][0]["behind"] == {"keys": ["host:1"], "names": ["core-sw-1"], "hosts": [1]}
+    others = await db_module.get_topology_availability_summary("cato", 14, "site", 1, now=T1)
+    assert all(e["behind"] is None for e in others["entities"] if e["entity_id"] != site)
+
+
+async def test_a_scoped_caller_is_told_only_the_root_causes_it_reads(notifications):
+    """An entity's ``behind`` names an inventory host or an entity of
+    another group only to a caller who reads it; the rest are counted."""
+    from netcontrol.routes.entity_root_cause import scope_behind
+
+    base = SNAPSHOTS["cato"]()
+    await tracking.record_snapshot_states("cato", 15, base, now=T0)
+    site, other = [s["id"] for s in base["sites"] if not s["id"].startswith("__")][:2]
+    mine = await db_module.add_host(await db_module.create_group("behind-mine"), "core-mine", "192.0.2.61")
+    theirs = await db_module.add_host(await db_module.create_group("behind-theirs"), "core-theirs", "192.0.2.62")
+    stored = {
+        "keys": [f"host:{mine}", f"host:{theirs}", f"site:{other}"],
+        "names": ["core-mine", "core-theirs", "Other site"],
+        "hosts": [mine, theirs],
+    }
+    await db_module.set_topology_entities_behind("cato", 15, {("site", site): stored})
+
+    async def behind(readable):
+        found = await db_module.get_topology_availability_summary("cato", 15, "site", 1, now=T1, entity_id=site)
+        await scope_behind(found["entities"], readable)
+        return found["entities"][0]["behind"]
+
+    assert await behind(None) == stored
+    assert await behind(frozenset({mine})) == {
+        "keys": [f"host:{mine}"],
+        "names": ["core-mine", "2 others outside your groups"],
+        "hosts": [mine],
+    }
+    assert (await behind(frozenset()))["names"] == ["3 others outside your groups"]
 
 
 async def test_tracking_never_raises(monkeypatch):
@@ -870,10 +919,10 @@ async def test_purge_drops_old_transitions_and_stale_entities():
 
 
 async def test_monitoring_retention_cleanup_purges_topology_availability(monkeypatch):
-    calls: list[int] = []
+    calls: list[tuple[int, int]] = []
 
-    async def _purge(days: int) -> int:
-        calls.append(days)
+    async def _purge(days: int, sla_days: int) -> int:
+        calls.append((days, sla_days))
         return 0
 
     async def _noop(*_args, **_kwargs):
@@ -891,8 +940,10 @@ async def test_monitoring_retention_cleanup_purges_topology_availability(monkeyp
     monkeypatch.setattr(monitoring_routes, "_last_retention_cleanup", 0.0)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_interval_seconds", 0)
     monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "retention_days", 21)
+    monkeypatch.setitem(monitoring_routes.state.MONITORING_CONFIG, "sla_retention_days", 400)
     await monitoring_routes._run_retention_cleanup_throttled()
-    assert calls == [21]
+    # The transitions are the entities' SLA record: kept as long as a host's.
+    assert calls == [(21, 400)]
 
 
 # ── HTTP API ─────────────────────────────────────────────────────────────────
@@ -962,6 +1013,37 @@ def test_api_validates_parameters(api):
     assert client.get("/api/availability/topology/outages?limit=0").status_code == 422
     assert client.get("/api/availability/topology/outages?include_muted=maybe").status_code == 422
     assert client.get("/api/availability/topology/transitions?days=366").status_code == 422
+    assert client.get("/api/availability/topology/entity?provider=cato&org_ref=1").status_code == 422
+
+
+def test_api_entity_detail_of_every_sample_provider(api, monkeypatch):
+    client, headers = api
+    # One entity's detail reads that entity's measurements, not its whole type's.
+    metric_reads: list[dict] = []
+    read_metrics = db_module.get_topology_entity_metric_values
+
+    async def _metrics(days, **kwargs):
+        metric_reads.append(kwargs)
+        return await read_metrics(days, **kwargs)
+
+    monkeypatch.setattr(db_module, "get_topology_entity_metric_values", _metrics)
+    for provider in ("meraki", "cato", "aws"):
+        assert client.post(f"/api/sources/sample?provider={provider}", headers=headers).status_code == 201
+        listed = client.get(f"/api/availability/topology/summary?provider={provider}").json()["entities"]
+        down = next((e for e in listed if e["current_state"] == "down"), listed[0])
+        key = {k: down[k] for k in ("provider", "org_ref", "entity_type", "entity_id")}
+        resp = client.get("/api/availability/topology/entity", params={**key, "days": 7})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        entity = body["entity"]
+        assert {k: entity[k] for k in key} == key
+        assert entity["raw_status"] == down["raw_status"] and entity["current_state"] == down["current_state"]
+        assert "behind" in entity and "sla_status" in entity and "avg_latency_ms" in entity
+        assert body["sla"] == [] and body["alerts"] == [] and body["period_days"] == 7
+        assert body["host"] is None or isinstance(body["host"]["id"], int)
+        assert metric_reads[-1]["entity_id"] == key["entity_id"]
+        missing = client.get("/api/availability/topology/entity", params={**key, "entity_id": "no-such-entity"})
+        assert missing.status_code == 404
 
 
 def test_api_outages_mark_muted_entities_and_can_leave_them_out(api):
@@ -1126,6 +1208,15 @@ def test_api_topology_sla_targets_metrics_and_compliance(api):
         found = metrics.json()
         assert found["samples"][-1]["latency_ms"] == 182.5 and found["daily"] and found["summary"]["jitter_ms"] == 40.1
         assert client.get("/api/availability/topology/metrics?provider=opnsense").status_code == 422
+
+        detail = client.get(
+            "/api/availability/topology/entity",
+            params={"provider": "opnsense", "org_ref": org_ref, "entity_type": "uplink", "entity_id": gw6["entity_id"]},
+        ).json()
+        missed = next(r for r in detail["sla"] if r["target_id"] == target_id)
+        assert missed["status"] == "breach" and missed["value"] == 182.5 and missed["target_value"] == 50
+        assert missed["metric"] == "latency" and missed["window_days"] == 7
+        assert detail["entity"]["sla_status"] == "breach"
     finally:
         assert client.delete(f"/api/sla/targets/{target_id}", headers=headers).status_code == 200
         # The demo firewall's subnets must not reach other test files' maps.

@@ -339,7 +339,7 @@ def _alert_line(row: dict[str, Any]) -> str:
     if row.get("source") == "meraki":
         where = row.get("device") or row.get("network") or "Meraki"
         return f"[{severity}] {where}: {row.get('message') or ''} (Meraki, since {row.get('started_at') or '?'})"
-    host = (row.get("host") or {}).get("hostname") or "?"
+    host = (row.get("host") or {}).get("hostname") or (row.get("subject") or {}).get("name") or "?"
     return f"#{row.get('id')} [{severity}] {host}: {row.get('message') or ''} (since {row.get('started_at') or '?'})"
 
 
@@ -381,7 +381,7 @@ async def _ack(inv: Invocation, args: list[str]) -> Reply:
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise CommandError(f"There is no alert #{alert_id}.")
-    host = alert.get("hostname") or f"host {alert.get('host_id')}"
+    host = alert.get("hostname") or alert.get("subject_name") or f"host {alert.get('host_id')}"
     if alert.get("acknowledged"):
         return Reply(
             title=f"Alert #{alert_id} is already acknowledged",

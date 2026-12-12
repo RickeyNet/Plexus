@@ -244,6 +244,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## netcontrol/routes/notification_channels.py
 
 - `(module)`: When a queue is full and a new alert arrives, the OLDEST queued alert is dropped and counted; alert *creation* (the DB insert) must never block on a wedged notification endpoint. We deliberately do not gate alert inserts on notification delivery.
+- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py
@@ -359,6 +360,10 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 - `start_job`: Transition a queued job to running with started_at timestamp. Returns True only when this call won the queued→running transition; a False return means another path (a concurrent queue kick, a cancel) already moved the job, and the caller must NOT launch the runner.
 - `reap_orphaned_running_jobs`: Re-queuing is deliberately avoided: an interrupted config/ firmware push must not silently re-execute - the operator re-runs it.
+
+## routes/db/metrics.py
+
+- `get_annotations_in_range`: Check if detail references this host_id An exact id: host_id=1 must not match host_id=15.
 
 ## routes/db/monitoring.py
 

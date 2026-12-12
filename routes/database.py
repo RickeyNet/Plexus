@@ -35,6 +35,8 @@ Tables:
     deployment_snapshots   - per-host config snapshots captured before/after deployment
     monitoring_polls       - periodic device health poll snapshots (CPU/mem/interfaces/VPN/routes)
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
+                             ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
+    monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
@@ -919,7 +921,8 @@ CREATE TABLE IF NOT EXISTS monitoring_polls (
 
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
-    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    -- NULL: an alert whose subject is not an inventory host (migration 0191).
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
     poll_id         BIGINT REFERENCES monitoring_polls(id) ON DELETE SET NULL,
     rule_id         INTEGER REFERENCES alert_rules(id) ON DELETE SET NULL,
     alert_type      TEXT    NOT NULL DEFAULT 'threshold',
@@ -943,7 +946,13 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     cleared_at      TEXT,
     -- 1: the source resolves the alert when the condition clears, and an
     -- acknowledgement holds it until then (the poll's alerts).
-    auto_clear      INTEGER NOT NULL DEFAULT 0
+    auto_clear      INTEGER NOT NULL DEFAULT 0,
+    -- What the alert is about when that is not (only) an inventory host:
+    -- probe, path_test, vendor_alert; its id there and its name (migration
+    -- 0191, which also adds the host-or-subject check and the subject index).
+    subject_kind    TEXT    NOT NULL DEFAULT '',
+    subject_ref     TEXT    NOT NULL DEFAULT '',
+    subject_name    TEXT    NOT NULL DEFAULT ''
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention.
@@ -958,6 +967,24 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
 -- so an existing table does not have them yet.
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
+
+-- Each notice an alert's notification channels were sent (raised or
+-- resolved), delivered or given up on: the alert page's timeline
+-- (migration 0192). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_notifications (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    channel_id      TEXT    NOT NULL DEFAULT '',
+    channel_name    TEXT    NOT NULL DEFAULT '',
+    channel_type    TEXT    NOT NULL DEFAULT '',
+    event           TEXT    NOT NULL DEFAULT 'raised',
+    ok              INTEGER NOT NULL DEFAULT 1,
+    attempts        INTEGER NOT NULL DEFAULT 1,
+    error           TEXT    NOT NULL DEFAULT '',
+    sent_at         TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notifications_alert
+    ON monitoring_alert_notifications (alert_id, id);
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -4108,6 +4135,7 @@ from routes.db.hardware_components import *  # noqa: E402,F403
 from routes.db.hardware_lifecycle import *  # noqa: E402,F403
 from routes.db.health_memory import *  # noqa: E402,F403
 from routes.db.host_dependencies import *  # noqa: E402,F403
+from routes.db.host_health import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403

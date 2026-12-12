@@ -11,7 +11,7 @@ import pytest
 import routes.database as db
 
 import pg_raw
-from mcp_helpers import CsrfClient, admin_client
+from mcp_helpers import CsrfClient, admin_client, user_client
 
 
 @pytest.fixture
@@ -116,3 +116,67 @@ def test_annotations_start_and_end_compare_as_times(admin) -> None:
         resp = admin.get("/api/annotations", params={name: "yesterday"})
         assert resp.status_code == 400, resp.text
         assert resp.json()["error"]["message"] == f"Invalid {name}: give an ISO 8601 time such as 2026-07-09T10:00:00Z"
+
+
+def test_annotations_name_the_host_an_event_is_about(admin) -> None:
+    """An event whose detail names a host (``host_id=5``) carries its id and
+    name, so the Dashboard feed links it to the device page; an event about
+    no host, or a host since deleted, carries no name."""
+
+    async def seed() -> int:
+        group = await db.create_group("annotation-group")
+        host = await db.add_host(group, "annotated-rtr.example.com", "192.0.2.60")
+        for action, detail in (
+            ("annotation-host", f"host_id={host} interface Gi0/1"),
+            ("annotation-gone", "host_id=999999"),
+            ("annotation-none", "settings saved"),
+        ):
+            await pg_raw.execute(
+                "INSERT INTO audit_events (timestamp, category, action, detail) VALUES ($1, 'config', $2, $3)",
+                "2026-02-01 10:00:00",
+                action,
+                detail,
+            )
+        return host
+
+    host = asyncio.run(seed())
+    resp = admin.get("/api/annotations", params={"categories": "config", "start": "2026-02-01T00:00:00Z"})
+    assert resp.status_code == 200, resp.text
+    found = {a["title"]: (a["host_id"], a["hostname"]) for a in resp.json()["annotations"]}
+    assert found["annotation-host"] == (host, "annotated-rtr.example.com")
+    assert found["annotation-gone"] == (999999, None)
+    assert found["annotation-none"] == (None, None)
+
+
+def test_annotations_of_one_host_name_no_host_outside_the_callers_groups(admin) -> None:
+    """A user limited to some inventory groups reads the events of one host
+    it may read: an event that also names a host outside its groups is about
+    the host asked for, and ``host_id=1`` does not match ``host_id=15``."""
+
+    async def seed() -> tuple[int, int]:
+        mine = await db.create_group("annotation-mine")
+        theirs = await db.create_group("annotation-theirs")
+        readable = await db.add_host(mine, "readable-rtr.example.com", "192.0.2.61")
+        hidden = await db.add_host(theirs, "hidden-rtr.example.com", "198.51.100.61")
+        for action, detail in (
+            ("annotation-both", f"host_id={hidden} peer of host={readable}"),
+            ("annotation-prefix", f"host_id={readable}5"),
+        ):
+            await pg_raw.execute(
+                "INSERT INTO audit_events (timestamp, category, action, detail) VALUES ($1, 'config', $2, $3)",
+                "2026-02-02 10:00:00",
+                action,
+                detail,
+            )
+        return mine, readable
+
+    mine, readable = asyncio.run(seed())
+    scoped = user_client(admin, "annotation-reader", features=["dashboard"], read_groups=[mine])
+    resp = scoped.get(
+        "/api/annotations",
+        params={"categories": "config", "host_id": readable, "start": "2026-02-02T00:00:00Z"},
+    )
+    assert resp.status_code == 200, resp.text
+    found = {a["title"]: (a["host_id"], a["hostname"]) for a in resp.json()["annotations"]}
+    assert found == {"annotation-both": (readable, "readable-rtr.example.com")}
+    assert "hidden-rtr" not in resp.text

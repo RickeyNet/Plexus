@@ -41,7 +41,15 @@ import asyncpg
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from pydantic import BaseModel, ConfigDict, Field
 
-from netcontrol import authz_cache, idle_accounts, ldap_recheck, listener_sources, password_hashing, syslog_tls
+from netcontrol import (
+    authz_cache,
+    host_health,
+    idle_accounts,
+    ldap_recheck,
+    listener_sources,
+    password_hashing,
+    syslog_tls,
+)
 from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
@@ -53,7 +61,7 @@ from netcontrol.ipam_snapshots import ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
-from netcontrol.object_scope import request_scope
+from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
@@ -2104,12 +2112,14 @@ async def lifespan(app: FastAPI):
         LOGGER.warning("siem_forwarder: startup failed: %s", type(exc).__name__)
 
     # Notification channels: start the per-channel dispatcher tasks and
-    # register the hook that fans newly created monitoring alerts out to them.
+    # register the hooks that fan newly created monitoring alerts, and the
+    # recovery of those with a subject, out to them.
     try:
         await notification_channels.start_dispatcher(
             state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS
         )
         db.set_alert_created_hook(notification_channels.on_alert_created)
+        db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
     except Exception as exc:
         LOGGER.warning("notification_channels: startup failed: %s", type(exc).__name__)
 
@@ -2222,6 +2232,7 @@ async def lifespan(app: FastAPI):
             LOGGER.warning("siem_forwarder: shutdown failed: %s", type(exc).__name__)
         try:
             db.set_alert_created_hook(None)
+            db.set_alert_resolved_hook(None)
             await notification_channels.stop_dispatcher()
         except Exception as exc:
             LOGGER.warning("notification_channels: shutdown failed: %s", type(exc).__name__)
@@ -2802,6 +2813,8 @@ async def _build_dashboard() -> JsonPayload:
     )
     # Down since when, and behind which down host (the Availability panel).
     await annotate_host_reachability(latest_polls, {})
+    # Each host's state, top reason and open alert count.
+    await host_health.annotate_rows(latest_polls, None)
     # Monitoring modes: an ``off`` host is not counted, a ``source`` host's
     # state is its topology entity's (netcontrol.monitored_hosts).
     latest_polls = await apply_monitoring_modes(latest_polls)
@@ -2831,6 +2844,7 @@ async def dashboard(request: Request) -> dict:
         data = await scoped_dashboard_data(scope, username)
         # Names only the down hosts of the caller's own groups.
         await annotate_host_reachability(data["device_health"], {"group_ids": scope.read_groups})
+        await host_health.annotate_rows(data["device_health"], await readable_host_ids(scope))
         data["device_health"] = await apply_monitoring_modes(data["device_health"], group_ids=scope.read_groups)
         data["monitoring"]["interface_down_alert_scope"] = await annotate_interface_down_scope(data["device_health"])
     else:

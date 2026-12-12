@@ -63,6 +63,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/admin/monitoring` → `admin_get_monitoring_config` (admin_router) · deps: `require_admin`
 - `GET /api/availability/outages` → `availability_outages_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/summary` → `availability_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/availability/topology/entity` → `topology_availability_entity_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/topology/metrics` → `topology_availability_metrics_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/topology/mutes` → `list_topology_mutes_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/availability/topology/outages` → `topology_availability_outages_api` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -71,10 +72,13 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/availability/transitions` → `availability_transitions_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/interfaces/{host_id}/port/{if_index}` → `port_detail_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/interfaces/{host_id}/summary` → `interface_utilization_summary_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alert-counts/by-rule` → `monitoring_open_alerts_by_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alert-guidance` → `monitoring_alert_guidance` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/health` → `monitoring_host_health` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/ipsec-peers` → `get_ipsec_peers` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/vendor-status` → `monitoring_vendor_status` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/polls/{host_id}/history` → `monitoring_poll_history` · deps: `require_auth`, `require_feature_method('monitoring')`

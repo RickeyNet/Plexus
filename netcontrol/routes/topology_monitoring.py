@@ -40,7 +40,7 @@ from netcontrol.telemetry import configure_logging
 LOGGER = configure_logging("plexus.topology_monitoring")
 
 # Monitoring alert severities, worst first.
-_SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
+SEVERITY_RANK = {"critical": 0, "warning": 1, "info": 2}
 # The open alerts that belong to one interface: critical interface down and
 # the per-interface rule metrics (their dedup keys name the interface).
 INTERFACE_ALERT_METRICS: tuple[str, ...] = (interface_rules.CRITICAL_DOWN_METRIC, *interface_rules.INTERFACE_METRICS)
@@ -54,7 +54,7 @@ def worst_severity(a: str | None, b: str | None) -> str | None:
         return b or None
     if not b:
         return a
-    return a if _SEVERITY_RANK.get(a, 99) <= _SEVERITY_RANK.get(b, 99) else b
+    return a if SEVERITY_RANK.get(a, 99) <= SEVERITY_RANK.get(b, 99) else b
 
 
 def empty_host_monitoring() -> dict[str, Any]:

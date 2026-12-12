@@ -96,14 +96,15 @@ Tables from s to z (part 3 of 8). Per table, what a change to it moves, first or
 - Queries (12):
   - `routes/db/services.py`: `_attach_members`, `get_service_member_inputs`
   - `routes/db/synthetic_probes.py` (10): `claim_due_synthetic_probes`, `count_synthetic_probes`, `create_synthetic_probe` (+7)
-- Callers (14 in 4 files):
+- Callers (15 in 5 files):
+  - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/routes/services.py`: `_check_members`, `evaluate_services`
   - `netcontrol/routes/software.py`: `_overview_payload`, `collect_software_entries`
   - `netcontrol/routes/synthetic_probes.py` (9): `_check_name`, `_require_probe`, `_stored_probe` (+6)
   - `netcontrol/routes/tls_certificates.py`: `load_context`
 - Routes (4): `GET /api/monitoring/probes`, `POST /api/monitoring/probes`, `DELETE /api/monitoring/probes/{probe_id}`, `PUT /api/monitoring/probes/{probe_id}`
 - Requested by (4): `api/serviceMonitoring.ts:useCreateProbe`, `api/serviceMonitoring.ts:useDeleteProbe`, `api/serviceMonitoring.ts:useProbes`, `api/serviceMonitoring.ts:useUpdateProbe`
-- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
 
 ## `syslog_alert_rules`
 

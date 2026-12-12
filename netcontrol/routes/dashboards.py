@@ -319,7 +319,8 @@ async def get_annotations_api(
     400 for anything else."""
     since = time_param(start, "start") if start else None
     until = time_param(end, "end") if end else None
-    if (await request_scope(request)).restricted:
+    restricted = (await request_scope(request)).restricted
+    if restricted:
         if host_id is None:
             return {"annotations": []}
         await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
@@ -330,4 +331,10 @@ async def get_annotations_api(
         end=until,
         categories=cat_list,
     )
+    if restricted:
+        # A caller limited to some groups learns no other host's id or name.
+        for annotation in annotations:
+            if annotation.get("host_id") != host_id:
+                annotation["host_id"] = None
+                annotation["hostname"] = None
     return {"annotations": annotations}

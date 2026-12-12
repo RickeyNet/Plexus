@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
+    alert_guidance,
     custom_oids,
     device_restart,
     dhcp_pools,
@@ -77,10 +78,15 @@ from netcontrol.object_scope import (
     require_new_row,
     require_object_host,
     require_row,
+    scope_exempt,
     scoped,
 )
 from netcontrol.payload_cache import PayloadCache
-from netcontrol.routes import opnsense_health as opnsense_health_poll, topology_availability as topology_tracking
+from netcontrol.routes import (
+    entity_root_cause,
+    opnsense_health as opnsense_health_poll,
+    topology_availability as topology_tracking,
+)
 from netcontrol.routes.config_visibility import mask_config_rows
 from netcontrol.routes.icmp import ICMP_AVAILABLE, ping_host
 from netcontrol.routes.maintenance_windows import _parse_iso
@@ -102,7 +108,15 @@ from netcontrol.routes.route_capture import (  # re-exported: tests and callers 
     read_full_route_tables,
     store_route_snapshot,
 )
-from netcontrol.routes.shared import _audit, _corr_id, _get_session, _session_user, fan_out, time_param
+from netcontrol.routes.shared import (
+    _audit,
+    _corr_id,
+    _get_session,
+    _session_user,
+    caller_is_admin,
+    fan_out,
+    time_param,
+)
 from netcontrol.routes.snmp import (
     PYSMNP_AVAILABLE,
     SNMP_TIMEOUT_ERROR,
@@ -1735,7 +1749,8 @@ async def _run_retention_cleanup_throttled() -> None:
         await db.prune_ip_history()
         await db.prune_subnet_utilization()
         await metrics_retention_cleanup()
-        await db.purge_topology_availability(retention_days)
+        # Topology entities' transitions are their SLA record, as the hosts'.
+        await db.purge_topology_availability(retention_days, sla_retention_days)
         await db.purge_topology_entity_metrics(retention_days, sla_retention_days)
         # Synthetic probe checks go with the raw polls; their daily rollups
         # and the service status periods with the SLA rollups.
@@ -2540,6 +2555,10 @@ def _sla_alert_message(target: dict, status: str, value: float, window_days: int
     )
 
 
+# Who resolved an SLA alert whose target is met again (host and topology targets).
+SLA_MET_RESOLVED_BY = "auto-resolved (target met)"
+
+
 def _sla_alert_key(target_id: int, host_id: int) -> str:
     """The dedup key of the SLA alert of one (target, host)."""
     return f"sla:{target_id}:{host_id}"
@@ -2647,7 +2666,7 @@ async def evaluate_sla_targets(now: datetime | None = None) -> dict:
     if met_keys:
         open_sla_keys = set(await db.list_open_monitoring_alert_keys(None, alert_type="sla_breach", include_held=True))
         for key in sorted(met_keys & open_sla_keys):
-            await db.resolve_monitoring_alerts(key, "auto-resolved (target met)")
+            await db.resolve_monitoring_alerts(key, SLA_MET_RESOLVED_BY)
 
     counts = {"met": 0, "warn": 0, "breach": 0, "no_data": 0}
     for res in results:
@@ -2674,7 +2693,16 @@ async def run_sla_cycle(now: datetime | None = None) -> dict:
         topology = await evaluate_topology_sla_targets(await db.get_sla_targets(), now)
     except Exception as exc:
         LOGGER.warning("sla: topology targets not evaluated: %s", redact_value(_exc_text(exc)))
-        topology = {"targets": 0, "evaluated": 0, "met": 0, "warn": 0, "breach": 0, "no_data": 0, "alerts": 0}
+        topology = {
+            "targets": 0,
+            "evaluated": 0,
+            "met": 0,
+            "warn": 0,
+            "breach": 0,
+            "no_data": 0,
+            "alerts": 0,
+            "resolved": 0,
+        }
     LOGGER.info(
         "sla: rollup %d hourly / %d daily rows; %d evaluations (%d met, %d warn, %d breach, %d no data), %d alerts",
         rollups["hourly_rows"],
@@ -2825,6 +2853,8 @@ async def monitoring_polls(
     with_total: bool = Query(default=False),
     all_hosts: bool = Query(default=False),
     monitored_by: str | None = Query(default=None, pattern=r"^(poll|remote|ping|source|off)$"),
+    down: str | None = Query(default=None, pattern=r"^(if_down|vpn_down)$"),
+    problems: bool = Query(default=False),
 ):
     # include_details appends the large per-poll blobs (if_details, vpn_details,
     # route_snapshot). Bound that path so a wide ?limit can't serialize thousands
@@ -2836,12 +2866,30 @@ async def monitoring_polls(
     # of matching hosts, counted under the same scope and search.
     # ``all_hosts``: every inventory host once, also those never polled (a
     # ``source`` or ``off`` host); ``monitored_by`` keeps one kind
-    # (netcontrol.monitoring_mode.MONITORED_BY).
+    # (netcontrol.monitoring_mode.MONITORED_BY); ``down`` the hosts whose
+    # latest poll has a down interface (``if_down``) or VPN tunnel
+    # (``vpn_down``). ``problems``: only the hosts whose health state is not
+    # ``ok`` (netcontrol.host_health); the state is worked out for every
+    # matching host, then paged, so ``total`` counts the flagged ones. That
+    # list has the lean columns (``include_details`` is ignored).
     scope = await group_filter(request)
-    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, **scope}
-    polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
-    # Down / unreachable behind (the host_down and host_unreachable alerts).
-    await annotate_host_reachability(polls, scope)
+    filters = {"search": q, "all_hosts": all_hosts, "monitored_by": monitored_by, "down": down, **scope}
+    from netcontrol import host_health
+
+    readable = await readable_host_ids(request)
+    if problems:
+        every = await db.get_latest_monitoring_polls(group_id, None, False, **filters)
+        await annotate_host_reachability(every, scope)
+        await host_health.annotate_rows(every, readable)
+        flagged = [row for row in every if row["health"]["state"] != "ok"]
+        polls = flagged[offset : offset + limit]
+    else:
+        polls = await db.get_latest_monitoring_polls(group_id, limit, include_details, offset=offset, **filters)
+        # Down / unreachable behind (the host_down and host_unreachable alerts).
+        await annotate_host_reachability(polls, scope)
+        # The state, top reason and open alert count of each host
+        # (netcontrol.host_health): a fixed number of reads for the whole page.
+        await host_health.annotate_rows(polls, readable)
     _annotate_poll_intervals(polls)
     # The remote poller of each host it polls, and whether it checks in.
     await remote_pollers.annotate_polls(polls)
@@ -2849,7 +2897,7 @@ async def monitoring_polls(
     await monitored_hosts.annotate_polls(polls)
     if not with_total:
         return polls
-    total = await db.count_latest_monitoring_polls(group_id, **filters)
+    total = len(flagged) if problems else await db.count_latest_monitoring_polls(group_id, **filters)
     return {"polls": polls, "total": total}
 
 
@@ -2882,20 +2930,57 @@ async def monitoring_alerts(
     source: str = Query(default="", max_length=32, pattern=r"^[a-z0-9_-]*$"),
     offset: int = Query(default=0, ge=0),
     with_total: bool = Query(default=False),
+    rule_id: int | None = Query(default=None, ge=1),
 ):
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
-    # an integration raised (meraki, cato, aws, azure, topology); with_total
-    # wraps the page with the number of matching alerts (same scope and filters).
+    # an integration raised (meraki, cato, aws, azure, topology); ``rule_id``
+    # those one alert rule raised; with_total wraps the page with the number
+    # of matching alerts (same scope and filters).
     scope = await group_filter(request)
     alerts = await db.get_monitoring_alerts(
-        host_id, acknowledged, severity, limit, search=q, metric=metric, source=source, offset=offset, **scope
+        host_id,
+        acknowledged,
+        severity,
+        limit,
+        search=q,
+        metric=metric,
+        source=source,
+        offset=offset,
+        rule_id=rule_id,
+        **scope,
     )
+    # The facts of each alert's reason line (netcontrol.host_health).
+    from netcontrol import host_health
+
+    for alert in alerts:
+        alert["reason"] = host_health.alert_reason(alert)
+        # Its "what to check" entry, by key (GET /api/monitoring/alert-guidance).
+        alert["guidance_key"] = alert_guidance.guidance_key(alert.get("alert_type") or "", alert.get("metric") or "")
     if not with_total:
         return alerts
     total = await db.count_monitoring_alerts(
-        host_id, acknowledged, severity, search=q, metric=metric, source=source, **scope
+        host_id, acknowledged, severity, search=q, metric=metric, source=source, rule_id=rule_id, **scope
     )
     return {"alerts": alerts, "total": total}
+
+
+@router.get("/api/monitoring/alert-guidance")
+@scope_exempt("a fixed catalog of what each alert type means; no host or inventory group data")
+async def monitoring_alert_guidance():
+    """What each alert type and built-in rule means, its likely causes and
+    what to check next (``netcontrol.alert_guidance``), by the key each
+    alert of ``GET /api/monitoring/alerts`` carries (``guidance_key``)."""
+    return {"entries": alert_guidance.catalog()}
+
+
+@router.get("/api/monitoring/alert-counts/by-rule")
+@scoped("list")
+async def monitoring_open_alerts_by_rule(request: Request):
+    """The unacknowledged alerts each rule raised, for Configure > Rules:
+    ``{by_rule: {<alert rule id>: n}, by_metric: {<metric>: n}}`` (the
+    syslog and trap rules' alerts by their metric). The object scope of the
+    alert list applies."""
+    return await db.count_open_alerts_by_rule(**await group_filter(request))
 
 
 @router.post("/api/monitoring/alerts/{alert_id}/acknowledge")
@@ -2929,19 +3014,30 @@ async def _alert_rule_summary(request: Request, rule_id: Any) -> dict | None:
 @router.get("/api/monitoring/alerts/{alert_id}")
 @scoped("alert")
 async def get_alert_detail(alert_id: int, request: Request):
-    """One alert with its host (``monitored_hosts.host_context``) and the
+    """One alert with its host (``monitored_hosts.host_context``), the
     rule that raised it (None when it has none or the caller cannot read
-    it): the alert detail page. An alert of a host the caller cannot read
-    is a 404, as an unknown one."""
+    it) and the notices its notification channels were sent
+    (``notifications``, oldest first; a delivery ``error`` for admins
+    only) and what to check
+    (``guidance``, ``netcontrol.alert_guidance``): the alert detail page.
+    An alert of a host the caller cannot read is a 404, as an unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
     await require_object_host(request, alert.get("host_id"), not_found=_ALERT_NOT_FOUND)
     host_id = alert.get("host_id")
+    notifications = await db.list_alert_notifications(alert_id)
+    if not await caller_is_admin(request):
+        # A failed delivery's error names the channel's endpoint, which only
+        # admins read (the notification channel routes are admin-only).
+        for notice in notifications:
+            notice["error"] = ""
     return {
         "alert": alert,
         "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
         "rule": await _alert_rule_summary(request, alert.get("rule_id")),
+        "notifications": notifications,
+        "guidance": alert_guidance.alert_guidance(alert),
     }
 
 
@@ -2990,6 +3086,22 @@ async def get_alert_correlation(alert_id: int, request: Request):
 async def monitoring_route_snapshots(request: Request, host_id: int, limit: int = Query(default=50, ge=1, le=10000)):
     await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
     return await db.get_route_snapshots(host_id, limit)
+
+
+@router.get("/api/monitoring/hosts/{host_id}/health")
+@scoped("host")
+async def monitoring_host_health(request: Request, host_id: int):
+    """What state the host is in and why (``netcontrol.host_health``): its
+    state, every open reason worst first, its open alert counts, the
+    suppressions and maintenance windows that cover it. A host the caller
+    cannot read is a 404, as an unknown one."""
+    await require_object_host(request, host_id, not_found=HOST_NOT_FOUND)
+    host = await db.get_host(host_id)
+    if not host:
+        raise HTTPException(status_code=404, detail=HOST_NOT_FOUND)
+    from netcontrol import host_health
+
+    return await host_health.host_health(host, await group_filter(request), await readable_host_ids(request))
 
 
 @router.get("/api/monitoring/hosts/{host_id}/vendor-status")
@@ -3635,6 +3747,7 @@ class AlertMatchFilter(BaseModel):
     q: str = Field(default="", max_length=200)
     metric: str | None = Field(default=None, max_length=200)
     source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
+    rule_id: int | None = Field(default=None, ge=1)
 
 
 @router.post("/api/monitoring/alerts/acknowledge-matching")
@@ -3655,6 +3768,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
         search=body.q,
         metric=body.metric or None,
         source=body.source,
+        rule_id=body.rule_id,
         **await group_filter(request, write=True),
     )
     used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
@@ -3973,25 +4087,118 @@ async def topology_availability_summary_api(
     ``null`` when none: OPNsense tunnels and OpenVPN servers today) and
     ``sla_status``, the worst latest status of the SLA targets that apply
     to it (``null`` when none)."""
-    summary = await db.get_topology_availability_summary(
-        provider, org_ref, entity_type, days, host_ids=await readable_host_ids(request)
-    )
+    host_ids = await readable_host_ids(request)
+    summary = await db.get_topology_availability_summary(provider, org_ref, entity_type, days, host_ids=host_ids)
+    await _add_topology_entity_facts(summary["entities"], days, provider, org_ref, entity_type)
+    # The root causes it is behind: only those the caller reads are named.
+    await entity_root_cause.scope_behind(summary["entities"], host_ids)
+    return summary
+
+
+_SLA_STATUS_RANK = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}
+
+
+async def _add_topology_entity_facts(
+    entities: list[dict],
+    days: int,
+    provider: str | None,
+    org_ref: int | None,
+    entity_type: str | None,
+    entity_id: str | None = None,
+) -> list[dict]:
+    """Add to each entity of the availability summary the window means of
+    what its vendor measures and ``sla_status``, the worst latest status of
+    the SLA targets that apply to it. Returns the SLA rows read."""
     metrics = await db.get_topology_entity_metric_values(
-        days, provider=provider, org_ref=org_ref, entity_type=entity_type
+        days, provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
+    )
+    sla_rows = await db.get_topology_sla_compliance(
+        provider=provider, org_ref=org_ref, entity_type=entity_type, entity_id=entity_id
     )
     statuses: dict[tuple, list[str]] = {}
-    for row in await db.get_topology_sla_compliance(provider=provider, org_ref=org_ref, entity_type=entity_type):
-        key = (row["provider"], int(row["org_ref"]), row["entity_type"], row["entity_id"])
-        statuses.setdefault(key, []).append(row["status"])
-    rank = {"breach": 3, "warn": 2, "met": 1, "no_data": 0}
-    for entity in summary["entities"]:
-        key = (entity["provider"], int(entity["org_ref"]), entity["entity_type"], entity["entity_id"])
+    for row in sla_rows:
+        statuses.setdefault(_topology_key(row), []).append(row["status"])
+    for entity in entities:
+        key = _topology_key(entity)
         values = metrics["entities"].get(key) or {}
         for field in ("avg_latency_ms", "jitter_ms", "avg_packet_loss_pct", "avg_in_bps", "avg_out_bps"):
             entity[field] = values.get(field)
         found = statuses.get(key)
-        entity["sla_status"] = max(found, key=lambda s: rank.get(s, 0)) if found else None
-    return summary
+        entity["sla_status"] = max(found, key=lambda s: _SLA_STATUS_RANK.get(s, 0)) if found else None
+    return sla_rows
+
+
+# Related alerts one entity's detail lists (newest first).
+_ENTITY_ALERTS_LIMIT = 50
+
+
+@router.get("/api/availability/topology/entity")
+@scoped("entity")
+async def topology_availability_entity_api(
+    request: Request,
+    provider: str = Query(pattern=_TOPOLOGY_PROVIDER_RE),
+    org_ref: int = Query(),
+    entity_type: str = Query(pattern=_TOPOLOGY_ENTITY_RE),
+    entity_id: str = Query(min_length=1, max_length=500),
+    days: int = Query(default=7, ge=1, le=365),
+):
+    """One tracked entity of an integration, for its detail view: its row
+    of the availability summary (state, the vendor's ``raw_status``,
+    ``behind``: the root causes it is down behind, the mute, the uptime and
+    measurements of the period, ``sla_status``), ``sla``: the latest
+    evaluation of each SLA target that applies to it, ``host``: the
+    inventory device it is matched to (``{id, hostname, ip_address}`` or
+    null), and ``alerts``: its state, failover and expiry alerts, newest
+    first. 404 when unknown or out of the caller's scope. Its outages and
+    state changes are the outages and transitions lists with ``entity_id``."""
+    host_ids = await readable_host_ids(request)
+    summary = await db.get_topology_availability_summary(
+        provider, org_ref, entity_type, days, host_ids=host_ids, entity_id=entity_id
+    )
+    entity = next(iter(summary["entities"]), None)
+    if entity is None:
+        raise HTTPException(status_code=404, detail=_ENTITY_NOT_FOUND)
+    sla = await _add_topology_entity_facts([entity], days, provider, org_ref, entity_type, entity_id)
+    await entity_root_cause.scope_behind([entity], host_ids)
+    host = await db.get_host(int(entity["host_id"])) if entity.get("host_id") else None
+    alerts = await db.get_monitoring_alerts(
+        limit=_ENTITY_ALERTS_LIMIT,
+        dedup_key=topology_tracking.dedup_key(entity),
+        **await group_filter(request),
+    )
+    return {
+        "period_days": summary["period_days"],
+        "window_start": summary["window_start"],
+        "window_end": summary["window_end"],
+        "entity": entity,
+        "sla": [
+            {
+                k: row.get(k)
+                for k in (
+                    "target_id",
+                    "target_name",
+                    "metric",
+                    "value",
+                    "target_value",
+                    "warning_value",
+                    "status",
+                    "sample_count",
+                    "window_days",
+                    "window_start",
+                    "window_end",
+                    "evaluated_at",
+                    "status_since",
+                )
+            }
+            for row in sla
+        ],
+        "host": (
+            {"id": int(host["id"]), "hostname": host.get("hostname") or "", "ip_address": host.get("ip_address") or ""}
+            if host
+            else None
+        ),
+        "alerts": alerts,
+    }
 
 
 @router.get("/api/availability/topology/metrics")

@@ -20,6 +20,7 @@ from typing import Any
 import routes.database as _dbcore
 from routes.db.device_model import _select
 from routes.db.inventory import group_ids_condition
+from routes.db.monitoring import _resolve_alerts_where
 from routes.db.opnsense_filterlog import _marks
 from routes.db.routing import _like
 
@@ -298,20 +299,13 @@ async def purge_security_events(retention_days: int) -> int:
 
 
 async def resolve_security_event_alerts(alert_type: str, dedup_prefix: str, resolved_by: str) -> int:
-    """Acknowledge as ``resolved_by`` the open monitoring alerts of
-    ``alert_type`` whose dedup key starts with ``dedup_prefix`` (the
-    security event alerts of one source). Returns how many were open."""
+    """Resolve as ``resolved_by`` the monitoring alerts of ``alert_type``
+    whose dedup key starts with ``dedup_prefix`` (the security event alerts
+    of one source), with the one resolve statement
+    (``_resolve_alerts_where``). Returns how many were open."""
     if not dedup_prefix:
         return 0
-    db = await _dbcore.get_db()
-    try:
-        cursor = await db.execute(
-            """UPDATE monitoring_alerts
-               SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now')
-               WHERE alert_type = ? AND acknowledged = 0 AND substr(dedup_key, 1, ?) = ?""",
-            (resolved_by, alert_type, len(dedup_prefix), dedup_prefix),
-        )
-        await db.commit()
-        return cursor.rowcount or 0
-    finally:
-        await db.close()
+    closed = await _resolve_alerts_where(
+        "alert_type = ? AND substr(dedup_key, 1, ?) = ?", (alert_type, len(dedup_prefix), dedup_prefix), resolved_by
+    )
+    return len(closed)

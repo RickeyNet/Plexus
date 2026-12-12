@@ -60,6 +60,12 @@ async def test_alerts_default_to_active():
     assert [r["host"]["hostname"] for r in inventory] == ["edge-rtr-01"]
     assert inventory[0]["severity"] == "critical" and inventory[0]["message"] == "CPU above 90%"
     assert inventory[0]["acknowledged"] is False
+    # What to check (MC-17): a key per row, each key's entry once per page.
+    assert inventory[0]["guidance_key"] == "type:threshold"
+    meraki = [r for r in data["items"] if r["source"] == "meraki"]
+    assert meraki and meraki[0]["guidance_key"] == "type:meraki_alert"
+    assert set(data["what_to_check"]) == {r["guidance_key"] for r in data["items"]}
+    assert data["what_to_check"]["type:threshold"]["checks"]
 
     data, _ = await call(ctx, "list_alerts", {"state": "all"})
     assert {r["host"]["hostname"] for r in data["items"] if r["source"] == "inventory"} == {

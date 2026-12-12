@@ -240,17 +240,28 @@ async def deliver_alert(
     threshold: float | None = None,
     cooldown_minutes: int = 0,
     hold_acknowledged: bool = False,
+    subject_kind: str = "",
+    subject_ref: str = "",
+    subject_name: str = "",
 ) -> str:
     """Raise an alert about a topology entity: a monitoring alert on its
     inventory host when it has one, else straight to the notification
     channels. Returns how: ``monitoring`` or ``notification``.
 
+    With ``subject_kind`` (``db.ALERT_SUBJECT_KINDS``: a probe, a path test,
+    a vendor feed entry), ``subject_ref`` and ``subject_name`` (default
+    ``name``) the alert is always a monitoring alert: on the host when there
+    is one, else with no host. It is listed under Alerts, resolved through
+    ``resolve_monitoring_alerts`` by its dedup key, and its resolution sends
+    a recovery notice.
+
     ``cooldown_minutes`` and ``hold_acknowledged`` are passed to
-    ``create_monitoring_alert`` for an alert on a host (a source that
-    resolves its alerts when the condition clears: synthetic probes)."""
-    if host_id and await db.get_host(int(host_id)):
+    ``create_monitoring_alert`` (a source that resolves its alerts when the
+    condition clears: synthetic probes)."""
+    host = await db.get_host(int(host_id)) if host_id else None
+    if host or subject_kind:
         await db.create_monitoring_alert(
-            host_id=int(host_id),
+            host_id=int(host["id"]) if host else None,
             poll_id=None,
             alert_type=alert_type,
             metric=metric,
@@ -262,6 +273,9 @@ async def deliver_alert(
             hostname=name,
             cooldown_minutes=cooldown_minutes,
             hold_acknowledged=hold_acknowledged,
+            subject_kind=subject_kind,
+            subject_ref=str(subject_ref or "") if subject_kind else "",
+            subject_name=str(subject_name or name or "") if subject_kind else "",
         )
         return "monitoring"
     event = {

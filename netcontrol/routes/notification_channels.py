@@ -429,10 +429,16 @@ def _severity_label(severity: str) -> str:
     return s if s in SUPPORTED_SEVERITIES else "warning"
 
 
+def is_recovery(alert: dict) -> bool:
+    """Whether the event is a recovery notice (``on_alert_resolved``): the
+    alert it names was resolved by its source."""
+    return alert.get("event") == "resolved"
+
+
 def alert_summary(alert: dict) -> str:
     """One-line human summary used as the notification title."""
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
-    sev = _severity_label(alert.get("severity", "warning")).upper()
+    sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
     return f"[Plexus][{sev}] {host}: {metric}"
 
@@ -461,7 +467,7 @@ def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
 
     payload: dict[str, Any] = {
         "routing_key": cfg.routing_key,
-        "event_action": "trigger",
+        "event_action": "resolve" if is_recovery(alert) else "trigger",
         "payload": {
             "summary": (alert.get("message") or alert_summary(alert))[:1024],
             "source": host,
@@ -483,7 +489,7 @@ def format_webhook(alert: dict) -> dict:
     """Generic webhook JSON body. Stable, source-tagged shape."""
     return {
         "source": "plexus",
-        "event": "monitoring.alert",
+        "event": "monitoring.alert.resolved" if is_recovery(alert) else "monitoring.alert",
         "alert_id": alert.get("alert_id"),
         "host_id": alert.get("host_id"),
         "hostname": alert.get("hostname", ""),
@@ -495,6 +501,8 @@ def format_webhook(alert: dict) -> dict:
         "threshold": alert.get("threshold"),
         "rule_id": alert.get("rule_id"),
         "dedup_key": alert.get("dedup_key", ""),
+        "subject_kind": alert.get("subject_kind", ""),
+        "subject_ref": alert.get("subject_ref", ""),
         "timestamp": alert.get("timestamp", ""),
     }
 
@@ -504,6 +512,8 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
     sev = _severity_label(alert.get("severity", "warning"))
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     facts = [("Host", str(host)), ("Severity", sev.upper()), ("Metric", str(alert.get("metric", "")))]
+    if is_recovery(alert):
+        facts.append(("State", "Resolved"))
     if alert.get("value") is not None:
         facts.append(("Value", str(alert.get("value"))))
     if alert.get("threshold") is not None:
@@ -549,7 +559,7 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     # An alert of no inventory host (a vendor site, a floor-plan site) has no id.
     host_id = f" (id {alert['host_id']})" if alert.get("host_id") is not None else ""
     lines = [
-        f"Severity:  {sev}",
+        f"Severity:  {sev}" + (" (resolved)" if is_recovery(alert) else ""),
         f"Host:      {host}{host_id}",
         f"Metric:    {alert.get('metric', '')}",
         f"Type:      {alert.get('alert_type', '')}",
@@ -742,6 +752,7 @@ async def _channel_loop(rt: ChannelRuntime) -> None:
                         await deliver(cfg, alert)
                         rt.delivered += 1
                         rt.last_delivery_at = _utc_now_iso()
+                        await _record_delivery(cfg, alert, ok=True, attempts=attempt + 1)
                         break
                     except Exception as exc:
                         attempt += 1
@@ -756,6 +767,7 @@ async def _channel_loop(rt: ChannelRuntime) -> None:
                                 attempt,
                                 rt.last_error,
                             )
+                            await _record_delivery(cfg, alert, ok=False, attempts=attempt, error=rt.last_error)
                             break
                         delay = min(cfg.backoff_cap, cfg.backoff_base * (2 ** (attempt - 1)))
                         await asyncio.sleep(delay)
@@ -764,6 +776,31 @@ async def _channel_loop(rt: ChannelRuntime) -> None:
     except asyncio.CancelledError:
         LOGGER.info("notify channel %s: stopping", cfg.id)
         raise
+
+
+async def _record_delivery(cfg: ChannelConfig, alert: dict, *, ok: bool, attempts: int, error: str = "") -> None:
+    """Keep the notice on its alert's timeline (``monitoring_alert_notifications``):
+    only a stored monitoring alert (a whole-number ``alert_id``) has one.
+    Never raises: a failed write must not stop the channel."""
+    alert_id = alert.get("alert_id")
+    if not isinstance(alert_id, int) or isinstance(alert_id, bool):
+        return
+    try:
+        # Imported here: the database facade imports the alert hooks' owners.
+        from routes import database as db
+
+        await db.record_alert_notification(
+            alert_id,
+            channel_id=cfg.id,
+            channel_name=cfg.name,
+            channel_type=cfg.type,
+            event="resolved" if alert.get("event") == "resolved" else "raised",
+            ok=ok,
+            attempts=attempts,
+            error=error,
+        )
+    except Exception as exc:  # noqa: BLE001 - best effort, like delivery
+        LOGGER.warning("notify channel %s: notice not recorded: %s", cfg.id, type(exc).__name__)
 
 
 def _passes_floor(rt: ChannelRuntime, severity: str) -> bool:
@@ -824,6 +861,16 @@ async def on_alert_created(alert: dict) -> None:
             _enqueue_one(rt, alert)
     except Exception as exc:  # pragma: no cover - defensive
         LOGGER.warning("notify: on_alert_created failed: %s", type(exc).__name__)
+
+
+async def on_alert_resolved(alert: dict) -> None:
+    """Hook target registered with ``db.set_alert_resolved_hook``: the
+    recovery notice of an alert with a subject (a probe, a path test, a
+    vendor feed entry) that its source resolved. Goes where the alert went
+    (``on_alert_created``'s channels and severity floor), marked
+    ``event: resolved``: the formatters title it RESOLVED, PagerDuty
+    resolves the incident of its dedup key. Never raises."""
+    await on_alert_created({**alert, "event": "resolved"})
 
 
 def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:

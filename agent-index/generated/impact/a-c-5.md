@@ -101,7 +101,7 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py`: `get_alert_correlation`
 - Routes (6): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts/{alert_id}/correlation`
 - Requested by (6): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`
-- Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+6)
+- Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+7)
 
 ## `config_snapshots`
 

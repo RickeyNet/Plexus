@@ -9,7 +9,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `access_group_scope_rules`: created in 0111_saml_and_scope_rules; used by db/object_scope
 - `access_groups`: created in base schema; used by db/object_scope, db/users
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
-- `alert_rules`: created in base schema; used by db/monitoring
+- `alert_rules`: created in base schema; used by db/host_health, db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
 - `arp_table`: created in base schema; used by db/ipam, db/mac_tracking
 - `audit_events`: created in base schema; used by db/audit, db/metrics
@@ -172,7 +172,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `metric_rollups`: created in base schema; used by db/metrics, db/qos
 - `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/server_agents
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
-- `monitoring_alerts`: created in base schema; used by db/host_dependencies, db/metrics, db/monitoring, db/security_events, db/topology_overlay
+- `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
+- `monitoring_alerts`: created in base schema; used by db/host_dependencies, db/host_health, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
 - `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
 - `opnsense_alias_tables`: created in 0123_add_opnsense_alias_tables; used by db/opnsense_alias_tables
@@ -223,9 +224,9 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `service_status_history`: created in base schema, 0155_probes_and_services; used by db/services
 - `services`: created in base schema, 0155_probes_and_services; used by db/services
 - `sla_metrics`: created in base schema; used by db/monitoring
-- `sla_target_status`: created in 0074_sla_rollups_and_target_status; used by db/monitoring
+- `sla_target_status`: created in 0074_sla_rollups_and_target_status; used by db/host_health, db/monitoring
 - `sla_target_status_history`: created in 0074_sla_rollups_and_target_status; used by db/monitoring
-- `sla_targets`: created in base schema; used by db/monitoring, db/topology_availability
+- `sla_targets`: created in base schema; used by db/host_health, db/monitoring, db/topology_availability
 - `snmp_data_sources`: created in base schema; used by db/graphs
 - `snmp_local_engine`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
 - `snmpv3_replay_state`: created in 0139_add_snmp_engine_state; used by db/snmp_engine
@@ -257,7 +258,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `tls_cert_scan_overrides`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
 - `tls_cert_scan_state`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
 - `tls_certificate_changes`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
-- `tls_certificates`: created in base schema, 0164_tls_certificates; used by db/tls_certificates
+- `tls_certificates`: created in base schema, 0164_tls_certificates; used by db/host_health, db/tls_certificates
 - `tool_history`: created in 0107_add_tool_history; used by db/tool_history
 - `topology_availability_transitions`: created in 0075_add_topology_availability_tables; used by db/topology_availability
 - `topology_changes`: created in base schema; used by db/metrics, db/topology

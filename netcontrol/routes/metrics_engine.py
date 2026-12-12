@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 import netcontrol.routes.state as state
 from netcontrol import (
+    event_alerts,
     executors,
     health_checks,
     interface_rules,
@@ -2705,7 +2706,26 @@ async def trap_syslog_events(
     severity: str | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=5000),
 ):
-    return await db.get_trap_syslog_events(event_type, host_id, severity, limit, **await group_filter(request))
+    events = await db.get_trap_syslog_events(event_type, host_id, severity, limit, **await group_filter(request))
+    return await event_alerts.attach_alerts(events)
+
+
+_EVENT_NOT_FOUND = "Event not found"
+
+
+@router.get("/api/metrics/events/{event_id}")
+@scoped("host")
+async def trap_syslog_event_detail(event_id: int, request: Request):
+    """One received syslog message or trap with its decoded fields, the
+    rules it raises or clears and the alert it raised
+    (``netcontrol.event_alerts``). 404 for an event of a host outside the
+    caller's scope, and for a scoped caller one from an unknown source, as
+    the list leaves those out."""
+    event = await db.get_event_with_host(event_id)
+    if event is None:
+        raise HTTPException(status_code=404, detail=_EVENT_NOT_FOUND)
+    await require_object_host(request, event.get("host_id"), not_found=_EVENT_NOT_FOUND)
+    return await event_alerts.event_detail(event)
 
 
 # ── Admin: Receiver control ─────────────────────────────────────────────────

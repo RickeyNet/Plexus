@@ -98,9 +98,11 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
 ## `tls_certificates`
 
 - Created in: base schema, 0164_tls_certificates
-- Queries (10):
+- Queries (11):
+  - `routes/db/host_health.py`: `list_certificates_for_hosts`
   - `routes/db/tls_certificates.py`: `create_manual_certificate`, `delete_scanned_certificates_except`, `delete_tls_certificate`, `get_tls_certificate`, `list_tls_certificates`, `mark_certificate_missing`, `purge_tls_certificates`, `set_tls_certificate_alert_state`, `update_manual_certificate`, `upsert_scanned_certificate`
-- Callers (9):
+- Callers (10):
+  - `netcontrol/host_health.py:_reads` uses `list_certificates_for_hosts`
   - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:_require_cert` uses `get_tls_certificate`
   - `netcontrol/routes/tls_certificates.py:create_manual` uses `create_manual_certificate`, `get_tls_certificate` · `POST /api/monitoring/certificates` ← `api/certificates.ts:useSaveManualCertificate`
@@ -110,7 +112,7 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
   - `netcontrol/routes/tls_certificates.py:list_certificates` uses `list_tls_certificates` · `GET /api/monitoring/certificates` ← `api/certificates.ts:useCertificates`
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `delete_scanned_certificates_except`, `get_tls_certificate`, `mark_certificate_missing`, `upsert_scanned_certificate`
   - `netcontrol/routes/tls_certificates.py:update_manual` uses `get_tls_certificate`, `set_tls_certificate_alert_state`, `update_manual_certificate` · `PUT /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useSaveManualCertificate`
-- Candidate tests: `tests/test_cert_inventory.py`
+- Candidate tests: `tests/test_cert_inventory.py`, `tests/test_host_health.py`
 
 ## `tool_history`
 
@@ -158,10 +160,10 @@ Tables from s to z (part 4 of 8). Per table, what a change to it moves, first or
 - Queries (4):
   - `routes/db/topology_availability.py`: `get_topology_entity_metric_history`, `get_topology_entity_metric_values`, `purge_topology_entity_metrics`, `record_topology_entity_metrics`
 - Callers (6):
+  - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_entity_metric_values`
   - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/monitoring.py:topology_availability_metrics_api` uses `get_topology_entity_metric_history` · `GET /api/availability/topology/metrics` ← `api/monitoring.ts:useTopologyEntityMetrics` (used by `pages/Monitoring/TopologyEntityMetricsModal.tsx`)
-  - `netcontrol/routes/monitoring.py:topology_availability_summary_api` uses `get_topology_entity_metric_values` · `GET /api/availability/topology/summary` ← `api/monitoring.ts:useTopologyAvailabilitySummary` (used by `pages/Monitoring/TopologyAvailabilityPanel.tsx`)
   - `netcontrol/routes/topology_availability.py:_record_metrics` uses `record_topology_entity_metrics`
   - `netcontrol/routes/topology_sla.py:evaluate_topology_sla_targets` uses `get_topology_entity_metric_values`
   - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `record_topology_entity_metrics`
-- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`, `tests/test_source_status_read.py`
+- Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_alert_lifecycle.py`, `tests/test_link_metrics.py`, `tests/test_link_traffic.py`

@@ -96,11 +96,11 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/baselines.py`: `get_baselines_for_host`, `get_metric_baseline`, `upsert_metric_baseline`
 - Callers (4):
-  - `netcontrol/routes/baseline_alerting.py:check_baseline_deviation` uses `get_metric_baseline`
+  - `netcontrol/routes/baseline_alerting.py:baseline_reading` uses `get_metric_baseline`
   - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `upsert_metric_baseline`
   - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart`
   - `netcontrol/routes/baseline_alerting.py:get_baselines` uses `get_baselines_for_host` · `GET /api/baselines`
-- Candidate tests: `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
 
 ## `metric_rollups`
 
@@ -135,7 +135,7 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py`: `_evaluate_agent`, `receive_report`
 - Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
 - Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+15)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+16)
 
 ## `modules`
 
@@ -153,3 +153,13 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
 - Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
 - Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
+
+## `monitoring_alert_notifications`
+
+- Created in: base schema, 0192_alert_notifications
+- Queries (2):
+  - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
+  - `netcontrol/routes/notification_channels.py:_record_delivery` uses `record_alert_notification`
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`

@@ -105,6 +105,13 @@ async def test_availability_summary_matches_per_host_walk(count_queries):
         "avail-c.example.com",
     ]
 
+    # The state is the newest up / down change the polls recorded, not the
+    # inventory status; a host with none keeps the inventory's.
+    assert by_id[flappy]["current_state"] == "up"
+    assert by_id[dark]["current_state"] == "down"
+    assert by_id[quiet]["current_state"] == "unknown"
+    assert summary["currently_down"] == 1
+
     assert by_id[quiet]["uptime_pct"] == 100.0
     assert by_id[quiet]["down_seconds"] == 0
     assert by_id[quiet]["outage_count"] == 0

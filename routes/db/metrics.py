@@ -1148,6 +1148,8 @@ SAMPLE_TABLE_MOVES: dict[str, SampleTableMove] = {
 
 # Where the comment migration 0144 puts on an old table records the swap.
 _SWAPPED_AT_RE = re.compile(r"swapped_at=(\S.*)$")
+# The inventory host an audit event's detail names ("host_id=5", "host=5").
+_AUDIT_HOST_RE = re.compile(r"\bhost(?:_id)?=(\d+)\b")
 # Before the swap time is known, every window counts as before it.
 _SWAP_UNKNOWN = "9999-12-31 00:00:00+00"
 _BIGINT_MAX = 2**63 - 1
@@ -2155,9 +2157,14 @@ async def get_annotations_in_range(
                             continue
                     elif cat in ("config", "alert"):
                         # Check if detail references this host_id
-                        if f"host_id={host_id}" not in detail and f"host={host_id}" not in detail:
+                        # An exact id: host_id=1 must not match host_id=15.
+                        if host_id not in {int(m) for m in _AUDIT_HOST_RE.findall(detail)}:
                             continue
 
+                # The host the event is about: the one asked for when it is
+                # named, else the first named.
+                named_ids = [int(m) for m in _AUDIT_HOST_RE.findall(r.get("detail") or "")]
+                about = host_id if host_id in named_ids else (named_ids[0] if named_ids else None)
                 results.append(
                     {
                         "timestamp": r.get("timestamp"),
@@ -2165,9 +2172,21 @@ async def get_annotations_in_range(
                         "description": r.get("detail", ""),
                         "category": cat,
                         "user": r.get("user", ""),
+                        "host_id": about,
+                        "hostname": None,
                     }
                 )
 
+        # The name of each host an event names, in one statement, so the
+        # feed can link it to its device page; a deleted host keeps no name.
+        named = sorted({r["host_id"] for r in results if r["host_id"] is not None})
+        if named:
+            placeholders = ",".join("?" for _ in named)
+            cursor = await db.execute(f"SELECT id, hostname FROM hosts WHERE id IN ({placeholders})", tuple(named))
+            names = {int(row["id"]): row["hostname"] for row in await cursor.fetchall()}
+            for r in results:
+                if r["host_id"] is not None:
+                    r["hostname"] = names.get(r["host_id"])
         return results
     finally:
         await db.close()
@@ -2598,7 +2617,12 @@ async def get_availability_summary(
                     "hostname": h["hostname"],
                     "ip_address": h["ip_address"],
                     "group_id": h["group_id"],
-                    "current_state": h["status"],
+                    # The state of the newest up / down change the polls
+                    # recorded; the inventory status only for a host with
+                    # none (it is the inventory's reachability check, which
+                    # the polls do not update: every polled host read
+                    # "unknown" beside its ongoing outage).
+                    "current_state": current_state if transitions or h["initial_state"] is not None else h["status"],
                     "uptime_pct": uptime_pct,
                     "outage_count": h["outage_count"] or 0,
                     "down_seconds": round(down_seconds),

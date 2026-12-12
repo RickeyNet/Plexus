@@ -27,10 +27,11 @@ storage is ``routes.db.synthetic_probes``.
 - Application facts: a check of an ``app`` probe that read a different
   version than the one before refreshes the software tracker
   (``software.refresh_after_collection``).
-- Alerts (``deliver_alert``): a probe with a ``host_id`` raises
-  ``monitoring_alerts`` rows on that host (honouring its alert
-  suppressions) that resolve when the condition clears; a probe without
-  one goes to the notification channels only and is not resolved.
+- Alerts (``deliver_alert``): a probe raises ``monitoring_alerts`` rows
+  whose subject is the probe (``subject_kind`` ``probe``), on its host when
+  it has one (honouring that host's alert suppressions), else with no host
+  (listed for unrestricted callers only, as the probe is). They resolve
+  when the condition clears, which sends a recovery notice.
 """
 
 from __future__ import annotations
@@ -149,10 +150,7 @@ async def _suppressed(probe: dict, metric: str) -> bool:
 
 
 async def resolve_probe_alerts(probe: dict, kinds: tuple[str, ...] = probes.ALERT_KINDS, reason: str = "") -> int:
-    """Resolve the open alerts of a probe on its host (a probe with no host
-    has no alert rows: nothing to resolve)."""
-    if probe.get("host_id") is None:
-        return 0
+    """Resolve the open alerts of a probe (with or without a host)."""
     resolved = 0
     for kind in kinds:
         resolved += await db.resolve_monitoring_alerts(
@@ -175,6 +173,9 @@ async def _deliver(probe: dict, action: probes.AlertAction) -> None:
         threshold=action.threshold,
         cooldown_minutes=_cooldown_minutes(),
         hold_acknowledged=True,
+        subject_kind="probe",
+        subject_ref=str(int(probe["id"])),
+        subject_name=str(probe.get("name") or ""),
     )
 
 
@@ -203,7 +204,7 @@ async def run_probe(probe: dict, *, now: datetime | None = None) -> dict[str, An
         try:
             if action.action == "raise":
                 await _deliver(probe, action)
-            elif probe.get("host_id") is not None:
+            else:
                 await db.resolve_monitoring_alerts(
                     probes.dedup_key(int(probe["id"]), action.kind), "auto-resolved (probe recovered)"
                 )

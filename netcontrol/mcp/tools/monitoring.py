@@ -12,6 +12,7 @@ from typing import Any
 
 import routes.database as db
 
+from netcontrol import alert_guidance
 from netcontrol.mcp.auth import McpContext
 from netcontrol.mcp.dispatch import no_data, page_args
 from netcontrol.mcp.registry import Tool, register
@@ -39,10 +40,25 @@ _FEED_PROVIDERS = ("cato", "aws", "azure")
 def _inventory_alert(alert: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": alert.get("id"),
-        "host": {"id": alert.get("host_id"), "hostname": alert.get("hostname"), "ip_address": alert.get("ip_address")},
+        # An alert of a probe, path test or vendor feed entry may have no host.
+        "host": (
+            {"id": alert.get("host_id"), "hostname": alert.get("hostname"), "ip_address": alert.get("ip_address")}
+            if alert.get("host_id") is not None
+            else None
+        ),
+        "subject": (
+            {
+                "kind": alert.get("subject_kind"),
+                "ref": alert.get("subject_ref") or "",
+                "name": alert.get("subject_name") or "",
+            }
+            if alert.get("subject_kind")
+            else None
+        ),
         "severity": alert.get("severity"),
         "type": alert.get("alert_type"),
         "metric": alert.get("metric"),
+        "guidance_key": alert_guidance.guidance_key(alert.get("alert_type") or "", alert.get("metric") or ""),
         "message": alert.get("message"),
         "value": alert.get("value"),
         "threshold": alert.get("threshold"),
@@ -64,6 +80,7 @@ def _meraki_alert(alert: dict[str, Any]) -> dict[str, Any]:
         "severity": alert.get("severity"),
         "type": alert.get("alert_type") or alert.get("condition"),
         "message": alert.get("title") or alert.get("message"),
+        "guidance_key": alert_guidance.guidance_key("meraki_alert"),
         "status": alert.get("status"),
         "occurrences": alert.get("occurrences"),
         "started_at": alert.get("started_at") or alert.get("first_seen"),
@@ -84,6 +101,7 @@ def _vendor_alert(alert: dict[str, Any]) -> dict[str, Any]:
         "severity": alert.get("severity"),
         "type": alert.get("condition") or alert.get("event_type") or None,
         "message": alert.get("title") or alert.get("message"),
+        "guidance_key": alert_guidance.guidance_key("vendor_alert"),
         "status": alert.get("status"),
         "occurrences": alert.get("occurrences"),
         "started_at": alert.get("started_at") or alert.get("first_seen"),
@@ -141,7 +159,12 @@ async def list_alerts(_ctx: McpContext, args: dict[str, Any]) -> dict[str, Any]:
         # stored as the dashboard sent them and are read here only.
         rows = [row for row in rows if in_window(row["last_seen"] or row["started_at"], since, until)]
     rows.sort(key=lambda row: str(row.get("last_seen") or row.get("started_at") or ""), reverse=True)
-    return page_args(rows, args)
+    result = page_args(rows, args)
+    # What each alert on the page means and what to check next, once per
+    # guidance_key (netcontrol.alert_guidance).
+    keys = sorted({str(row.get("guidance_key") or "") for row in result["items"]} - {""})
+    result["what_to_check"] = {key: alert_guidance.entry_of(key) for key in keys}
+    return result
 
 
 def _summary(polls: list[dict[str, Any]]) -> dict[str, Any]:
@@ -248,13 +271,16 @@ register(
     Tool(
         name="list_alerts",
         description=(
-            "Lists monitoring alerts: threshold and anomaly alerts on inventory devices, and the alert "
-            "feeds' own records (Meraki dashboard alerts, Cato events, AWS and Azure alerts); each row "
+            "Lists monitoring alerts: threshold and anomaly alerts on inventory devices, alerts of "
+            "synthetic probes, path tests and vendor feed entries (a row with host null names its "
+            "'subject' instead), and the alert feeds' own records (Meraki dashboard alerts, Cato events, AWS and Azure alerts); each row "
             "names its source. By default only active alerts (unacknowledged or open) of any age. state "
             "'all' adds acknowledged and resolved alerts, limited to the time range (default: the last 24 "
             "hours). Filter by device and severity; 'source' keeps the alerts one integration raised "
             "(meraki, cato, aws, azure, or topology for the availability of what the integrations "
-            "collect), and 'search' matches the device or entity name, site, message or alert type."
+            "collect), and 'search' matches the device or entity name, site, message or alert type. Each "
+            "row has a 'guidance_key'; 'what_to_check' maps each key on the page to what the alert means, "
+            "its likely causes, what to check next and the device page tab that shows it."
         ),
         category="monitoring",
         input_schema=schema(

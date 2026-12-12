@@ -15,7 +15,10 @@ JSON ``trap_match``); a row with one only overrides ``enabled`` and
 the reverse. ``list_syslog_messages_since`` reads the stored syslog
 messages (``trap_syslog_events``), or the stored traps, for the restart
 restore and the activity analysis (``netcontrol.syslog_activity``);
-``get_stored_trap_event`` one stored trap (the trap rule test).
+``get_stored_trap_event`` one stored trap (the trap rule test);
+``get_event_with_host`` one stored message or trap and
+``list_event_rule_alerts`` the syslog, trap and security event alerts open
+in a span (the alert of each event, ``netcontrol.event_alerts``).
 
 Timestamps are UTC ``YYYY-MM-DD HH:MM:SS`` text.
 """
@@ -33,8 +36,10 @@ from routes.db.inventory import group_ids_condition
 __all__ = [
     "create_syslog_alert_rule",
     "delete_syslog_alert_rule",
+    "get_event_with_host",
     "get_stored_trap_event",
     "get_syslog_alert_rule",
+    "list_event_rule_alerts",
     "list_syslog_alert_rules",
     "list_syslog_messages_since",
     "set_syslog_builtin_override",
@@ -237,3 +242,58 @@ async def get_stored_trap_event(event_id: int) -> dict | None:
         (int(event_id),),
     )
     return rows[0] if rows else None
+
+
+async def get_event_with_host(event_id: int) -> dict | None:
+    """One stored syslog message or trap of ``trap_syslog_events`` (every
+    column) with its inventory host's ``hostname`` and ``ip_address`` (None
+    for an unknown source); None when no event has the id."""
+    rows = await _select(
+        """SELECT e.*, h.hostname, h.ip_address
+           FROM trap_syslog_events e
+           LEFT JOIN hosts h ON h.id = e.host_id
+           WHERE e.id = ?""",
+        (int(event_id),),
+    )
+    return rows[0] if rows else None
+
+
+async def list_event_rule_alerts(
+    alert_types: Iterable[str],
+    since: str,
+    until: str,
+    *,
+    host_ids: Iterable[int] | None = None,
+    dedup_keys: Iterable[str] | None = None,
+    limit: int = 2000,
+) -> list[dict]:
+    """The monitoring alerts of ``alert_types`` (``syslog`` and ``trap``
+    rule alerts, ``security_event`` alerts) that were open at some time
+    between ``since`` and ``until`` (stored timestamps,
+    ``YYYY-MM-DD HH:MM:SS``): raised at or before ``until`` and last seen
+    at or after ``since``; only those of ``host_ids`` and of ``dedup_keys``
+    when given (an empty one: none). Each: ``id``, ``host_id``,
+    ``alert_type``, ``metric``, ``dedup_key``, ``severity``,
+    ``acknowledged``, ``created_at``, ``last_seen_at``, ``cleared_at``."""
+    types = sorted({str(t) for t in alert_types})
+    clauses = [f"alert_type IN ({', '.join('?' for _ in types)})", "created_at <= ?", "last_seen_at >= ?"]
+    params: list = [*types, str(until), str(since)]
+    for column, values in (("host_id", host_ids), ("dedup_key", dedup_keys)):
+        if values is None:
+            continue
+        wanted = sorted({int(v) if column == "host_id" else str(v) for v in values})
+        if not wanted:
+            return []
+        clauses.append(f"{column} IN ({', '.join('?' for _ in wanted)})")
+        params.extend(wanted)
+    if not types:
+        return []
+    params.append(int(limit))
+    return await _select(
+        f"""SELECT id, host_id, alert_type, metric, dedup_key, severity, acknowledged,
+                   created_at, last_seen_at, cleared_at
+            FROM monitoring_alerts
+            WHERE {" AND ".join(clauses)}
+            ORDER BY id DESC LIMIT ?""",  # nosec B608 - fixed clauses, placeholders only
+        tuple(params),
+    )

@@ -1,7 +1,9 @@
 """The latest poll per host and the alert list, searched, paged and counted
 in SQL: past the default page of 200 every host can be listed, found and
 counted, the object scope narrows the list, the search and the total alike,
-and the dashboard's ``device_health`` holds the whole polled fleet.
+and the dashboard's ``device_health`` holds the whole polled fleet. The open
+alerts of each rule (Configure > Rules) and the list narrowed to one alert
+rule (``rule_id``) are counted in SQL too.
 
 Every name and address here is invented (documentation ranges only)."""
 
@@ -292,3 +294,99 @@ def test_dashboard_device_health_holds_every_polled_host(admin):
     assert {d["host_id"] for d in body["device_health"]} == set(w["polled"])
     assert len(body["open_alerts"]) == 50
     assert body["critical_open_alerts"] == HOSTS // 10
+
+
+# ── Alerts by rule (Configure > Rules) ──────────────────────────────────────
+
+
+async def _sql_one(query: str, params: tuple = ()) -> int:
+    conn = await db.get_db()
+    try:
+        cursor = await conn.execute(query, params)
+        await conn.commit()
+        return cursor.lastrowid
+    finally:
+        await conn.close()
+
+
+async def _rule(name: str, metric: str) -> int:
+    await _sql_one("INSERT INTO alert_rules (name, metric, operator, value) VALUES (?, ?, '>=', 90)", (name, metric))
+    conn = await db.get_db(read_only=True)
+    try:
+        cursor = await conn.execute("SELECT id FROM alert_rules WHERE name = ?", (name,))
+        return int((await cursor.fetchone())[0])
+    finally:
+        await conn.close()
+
+
+async def _rule_world() -> dict:
+    """Groups east and west, a host in each; rule ``cpu-high`` raised two
+    open alerts on east and one on west, plus an acknowledged one; rule
+    ``mem-high`` none; a syslog rule's alert (no rule id) on west and one
+    route churn alert on east."""
+    east = await db.create_group("east")
+    west = await db.create_group("west")
+    east_host = await db.add_host(east, "edge-a.example.com", "192.0.2.10")
+    west_host = await db.add_host(west, "edge-b.example.com", "198.51.100.10")
+    cpu = await _rule("cpu-high", "cpu")
+    mem = await _rule("mem-high", "memory")
+    rows = [
+        (east_host, cpu, "cpu", 0, "c1"),
+        (east_host, cpu, "cpu", 0, "c2"),
+        (west_host, cpu, "cpu", 0, "c3"),
+        (east_host, cpu, "cpu", 1, "c4"),
+        (west_host, None, "syslog_link_down", 0, "s1"),
+        (east_host, None, "route_churn", 0, "r1"),
+    ]
+    for host_id, rule_id, metric, acked, key in rows:
+        await _sql_one(
+            """INSERT INTO monitoring_alerts (host_id, rule_id, metric, message, acknowledged, dedup_key)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (host_id, rule_id, metric, f"{metric} alert", acked, key),
+        )
+    return {"east": east, "west": west, "cpu": cpu, "mem": mem}
+
+
+async def test_counts_by_rule_and_metric_in_scope():
+    w = await _rule_world()
+    counts = await db.count_open_alerts_by_rule()
+    assert counts["by_rule"] == {str(w["cpu"]): 3}
+    assert counts["by_metric"] == {"syslog_link_down": 1, "route_churn": 1}
+    east = await db.count_open_alerts_by_rule(group_ids=[w["east"]])
+    assert east == {"by_rule": {str(w["cpu"]): 2}, "by_metric": {"route_churn": 1}}
+    assert await db.count_open_alerts_by_rule(group_ids=[]) == {"by_rule": {}, "by_metric": {}}
+
+
+async def test_alert_list_count_and_ack_matching_by_rule():
+    w = await _rule_world()
+    rows = await db.get_monitoring_alerts(rule_id=w["cpu"], acknowledged=False, limit=None)
+    assert len(rows) == 3 and {r["rule_name"] for r in rows} == {"cpu-high"}
+    assert await db.count_monitoring_alerts(rule_id=w["cpu"]) == 4
+    assert await db.count_monitoring_alerts(rule_id=w["mem"]) == 0
+    assert await db.acknowledge_matching_alerts("tester", rule_id=w["cpu"], group_ids=[w["east"]]) == 2
+    assert await db.count_monitoring_alerts(rule_id=w["cpu"], acknowledged=False) == 1
+    # Other rules' and rule-less alerts are untouched.
+    assert (await db.count_open_alerts_by_rule())["by_metric"] == {"syslog_link_down": 1, "route_churn": 1}
+
+
+def test_alert_endpoints_by_rule_admin_and_scoped(admin):
+    w = asyncio.run(_rule_world())
+    counts = admin.get("/api/monitoring/alert-counts/by-rule")
+    assert counts.status_code == 200, counts.text
+    assert counts.json()["by_rule"] == {str(w["cpu"]): 3}
+    page = admin.get(
+        "/api/monitoring/alerts", params={"rule_id": w["cpu"], "acknowledged": "false", "with_total": "true"}
+    ).json()
+    assert page["total"] == 3 and {a["rule_id"] for a in page["alerts"]} == {w["cpu"]}
+    assert admin.get("/api/monitoring/alerts", params={"rule_id": 0}).status_code == 422
+
+    user = user_client(admin, "east-viewer", features=["monitoring"], read_groups=[w["east"]])
+    scoped = user.get("/api/monitoring/alert-counts/by-rule").json()
+    assert scoped == {"by_rule": {str(w["cpu"]): 2}, "by_metric": {"route_churn": 1}}
+    listed = user.get("/api/monitoring/alerts", params={"rule_id": w["cpu"], "with_total": "true"}).json()
+    assert listed["total"] == 3  # two open and the acknowledged one, all on east
+
+    # Without the monitoring feature the counts are refused like the list.
+    outsider = user_client(admin, "no-monitoring", features=["dashboard"])
+    assert outsider.get("/api/monitoring/alert-counts/by-rule").status_code == 403
+    assert outsider.get("/api/monitoring/alerts").status_code == 403

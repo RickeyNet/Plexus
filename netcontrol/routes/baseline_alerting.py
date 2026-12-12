@@ -204,14 +204,24 @@ async def compute_baselines_for_host(host_id: int, metric_name: str, learning_da
 # ═════════════════════════════════════════════════════════════════════════════
 
 
-async def check_baseline_deviation(
-    host_id: int, metric_name: str, current_value: float, sensitivity: float = 2.0
-) -> dict | None:
-    """Check if current_value deviates from the baseline.
+# What a reading is against its baseline (``baseline_reading``).
+NO_BASELINE = "no_baseline"
+IN_BAND = "in_band"
+DEVIATION = "deviation"
 
-    Returns deviation info dict if a deviation is detected, else None.
-    Uses the specific (day_of_week, hour) baseline first, falls back to
-    the any-day (day_of_week=-1) baseline.
+# Who resolved a baseline deviation alert whose value is back in its band.
+BACK_IN_BAND_RESOLVED_BY = "auto-resolved (back in band)"
+
+
+async def baseline_reading(host_id: int, metric_name: str, current_value: float, sensitivity: float = 2.0) -> dict:
+    """Compare current_value with the baseline of this hour.
+
+    Uses the specific (day_of_week, hour) baseline first, falls back to the
+    any-day (day_of_week=-1) baseline. Returns ``{"state": ...}``:
+    ``no_baseline`` (fewer than 10 samples, or no variance: nothing can be
+    said, so an open alert stays), ``in_band`` (within ``sensitivity``
+    standard deviations: an open alert resolves) or ``deviation``, with the
+    deviation facts (``check_baseline_deviation``).
     """
     now = datetime.now(UTC)
     dow = now.weekday()
@@ -224,48 +234,71 @@ async def check_baseline_deviation(
         baseline = await db.get_metric_baseline(host_id, metric_name, -1, hod)
 
     if not baseline or baseline.get("sample_count", 0) < 10:
-        return None
+        return {"state": NO_BASELINE}
 
     avg = baseline["baseline_avg"]
     stddev = baseline["baseline_stddev"]
 
     if stddev <= 0:
         # No variance - can't compute z-score
-        return None
+        return {"state": NO_BASELINE}
 
     z_score = (current_value - avg) / stddev
 
-    if abs(z_score) > sensitivity:
-        direction = "above" if z_score > 0 else "below"
-        return {
-            "host_id": host_id,
-            "metric_name": metric_name,
-            "current_value": round(current_value, 2),
-            "baseline_avg": round(avg, 2),
-            "baseline_stddev": round(stddev, 2),
-            "z_score": round(z_score, 2),
-            "sensitivity": sensitivity,
-            "direction": direction,
-            "deviation_pct": round(abs(current_value - avg) / avg * 100, 1) if avg != 0 else 0,
-            "message": (
-                f"{metric_name} at {round(current_value, 1)} is {round(abs(z_score), 1)} "
-                f"sigma {direction} baseline of {round(avg, 1)} ± {round(stddev, 1)}"
-            ),
-        }
+    if abs(z_score) <= sensitivity:
+        return {"state": IN_BAND}
 
-    return None
+    direction = "above" if z_score > 0 else "below"
+    return {
+        "state": DEVIATION,
+        "host_id": host_id,
+        "metric_name": metric_name,
+        "current_value": round(current_value, 2),
+        "baseline_avg": round(avg, 2),
+        "baseline_stddev": round(stddev, 2),
+        "z_score": round(z_score, 2),
+        "sensitivity": sensitivity,
+        "direction": direction,
+        "deviation_pct": round(abs(current_value - avg) / avg * 100, 1) if avg != 0 else 0,
+        "message": (
+            f"{metric_name} at {round(current_value, 1)} is {round(abs(z_score), 1)} "
+            f"sigma {direction} baseline of {round(avg, 1)} ± {round(stddev, 1)}"
+        ),
+    }
+
+
+async def check_baseline_deviation(
+    host_id: int, metric_name: str, current_value: float, sensitivity: float = 2.0
+) -> dict | None:
+    """The deviation facts when current_value deviates from its baseline,
+    else None (in band, or no baseline: ``baseline_reading`` tells which)."""
+    reading = await baseline_reading(host_id, metric_name, current_value, sensitivity)
+    if reading["state"] != DEVIATION:
+        return None
+    return {k: v for k, v in reading.items() if k != "state"}
+
+
+def baseline_alert_key(host_id: int, metric_name: str) -> str:
+    """The dedup key of the baseline deviation alert of one host and metric."""
+    return f"{host_id}:baseline:{metric_name}"
 
 
 async def evaluate_baseline_alerts_for_poll(poll_result: dict, poll_id: int) -> int:
     """Evaluate all enabled baseline alert rules against a poll result.
 
-    Called from the monitoring poll loop after threshold checks.
-    Returns number of alerts created.
+    Called from the monitoring poll loop after threshold checks. A value
+    out of its band raises (or counts on) the rule's alert; within the
+    rule's ``cooldown_minutes`` of being resolved the same alert opens
+    again, and an operator's acknowledgement holds until the value is back.
+    A value back in its band resolves the alert; with no baseline for the
+    hour nothing changes.
+    Returns number of deviations alerted.
     """
     host_id = poll_result["host_id"]
     rules = await db.list_baseline_alert_rules(enabled_only=True)
 
     alerts_created = 0
+    open_keys: set[str] | None = None
     for rule in rules:
         # Check if rule applies to this host
         rule_host_id = rule.get("host_id")
@@ -280,7 +313,6 @@ async def evaluate_baseline_alerts_for_poll(poll_result: dict, poll_id: int) -> 
 
         metric_name = rule["metric_name"]
         sensitivity = rule.get("sensitivity", 2.0)
-        min_samples = rule.get("min_samples", 100)
 
         # Get the current value from poll results
         current_value = poll_result.get(metric_name)
@@ -292,28 +324,39 @@ async def evaluate_baseline_alerts_for_poll(poll_result: dict, poll_id: int) -> 
         except ValueError, TypeError:
             continue
 
-        # Check deviation
-        deviation = await check_baseline_deviation(host_id, metric_name, current_value, sensitivity)
-        if not deviation:
+        reading = await baseline_reading(host_id, metric_name, current_value, sensitivity)
+        dedup_key = baseline_alert_key(host_id, metric_name)
+        if reading["state"] == IN_BAND:
+            # Back in its band: the alert of this host and metric resolves.
+            # The open keys are read once per poll, and only when needed.
+            if open_keys is None:
+                open_keys = set(
+                    await db.list_open_monitoring_alert_keys(
+                        host_id, alert_type="baseline_deviation", include_held=True
+                    )
+                )
+            if dedup_key in open_keys:
+                await db.resolve_monitoring_alerts(dedup_key, BACK_IN_BAND_RESOLVED_BY)
+                open_keys.discard(dedup_key)
+            continue
+        if reading["state"] != DEVIATION:
             continue
 
-        # Check cooldown
-        cooldown_minutes = rule.get("cooldown_minutes", 30)
-        dedup_key = f"{host_id}:baseline:{metric_name}"
         suppressed = await db.is_alert_suppressed(host_id, f"baseline_{metric_name}")
         if suppressed:
             continue
 
-        # Create alert
         await db.create_monitoring_alert(
             host_id=host_id,
             poll_id=poll_id,
             alert_type="baseline_deviation",
             metric=f"baseline_{metric_name}",
-            message=deviation["message"],
+            message=reading["message"],
             severity=rule.get("severity", "warning"),
             value=current_value,
             dedup_key=dedup_key,
+            cooldown_minutes=max(0, int(rule.get("cooldown_minutes") or 0)),
+            hold_acknowledged=True,
         )
         alerts_created += 1
 
