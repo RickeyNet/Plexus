@@ -26,6 +26,10 @@ message`` and the exit status is 1 when there is any. Rules:
   or a dotted ``module.name``) the Python and TypeScript code never uses.
   Placeholders (``<name>``), globs, git-ignored paths, commands, flags, URLs,
   ALL_CAPS words, plain snake_case words and struck-through ~~`names`~~ pass.
+- ``device-link``: a frontend file (``netcontrol/static/frontend/src/``)
+  builds a device page path by hand (`` `/devices/${...}` `` or
+  ``'/devices/' + ...``). Use ``DeviceLink`` (``components/DeviceLink.tsx``)
+  or ``devicePath`` (``lib/devicePath.ts``), the one place that builds it.
 - ``doc-link``: a relative inline Markdown link in an agent doc names no repo path.
 - ``skill-frontmatter`` / ``skill-ref``: invalid recipe metadata or a reference to a missing recipe.
 - ``doc-size``: an agent doc over its byte limit (LF line endings): root
@@ -34,7 +38,7 @@ message`` and the exit status is 1 when there is any. Rules:
 
 A deliberate exception carries a pragma on the reported line or the line
 above it, with a reason: ``# rules: allow <rule-id> -- why`` (in Markdown,
-``<!-- rules: allow <rule-id> -- why -->``).
+``<!-- rules: allow <rule-id> -- why -->``; in TypeScript ``// rules: allow ...``).
 
 Usage:
     python tools/check_rules.py
@@ -59,14 +63,19 @@ from netcontrol.docs_catalog import EXTERNAL, LINK, resolve_repo_link  # noqa: E
 from outline import mask  # noqa: E402
 
 DATABASE_PY = "routes/database.py"
+FRONTEND_SRC = "netcontrol/static/frontend/src/"
+DEVICE_PATH_TS = FRONTEND_SRC + "lib/devicePath.ts"
+# A device page path built by hand: `/devices/${id}` or '/devices/' + id. The
+# opening quote keeps API paths (`/lab/devices/${id}`) out.
+DEVICE_LINK_RE = re.compile(r"""`/devices/\$\{|['"]/devices/['"]\s*\+""")
 MIGRATIONS_DIR = "routes/migrations/"
 
 BROAD_EXCEPTIONS = {"Exception", "BaseException"}
 ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "head", "options", "api_route"}
 WS_AUTH_CALLS = {"verify_ws_session"}
-# ``# rules: allow <rule> -- why`` in code, ``<!-- rules: allow <rule> -- why -->`` in Markdown
+# ``# rules: allow <rule> -- why`` in code (``//`` in TypeScript), ``<!-- ... -->`` in Markdown
 # (the reason is required: the comment's own ``-->`` is not one).
-PRAGMA_RE = re.compile(r"(?:#|<!--)\s*rules:\s*allow\s+([\w-]+)\s+--(?!>)\s*(?!-->)\S")
+PRAGMA_RE = re.compile(r"(?:#|<!--|//)\s*rules:\s*allow\s+([\w-]+)\s+--(?!>)\s*(?!-->)\S")
 
 
 class Hit(NamedTuple):
@@ -241,6 +250,24 @@ def check_ws_accept(path: str, source: str) -> list[Hit]:
                 )
                 break
     return hits
+
+
+# ── device-link ──────────────────────────────────────────────────────────────
+
+
+def check_device_link(path: str, source: str) -> list[Hit]:
+    if path == DEVICE_PATH_TS:
+        return []
+    return [
+        Hit(
+            path,
+            number,
+            "device-link",
+            "builds a device page path by hand; use DeviceLink (components/DeviceLink.tsx) or devicePath (lib/devicePath.ts)",
+        )
+        for number, line in enumerate(source.splitlines(), 1)
+        if DEVICE_LINK_RE.search(line)
+    ]
 
 
 # ── migrations ───────────────────────────────────────────────────────────────
@@ -838,6 +865,9 @@ def run() -> list[Hit]:
         if path.startswith(MIGRATIONS_DIR) and re.match(r"\d+_", Path(path).name)
     }
     hits += check_migrations(migrations, schema_sql(sources[DATABASE_PY]))
+    for path in tracked(FRONTEND_SRC + "*.ts", FRONTEND_SRC + "*.tsx"):
+        sources[path] = _read(path)
+        hits += check_device_link(path, sources[path])
     files = tracked()
     docs = doc_files(files)
     if docs:

@@ -5,17 +5,19 @@
 tunnels the vendor sources report, with a mute per row or per site. Many rows
 are muted or unmuted in one action.
 Source, under `netcontrol/static/frontend/src/`:
-`pages/Monitoring/TopologyAvailabilityPanel.tsx` (period, filters, table tabs),
-`TopologyEntitiesView.tsx` (selection, mute, unmute), `EntitySelectionBar.tsx`,
-`TopologyOutagesTable.tsx`, `components/MuteEntityModal.tsx`. Routes:
+`pages/Monitoring/TopologyAvailabilityPanel.tsx` (period, filters, the state
+table with the outages under it), `TopologyEntitiesView.tsx` (selection, mute,
+unmute), `EntitySelectionBar.tsx`, `TopologyOutagesTable.tsx`,
+`TopologyEntityDetail.tsx` (the entity view, `?entity=`, its own Mute /
+Unmute), `components/MuteEntityModal.tsx`. Routes:
 `/api/availability/topology/mutes`, `/mutes/bulk`, `/mutes/bulk-delete`,
 `/outages?include_muted=` in `netcontrol/routes/monitoring.py`.
 
 ## Sub-features
 
-- Table tab bar `[aria-label="Integration availability views"]`: Current
-  state, Outages, State changes.
-- Current state: **Search** (`#topo-avail-search`), a checkbox per row
+- One page, no table tabs: the state table, then "Outages in the last N
+  days" with **Show muted**. A row (or its name) opens the entity view.
+- State table: **Search** (`#topo-avail-search`), a checkbox per row
   (`aria-label` "Select <name>"), the header checkbox ("Select every row
   listed"), a bar with **Mute selected (N)**, **Unmute selected (N)** and
   **Clear selection**; with nothing ticked the bar reads "Tick rows to mute
@@ -35,8 +37,7 @@ tunnels, the two to Branch-Dallas down). The journey mutes those two, checks
 the Outages table, then unmutes them, so it leaves no mute behind:
 
 ```
-T='[aria-label="Integration availability views"]'
-A="[...document.querySelectorAll('tbody tr')].filter(r=>/Dallas/.test(r.textContent)&&/Muted/i.test(r.textContent)).length===2"
+A="[...document.querySelectorAll('section[aria-labelledby=topo-avail-outages] tbody tr')].filter(r=>/Dallas/.test(r.textContent)&&/Muted/i.test(r.textContent)).length===2"
 MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.py run --ui <ui> --name integration-mutes --viewport 1500x1400 \
   --post /api/sources/sample \
   --goto /monitoring/availability/integrations --wait-for '#topo-avail-search' \
@@ -47,9 +48,8 @@ MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.p
   --fill-label "[role=dialog] >> Reason=Down on purpose" --shot 3-dialog \
   --click-text "[role=dialog] >> Mute" --count 'button[aria-label^="Unmute "]=2' \
   --wait-text "Tick rows to mute or unmute many at once." --shot 4-muted \
-  --click-text "$T >> Outages" --wait-text "leaving out the" --shot 5-outages-hidden \
+  --wait-text "leaving out the" --shot 5-outages-hidden \
   --click-text "Show muted" --assert "$A" --shot 6-outages-shown \
-  --click-text "$T >> Current state" --fill '#topo-avail-search=dallas' \
   --click 'input[aria-label="Select every row listed"]' --wait-text "Unmute selected (2)" \
   --click-text "Unmute selected" --wait-text "Unmute 2 tunnels?" --shot 7-confirm \
   --click-text "[role=dialog] >> Unmute" --count 'button[aria-label^="Mute "]=2' --shot 8-unmuted \
@@ -70,8 +70,7 @@ gives two `topology.muted` and two `topology.unmuted`.
   first match of CSS only (here the read-times table), so the Muted badges of
   the outage rows are checked with `--assert` (a read-times row names no
   Dallas tunnel). The Meraki alerts panel, with its own **Show muted**, is on
-  **Alerts > Vendor alerts** now, not on this page.
+  **Alerts** with the Source filter on Meraki (`?source=meraki`) now, not on this page.
 - A journey that stops between the mute and the unmute leaves two mutes; the
   next run then shows "Mute selected (0)". Unmute them first.
-- The Search box only exists on the Current state table, and its text is kept
-  when you come back; the selection is not.
+- The selection survives Show muted (same page); the search text is kept.

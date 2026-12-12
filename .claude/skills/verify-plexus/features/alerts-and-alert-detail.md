@@ -1,12 +1,16 @@
 # Alerts, alert detail and acknowledging
 
-**Monitoring > Alerts > Alerts** (`/monitoring/alerts`) lists the alerts
-raised on inventory devices (polls, rules, integrations), newest first, one
-page of 200 at a time, under a **Right now** summary of what is down at the
-moment; each alert has a detail page. Source:
+**Monitoring > Alerts** (`/monitoring/alerts`, no sub-tabs) is one list of
+every alert (devices, probes, path tests, the vendor feeds and the Cato
+checks), newest first, one page of 200 at a time, under a **Right now**
+summary of what is down at the moment; each alert has a detail page. The old
+Vendor alerts sub-tab (`/monitoring/alerts/vendor`) redirects here; its feed
+settings, Poll Now and Run Check are under **Configure > Rules** (Kind Vendor alert feeds). Source:
 `src/pages/Monitoring/AlertViewsTab.tsx`, `AlertsRightNow.tsx`,
-`AlertsTab.tsx`, `AlertDetail.tsx`,
-`helpers.ts` (`alertState`, `offersAckAllMatching`, `ackAllMatchingMessage`),
+`AlertsTab.tsx`, `AlertSourceEntriesPanel.tsx`, `AlertDetail.tsx`,
+`alertDetailParts.ts`, `AlertFeedsTab.tsx`,
+`helpers.ts` (`alertState`, `ALERT_SOURCE_FILTERS`, `alertSourceEntries`,
+`alertSubjectLink`, `offersAckAllMatching`, `ackAllMatchingMessage`),
 `src/api/monitoring.ts` (under `netcontrol/static/frontend/`).
 
 ## Sub-features
@@ -14,14 +18,22 @@ moment; each alert has a detail page. Source:
 - **Right now** (`section[aria-label="Right now"]`): the Dashboard's Needs
   attention rows for devices unreachable or critical, interfaces down and
   down or degraded on integrations; absent when nothing is wrong or without
-  the `dashboard` feature.
+  the `dashboard` feature. Each row opens the list it counts: devices not OK
+  (`/monitoring?problems=1`), devices with an interface down
+  (`/monitoring?down=if_down`), the integration items down or degraded.
 - Filters, all in the query string: search `[aria-label="Search alerts"]`,
-  `[aria-label="Filter by source"]`, `[aria-label="Filter by severity"]`,
+  `[aria-label="Filter by source"]` (Devices, Probes, Path tests, Meraki,
+  Cato, AWS, Azure, Integration availability, the two Cato checks; a vendor
+  feed or check adds its own entries under the list, the old Vendor alerts
+  panel), `[aria-label="Filter by severity"]`,
   `[aria-label="Filter by acknowledgement"]` (Unacknowledged, Acknowledged,
   All), the **Route churn** toggle, `?host=<id>` (a "Device: ... ×" badge).
 - Empty with the default filter: "No unacknowledged alerts." and **Show
   acknowledged alerts** (sets `?ack=ack`).
-- Per row: severity badge, device and metric (a link), **Details**,
+- Per row: severity and state badges, the subject as a link (device page;
+  a probe, path test or vendor feed entry: its list), the metric (a link to
+  the alert), the reason line (what, against what, since when, raised by),
+  "Since <time>", the rule as a link to its editor, **Details**,
   **Acknowledge** (or "Acknowledged by <user>", "Still active").
 - Bulk: "Select all (N)", **Acknowledge Selected (N)**, **Acknowledge page
   (N)** with a confirm dialog "Acknowledge this page".
@@ -29,10 +41,15 @@ moment; each alert has a detail page. Source:
   shows (over 200); confirm dialog "Acknowledge all matching alerts", then an
   "Alerts acknowledged" dialog with the count.
 - Detail page `/monitoring/alerts/<id>`: title "<host> · <metric>", header
-  buttons **Acknowledge**, **All alerts of this device**, **Open device**; card
+  buttons **Acknowledge**, **Suppress** (a suppression form on the device and
+  metric), **Route history** (route churn), **All alerts of this device**,
+  **Open device** (no device: **Open <subject>**); card
   `[aria-label="Alert summary"]` with severity and state (Open, Acknowledged,
-  Cleared; "Still active" after an acknowledge); "What raised it", Alert and
-  Device facts, Related. A bad or unknown id shows "Alert not found" with
+  Cleared; "Still active" after an acknowledge); "What raised it" (the rule a
+  link to `/monitoring/configure?rule=<id>`, which opens its editor),
+  **Value over time** (the stored samples with the threshold line), **Timeline**
+  (raised, notified on which channel, escalated, acknowledged, cleared,
+  recovery notices), Alert and Device facts, Related. A bad or unknown id shows "Alert not found" with
   **Back to Alerts**.
 
 ## How to get to it (user POV)
@@ -55,18 +72,27 @@ MSYS_NO_PATHCONV=1 .venv/Scripts/python.exe .claude/skills/verify-plexus/drive.p
   --click-text "Poll Now" --wait-for '[aria-label="Dismiss poll progress"]' --shot 01-polled \
   --click-text "$T >> Alerts" --wait-url /monitoring/alerts --wait-text "Acknowledge page (" --shot 02-alerts \
   --click-text "Details" --wait-url /monitoring/alerts/ --wait-text "What raised it" \
-  --wait-text '[aria-label="Alert summary"] >> Open' --shot 03-detail \
+  --wait-text '[aria-label="Alert summary"] >> Open' --wait-text '[aria-label="Value over time"]' \
+  --wait-text '[aria-label="Timeline"] >> Raised (' --shot 03-detail \
+  --click-text ".page-header-actions >> Suppress" --wait-text "[role=dialog] >> Create Alert Suppression" --shot 03b-suppress \
+  --click-text "[role=dialog] >> Cancel" \
   --click-text ".page-header-actions >> Acknowledge" --wait-text '[aria-label="Alert summary"] >> Acknowledged' --shot 04-detail-acknowledged \
   --click-text "All alerts of this device" --wait-url "/monitoring/alerts?" --shot 05-host-alerts \
   --goto /monitoring/alerts --click-text "Acknowledge page (" --wait-text "[role=dialog] >> Acknowledge all" --shot 06-confirm \
   --click-text "[role=dialog] >> Acknowledge page" --wait-text "No unacknowledged alerts." --shot 07-none-open \
+  --goto '/monitoring/alerts?source=meraki&ack=all' --wait-text '[aria-label="Meraki alerts"]' --shot 08-feed-source \
+  --goto /monitoring/alerts/vendor --wait-url /monitoring/alerts --wait-for '[aria-label="Filter by source"]' \
+  --goto '/monitoring/configure?kind=feed' --wait-text '[aria-label="Cato checks"]' --shot 09-alert-feeds \
   --fetch "/api/monitoring/alerts?acknowledged=false&with_total=true"
 ```
 
-Proof: the list after the polls, the detail page going from Open to
+Proof: the list after the polls, the detail page with its value chart and
+timeline and the Suppress form, going from Open to
 Acknowledged (its Acknowledge button gone), the host filter, the confirm
 dialog, "No unacknowledged alerts." (with **Show acknowledged alerts**) after **Acknowledge page**, and the API agreeing:
-`{"alerts": [], "total": 0}` unacknowledged.
+`{"alerts": [], "total": 0}` unacknowledged; the Meraki Source with the
+feed's own entries panel, the old Vendor alerts path redirected and
+Configure > Rules (Kind Vendor alert feeds) with the Cato checks.
 
 "Acknowledge all matching" (not proved yet): after the polls,
 `--wait-text "Acknowledge all matching ("` fails because the precondition is
@@ -83,6 +109,9 @@ missing (see Gotchas); do not replace it with Acknowledge page.
 - The number of alerts depends on your network: a seeded address that answers
   ping there raises none. Assert on "Acknowledge page (" and the end state, not
   on a count.
+- A `host_down` alert charts the ping loss (`packet_loss_pct`); with fewer
+  than two polls stored the card says no samples. The timeline lists
+  notices only when a notification channel is set up (Settings).
 - The first `--click-text "Details"` opens the newest alert; the state badge
   text is upper case on screen (OPEN), and text matches ignore case.
 - After an acknowledge the alert stays listed under Acknowledged with "Still

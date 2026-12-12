@@ -13,3 +13,9 @@ INSERT INTO metric_samples (host_id, metric_name, value, sampled_at)
 SELECT h.id, 'ups_battery_capacity_pct', 80 + m, now() - m * interval '5 minutes'
 FROM hosts h, generate_series(0, 7) m
 WHERE h.hostname = 'WAN-RTR1';
+
+-- The health header's maintenance line: a window in force over every host
+-- (no group scope).
+INSERT INTO maintenance_windows (name, start_at, end_at, created_by)
+SELECT 'Journey maintenance', '2000-01-01T00:00:00+00:00', '2100-01-01T00:00:00+00:00', 'verify-plexus'
+WHERE NOT EXISTS (SELECT 1 FROM maintenance_windows WHERE name = 'Journey maintenance');

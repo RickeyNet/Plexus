@@ -7,12 +7,15 @@ against an instance you launched with `../SKILL.md`; each one signs in by itself
 | Feature | File | Routes | Seed data | Last proved |
 |---------|------|--------|-----------|-------------|
 | Sign-in and Dashboard (smoke) | [sign-in-and-dashboard.md](sign-in-and-dashboard.md) | `/` | none (fresh database) | 2026-12-09 |
-| Monitoring tabs and sub-tabs | [monitoring-tabs.md](monitoring-tabs.md) | `/monitoring/:tab?/:sub?` | none | 2026-12-09 |
+| Monitoring tabs and sub-tabs | [monitoring-tabs.md](monitoring-tabs.md) | `/monitoring/:tab?/:sub?` | none | 2026-12-12 |
+| Monitoring drill-down: every surface to its detail and why, old URLs, keyboard, read-only and one-group users | [monitoring-drilldown.md](monitoring-drilldown.md) | `/monitoring/...`, `/`, `/devices/:hostId/:tab?` | [monitoring-drilldown-seed.py](monitoring-drilldown-seed.py), [monitoring-drilldown.sql](monitoring-drilldown.sql), [device-page.sql](device-page.sql) | 2026-12-12 |
 | Alerts, alert detail, acknowledge | [alerts-and-alert-detail.md](alerts-and-alert-detail.md) | `/monitoring/alerts`, `/monitoring/alerts/:alertId` | two polls of the seeded demo hosts (Poll Now) | 2026-12-09, except "Acknowledge all matching" |
 | Mute integration entities, one or many | [integration-mutes.md](integration-mutes.md) | `/monitoring/availability` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
-| Device page (UPS and NAS cards, subnet card, tabs) | [device-page.md](device-page.md) | `/devices/:hostId` | [device-page.sql](device-page.sql) (UPS and NAS state of two demo hosts) | 2026-12-10 |
+| Device page (health header, UPS and NAS cards, subnet card, tabs) | [device-page.md](device-page.md) | `/devices/:hostId/:tab?` | [device-page.sql](device-page.sql) (UPS and NAS state of two demo hosts, a maintenance window) | 2026-12-12 |
 | Wireless access points | [wireless.md](wireless.md) | `/monitoring/devices/wireless` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
 | AP planner on floor plans | [ap-planner.md](ap-planner.md) | `/network-tools/ap-planner` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-10 |
+| Floor plans: several plans per floor, pins per plan | [floor-plans.md](floor-plans.md) | `/floor-plan` | none (fresh database) | 2026-12-11 |
+| IPAM: reach of a subnet (routed or local), Reach filter | [ipam-reach.md](ipam-reach.md) | `/ipam` | `POST /api/sources/sample` (demo Meraki org) | 2026-12-11 |
 | Compliance scan, findings, fix preview | [compliance.md](compliance.md) | `/compliance/:tab?` | [compliance.sql](compliance.sql) (config backups of two demo hosts) | 2026-12-10 |
 
 ## Conventions in the journeys
