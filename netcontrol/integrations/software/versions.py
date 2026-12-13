@@ -463,8 +463,9 @@ FIELD_NOTICE = "field-notice"
 # A Cisco defect (bug) ID: "CSC", two letters and five digits (CSCwf67316).
 _BUG_ID_RE = re.compile(r"CSC([a-z]{2})([0-9]{5})", re.ASCII | re.IGNORECASE)
 # A Cisco field notice number: FN74035, fn-74035, "FN 74035", "FN - 74035",
-# or the bare number.
-_FIELD_NOTICE_RE = re.compile(r"(?:FN\s*-?\s*)?([0-9]{4,6})", re.ASCII | re.IGNORECASE)
+# or the bare number. The second run of spaces is only tried after a dash,
+# so a long run of spaces has one way to match (no polynomial backtracking).
+_FIELD_NOTICE_RE = re.compile(r"(?:FN\s*(?:-\s*)?)?([0-9]{4,6})", re.ASCII | re.IGNORECASE)
 
 
 def normalize_bug_id(text: Any) -> str:
