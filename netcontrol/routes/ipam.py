@@ -993,6 +993,7 @@ async def define_local_prefix(body: IpamPrefixCreate) -> dict:
         notes=body.notes,
         tenant_id=body.tenant_id,
         namespace_id=namespace_id,
+        return_existing=False,
     )
     if not prefix:
         raise HTTPException(status_code=409, detail="Subnet already defined")

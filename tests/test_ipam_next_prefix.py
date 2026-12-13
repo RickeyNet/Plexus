@@ -409,14 +409,6 @@ async def _two_at_once(body: dict) -> list:
 
 
 def test_two_calls_at_once_never_get_the_same_block(admin, topology, monkeypatch):
-    real = ipam_routes.define_local_prefix
-
-    async def slow_define(body):
-        # Let the other call run between finding the block and storing it.
-        await asyncio.sleep(0.05)
-        return await real(body)
-
-    monkeypatch.setattr(ipam_routes, "define_local_prefix", slow_define)
     body = {"parent": "192.0.2.0/24", "length": 26}
 
     monkeypatch.setattr(ipam_model_routes, "_next_prefix_lock", asyncio.Lock())
@@ -424,6 +416,15 @@ def test_two_calls_at_once_never_get_the_same_block(admin, topology, monkeypatch
     assert sorted(r["prefix"]["subnet"] for r in results) == ["192.0.2.0/26", "192.0.2.64/26"]
 
     # Without the lock both find the same block and the second is refused.
+    # Make both requests pass the duplicate check before either inserts.
+    insert_barrier = asyncio.Barrier(2)
+    create_prefix = db.create_ipam_prefix
+
+    async def concurrent_insert(**kwargs):
+        await asyncio.wait_for(insert_barrier.wait(), timeout=30)
+        return await create_prefix(**kwargs)
+
+    monkeypatch.setattr(db, "create_ipam_prefix", concurrent_insert)
     monkeypatch.setattr(ipam_model_routes, "_next_prefix_lock", contextlib.nullcontext())
     results = asyncio.run(_two_at_once(body))
     refused = [r for r in results if isinstance(r, HTTPException)]

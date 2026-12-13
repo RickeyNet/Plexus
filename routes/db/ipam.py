@@ -2620,11 +2620,14 @@ async def create_ipam_prefix(
     notes: str = "",
     tenant_id: int | None = None,
     namespace_id: int = 1,
+    *,
+    return_existing: bool = True,
 ) -> dict | None:
     """Create a manually-defined subnet prefix under the given IPAM source
     (owned by ``tenant_id`` when given) in a namespace (default 1, Global).
     A prefix is one per source, namespace, VRF and subnet: an existing one
-    is returned as it is."""
+    is returned as it is unless ``return_existing`` is false, in which
+    case a conflicting insert returns None."""
     try:
         net = ipaddress.ip_network(subnet, strict=False)
         subnet_key = str(net)
@@ -2657,9 +2660,11 @@ async def create_ipam_prefix(
             ),
         )
         await db.commit()
+        prefix_id = cursor.lastrowid
+        if not prefix_id and not return_existing:
+            return None
         if vrf:
             await ensure_vrfs([vrf], "manual")
-        prefix_id = cursor.lastrowid
         if not prefix_id:
             # Already existed - fetch it
             cursor2 = await db.execute(
