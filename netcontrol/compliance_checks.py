@@ -120,7 +120,8 @@ def _interfaces(config: list[Block]) -> list[_Interface]:
         idle = read.shutdown or name.lower().startswith("loopback")
         addresses = [address for address, _network in read.addresses]
         if _word(lines, "ip address") in ("dhcp", "negotiated", "pppoe"):
-            addresses.append("0.0.0.0")  # not known: in no network but the one of every address
+            # Placeholder for network-statement matching, never used to bind a socket.
+            addresses.append("0.0.0.0")  # nosec B104
         found[name] = _Interface(name, _word(lines, "nameif") or "", lines, read.vrf, addresses, idle)
     for interface in found.values():
         lender = found.get(_word(interface.lines, "ip unnumbered") or "")
