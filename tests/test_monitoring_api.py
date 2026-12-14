@@ -1,7 +1,8 @@
 """HTTP-level tests for the monitoring routes.
 
 Covers:
-  * alert rules CRUD + validation (name/metric required, operator allowlist)
+  * alert rules CRUD + validation (name/metric required, operator allowlist),
+    compound conditions, site / tag / device type scope and the schedule
   * alert suppressions CRUD + active_only filtering
   * alert acknowledge / bulk-acknowledge / acknowledge-matching
   * the alert detail (its host, source link and rule; object scope)
@@ -359,6 +360,111 @@ def test_rule_test_replays_the_stored_samples(monkeypatch, request):
         {**rule, "critical_value": 10},
     ):
         assert client.post("/api/monitoring/rules/test", json=bad).status_code == 400, bad
+
+
+def test_rule_compound_conditions_scope_and_schedule_are_saved_and_checked(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> tuple[int, int]:
+        site = await db.create_geo_site("Site Bravo")
+        tag = await db.create_tag(name="edge")
+        return site["id"], tag["id"]
+
+    site_id, tag_id = asyncio.run(_seed())
+    conditions = {
+        "match": "all",
+        "groups": [{"match": "any", "conditions": [{"metric": "memory", "operator": ">=", "value": "90"}]}],
+    }
+    body = {
+        "name": "busy edge",
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 80,
+        "conditions": conditions,
+        "site_id": site_id,
+        "tag_id": tag_id,
+        "device_type": "cisco_ios",
+        "schedule_days": 31,
+        "schedule_start": "8:00",
+        "schedule_end": "18:00",
+        "schedule_time_zone": "Europe/Amsterdam",
+    }
+    resp = client.post("/api/monitoring/rules", json=body)
+    assert resp.status_code == 201, resp.text
+    rule_id = resp.json()["id"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert rule["conditions"]["groups"][0]["conditions"][0] == {"metric": "memory", "operator": ">=", "value": 90.0}
+    assert (rule["site_name"], rule["tag_name"], rule["device_type"]) == ("Site Bravo", "edge", "cisco_ios")
+    assert (rule["schedule_days"], rule["schedule_start"], rule["schedule_end"]) == (31, "08:00", "18:00")
+    assert rule["schedule_time_zone"] == "Europe/Amsterdam"
+    # An update of one schedule field keeps the others; clearing works.
+    resp = client.put(f"/api/monitoring/rules/{rule_id}", json={"schedule_end": "20:00"})
+    assert resp.status_code == 200 and resp.json()["schedule_start"] == "08:00"
+    cleared = client.put(
+        f"/api/monitoring/rules/{rule_id}",
+        json={
+            "conditions": None,
+            "site_id": None,
+            "tag_id": "",
+            "device_type": "",
+            "schedule_start": "",
+            "schedule_end": "",
+        },
+    ).json()
+    assert cleared["conditions"] is None and cleared["site_id"] is None and cleared["tag_id"] is None
+    assert (cleared["device_type"], cleared["schedule_start"], cleared["schedule_end"]) == ("", "", "")
+    for bad in (
+        {"site_id": 999999},
+        {"tag_id": 999999},
+        {"device_type": "Cisco IOS!"},
+        {"schedule_start": "09:00"},
+        {"schedule_time_zone": "Nowhere/Town", "schedule_start": "09:00", "schedule_end": "10:00"},
+        {"conditions": {"groups": [{"conditions": [{"metric": "nope", "operator": ">", "value": 1}]}]}},
+        {"conditions": conditions, "reset_value": 70},
+    ):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json=bad).status_code == 400, bad
+
+
+def test_rule_test_replays_compound_conditions_and_the_narrowed_scope(monkeypatch, request):
+    from datetime import UTC, datetime, timedelta
+
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> tuple[int, int]:
+        group_id = await db.create_group("compound")
+        host_id = await db.add_host(group_id, "core-2", "192.0.2.21")
+        other_id = await db.add_host(group_id, "core-3", "192.0.2.22", device_type="arista_eos")
+        start = datetime.now(UTC) - timedelta(minutes=60)
+        for i, (cpu, memory) in enumerate([(90, 50), (90, 95), (90, 95), (90, 50), (90, 50)]):
+            at = start + timedelta(minutes=5 * i)
+            for hid in (host_id, other_id):
+                await db.create_metric_samples_batch(
+                    [(hid, "cpu_percent", "{}", float(cpu))], sampled_at=at.isoformat()
+                )
+                await db.create_metric_samples_batch(
+                    [(hid, "memory_percent", "{}", float(memory))], sampled_at=(at - timedelta(seconds=5)).isoformat()
+                )
+        return group_id, host_id
+
+    group_id, host_id = asyncio.run(_seed())
+    rule = {
+        "metric": "cpu",
+        "operator": ">=",
+        "value": 80,
+        "group_id": group_id,
+        "device_type": "cisco_ios",
+        "conditions": {"groups": [{"conditions": [{"metric": "memory", "operator": ">=", "value": 90}]}]},
+        "hours": 2,
+    }
+    body = client.post("/api/monitoring/rules/test", json=rule).json()
+    # Only the cisco_ios host, and one stretch: while memory was high too.
+    [host] = body["hosts"]
+    assert host["host_id"] == host_id
+    [firing] = host["firings"]
+    assert firing["ended_at"] and firing["polls"] == 2
+    # Without the condition the rule holds the whole hour.
+    plain = client.post("/api/monitoring/rules/test", json={**rule, "conditions": None}).json()
+    assert plain["hosts"][0]["firings"][0]["ended_at"] is None
 
 
 def test_rule_update_missing_returns_404(monkeypatch, request):
@@ -869,6 +975,7 @@ def test_alert_detail_gives_the_alert_its_host_and_its_rule(monkeypatch, request
         "critical_value": None,
         "reset_value": None,
         "duration_minutes": 0,
+        "conditions": None,
     }
     host = body["host"]
     assert host["host_id"] == w["linked"] and host["ip_address"] == "192.0.2.21"

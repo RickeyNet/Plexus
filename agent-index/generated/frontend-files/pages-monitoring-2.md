@@ -55,6 +55,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `QosTopDropsPanel.tsx`: The QoS classes dropping the most at their device's last read, across the devices the user may read (Monitoring > Capacity).
 - `RouteSnapshotsModal.tsx`: exports RouteSnapshotsModal
 - `RuleAlertCount.tsx`: How many open (unacknowledged) alerts a rule raised, as a link to the Alerts list filtered to them (monitoring-ux rule 5); "0" when none, a…
+- `RuleExtraFields.tsx`: The compound conditions of a rule: groups of comparisons on other device metrics, each joined by its own All / Any, and joined with the rul…
 - `RuleSettingsFields.tsx`: The fields every custom rule editor (syslog and SNMP trap rules) has: the name, the severity, and the threshold, auto-resolve and enabled s…
 - `RuleTestResults.tsx`: exports RuleTestResults
 - `RulesTab.tsx`: exports RulesTab, RuleFormModal
@@ -102,7 +103,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `pollNowStore.ts`: exports PollProgressLine, PollProgress, STORAGE_KEY, bindQueryClient, getPollProgress, subscribePollProgress, isPollRunning, dismissPollProgress, clearPollProgress, startPollNow
 - `probes.ts`: Synthetic probes (Monitoring -> Services -> Probes): the form per probe type (defaults, validation, request body), certificate expiry and t…
 - `ruleAlerts.ts`: The open alerts `rule` raised and the Alerts list filtered to them; null when none (or not loaded).
-- `ruleConditions.ts`: exports RULE_TYPE_OPTIONS, ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, optionalNumber, ruleConditionText
+- `ruleConditions.ts`: exports RULE_TYPE_OPTIONS, ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, optionalNumber, ruleConditionText, MATCH_OPTIONS, MAX_CONDITION_GROUPS, MAX_GROUP_CONDITIONS, ConditionDraft, GroupDraft (+7)
 - `securityEvents.ts`: exports SECURITY_WINDOWS, SECURITY_SEVERITIES, SECURITY_ACTIONS, SECURITY_PAGE_SIZE, actionBadge, addressPort, eventDevice, pageLabel, SECURITY_HOURS_PARAM, SECURITY_SEVERITY_PARAM (+8)
 - `serviceMonitoring.ts`: Helpers the Services, Probes and Path tests sub-tabs share (Monitoring -> Services).
 - `services.ts`: Services (Monitoring -> Services -> Services): counts, member grouping, the add / edit form's state, validation and request body, and why a…

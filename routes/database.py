@@ -1088,6 +1088,19 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     critical_value  REAL    DEFAULT NULL,
     reset_value     REAL    DEFAULT NULL,
     duration_minutes INTEGER NOT NULL DEFAULT 0,
+    -- 0203: AND / OR groups of conditions on other metrics (JSON, '' for none);
+    -- a scope by site, tag and device type on top of host and group (NULL /
+    -- '': any); the weekdays (bit 0 = Monday, 0: every day), hours (HH:MM, ''
+    -- all day) and time zone ('' UTC) the rule is watched
+    -- (netcontrol/alert_rule_conditions.py).
+    conditions      TEXT    NOT NULL DEFAULT '',
+    site_id         INTEGER DEFAULT NULL,
+    tag_id          INTEGER DEFAULT NULL,
+    device_type     TEXT    NOT NULL DEFAULT '',
+    schedule_days   INTEGER NOT NULL DEFAULT 0,
+    schedule_start  TEXT    NOT NULL DEFAULT '',
+    schedule_end    TEXT    NOT NULL DEFAULT '',
+    schedule_time_zone TEXT NOT NULL DEFAULT '',
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))

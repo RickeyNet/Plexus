@@ -56,3 +56,4 @@
 - `0200_interface_history_tiers.py`: Migration 0200: interface history in tiers, ``interface_ts`` partitioned by day.
 - `0201_maintenance_silence_and_recurring_suppressions.py`: Migration 0201: maintenance windows that silence alerts and are left out of SLA; recurring alert suppressions.
 - `0202_alert_rule_levels_and_holds.py`: Migration 0202: alert rules with a critical level, a reset level and a duration; no-data and rate-of-change rules (netcontrol/alert_rule_co…
+- `0203_alert_rule_compound_scope_schedule.py`: Migration 0203: alert rules with compound conditions, a wider scope and an active schedule (netcontrol/alert_rule_conditions.py).

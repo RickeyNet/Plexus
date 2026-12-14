@@ -21,6 +21,7 @@ import {
   useUpdateAlertRule,
   type AlertRule,
   type AlertRuleCreate,
+  type AlertRuleMatch,
   type AlertRuleType,
 } from '@/api/monitoring';
 import { useNotificationChannels } from '@/api/settings';
@@ -39,7 +40,19 @@ import {
 } from './interfaceRules';
 import { customMetricOptions } from './oidProfiles';
 import { RuleAlertCount } from './RuleAlertCount';
-import { ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, RULE_TYPE_OPTIONS, optionalNumber, ruleConditionText } from './ruleConditions';
+import {
+  ORDERED_OPERATORS,
+  RULE_TEST_MAX_HOURS,
+  RULE_TYPE_OPTIONS,
+  conditionsPayload,
+  groupDrafts,
+  narrowScopeText,
+  optionalNumber,
+  ruleConditionText,
+  scheduleText,
+  type GroupDraft,
+} from './ruleConditions';
+import { CompoundConditionsFields, ScopeScheduleFields, type ScopeScheduleDraft } from './RuleExtraFields';
 import { RuleTestResults } from './RuleTestResults';
 import { ScopeLabel } from './ScopeLabel';
 
@@ -199,7 +212,9 @@ export function RulesTab() {
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
                   <ScopeLabel hostId={r.host_id} hostName={r.hostname} groupName={r.group_name} everything="All devices" />
+                  {narrowScopeText(r) && ` · ${narrowScopeText(r)}`}
                   {interfaceScopeText(r)}
+                  {scheduleText(r) && ` · Active ${scheduleText(r)}`}
                   {(r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
                   {(r.duration_minutes ?? 0) > 0 && ` · Held for ${r.duration_minutes}m`}
                   {` · Cooldown: ${r.cooldown_minutes}m`}
@@ -266,6 +281,17 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const [criticalValue, setCriticalValue] = useState(rule?.critical_value != null ? String(rule.critical_value) : '');
   const [resetValue, setResetValue] = useState(rule?.reset_value != null ? String(rule.reset_value) : '');
   const [duration, setDuration] = useState(String(rule?.duration_minutes ?? 0));
+  const [conditionMatch, setConditionMatch] = useState<AlertRuleMatch>(rule?.conditions?.match ?? 'all');
+  const [groupsDraft, setGroupsDraft] = useState<GroupDraft[]>(() => groupDrafts(rule?.conditions));
+  const [scopeSchedule, setScopeSchedule] = useState<ScopeScheduleDraft>({
+    siteId: rule?.site_id != null ? String(rule.site_id) : '',
+    tagId: rule?.tag_id != null ? String(rule.tag_id) : '',
+    deviceType: rule?.device_type ?? '',
+    days: rule?.schedule_days ?? 0,
+    start: rule?.schedule_start ?? '',
+    end: rule?.schedule_end ?? '',
+    timeZone: rule?.schedule_time_zone ?? '',
+  });
   const [testHours, setTestHours] = useState('24');
   const testMut = useTestAlertRule();
 
@@ -287,14 +313,37 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const operatorOptions = OPERATOR_OPTIONS.includes(operator) ? OPERATOR_OPTIONS : [...OPERATOR_OPTIONS, operator];
   // A per-interface rule is a plain threshold; a no-data rule has no value or levels.
   const noData = !perInterface && ruleType === 'no_data';
+  // Compound conditions: a whole-device rule that judges a value (not a no-data rule).
+  const compoundAllowed = !perInterface && !noData;
+  const compound = compoundAllowed && groupsDraft.length > 0;
+  // A compound rule resolves when the whole condition is false: it has no reset level.
   const levels = !perInterface && !noData && ORDERED_OPERATORS.includes(operator);
 
-  function conditionFields(): Pick<AlertRuleCreate, 'rule_type' | 'critical_value' | 'reset_value' | 'duration_minutes'> {
+  function conditionFields(): Pick<
+    AlertRuleCreate,
+    'rule_type' | 'critical_value' | 'reset_value' | 'duration_minutes' | 'conditions'
+  > {
     return {
       rule_type: perInterface ? 'threshold' : ruleType,
       critical_value: levels ? optionalNumber(criticalValue) : null,
-      reset_value: levels ? optionalNumber(resetValue) : null,
+      reset_value: levels && !compound ? optionalNumber(resetValue) : null,
       duration_minutes: perInterface ? 0 : parseBoundedInt(duration, 0, 10080, 0),
+      conditions: compound ? conditionsPayload(conditionMatch, groupsDraft) : null,
+    };
+  }
+
+  function scopeScheduleFields(): Pick<
+    AlertRuleCreate,
+    'site_id' | 'tag_id' | 'device_type' | 'schedule_days' | 'schedule_start' | 'schedule_end' | 'schedule_time_zone'
+  > {
+    return {
+      site_id: scopeSchedule.siteId ? parseInt(scopeSchedule.siteId, 10) : null,
+      tag_id: scopeSchedule.tagId ? parseInt(scopeSchedule.tagId, 10) : null,
+      device_type: scopeSchedule.deviceType,
+      schedule_days: scopeSchedule.days,
+      schedule_start: scopeSchedule.start,
+      schedule_end: scopeSchedule.end,
+      schedule_time_zone: scopeSchedule.timeZone.trim(),
     };
   }
 
@@ -314,6 +363,7 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
         group_id: !hostId && groupId ? parseInt(groupId, 10) : null,
         hours: parseBoundedInt(testHours, 1, RULE_TEST_MAX_HOURS, 24),
         ...conditionFields(),
+        ...scopeScheduleFields(),
       },
       { onError: (err: Error) => { setSaveError(err.message); } },
     );
@@ -335,6 +385,7 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
       description: description.trim(),
       ...interfaceRuleFields(metric, ifScope, ifMatch),
       ...conditionFields(),
+      ...scopeScheduleFields(),
     };
     const onError = (err: Error) => { setSaveError(err.message); };
     if (rule) {
@@ -446,9 +497,33 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
             </div>
             <div className="form-group" style={{ flex: '1 1 8rem' }}>
               <label className="form-label" htmlFor={`${formId}-reset`}>Reset level (optional)</label>
-              <input id={`${formId}-reset`} className="form-input" type="number" step="any" value={resetValue} onChange={(e) => setResetValue(e.target.value)} />
+              <input
+                id={`${formId}-reset`}
+                className="form-input"
+                type="number"
+                step="any"
+                value={compound ? '' : resetValue}
+                disabled={compound}
+                onChange={(e) => setResetValue(e.target.value)}
+                aria-describedby={compound ? `${formId}-reset-help` : undefined}
+              />
+              {compound && (
+                <div className="form-help" id={`${formId}-reset-help`}>
+                  A rule with more conditions resolves when the whole condition is false.
+                </div>
+              )}
             </div>
           </div>
+        )}
+        {compoundAllowed && (
+          <CompoundConditionsFields
+            formId={formId}
+            match={conditionMatch}
+            onMatch={setConditionMatch}
+            groups={groupsDraft}
+            onGroups={setGroupsDraft}
+            metricOptions={metricOptions}
+          />
         )}
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-severity`}>Severity</label>
@@ -501,6 +576,7 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
             ))}
           </select>
         </div>
+        <ScopeScheduleFields formId={formId} draft={scopeSchedule} onChange={setScopeSchedule} />
         <div className="form-group">
           <span className="form-label" id={`${formId}-channels`}>Notification Channels</span>
           {channels.length === 0 ? (

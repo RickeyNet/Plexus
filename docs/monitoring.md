@@ -2246,15 +2246,57 @@ field).
 A rule on a per-interface metric is a plain threshold: it takes none of
 these (`400`).
 
+**More conditions (optional)** (`conditions`) combine other device metrics
+with the rule's own condition: **+ Add condition group** adds a group of
+comparisons (a metric, an operator, a value; up to 10 a group, 5 groups).
+Each group's comparisons are joined by its own **All (AND)** or **Any
+(OR)**, and the rule's own condition and its groups by the match above the
+groups. `cpu >= 80` with **All**, and a group `memory >= 90` **Any**
+`route_count < 5`, fires when CPU is high and either memory is high or the
+routes are few. Every comparison reads the same poll. A metric the poll did
+not read is unknown and decides nothing: an **All** with one part false is
+false, an **Any** with one part true is true, and otherwise the rule
+neither fires nor resolves on that poll. The alert's value is the rule's
+own metric, its text names the other values read (`Rule 'busy': cpu = 85.0
+>= 80.0; with memory = 95.0`), and past the critical level it is raised to
+critical as above. A rule with more conditions has no reset level: it
+resolves at the first poll that finds the whole condition false. A no-data
+rule and a per-interface rule take no more conditions (`400`).
+
+**Scope.** **Scope: Group** and **Scope: Device** choose the devices as
+before. **Scope: Site**, **Scope: Tag** and **Scope: Device type**
+(`site_id`, `tag_id`, `device_type`) narrow them: the rule covers the
+devices that match every one set (a device's site from its location, a
+[tag](custom-fields-and-tags.md) on the device, its device type in
+Inventory). Who matches is read once per poll cycle, so a device tagged now
+is covered from the next cycle; a device that no longer matches has its
+alert of the rule resolved at its next poll (`auto-resolved (rule
+removed)`). A rule whose site or tag was deleted covers no device; the rule
+card shows **removed site** or **removed tag**.
+
+**Schedule.** **Active on** (`schedule_days`: a weekday mask, bit 0 =
+Monday; none checked or all checked: every day), **Active from** and
+**Until** (`schedule_start`, `schedule_end`, `HH:MM`; both empty: all day;
+an end before the start runs past midnight and belongs to the day it
+starts) and **Time zone** (`schedule_time_zone`, an IANA name such as
+`Europe/Amsterdam`; empty: UTC) say when the rule is watched. Outside them
+the rule is paused: its **Polls in a row** and **Held for** start again,
+nothing new is raised, and an alert already open stays open until a poll
+inside the schedule finds the condition gone. The rule card shows the
+schedule (`Active Mon–Fri 08:00–18:00 Europe/Amsterdam`).
+
 **Test rule** (at the bottom of the form, for a device metric) replays the
 rule as it stands in the form over the stored samples of the devices in
 its scope, for the last **Test over the last (hours)** (1 to 48; samples
 are kept 48 hours), and lists when it would have fired: device, from, to
 (**still open** at the end of the window), the highest severity and the
-furthest value. It uses the levels, the reset level, **Polls in a row**
-and **Held for**; cooldown, suppressions and acknowledgements are not
-replayed. Nothing is saved or raised. A rule with no scope checks at most
-200 devices: narrow it to a group or a device for the rest.
+furthest value. It uses the levels, the reset level, **Polls in a row**,
+**Held for**, the more conditions (each read from the stored sample of
+that metric up to one and a half poll intervals before the rule metric's),
+the site, tag and device type scope and the schedule; cooldown,
+suppressions and acknowledgements are not replayed. Nothing is saved or
+raised. A rule with no scope checks at most 200 devices: narrow it to a
+group or a device for the rest.
 
 - **Polls in a row** (default 1, 1 to 100): the rule fires only when its
   condition held at that many polls in a row. The count is kept in memory:
@@ -2900,7 +2942,7 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
-| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null) and `duration_minutes` (0 to 10080): [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
+| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
 | `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |

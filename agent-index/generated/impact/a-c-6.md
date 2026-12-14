@@ -50,7 +50,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py`: `export_ipam_subnets_api`
 - Routes (5): `POST /api/computed-fields/preview`, `GET /api/custom-fields`, `DELETE /api/custom-fields/{field_id}`, `PUT /api/custom-fields/{field_id}`, `GET /api/ipam/export`
 - Requested by (5): `api/customData.ts:useCustomFields`, `api/customData.ts:useDeleteCustomField`, `api/customData.ts:usePreviewComputedField`, `api/customData.ts:useUpdateCustomField`, `api/ipam.ts:ipamExportUrl`
-- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_api.py`, `tests/test_dynamic_groups.py` (+5)
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_validation_rules.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_alert_lifecycle.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_api.py` (+6)
 
 ## `custom_fields`
 

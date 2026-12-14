@@ -73,7 +73,7 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
 - Callers (3):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:run_probe` uses `record_synthetic_probe_check`
 - Candidate tests: `tests/test_synthetic_probes.py`, `tests/test_app_monitors.py`, `tests/test_services.py`
@@ -84,7 +84,7 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
 - Queries (4):
   - `routes/db/synthetic_probes.py`: `get_synthetic_probe_metric_sums`, `get_synthetic_probe_results`, `purge_synthetic_probe_data`, `record_synthetic_probe_check`
 - Callers (4):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_synthetic_probe_data`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_synthetic_probe_data`
   - `netcontrol/routes/services.py:_availability` uses `get_synthetic_probe_metric_sums`
   - `netcontrol/routes/synthetic_probes.py:probe_results` uses `get_synthetic_probe_results` · `GET /api/monitoring/probes/{probe_id}/results` ← `api/serviceMonitoring.ts:useProbeResults` (used by `pages/Monitoring/ProbeResultsModal.tsx`)
   - `netcontrol/routes/synthetic_probes.py:run_probe` uses `record_synthetic_probe_check`
@@ -93,7 +93,8 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
 ## `synthetic_probes`
 
 - Created in: base schema, 0155_probes_and_services
-- Queries (12):
+- Queries (13):
+  - `routes/db/monitoring.py`: `_alert_scope_condition`
   - `routes/db/services.py`: `_attach_members`, `get_service_member_inputs`
   - `routes/db/synthetic_probes.py` (10): `claim_due_synthetic_probes`, `count_synthetic_probes`, `create_synthetic_probe` (+7)
 - Callers (15 in 5 files):
@@ -126,8 +127,9 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
 ## `tag_assignments`
 
 - Created in: 0083_add_custom_fields_and_tags
-- Queries (7):
+- Queries (8):
   - `routes/db/custom_fields.py`: `bulk_update_tags`, `delete_tag`, `find_object_keys`, `get_object_data_bulk`, `list_tags`, `purge_object_data`, `set_object_data`
+  - `routes/db/monitoring.py`: `_scope_hosts`
 - Callers (14):
   - `netcontrol/bulk_import.py:Adapter.apply_custom` uses `set_object_data`
   - `netcontrol/bulk_import.py:Adapter.load_custom` uses `get_object_data_bulk`, `list_tags`
@@ -138,34 +140,29 @@ Tables from s to z (part 3 of 7). Per table, what a change to it moves, first or
   - `netcontrol/graphql_api/context.py:GraphQLContext.tagged_keys` uses `find_object_keys`
   - `netcontrol/routes/custom_fields.py:_save_object` uses `list_tags`, `set_object_data`
   - `netcontrol/routes/custom_fields.py:attach_custom_data` uses `get_object_data_bulk`
-  - `netcontrol/routes/custom_fields.py:bulk_tag_hosts` uses `bulk_update_tags` · `POST /api/hosts/bulk-tags` ← `api/customData.ts:useBulkTagHosts` (used by `pages/Inventory/BulkTagModal.tsx`)
-  - `netcontrol/routes/custom_fields.py:delete_tag` uses `delete_tag` · `DELETE /api/tags/{tag_id}` ← `api/customData.ts:useDeleteTag` (used by `pages/Settings/CustomDataTab.tsx`)
-  - `netcontrol/routes/custom_fields.py:list_tags` uses `list_tags` · `GET /api/tags` ← `api/customData.ts:useTags` (used by `components/CustomDataFilter.tsx`, `components/TagPicker.tsx`, `pages/Settings/CustomDataTab.tsx`)
-  - `netcontrol/routes/custom_fields.py:matching_keys` uses `find_object_keys`
-  - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `get_object_data_bulk`
-- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py`, `tests/test_bulk_import.py` (+6)
-
-## `tags`
-
-- Created in: 0083_add_custom_fields_and_tags
-- Queries (9):
-  - `routes/db/custom_fields.py`: `_check_ids`, `create_tag`, `delete_tag`, `find_object_keys`, `get_object_data_bulk`, `get_tag`, `list_tags`, `update_tag`
-  - `routes/db/playbooks.py`: `_decode_playbook_json`
-- Callers (16):
-  - `netcontrol/bulk_import.py:Adapter.load_custom` uses `get_object_data_bulk`, `list_tags`
-  - `netcontrol/bulk_import.py:ImportContext.tag_ids` uses `create_tag`
-  - `netcontrol/data_validation.py:custom_values` uses `get_object_data_bulk`
-  - `netcontrol/dynamic_groups.py:_custom_field_keys` uses `find_object_keys`
-  - `netcontrol/dynamic_groups.py:_tagged_keys` uses `find_object_keys`, `list_tags`
-  - `netcontrol/dynamic_groups.py:validate_filter` uses `list_tags`
-  - `netcontrol/graphql_api/context.py:GraphQLContext.tagged_keys` uses `find_object_keys`
-  - `netcontrol/routes/custom_fields.py:_save_object` uses `list_tags`
-  - `netcontrol/routes/custom_fields.py:_tag_or_404` uses `get_tag`
-  - `netcontrol/routes/custom_fields.py:attach_custom_data` uses `get_object_data_bulk`
-  - `netcontrol/routes/custom_fields.py:create_tag` uses `create_tag` · `POST /api/tags` ← `api/customData.ts:useCreateTag`
+  - `netcontrol/routes/custom_fields.py:bulk_tag_hosts` uses `bulk_update_tags` · `POST /api/hosts/bulk-tags` ← `api/customData.ts:useBulkTagHosts`
   - `netcontrol/routes/custom_fields.py:delete_tag` uses `delete_tag` · `DELETE /api/tags/{tag_id}` ← `api/customData.ts:useDeleteTag`
   - `netcontrol/routes/custom_fields.py:list_tags` uses `list_tags` · `GET /api/tags` ← `api/customData.ts:useTags`
   - `netcontrol/routes/custom_fields.py:matching_keys` uses `find_object_keys`
   - `netcontrol/routes/custom_fields.py:object_custom_data_bulk` uses `get_object_data_bulk`
-  - `netcontrol/routes/custom_fields.py:update_tag` uses `update_tag` · `PUT /api/tags/{tag_id}` ← `api/customData.ts:useUpdateTag`
-- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py` (+5)
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_custom_fields_api.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_device_model_api.py`, `tests/test_object_scope_api.py`, `tests/test_alert_lifecycle.py` (+7)
+
+## `tags`
+
+- Created in: 0083_add_custom_fields_and_tags
+- Queries (11):
+  - `routes/db/custom_fields.py` (8): `_check_ids`, `create_tag`, `delete_tag` (+5)
+  - `routes/db/monitoring.py`: `get_alert_rule`, `get_alert_rules`
+  - `routes/db/playbooks.py`: `_decode_playbook_json`
+- Callers (27 in 8 files):
+  - `netcontrol/bulk_import.py`: `Adapter.load_custom`, `ImportContext.tag_ids`
+  - `netcontrol/data_validation.py`: `custom_values`
+  - `netcontrol/dynamic_groups.py`: `_custom_field_keys`, `_tagged_keys`, `validate_filter`
+  - `netcontrol/graphql_api/context.py`: `GraphQLContext.tagged_keys`
+  - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
+  - `netcontrol/routes/custom_fields.py` (9): `_save_object`, `_tag_or_404`, `attach_custom_data` (+6)
+  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
+  - `netcontrol/routes/remote_pollers.py`: `_store_results`
+- Routes (9): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}`, `GET /api/monitoring/rules/{rule_id}`, `PUT /api/monitoring/rules/{rule_id}`, `GET /api/tags` (+3)
+- Requested by (8): `api/customData.ts:useCreateTag`, `api/customData.ts:useDeleteTag`, `api/customData.ts:useTags`, `api/customData.ts:useUpdateTag`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+2)
+- Candidate tests: `tests/test_custom_fields_db.py`, `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_bulk_import.py`, `tests/test_custom_fields_api.py` (+12)

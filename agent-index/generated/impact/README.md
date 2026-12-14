@@ -29,7 +29,7 @@ Per table, what a change to it moves, first order: where it is created (`base sc
 | [p-r-3.md](p-r-3.md) | Tables from p to r (part 3 of 3) | 8.1 |
 | [s-z-1.md](s-z-1.md) | Tables from s to z (part 1 of 7) | 15.8 |
 | [s-z-2.md](s-z-2.md) | Tables from s to z (part 2 of 7) | 15.5 |
-| [s-z-3.md](s-z-3.md) | Tables from s to z (part 3 of 7) | 14.9 |
+| [s-z-3.md](s-z-3.md) | Tables from s to z (part 3 of 7) | 14.4 |
 | [s-z-4.md](s-z-4.md) | Tables from s to z (part 4 of 7) | 14.9 |
 | [s-z-5.md](s-z-5.md) | Tables from s to z (part 5 of 7) | 15.6 |
 | [s-z-6.md](s-z-6.md) | Tables from s to z (part 6 of 7) | 15.1 |

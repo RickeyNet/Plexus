@@ -47,6 +47,8 @@ vi.mock('@/api/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/settings')>()),
   useNotificationChannels: () => query({ channels: [] }),
 }));
+vi.mock('@/api/floorPlan', () => ({ useGeoSites: () => query([{ id: 7, name: 'Site Alpha' }]) }));
+vi.mock('@/api/customData', () => ({ useTags: () => query([{ id: 3, name: 'core' }]) }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
   useOpenAlertCountsByRule: () => query({ by_rule: { '4': 2 }, by_metric: {} }),
@@ -297,5 +299,103 @@ describe('RulesTab levels, reset, duration and Test', () => {
     expect(html).toMatch(/href="\/devices\/1"[^>]*>core-1\.example\.com<\/a>/);
     expect(html).toContain('still open');
     expect(html).toContain('1 with no stored cpu values');
+  });
+});
+
+describe('RulesTab compound conditions, scope and schedule', () => {
+  beforeEach(() => {
+    state.rules = [];
+    state.modalChildren = null;
+    state.testResult = undefined;
+    state.update.mockReset();
+    state.create.mockReset();
+  });
+
+  const deviceRule = (over: Partial<AlertRule>) =>
+    rule({ metric: 'cpu', operator: '>=', value: 80, interface_scope: '', interface_match: '', ...over });
+  const compound = {
+    match: 'any' as const,
+    groups: [{ match: 'all' as const, conditions: [{ metric: 'memory', operator: '>=', value: 90 }, { metric: 'route_count', operator: '<', value: 5 }] }],
+  };
+
+  it('offers more conditions, the site, tag and device type, and the schedule', () => {
+    const html = renderForm(null);
+    expect(html).toContain('More conditions (optional)');
+    expect(html).toContain('+ Add condition group');
+    expect(html).toContain('<option value="7">Site Alpha</option>');
+    expect(html).toContain('<option value="3">core</option>');
+    expect(html).toContain('Scope: Device type');
+    expect(html).toContain('Active on (none checked: every day)');
+    expect(html).toContain('type="time"');
+  });
+
+  it('has no more conditions on a per-interface or no-data rule', () => {
+    expect(renderForm(rule({}))).not.toContain('More conditions');
+    expect(renderForm(deviceRule({ rule_type: 'no_data' }))).not.toContain('More conditions');
+  });
+
+  it('shows the groups of an edited rule and sends them back with the scope and schedule', () => {
+    const html = renderForm(
+      deviceRule({
+        conditions: compound,
+        reset_value: 70,
+        site_id: 7,
+        tag_id: 3,
+        device_type: 'arista_eos',
+        schedule_days: 31,
+        schedule_start: '08:00',
+        schedule_end: '18:00',
+        schedule_time_zone: 'Europe/Amsterdam',
+      }),
+    );
+    expect(html).toContain('Group 1: conditions that must match');
+    expect(html).toContain('A rule with more conditions resolves when the whole condition is false.');
+    submit();
+    expect(state.update.mock.calls[0][0]).toMatchObject({
+      data: {
+        conditions: compound,
+        reset_value: null,
+        site_id: 7,
+        tag_id: 3,
+        device_type: 'arista_eos',
+        schedule_days: 31,
+        schedule_start: '08:00',
+        schedule_end: '18:00',
+        schedule_time_zone: 'Europe/Amsterdam',
+      },
+    });
+  });
+
+  it('sends no conditions and an always-on schedule for a plain new rule', () => {
+    renderForm(null);
+    submit();
+    expect(state.create.mock.calls[0][0]).toMatchObject({
+      conditions: null,
+      site_id: null,
+      tag_id: null,
+      device_type: '',
+      schedule_days: 0,
+      schedule_start: '',
+      schedule_end: '',
+    });
+  });
+
+  it('shows the compound condition, narrower scope and schedule on the rule card', () => {
+    state.rules = [
+      deviceRule({
+        conditions: compound,
+        site_id: 7,
+        site_name: 'Site Alpha',
+        tag_id: 3,
+        tag_name: 'core',
+        schedule_days: 31,
+        schedule_start: '08:00',
+        schedule_end: '18:00',
+      }),
+    ];
+    const html = renderToStaticMarkup(<MemoryRouter><RulesTab /></MemoryRouter>);
+    expect(html).toContain('cpu &gt;= 80 OR (memory &gt;= 90 AND route_count &lt; 5)');
+    expect(html).toContain('Site: Site Alpha · Tag: core');
+    expect(html).toContain('Active Mon–Fri 08:00–18:00 UTC');
   });
 });

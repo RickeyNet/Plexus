@@ -1188,16 +1188,25 @@ def _rule_threshold(rule: dict, level: str) -> float | None:
     return float(rule.get("value") or 0)
 
 
-def _rule_alert_message(rule: dict, value: float | None, level: str) -> str:
-    """The text of a whole-host rule's alert."""
+def _rule_alert_message(
+    rule: dict, value: float | None, level: str, others: dict[str, float | None] | None = None
+) -> str:
+    """The text of a whole-host rule's alert; a compound rule's names the
+    values its other conditions read."""
     kind = alert_rule_conditions.rule_type(rule)
     name, metric, operator = rule.get("name"), rule.get("metric"), rule.get("operator")
     if kind == alert_rule_conditions.RULE_TYPE_NO_DATA:
         return f"Rule '{name}': no {metric} value read"
     threshold = _rule_threshold(rule, level)
     if kind == alert_rule_conditions.RULE_TYPE_RATE:
-        return f"Rule '{name}': {metric} changing {value} per minute {operator} {threshold}"
-    return f"Rule '{name}': {metric} = {value} {operator} {threshold}"
+        text = f"Rule '{name}': {metric} changing {value} per minute {operator} {threshold}"
+    else:
+        text = f"Rule '{name}': {metric} = {value} {operator} {threshold}"
+    if others:
+        read = ", ".join(f"{m} = {v}" for m, v in others.items() if v is not None)
+        if read:
+            text += f"; with {read}"
+    return text
 
 
 # The critical interfaces of every host (netcontrol/interface_rules.py),
@@ -1596,9 +1605,15 @@ async def _evaluate_alerts_for_poll(
             continue
         if rule.get("group_id") and rule["group_id"] != group_id:
             continue
+        # A site, tag or device type scope: the hosts it covers this cycle.
+        scope_hosts = rule.get("scope_host_ids")
+        if scope_hosts is not None and host_id not in scope_hosts:
+            continue
         rule_id = int(rule["id"])
         applicable.add(rule_id)
         if interface_rules.is_interface_metric(rule["metric"]):
+            if not alert_rule_conditions.schedule_active(rule, read_at):
+                continue  # paused outside its schedule; its alerts stay as they are
             # One alert per interface the rule selects.
             alerts_created += await _evaluate_interface_rule(
                 res, rule, poll_id, hostname, critical, _suppressed, _active_keys
@@ -1618,7 +1633,13 @@ async def _evaluate_alerts_for_poll(
             # The stored start wins (a restart, or another server polled the
             # host since): the duration is not counted again.
             rule_state.since = _parse_db_time(holds.get(rule_id))
-        step = alert_rule_conditions.step(rule, rule_state, metric_val, read_at)
+        compound = alert_rule_conditions.rule_conditions(rule)
+        others = (
+            {m: _metric_read_from_poll(res, m) for m in alert_rule_conditions.condition_metrics(compound)}
+            if compound is not None
+            else None
+        )
+        step = alert_rule_conditions.step(rule, rule_state, metric_val, read_at, others)
         if rule_state.streak or rule_state.previous is not None:
             _RULE_STREAKS[streak_key] = rule_state
         else:
@@ -1637,7 +1658,7 @@ async def _evaluate_alerts_for_poll(
             continue
 
         level = step.level or str(rule.get("severity") or "warning")
-        msg = _rule_alert_message(rule, step.value, level)
+        msg = _rule_alert_message(rule, step.value, level, others)
         was_open = dedup_key in await _active_keys()
         alert_id = await db.create_monitoring_alert(
             host_id=host_id,
@@ -3509,6 +3530,7 @@ _ALERT_RULE_FIELDS = (
     "critical_value",
     "reset_value",
     "duration_minutes",
+    "conditions",
 )
 
 
@@ -3901,6 +3923,10 @@ _ALERT_RULE_INT_BOUNDS: dict[str, tuple[int, int]] = {
     "escalate_after_minutes": (0, 1440),
     "duration_minutes": (0, 10080),
 }
+# A rule's active schedule (alert_rule_conditions.normalize_schedule).
+_ALERT_RULE_SCHEDULE_FIELDS = ("schedule_days", "schedule_start", "schedule_end", "schedule_time_zone")
+# A device type of a rule's scope: a driver key (hosts.device_type).
+_DEVICE_TYPE_RE = re.compile(r"^[a-z0-9_]{1,64}$")
 # A rule's optional levels (None: not set): its critical and reset levels.
 _ALERT_RULE_LEVELS = ("critical_value", "reset_value")
 # The fields that change when a rule's condition holds: a change to any of
@@ -3917,6 +3943,11 @@ _ALERT_RULE_CONDITION_FIELDS = (
     "host_id",
     "group_id",
     "enabled",
+    "conditions",
+    "site_id",
+    "tag_id",
+    "device_type",
+    *_ALERT_RULE_SCHEDULE_FIELDS,
 )
 
 
@@ -3969,21 +4000,80 @@ def _validate_alert_rule_fields(body: dict) -> dict:
         if body["operator"] not in _ALERT_RULE_OPERATORS:
             raise HTTPException(status_code=400, detail=f"Operator must be one of {_ALERT_RULE_OPERATORS}")
         out["operator"] = body["operator"]
+    if "conditions" in body:
+        try:
+            out["conditions"] = alert_rule_conditions.normalize_conditions(body["conditions"], _is_whole_host_metric)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from None
+    for key in ("site_id", "tag_id"):
+        if key in body:
+            raw = body[key]
+            try:
+                out[key] = None if raw is None or raw == "" or raw == 0 else int(raw)
+            except ValueError, TypeError:
+                raise HTTPException(status_code=400, detail=f"{key} must be a whole number") from None
+    if "device_type" in body:
+        device_type = str(body["device_type"] or "").strip()
+        if device_type and not _DEVICE_TYPE_RE.match(device_type):
+            raise HTTPException(status_code=400, detail="device_type must be a device type key such as cisco_ios")
+        out["device_type"] = device_type
     return out
 
 
+def _is_whole_host_metric(metric: str) -> bool:
+    """A metric a compound condition may compare: a whole-host rule metric."""
+    return _is_rule_metric(metric) and not interface_rules.is_interface_metric(metric)
+
+
+def _schedule_fields(body: dict, current: dict | None = None) -> dict:
+    """The validated active schedule of a rule (HTTP 400 for a bad one).
+    ``current``: the stored rule of an update, whose values stand for those
+    not in ``body``; an update that names none of them returns nothing."""
+    keys = _ALERT_RULE_SCHEDULE_FIELDS
+    if current is not None and not any(k in body for k in keys):
+        return {}
+    merged = {k: body.get(k, (current or {}).get(k)) for k in keys}
+    try:
+        return alert_rule_conditions.normalize_schedule(
+            merged["schedule_days"], merged["schedule_start"], merged["schedule_end"], merged["schedule_time_zone"]
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+async def _check_scope_refs(fields: dict) -> None:
+    """HTTP 400 for a site or tag of a rule's scope that does not exist."""
+    if fields.get("site_id") and not await db.get_geo_site(int(fields["site_id"])):
+        raise HTTPException(status_code=400, detail="Site not found")
+    if fields.get("tag_id") and not await db.get_tag(int(fields["tag_id"])):
+        raise HTTPException(status_code=400, detail="Tag not found")
+
+
+def _rule_storage(fields: dict) -> dict:
+    """Validated rule fields as stored: compound conditions as JSON text."""
+    if "conditions" not in fields:
+        return fields
+    conditions = fields["conditions"]
+    return {**fields, "conditions": json.dumps(conditions, separators=(",", ":")) if conditions else ""}
+
+
 def _check_rule_conditions(rule: dict) -> None:
-    """HTTP 400 for a rule (its fields after the change) whose levels do not
-    fit together, or a per-interface rule with a condition only a whole-host
-    rule has (another type, a second or reset level, a duration)."""
-    fault = alert_rule_conditions.validate_levels(rule)
+    """HTTP 400 for a rule (its fields after the change) whose levels or
+    compound conditions do not fit together, or a per-interface rule with a
+    condition only a whole-host rule has (another type, a second or reset
+    level, a duration, compound conditions)."""
+    fault = alert_rule_conditions.validate_levels(rule) or alert_rule_conditions.validate_compound(rule)
     if fault is None and interface_rules.is_interface_metric(str(rule.get("metric") or "")):
         if (
             alert_rule_conditions.rule_type(rule) != alert_rule_conditions.RULE_TYPE_THRESHOLD
             or any(rule.get(key) is not None for key in _ALERT_RULE_LEVELS)
             or int(rule.get("duration_minutes") or 0) > 0
+            or alert_rule_conditions.rule_conditions(rule) is not None
         ):
-            fault = "A rule on a per-interface metric is a threshold with no critical, reset level or duration"
+            fault = (
+                "A rule on a per-interface metric is a threshold with no critical, reset level,"
+                " duration or compound conditions"
+            )
     if fault is not None:
         raise HTTPException(status_code=400, detail=fault)
 
@@ -4041,11 +4131,18 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
             "rule_type": "threshold",
             "severity": "warning",
             "escalate_to": "critical",
+            "conditions": None,
+            "site_id": None,
+            "tag_id": None,
+            "device_type": "",
             **body,
         }
     )
     _check_rule_conditions(fields)
+    await _check_scope_refs(fields)
     interface_fields = _interface_rule_fields(body, fields["metric"])
+    schedule = _schedule_fields(body)
+    stored = _rule_storage(fields)
     rule_id = await db.create_alert_rule(
         name=fields["name"],
         metric=fields["metric"],
@@ -4065,6 +4162,11 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         description=body.get("description", ""),
         created_by=user,
         channel_ids=_normalize_channel_ids(body.get("channel_ids")),
+        conditions=stored["conditions"],
+        site_id=stored["site_id"],
+        tag_id=stored["tag_id"],
+        device_type=stored["device_type"],
+        **schedule,
         **interface_fields,
     )
     await _audit(
@@ -4092,6 +4194,27 @@ _RULE_SAMPLE_NAMES: dict[str, str] = {
 RULE_TEST_MAX_HOURS = 48
 RULE_TEST_MAX_HOSTS = 200
 RULE_TEST_MAX_SAMPLES = 200_000
+
+
+async def _rule_test_samples(
+    metric: str, host_ids: list[int], start: datetime
+) -> tuple[dict[int, list[tuple[datetime, float]]], bool]:
+    """The whole-host samples of ``metric`` since ``start`` for the rule
+    Test: host -> (read time, value) oldest first, and whether the cap cut
+    them."""
+    if not host_ids:
+        return {}, False
+    rows = await db.query_metric_samples(
+        _RULE_SAMPLE_NAMES.get(metric, metric), host_ids, start=db_time_text(start), limit=RULE_TEST_MAX_SAMPLES
+    )
+    by_host: dict[int, list[tuple[datetime, float]]] = {}
+    for row in reversed(rows):  # oldest first
+        if str(row.get("labels_json") or "{}") != "{}":
+            continue  # a per-item series (a CPU, a disk), not the whole-host value
+        at = _parse_db_time(str(row.get("sampled_at") or ""))
+        if at is not None and row.get("value") is not None:
+            by_host.setdefault(int(row["host_id"]), []).append((at, float(row["value"])))
+    return by_host, len(rows) >= RULE_TEST_MAX_SAMPLES
 
 
 def _firing_payload(firing: alert_rule_conditions.Firing) -> dict:
@@ -4132,43 +4255,49 @@ async def test_alert_rule_endpoint(body: dict, request: Request):
             "reset_value": None,
             "rule_type": "threshold",
             "severity": "warning",
+            "conditions": None,
+            "site_id": None,
+            "tag_id": None,
+            "device_type": "",
             **{k: v for k, v in body.items() if k != "hours"},
             "metric": body.get("metric") or "",
         }
     )
     _check_rule_conditions(fields)
+    fields.update(_schedule_fields(body))
     metric = fields["metric"]
     if interface_rules.is_interface_metric(metric):
         raise HTTPException(status_code=400, detail="The test covers whole-host metrics only")
     host_id, group_id = body.get("host_id"), body.get("group_id")
+    # A site, tag or device type narrows the hosts further.
+    narrowed = await db.alert_rule_scope_hosts(fields["site_id"], fields["tag_id"], fields["device_type"])
     if host_id:
-        hosts = await db.get_all_hosts(host_ids=[int(host_id)], thin=True)
-    elif group_id:
-        hosts = await db.get_all_hosts(group_ids=[int(group_id)], thin=True, limit=RULE_TEST_MAX_HOSTS + 1)
+        host_ids_in: list[int] | None = [int(host_id)] if narrowed is None or int(host_id) in narrowed else []
     else:
-        hosts = await db.get_all_hosts(thin=True, limit=RULE_TEST_MAX_HOSTS + 1)
+        host_ids_in = sorted(narrowed) if narrowed is not None else None
+    hosts = await db.get_all_hosts(
+        group_ids=[int(group_id)] if group_id and not host_id else None,
+        host_ids=host_ids_in,
+        thin=True,
+        limit=RULE_TEST_MAX_HOSTS + 1,
+    )
     truncated = len(hosts) > RULE_TEST_MAX_HOSTS
     hosts = hosts[:RULE_TEST_MAX_HOSTS]
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
-    rows = (
-        await db.query_metric_samples(
-            _RULE_SAMPLE_NAMES.get(metric, metric),
-            [int(h["id"]) for h in hosts],
-            start=db_time_text(start),
-            limit=RULE_TEST_MAX_SAMPLES,
-        )
-        if hosts
-        else []
-    )
-    by_host: dict[int, list[tuple[datetime, float]]] = {}
-    for row in reversed(rows):  # oldest first
-        if str(row.get("labels_json") or "{}") != "{}":
-            continue  # a per-item series (a CPU, a disk), not the whole-host value
-        at = _parse_db_time(str(row.get("sampled_at") or ""))
-        if at is not None and row.get("value") is not None:
-            by_host.setdefault(int(row["host_id"]), []).append((at, float(row["value"])))
+    host_ids = [int(h["id"]) for h in hosts]
+    by_host, samples_truncated = await _rule_test_samples(metric, host_ids, start)
+    # The other metrics of compound conditions: host -> metric -> samples.
+    other_metrics = alert_rule_conditions.condition_metrics(alert_rule_conditions.rule_conditions(fields))
+    others_by_host: dict[int, dict[str, list[tuple[datetime, float]]]] = {}
+    for other in other_metrics:
+        other_samples, cut = await _rule_test_samples(other, host_ids, start)
+        samples_truncated = samples_truncated or cut
+        for hid, series in other_samples.items():
+            others_by_host.setdefault(hid, {})[other] = series
     interval = int(state.MONITORING_CONFIG.get("interval_seconds") or state.MONITORING_DEFAULTS["interval_seconds"])
+    # A condition's value counts for a poll when read within one and a half intervals before it.
+    max_age = timedelta(seconds=interval * 1.5)
     out_hosts = []
     for host in hosts:
         samples = by_host.get(int(host["id"]), [])
@@ -4176,7 +4305,14 @@ async def test_alert_rule_endpoint(body: dict, request: Request):
             points: list[tuple[datetime, float | None]] = alert_rule_conditions.fill_gaps(samples, interval, start, end)
         else:
             points = list(samples)
-        result = alert_rule_conditions.replay(fields, points)
+        others_at = None
+        if other_metrics:
+            series = {m: others_by_host.get(int(host["id"]), {}).get(m, []) for m in other_metrics}
+
+            def others_at(at: datetime, series=series) -> dict[str, float | None]:
+                return alert_rule_conditions.values_at(series, at, max_age)
+
+        result = alert_rule_conditions.replay(fields, points, others_at)
         out_hosts.append(
             {
                 "host_id": int(host["id"]),
@@ -4193,7 +4329,7 @@ async def test_alert_rule_endpoint(body: dict, request: Request):
         "end": db_time_text(end),
         "hosts": out_hosts,
         "hosts_truncated": truncated,
-        "samples_truncated": len(rows) >= RULE_TEST_MAX_SAMPLES,
+        "samples_truncated": samples_truncated,
         "firing_hosts": sum(1 for h in out_hosts if h["firings"]),
         "firings": sum(len(h["firings"]) for h in out_hosts),
     }
@@ -4215,9 +4351,11 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
         body["channel_ids"] = _normalize_channel_ids(body.get("channel_ids"))
     fields = _validate_alert_rule_fields(body)
     _check_rule_conditions({**rule, **fields})
+    await _check_scope_refs(fields)
     interface_fields = _interface_rule_fields(body, fields.get("metric", str(rule.get("metric") or "")), rule)
-    await db.update_alert_rule(rule_id, **{**body, **fields, **interface_fields})
-    changed = {**body, **fields}
+    schedule = _schedule_fields(body, rule)
+    await db.update_alert_rule(rule_id, **{**body, **_rule_storage(fields), **interface_fields, **schedule})
+    changed = {**body, **fields, **schedule}
     if any(key in changed and changed[key] != rule.get(key) for key in _ALERT_RULE_CONDITION_FIELDS):
         # A new condition or scope: the duration counts from the next poll.
         await db.clear_alert_rule_holds(rule_id)

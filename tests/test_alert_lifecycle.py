@@ -19,7 +19,10 @@
 * one resolve  - the security event alerts resolve with the same statement
 * conditions   - two levels, a reset level, held for minutes (stored),
                  no data, rate of change, the Test replay
-* migration    - 0150 backfills cleared_at; 0202 keeps old rules
+* compound     - AND / OR groups over other metrics, an unread metric
+                 decides nothing; scope by site, tag and device type; an
+                 active schedule (weekdays, hours, time zone)
+* migration    - 0150 backfills cleared_at; 0202 keeps old rules; 0203 too
 """
 
 from __future__ import annotations
@@ -528,6 +531,207 @@ def test_replay_of_a_no_data_rule_fills_the_gaps_of_the_history():
     assert gap.started_at == start + timedelta(minutes=25) and gap.ended_at == start + timedelta(minutes=40)
 
 
+# ── compound conditions, wider scope, schedule ───────────────────────────────
+
+
+def _groups(match: str, *groups: tuple[str, list[tuple[str, str, float]]]) -> dict:
+    return {
+        "match": match,
+        "groups": [
+            {"match": g_match, "conditions": [{"metric": m, "operator": o, "value": v} for m, o, v in items]}
+            for g_match, items in groups
+        ],
+    }
+
+
+async def _compound_rule(conditions: dict, **fields) -> dict:
+    import json
+
+    return await _rule(metric="cpu", value=80.0, cooldown_minutes=0, conditions=json.dumps(conditions), **fields)
+
+
+async def test_an_and_rule_fires_only_when_every_part_holds():
+    group_id, host_id = await _host()
+    rule = await _compound_rule(_groups("all", ("all", [("memory", ">=", 90.0)])))
+    assert rule["conditions"]["groups"][0]["conditions"][0]["metric"] == "memory"
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0, memory_percent=50.0)
+    assert await _rule_alerts(host_id) == []
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0, memory_percent=95.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["value"] == 85.0 and alert["message"].endswith("; with memory = 95.0")
+    # One part gone: resolved.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0, memory_percent=50.0)
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+async def test_an_or_rule_fires_on_any_part_and_groups_join_their_own_way():
+    group_id, host_id = await _host()
+    # cpu >= 80 OR (memory >= 90 AND routes < 5)
+    rule = await _compound_rule(_groups("any", ("all", [("memory", ">=", 90.0), ("route_count", "<", 5.0)])))
+    await _evaluate(host_id, group_id, [rule], cpu_percent=10.0, memory_percent=95.0, route_count=10)
+    assert await _rule_alerts(host_id) == []
+    await _evaluate(host_id, group_id, [rule], cpu_percent=10.0, memory_percent=95.0, route_count=2)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["severity"] == "warning" and alert["value"] == 10.0
+
+
+async def test_a_compound_part_the_poll_did_not_read_decides_nothing():
+    group_id, host_id = await _host()
+    rule = await _compound_rule(_groups("all", ("all", [("route_count", "<", 5.0)])))
+    # Routes not read: unknown, nothing raised.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, route_count=0, routes_read=False)
+    assert await _rule_alerts(host_id) == []
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, route_count=2)
+    assert len(await _rule_alerts(host_id)) == 1
+    # Not read again: the open alert is not resolved.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, route_count=0, routes_read=False)
+    assert (await _rule_alerts(host_id))[0]["acknowledged"] == 0
+    # A false part decides even with another unknown: an AND is false.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=50.0, route_count=0, routes_read=False)
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+async def test_a_rule_scoped_by_site_tag_and_device_type_covers_only_those_hosts():
+    group_id, host_id = await _host()
+    other_id = await db_module.add_host(group_id, "edge-2", "192.0.2.11", device_type="arista_eos")
+    site = await db_module.create_geo_site("Site Alpha")
+    tag = await db_module.create_tag(name="core")
+    await _sql("UPDATE hosts SET site_id = ? WHERE id IN (?, ?)", (site["id"], host_id, other_id))
+    await db_module.set_object_data("host", str(host_id), [tag["id"]], {})
+    await db_module.set_object_data("host", str(other_id), [tag["id"]], {})
+    await _rule(
+        metric="cpu", value=80.0, cooldown_minutes=0, site_id=site["id"], tag_id=tag["id"], device_type="cisco_ios"
+    )
+    [rule] = await db_module.get_alert_rules(enabled_only=True)
+    assert rule["scope_host_ids"] == {host_id}
+    assert (rule["site_name"], rule["tag_name"]) == ("Site Alpha", "core")
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0)
+    await _evaluate(other_id, group_id, [rule], cpu_percent=95.0)
+    assert len(await _rule_alerts(host_id)) == 1 and await _rule_alerts(other_id) == []
+    # The listing for the API carries no host sets.
+    assert "scope_host_ids" not in (await db_module.get_alert_rules())[0]
+    # A tag taken off: the rule no longer covers the host, and its alert resolves.
+    await db_module.set_object_data("host", str(host_id), [], {})
+    [rule] = await db_module.get_alert_rules(enabled_only=True)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0)
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == db_module.RULE_REMOVED_RESOLVED_BY
+
+
+async def test_a_rule_outside_its_schedule_raises_nothing_and_leaves_its_alert_open():
+    group_id, host_id = await _host()
+    # Mondays 09:00 to 17:00 UTC; _at(0) is Monday 2026-01-05 08:00.
+    rule = await _rule(
+        metric="cpu", value=80.0, cooldown_minutes=0, schedule_days=1, schedule_start="09:00", schedule_end="17:00"
+    )
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, read_at=_at(0))
+    assert await _rule_alerts(host_id) == []
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, read_at=_at(60))
+    assert len(await _rule_alerts(host_id)) == 1
+    # Past 17:00 the value is fine, but the rule is paused: still open.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=10.0, read_at=_at(10 * 60))
+    assert (await _rule_alerts(host_id))[0]["acknowledged"] == 0
+    # Next Monday in hours: judged, resolved.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=10.0, read_at=_at(7 * 24 * 60 + 90))
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+def test_a_schedule_across_midnight_belongs_to_the_day_it_starts():
+    from netcontrol import alert_rule_conditions as cond
+
+    # Mondays 22:00 to 06:00.
+    rule = {"schedule_days": 1, "schedule_start": "22:00", "schedule_end": "06:00"}
+    monday = datetime(2026, 1, 5, tzinfo=UTC)
+    assert cond.schedule_active(rule, monday + timedelta(hours=23))
+    assert cond.schedule_active(rule, monday + timedelta(days=1, hours=3))  # Tuesday 03:00
+    assert not cond.schedule_active(rule, monday + timedelta(hours=3))  # Monday 03:00: Sunday's band
+    assert not cond.schedule_active(rule, monday + timedelta(hours=12))
+    # In a time zone: 09:00 to 17:00 New York is 14:00 to 22:00 UTC in January.
+    ny = {"schedule_start": "09:00", "schedule_end": "17:00", "schedule_time_zone": "America/New_York"}
+    assert cond.schedule_active(ny, monday + timedelta(hours=15))
+    assert not cond.schedule_active(ny, monday + timedelta(hours=10))
+    # No schedule: always.
+    assert cond.schedule_active({}, monday)
+
+
+@pytest.mark.parametrize(
+    ("days", "start", "end", "zone"),
+    [
+        (128, "", "", ""),
+        (0, "09:00", "", ""),
+        (0, "25:00", "26:00", ""),
+        (0, "09:00", "09:00", ""),
+        (0, "", "", "Mars/Base"),
+    ],
+)
+def test_a_bad_schedule_is_refused(days, start, end, zone):
+    from netcontrol import alert_rule_conditions as cond
+
+    with pytest.raises(ValueError):
+        cond.normalize_schedule(days, start, end, zone)
+
+
+def test_every_weekday_is_stored_as_no_restriction():
+    from netcontrol import alert_rule_conditions as cond
+
+    stored = cond.normalize_schedule(127, "9:00", "17:30", "")
+    assert (stored["schedule_days"], stored["schedule_start"]) == (0, "09:00")
+
+
+_ONE = {"metric": "memory", "operator": ">", "value": 1}
+
+
+@pytest.mark.parametrize(
+    "conditions",
+    [
+        "not json",
+        {"match": "most", "groups": [{"match": "all", "conditions": [_ONE]}]},
+        {"groups": [{"match": "all", "conditions": []}]},
+        {"groups": [{"conditions": [{**_ONE, "metric": "nonsense"}]}]},
+        {"groups": [{"conditions": [{**_ONE, "metric": "if_utilization_pct"}]}]},
+        {"groups": [{"conditions": [{**_ONE, "operator": "~"}]}]},
+        {"groups": [{"conditions": [{**_ONE, "value": "high"}]}]},
+        {"groups": [{"conditions": [_ONE]}] * 6},
+    ],
+)
+async def test_bad_compound_conditions_are_refused(conditions):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        monitoring._validate_alert_rule_fields({"conditions": conditions})
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"rule_type": "no_data"},
+        {"operator": ">=", "value": 80, "reset_value": 70},
+        {"metric": "if_utilization_pct", "operator": ">=", "value": 80},
+    ],
+)
+async def test_compound_conditions_that_do_not_fit_the_rule_are_refused(rule):
+    from fastapi import HTTPException
+
+    conditions = _groups("all", ("all", [("memory", ">=", 90.0)]))
+    with pytest.raises(HTTPException):
+        monitoring._check_rule_conditions({"metric": "cpu", "severity": "warning", "conditions": conditions, **rule})
+
+
+def test_replay_of_a_compound_rule_reads_the_other_metric_at_each_poll():
+    from netcontrol import alert_rule_conditions as cond
+
+    start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    cpu = [(start + timedelta(minutes=5 * i), 90.0) for i in range(6)]
+    memory = {
+        "memory": [(start + timedelta(minutes=5 * i, seconds=-10), v) for i, v in enumerate([50, 50, 95, 95, 50, 50])]
+    }
+    rule = {"operator": ">=", "value": 80, "conditions": _groups("all", ("all", [("memory", ">=", 90.0)]))}
+    result = cond.replay(rule, cpu, lambda at: cond.values_at(memory, at, timedelta(minutes=7)))
+    [firing] = result.firings
+    assert firing.started_at == cpu[2][0] and firing.ended_at == cpu[4][0]
+    # A stored value older than the age limit is not read.
+    assert cond.values_at(memory, start + timedelta(hours=2), timedelta(minutes=7)) == {"memory": None}
+
+
 # ── events ───────────────────────────────────────────────────────────────────
 
 
@@ -772,3 +976,29 @@ async def test_migration_0202_keeps_existing_rules_as_they_were():
     await _evaluate(host_id, group_id, [rule], cpu_percent=79.0)
     assert (await _alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
     assert await db_module.get_alert_rule_holds(host_id) == {}
+
+
+async def test_migration_0203_keeps_existing_rules_as_they_were():
+    group_id, host_id = await _host()
+    await _sql(
+        "ALTER TABLE alert_rules DROP COLUMN conditions, DROP COLUMN site_id, DROP COLUMN tag_id,"
+        " DROP COLUMN device_type, DROP COLUMN schedule_days, DROP COLUMN schedule_start,"
+        " DROP COLUMN schedule_end, DROP COLUMN schedule_time_zone"
+    )
+    await _sql(
+        "INSERT INTO alert_rules (name, metric, operator, value, cooldown_minutes) VALUES ('old', 'cpu', '>=', 80, 0)"
+    )
+    migration = importlib.import_module("routes.migrations.0203_alert_rule_compound_scope_schedule")
+    conn = await db_module.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)  # again: nothing changes
+    finally:
+        await conn.close()
+    [rule] = await db_module.get_alert_rules(enabled_only=True)
+    assert rule["conditions"] is None and rule["site_id"] is None and rule["tag_id"] is None
+    assert (rule["device_type"], rule["schedule_days"], rule["schedule_start"]) == ("", 0, "")
+    assert "scope_host_ids" not in rule
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0)
+    [alert] = await _alerts(host_id)
+    assert alert["message"] == "Rule 'old': cpu = 85.0 >= 80.0"

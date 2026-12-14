@@ -285,6 +285,7 @@ export interface AlertRuleSummary {
   critical_value?: number | null;
   reset_value?: number | null;
   duration_minutes?: number;
+  conditions?: AlertRuleConditions | null;
 }
 
 /** GET /api/monitoring/alerts/{id}: one alert, its host and the rule that raised it. */
@@ -354,6 +355,42 @@ export interface AlertRule {
   reset_value?: number | null;
   /** Minutes the condition must hold before the rule fires (0: none). */
   duration_minutes?: number;
+  /** AND / OR groups of conditions on other metrics; null for none. */
+  conditions?: AlertRuleConditions | null;
+  /** Narrower scope on top of host and group: a site, a tag, a device type (null / "": any). */
+  site_id?: number | null;
+  site_name?: string | null;
+  tag_id?: number | null;
+  tag_name?: string | null;
+  device_type?: string;
+  /** Weekdays the rule is watched (bit 0 = Monday; 0: every day). */
+  schedule_days?: number;
+  /** HH:MM; both "" for all day. An end at or before the start crosses midnight. */
+  schedule_start?: string;
+  schedule_end?: string;
+  /** IANA time zone of the hours; "" for UTC. */
+  schedule_time_zone?: string;
+}
+
+/** How a group's conditions, and the rule's own condition and its groups, are joined. */
+export type AlertRuleMatch = 'all' | 'any';
+
+/** One comparison of a compound rule: another whole-device metric against a value. */
+export interface AlertRuleCondition {
+  metric: string;
+  operator: string;
+  value: number;
+}
+
+export interface AlertRuleConditionGroup {
+  match: AlertRuleMatch;
+  conditions: AlertRuleCondition[];
+}
+
+/** A rule's compound conditions: its own condition and each group, joined by `match`. */
+export interface AlertRuleConditions {
+  match: AlertRuleMatch;
+  groups: AlertRuleConditionGroup[];
 }
 
 /** What a rule judges: the value, its change per minute, or that no value was read. */
@@ -990,6 +1027,15 @@ export interface AlertRuleCreate {
   reset_value?: number | null;
   /** Minutes the condition must hold before the rule fires (0: none). */
   duration_minutes?: number;
+  /** null clears them. */
+  conditions?: AlertRuleConditions | null;
+  site_id?: number | null;
+  tag_id?: number | null;
+  device_type?: string;
+  schedule_days?: number;
+  schedule_start?: string;
+  schedule_end?: string;
+  schedule_time_zone?: string;
 }
 
 /** One stretch over which a tested rule's alert would have been open. */

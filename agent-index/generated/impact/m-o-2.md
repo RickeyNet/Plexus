@@ -133,11 +133,11 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/host_monitor.py`: `evaluate_host_monitor`
   - `netcontrol/routes/interface_errors.py`: `interface_error_detail`, `interface_error_summary`
   - `netcontrol/routes/metrics_engine.py` (5): `_downsample_window`, `emit_metric_samples_from_poll`, `metrics_query` (+2)
-  - `netcontrol/routes/monitoring.py`: `test_alert_rule_endpoint`
+  - `netcontrol/routes/monitoring.py`: `_rule_test_samples`
   - `netcontrol/routes/qos.py`: `get_host_qos_history`
   - `netcontrol/routes/server_agents.py`: `_evaluate_agent`, `receive_report`
-- Routes (7): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/monitoring/rules/test` (+1)
-- Requested by (8): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+2)
+- Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
+- Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
 - Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+19)
 
 ## `modules`

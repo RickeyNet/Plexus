@@ -82,25 +82,25 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (35):
+- Queries (37):
   - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
   - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
   - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
   - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
-  - (+3 files)
-- Callers (88 in 17 files):
+  - (+4 files)
+- Callers (99 in 20 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
   - `netcontrol/routes/virtualization.py` (10): `_catalog_counts`, `_cloud_cluster`, `_require_cluster` (+7)
+  - `netcontrol/routes/monitoring.py` (9): `_alert_rule_summary`, `_check_scope_refs`, `_run_alert_escalation` (+6)
   - `netcontrol/routes/organization.py` (7): `create_region`, `delete_region`, `list_regions` (+4)
   - `netcontrol/routes/device_model.py` (6): `attach_device_data`, `delete_component_template`, `get_component_template` (+3)
-  - `netcontrol/routes/geolocation.py` (6): `_readable_sites`, `_require_site`, `create_geo_site_api` (+3)
-  - (+11 files)
-- Routes (43): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+37)
-- Requested by (27): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+21)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_geolocation.py`, `tests/test_network_objects_db.py`, `tests/test_object_scope_features.py`, `tests/test_organization.py` (+23)
+  - (+14 files)
+- Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
+- Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_geolocation.py` (+29)
 
 ## `git_sources`
 

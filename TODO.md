@@ -959,11 +959,29 @@ not queued (each needs a choice first).
   Left: per-interface rules stay plain thresholds (levels, reset, duration and the
   Test are refused for them); the Test replays raw samples only (48 hours), not the
   hourly rollups.
-- [ ] **MP-37 [M]: Compound conditions and wider scope** - needs MP-36. A
+- [x] **MP-37 [M]: Compound conditions and wider scope** - needs MP-36. A
   rule cannot combine metrics and is scoped to one host or group. **Finish:**
   AND / OR groups of conditions in one rule, scope by site, tag or device
   type as well, and an active schedule (hours and days) per rule, in the API
   and the rule editor.
+  *Done 2026-12-13: a rule's `conditions` (JSON: groups of comparisons on other
+  whole-host metrics, each group and the whole joined by all / any, an unread
+  metric unknown so it neither fires nor resolves), `site_id`, `tag_id` and
+  `device_type` narrowing host and group (resolved to host ids once per poll
+  cycle), and an active schedule (weekday mask, HH:MM hours across midnight,
+  IANA time zone; outside it the rule is paused, open alerts stay), in the poll,
+  the API, the Test replay and the rule editor and card; migration 0203. Files:
+  netcontrol/alert_rule_conditions.py, netcontrol/routes/monitoring.py,
+  routes/db/monitoring.py, routes/database.py,
+  routes/migrations/0203_alert_rule_compound_scope_schedule.py,
+  tests/test_alert_lifecycle.py, tests/test_monitoring_api.py, frontend
+  src/api/monitoring.ts, src/pages/Monitoring/RulesTab.tsx, RuleExtraFields.tsx,
+  ruleConditions.ts, ruleConditions.test.ts, RulesTab.test.tsx,
+  docs/monitoring.md, docs/api-reference.md, agent-index/backend/monitoring.md,
+  CHANGELOG.md.*
+  Left: a compound rule has no reset level; conditions compare whole-host
+  metrics only (no per-interface rule takes them); the alert detail page does
+  not yet show a rule's extra conditions, scope or schedule.
 - [ ] **MP-38 [M]: Escalation chains and repeats** - needs MP-17 and MP-28.
   Escalation is one severity bump; the hook fires on a new row only.
   **Finish:** a policy of steps (notify these channels, after N minutes

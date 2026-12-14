@@ -98,7 +98,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `geo_floor_plans`: created in base schema, 0190_geo_floor_plans; used by db/geolocation
 - `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geo_aps, db/geolocation, db/object_scope, db/organization
 - `geo_placements`: created in base schema, 0020_add_geolocation_tables; used by db/geolocation, db/object_scope, db/organization
-- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/ipam_model, db/network_objects, db/organization, db/virtualization
+- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/ipam_model, db/monitoring, db/network_objects, db/organization, db/virtualization
 - `git_sources`: created in 0093_add_git_sources; used by db/git_sources
 - `graph_template_items`: created in base schema; used by db/graphs
 - `graph_templates`: created in base schema; used by db/graphs
@@ -257,8 +257,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `synthetic_probe_results`: created in base schema, 0155_probes_and_services; used by db/synthetic_probes
 - `synthetic_probes`: created in base schema, 0155_probes_and_services; used by db/monitoring, db/services, db/synthetic_probes
 - `syslog_alert_rules`: created in 0119_add_syslog_alert_rules; used by db/syslog_rules
-- `tag_assignments`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
-- `tags`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields
+- `tag_assignments`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring
+- `tags`: created in 0083_add_custom_fields_and_tags; used by db/custom_fields, db/monitoring
 - `templates`: created in base schema; used by db/git_sources, db/playbooks
 - `tenant_groups`: created in 0098_add_regions_and_tenancy; used by db/organization
 - `tenants`: created in 0098_add_regions_and_tenancy; used by db/circuits, db/dcim, db/dcim_cables, db/device_model, db/geolocation, db/ipam, db/ipam_model, db/network_objects, db/organization, db/routing, db/virtualization

@@ -79,6 +79,8 @@ __all__ = [
     "create_alert_rule",
     "get_alert_rules",
     "get_alert_rule",
+    "alert_rule_scope_hosts",
+    "alert_rule_narrowed",
     "update_alert_rule",
     "delete_alert_rule",
     "get_alert_rule_holds",
@@ -1586,11 +1588,21 @@ async def create_alert_rule(
     critical_value: float | None = None,
     reset_value: float | None = None,
     duration_minutes: int = 0,
+    conditions: str = "",
+    site_id: int | None = None,
+    tag_id: int | None = None,
+    device_type: str = "",
+    schedule_days: int = 0,
+    schedule_start: str = "",
+    schedule_end: str = "",
+    schedule_time_zone: str = "",
 ) -> int:
     """``interface_scope`` / ``interface_match``: which interfaces a rule on
     a per-interface metric evaluates (``netcontrol.interface_rules``); ''
-    for a whole-host metric. ``critical_value``, ``reset_value`` and
-    ``duration_minutes``: ``netcontrol.alert_rule_conditions``."""
+    for a whole-host metric. ``critical_value``, ``reset_value``,
+    ``duration_minutes``, ``conditions`` (JSON text) and the schedule:
+    ``netcontrol.alert_rule_conditions``. ``site_id``, ``tag_id`` and
+    ``device_type`` narrow the hosts it covers (``alert_rule_scope_hosts``)."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -1599,8 +1611,11 @@ async def create_alert_rule(
                 consecutive, cooldown_minutes, escalate_after_minutes, escalate_to,
                 host_id, group_id, channel_ids, interface_scope, interface_match,
                 critical_value, reset_value, duration_minutes,
+                conditions, site_id, tag_id, device_type,
+                schedule_days, schedule_start, schedule_end, schedule_time_zone,
                 created_by, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?,
                        datetime('now'), datetime('now'))""",
             (
                 name,
@@ -1622,6 +1637,14 @@ async def create_alert_rule(
                 critical_value,
                 reset_value,
                 duration_minutes,
+                conditions,
+                site_id,
+                tag_id,
+                device_type,
+                schedule_days,
+                schedule_start,
+                schedule_end,
+                schedule_time_zone,
                 created_by,
             ),
         )
@@ -1631,19 +1654,87 @@ async def create_alert_rule(
         await db.close()
 
 
-async def get_alert_rules(enabled_only: bool = False) -> list[dict]:
+# A rule row with the names of its scope: host, group, site and tag.
+_ALERT_RULE_SELECT = """SELECT r.*, h.hostname, h.ip_address, g.name as group_name,
+                               s.name as site_name, t.name as tag_name
+                        FROM alert_rules r
+                        LEFT JOIN hosts h ON h.id = r.host_id
+                        LEFT JOIN inventory_groups g ON g.id = r.group_id
+                        LEFT JOIN geo_sites s ON s.id = r.site_id
+                        LEFT JOIN tags t ON t.id = r.tag_id"""
+
+
+def _alert_rule_row(row: dict) -> dict:
+    """A stored rule with its compound conditions parsed (None for none)."""
+    raw = row.get("conditions")
+    parsed = None
+    if raw:
+        try:
+            parsed = json.loads(str(raw))
+        except ValueError:
+            parsed = None
+    row["conditions"] = parsed if isinstance(parsed, dict) and parsed.get("groups") else None
+    return row
+
+
+def alert_rule_narrowed(rule: dict) -> bool:
+    """Whether a rule's scope names a site, tag or device type."""
+    return bool(rule.get("site_id") or rule.get("tag_id") or rule.get("device_type"))
+
+
+async def _scope_hosts(db, site_id: Any, tag_id: Any, device_type: Any) -> list[int]:
+    where: list[str] = []
+    params: list[Any] = []
+    if site_id:
+        where.append("h.site_id = ?")
+        params.append(int(site_id))
+    if device_type:
+        where.append("h.device_type = ?")
+        params.append(str(device_type))
+    if tag_id:
+        where.append(
+            "EXISTS (SELECT 1 FROM tag_assignments ta WHERE ta.tag_id = ? "
+            "AND ta.object_type = 'host' AND ta.object_key = CAST(h.id AS TEXT))"
+        )
+        params.append(int(tag_id))
+    if not where:
+        return []
+    cursor = await db.execute(f"SELECT h.id FROM hosts h WHERE {' AND '.join(where)}", tuple(params))  # nosec B608 - fixed clauses, values bound
+    return [int(r["id"]) for r in rows_to_list(await cursor.fetchall())]
+
+
+async def alert_rule_scope_hosts(site_id: Any = None, tag_id: Any = None, device_type: Any = None) -> set[int] | None:
+    """The ids of the hosts at ``site_id``, carrying ``tag_id`` and of
+    ``device_type`` (each when set); None when none is set (any host)."""
+    if not (site_id or tag_id or device_type):
+        return None
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        return set(await _scope_hosts(db, site_id, tag_id, device_type))
+    finally:
+        await db.close()
+
+
+async def get_alert_rules(enabled_only: bool = False, *, with_scope_hosts: bool | None = None) -> list[dict]:
+    """Every rule (``enabled_only``: the enabled ones). ``with_scope_hosts``
+    (default: with ``enabled_only``, the poll's read): a rule scoped by
+    site, tag or device type carries ``scope_host_ids``, the set of hosts
+    it covers now; read once per poll cycle."""
     db = await _dbcore.get_db(read_only=True)
     try:
         where = "WHERE r.enabled = 1" if enabled_only else ""
-        cursor = await db.execute(
-            f"""SELECT r.*, h.hostname, h.ip_address, g.name as group_name
-                FROM alert_rules r
-                LEFT JOIN hosts h ON h.id = r.host_id
-                LEFT JOIN inventory_groups g ON g.id = r.group_id
-                {where}
-                ORDER BY r.created_at DESC""",
-        )
-        return rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(f"{_ALERT_RULE_SELECT} {where} ORDER BY r.created_at DESC")  # nosec B608 - fixed text
+        rules = [_alert_rule_row(r) for r in rows_to_list(await cursor.fetchall())]
+        if enabled_only if with_scope_hosts is None else with_scope_hosts:
+            resolved: dict[tuple, set[int]] = {}
+            for rule in rules:
+                if not alert_rule_narrowed(rule):
+                    continue
+                key = (rule.get("site_id"), rule.get("tag_id"), rule.get("device_type"))
+                if key not in resolved:
+                    resolved[key] = set(await _scope_hosts(db, *key))
+                rule["scope_host_ids"] = resolved[key]
+        return rules
     finally:
         await db.close()
 
@@ -1651,15 +1742,9 @@ async def get_alert_rules(enabled_only: bool = False) -> list[dict]:
 async def get_alert_rule(rule_id: int) -> dict | None:
     db = await _dbcore.get_db(read_only=True)
     try:
-        cursor = await db.execute(
-            """SELECT r.*, h.hostname, h.ip_address, g.name as group_name
-               FROM alert_rules r
-               LEFT JOIN hosts h ON h.id = r.host_id
-               LEFT JOIN inventory_groups g ON g.id = r.group_id
-               WHERE r.id = ?""",
-            (rule_id,),
-        )
-        return row_to_dict(await cursor.fetchone())
+        cursor = await db.execute(f"{_ALERT_RULE_SELECT} WHERE r.id = ?", (rule_id,))  # nosec B608 - fixed text
+        row = row_to_dict(await cursor.fetchone())
+        return _alert_rule_row(row) if row is not None else None
     finally:
         await db.close()
 
@@ -1686,6 +1771,14 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
         "critical_value",
         "reset_value",
         "duration_minutes",
+        "conditions",
+        "site_id",
+        "tag_id",
+        "device_type",
+        "schedule_days",
+        "schedule_start",
+        "schedule_end",
+        "schedule_time_zone",
     }
     updates = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:
