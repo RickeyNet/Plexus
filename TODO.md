@@ -196,7 +196,7 @@ MP-51, MP-09, MP-52 to MP-54, MP-06, MP-55, MP-56, MP-11; user interface
 MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65. MP-66 and MP-67 are
 not queued (each needs a choice first).
 
-- [ ] **MP-01 [M]: Baseline rules in the UI and the band on charts** -
+- [x] **MP-01 [M]: Baseline rules in the UI and the band on charts** -
   `/api/baseline-rules` and `/api/baselines/{host_id}/{metric}/chart` exist
   and the poll raises baseline deviation alerts, but no frontend file calls
   them and no user guide names them: a rule can be made only through the API
@@ -206,6 +206,26 @@ not queued (each needs a choice first).
   "normal for this hour" next to the value; built but unreachable is lost.*
   Extends: **Interface alert follow-ups (2026-11-30)** (no per-interface
   baseline either).
+  *Done 2026-12-14: Configure > Rules has Kind Baseline rules (list, create,
+  edit, enable / disable, delete, open alerts by `baseline_<metric>`); the
+  chart route returns the band of the covering rule per hour of the week
+  (`bands`, as the alert reads it); the device Overview's CPU, memory,
+  response time and packet loss charts and a baseline alert's chart shade
+  it with a caption; rule fields are validated and a `PUT` can clear the
+  scope; user guide "Baseline rules". Left: a disabled or deleted rule
+  leaves its alerts open (`agent-index/known-issues.md`); no per-interface
+  baseline. Files: netcontrol/routes/baseline_alerting.py,
+  tests/test_baseline_chart.py, netcontrol/static/frontend/src/api/baselines.ts,
+  src/lib/baselineBand.ts, src/lib/baselineBand.test.ts,
+  src/lib/useBaselineBand.ts, src/lib/echart.tsx,
+  src/pages/Monitoring/BaselineRulesTab.tsx, BaselineRulesTab.test.tsx,
+  baselineRules.ts, baselineRules.test.ts, RuleSettingsFields.tsx,
+  ConfigureRulesTab.tsx, configureTabs.ts, ConfigureTab.test.tsx,
+  AlertDetail.tsx, AlertDetail.test.tsx, alertDetailParts.ts,
+  alertDetailParts.test.ts, src/pages/DeviceDetail/DeviceDetail.tsx,
+  DeviceDetail.test.tsx, docs/monitoring.md, CHANGELOG.md,
+  agent-index/frontend/monitoring-ux.md, agent-index/known-issues.md,
+  .claude/skills/verify-plexus/features/monitoring-tabs.md.*
 - [x] **MP-02 [M]: Alerts carry the exact link to what they are about** -
   left by MC-06, MC-08, MC-11, MC-12: a certificate reason (`reasonLink`,
   `lib/healthReason.ts`) opens `hardware#certificates`, not the

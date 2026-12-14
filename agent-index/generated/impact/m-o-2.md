@@ -98,9 +98,9 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
 - Callers (4):
   - `netcontrol/routes/baseline_alerting.py:baseline_reading` uses `get_metric_baseline`
   - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `upsert_metric_baseline`
-  - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart`
+  - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart` ← `api/baselines.ts:useBaselineChart` (used by `lib/useBaselineBand.ts`)
   - `netcontrol/routes/baseline_alerting.py:get_baselines` uses `get_baselines_for_host` · `GET /api/baselines`
-- Candidate tests: `tests/test_baseline_learning.py`, `tests/test_alert_lifecycle.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_baseline_learning.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_chart.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
 
 ## `metric_rollups`
 

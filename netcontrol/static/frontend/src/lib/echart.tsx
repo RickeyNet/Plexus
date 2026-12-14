@@ -25,6 +25,17 @@ export interface ChartThreshold {
   label?: string;
 }
 
+/**
+ * A shaded range of values over a span of time: the normal band learned
+ * for a metric (`lib/baselineBand.ts`). Times are epoch ms.
+ */
+export interface ChartBand {
+  start: number;
+  end: number;
+  lower: number;
+  upper: number;
+}
+
 export interface ChartAnnotation {
   timestamp: string;
   category?: string;
@@ -45,6 +56,8 @@ interface TimeSeriesChartProps {
   height?: number | string;
   annotations?: ChartAnnotation[];
   threshold?: ChartThreshold;
+  /** Shaded value ranges drawn behind the first series (a learned normal band). */
+  band?: readonly ChartBand[];
   /**
    * Formats the value axis ticks and the tooltip values ("1.2 GB"), in place
    * of the bps/number formatting and `unit`. Pass a stable (module-level)
@@ -64,6 +77,8 @@ const DEFAULT_HEIGHT = 240;
 const TEXT_COLOR = 'var(--text)';
 const AXIS_COLOR = 'var(--text-muted)';
 const SPLIT_COLOR = 'var(--border)';
+// The learned normal band (`band`).
+const BAND_COLOR = 'var(--success)';
 
 export function TimeSeriesChart({
   series,
@@ -75,6 +90,7 @@ export function TimeSeriesChart({
   height = DEFAULT_HEIGHT,
   annotations,
   threshold,
+  band,
   valueFormatter: formatAxisValue,
 }: TimeSeriesChartProps) {
   const ref = useRef<HTMLDivElement>(null);
@@ -193,13 +209,24 @@ export function TimeSeriesChart({
             i === 0 && markLineData.length
               ? { silent: true, symbol: 'none', data: markLineData }
               : undefined,
+          markArea:
+            i === 0 && band?.length
+              ? {
+                  silent: true,
+                  itemStyle: { color: BAND_COLOR, opacity: 0.15 },
+                  data: band.map((b) => [
+                    { xAxis: b.start, yAxis: b.lower },
+                    { xAxis: b.end, yAxis: b.upper },
+                  ]),
+                }
+              : undefined,
         })),
       }),
       // Fully replace: series/legend count varies with input, so a merge
       // would leave stale series/legend entries behind.
       { notMerge: true },
     );
-  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, formatAxisValue, theme]);
+  }, [chartRef, series, area, yAxisName, unit, yMin, yMax, annotations, threshold, band, formatAxisValue, theme]);
 
   return <div ref={ref} style={{ width: '100%', height }} />;
 }

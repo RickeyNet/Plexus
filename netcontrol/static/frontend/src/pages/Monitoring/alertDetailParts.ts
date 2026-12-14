@@ -8,6 +8,8 @@ import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
 import { sampleValue } from '@/pages/Dashboard/helpers';
 
+import { baselineMetricOfAlert } from './baselineRules';
+
 /**
  * The stored sample (``metric_samples``, written per poll by
  * ``metrics_engine.emit_metric_samples_from_poll``) of an alert metric
@@ -27,10 +29,13 @@ const SAMPLE_METRICS: Record<string, string> = {
   host_unreachable: 'packet_loss_pct',
 };
 
-/** The time series to chart for an alert's value; null with no host (nothing sampled). */
+/**
+ * The time series to chart for an alert's value; null with no host (nothing
+ * sampled). A baseline deviation alert (`baseline_<metric>`) charts its metric.
+ */
 export function alertSampleMetric(alert: Pick<MonitoringAlert, 'host_id' | 'metric'>): string | null {
   if (alert.host_id == null || !alert.metric) return null;
-  return SAMPLE_METRICS[alert.metric] ?? alert.metric;
+  return SAMPLE_METRICS[alert.metric] ?? baselineMetricOfAlert(alert.metric) ?? alert.metric;
 }
 
 /** The ranges ``GET /api/metrics/query`` takes, shortest first, with their length in hours. */

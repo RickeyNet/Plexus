@@ -32,6 +32,7 @@ import {
 import { lazyNamed } from '@/lib/lazyNamed';
 import { utilizationTone } from '@/lib/severity';
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
+import { useBaselineBand } from '@/lib/useBaselineBand';
 import { useTimeRange } from '@/lib/timeRange-context';
 import { useParamFilter } from '@/lib/useLinkedParam';
 import { usePathTab } from '@/lib/usePathTab';
@@ -274,7 +275,7 @@ function DevicePage() {
                 pl={pl}
               />
             ) : (
-              <OverviewTab cpu={cpu} mem={mem} rt={rt} pl={pl} focus={focusCharted ? focusMetric : null} />
+              <OverviewTab hostId={hostId} cpu={cpu} mem={mem} rt={rt} pl={pl} focus={focusCharted ? focusMetric : null} />
             )}
             <PollHistory hostId={hostId} />
             </div>
@@ -405,12 +406,14 @@ function IpamContext({
 }
 
 function OverviewTab({
+  hostId,
   cpu,
   mem,
   rt,
   pl,
   focus,
 }: {
+  hostId: number;
   cpu: MetricQuery;
   mem: MetricQuery;
   rt: MetricQuery;
@@ -422,6 +425,11 @@ function OverviewTab({
   const memSeries = useMemo(() => extractSeries(mem.data, 'Memory %'), [mem.data]);
   const rtSeries = useMemo(() => extractSeries(rt.data, 'Response Time'), [rt.data]);
   const plSeries = useMemo(() => extractSeries(pl.data, 'Packet Loss'), [pl.data]);
+  // The range learned as normal for each hour, shaded behind each line.
+  const cpuBand = useBaselineBand(hostId, 'cpu_percent', cpuSeries);
+  const memBand = useBaselineBand(hostId, 'memory_percent', memSeries);
+  const rtBand = useBaselineBand(hostId, 'response_time_ms', rtSeries);
+  const plBand = useBaselineBand(hostId, 'packet_loss_pct', plSeries);
 
   return (
     <div
@@ -432,16 +440,20 @@ function OverviewTab({
       }}
     >
       <ChartCard title="CPU %" query={cpu} series={cpuSeries} focused={focus === 'cpu_percent'}>
-        <TimeSeriesChart series={cpuSeries} area yAxisName="%" yMin={0} yMax={100} />
+        <TimeSeriesChart series={cpuSeries} area yAxisName="%" yMin={0} yMax={100} band={cpuBand.band} />
+        <BandCaption text={cpuBand.caption} />
       </ChartCard>
       <ChartCard title="Memory %" query={mem} series={memSeries} focused={focus === 'memory_percent'}>
-        <TimeSeriesChart series={memSeries} area yAxisName="%" yMin={0} yMax={100} />
+        <TimeSeriesChart series={memSeries} area yAxisName="%" yMin={0} yMax={100} band={memBand.band} />
+        <BandCaption text={memBand.caption} />
       </ChartCard>
       <ChartCard title="Response Time (ms)" query={rt} series={rtSeries}>
-        <TimeSeriesChart series={rtSeries} area yAxisName="ms" />
+        <TimeSeriesChart series={rtSeries} area yAxisName="ms" band={rtBand.band} />
+        <BandCaption text={rtBand.caption} />
       </ChartCard>
       <ChartCard title="Packet Loss (%)" query={pl} series={plSeries}>
-        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} />
+        <TimeSeriesChart series={plSeries} area yAxisName="%" yMin={0} band={plBand.band} />
+        <BandCaption text={plBand.caption} />
       </ChartCard>
     </div>
   );
@@ -591,6 +603,16 @@ function ChartCard({
       </div>
       {body}
     </div>
+  );
+}
+
+/** Under a chart that shades the learned normal range: what the shading is (`baselineBandCaption`). */
+function BandCaption({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <p className="text-muted" style={{ fontSize: 'var(--text-xs)', margin: 'var(--space-1) 0 0' }}>
+      {text}
+    </p>
   );
 }
 

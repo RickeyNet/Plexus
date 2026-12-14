@@ -1904,13 +1904,16 @@ where its content went.
 
 **Configure** has five sub-tabs. **Rules** (`/monitoring/configure`) lists
 everything that raises an alert, one section per kind: **Metric rules**
-(the alert rules on polled values, below), **Syslog rules** with the
+(the alert rules on polled values, below), **Baseline rules** (a polled
+value against what is normal for its hour, see
+[Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules)), **Syslog rules** with the
 messages received ([Syslog rules](syslog-rules.md)), **Trap rules**
 ([SNMP traps](snmp-traps.md)) and **Vendor alert feeds**. The **Kind**
-filter keeps one (`?kind=metric`, `syslog`, `trap` or `feed`). Each rule
+filter keeps one (`?kind=metric`, `baseline`, `syslog`, `trap` or `feed`). Each rule
 shows how many unacknowledged alerts it raised (**N open**), a link to
-**Alerts** filtered to them: an alert rule by `?rule=<id>`, a syslog or
-trap rule by its alert metric (`?metric=syslog_<key>`, `trap_<key>`); the
+**Alerts** filtered to them: an alert rule by `?rule=<id>`, a baseline,
+syslog or trap rule by its alert metric (`?metric=baseline_<metric>`,
+`syslog_<key>`, `trap_<key>`); the
 list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
 target scoped to one device names it as a link to its device page.
 **Suppressions**, **SLA Targets** and **OID Profiles** follow; **Graphs**
@@ -2117,7 +2120,9 @@ or who resolved it. Click the metric, or **Details**, to open the alert's page.
   and the stored samples of the metric on the device from an hour before it
   was raised until now (the shortest of 6 hours, 24 hours, 7 or 30 days that
   covers it), with the threshold as a line and the moments raised,
-  acknowledged and cleared marked. A host down alert shows the ping loss. An
+  acknowledged and cleared marked. A host down alert shows the ping loss. A
+  baseline deviation alert charts its metric (`baseline_cpu_percent`: CPU
+  %) with the range learned as normal for each hour shaded behind it. An
   alert with no device, or a metric with no stored samples, says so.
 - **Timeline**: raised; each notice the
   [notification channels](alert-notification-channels.md) sent, on which
@@ -2430,6 +2435,59 @@ group or a device for the rest.
   the condition gone (with a reset level: back past it). Disabling or deleting a rule resolves its alerts at
   once (`auto-resolved (rule removed)`); a rule whose scope no longer covers
   a host resolves that host's alert at the host's next poll.
+
+### Baseline rules (Configure > Rules, Kind Baseline rules)
+
+A metric rule alerts past a fixed number. A **baseline rule** alerts when a
+polled value is unusual for its time: CPU at 70% may be normal at 02:00
+during backups and unusual at 14:00. Plexus learns, for each device the
+rule covers, the usual value and its spread for each hour of the week
+(UTC), and alerts when a poll reads outside that range.
+
+**+ New Baseline Rule** (users who may change monitoring) asks:
+
+- **Name**, and an optional **Description**.
+- **Metric**: a value each poll stores, picked from the list (CPU %,
+  Memory %, Response time, Packet loss, Route count, Interfaces up or down,
+  VPN tunnels up or down) or typed (`cpu_percent`).
+- **Severity** of its alerts (Info, Warning, Critical).
+- **Standard deviations** (default 2, above 0 up to 10): how wide the normal
+  range is, either side of the usual value. A wider range raises fewer
+  alerts.
+- **Learn from (days)** (default 14, 1 to 90): the window the range is
+  learned from. Rollups are kept 30 days, so a longer window learns from
+  those 30.
+- **Samples an hour needs** (default 100): an hour whose baseline has fewer
+  samples behind it is not read, so a new device does not alert while
+  Plexus is still learning it.
+- **Cooldown (min)** (default 30, 0 to 10080): an alert that resolved less
+  than this long ago and comes back opens again without a new notice.
+- **Scope**: an inventory group or one device (the device wins); blank
+  covers every device.
+- **Enabled**.
+
+The table lists each rule with its metric, its range (**±2 standard
+deviations**), its learning window and sample minimum, its open alerts
+(a link to **Alerts** `?metric=baseline_<metric>`; two rules on one metric
+share the count), severity and cooldown, with **Edit**, **Disable** /
+**Enable** and **Delete**. Baselines are recomputed every 6 hours for the
+metrics of the enabled rules. How the alert is raised and resolved:
+[Alerts](#alerts) (baseline deviation).
+
+**The range on charts.** The device page's **Overview** shades the range
+learned as normal for each hour behind its CPU %, Memory %, Response Time
+and Packet Loss charts, and the alert page shades it behind a baseline
+deviation alert's chart. The range is the one the alert reads: the
+weekday's own baseline for that hour when it has enough samples, else the
+baseline of that hour on any day, widened by the **Standard deviations** of
+the enabled rule that covers the device (its own rule first, then its
+group's, then one for every device; 2 when no rule covers it). A line under
+the chart says how wide the shading is and which rule it comes from. An
+hour with no baseline is not shaded, and a chart over a metric with no
+baseline has no shading.
+
+Deleting or disabling a baseline rule leaves its open alerts open until
+they are resolved by hand.
 
 ### Critical interfaces and per-interface rules
 
@@ -2936,7 +2994,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 
 | Tab | Shows |
 |---|---|
-| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory |
+| **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory |
 | **Interfaces** | Every interface with status, speed, in, out and utilization, traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error and discard counts with their trend chart and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
 | **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
 | **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
@@ -3105,6 +3163,9 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
+| `GET/POST /api/baseline-rules`, `GET/PUT/DELETE /api/baseline-rules/{id}` | [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules). `name` and `metric_name` 1 to 100 characters, `sensitivity` above 0 up to 10, `min_samples` 1 to 100000, `learning_days` 1 to 90, `cooldown_minutes` 0 to 10080, `severity` `info`, `warning` or `critical` (`422` outside). A `PUT` changes the fields it names; `host_id` or `group_id` null widens the scope |
+| `GET /api/baselines?host_id=&metric=`, `POST /api/baselines/compute?host_id=&metric=&learning_days=` | The learned baselines of a host; recompute one host and metric now |
+| `GET /api/baselines/{host_id}/{metric}/chart` | The normal range of a host's metric for its chart: `{host_id, metric, sensitivity, min_samples, rule, hours, bands}`. `rule` (`{id, name}` or null) is the enabled rule covering the host whose `sensitivity` and `min_samples` are used (2 and 10 with none); `bands` has 168 entries, index `day_of_week * 24 + hour` (UTC, Monday 0), each `{avg, stddev, lower, upper, sample_count, any_day}` or null; `hours` the 24 any-day baselines |
 | `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |

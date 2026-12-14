@@ -72,6 +72,35 @@ export function RuleThresholdFields({ formId, form, onChange }: { formId: string
   );
 }
 
+// The scope of a rule: one device, or an inventory group (blank: every
+// device). Ids as the select values (strings, '' for none).
+export function RuleScopeFields({ formId, form, onChange }: {
+  formId: string;
+  form: { host_id: string; group_id: string };
+  onChange: (patch: { host_id?: string; group_id?: string }) => void;
+}) {
+  const groups = useInventoryGroupsFull(true);
+  const hosts = useHostOptions();
+  return (
+    <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+      <div className="form-group" style={{ flex: '1 1 12rem' }}>
+        <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>
+        <select id={`${formId}-scope-group`} className="form-select" value={form.group_id} onChange={(e) => onChange({ group_id: e.target.value })}>
+          <option value="">All Groups</option>
+          {(groups.data ?? []).map((g) => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
+        </select>
+      </div>
+      <div className="form-group" style={{ flex: '1 1 12rem' }}>
+        <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
+        <select id={`${formId}-scope-host`} className="form-select" value={form.host_id} onChange={(e) => onChange({ host_id: e.target.value })}>
+          <option value="">All Devices</option>
+          {(hosts.data ?? []).map((h) => <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 // The scope (one device, or an inventory group) and the notification
 // channels of a syslog or trap rule, built-in or custom.
 export function RuleRoutingFields({ formId, form, onChange }: {
@@ -79,28 +108,11 @@ export function RuleRoutingFields({ formId, form, onChange }: {
   form: RuleRoutingForm;
   onChange: (patch: Partial<RuleRoutingForm>) => void;
 }) {
-  const groups = useInventoryGroupsFull(true);
-  const hosts = useHostOptions();
   // Not live: only the channel names are shown.
   const channels = useNotificationChannels(true, false).data?.channels ?? [];
   return (
     <>
-      <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-        <div className="form-group" style={{ flex: '1 1 12rem' }}>
-          <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>
-          <select id={`${formId}-scope-group`} className="form-select" value={form.group_id} onChange={(e) => onChange({ group_id: e.target.value })}>
-            <option value="">All Groups</option>
-            {(groups.data ?? []).map((g) => <option key={g.id} value={g.id}>{groupLabel(g)}</option>)}
-          </select>
-        </div>
-        <div className="form-group" style={{ flex: '1 1 12rem' }}>
-          <label className="form-label" htmlFor={`${formId}-scope-host`}>Scope: Device (overrides group)</label>
-          <select id={`${formId}-scope-host`} className="form-select" value={form.host_id} onChange={(e) => onChange({ host_id: e.target.value })}>
-            <option value="">All Devices</option>
-            {(hosts.data ?? []).map((h) => <option key={h.id} value={h.id}>{h.hostname} ({h.ip_address})</option>)}
-          </select>
-        </div>
-      </div>
+      <RuleScopeFields formId={formId} form={form} onChange={onChange} />
       <div className="form-group">
         <span className="form-label" id={`${formId}-channels`}>Notification Channels</span>
         {channels.length === 0 ? (
@@ -193,7 +205,7 @@ export function BuiltinRoutingModal({ rule, onClose, onSave }: {
 }
 
 // Under a rule's name in the tables: its scope and channel count, when it has them.
-export function RuleScopeNote({ rule }: { rule: SyslogRule }) {
+export function RuleScopeNote({ rule }: { rule: Pick<SyslogRule, 'host_id' | 'group_id' | 'channel_ids'> }) {
   const groups = useInventoryGroupsFull(true);
   const hosts = useHostOptions();
   const channels = rule.channel_ids?.length ?? 0;

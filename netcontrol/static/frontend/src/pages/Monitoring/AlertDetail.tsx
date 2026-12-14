@@ -34,6 +34,7 @@ import { PageHeader } from '@/components/PageHeader';
 import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart, type ChartAnnotation } from '@/lib/echart';
+import { useBaselineBand } from '@/lib/useBaselineBand';
 import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
 import { canWriteFeature } from '@/lib/tabGating';
@@ -42,6 +43,7 @@ import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrel
 import { AlertLifecyclePanel } from './AlertLifecyclePanel';
 import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
+import { baselineMetricOfAlert } from './baselineRules';
 import {
   ROUTE_CHURN,
   alertCheckLink,
@@ -277,13 +279,17 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
  * The measured value against the threshold over time: the stored samples of
  * the alert's metric on its device (``alertSampleMetric``) from an hour
  * before it was raised, the threshold as a line, and raised, acknowledged
- * and cleared marked. An alert with no device or no stored samples says so.
+ * and cleared marked; a baseline deviation alert shades the range learned
+ * as normal for each hour. An alert with no device or no stored samples
+ * says so.
  */
 function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] }) {
   const metric = alertSampleMetric(alert);
   const range = alertChartRange(alert.created_at);
   const query = useMetricQuery(metric ?? '', alert.host_id, range, metric != null);
   const series = useMemo(() => alertValueSeries(query.data?.data, alert.metric), [query.data, alert.metric]);
+  const baselineMetric = alert.host_id != null ? baselineMetricOfAlert(alert.metric) : null;
+  const normal = useBaselineBand(alert.host_id, baselineMetric, series, baselineMetric != null);
   const annotations = useMemo(() => {
     const marks: ChartAnnotation[] = [];
     if (alert.created_at) marks.push({ timestamp: alert.created_at, category: 'alert', title: 'Raised' });
@@ -310,7 +316,20 @@ function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] })
       ) : series[0].data.length === 0 ? (
         <EmptyState compact message={`No stored ${metric} samples of this device in the last ${range}.`} />
       ) : (
-        <TimeSeriesChart series={series} yAxisName={alert.metric} threshold={threshold} annotations={annotations} />
+        <>
+          <TimeSeriesChart
+            series={series}
+            yAxisName={alert.metric}
+            threshold={threshold}
+            annotations={annotations}
+            band={normal.band}
+          />
+          {normal.caption && (
+            <p className="text-muted" style={{ fontSize: 'var(--text-xs)', margin: 'var(--space-1) 0 0' }}>
+              {normal.caption}
+            </p>
+          )}
+        </>
       )}
     </section>
   );

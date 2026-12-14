@@ -284,3 +284,4 @@ not inventory devices).
   (`netcontrol/routes/monitoring.py`; kinds and keys there).
   Feed rows and Cato findings carry `entity_key`; a certificate reason's
   subject `key`.
+- 2026-12-14 (MP-01): Rules `?kind=baseline`; band: `lib/baselineBand.ts`.

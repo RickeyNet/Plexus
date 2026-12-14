@@ -15,6 +15,8 @@ const state = vi.hoisted(() => ({
   result: null as null | Record<string, unknown>,
   metrics: [] as { metric: string; hostId: number | null; range: string; enabled: boolean }[],
   samples: [] as { sampled_at: string; value: number }[],
+  baseline: [] as { hostId: number | null; metric: string | null; enabled: boolean }[],
+  band: undefined as undefined | Record<string, unknown>,
 }));
 
 // The signed-in user: an administrator unless a test makes them read-only.
@@ -33,12 +35,19 @@ vi.mock('@/api/deviceDetail', () => ({
 }));
 // The chart draws on a canvas in an effect; the mock prints what it was given.
 vi.mock('@/lib/echart', () => ({
-  TimeSeriesChart: ({ series, threshold, annotations }: {
+  TimeSeriesChart: ({ series, threshold, annotations, band }: {
     series: { data: unknown[] }[];
     threshold?: { value: number };
     annotations?: { title?: string }[];
+    band?: { lower: number; upper: number }[];
   }) =>
-    `chart points=${series[0].data.length} threshold=${threshold?.value ?? '-'} marks=${(annotations ?? []).map((a) => a.title).join(',')}`,
+    `chart points=${series[0].data.length} threshold=${threshold?.value ?? '-'} marks=${(annotations ?? []).map((a) => a.title).join(',')}${band?.length ? ` band=${band.map((b) => `${b.lower}-${b.upper}`).join(',')}` : ''}`,
+}));
+vi.mock('@/api/baselines', () => ({
+  useBaselineChart: (hostId: number | null, metric: string | null, enabled = true) => {
+    state.baseline.push({ hostId, metric, enabled });
+    return { data: enabled ? state.band : undefined, isError: false, isPending: !enabled };
+  },
 }));
 
 vi.mock('@/components/DialogProvider-context', () => ({ useDialogs: () => ({ alert: vi.fn(), confirm: vi.fn() }) }));
@@ -146,6 +155,8 @@ beforeEach(() => {
   state.result = ok(DETAIL);
   state.metrics = [];
   state.samples = [];
+  state.baseline = [];
+  state.band = undefined;
   auth.current = { role: 'admin' };
 });
 
@@ -225,6 +236,26 @@ describe('AlertDetail', () => {
     state.samples = [];
     html = render();
     expect(html).toMatch(/No stored cpu_percent samples of this device in the last \w+\./);
+  });
+
+  it('shades the normal range of a baseline deviation alert on its metric chart', () => {
+    state.samples = [
+      { sampled_at: '2026-01-05 09:00:00', value: 40 },
+      { sampled_at: '2026-01-05 09:30:00', value: 92 },
+    ];
+    const hour = { avg: 40, stddev: 5, lower: 30, upper: 50, sample_count: 200, any_day: true };
+    state.band = { sensitivity: 2, min_samples: 10, rule: null, hours: [], bands: Array(168).fill(hour) };
+    state.result = ok({ ...DETAIL, alert: { ...DETAIL.alert, alert_type: 'baseline_deviation', metric: 'baseline_cpu_percent', threshold: null } });
+    const html = render();
+    expect(state.metrics.at(-1)).toMatchObject({ metric: 'cpu_percent', hostId: 7, enabled: true });
+    expect(state.baseline.at(-1)).toEqual({ hostId: 7, metric: 'cpu_percent', enabled: true });
+    expect(html).toContain('band=30-50');
+    expect(html).toContain('Shaded: the normal range learned for each hour, 2 standard deviations either side');
+
+    // Any other alert asks for no band.
+    state.result = ok(DETAIL);
+    expect(render()).not.toContain('band=');
+    expect(state.baseline.at(-1)).toMatchObject({ metric: null, enabled: false });
   });
 
   it('lists its own timeline: raised, notified on which channel, escalated, acknowledged, cleared', () => {

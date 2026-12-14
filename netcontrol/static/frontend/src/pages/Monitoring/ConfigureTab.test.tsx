@@ -1,6 +1,6 @@
 // Monitoring > Configure: five sub-tabs (Rules, Suppressions, SLA Targets,
 // OID Profiles, Graphs), each shown only to a user with its feature; Rules
-// lists the metric, syslog and trap rules and the vendor alert feeds by a
+// lists the metric, baseline, syslog and trap rules and the vendor alert feeds by a
 // Kind filter (`?kind=`); Graphs holds the graph templates, host templates
 // and graph trees as sections. The section bodies are mocked.
 import { prerender } from 'react-dom/static';
@@ -17,6 +17,7 @@ const state = vi.hoisted(() => ({
 vi.mock('@/api/auth', () => ({ useAuthStatus: () => ({ data: state.auth }) }));
 vi.mock('@/components/PageHelp', () => ({ PageHelp: ({ title }: { title: string }) => `help:${title}` }));
 vi.mock('./RulesTab', () => ({ RulesTab: () => 'body:metric-rules' }));
+vi.mock('./BaselineRulesTab', () => ({ BaselineRulesTab: () => 'body:baseline-rules' }));
 vi.mock('./SyslogRulesTab', () => ({ SyslogRulesTab: () => 'body:syslog-rules' }));
 vi.mock('./TrapRulesSection', () => ({ TrapRulesSection: () => 'body:trap-rules' }));
 vi.mock('./AlertFeedsTab', () => ({ AlertFeedsTab: () => 'body:alert-feeds' }));
@@ -75,20 +76,21 @@ describe('Configure sub-tabs and their gates', () => {
     // Without graph-templates: Graphs is not opened.
     state.auth = { role: 'user', feature_access: ['monitoring'] };
     const graphs = await renderAt('/monitoring/configure/graphs');
-    expect(bodies(graphs)).toEqual(['metric-rules', 'syslog-rules', 'trap-rules', 'alert-feeds']);
+    expect(bodies(graphs)).toEqual(['metric-rules', 'baseline-rules', 'syslog-rules', 'trap-rules', 'alert-feeds']);
   });
 });
 
 describe('Rules: one list by Kind', () => {
   it('shows every kind, one section each, with no Kind set', async () => {
     const html = await renderAt('/monitoring/configure');
-    expect(bodies(html)).toEqual(['metric-rules', 'syslog-rules', 'trap-rules', 'alert-feeds']);
+    expect(bodies(html)).toEqual(['metric-rules', 'baseline-rules', 'syslog-rules', 'trap-rules', 'alert-feeds']);
     for (const k of RULE_KINDS) expect(html).toContain(`>${k.label}</h3>`);
     expect(html).toContain('<option value="" selected="">All kinds</option>');
   });
 
   it.each([
     ['metric', 'metric-rules'],
+    ['baseline', 'baseline-rules'],
     ['syslog', 'syslog-rules'],
     ['trap', 'trap-rules'],
     ['feed', 'alert-feeds'],
@@ -99,14 +101,14 @@ describe('Rules: one list by Kind', () => {
   });
 
   it('reads an unknown Kind as every kind', async () => {
-    expect(bodies(await renderAt('/monitoring/configure?kind=bogus'))).toHaveLength(4);
+    expect(bodies(await renderAt('/monitoring/configure?kind=bogus'))).toHaveLength(5);
     expect(parseRuleKind('bogus')).toBeNull();
     expect(parseRuleKind(null)).toBeNull();
     expect(parseRuleKind('trap')).toBe('trap');
   });
 
   it('filters by Kind', () => {
-    expect(RULE_KINDS.filter((k) => showsRuleKind(null, k.key)).map((k) => k.key)).toEqual(['metric', 'syslog', 'trap', 'feed']);
+    expect(RULE_KINDS.filter((k) => showsRuleKind(null, k.key)).map((k) => k.key)).toEqual(['metric', 'baseline', 'syslog', 'trap', 'feed']);
     expect(RULE_KINDS.filter((k) => showsRuleKind('syslog', k.key)).map((k) => k.key)).toEqual(['syslog']);
     expect(ruleKindPath('trap')).toBe('/monitoring/configure?kind=trap');
   });

@@ -11,5 +11,6 @@ Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tes
 | [jobs-and-config.md](jobs-and-config.md) | Jobs, playbooks, drivers, templates, config backups and drift, deployments, upgrades, compliance, lab | 9.6 |
 | [monitoring.md](monitoring.md) | Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards | 12.5 |
 | [inventory-and-topology.md](inventory-and-topology.md) | Inventory, devices, hosts, hardware, IPAM, DHCP, topology, custom fields, objects | 7.9 |
-| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 6.4 |
-| [frontend.md](frontend.md) | Frontend tests (vitest), next to their sources | 15.1 |
+| [platform.md](platform.md) | Database layer, app, wiki, tooling and test helpers | 6.5 |
+| [frontend-1.md](frontend-1.md) | Frontend tests (vitest), next to their sources (part 1 of 2) | 14.6 |
+| [frontend-2.md](frontend-2.md) | Frontend tests (vitest), next to their sources (part 2 of 2) | 1.1 |

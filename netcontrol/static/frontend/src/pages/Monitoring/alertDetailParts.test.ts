@@ -41,6 +41,11 @@ describe('alertSampleMetric', () => {
     expect(alertSampleMetric({ host_id: 7, metric: 'host_down' })).toBe('packet_loss_pct');
   });
 
+  it('charts the measured metric of a baseline deviation alert', () => {
+    expect(alertSampleMetric({ host_id: 7, metric: 'baseline_cpu_percent' })).toBe('cpu_percent');
+    expect(alertSampleMetric({ host_id: 7, metric: 'baseline_response_time_ms' })).toBe('response_time_ms');
+  });
+
   it('has nothing to chart with no device', () => {
     expect(alertSampleMetric({ host_id: null, metric: 'probe_down' })).toBeNull();
     expect(alertSampleMetric({ host_id: 7, metric: '' })).toBeNull();

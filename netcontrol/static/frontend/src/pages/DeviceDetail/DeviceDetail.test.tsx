@@ -10,6 +10,13 @@ import { DeviceDetail } from './DeviceDetail';
 
 const empty = { data: undefined, isLoading: false, isError: false };
 
+// The CPU samples and the learned normal band a test gives the Overview charts.
+const overview = vi.hoisted(() => ({
+  cpu: undefined as undefined | { data: { sampled_at: string; value: number }[] },
+  band: undefined as undefined | Record<string, unknown>,
+  asked: [] as (string | null)[],
+}));
+
 // <Navigate> moves in an effect, which a server render never runs; the mock
 // prints where it would go instead.
 vi.mock('react-router', async (importOriginal) => {
@@ -29,12 +36,18 @@ vi.mock('@/api/deviceDetail', () => ({
   useHostHealth: () => ({ ...empty, data: { host_id: 5, state: 'ok', reasons: [], alerts_open: 0, alerts_acked: 0, suppressed: false, suppressed_metrics: [], maintenance: [] } }),
   useInterfaceTimeSeries: () => empty,
   useIpamAddressContext: () => empty,
-  useMetricQuery: () => empty,
+  useMetricQuery: (metric: string) => (metric === 'cpu_percent' && overview.cpu ? { ...empty, data: overview.cpu } : empty),
   useMonitoringPollHistory: () => ({
     ...empty,
     data: { polls: [{ hostname: 'core-sw-01', ip_address: '192.0.2.10', device_type: 'cisco_ios' }] },
   }),
   useVendorStatus: () => empty,
+}));
+vi.mock('@/api/baselines', () => ({
+  useBaselineChart: (_hostId: number, metric: string | null) => {
+    overview.asked.push(metric);
+    return { ...empty, data: metric === 'cpu_percent' ? overview.band : undefined };
+  },
 }));
 vi.mock('@/pages/Circuits/DeviceCircuits', () => ({ DeviceCircuits: () => null }));
 vi.mock('@/pages/Dcim/DeviceDcim', () => ({ DeviceDcim: () => null }));
@@ -107,6 +120,22 @@ describe('DeviceDetail', () => {
     expect(routes).toContain('aria-label="Route Count chart"');
     expect(routes).toContain('Close the Route Count chart');
     expect(render(['/devices/5?metric=bogus'])).not.toContain('aria-current="true"');
+  });
+
+  it('shades the normal range learned for each hour on the Overview charts, and says what it is', () => {
+    overview.asked = [];
+    overview.cpu = { data: [{ sampled_at: '2026-01-05 09:00:00', value: 40 }, { sampled_at: '2026-01-05 11:00:00', value: 90 }] };
+    const hour = { avg: 40, stddev: 5, lower: 30, upper: 50, sample_count: 200, any_day: true };
+    overview.band = { sensitivity: 2, min_samples: 10, rule: { id: 1, name: 'Core CPU' }, hours: [], bands: Array(168).fill(hour) };
+    const html = render(['/devices/5']);
+    expect(overview.asked).toEqual(expect.arrayContaining(['cpu_percent', 'memory_percent', 'response_time_ms', 'packet_loss_pct']));
+    expect(html).toContain('Shaded: the normal range learned for each hour, 2 standard deviations either side of the usual value, from the baseline rule Core CPU.');
+
+    // No baseline learned: no shading and no caption.
+    overview.band = { ...overview.band, bands: Array(168).fill(null) };
+    expect(render(['/devices/5'])).not.toContain('Shaded:');
+    overview.cpu = undefined;
+    overview.band = undefined;
   });
 
   it('Back returns to the page it came from, else to Devices', () => {

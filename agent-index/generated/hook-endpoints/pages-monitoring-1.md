@@ -8,7 +8,7 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 
 - `ssoLoginHref`: `/api/auth/{protocol}/login` (link) → `netcontrol/routes/auth.py:oidc_login` or `netcontrol/routes/auth.py:saml_login` · used by `pages/Login/Login.tsx`
 - `authStatusQueryOptions`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `lib/startupPreload.ts`
-- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+77)
+- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+78)
 - `useIsAdmin`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `lib/usePolledByDraft.ts`, `pages/Inventory/AddressConfirmation.tsx`, `pages/Ipam/DefineSubnetModal.tsx` (+4)
 - `useLogin`: `POST /api/auth/login` → `netcontrol/routes/auth.py:login` · used by `pages/Login/Login.tsx`
 - `useRegister`: `POST /api/auth/register` → `netcontrol/routes/auth.py:register` · used by `pages/Login/Login.tsx`
@@ -16,6 +16,14 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 - `useSessionHeartbeat`: `POST /api/auth/heartbeat` → `netcontrol/routes/auth.py:heartbeat` · used by `components/IdleTimeoutWatcher.tsx`
 - `useLogout`: `POST /api/auth/logout` → `netcontrol/routes/auth.py:logout` · used by `components/IdleTimeoutWatcher.tsx`
 - `useChangePassword`: `POST /api/auth/change-password` → `netcontrol/routes/auth.py:change_password` · used by `components/ChangePasswordModal.tsx`
+
+## netcontrol/static/frontend/src/api/baselines.ts
+
+- `useBaselineRules`: `GET /api/baseline-rules` → `netcontrol/routes/baseline_alerting.py:list_rules` · used by `pages/Monitoring/BaselineRulesTab.tsx`
+- `useCreateBaselineRule`: `POST /api/baseline-rules` → `netcontrol/routes/baseline_alerting.py:create_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`
+- `useUpdateBaselineRule`: `PUT /api/baseline-rules/{id}` → `netcontrol/routes/baseline_alerting.py:update_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`
+- `useDeleteBaselineRule`: `DELETE /api/baseline-rules/{id}` → `netcontrol/routes/baseline_alerting.py:delete_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`
+- `useBaselineChart`: `GET /api/baselines/{hostId}/{metric}/chart` → `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` · used by `lib/useBaselineBand.ts`
 
 ## netcontrol/static/frontend/src/api/certificates.ts
 

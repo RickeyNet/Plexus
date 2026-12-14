@@ -9,12 +9,14 @@ import { RULE_KINDS, RULE_KIND_PARAM, parseRuleKind, showsRuleKind, type RuleKin
 
 // The metric rules ship with Configure; the other kinds are their own chunks,
 // fetched when first shown.
+const BaselineRulesTab = lazyNamed(() => import('./BaselineRulesTab'), 'BaselineRulesTab');
 const SyslogRulesTab = lazyNamed(() => import('./SyslogRulesTab'), 'SyslogRulesTab');
 const TrapRulesSection = lazyNamed(() => import('./TrapRulesSection'), 'TrapRulesSection');
 const AlertFeedsTab = lazyNamed(() => import('./AlertFeedsTab'), 'AlertFeedsTab');
 
 const SECTIONS: Record<RuleKind, () => ReactNode> = {
   metric: () => <RulesTab />,
+  baseline: () => <BaselineRulesTab />,
   syslog: () => <SyslogRulesTab />,
   trap: () => <TrapRulesSection />,
   feed: () => <AlertFeedsTab />,
@@ -22,7 +24,8 @@ const SECTIONS: Record<RuleKind, () => ReactNode> = {
 
 /**
  * Monitoring > Configure > Rules: everything that raises an alert, by kind
- * (`?kind=`, `RULE_KINDS`): the alert rules on polled metrics, the syslog
+ * (`?kind=`, `RULE_KINDS`): the alert rules on polled metrics, the
+ * baseline deviation rules, the syslog
  * rules (with the messages received), the SNMP trap rules and the vendor
  * alert feeds. No Kind: every kind, one section each. Each rule shows its
  * open alerts as a link to the Alerts list filtered to them.

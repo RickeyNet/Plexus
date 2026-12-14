@@ -14,6 +14,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_agent_index_impact.py`: Check the change-impact map: query functions, callers, routes and tests on small samples, and the real map.
 - `test_agent_index_runtime.py`: Check the feature-key and background-loop maps of the agent index against source.
 - `test_ap_planner.py` **[large: ~2k lines]**: AP planner: floor geometry, Meraki floor plan parsing and the image download guard, the import (from the bundled demo organization, no netw…
+- `test_baseline_chart.py`: The learned normal band of a host's metric, as its chart draws it.
 - `test_baseline_learning.py`: Baselines learn from the data that exists, and their alerts follow the poll's rules.
 - `test_batched_writes.py`: Bulk writes that used to run a statement per row (performance audit, batch 2): DHCP snapshots, interface addresses, host graphs from templa…
 - `test_bounded_map.py`: The size-capped tracker maps (login lockout, API rate limits, MCP throttle).

@@ -24,10 +24,11 @@ Top row, tab bar `[aria-label="Monitoring sections"]`:
   Wireless, Certificates and Security, which open with their own. Alerts
   has no sub-tab bar; its line sits above Right now.
 - Configure > Rules is one page by a **Kind** select (`?kind=metric`,
-  `syslog`, `trap`, `feed`; none: every kind, an `h3` per section: Metric
-  rules, Syslog rules, Trap rules, Vendor alert feeds). Each rule shows its
-  open alerts, "N open" linking `/monitoring/alerts?rule=<id>` (alert rules)
-  or `?metric=syslog_<key>` / `trap_<key>`, "0" unlinked when none; a rule,
+  `baseline`, `syslog`, `trap`, `feed`; none: every kind, an `h3` per
+  section: Metric rules, Baseline rules, Syslog rules, Trap rules, Vendor
+  alert feeds). Each rule shows its open alerts, "N open" linking
+  `/monitoring/alerts?rule=<id>` (alert rules) or
+  `?metric=baseline_<metric>` / `syslog_<key>` / `trap_<key>`, "0" unlinked when none; a rule,
   suppression or SLA target on one device links it. Graphs has three
   sections (`#graph-templates`, `#host-templates`, `#graph-trees`), no
   third tab row. A user with only `monitoring` sees four sub-tabs, only

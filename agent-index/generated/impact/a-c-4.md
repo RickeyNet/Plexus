@@ -4,6 +4,19 @@
 
 Tables from a to c (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `cloud_policy_rules`
+
+- Created in: base schema, 0017_add_cloud_policy_rules
+- Queries (3):
+  - `routes/db/cloud.py`: `get_cloud_policy_effective_views`, `get_cloud_policy_rules`, `replace_cloud_discovery_snapshot`
+- Callers (5):
+  - `netcontrol/routes/cloud_visibility.py:_discover_cloud_account` uses `replace_cloud_discovery_snapshot`
+  - `netcontrol/routes/cloud_visibility.py:cloud_policy_effective_views_api` uses `get_cloud_policy_effective_views` · `GET /api/cloud/policies/effective` ← `api/cloud.ts:useCloudPolicyEffective` (used by `pages/CloudVisibility/PolicyTab.tsx`)
+  - `netcontrol/routes/cloud_visibility.py:cloud_policy_rules_api` uses `get_cloud_policy_rules` · `GET /api/cloud/policies/rules` ← `api/cloud.ts:useCloudPolicyRules` (used by `pages/CloudVisibility/PolicyTab.tsx`)
+  - `netcontrol/routes/cloud_visibility.py:run_scheduled_discovery` uses `replace_cloud_discovery_snapshot`
+  - `netcontrol/routes/meraki_topology.py:_build_cloud_sample` uses `replace_cloud_discovery_snapshot`
+- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`
+
 ## `cloud_resources`
 
 - Created in: base schema, 0011_add_cloud_visibility_tables
@@ -146,18 +159,3 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 - Routes (27): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `PUT /api/compliance/assignments/{assignment_id}`, `GET /api/compliance/export` (+21)
 - Requested by (26): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfile`, `api/compliance.ts:useComplianceProfiles` (+20)
 - Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+15)
-
-## `compliance_scan_results`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/reporting.py`: `generate_compliance_report_data`
-  - `routes/db/topology.py` (6): `create_compliance_scan_result`, `delete_compliance_scan_result`, `delete_old_compliance_scan_results` (+3)
-- Callers (11 in 4 files):
-  - `netcontrol/mcp/tools/compliance.py`: `_latest_results`
-  - `netcontrol/routes/compliance.py` (7): `_require_scan_result`, `_run_compliance_check_once`, `_scan_hosts` (+4)
-  - `netcontrol/routes/compliance_remediation.py`: `apply_rule_fix`
-  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
-- Routes (5): `GET /api/compliance/results`, `DELETE /api/compliance/results/{result_id}`, `POST /api/compliance/scan`, `GET /api/compliance/summary`, `GET /api/reports/export/compliance`
-- Requested by (4): `api/compliance.ts:useComplianceScanResults`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useRunScan`, `api/deviceDetail.ts:useComplianceResults`
-- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+8)

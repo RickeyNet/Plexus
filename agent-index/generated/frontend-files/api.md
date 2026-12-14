@@ -16,6 +16,7 @@
 - `apPlanner.ts`: Wi-Fi AP planner (Network Tools > AP Planner): access points placed on the floor plans of /api/geo (the same sites, floors and images as Fl…
 - `audit.ts`: exports AuditSeverity, AuditRunSummary, AuditSchedule, AuditSchedulePayload, AuditFinding, useAuditRuns, useAuditFindings, useTriggerAuditRun, useAuditSchedules, useCreateAuditSchedule (+9)
 - `auth.ts`: exports AuthStatus, ObjectScopeStatus, SsoMethodStatus, SsoProtocol, SsoStatus, SsoMethod, enabledSsoMethods, SSO_ERROR_MESSAGES, ssoErrorMessage, ssoLoginHref (+11)
+- `baselines.ts`: exports BaselineSeverity, BaselineRule, BaselineRuleBody, BaselineBand, BaselineChart, useBaselineRules, useCreateBaselineRule, useUpdateBaselineRule, useDeleteBaselineRule, useBaselineChart
 - `bulkImport.ts`: Bulk import API: preview and commit an import (multipart form), and the template download URL.
 - `certificates.ts`: Certificate inventory: API types and hooks.
 - `chatops.ts`: exports ChatPlatform, ChatBot, ChatPlatformInfo, ChatCommandInfo, ChatOpsOverview, ChatBotUpdate, ChatUserMapping, ChatUserMappingCreate, ChatJobPreset, ChatJobPresetCreate (+13)

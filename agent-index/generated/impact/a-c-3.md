@@ -4,6 +4,18 @@
 
 Tables from a to c (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `chatops_bots`
+
+- Created in: 0105_add_chatops
+- Queries (4):
+  - `routes/db/chatops.py`: `delete_chatops_bot`, `get_chatops_bot`, `list_chatops_bots`, `upsert_chatops_bot`
+- Callers (4):
+  - `netcontrol/chatops/bots.py:load_bot` uses `get_chatops_bot`
+  - `netcontrol/routes/chatops.py:_overview` uses `list_chatops_bots`
+  - `netcontrol/routes/chatops.py:chatops_delete_bot` uses `delete_chatops_bot` · `DELETE /api/admin/chatops/bots/{platform}` ← `api/chatops.ts:useDeleteChatBot` (used by `pages/Settings/ChatOpsTab.tsx`)
+  - `netcontrol/routes/chatops.py:chatops_update_bot` uses `get_chatops_bot`, `upsert_chatops_bot` · `PUT /api/admin/chatops/bots/{platform}` ← `api/chatops.ts:useUpdateChatBot` (used by `pages/Settings/ChatOpsTab.tsx`)
+- Candidate tests: `tests/test_chatops.py`
+
 ## `chatops_command_log`
 
 - Created in: 0105_add_chatops
@@ -162,16 +174,3 @@ Tables from a to c (part 3 of 6). Per table, what a change to it moves, first or
 - Routes (11): `GET /api/cloud/accounts`, `DELETE /api/cloud/accounts/{account_id}`, `PUT /api/cloud/accounts/{account_id}`, `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `POST /api/cloud/accounts/{account_id}/validate` (+5)
 - Requested by (8): `api/cloud.ts:useCloudAccounts`, `api/cloud.ts:useDeleteCloudAccount`, `api/cloud.ts:useTriggerCloudFlowPull`, `api/cloud.ts:useTriggerCloudTrafficPull`, `api/cloud.ts:useUpdateCloudAccount`, `api/cloud.ts:useValidateCloudAccount` (+2)
 - Candidate tests: `tests/test_aws_topology.py`, `tests/test_azure_topology.py`, `tests/test_gcp_topology.py`, `tests/test_cloud_visibility.py`, `tests/test_postgres_backend.py`, `tests/test_appgate_topology.py` (+11)
-
-## `cloud_policy_rules`
-
-- Created in: base schema, 0017_add_cloud_policy_rules
-- Queries (3):
-  - `routes/db/cloud.py`: `get_cloud_policy_effective_views`, `get_cloud_policy_rules`, `replace_cloud_discovery_snapshot`
-- Callers (5):
-  - `netcontrol/routes/cloud_visibility.py:_discover_cloud_account` uses `replace_cloud_discovery_snapshot`
-  - `netcontrol/routes/cloud_visibility.py:cloud_policy_effective_views_api` uses `get_cloud_policy_effective_views` · `GET /api/cloud/policies/effective` ← `api/cloud.ts:useCloudPolicyEffective` (used by `pages/CloudVisibility/PolicyTab.tsx`)
-  - `netcontrol/routes/cloud_visibility.py:cloud_policy_rules_api` uses `get_cloud_policy_rules` · `GET /api/cloud/policies/rules` ← `api/cloud.ts:useCloudPolicyRules` (used by `pages/CloudVisibility/PolicyTab.tsx`)
-  - `netcontrol/routes/cloud_visibility.py:run_scheduled_discovery` uses `replace_cloud_discovery_snapshot`
-  - `netcontrol/routes/meraki_topology.py:_build_cloud_sample` uses `replace_cloud_discovery_snapshot`
-- Candidate tests: `tests/test_cloud_visibility.py`, `tests/test_hot_handler_json_path.py`, `tests/test_ipam_seen.py`, `tests/test_postgres_backend.py`, `tests/test_virtualization.py`

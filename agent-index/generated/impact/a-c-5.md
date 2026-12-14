@@ -4,6 +4,21 @@
 
 Tables from a to c (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `compliance_scan_results`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/reporting.py`: `generate_compliance_report_data`
+  - `routes/db/topology.py` (6): `create_compliance_scan_result`, `delete_compliance_scan_result`, `delete_old_compliance_scan_results` (+3)
+- Callers (11 in 4 files):
+  - `netcontrol/mcp/tools/compliance.py`: `_latest_results`
+  - `netcontrol/routes/compliance.py` (7): `_require_scan_result`, `_run_compliance_check_once`, `_scan_hosts` (+4)
+  - `netcontrol/routes/compliance_remediation.py`: `apply_rule_fix`
+  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
+- Routes (5): `GET /api/compliance/results`, `DELETE /api/compliance/results/{result_id}`, `POST /api/compliance/scan`, `GET /api/compliance/summary`, `GET /api/reports/export/compliance`
+- Requested by (4): `api/compliance.ts:useComplianceScanResults`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useRunScan`, `api/deviceDetail.ts:useComplianceResults`
+- Candidate tests: `tests/test_compliance_scan_jobs.py`, `tests/test_config_text_readers_masking.py`, `tests/test_retention_latest_rows.py`, `tests/test_compliance_remediation.py`, `tests/test_hot_handler_json_path.py`, `tests/test_mcp_tools_compliance_software.py` (+8)
+
 ## `computed_fields`
 
 - Created in: 0109_add_custom_data_everywhere

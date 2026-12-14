@@ -6,6 +6,7 @@ Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per sourc
 
 ## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
 
+- `useRuleRowActions.ts`: The row actions of a rule list (syslog or SNMP trap rules): enable / disable or change the severity of a built-in rule (its patch) or a cus…
 - `vendorAlertFeeds.ts`: The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in entries panel (Monitoring > Alerts, Source filter) and its sett…
 - `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device page's access point panel.
 

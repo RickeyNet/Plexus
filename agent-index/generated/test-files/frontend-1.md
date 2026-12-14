@@ -2,7 +2,7 @@
 
 # Test files: frontend
 
-Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
+Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## netcontrol/static/frontend/src/api/
 
@@ -48,6 +48,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 
 - `accessGroups.test.ts`
 - `addSource.test.ts`
+- `baselineBand.test.ts`: The learned normal band laid over a time chart: each UTC hour held to the band of its weekday and hour, runs of equal hours merged.
 - `breadcrumbs.test.ts`
 - `bulkImport.test.ts`
 - `changeTypes.test.ts`
@@ -247,6 +248,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `AlertsRightNow.test.tsx`: The Right now summary above the alert list of Monitoring > Alerts, rendered without a DOM: the Dashboard's monitoring rows of Needs attenti…
 - `AlertsTab.test.tsx`
 - `AvailabilityTab.test.tsx`: Tests of Monitoring > Availability & SLA > Devices, rendered without a DOM at a URL: one page with no table tabs (the state table, the peri…
+- `BaselineRulesTab.test.tsx`: Configure > Rules, Kind Baseline rules: the table of baseline deviation rules and the write controls a user may use.
 - `CapacityTab.test.tsx`: Monitoring > Capacity, rendered without a DOM at a URL: each device of the threshold estimates links to its page, says why it is listed (va…
 - `CatoCheckPanel.test.tsx`
 - `CertificatesTab.test.tsx`
@@ -275,6 +277,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `alertDetailParts.test.ts`: The alert page's worked-out parts: which stored series charts an alert's value, over what range, and the alert's own timeline.
 - `alertFeed.test.ts`
 - `alertOrigin.test.ts`: alertOrigin: the "What raised it" line of the alert detail page.
+- `baselineRules.test.ts`: The baseline rule form and the alert metric a rule raises.
 - `capacity.test.ts`
 - `certificates.test.ts`
 - `closedModals.test.tsx`
@@ -376,37 +379,4 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `EntryIds.test.tsx`
 - `LifecycleModals.test.tsx`
 - `connectivity.test.tsx`
-- `helpers.test.ts`
-
-## netcontrol/static/frontend/src/pages/Topology/
-
-- `MonitoringSummary.test.tsx`
-- `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
-- `SourceFormModal.test.tsx`
-- `addSourceOptions.test.ts`
-- `exporters.test.ts`
-- `filterlogEvidence.test.ts`
-- `history.test.ts`
-- `inventoryAdd.test.ts`
-- `layout.test.ts`
-- `merakiHelpers.test.ts`
-- `monitoringOverlay.test.ts`
-- `networkSync.test.ts`
-- `nodeTitle.test.ts`
-- `opnsenseRules.test.ts`
-- `panelWidth.test.ts`
-- `pathTrace.test.ts`
-- `paths.test.ts`
-- `providerLabels.test.ts`
-- `routes.test.ts`
-- `sourceFilter.test.ts`
-- `sourceForm.test.ts`
-- `sourceSetup.test.ts`
-- `summarizeHelpers.test.ts`
-- `sweep.test.ts`
-- `themeRamps.test.ts`
-- `toolbarModel.test.ts`
-
-## netcontrol/static/frontend/src/pages/Upgrades/
-
 - `helpers.test.ts`
