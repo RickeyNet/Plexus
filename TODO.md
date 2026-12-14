@@ -1131,10 +1131,28 @@ not queued (each needs a choice first).
   `tests/test_alert_tickets.py`, `docs/alert-notification-channels.md`,
   `docs/audit-log.md`, `docs/api-reference.md`,
   `agent-index/backend/monitoring.md`, `CHANGELOG.md`, `TODO.md`.*
-- [ ] **MP-42 [M]: Event viewer** - `GET /api/metrics/events` filters by
+- [x] **MP-42 [M]: Event viewer** - `GET /api/metrics/events` filters by
   type, host and severity only; 30 days is hard-coded. **Finish:** text
   search, a time range, paging, saved searches, a volume chart by severity
   and sender, and a retention setting, with Monitoring > Events using them.
+  *Done 2026-12-14: `GET /api/metrics/events` gains `q` (message, sender,
+  hostname, OID, facility), `since` / `until`, `offset` and `with_total`;
+  new `GET /api/metrics/event-volume` (per hour or day and severity, top ten
+  senders) and per-user saved searches `GET|POST /api/metrics/event-searches`,
+  `DELETE .../{id}` (migration 0209 `event_saved_searches`, monitoring read
+  access enough); setting `event_retention_days` (default 30, 1 to 3650)
+  used by the metrics retention pass; Monitoring > Events searches, ranges
+  and pages on the server, charts the volume and keeps saved searches;
+  Settings > Monitoring has the retention field. Files: `routes/db/metrics.py`,
+  `routes/database.py`, `routes/migrations/0209_event_saved_searches.py`,
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/routes/event_viewer.py`,
+  `netcontrol/routes/state.py`, `netcontrol/app.py`, `netcontrol/object_scope.py`,
+  `tests/test_event_viewer.py`, frontend `src/api/monitoring.ts`,
+  `src/api/settings.ts`, `src/pages/Monitoring/events.ts`, `events.test.ts`,
+  `EventsTab.tsx`, `EventsTab.test.tsx`, `EventSavedSearches.tsx`,
+  `EventVolumeChart.tsx`, `src/pages/Settings/MonitoringTab.tsx`; docs
+  `docs/monitoring.md`, `docs/administration.md`, `DATA_RETENTION.md`,
+  `CHANGELOG.md`, `agent-index/backend/monitoring.md`.*
 
 ### Collection (second review)
 

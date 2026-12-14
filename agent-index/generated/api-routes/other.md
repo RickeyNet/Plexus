@@ -20,6 +20,13 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `PUT /api/escalation-policies/{policy_id}` → `update_escalation_policy` (admin_router) · deps: `require_admin`
 - `PUT /api/oncall-rotations/{rotation_id}` → `update_oncall_rotation` (admin_router) · deps: `require_admin`
 
+## netcontrol/routes/event_viewer.py
+
+- `DELETE /api/metrics/event-searches/{search_id}` → `delete_event_search` · deps: `require_auth`, `require_feature('monitoring')`
+- `GET /api/metrics/event-searches` → `list_event_searches` · deps: `require_auth`, `require_feature('monitoring')`
+- `GET /api/metrics/event-volume` → `event_volume` · deps: `require_auth`, `require_feature('monitoring')`
+- `POST /api/metrics/event-searches` → `save_event_search` · deps: `require_auth`, `require_feature('monitoring')`
+
 ## netcontrol/routes/geo_aps.py
 
 - `DELETE /api/geo/ap-sources/{source_id}` → `delete_ap_source_api` · deps: `require_auth`, `require_feature_method('floor-plan')`

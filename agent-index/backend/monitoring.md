@@ -12,7 +12,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 
 | Concern | File / symbol |
 |---|---|
-| Poll loop, alert evaluation, SLA, availability, monitoring API (4k lines) | `netcontrol/routes/monitoring.py`: `_monitoring_poll_loop`, `_run_monitoring_poll_once`, `_poll_host_monitoring`, `_process_poll_result`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `run_sla_cycle`, `evaluate_sla_targets`, `run_retention_cleanup` |
+| Poll loop, alert evaluation, SLA, availability, monitoring API | `netcontrol/routes/monitoring.py`: `_monitoring_poll_loop`, `_run_monitoring_poll_once`, `_poll_host_monitoring`, `_process_poll_result`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `run_sla_cycle`, `evaluate_sla_targets`, `run_retention_cleanup` |
 | Monitoring settings + defaults | `netcontrol/routes/state.py` (`MONITORING_DEFAULTS`, `EVENT_RECEIVER_DEFAULTS`, flow collector config) |
 | Storage (polls, alerts, rules, suppressions, SLA) | `routes/db/monitoring.py` (`create_monitoring_alert`, `set_alert_created_hook`, `resolve_monitoring_alerts` (every resolve goes through `_resolve_alerts_where`), `rollup_sla_metrics`) |
 | Who is polled, how often | `netcontrol/poll_schedule.py`, `netcontrol/monitoring_mode.py` (`full`/`ping`/`source`/`off`), `netcontrol/monitored_hosts.py`, `netcontrol/managed_targets.py` |
@@ -23,6 +23,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Interface history tiers, day partitions | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
 | Traps | `netcontrol/snmp_trap_codec.py`, `snmpv3_traps.py`, `snmpv3_engine.py`, `routes/db/snmp_engine.py`, `netcontrol/snmp_traps/` (OID registry per vendor, `name_trap`), `netcontrol/trap_rules.py` |
+| Event viewer | `netcontrol/routes/event_viewer.py` |
 | Syslog | `netcontrol/syslog_rules.py` (`process_syslog_batch`), `syslog_vendor_formats.py`, `syslog_stream.py` (TCP/TLS), `syslog_tls.py`, `netcontrol/routes/syslog_rules.py` (API, also trap rules) |
 | Listener allowlist / rate limit | `netcontrol/listener_sources.py` (`SourceGuard`, `GUARDS`) |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
@@ -123,7 +124,7 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | `metric_samples` raw / hourly / daily | 48 h / 30 d / 365 d | `metrics_engine.run_retention_cleanup` constants |
 | `interface_ts` (day partitions; `chunked_delete` per partition) + 30-min rollups | 35 d | `interface_detail_retention_days` |
 | `interface_ts_tiers` hourly / daily (p95) | 60 d / 400 d | `interface_hourly_retention_days` / `interface_daily_retention_days` |
-| `trap_syslog_events` | 30 d | hard-coded in `run_retention_cleanup` |
+| `trap_syslog_events` | 30 d | `event_retention_days` |
 
 Cleanup: `_monitoring_retention_loop`, every `retention_interval_seconds` (one
 server); new table: a `_retention_steps` row.

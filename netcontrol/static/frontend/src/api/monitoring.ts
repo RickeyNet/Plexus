@@ -2,6 +2,7 @@
  * Monitoring, SLA, availability, capacity-planning, event-log and OID-profile
  * API hooks. Backend endpoints under /api/monitoring, /api/sla,
  * /api/availability, /api/metrics/capacity-planning, /api/metrics/events,
+ * /api/metrics/event-volume, /api/metrics/event-searches,
  * /api/oid-profiles.
  */
 import { keepPreviousData, type QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -1562,22 +1563,123 @@ export function useSyslogEvent(id: number | null) {
   });
 }
 
-export interface SyslogEventsParams {
+/** The event viewer's filters (GET /metrics/events and /metrics/event-volume). */
+export interface SyslogEventsFilter {
   hostId?: number;
   severity?: string;
   eventType?: string;
-  limit?: number;
+  /** Message, sender address, hostname, OID or facility contains this (server side). */
+  q?: string;
+  /** Received in the last this many hours, counted when the request is sent (overrides `since`). */
+  lastHours?: number;
+  /** Received at or after this (`YYYY-MM-DD HH:MM:SS` UTC or ISO). */
+  since?: string;
+  /** Received before this. */
+  until?: string;
 }
 
+export interface SyslogEventsParams extends SyslogEventsFilter {
+  limit?: number;
+  offset?: number;
+}
+
+/** One page of events and how many match the filter, every page. */
+export interface SyslogEventsPage {
+  events: SyslogEvent[];
+  total: number;
+}
+
+function eventFilterQuery(params: SyslogEventsFilter): Record<string, string | number> {
+  return {
+    event_type: params.eventType || 'syslog',
+    ...(params.hostId != null ? { host_id: params.hostId } : {}),
+    ...(params.severity ? { severity: params.severity } : {}),
+    ...(params.q ? { q: params.q } : {}),
+    ...(params.lastHours ? { last_hours: params.lastHours } : {}),
+    ...(params.since && !params.lastHours ? { since: params.since } : {}),
+    ...(params.until && !params.lastHours ? { until: params.until } : {}),
+  };
+}
+
+/** The query sent: a `last_hours` window becomes `since`, counted now. */
+function eventRequestQuery(query: Record<string, string | number>): Record<string, string | number> {
+  const { last_hours: lastHours, ...rest } = query;
+  if (!lastHours) return rest;
+  return { ...rest, since: new Date(Date.now() - Number(lastHours) * 3_600_000).toISOString() };
+}
+
+/** One server page of received syslog messages or traps, newest first, filtered on the server. */
 export function useSyslogEvents(params: SyslogEventsParams) {
-  const qs = new URLSearchParams();
-  qs.set('event_type', params.eventType || 'syslog');
-  if (params.hostId != null) qs.set('host_id', String(params.hostId));
-  if (params.severity) qs.set('severity', params.severity);
-  if (params.limit != null) qs.set('limit', String(params.limit));
-  return useQuery<{ events: SyslogEvent[] } | SyslogEvent[]>({
-    queryKey: ['syslog-events', params.hostId ?? null, params.severity ?? '', params.eventType ?? 'syslog', params.limit ?? 500],
-    queryFn: ({ signal }) => apiRequest(`/metrics/events?${qs}`, { signal }),
+  const query = {
+    ...eventFilterQuery(params),
+    limit: params.limit ?? EVENTS_PAGE_SIZE,
+    offset: params.offset ?? 0,
+    with_total: 'true',
+  };
+  return useQuery<SyslogEventsPage>({
+    queryKey: ['syslog-events', query],
+    queryFn: ({ signal }) => apiRequest(`/metrics/events${queryString(eventRequestQuery(query))}`, { signal }),
+    // Keep the current page on screen while the next one or a new filter loads.
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Rows on one page of Monitoring > Events. */
+export const EVENTS_PAGE_SIZE = 100;
+
+/** GET /metrics/event-volume: matching events per hour or day (UTC) and severity, and the top senders. */
+export interface EventVolume {
+  bucket: 'hour' | 'day';
+  since: string;
+  until: string;
+  /** Days received events are kept (the monitoring setting). */
+  retention_days: number;
+  buckets: { start: string; severity: string; count: number }[];
+  senders: { host_id: number | null; hostname: string | null; source_ip: string; count: number }[];
+}
+
+export function useEventVolume(params: SyslogEventsFilter) {
+  const query = eventFilterQuery(params);
+  return useQuery<EventVolume>({
+    queryKey: ['syslog-event-volume', query],
+    queryFn: ({ signal }) => apiRequest(`/metrics/event-volume${queryString(eventRequestQuery(query))}`, { signal }),
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** A saved search of Monitoring > Events: the URL filters it restores. */
+export interface EventSavedSearch {
+  id: number;
+  name: string;
+  /** Query parameters of the Events list (`type`, `severity`, `q`, `range`, `since`, `until`). */
+  filters: Record<string, string>;
+  created_at?: string;
+}
+
+const EVENT_SEARCHES_KEY = ['event-saved-searches'];
+
+/** The signed-in user's saved event searches, by name. */
+export function useEventSavedSearches() {
+  return useQuery<EventSavedSearch[]>({
+    queryKey: EVENT_SEARCHES_KEY,
+    queryFn: ({ signal }) => apiRequest('/metrics/event-searches', { signal }),
+  });
+}
+
+/** Save the filters under a name (one of the same name is replaced). */
+export function useSaveEventSearch() {
+  const qc = useQueryClient();
+  return useMutation<{ id: number; name: string }, Error, { name: string; filters: Record<string, string> }>({
+    mutationFn: (body) => apiRequest('/metrics/event-searches', { method: 'POST', body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: EVENT_SEARCHES_KEY }),
+  });
+}
+
+export function useDeleteEventSearch() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean }, Error, number>({
+    mutationFn: (id) => apiRequest(`/metrics/event-searches/${id}`, { method: 'DELETE' }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: EVENT_SEARCHES_KEY }),
   });
 }
 

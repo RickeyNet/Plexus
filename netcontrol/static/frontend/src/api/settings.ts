@@ -336,6 +336,8 @@ export interface MonitoringConfig {
   interface_down_alert_scope: 'all' | 'critical';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
+  /** Days received syslog messages and SNMP traps are kept (1 to 3650; Monitoring > Events). */
+  event_retention_days: number;
   /** Days the per-poll interface samples are kept (7 to 365; day partitions dropped past it). */
   interface_detail_retention_days: number;
   /** Days the hourly interface history (average, maximum, 95th percentile) is kept (7 to 1095). */

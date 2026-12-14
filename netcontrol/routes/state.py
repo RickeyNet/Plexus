@@ -375,8 +375,13 @@ MONITORING_DEFAULTS = {
     # rollups are kept (longer than the 365-day SLA window the API accepts).
     "sla_rollup_interval_seconds": 3600,
     "sla_retention_days": 400,
+    # Received syslog messages and SNMP traps (Monitoring > Events,
+    # trap_syslog_events): kept this many days (EVENT_RETENTION_BOUNDS).
+    "event_retention_days": 30,
     **INTERFACE_RETENTION_DEFAULTS,
 }
+# Bounds of event_retention_days: (lowest, highest) days.
+EVENT_RETENTION_BOUNDS = (1, 3650)
 # Bounds of the interface history settings: name -> (lowest, highest) days.
 INTERFACE_RETENTION_BOUNDS = {
     "interface_detail_retention_days": (7, 365),
@@ -1873,6 +1878,10 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))
         )
         cfg["sla_retention_days"] = max(30, min(3650, int(data.get("sla_retention_days", cfg["sla_retention_days"]))))
+        lowest, highest = EVENT_RETENTION_BOUNDS
+        cfg["event_retention_days"] = max(
+            lowest, min(highest, int(data.get("event_retention_days", cfg["event_retention_days"])))
+        )
         for key, (lowest, highest) in INTERFACE_RETENTION_BOUNDS.items():
             cfg[key] = max(lowest, min(highest, int(data.get(key, cfg[key]))))
     return cfg

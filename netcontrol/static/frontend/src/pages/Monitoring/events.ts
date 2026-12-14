@@ -1,8 +1,10 @@
 // Pure helpers of Monitoring -> Events, kept apart from the component so they
 // can be unit tested.
 
-import type { EventAlert, SyslogEvent } from '@/api/monitoring';
+import type { EventAlert, EventVolume, SyslogEvent, SyslogEventsFilter } from '@/api/monitoring';
 import { isActivationKey } from '@/lib/clickable';
+import { localInputToIso } from '@/lib/datetime';
+import type { TimeSeries } from '@/lib/echart';
 
 /**
  * The key handler of a link inside an event row or detail: it keeps Enter
@@ -102,15 +104,154 @@ export function eventsLink(filter: { type?: string; q?: string } = {}): string {
   return qs ? `${EVENTS_PATH}?${qs}` : EVENTS_PATH;
 }
 
-/** The events whose sender, message, type, severity or OID contains `search` (case ignored). */
-export function searchEvents(events: readonly SyslogEvent[], search: string): SyslogEvent[] {
-  const q = search.trim().toLowerCase();
-  if (!q) return [...events];
-  return events.filter((e) =>
-    [e.hostname, e.source_ip, e.message, e.event_type, e.severity, e.event_data, e.oid]
-      .filter(Boolean)
-      .some((v) => String(v).toLowerCase().includes(q)),
-  );
+// ── Time range ───────────────────────────────────────────────────────────────
+
+/** The time range (`1h`, `24h`, `7d`, `30d`, `custom`); absent: every kept event. */
+export const EVENT_RANGE_PARAM = 'range';
+/** A custom range's start and end, as typed (`YYYY-MM-DDTHH:MM`, local time). */
+export const EVENT_SINCE_PARAM = 'since';
+export const EVENT_UNTIL_PARAM = 'until';
+/** The page offset of the list. */
+export const EVENT_OFFSET_PARAM = 'offset';
+
+export const EVENT_RANGES: { value: string; label: string; hours?: number }[] = [
+  { value: '', label: 'All kept' },
+  { value: '1h', label: 'Last hour', hours: 1 },
+  { value: '24h', label: 'Last 24 hours', hours: 24 },
+  { value: '7d', label: 'Last 7 days', hours: 168 },
+  { value: '30d', label: 'Last 30 days', hours: 720 },
+  { value: 'custom', label: 'Custom' },
+];
+
+export function parseEventRange(value: string | null): string | null {
+  return value && EVENT_RANGES.some((r) => r.value === value) ? value : null;
+}
+
+/** A custom range end from the URL (`YYYY-MM-DDTHH:MM`), else null. */
+export function parseEventLocalTime(value: string | null): string | null {
+  return value && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(value) ? value : null;
+}
+
+/** The request filter of a range: the last N hours, a custom window (UTC), or none. */
+export function eventRangeFilter(
+  range: string | null,
+  since: string | null,
+  until: string | null,
+): Pick<SyslogEventsFilter, 'lastHours' | 'since' | 'until'> {
+  const preset = EVENT_RANGES.find((r) => r.value === range);
+  if (preset?.hours) return { lastHours: preset.hours };
+  if (range !== 'custom') return {};
+  return {
+    ...(since ? { since: localInputToIso(since) } : {}),
+    ...(until ? { until: localInputToIso(until) } : {}),
+  };
+}
+
+// ── Saved searches ───────────────────────────────────────────────────────────
+
+/** The URL parameters a saved search keeps and restores. */
+export const SAVED_SEARCH_PARAMS = [
+  EVENT_TYPE_PARAM,
+  EVENT_SEVERITY_PARAM,
+  EVENT_SEARCH_PARAM,
+  EVENT_RANGE_PARAM,
+  EVENT_SINCE_PARAM,
+  EVENT_UNTIL_PARAM,
+] as const;
+
+/** The filters of the current URL to save (empty ones left out). */
+export function savedSearchFilters(params: URLSearchParams): Record<string, string> {
+  const filters: Record<string, string> = {};
+  for (const name of SAVED_SEARCH_PARAMS) {
+    const value = params.get(name)?.trim();
+    if (value) filters[name] = value;
+  }
+  return filters;
+}
+
+/** The URL changes that apply a saved search: its filters, every other filter cleared, the first page. */
+export function applySavedSearchChanges(filters: Record<string, string>): Record<string, string | null> {
+  const changes: Record<string, string | null> = { [EVENT_OFFSET_PARAM]: null, [EVENT_PARAM]: null };
+  for (const name of SAVED_SEARCH_PARAMS) changes[name] = filters[name] ?? null;
+  return changes;
+}
+
+/** The saved search whose filters are the current ones, else undefined. */
+export function matchingSavedSearch<T extends { filters: Record<string, string> }>(
+  searches: readonly T[],
+  current: Record<string, string>,
+): T | undefined {
+  const key = (f: Record<string, string>) =>
+    JSON.stringify(SAVED_SEARCH_PARAMS.map((name) => f[name] ?? ''));
+  const want = key(current);
+  return searches.find((s) => key(s.filters) === want);
+}
+
+// ── Volume chart ─────────────────────────────────────────────────────────────
+
+/** The volume chart's series: syslog severities folded into four, by urgency. */
+export const VOLUME_GROUPS: { name: string; severities: string[]; color: string }[] = [
+  { name: 'Critical and above', severities: ['emergency', 'alert', 'critical'], color: 'var(--danger)' },
+  { name: 'Error', severities: ['error'], color: 'var(--warning)' },
+  { name: 'Warning', severities: ['warning'], color: 'var(--info)' },
+  { name: 'Notice and below', severities: ['notice', 'info', 'debug'], color: 'var(--text-muted)' },
+];
+
+function volumeGroupIndex(severity: string): number {
+  const i = VOLUME_GROUPS.findIndex((g) => g.severities.includes(severity));
+  return i < 0 ? VOLUME_GROUPS.length - 1 : i;
+}
+
+// The most buckets the chart fills with zeros (a year of days, a month of hours).
+const MAX_VOLUME_POINTS = 800;
+
+/** Bucket start text (`YYYY-MM-DD HH:MM:SS`, UTC) of a time. */
+function bucketText(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/**
+ * The volume chart's series, one per severity group, every bucket of the
+ * window present (zero where nothing came in) so the lines do not jump
+ * over quiet hours. Groups with no event are left out.
+ */
+export function volumeSeries(volume: EventVolume | undefined): TimeSeries[] {
+  if (!volume) return [];
+  const step = volume.bucket === 'day' ? 86_400_000 : 3_600_000;
+  const parse = (text: string) => Date.parse(`${text.replace(' ', 'T')}Z`);
+  const counts = new Map<string, number[]>();
+  for (const b of volume.buckets) {
+    const row = counts.get(b.start) ?? VOLUME_GROUPS.map(() => 0);
+    row[volumeGroupIndex(b.severity)] += b.count;
+    counts.set(b.start, row);
+  }
+  const starts: string[] = [];
+  const from = parse(volume.since);
+  const to = parse(volume.until);
+  if (Number.isFinite(from) && Number.isFinite(to)) {
+    for (let t = Math.floor(from / step) * step; t <= to && starts.length < MAX_VOLUME_POINTS; t += step) {
+      starts.push(bucketText(t));
+    }
+  }
+  for (const start of counts.keys()) if (!starts.includes(start)) starts.push(start);
+  starts.sort();
+  return VOLUME_GROUPS.map((g, i) => ({
+    name: g.name,
+    color: g.color,
+    data: starts.map((time) => ({ time, value: counts.get(time)?.[i] ?? 0 })),
+  })).filter((s) => s.data.some((p) => p.value > 0));
+}
+
+/** Events per volume group over the whole window: `[critical+, error, warning, other]`. */
+export function volumeTotals(volume: EventVolume | undefined): number[] {
+  const totals = VOLUME_GROUPS.map(() => 0);
+  for (const b of volume?.buckets ?? []) totals[volumeGroupIndex(b.severity)] += b.count;
+  return totals;
+}
+
+/** A sender's name in the top senders chart: its hostname, else its address. */
+export function volumeSenderLabel(s: EventVolume['senders'][number]): string {
+  return s.hostname || s.source_ip || '-';
 }
 
 /** Whether the sender of an event is an inventory host (`in_inventory`, else its `host_id`). */

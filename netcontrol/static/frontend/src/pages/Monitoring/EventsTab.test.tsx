@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 
-import type { SyslogEvent, SyslogEventDetail } from '@/api/monitoring';
+import type { EventVolume, SyslogEvent, SyslogEventDetail, SyslogEventsParams } from '@/api/monitoring';
 
 import { EventsTab } from './EventsTab';
 
@@ -49,7 +49,26 @@ const DETAIL: SyslogEventDetail = {
   },
 };
 
-const seen: { severity?: string; eventType?: string }[] = [];
+const VOLUME: EventVolume = {
+  bucket: 'hour',
+  since: '2026-12-01 08:00:00',
+  until: '2026-12-01 11:00:00',
+  retention_days: 45,
+  buckets: [
+    { start: '2026-12-01 10:00:00', severity: 'error', count: 3 },
+    { start: '2026-12-01 10:00:00', severity: 'critical', count: 1 },
+    { start: '2026-12-01 09:00:00', severity: 'warning', count: 2 },
+  ],
+  senders: [{ host_id: 7, hostname: 'core-sw1.example.com', source_ip: '192.0.2.7', count: 6 }],
+};
+
+const seen: SyslogEventsParams[] = [];
+
+vi.mock('@/components/useConfirmDelete', () => ({ useConfirmDelete: () => vi.fn() }));
+vi.mock('@/lib/echart', () => ({
+  TimeSeriesChart: ({ series }: { series: { name: string }[] }) => <div data-chart="volume">{series.map((s) => s.name).join('|')}</div>,
+  BarChart: ({ categories }: { categories: string[] }) => <div data-chart="senders">{categories.join('|')}</div>,
+}));
 
 vi.mock('@/components/Modal', () => ({
   Modal: ({ isOpen, title, children }: { isOpen: boolean; title?: string; children: ReactNode }) =>
@@ -57,10 +76,16 @@ vi.mock('@/components/Modal', () => ({
 }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/monitoring')>()),
-  useSyslogEvents: (params: { severity?: string; eventType?: string }) => {
+  useSyslogEvents: (params: SyslogEventsParams) => {
     seen.push(params);
-    return { isPending: false, error: null, data: { events: EVENTS } };
+    return { isPending: false, error: null, data: { events: EVENTS, total: 250 } };
   },
+  useEventVolume: () => ({ data: VOLUME }),
+  useEventSavedSearches: () => ({
+    data: [{ id: 3, name: 'Core errors', filters: { severity: 'error', q: 'core' } }],
+  }),
+  useSaveEventSearch: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteEventSearch: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useSyslogEvent: (id: number | null) => ({ isPending: false, isError: false, data: id === 41 ? DETAIL : undefined }),
 }));
 
@@ -104,14 +129,40 @@ describe('EventsTab', () => {
     expect(html).toContain('Alert #512: BGP neighbor down');
   });
 
-  it('reads the filters and the search from the URL (Back returns to the same list)', () => {
+  it('reads the filters, the search, the time range and the page from the URL (Back returns to the same list)', () => {
     seen.length = 0;
-    const html = render('/monitoring/events?type=trap&severity=error&q=198.51');
-    expect(seen.at(-1)).toMatchObject({ severity: 'error', eventType: 'trap' });
+    const html = render('/monitoring/events?type=trap&severity=error&q=198.51&range=24h&offset=100');
+    expect(seen.at(-1)).toMatchObject({ severity: 'error', eventType: 'trap', q: '198.51', lastHours: 24, offset: 100 });
     expect(html).toContain('value="198.51"');
-    expect(html).not.toContain('core-sw1.example.com');
     // An unknown filter value is ignored rather than sent.
-    render('/monitoring/events?type=bogus&severity=bogus');
-    expect(seen.at(-1)).toMatchObject({ severity: undefined, eventType: 'syslog' });
+    render('/monitoring/events?type=bogus&severity=bogus&range=bogus');
+    expect(seen.at(-1)).toMatchObject({ severity: undefined, eventType: 'syslog', offset: 0 });
+    expect(seen.at(-1)?.lastHours).toBeUndefined();
+  });
+
+  it('shows the custom range inputs and sends the window', () => {
+    seen.length = 0;
+    const html = render('/monitoring/events?range=custom&since=2026-12-01T08:00&until=2026-12-01T10:30');
+    expect(html).toContain('type="datetime-local"');
+    expect(html).toContain('value="2026-12-01T08:00"');
+    const sent = seen.at(-1);
+    expect(sent?.since).toBe(new Date('2026-12-01T08:00').toISOString());
+    expect(sent?.until).toBe(new Date('2026-12-01T10:30').toISOString());
+  });
+
+  it('counts every matching event, pages the list and charts the volume by severity and sender', () => {
+    const html = render('/monitoring/events');
+    expect(html).toContain('>250<');
+    expect(html).toContain('Kept 45 days');
+    expect(html).toContain('1-100 of 250');
+    expect(html).toContain('Critical and above|Error|Warning');
+    expect(html).toContain('data-chart="senders">core-sw1.example.com<');
+  });
+
+  it('names the saved search the filters match and offers to delete it', () => {
+    const html = render('/monitoring/events?severity=error&q=core');
+    expect(html).toMatch(/<option value="3" selected="">Core errors<\/option>/);
+    expect(html).toContain('aria-label="Delete saved search Core errors"');
+    expect(render('/monitoring/events')).not.toContain('Delete saved search');
   });
 });

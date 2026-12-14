@@ -11,7 +11,7 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
   - `routes/db/topology_availability.py`: `get_topology_entity_metric_history`, `get_topology_entity_metric_values`, `latest_topology_entity_metric_times`, `purge_topology_entity_metrics`, `record_topology_entity_metrics`
 - Callers (8):
   - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_entity_metric_values`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/monitoring.py:topology_availability_metrics_api` uses `get_topology_entity_metric_history` · `GET /api/availability/topology/metrics` ← `api/monitoring.ts:useTopologyEntityMetrics` (used by `pages/Monitoring/TopologyEntityMeasurements.tsx`)
   - `netcontrol/routes/topology_availability.py:_history_samples` uses `latest_topology_entity_metric_times`
   - `netcontrol/routes/topology_availability.py:_record_metrics` uses `record_topology_entity_metrics`
@@ -27,7 +27,7 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
   - `routes/db/topology_availability.py` (9): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+6)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
 - Callers (30 in 12 files):
-  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_require_tracked`, `_run_retention_cleanup_throttled` (+5)
+  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+5)
   - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
@@ -101,7 +101,7 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
 - Queries (2):
   - `routes/db/topology_availability.py`: `get_topology_sla_compliance_history`, `purge_topology_entity_metrics`
 - Callers (2):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/monitoring.py:sla_compliance_history` uses `get_topology_sla_compliance_history` · `GET /api/sla/compliance/history` ← `api/monitoring.ts:useSlaComplianceHistory` (used by `pages/Monitoring/SlaTab.tsx`)
 - Candidate tests: `tests/test_topology_availability.py`, `tests/test_opnsense_tunnel_traffic.py`, `tests/test_sla_evaluation.py`
 
@@ -114,7 +114,7 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
   - `routes/db/topology_traffic.py`: `get_topology_traffic_counters`, `save_topology_traffic_counters`
 - Callers (4):
   - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/topology_traffic.py:record_collection_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
   - `netcontrol/routes/topology_traffic.py:record_poll_traffic` uses `get_topology_traffic_counters`, `save_topology_traffic_counters`
 - Candidate tests: `tests/test_opnsense_tunnel_traffic.py`, `tests/test_topology_availability.py`, `tests/test_ap_planner.py`, `tests/test_appgate_topology.py`, `tests/test_aws_services.py`, `tests/test_aws_topology.py` (+23)
@@ -122,19 +122,20 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
 ## `trap_syslog_events`
 
 - Created in: base schema
-- Queries (8):
-  - `routes/db/metrics.py` (5): `create_trap_syslog_event`, `create_trap_syslog_events_batch`, `delete_old_trap_syslog_events` (+2)
+- Queries (10):
+  - `routes/db/metrics.py` (7): `count_trap_syslog_events`, `create_trap_syslog_event`, `create_trap_syslog_events_batch` (+4)
   - `routes/db/syslog_rules.py`: `get_event_with_host`, `get_stored_trap_event`, `list_syslog_messages_since`
-- Callers (12 in 6 files):
+- Callers (13 in 7 files):
   - `netcontrol/routes/cloud_visibility.py`: `ingest_cloud_flow_logs_api`, `ingest_cloud_traffic_metrics_api`
+  - `netcontrol/routes/event_viewer.py`: `event_volume`
   - `netcontrol/routes/metrics_engine.py` (5): `_create_correlated_error_event`, `_flush_trap_syslog_batch`, `run_retention_cleanup` (+2)
   - `netcontrol/routes/syslog_rules.py`: `try_trap_rules`
   - `netcontrol/syslog_activity.py`: `analyze`
   - `netcontrol/syslog_rules.py`: `_restore_config_changes`, `_restore_counters`
   - `netcontrol/trap_rules.py`: `_restore_counters`
-- Routes (5): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
-- Requested by (4): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
-- Candidate tests: `tests/test_event_alerts.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py`, `tests/test_cloud_visibility.py` (+4)
+- Routes (6): `POST /api/cloud/accounts/{account_id}/flow-logs/ingest`, `POST /api/cloud/accounts/{account_id}/traffic-metrics/ingest`, `GET /api/metrics/event-volume`, `GET /api/metrics/events`, `GET /api/metrics/events/{event_id}`, `POST /api/monitoring/trap-rules/test`
+- Requested by (5): `api/deviceDetail.ts:useSyslogEvents`, `api/monitoring.ts:useEventVolume`, `api/monitoring.ts:useSyslogEvent`, `api/monitoring.ts:useSyslogEvents`, `api/syslogRules.ts:useTestTrap`
+- Candidate tests: `tests/test_event_alerts.py`, `tests/test_event_viewer.py`, `tests/test_syslog_stream.py`, `tests/test_trap_custom_rules.py`, `tests/test_snmp_traps.py`, `tests/test_syslog_activity.py` (+5)
 
 ## `upgrade_campaigns`
 

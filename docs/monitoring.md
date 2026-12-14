@@ -2565,13 +2565,45 @@ A suppression matches an alert rule's alerts by the rule's metric, so one on
 ### Events
 
 **Events > Syslog & traps** lists the syslog messages and SNMP traps Plexus
-received, as they arrived (the alerts that rules raise from them are on the
-**Alerts** tab), filtered by
-**Severity**, **Type** (**Syslog** or **SNMP Trap**) and **Search**, with
-the counts **Total Events**, **Critical+**, **Errors** and **Warnings**.
-The filters and the search are kept in the page address
-(`/monitoring/events?type=trap&severity=error&q=192.0.2.7`), so Back from a
-device or alert page returns to the same list.
+received, newest first (the alerts that rules raise from them are on the
+**Alerts** tab). Every filter runs on the server over all the kept events:
+
+- **Severity** and **Type** (**Syslog** or **SNMP Trap**).
+- **Time range**: **All kept** (the default), **Last hour**, **Last 24
+  hours**, **Last 7 days**, **Last 30 days**, or **Custom** with a **From**
+  and a **To** time (your local time; either may be left empty).
+- **Search**: text the message, the sender's address, its hostname, a
+  trap's OID or the facility contains, case ignored (`%` and `_` match
+  themselves).
+
+The list shows 100 events a page (**Newer** / **Older** under it). The
+counts **Matching events**, **Critical+**, **Errors** and **Warnings**
+cover every matching event, not only the page, and **Kept N days** under
+the first says how long events are kept. Below them two charts count the
+same events: **Events per hour** (or **per day** when the window is longer
+than three days; UTC buckets), one line per severity group (critical and
+above, error, warning, notice and below), and **Top senders**, the ten
+senders with the most. With **All kept** the charts cover the whole
+retention period.
+
+The filters, the time range and the page are kept in the page address
+(`/monitoring/events?type=trap&severity=error&q=192.0.2.7&range=24h`), so
+Back from a device or alert page returns to the same list.
+
+**Saved searches.** **Save current** keeps the current filters (type,
+severity, search and time range) under a name; saving again under the
+same name replaces it. Pick one in **Saved search** to apply it; the list
+names the saved search the current filters match, and **Delete** removes
+it. Saved searches belong to the user who saved them (at most 50 each;
+nobody else sees them), and a user with read-only monitoring access may
+keep them too. A preset range is saved as a range, so **Last 24 hours**
+always means the 24 hours before you open it.
+
+**How long events are kept.** **Settings > Monitoring > Syslog and trap
+retention (days)** (`event_retention_days`, 1 to 3650, default 30): older
+messages and traps are deleted by the hourly retention pass. A longer
+period uses more disk: a busy sender can store thousands of messages an
+hour.
 
 Each row names its **Sender**: an inventory host links to its device page;
 any other source shows its address with a **Not in inventory** badge (no
@@ -2935,7 +2967,8 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   rollups 365 days; interface traffic as its **Interface history** settings
   (per-poll samples 35 days, hourly 60, daily 400 by default; see
   [Interface history](#interface-history-per-poll-hourly-and-daily));
-  syslog / trap events 30 days;
+  syslog / trap events **Syslog and trap retention (days)** (30 by default;
+  see [Events](#events));
   interface error events 90 days. Metric samples and interface traffic store
   their time as `TIMESTAMPTZ` (read as UTC text, as before) and have 64-bit
   ids; after the upgrade to migration 0144 their older history is moved in
@@ -3065,7 +3098,9 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/poll-now`, `POST /api/monitoring/poll-now/stream` (progress as server-sent events) | Poll every host now; `409` while another manual poll runs |
 | `GET /api/availability/summary?days=` (per host the time-weighted `uptime_pct`, the SLA summary's, `down_seconds` and `unknown_seconds`; `uptime_pct` is `null` with no known state), `/outages`, `/transitions?host_id=&group_id=&entity_type=&start=&end=&days=&limit=` | Host availability. The state changes of `/transitions` are newest first; `start` and `end` (both kept) are ISO 8601 times with a `T` or a space and `Z` or an offset (none: UTC), such as `2026-07-09T10:00:00Z`; anything else is a `400` |
 | `GET /api/monitoring/security-events?hours=&severity=&action=&q=&host_id=&limit=&offset=` | Security events (IDS alerts), newest first, with counts; each with `in_inventory` and the `alert` it counted on |
-| `GET /api/metrics/events?event_type=&severity=&host_id=&limit=` | Received syslog messages or traps, newest first; each with `in_inventory` and `alert` (`{id, rule_key, rule_name, rule_source, severity, acknowledged}` or null) |
+| `GET /api/metrics/events?event_type=&severity=&host_id=&q=&since=&until=&limit=&offset=&with_total=` | Received syslog messages or traps, newest first; each with `in_inventory` and `alert` (`{id, rule_key, rule_name, rule_source, severity, acknowledged}` or null). `q` matches the message, sender address, hostname, OID or facility (case ignored); `since` (kept) and `until` (left out) are ISO 8601 times or `YYYY-MM-DD HH:MM:SS` UTC (anything else, or `until` not after `since`, is a `400`); `limit` up to 5000. `with_total=true` returns `{events, total}` with the number matching |
+| `GET /api/metrics/event-volume?event_type=&severity=&host_id=&q=&since=&until=` | The [volume chart](#events): `bucket` (`hour`, or `day` for a window over three days), `since`, `until` (no `since`: the retention period), `retention_days`, `buckets` (`{start, severity, count}`, UTC, oldest first) and `senders` (the ten with the most: `{host_id, hostname, source_ip, count}`); same filters and group scope as the list |
+| `GET/POST /api/metrics/event-searches`, `DELETE /api/metrics/event-searches/{id}` | The signed-in user's [saved searches](#events) (`{id, name, filters, created_at}`); `POST` takes `{"name", "filters"}` (`type`, `severity`, `q`, `range`, `since`, `until`, `host_id`; others are dropped) and replaces one of the same name; at most 50 (`400` past that). Monitoring read access is enough; an API token has no saved searches (`401`) |
 | `GET /api/metrics/events/{id}` | One received message or trap: `facility_name`, `raw` (syslog), `decoded` (tag, program, text, or trap name, OID and varbinds; `matches`: the rules it raises or clears) and `alert` |
 | `GET /api/monitoring/dhcp-pools?host_id=&level=`, `GET /api/monitoring/dhcp-pools/{id}/history?hours=` | [DHCP pools](#dhcp-pool-utilization), most used first, with the thresholds; a pool's samples (`hours` 1 to 8760, default 168) |
 | `GET/PUT /api/admin/monitoring` | Polling settings (admin), including `source_status_interval_seconds` ([Source status reads](#source-status-reads)) |

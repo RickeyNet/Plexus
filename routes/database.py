@@ -42,6 +42,7 @@ Tables:
                              into one incident; monitoring_alerts.incident_id (migration 0206)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
+    event_saved_searches   - a user's named searches of Monitoring > Events (migration 0209)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -2002,6 +2003,17 @@ CREATE INDEX IF NOT EXISTS idx_trap_syslog_received
     ON trap_syslog_events (received_at);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_host
     ON trap_syslog_events (host_id, received_at);
+
+-- A user's named searches of Monitoring > Events (migration 0209): filters
+-- is the JSON of the event viewer's filters (type, severity, text, range).
+CREATE TABLE IF NOT EXISTS event_saved_searches (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name            TEXT    NOT NULL,
+    filters         TEXT    NOT NULL DEFAULT '{}',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, name)
+);
 
 -- Core table indexes for common query patterns
 CREATE INDEX IF NOT EXISTS idx_jobs_queued_status

@@ -87,6 +87,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `dhcp_servers`: created in base schema, 0024_add_dhcp_tables; used by db/dhcp_pools, db/ipam
 - `dynamic_groups`: created in 0097_add_dynamic_groups; used by db/dynamic_groups, db/jobs
 - `escalation_policies`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
+- `event_saved_searches`: created in base schema, 0209_event_saved_searches; used by db/metrics
 - `export_templates`: created in 0112_add_export_templates; used by db/export_templates
 - `federation_peers`: created in base schema, 0014_add_federation_tables
 - `federation_snapshots`: created in base schema, 0014_add_federation_tables

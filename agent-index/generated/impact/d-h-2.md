@@ -87,6 +87,17 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_rule_policy_id` uses `get_escalation_policy`
 - Candidate tests: `tests/test_escalation_policies.py`
 
+## `event_saved_searches`
+
+- Created in: base schema, 0209_event_saved_searches
+- Queries (3):
+  - `routes/db/metrics.py`: `delete_event_saved_search`, `list_event_saved_searches`, `save_event_saved_search`
+- Callers (3):
+  - `netcontrol/routes/event_viewer.py:delete_event_search` uses `delete_event_saved_search` · `DELETE /api/metrics/event-searches/{search_id}` ← `api/monitoring.ts:useDeleteEventSearch` (used by `pages/Monitoring/EventSavedSearches.tsx`)
+  - `netcontrol/routes/event_viewer.py:list_event_searches` uses `list_event_saved_searches` · `GET /api/metrics/event-searches` ← `api/monitoring.ts:useEventSavedSearches` (used by `pages/Monitoring/EventSavedSearches.tsx`)
+  - `netcontrol/routes/event_viewer.py:save_event_search` uses `save_event_saved_search` · `POST /api/metrics/event-searches` ← `api/monitoring.ts:useSaveEventSearch` (used by `pages/Monitoring/EventSavedSearches.tsx`)
+- Candidate tests: `tests/test_event_viewer.py`
+
 ## `export_templates`
 
 - Created in: 0112_add_export_templates
@@ -175,13 +186,3 @@ Tables from d to h (part 2 of 6). Per table, what a change to it moves, first or
 - Routes (22): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+16)
 - Requested by (6): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
 - Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_object_scope_features.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
-
-## `geo_ap_alerts`
-
-- Created in: base schema, 0184_ap_planner_sources
-- Queries (5):
-  - `routes/db/geo_aps.py`: `close_geo_ap_alert`, `get_geo_ap_alert`, `open_geo_ap_alert`, `resolve_geo_ap_alert`, `update_geo_ap_alert`
-- Callers (2):
-  - `netcontrol/ap_planner.py:alert_new_aps` uses `close_geo_ap_alert`, `open_geo_ap_alert`, `update_geo_ap_alert`
-  - `netcontrol/ap_planner.py:resolve_new_ap_alert` uses `get_geo_ap_alert`, `resolve_geo_ap_alert`, `update_geo_ap_alert`
-- Candidate tests: `tests/test_ap_planner.py`

@@ -212,6 +212,7 @@ from netcontrol.routes.escalation_policies import (
     admin_router as escalation_policies_admin_router,
     router as escalation_policies_router,
 )
+from netcontrol.routes.event_viewer import router as event_viewer_router
 from netcontrol.routes.export_templates import (
     admin_router as export_templates_admin_router,
     router as export_templates_router,
@@ -3347,6 +3348,12 @@ app.include_router(
 app.include_router(
     metrics_engine_admin_router,
     dependencies=[Depends(require_admin)],
+)
+# Event viewer volume chart and saved searches: a user's own saved searches,
+# so read access to monitoring is enough to keep them.
+app.include_router(
+    event_viewer_router,
+    dependencies=[Depends(require_auth), Depends(require_feature("monitoring"))],
 )
 # Dashboards & Annotations
 app.include_router(

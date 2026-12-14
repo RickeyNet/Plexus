@@ -49,6 +49,7 @@
 - `dynamic_groups.py`: Dynamic groups API: saved host filters (``/api/dynamic-groups``).
 - `entity_root_cause.py`: Down root cause of the entities that integrations collect.
 - `escalation_policies.py`: escalation_policies.py -- The API of escalation policies and on-call rotations (``netcontrol.escalation_policies``; docs/alert-notification…
+- `event_viewer.py`: Event viewer extras of Monitoring > Events (received syslog messages and SNMP traps, ``trap_syslog_events``).
 - `export_templates.py`: Export templates: ``/api/export-templates``.
 - `federation.py`: federation.py -- Multi-instance federation APIs.
 - `flow_collector.py` **[large: ~1k lines]**: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
@@ -143,5 +144,3 @@
 - `topology_monitoring.py`: Monitoring state for the topology status overlay.
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
-- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
-- `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.

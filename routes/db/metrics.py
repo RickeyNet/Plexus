@@ -29,7 +29,7 @@ from routes.database import (
     rows_to_list,
 )
 from routes.db.inventory import group_ids_condition
-from routes.db.like import like_prefix
+from routes.db.like import like_prefix, search_clause
 from routes.db.maintenance import host_maintenance_spans
 from routes.db.monitoring_modes import POLLED_HOST_SQL
 
@@ -83,7 +83,13 @@ __all__ = [
     "create_trap_syslog_event",
     "create_trap_syslog_events_batch",
     "get_trap_syslog_events",
+    "count_trap_syslog_events",
+    "get_trap_syslog_event_volume",
     "delete_old_trap_syslog_events",
+    "EVENT_SAVED_SEARCHES_MAX",
+    "list_event_saved_searches",
+    "save_event_saved_search",
+    "delete_event_saved_search",
     "list_dashboards",
     "get_dashboard",
     "create_dashboard",
@@ -1944,6 +1950,55 @@ async def create_trap_syslog_events_batch(rows: list[tuple]) -> int:
         await db.close()
 
 
+# The columns the event viewer's text search matches (case ignored).
+_EVENT_SEARCH_COLUMNS = ("e.message", "e.source_ip", "h.hostname", "e.oid", "e.facility")
+
+
+def _event_time_text(moment: datetime) -> str:
+    """``moment`` as the stored ``received_at`` text (UTC, whole second)."""
+    utc = moment.astimezone(UTC) if moment.tzinfo else moment.replace(tzinfo=UTC)
+    return utc.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _events_where(
+    event_type: str | None,
+    host_id: int | None,
+    severity: str | None,
+    group_ids: Iterable[int] | None,
+    search: str,
+    since: datetime | None,
+    until: datetime | None,
+) -> tuple[str, list]:
+    """The ``WHERE`` of the event viewer's list, count and volume (over
+    ``trap_syslog_events e LEFT JOIN hosts h``): ``since`` inclusive,
+    ``until`` exclusive."""
+    clauses: list[str] = []
+    params: list = []
+    if event_type:
+        clauses.append("e.event_type = ?")
+        params.append(event_type)
+    if host_id is not None:
+        clauses.append("e.host_id = ?")
+        params.append(host_id)
+    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    if scope_sql:
+        clauses.append(scope_sql)
+        params.extend(scope_params)
+    if severity:
+        clauses.append("e.severity = ?")
+        params.append(severity)
+    if since is not None:
+        clauses.append("e.received_at >= ?")
+        params.append(_event_time_text(since))
+    if until is not None:
+        clauses.append("e.received_at < ?")
+        params.append(_event_time_text(until))
+    search_sql = search_clause(_EVENT_SEARCH_COLUMNS, search, params)
+    if search_sql:
+        clauses.append(search_sql)
+    return ("WHERE " + " AND ".join(clauses)) if clauses else "", params
+
+
 async def get_trap_syslog_events(
     event_type: str | None = None,
     host_id: int | None = None,
@@ -1951,38 +2006,122 @@ async def get_trap_syslog_events(
     limit: int = 200,
     *,
     group_ids: Iterable[int] | None = None,
+    search: str = "",
+    since: datetime | None = None,
+    until: datetime | None = None,
+    offset: int = 0,
 ) -> list[dict]:
     """Trap and syslog events, newest first; ``group_ids`` keeps the events
     of hosts in those inventory groups (object scope: an event from an
-    unknown source is left out)."""
+    unknown source is left out), ``search`` those whose message, sender
+    address, hostname, OID or facility contains it (case ignored,
+    wildcards literal), ``since`` / ``until`` those received in that
+    window; ``offset`` skips that many for a page.
+    ``count_trap_syslog_events`` counts them."""
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    params.append(int(limit))
+    page = " LIMIT ?"
+    if offset:
+        page += " OFFSET ?"
+        params.append(int(offset))
     db = await _dbcore.get_db(read_only=True)
     try:
-        clauses: list[str] = []
-        params: list = []
-        if event_type:
-            clauses.append("e.event_type = ?")
-            params.append(event_type)
-        if host_id is not None:
-            clauses.append("e.host_id = ?")
-            params.append(host_id)
-        scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
-        if scope_sql:
-            clauses.append(scope_sql)
-            params.extend(scope_params)
-        if severity:
-            clauses.append("e.severity = ?")
-            params.append(severity)
-        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        params.append(limit)
         cursor = await db.execute(
             f"""SELECT e.*, h.hostname, h.ip_address
                 FROM trap_syslog_events e
                 LEFT JOIN hosts h ON h.id = e.host_id
                 {where}
-                ORDER BY e.received_at DESC LIMIT ?""",
+                ORDER BY e.received_at DESC, e.id DESC{page}""",  # nosec B608 - fragments built from constants, values bound
             tuple(params),
         )
         return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def count_trap_syslog_events(
+    event_type: str | None = None,
+    host_id: int | None = None,
+    severity: str | None = None,
+    *,
+    group_ids: Iterable[int] | None = None,
+    search: str = "",
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> int:
+    """How many events ``get_trap_syslog_events`` returns with the same
+    filters and no limit."""
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT COUNT(*) AS n FROM trap_syslog_events e
+                LEFT JOIN hosts h ON h.id = e.host_id
+                {where}""",  # nosec B608 - fragments built from constants, values bound
+            tuple(params),
+        )
+        row = await cursor.fetchone()
+        return int(row["n"] or 0) if row else 0
+    finally:
+        await db.close()
+
+
+# Volume bucket -> how many leading characters of ``received_at``
+# (``YYYY-MM-DD HH:MM:SS``) name it, and the text that completes its start.
+_EVENT_BUCKETS: dict[str, tuple[int, str]] = {"hour": (13, ":00:00"), "day": (10, " 00:00:00")}
+
+
+async def get_trap_syslog_event_volume(
+    event_type: str | None = None,
+    host_id: int | None = None,
+    severity: str | None = None,
+    *,
+    group_ids: Iterable[int] | None = None,
+    search: str = "",
+    since: datetime | None = None,
+    until: datetime | None = None,
+    bucket: str = "hour",
+    top_senders: int = 10,
+) -> dict:
+    """How many events match the event viewer's filters (as
+    ``get_trap_syslog_events``), per ``bucket`` (``hour`` or ``day``, UTC)
+    and severity, and the ``top_senders`` senders with the most:
+    ``{"buckets": [{"start", "severity", "count"}], "senders":
+    [{"host_id", "hostname", "source_ip", "count"}]}``, buckets oldest
+    first."""
+    width, tail = _EVENT_BUCKETS[bucket]
+    where, params = _events_where(event_type, host_id, severity, group_ids, search, since, until)
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"""SELECT SUBSTR(e.received_at, 1, {width}) AS b, e.severity AS severity, COUNT(*) AS n
+                FROM trap_syslog_events e
+                LEFT JOIN hosts h ON h.id = e.host_id
+                {where}
+                GROUP BY SUBSTR(e.received_at, 1, {width}), e.severity
+                ORDER BY b""",  # nosec B608 - width is a constant of _EVENT_BUCKETS, values bound
+            tuple(params),
+        )
+        buckets = [
+            {"start": f"{r['b']}{tail}", "severity": r["severity"] or "", "count": int(r["n"])}
+            for r in await cursor.fetchall()
+        ]
+        cursor = await db.execute(
+            f"""SELECT e.host_id AS host_id, e.source_ip AS source_ip, MAX(h.hostname) AS hostname,
+                       COUNT(*) AS n
+                FROM trap_syslog_events e
+                LEFT JOIN hosts h ON h.id = e.host_id
+                {where}
+                GROUP BY e.host_id, e.source_ip
+                ORDER BY n DESC, e.source_ip
+                LIMIT ?""",  # nosec B608 - fragments built from constants, values bound
+            (*params, int(top_senders)),
+        )
+        senders = [
+            {"host_id": r["host_id"], "hostname": r["hostname"], "source_ip": r["source_ip"], "count": int(r["n"])}
+            for r in await cursor.fetchall()
+        ]
+        return {"buckets": buckets, "senders": senders}
     finally:
         await db.close()
 
@@ -1993,6 +2132,82 @@ async def delete_old_trap_syslog_events(retention_days: int = 30) -> int:
         "received_at < datetime('now', '-' || ? || ' days')",
         (retention_days,),
     )
+
+
+# ── Event viewer saved searches ───────────────────────────────────────────────
+
+# How many saved searches one user may keep.
+EVENT_SAVED_SEARCHES_MAX = 50
+
+
+async def list_event_saved_searches(user_id: int) -> list[dict]:
+    """A user's saved event searches by name: ``id``, ``name``, ``filters``
+    (the decoded dict) and ``created_at``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            "SELECT id, name, filters, created_at FROM event_saved_searches WHERE user_id = ? ORDER BY LOWER(name), id",
+            (int(user_id),),
+        )
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    for row in rows:
+        try:
+            filters = json.loads(row.get("filters") or "{}")
+        except ValueError:
+            filters = {}
+        row["filters"] = filters if isinstance(filters, dict) else {}
+    return rows
+
+
+async def save_event_saved_search(user_id: int, name: str, filters: dict) -> int | None:
+    """Store a user's search under ``name``; one of the same name is
+    replaced. Returns its id, or None when the user already keeps
+    ``EVENT_SAVED_SEARCHES_MAX`` others."""
+    text = json.dumps(filters, sort_keys=True)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "SELECT id FROM event_saved_searches WHERE user_id = ? AND name = ?",
+            (int(user_id), name),
+        )
+        row = await cursor.fetchone()
+        if row:
+            await db.execute(
+                "UPDATE event_saved_searches SET filters = ?, created_at = datetime('now') WHERE id = ?",
+                (text, row["id"]),
+            )
+            await db.commit()
+            return int(row["id"])
+        cursor = await db.execute("SELECT COUNT(*) AS n FROM event_saved_searches WHERE user_id = ?", (int(user_id),))
+        count = await cursor.fetchone()
+        if count and int(count["n"] or 0) >= EVENT_SAVED_SEARCHES_MAX:
+            return None
+        cursor = await db.execute(
+            "INSERT INTO event_saved_searches (user_id, name, filters) VALUES (?, ?, ?) RETURNING id",
+            (int(user_id), name, text),
+        )
+        inserted = await cursor.fetchone()
+        await db.commit()
+        return int(inserted["id"])
+    finally:
+        await db.close()
+
+
+async def delete_event_saved_search(user_id: int, search_id: int) -> bool:
+    """Delete one of a user's saved searches; False when the user has none
+    with that id."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "DELETE FROM event_saved_searches WHERE id = ? AND user_id = ?",
+            (int(search_id), int(user_id)),
+        )
+        await db.commit()
+        return (cursor.rowcount or 0) > 0
+    finally:
+        await db.close()
 
 
 # ── Dashboards ─────────────────────────────────────────────────────────────────

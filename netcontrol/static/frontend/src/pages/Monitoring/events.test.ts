@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
+import type { EventVolume } from '@/api/monitoring';
+
 import {
+  applySavedSearchChanges,
   EVENT_TYPES,
+  eventRangeFilter,
+  matchingSavedSearch,
+  parseEventLocalTime,
+  parseEventRange,
+  savedSearchFilters,
+  volumeSenderLabel,
+  volumeSeries,
+  volumeTotals,
   stopActivationKey,
   eventAlertText,
   eventHostLabel,
@@ -11,7 +22,6 @@ import {
   parseEventId,
   parseEventSeverity,
   parseEventType,
-  searchEvents,
   senderInInventory,
   trapName,
 } from './events';
@@ -83,16 +93,6 @@ describe('the Events URL', () => {
 });
 
 describe('event rows', () => {
-  it('searches sender, message and OID', () => {
-    const rows = [
-      { id: 1, hostname: 'core-sw1', message: 'link down' },
-      { id: 2, source_ip: '198.51.100.9', oid: '1.3.6.1.6.3.1.1.5.3' },
-    ];
-    expect(searchEvents(rows, 'CORE').map((e) => e.id)).toEqual([1]);
-    expect(searchEvents(rows, '1.5.3').map((e) => e.id)).toEqual([2]);
-    expect(searchEvents(rows, '  ')).toHaveLength(2);
-  });
-
   it('says whether the sender is in the inventory', () => {
     expect(senderInInventory({ in_inventory: false, host_id: 3 })).toBe(false);
     expect(senderInInventory({ host_id: 3 })).toBe(true);
@@ -118,5 +118,84 @@ describe('stopActivationKey', () => {
     expect(stopped(' ')).toBe(true);
     expect(stopped('Escape')).toBe(false);
     expect(stopped('Tab')).toBe(false);
+  });
+});
+
+describe('time range', () => {
+  it('parses the range and a custom end from the URL', () => {
+    expect(parseEventRange('24h')).toBe('24h');
+    expect(parseEventRange('custom')).toBe('custom');
+    expect(parseEventRange('2h')).toBeNull();
+    expect(parseEventLocalTime('2026-12-01T08:00')).toBe('2026-12-01T08:00');
+    expect(parseEventLocalTime('2026-12-01')).toBeNull();
+    expect(parseEventLocalTime(null)).toBeNull();
+  });
+
+  it('sends a preset as hours and a custom window as UTC times', () => {
+    expect(eventRangeFilter('7d', null, null)).toEqual({ lastHours: 168 });
+    expect(eventRangeFilter(null, '2026-12-01T08:00', null)).toEqual({});
+    expect(eventRangeFilter('custom', '2026-12-01T08:00', null)).toEqual({
+      since: new Date('2026-12-01T08:00').toISOString(),
+    });
+  });
+});
+
+describe('saved searches', () => {
+  it('keeps only the filters of the URL and restores them, clearing the rest', () => {
+    const params = new URLSearchParams('type=trap&q=%20core%20&event=41&offset=100&severity=');
+    expect(savedSearchFilters(params)).toEqual({ type: 'trap', q: 'core' });
+    expect(applySavedSearchChanges({ severity: 'error' })).toEqual({
+      offset: null,
+      event: null,
+      type: null,
+      severity: 'error',
+      q: null,
+      range: null,
+      since: null,
+      until: null,
+    });
+  });
+
+  it('finds the saved search the current filters match', () => {
+    const searches: { id: number; filters: Record<string, string> }[] = [
+      { id: 1, filters: { severity: 'error' } },
+      { id: 2, filters: { severity: 'error', q: 'core' } },
+    ];
+    expect(matchingSavedSearch(searches, { q: 'core', severity: 'error' })?.id).toBe(2);
+    expect(matchingSavedSearch(searches, { severity: 'error' })?.id).toBe(1);
+    expect(matchingSavedSearch(searches, {})).toBeUndefined();
+  });
+});
+
+describe('volume chart', () => {
+  const volume: EventVolume = {
+    bucket: 'hour',
+    since: '2026-12-01 08:30:00',
+    until: '2026-12-01 10:15:00',
+    retention_days: 30,
+    buckets: [
+      { start: '2026-12-01 10:00:00', severity: 'error', count: 3 },
+      { start: '2026-12-01 10:00:00', severity: 'alert', count: 1 },
+      { start: '2026-12-01 08:00:00', severity: 'critical', count: 2 },
+      { start: '2026-12-01 08:00:00', severity: 'info', count: 4 },
+    ],
+    senders: [{ host_id: null, hostname: null, source_ip: '198.51.100.9', count: 10 }],
+  };
+
+  it('folds severities into groups and fills quiet buckets with zero', () => {
+    const series = volumeSeries(volume);
+    expect(series.map((s) => s.name)).toEqual(['Critical and above', 'Error', 'Notice and below']);
+    expect(series[0].data).toEqual([
+      { time: '2026-12-01 08:00:00', value: 2 },
+      { time: '2026-12-01 09:00:00', value: 0 },
+      { time: '2026-12-01 10:00:00', value: 1 },
+    ]);
+    expect(volumeSeries(undefined)).toEqual([]);
+  });
+
+  it('totals the groups and names a sender by host, else address', () => {
+    expect(volumeTotals(volume)).toEqual([3, 3, 0, 4]);
+    expect(volumeSenderLabel(volume.senders[0])).toBe('198.51.100.9');
+    expect(volumeSenderLabel({ ...volume.senders[0], hostname: 'core-sw1' })).toBe('core-sw1');
   });
 });

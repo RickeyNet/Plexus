@@ -4,6 +4,11 @@
 
 Monitoring, dashboard, reports and graph pages (part 3 of 3). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
+## netcontrol/static/frontend/src/pages/Monitoring/ (continued)
+
+- `vendorAlertFeeds.ts`: The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in entries panel (Monitoring > Alerts, Source filter) and its sett…
+- `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device page's access point panel.
+
 ## netcontrol/static/frontend/src/pages/Reports/
 
 - `ArtifactsModal.tsx`: exports ArtifactsModal

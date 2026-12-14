@@ -107,6 +107,13 @@ export function MonitoringTab() {
             )}
             {num('Retention (days)', 'retention_days', 1, 'Raw poll results older than this are purged.')}
             {num(
+              'Syslog and trap retention (days)',
+              'event_retention_days',
+              1,
+              'Received syslog messages and SNMP traps (Monitoring > Events) older than this are purged (1 to 3650). Longer periods use more disk.',
+              3650,
+            )}
+            {num(
               'Devices polled at once',
               'poll_concurrency',
               1,

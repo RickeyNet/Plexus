@@ -48,6 +48,10 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `streamPollNow`: `POST /api/monitoring/poll-now/stream` → `netcontrol/routes/monitoring.py:monitoring_poll_now_stream` · used by `pages/Monitoring/pollNowStore.ts`
 - `useSyslogEvent`: `GET /api/metrics/events/{id}` → `netcontrol/routes/metrics_engine.py:trap_syslog_event_detail` · used by `pages/Monitoring/EventDetailModal.tsx`
 - `useSyslogEvents`: `GET /api/metrics/events` → `netcontrol/routes/metrics_engine.py:trap_syslog_events` · used by `pages/Monitoring/EventsTab.tsx`
+- `useEventVolume`: `GET /api/metrics/event-volume` → `netcontrol/routes/event_viewer.py:event_volume` · used by `pages/Monitoring/EventsTab.tsx`
+- `useEventSavedSearches`: `GET /api/metrics/event-searches` → `netcontrol/routes/event_viewer.py:list_event_searches` · used by `pages/Monitoring/EventSavedSearches.tsx`
+- `useSaveEventSearch`: `POST /api/metrics/event-searches` → `netcontrol/routes/event_viewer.py:save_event_search` · used by `pages/Monitoring/EventSavedSearches.tsx`
+- `useDeleteEventSearch`: `DELETE /api/metrics/event-searches/{id}` → `netcontrol/routes/event_viewer.py:delete_event_search` · used by `pages/Monitoring/EventSavedSearches.tsx`
 - `useOidProfiles`: `GET /api/oid-profiles` → `netcontrol/routes/reporting.py:list_oid_profiles` · used by `pages/Monitoring/OidProfilesTab.tsx`, `pages/Monitoring/RulesTab.tsx`
 - `useOidProfile`: `GET /api/oid-profiles/{id}` → `netcontrol/routes/reporting.py:get_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`
 - `useCreateOidProfile`: `POST /api/oid-profiles` → `netcontrol/routes/reporting.py:create_oid_profile` · used by `pages/Monitoring/OidProfileModal.tsx`

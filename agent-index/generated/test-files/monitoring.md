@@ -26,6 +26,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_down_root_cause.py`: Down root cause beyond the neighbor links (Known gap 12).
 - `test_environment_health.py`: Power supply, fan, temperature and optics state in the monitoring poll (netcontrol/environment_health.py on netcontrol/snmp_health.py).
 - `test_event_alerts.py`: Monitoring > Events: the alert a stored syslog message or trap raised, and the event detail route (``netcontrol.event_alerts``, ``GET /api/…
+- `test_event_viewer.py`: Monitoring > Events, the event viewer: text and time-range search and paging of ``GET /api/metrics/events``, the volume chart (``GET /api/m…
 - `test_flow_asn.py`: defines test_public_ips_only_and_missing_asn_records, test_reload_after_first_download_and_keep_last_good_reader, test_invalid_mmdb_without_previous_copy, test_top_talkers_enrich_only_scoped_rows_and_keep_rank
 - `test_flow_collector.py`: Tests for the NetFlow/sFlow/IPFIX collector.
 - `test_flow_collector_limits.py`: Hard limits on the NetFlow v9/IPFIX template cache and decoder, and on the sFlow sampling-rate map.

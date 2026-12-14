@@ -624,7 +624,10 @@ accepts 60.
 
 **Enabled** (off by default), **Collect routes**, **Collect VPN**,
 **Escalation enabled**, **Interval (s)** (default 300; 60 to 86400),
-**Retention (days)** of raw poll results (default 30; 1 to 365), **CPU
+**Retention (days)** of raw poll results (default 30; 1 to 365), **Syslog
+and trap retention (days)** of the received syslog messages and SNMP traps
+(`event_retention_days`, default 30; 1 to 3650; see
+[Events](monitoring.md#events)), **CPU
 threshold (%)** and **Memory threshold (%)** (default 90; 1 to 100),
 **Cooldown (min)** (default 15; 1 to 1440), **Escalate after (min)**
 (default 30; 5 to 1440) and **Escalation check (s)** (default 60; 30 to 3600).
