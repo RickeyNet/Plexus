@@ -26,6 +26,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `compliance_guidance.py`: compliance_guidance.py -- what a compliance rule's fix does and how risky it is.
 - `compliance_report.py`: The compliance exports: what a set of scanned devices needs changed to pass their profiles, as a workbook or a CSV.
 - `component_templates.py`: Device type component templates: the limits and rules, with no I/O.
+- `cpu_memory.py`: CPU and memory from the poll's SNMP walks (``_poll_host_monitoring``).
 - `csp.py`: Content-Security-Policy helpers shared by the pages that set their own CSP.
 - `csv_cells.py`: CSV cells that are safe to open in a spreadsheet.
 - `custom_fields.py`: Custom fields and tags: the constants and value rules, with no I/O.
@@ -59,6 +60,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `idle_accounts.py`: Disable external accounts that have not been used for a while.
 - `intended_config.py`: Intended configuration generation: the limits and rules, with no I/O.
 - `intended_remediation.py`: Remediation of intended configuration: the commands that close the gap between a host's intended configuration and its running configuratio…
+- `interface_history.py`: Interface history tiers: detail, hourly and daily.
 - `interface_rules.py`: Critical interfaces and per-interface alert rules: pure logic.
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
 - `ipam_forecast.py`: Subnet utilization forecast: when a subnet's percent reaches a target.
@@ -74,6 +76,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `layer2_health.py`: Layer 2 health read by the monitoring poll: spanning tree root changes and topology change storms, and LACP port-channel members leaving th…
 - `ldap_recheck.py`: Periodic re-check of signed-in LDAP accounts against the directory.
 - `listener_sources.py`: Who may send to the inbound UDP listeners, and how fast.
+- `maintenance_schedule.py`: When a maintenance window or an alert suppression is in force.
 - `managed_targets.py`: Where Plexus may send a shared secret: the one rule and its helpers.
 - `module_health.py`: Hardware module health read by the monitoring poll over SNMP.
 - `monitored_hosts.py`: The monitoring mode of inventory hosts put to work: which hosts are not polled, the state of a ``source`` host from its topology entity, an…
@@ -89,6 +92,8 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `payload_cache.py`: Short-lived caches of built payloads, and conditional JSON responses.
 - `poe_health.py`: Power over Ethernet state read by the monitoring poll.
 - `poll_schedule.py`: Per-host monitoring poll intervals and the scheduler's "which hosts are due".
+- `poll_staleness.py`: Hosts the central poller has not polled for too long (``not_polled``).
+- `poller_health.py`: Plexus reports its own poller (System health).
 - `prefix_index.py`: Longest-prefix matching over a set of IP networks.
 - `public_url.py`: The public base URL: the address people open Plexus at.
 - `qos_health.py`: QoS policy monitoring: per-class statistics of Cisco class-based QoS read by the monitoring poll over SNMP, drop alerts and per-class time…
@@ -99,7 +104,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `routing.py`: Routing objects (the intended BGP state of devices): the limits and rules, and the comparison of intended peerings with observed BGP neighb…
 - `routing_health.py`: Routing neighbor and probe state read by the monitoring poll over SNMP.
 - `saml.py`: SAML 2.0 service provider: the protocol, with no FastAPI in it.
-- `sample_history.py`: Move the rows migration 0144 left behind into the new sample tables.
+- `sample_history.py`: Move the rows migration 0144 (and, for ``interface_ts``, 0200) left behind into the new sample tables.
 - `schedule_wake.py`: The wait of a background loop whose schedule an admin can change.
 - `scoped_dashboard.py`: The dashboard (``GET /api/dashboard``) of an account limited to selected inventory groups (``netcontrol.object_scope``).
 - `secret_fields.py`: Write-only secret fields in API payloads: masking on read, keep-on-mask on write, and the rule that a stored secret is not reused for a new…

@@ -30,6 +30,7 @@ from routes.database import (
 )
 from routes.db.inventory import group_ids_condition
 from routes.db.like import like_prefix
+from routes.db.maintenance import host_maintenance_spans
 from routes.db.monitoring_modes import POLLED_HOST_SQL
 
 __all__ = [
@@ -41,6 +42,7 @@ __all__ = [
     "create_metric_rollups_batch",
     "query_metric_rollups",
     "rollup_metric_samples",
+    "get_metric_hours",
     "delete_old_metric_rollups",
     "create_interface_ts_sample",
     "create_interface_ts_batch",
@@ -102,6 +104,8 @@ __all__ = [
     "record_availability_transitions_batch",
     "get_availability_transitions",
     "get_availability_summary",
+    "get_host_uptime",
+    "time_weighted_uptime",
     "get_outage_history",
     "get_interface_utilization_summary",
     "get_port_detail_ts",
@@ -136,18 +140,19 @@ async def create_metric_sample(
         await db.close()
 
 
-async def create_metric_samples_batch(rows: list[tuple]) -> int:
+async def create_metric_samples_batch(rows: list[tuple], *, sampled_at: str | None = None) -> int:
     """Insert many metric samples at once.  Each tuple:
-    (host_id, metric_name, labels_json, value)
+    (host_id, metric_name, labels_json, value). ``sampled_at``: the samples'
+    time as text (a poll read earlier than it is stored); now when not given.
     """
     if not rows:
         return 0
     db = await _dbcore.get_db()
     try:
         await db.executemany(
-            """INSERT INTO metric_samples (host_id, metric_name, labels_json, value)
-               VALUES (?, ?, ?, ?)""",
-            rows,
+            """INSERT INTO metric_samples (host_id, metric_name, labels_json, value, sampled_at)
+               VALUES (?, ?, ?, ?, CAST(COALESCE(CAST(? AS TEXT), datetime('now')) AS TIMESTAMPTZ))""",
+            [(*row, sampled_at) for row in rows],
         )
         await db.commit()
         return len(rows)
@@ -371,7 +376,8 @@ async def rollup_metric_samples(
     ``name_prefix`` (when given).
 
     ``val_p95`` is ``percentile_cont(0.95)``, the linear interpolation
-    between the two nearest ranks the Python rollup used. Idempotent: a
+    between the two nearest ranks the Python rollup used; ``val_stddev``
+    the population standard deviation (baselines pool it). Idempotent: a
     (host, metric, labels, window, period_start) that already has a row is
     skipped, so re-running a window neither duplicates nor changes rows.
     Returns the number of rows written.
@@ -394,16 +400,18 @@ async def rollup_metric_samples(
             f"""INSERT INTO metric_rollups
                    (host_id, metric_name, labels_json, time_window,
                     period_start, period_end,
-                    val_min, val_avg, val_max, val_p95, sample_count)
+                    val_min, val_avg, val_max, val_p95, sample_count, val_stddev)
                SELECT a.host_id, a.metric_name, a.labels_json, ?, ?, ?,
-                      a.val_min, a.val_avg, a.val_max, a.val_p95, a.sample_count
+                      a.val_min, a.val_avg, a.val_max, a.val_p95, a.sample_count,
+                      a.val_stddev
                FROM (
                    SELECT s.host_id, s.metric_name, s.labels_json,
                           MIN(s.value) AS val_min,
                           AVG(s.value) AS val_avg,
                           MAX(s.value) AS val_max,
                           percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS val_p95,
-                          COUNT(*) AS sample_count
+                          COUNT(*) AS sample_count,
+                          stddev_pop(s.value) AS val_stddev
                    FROM metric_samples s
                    WHERE ({name_condition})
                      AND s.sampled_at >= ? AND s.sampled_at < ?
@@ -428,6 +436,61 @@ async def rollup_metric_samples(
         )
         await db.commit()
         return cursor.rowcount
+    finally:
+        await db.close()
+
+
+async def get_metric_hours(host_id: int, metric_name: str, since: datetime) -> list[dict]:
+    """One summary per hour of one host's metric from ``since``: the hourly
+    rollups, and for an hour no rollup covers (the hours not rolled up yet,
+    a metric the rollup does not keep) its raw samples summarised the same
+    way. Every label set of the metric is one row of its own. Rows:
+    ``period_start`` (``YYYY-MM-DD HH:MM:SS`` UTC), ``sample_count``,
+    ``val_avg``, ``val_stddev`` (None on rollups written before migration
+    0194), ``val_min``, ``val_max``, ``val_p95``; oldest first."""
+    start = since.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT period_start, sample_count, val_avg, val_stddev, val_min, val_max, val_p95
+               FROM metric_rollups
+               WHERE host_id = ? AND metric_name = ? AND time_window = 'hourly'
+                 AND period_start >= ?
+               UNION ALL
+               SELECT raw.period_start, raw.sample_count, raw.val_avg, raw.val_stddev,
+                      raw.val_min, raw.val_max, raw.val_p95
+               FROM (
+                   SELECT to_char(date_trunc('hour', s.sampled_at AT TIME ZONE 'UTC'),
+                                  'YYYY-MM-DD HH24:MI:SS') AS period_start,
+                          COUNT(*) AS sample_count,
+                          AVG(s.value) AS val_avg,
+                          stddev_pop(s.value) AS val_stddev,
+                          MIN(s.value) AS val_min,
+                          MAX(s.value) AS val_max,
+                          percentile_cont(0.95) WITHIN GROUP (ORDER BY s.value) AS val_p95
+                   FROM metric_samples s
+                   WHERE s.host_id = ? AND s.metric_name = ? AND s.sampled_at >= ?
+                   GROUP BY 1, s.labels_json
+               ) raw
+               WHERE raw.period_start >= ? AND NOT EXISTS (
+                   SELECT 1 FROM metric_rollups r
+                   WHERE r.host_id = ? AND r.metric_name = ? AND r.time_window = 'hourly'
+                     AND r.period_start = raw.period_start
+               )
+               ORDER BY period_start""",
+            (
+                host_id,
+                metric_name,
+                start,
+                host_id,
+                metric_name,
+                since.astimezone(UTC).isoformat(),
+                start,
+                host_id,
+                metric_name,
+            ),
+        )
+        return rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
 
@@ -481,10 +544,12 @@ async def create_interface_ts_sample(
         await db.close()
 
 
-async def create_interface_ts_batch(rows: list[tuple]) -> int:
+async def create_interface_ts_batch(rows: list[tuple], *, sampled_at: str | None = None) -> int:
     """Batch insert interface time-series samples.  Each tuple:
     (host_id, if_index, if_name, if_speed_mbps,
-     in_octets, out_octets, in_rate_bps, out_rate_bps, utilization_pct)
+     in_octets, out_octets, in_rate_bps, out_rate_bps, utilization_pct).
+    ``sampled_at``: their time as text (a poll read earlier than it is
+    stored); now when not given.
     """
     if not rows:
         return 0
@@ -493,9 +558,9 @@ async def create_interface_ts_batch(rows: list[tuple]) -> int:
         await db.executemany(
             """INSERT INTO interface_ts
                (host_id, if_index, if_name, if_speed_mbps,
-                in_octets, out_octets, in_rate_bps, out_rate_bps, utilization_pct)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            rows,
+                in_octets, out_octets, in_rate_bps, out_rate_bps, utilization_pct, sampled_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(COALESCE(CAST(? AS TEXT), datetime('now')) AS TIMESTAMPTZ))""",
+            [(*row, sampled_at) for row in rows],
         )
         await db.commit()
         return len(rows)
@@ -1054,11 +1119,21 @@ async def query_interface_ts_multi(
 
 
 async def delete_old_interface_ts(retention_days: int = 30) -> int:
-    return await _dbcore.chunked_delete(
-        "interface_ts",
-        f"sampled_at < {_now_minus_expr('days')}",
-        (retention_days,),
-    )
+    """Delete the samples older than ``retention_days`` row by row, in each
+    table that can hold one (``interface_ts_heaps_before``: the table, or
+    its default partition and the day partitions that start before the
+    cutoff; ``drop_old_interface_ts_partitions`` drops whole days first).
+    Returns the rows deleted."""
+    from routes.db.interface_history import interface_ts_heaps_before
+
+    total = 0
+    for heap in await interface_ts_heaps_before(retention_days):
+        total += await _dbcore.chunked_delete(
+            heap,
+            f"sampled_at < {_now_minus_expr('days')}",
+            (retention_days,),
+        )
+    return total
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -1184,8 +1259,11 @@ def _move_batch_sql(move: SampleTableMove) -> str:
     """One batch of the move, one statement: take the newest ``limit`` old
     rows below an id (rows another mover holds are skipped), delete them,
     insert the ones whose time is a timestamp inside the retention, and
-    count both. The time text is checked before the cast, so a bad value
-    cannot fail the batch. Identifiers come from ``SAMPLE_TABLE_MOVES``."""
+    count both. The time is checked as text before the cast, so a bad value
+    cannot fail the batch (the old ``interface_ts`` of migration 0200
+    holds native times, which pass). A row already there (on any unique
+    key: the partitioned ``interface_ts`` is keyed on id and time) is
+    skipped. Identifiers come from ``SAMPLE_TABLE_MOVES``."""
     tc = move.time_column
     columns = ", ".join(move.columns)
     values = ", ".join("plexus_at" if c == tc and move.native_time else c for c in move.columns)
@@ -1197,14 +1275,14 @@ def _move_batch_sql(move: SampleTableMove) -> str:
                ), taken AS (
                    DELETE FROM {move.old_table} o USING batch b WHERE o.id = b.id
                    RETURNING o.*,
-                       CASE WHEN o.{tc} ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ T][0-9]{{2}}:[0-9]{{2}}'
-                                 AND pg_input_is_valid(o.{tc}, 'timestamptz')
-                            THEN o.{tc}::timestamptz END AS plexus_at
+                       CASE WHEN o.{tc}::text ~ '^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}[ T][0-9]{{2}}:[0-9]{{2}}'
+                                 AND pg_input_is_valid(o.{tc}::text, 'timestamptz')
+                            THEN o.{tc}::text::timestamptz END AS plexus_at
                ), moved AS (
                    INSERT INTO {move.table} ({columns})
                    SELECT {values} FROM taken
                    WHERE plexus_at >= {_now_minus_expr("secs")}
-                   ON CONFLICT (id) DO NOTHING
+                   ON CONFLICT DO NOTHING
                    RETURNING 1
                )
                SELECT (SELECT COUNT(*) FROM taken) AS taken,
@@ -1327,8 +1405,12 @@ async def upsert_interface_error_stat(
 async def upsert_interface_error_stats_batch(
     host_id: int,
     rows: list[tuple],
+    *,
+    polled_at: str | None = None,
 ) -> int:
-    """Batch upsert interface error counters for one host."""
+    """Batch upsert interface error counters for one host. ``polled_at``:
+    when the counters were read (the poll's read time, as database time
+    text); now when not given."""
     if not rows:
         return 0
     db = await _dbcore.get_db()
@@ -1342,9 +1424,13 @@ async def upsert_interface_error_stats_batch(
         insert_params: list[tuple] = []
         for if_index, if_name, in_errors, out_errors, in_discards, out_discards in rows:
             if if_index in existing:
-                update_params.append((if_name, in_errors, out_errors, in_discards, out_discards, host_id, if_index))
+                update_params.append(
+                    (if_name, in_errors, out_errors, in_discards, out_discards, polled_at, host_id, if_index)
+                )
             else:
-                insert_params.append((host_id, if_index, if_name, in_errors, out_errors, in_discards, out_discards))
+                insert_params.append(
+                    (host_id, if_index, if_name, in_errors, out_errors, in_discards, out_discards, polled_at)
+                )
                 existing.add(if_index)
         if update_params:
             await db.executemany(
@@ -1355,7 +1441,7 @@ async def upsert_interface_error_stats_batch(
                        prev_polled_at = polled_at,
                        in_errors = ?, out_errors = ?,
                        in_discards = ?, out_discards = ?,
-                       polled_at = datetime('now')
+                       polled_at = COALESCE(?, datetime('now'))
                    WHERE host_id = ? AND if_index = ?""",
                 update_params,
             )
@@ -1363,8 +1449,8 @@ async def upsert_interface_error_stats_batch(
             await db.executemany(
                 """INSERT INTO interface_error_stats
                    (host_id, if_index, if_name, in_errors, out_errors,
-                    in_discards, out_discards)
-                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    in_discards, out_discards, polled_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))""",
                 insert_params,
             )
         await db.commit()
@@ -2375,7 +2461,9 @@ async def get_down_host_states(last_polls: int) -> list[dict]:
     ``poll_id`` (its newest poll) and ``failed_polls`` (how many of its
     last ``last_polls`` polls failed), by host id. Only the hosts polled
     now (monitoring mode ``full`` or ``ping``): a host set to ``source`` or
-    ``off`` is never reported down by its old polls."""
+    ``off`` is never reported down by its old polls. An ``unknown`` state
+    (not polled, ``netcontrol.poll_staleness``) is skipped: a down host the
+    poller stopped reaching stays down until a poll says otherwise."""
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
@@ -2393,6 +2481,7 @@ async def get_down_host_states(last_polls: int) -> list[dict]:
                JOIN LATERAL (
                    SELECT a.new_state, a.transition_at FROM availability_transitions a
                    WHERE a.host_id = h.id AND a.entity_type = 'host' AND a.entity_id = ''
+                     AND a.new_state <> 'unknown'
                    ORDER BY a.id DESC LIMIT 1
                ) t ON TRUE
                WHERE t.new_state = 'down' AND {POLLED_HOST_SQL}
@@ -2406,17 +2495,21 @@ async def get_down_host_states(last_polls: int) -> list[dict]:
 
 async def record_availability_transitions_batch(
     transitions: list[tuple],
+    *,
+    transition_at: str | None = None,
 ) -> int:
-    """Insert multiple availability transitions in one transaction."""
+    """Insert multiple availability transitions in one transaction.
+    ``transition_at``: their time as stored text (the poll's read time, for a
+    result read earlier than it is stored); now when not given."""
     if not transitions:
         return 0
     db = await _dbcore.get_db()
     try:
         await db.executemany(
             """INSERT INTO availability_transitions
-               (host_id, entity_type, entity_id, old_state, new_state, poll_id)
-               VALUES (?, ?, ?, ?, ?, ?)""",
-            transitions,
+               (host_id, entity_type, entity_id, old_state, new_state, poll_id, transition_at)
+               VALUES (?, ?, ?, ?, ?, ?, COALESCE(CAST(? AS TEXT), datetime('now')))""",
+            [(*row, transition_at) for row in transitions],
         )
         await db.commit()
         return len(transitions)
@@ -2480,15 +2573,221 @@ async def get_availability_transitions(
         await db.close()
 
 
+# ── Time-weighted uptime ─────────────────────────────────────────────────────
+
+_UPTIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+
+def _uptime_parse(stamp: str | None) -> datetime | None:
+    if not stamp:
+        return None
+    try:
+        return datetime.strptime(str(stamp)[:19].replace("T", " "), _UPTIME_FMT)
+    except ValueError:
+        return None
+
+
+def _merged_spans(spans: Iterable[tuple[str, str]], start: datetime, end: datetime) -> list[tuple[datetime, datetime]]:
+    """``spans`` (stored-text UTC) clipped to ``[start, end]`` and merged
+    where they overlap, oldest first."""
+    parsed = []
+    for a, b in spans:
+        lo, hi = _uptime_parse(a), _uptime_parse(b)
+        if lo is None or hi is None:
+            continue
+        lo, hi = max(lo, start), min(hi, end)
+        if lo < hi:
+            parsed.append((lo, hi))
+    merged: list[tuple[datetime, datetime]] = []
+    for lo, hi in sorted(parsed):
+        if merged and lo <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], hi))
+        else:
+            merged.append((lo, hi))
+    return merged
+
+
+def _overlap_seconds(spans: list[tuple[datetime, datetime]], lo: datetime, hi: datetime) -> float:
+    return sum(max(0.0, (min(hi, b) - max(lo, a)).total_seconds()) for a, b in spans if a < hi and b > lo)
+
+
+def time_weighted_uptime(
+    initial_state: str,
+    transitions: list[tuple[str, str]],
+    *,
+    window_start: str,
+    now: str,
+    excluded: Iterable[tuple[str, str]] = (),
+) -> dict:
+    """Time-weighted availability of one entity (an inventory host, a
+    topology entity, a service) over ``[window_start, now]``.
+
+    ``initial_state`` is the state at ``window_start`` (``unknown`` when it
+    was not tracked yet); ``transitions`` are ``(transition_at, new_state)``
+    in time order, inside the window. Returns the seconds spent in each
+    state, ``uptime_pct`` ((up + degraded) / (up + degraded + down), ``None``
+    when no state was known in the window: unknown time is left out) and the
+    down ``outages`` as ``(started_at, ended_at | None)`` (an outage under
+    way at the window start begins at the window start).
+
+    ``excluded``: ``(start, end)`` spans (maintenance windows left out of
+    SLA, ``routes.db.maintenance.host_maintenance_spans``); time inside one
+    is ``maintenance_seconds`` whatever the state, and left out of
+    ``uptime_pct`` as unknown time is. Outages are listed all the same."""
+    start, end = _uptime_parse(window_start), _uptime_parse(now)
+    if start is None or end is None:
+        raise ValueError("window_start and now must be timestamps")
+    spans = _merged_spans(excluded, start, end)
+    seconds = {"up": 0.0, "degraded": 0.0, "down": 0.0, "unknown": 0.0}
+    maintenance = 0.0
+
+    def _add(state_name: str, lo: datetime, hi: datetime) -> None:
+        nonlocal maintenance
+        total = max(0.0, (hi - lo).total_seconds())
+        inside = _overlap_seconds(spans, lo, hi) if spans and total else 0.0
+        seconds[state_name] += total - inside
+        maintenance += inside
+
+    outages: list[list[str | None]] = []
+    state, since = initial_state if initial_state in seconds else "unknown", start
+    if state == "down":
+        outages.append([start.strftime(_UPTIME_FMT), None])
+    for stamp, new_state in transitions:
+        moment = _uptime_parse(stamp)
+        if moment is None:
+            continue
+        moment = min(max(moment, start), end)
+        _add(state, since, moment)
+        new_state = new_state if new_state in seconds else "unknown"
+        if new_state == "down" and state != "down":
+            outages.append([moment.strftime(_UPTIME_FMT), None])
+        elif state == "down" and new_state != "down" and outages:
+            outages[-1][1] = moment.strftime(_UPTIME_FMT)
+        state, since = new_state, moment
+    _add(state, since, end)
+    known = seconds["up"] + seconds["degraded"] + seconds["down"]
+    return {
+        "uptime_pct": round((seconds["up"] + seconds["degraded"]) / known * 100, 3) if known else None,
+        "up_seconds": round(seconds["up"]),
+        "degraded_seconds": round(seconds["degraded"]),
+        "down_seconds": round(seconds["down"]),
+        "unknown_seconds": round(seconds["unknown"]),
+        "maintenance_seconds": round(maintenance),
+        "outages": [(o[0], o[1]) for o in outages],
+    }
+
+
+async def host_state_history(
+    db,
+    window_start: str,
+    window_end: str,
+    host_ids: Iterable[int] | None = None,
+) -> tuple[dict[int, str], dict[int, list[tuple[str, str]]], dict[int, list[tuple[str, str]]]]:
+    """Each host's up / down / unknown record of ``[window_start,
+    window_end)`` from ``availability_transitions``: the state it was in at
+    the window start (its newest transition before it; a host with none
+    has no entry), its transitions inside the window, oldest first, and the
+    maintenance window time left out of its SLA
+    (``routes.db.maintenance.host_maintenance_spans``).
+    ``host_ids`` keeps those hosts (``None``: every host). ``db`` is an
+    open connection."""
+    ids = None if host_ids is None else {int(h) for h in host_ids}
+    if ids is not None and not ids:
+        return {}, {}, {}
+    # A very large set is read whole and kept in Python (bind parameters
+    # are limited); a scope or one host is filtered in SQL.
+    in_sql, host_params = group_ids_condition("t.host_id", ids if ids is None or len(ids) <= 5000 else None)
+    host_sql = f"AND {in_sql}" if in_sql else ""
+    cursor = await db.execute(
+        f"""SELECT DISTINCT ON (t.host_id) t.host_id, t.new_state
+            FROM availability_transitions t
+            WHERE t.entity_type = 'host' AND t.entity_id = '' AND t.transition_at < ? {host_sql}
+            ORDER BY t.host_id, t.transition_at DESC, t.id DESC""",  # nosec B608 - fixed fragment
+        (window_start, *host_params),
+    )
+    before = {
+        int(r["host_id"]): str(r["new_state"])
+        for r in rows_to_list(await cursor.fetchall())
+        if ids is None or int(r["host_id"]) in ids
+    }
+    cursor = await db.execute(
+        f"""SELECT t.host_id, t.transition_at, t.new_state
+            FROM availability_transitions t
+            WHERE t.entity_type = 'host' AND t.entity_id = ''
+              AND t.transition_at >= ? AND t.transition_at < ? {host_sql}
+            ORDER BY t.host_id, t.transition_at, t.id""",  # nosec B608 - fixed fragment
+        (window_start, window_end, *host_params),
+    )
+    inside: dict[int, list[tuple[str, str]]] = {}
+    for r in rows_to_list(await cursor.fetchall()):
+        if ids is None or int(r["host_id"]) in ids:
+            inside.setdefault(int(r["host_id"]), []).append((str(r["transition_at"]), str(r["new_state"])))
+    excluded = await host_maintenance_spans(db, window_start, window_end, ids)
+    return before, inside, excluded
+
+
+def host_uptime_from_history(
+    host_id: int,
+    before: dict[int, str],
+    inside: dict[int, list[tuple[str, str]]],
+    window_start: str,
+    window_end: str,
+    *,
+    excluded: dict[int, list[tuple[str, str]]],
+) -> dict:
+    """``time_weighted_uptime`` of one host from ``host_state_history``
+    (``excluded``: its third part, the maintenance time left out), plus
+    ``state``: the host's state at the window end (``None`` when no state
+    was ever recorded up to it)."""
+    changes = inside.get(host_id, [])
+    stats = time_weighted_uptime(
+        before.get(host_id, "unknown"),
+        changes,
+        window_start=window_start,
+        now=window_end,
+        excluded=excluded.get(host_id, ()),
+    )
+    stats["state"] = changes[-1][1] if changes else before.get(host_id)
+    return stats
+
+
+async def get_host_uptime(
+    window_start: str,
+    window_end: str,
+    host_ids: Iterable[int] | None = None,
+) -> dict[int, dict]:
+    """Time-weighted uptime of the inventory hosts over ``[window_start,
+    window_end)`` (stored-text UTC times), from their up / down transitions:
+    ``{host_id: time_weighted_uptime(...) + state}``. The one host uptime
+    figure: the SLA summary, the SLA targets and the Availability summary all
+    read it. Time before a host's first recorded state, and time it was not
+    polled (an ``unknown`` transition, ``netcontrol.poll_staleness``), is
+    unknown and left out of ``uptime_pct``."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        before, inside, excluded = await host_state_history(db, window_start, window_end, host_ids)
+    finally:
+        await db.close()
+    hosts = set(before) | set(inside) if host_ids is None else {int(h) for h in host_ids}
+    return {
+        h: host_uptime_from_history(h, before, inside, window_start, window_end, excluded=excluded)
+        for h in sorted(hosts)
+    }
+
+
 async def get_availability_summary(
     group_id: int | None = None,
     days: int = 30,
     *,
     group_ids: Iterable[int] | None = None,
+    now: datetime | None = None,
 ) -> dict:
     """Compute availability summary with outage counts and uptime % from
     transitions; ``group_ids`` keeps the hosts of those inventory groups
-    (object scope). Only the hosts polled now (monitoring mode ``full`` or
+    (object scope). A host's ``uptime_pct`` is ``get_host_uptime``'s over
+    ``[now - days, now)`` (the SLA summary's figure): time-weighted, its
+    ``unknown_seconds`` left out, ``None`` with no known state; the average
+    is over the hosts with one. Only the hosts polled now (monitoring mode ``full`` or
     ``ping``): an ``off`` host contributes nothing, and a ``source`` host's
     availability is its entity's (the topology availability tracker)."""
     db = await _dbcore.get_db(read_only=True)
@@ -2503,27 +2802,29 @@ async def get_availability_summary(
             group_filter += f" AND {scope_sql}"
             filter_params.extend(scope_params)
 
-        # One row per host with its outage count, the state the window opens
-        # with and its newest outage: a constant number of queries however
-        # many hosts, where each host used to cost three more.
+        # The window [now - days, now) as stored text (UTC).
+        end_at = now or datetime.now(UTC)
+        end_at = (end_at if end_at.tzinfo else end_at.replace(tzinfo=UTC)).astimezone(UTC).replace(tzinfo=None)
+        window_end = end_at.strftime(_UPTIME_FMT)
+        window_start = (end_at - timedelta(days=days)).strftime(_UPTIME_FMT)
+        # One row per host with its outage count and its newest outage: a
+        # constant number of queries however many hosts.
         cursor = await db.execute(
             f"""SELECT h.id AS host_id, h.hostname, h.ip_address, h.status,
                        h.group_id,
                        (SELECT COUNT(*) FROM availability_transitions t
                         WHERE t.host_id = h.id AND t.entity_type = 'host'
                           AND t.new_state = 'down'
-                          AND t.transition_at >= datetime('now', '-' || ? || ' days')
+                          AND t.transition_at >= ? AND t.transition_at < ?
                        ) AS outage_count,
-                       prev.new_state AS initial_state,
+                       (SELECT k.new_state FROM availability_transitions k
+                        WHERE k.host_id = h.id AND k.entity_type = 'host' AND k.entity_id = ''
+                          AND k.new_state <> 'unknown'
+                        ORDER BY k.id DESC LIMIT 1
+                       ) AS known_state,
                        lo.down_at AS last_down_at,
                        lo.up_at AS last_up_at
                 FROM hosts h
-                LEFT JOIN LATERAL (
-                    SELECT p.new_state FROM availability_transitions p
-                    WHERE p.host_id = h.id AND p.entity_type = 'host'
-                      AND p.transition_at < datetime('now', '-' || ? || ' days')
-                    ORDER BY p.transition_at DESC, p.id DESC LIMIT 1
-                ) prev ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT t1.transition_at AS down_at,
                            (SELECT MIN(t2.transition_at) FROM availability_transitions t2
@@ -2536,72 +2837,28 @@ async def get_availability_summary(
                 ) lo ON TRUE
                 WHERE 1=1 {group_filter}
                 ORDER BY h.hostname""",
-            (days, days, *filter_params),
+            (window_start, window_end, *filter_params),
         )
         hosts_raw = rows_to_list(await cursor.fetchall())
 
-        # Every host's transitions in the window, oldest first per host.
-        tcursor = await db.execute(
-            f"""SELECT t.host_id, t.transition_at, t.new_state
-                FROM availability_transitions t
-                JOIN hosts h ON h.id = t.host_id
-                WHERE t.entity_type = 'host'
-                  AND t.transition_at >= datetime('now', '-' || ? || ' days')
-                  {group_filter}
-                ORDER BY t.host_id, t.transition_at ASC, t.id ASC""",
-            (days, *filter_params),
+        # The one host uptime figure (``get_host_uptime``): time-weighted from
+        # the transitions, unknown time left out.
+        before, inside, excluded = await host_state_history(
+            db, window_start, window_end, [h["host_id"] for h in hosts_raw]
         )
-        window_transitions: dict[int, list[dict]] = {}
-        for row in rows_to_list(await tcursor.fetchall()):
-            window_transitions.setdefault(row["host_id"], []).append(row)
 
         hosts = []
         for h in hosts_raw:
-            transitions = window_transitions.get(h["host_id"], [])
-            initial_state = h["initial_state"] if h["initial_state"] is not None else "up"
-
-            # Calculate downtime seconds in window
-            total_seconds = days * 86400
-            down_seconds = 0
-            current_state = initial_state
-            window_start = None  # We'll approximate with relative positions
-
-            if transitions:
-                # Walk through transitions accumulating down time
-                last_ts = None
-                for t in transitions:
-                    ts = t["transition_at"]
-                    if current_state == "down" and last_ts is not None:
-                        # Approximate duration between transitions
-                        try:
-                            from datetime import datetime as dt
-
-                            fmt = "%Y-%m-%d %H:%M:%S"
-                            t1 = dt.strptime(last_ts[:19], fmt)
-                            t2 = dt.strptime(ts[:19], fmt)
-                            down_seconds += (t2 - t1).total_seconds()
-                        except Exception as exc:
-                            _LOGGER.warning(
-                                "uptime: failed to parse transition timestamps '%s' / '%s': %s", last_ts, ts, exc
-                            )
-                    current_state = t["new_state"]
-                    last_ts = ts
-
-                # If still down at end of window, add remaining time
-                if current_state == "down" and last_ts:
-                    try:
-                        fmt = "%Y-%m-%d %H:%M:%S"
-                        t1 = datetime.strptime(last_ts[:19], fmt)
-                        # Stored transition timestamps are naive UTC strings, so
-                        # compare against a naive UTC "now" (utcnow() is deprecated).
-                        now = datetime.now(UTC).replace(tzinfo=None)
-                        down_seconds += (now - t1).total_seconds()
-                    except Exception as exc:
-                        _LOGGER.warning("uptime: failed to parse transition timestamp '%s': %s", last_ts, exc)
-            elif initial_state == "down":
-                down_seconds = total_seconds
-
-            uptime_pct = round(max(0, (1 - down_seconds / max(total_seconds, 1))) * 100, 3)
+            stats = host_uptime_from_history(
+                int(h["host_id"]), before, inside, window_start, window_end, excluded=excluded
+            )
+            down_seconds = stats["down_seconds"]
+            uptime_pct = stats["uptime_pct"]
+            current_state = stats["state"]
+            if current_state == "unknown" and h["known_state"] == "down":
+                # Not polled since it went down: still down (as
+                # ``get_down_host_states`` has it).
+                current_state = "down"
 
             # The host's newest outage (not limited to the window).
             last_outage = None
@@ -2622,16 +2879,18 @@ async def get_availability_summary(
                     # none (it is the inventory's reachability check, which
                     # the polls do not update: every polled host read
                     # "unknown" beside its ongoing outage).
-                    "current_state": current_state if transitions or h["initial_state"] is not None else h["status"],
+                    "current_state": current_state if current_state is not None else h["status"],
                     "uptime_pct": uptime_pct,
                     "outage_count": h["outage_count"] or 0,
-                    "down_seconds": round(down_seconds),
+                    "down_seconds": down_seconds,
+                    "unknown_seconds": stats["unknown_seconds"],
+                    "maintenance_seconds": stats["maintenance_seconds"],
                     "last_outage": last_outage,
                 }
             )
 
-        total_hosts = len(hosts) or 1
-        avg_uptime = round(sum(h["uptime_pct"] for h in hosts) / total_hosts, 3)
+        known = [h["uptime_pct"] for h in hosts if h["uptime_pct"] is not None]
+        avg_uptime = round(sum(known) / len(known), 3) if known else None
         total_outages = sum(h["outage_count"] for h in hosts)
         currently_down = sum(1 for h in hosts if h["current_state"] in ("down", "error", "unreachable"))
 

@@ -14,6 +14,9 @@ import os
 import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from netcontrol.maintenance_schedule import RECURRENCES, row_active, suppression_matches, window_suppression_rows
 
 import routes.database as _dbcore
 from routes.database import (
@@ -26,6 +29,8 @@ from routes.database import (
 from routes.db.inventory import GROUP_SUBTREE_SQL as _GROUP_SUBTREE_SQL, group_ids_condition
 from routes.db.latest_rows import latest_row_lateral
 from routes.db.like import like_prefix, search_clause as _search_clause
+from routes.db.maintenance import list_monitoring_windows
+from routes.db.metrics import host_state_history, host_uptime_from_history
 from routes.db.monitoring_modes import MONITORED_BY_SQL, POLLED_HOST_SQL
 from routes.db.scalars import fetch_scalar
 
@@ -121,22 +126,34 @@ def set_alert_created_hook(hook) -> None:
     _alert_created_hook = hook
 
 
-# The recovery notice: ``resolve_monitoring_alerts`` fires it for each alert
-# with a subject (``subject_kind``) it closed, after the commit, so the
-# channels that heard about the alert hear that it is over. Host alerts
-# without a subject send none (as before). Fire-and-forget.
+# The recovery notice: every resolve by an alert's source
+# (``resolve_monitoring_alerts``, ``resolve_stale_monitoring_alerts``, the
+# security event resolve) fires it for each open alert it closed, host
+# alerts and alerts with a subject alike, after the commit, so the channels
+# that heard about the alert hear that it is over. A resolve that is not a
+# recovery passes ``notify=False``: a mute, an alert rule removed or
+# disabled, an entity gone at its vendor, a certificate tier replaced by a
+# worse one. An operator's acknowledgement sends none. Fire-and-forget.
 _alert_resolved_hook = None  # type: ignore[var-annotated]
 
 # What an alert can be about besides (or instead of) an inventory host
 # (migration 0191): a synthetic probe (ref: its id), a path test (its id)
 # and an entry of a vendor alert feed, Meraki included
-# (``<provider>:<alert key>``).
-ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert")
+# (``<provider>:<alert key>``), Plexus itself (``system``: its poll loop
+# behind, ``netcontrol.poller_health``; ref: the loop), a service
+# (``service``: ref its id; ``netcontrol.routes.services``) and an
+# integration entity or finding with no inventory host (``entity``: ref
+# ``<provider>:<org_ref>:<entity_type>:<entity_id>`` for a tracked entity,
+# ``<check>:<finding key>`` for a Cato check finding). A service alert is
+# read by whoever reads the service (``_alert_scope_condition``); every
+# other alert with no host by unrestricted callers only.
+ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity")
 
 
 def set_alert_resolved_hook(hook) -> None:
     """Register a coroutine fn(alert: dict) -> None called after an open
-    alert with a subject is resolved by its source. Pass ``None`` to clear."""
+    alert is resolved by its source (the recovery notice). Pass ``None``
+    to clear."""
     global _alert_resolved_hook
     _alert_resolved_hook = hook
 
@@ -169,8 +186,13 @@ async def create_monitoring_poll(
     icmp_alive: bool | None = None,
     icmp_rtt_ms: float | None = None,
     details_digest: str | None = None,
+    polled_at: str | None = None,
 ) -> int:
     """Store one poll row; returns its id.
+
+    ``polled_at``: the poll's time as stored text (``db_time_text``), for a
+    result read earlier than it is stored (a remote poller's buffered
+    results); now when not given.
 
     ``details_digest`` identifies the state the detail blobs (``if_details``,
     ``vpn_details``, ``route_snapshot``) describe. The new row always keeps
@@ -195,7 +217,8 @@ async def create_monitoring_poll(
                 vpn_tunnels_up, vpn_tunnels_down, vpn_details,
                 route_count, route_snapshot, poll_status, poll_error,
                 response_time_ms, packet_loss_pct, icmp_alive, icmp_rtt_ms, details_digest, polled_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       COALESCE(CAST(? AS TEXT), datetime('now')))""",
             (
                 host_id,
                 cpu_percent,
@@ -219,6 +242,7 @@ async def create_monitoring_poll(
                 None if icmp_alive is None else int(bool(icmp_alive)),
                 icmp_rtt_ms,
                 details_digest,
+                polled_at,
             ),
         )
         poll_id = cursor.lastrowid
@@ -637,6 +661,44 @@ async def _continue_closed_alert(
     return None
 
 
+async def _bump_or_continue_alert(
+    db,
+    dedup_key: str,
+    value: float | None,
+    poll_id: int | None,
+    message: str,
+    cooldown_minutes: int,
+    hold_acknowledged: bool,
+) -> int | None:
+    """The id of the alert a new occurrence of ``dedup_key`` counts on (the
+    open one, else a closed one it continues, ``_continue_closed_alert``),
+    after counting it there; None to open a new alert. Not committed."""
+    cursor = await db.execute(
+        """SELECT id FROM monitoring_alerts
+           WHERE dedup_key = ? AND acknowledged = 0
+           ORDER BY id DESC LIMIT 1""",
+        (dedup_key,),
+    )
+    existing = row_to_dict(await cursor.fetchone())
+    if existing:
+        eid = int(existing["id"])
+        # Counted in the UPDATE, not read then written: two occurrences at
+        # once both count.
+        await db.execute(
+            """UPDATE monitoring_alerts
+               SET occurrence_count = occurrence_count + 1, last_seen_at = datetime('now'),
+                   value = ?, poll_id = ?, message = ?
+               WHERE id = ?""",
+            (value, poll_id, message, eid),
+        )
+        if hold_acknowledged:
+            await db.execute("UPDATE monitoring_alerts SET auto_clear = 1 WHERE id = ? AND auto_clear = 0", (eid,))
+        return eid
+    if hold_acknowledged or cooldown_minutes > 0:
+        return await _continue_closed_alert(db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged)
+    return None
+
+
 async def create_monitoring_alert(
     host_id: int | None,
     poll_id: int | None,
@@ -668,9 +730,12 @@ async def create_monitoring_alert(
     (the object scope of its subject). The notification names the subject
     when there is no ``hostname``.
 
-    If dedup_key is provided and an unacknowledged alert with the same key exists,
-    bump its occurrence_count and update last_seen_at instead of creating a new one.
-    Returns the alert ID (existing or new).
+    If an unacknowledged alert with the same dedup_key exists, bump its
+    occurrence_count and update last_seen_at instead of creating a new one.
+    Without a dedup_key the key is ``<host_id>:<metric>:<alert_type>`` (with no
+    host ``<subject_kind>:<subject_ref>:<metric>:<alert_type>``). A key has at
+    most one open alert (a unique index): concurrent creates of one key give
+    one row and one notice. Returns the alert ID (existing or new).
 
     ``channel_ids`` (the owning rule's notification-channel assignment, if any)
     and ``hostname`` are not persisted on the alert row; they are forwarded to
@@ -699,75 +764,61 @@ async def create_monitoring_alert(
     if host_id is None and not subject_kind:
         raise ValueError("an alert needs a host or a subject")
     subject_name = str(subject_name or "")[:200]
+    if not dedup_key:
+        dedup_key = (
+            f"{host_id}:{metric}:{alert_type}"
+            if host_id is not None
+            else f"{subject_kind}:{subject_ref}:{metric}:{alert_type}"
+        )
     db = await _dbcore.get_db()
     try:
-        # Dedup check
-        if dedup_key:
-            cursor = await db.execute(
-                """SELECT id, occurrence_count FROM monitoring_alerts
-                   WHERE dedup_key = ? AND acknowledged = 0
-                   ORDER BY id DESC LIMIT 1""",
-                (dedup_key,),
-            )
-            existing = await cursor.fetchone()
-            if existing:
-                eid = existing[0] if isinstance(existing, (list, tuple)) else existing["id"]
-                cnt = (existing[1] if isinstance(existing, (list, tuple)) else existing["occurrence_count"]) + 1
-                await db.execute(
-                    """UPDATE monitoring_alerts
-                       SET occurrence_count = ?, last_seen_at = datetime('now'),
-                           value = ?, poll_id = ?, message = ?
-                       WHERE id = ?""",
-                    (cnt, value, poll_id, message, eid),
-                )
-                if hold_acknowledged:
-                    await db.execute(
-                        "UPDATE monitoring_alerts SET auto_clear = 1 WHERE id = ? AND auto_clear = 0", (eid,)
-                    )
-                await db.commit()
-                return eid
-            if hold_acknowledged or cooldown_minutes > 0:
-                continued = await _continue_closed_alert(
+        # One open alert per key: ``idx_monitoring_alerts_open_dedup`` is
+        # unique (migration 0195). A process or coroutine that loses the race
+        # to open the key gets a unique violation (its INSERT, or its reopen
+        # of a closed alert, waits for the winner's commit); it rolls back and
+        # counts on the alert the winner opened, without a notice.
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                found = await _bump_or_continue_alert(
                     db, dedup_key, value, poll_id, message, cooldown_minutes, hold_acknowledged
                 )
-                if continued is not None:
+                if found is not None:
                     await db.commit()
-                    return continued
-
-        if not dedup_key:
-            dedup_key = (
-                f"{host_id}:{metric}:{alert_type}"
-                if host_id is not None
-                else f"{subject_kind}:{subject_ref}:{metric}:{alert_type}"
-            )
-
-        cursor = await db.execute(
-            """INSERT INTO monitoring_alerts
-               (host_id, poll_id, rule_id, alert_type, metric, message,
-                severity, original_severity, value, threshold,
-                dedup_key, occurrence_count, last_seen_at, created_at, auto_clear,
-                subject_kind, subject_ref, subject_name)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?)""",
-            (
-                host_id,
-                poll_id,
-                rule_id,
-                alert_type,
-                metric,
-                message,
-                severity,
-                severity,
-                value,
-                threshold,
-                dedup_key,
-                1 if hold_acknowledged else 0,
-                subject_kind,
-                str(subject_ref or ""),
-                subject_name,
-            ),
-        )
-        await db.commit()
-        new_id = cursor.lastrowid
+                    return found
+                cursor = await db.execute(
+                    """INSERT INTO monitoring_alerts
+                       (host_id, poll_id, rule_id, alert_type, metric, message,
+                        severity, original_severity, value, threshold,
+                        dedup_key, occurrence_count, last_seen_at, created_at, auto_clear,
+                        subject_kind, subject_ref, subject_name)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, datetime('now'), datetime('now'), ?, ?, ?, ?)""",
+                    (
+                        host_id,
+                        poll_id,
+                        rule_id,
+                        alert_type,
+                        metric,
+                        message,
+                        severity,
+                        severity,
+                        value,
+                        threshold,
+                        dedup_key,
+                        1 if hold_acknowledged else 0,
+                        subject_kind,
+                        str(subject_ref or ""),
+                        subject_name,
+                    ),
+                )
+                await db.commit()
+                new_id = cursor.lastrowid
+                break
+            except Exception as exc:
+                if attempt >= 3 or not _is_unique_violation(exc):
+                    raise
+                await db.rollback()
     finally:
         await db.close()
 
@@ -831,6 +882,35 @@ ALERT_SOURCE_SUBJECTS: dict[str, str] = {"probe": "probe", "path_test": "path_te
 ALERT_SOURCE_TYPES: dict[str, str] = {"cato-egress": "cato_egress", "cato-shared-hosts": "cato_shared_host"}
 _INTEGRATION_SOURCES: tuple[str, ...] = ("meraki", "cato", "aws", "azure", "topology")
 
+# A service alert's service (``subject_ref`` is its id) is readable when it
+# has a member and every member is placed on a host of the given groups: a
+# host or interface member on its host, a probe member on its probe's host
+# (``netcontrol.routes.services.service_readable``). ``{members}`` is the
+# group condition on ``mh.group_id``.
+_SERVICE_ALERT_READABLE_SQL = (
+    "(a.host_id IS NULL AND a.subject_kind = 'service'"
+    " AND EXISTS (SELECT 1 FROM service_members sm WHERE CAST(sm.service_id AS TEXT) = a.subject_ref)"
+    " AND NOT EXISTS (SELECT 1 FROM service_members sm"
+    " LEFT JOIN synthetic_probes sp ON sp.id = sm.probe_id"
+    " LEFT JOIN hosts mh ON mh.id = CASE WHEN sm.member_type = 'probe' THEN sp.host_id ELSE sm.host_id END"
+    " WHERE CAST(sm.service_id AS TEXT) = a.subject_ref"
+    " AND (mh.group_id IS NULL OR NOT ({members}))))"
+)
+
+
+def _alert_scope_condition(group_ids: Iterable[int] | None) -> tuple[str, tuple[int, ...]]:
+    """The object scope of an alert row ``a`` (its host ``h`` joined): the
+    alerts of hosts in ``group_ids``, and the alerts of a service whose
+    every member is placed on such a host. ``None``: no condition. Any
+    other alert with no host is kept out."""
+    if group_ids is None:
+        return "", ()
+    ids = tuple(sorted({int(g) for g in group_ids}))
+    host_sql, host_params = group_ids_condition("h.group_id", ids)
+    member_sql, member_params = group_ids_condition("mh.group_id", ids)
+    service_sql = _SERVICE_ALERT_READABLE_SQL.format(members=member_sql)
+    return f"({host_sql} OR {service_sql})", (*host_params, *member_params)
+
 
 def _alerts_where(
     host_id: int | None,
@@ -880,7 +960,7 @@ def _alerts_where(
     if host_id is not None:
         clauses.append("a.host_id = ?")
         params.append(host_id)
-    scope_sql, scope_params = group_ids_condition("h.group_id", group_ids)
+    scope_sql, scope_params = _alert_scope_condition(group_ids)
     if scope_sql:
         clauses.append(scope_sql)
         params.extend(scope_params)
@@ -949,7 +1029,9 @@ async def get_monitoring_alerts(
     Each row carries ``rule_name``, the name of the rule that raised it
     (empty for none), and the subject columns; an alert with no host
     (``host_id`` and ``hostname`` NULL) is kept out by ``group_ids``, so
-    only unrestricted callers list it. ``count_monitoring_alerts`` counts
+    only unrestricted callers list it, except a service's: listed when
+    every member of the service is in those groups
+    (``_alert_scope_condition``). ``count_monitoring_alerts`` counts
     them."""
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -1085,6 +1167,7 @@ async def resolve_monitoring_alerts(
     *,
     alert_type: str = "",
     host_id: int | None = None,
+    notify: bool = True,
 ) -> int:
     """Acknowledge the open alerts with ``dedup_key`` as ``resolved_by``: the
     condition that raised them has cleared. With ``alert_type`` and
@@ -1096,8 +1179,10 @@ async def resolve_monitoring_alerts(
     has not cleared yet (held, ``create_monitoring_alert``), gets
     ``cleared_at``: the next occurrence is a new alert.
 
-    Each open alert with a subject (``subject_kind``) it closes is handed
-    to the resolved hook after the commit: the recovery notice."""
+    Each open alert it closes, with a host or a subject, is handed to the
+    resolved hook after the commit: the recovery notice. ``notify=False``
+    for a resolve that is not a recovery (a mute, an entity gone at its
+    vendor, a tier replaced by a worse one): no notice."""
     if not dedup_key:
         return 0
     if bool(alert_type) != (host_id is not None):
@@ -1107,17 +1192,20 @@ async def resolve_monitoring_alerts(
     if alert_type:
         where += " AND alert_type = ? AND host_id = ?"
         params = (dedup_key, alert_type, int(host_id or 0))
-    closed = await _resolve_alerts_where(where, params, resolved_by)
-    await _notify_resolved([row for row in closed if row.get("subject_kind")], resolved_by)
+    closed = await _resolve_alerts_where(where, params, resolved_by, notify=notify)
     return len(closed)
 
 
-async def _resolve_alerts_where(where: str, params: tuple, resolved_by: str, *, held_where: str = "") -> list[dict]:
+async def _resolve_alerts_where(
+    where: str, params: tuple, resolved_by: str, *, held_where: str = "", notify: bool = False
+) -> list[dict]:
     """The one resolve statement every alert source uses: the open alerts
     matching ``where`` are acknowledged as ``resolved_by`` and cleared;
     those an operator acknowledged that are not cleared yet (``held_where``
     narrows them further, same ``params``) get ``cleared_at``, so the next
-    occurrence is a new alert. Returns the closed (open) alerts.
+    occurrence is a new alert. Returns the closed (open) alerts. With
+    ``notify`` each closed alert is handed to the resolved hook after the
+    commit (``_notify_resolved``, the recovery notice).
 
     ``where`` and ``held_where`` are fixed SQL fragments of the callers in
     this package, with ``?`` placeholders only."""
@@ -1130,7 +1218,10 @@ async def _resolve_alerts_where(where: str, params: tuple, resolved_by: str, *, 
                     cleared_at = datetime('now')
                 WHERE {where} AND acknowledged = 0
                 RETURNING id, host_id, rule_id, alert_type, metric, message, severity, value,
-                          threshold, dedup_key, subject_kind, subject_ref, subject_name""",  # nosec B608 - fixed clauses, placeholders only
+                          threshold, dedup_key, subject_kind, subject_ref, subject_name,
+                          (SELECT h.hostname FROM hosts h WHERE h.id = monitoring_alerts.host_id) AS hostname,
+                          (SELECT r.channel_ids FROM alert_rules r WHERE r.id = monitoring_alerts.rule_id)
+                              AS channel_ids""",  # nosec B608 - fixed clauses, placeholders only
             (resolved_by, *params),
         )
         closed = rows_to_list(await cursor.fetchall())
@@ -1142,12 +1233,15 @@ async def _resolve_alerts_where(where: str, params: tuple, resolved_by: str, *, 
         await db.commit()
     finally:
         await db.close()
+    if notify:
+        await _notify_resolved(closed, resolved_by)
     return closed
 
 
 async def _notify_resolved(rows: list[dict], resolved_by: str) -> None:
-    """Hand each closed alert with a subject to the resolved hook (the
-    recovery notice). Never raises."""
+    """Hand each closed alert to the resolved hook (the recovery notice),
+    named as its raise was (its host's name, else its subject's) and routed
+    as it was (the owning rule's ``channel_ids``). Never raises."""
     if _alert_resolved_hook is None:
         return
     now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1156,7 +1250,7 @@ async def _notify_resolved(rows: list[dict], resolved_by: str) -> None:
             "event": "resolved",
             "alert_id": row.get("id"),
             "host_id": row.get("host_id"),
-            "hostname": row.get("subject_name") or "",
+            "hostname": row.get("hostname") or row.get("subject_name") or "",
             "subject_kind": row.get("subject_kind") or "",
             "subject_ref": row.get("subject_ref") or "",
             "subject_name": row.get("subject_name") or "",
@@ -1170,7 +1264,7 @@ async def _notify_resolved(rows: list[dict], resolved_by: str) -> None:
             "threshold": row.get("threshold"),
             "dedup_key": row.get("dedup_key") or "",
             "resolved_by": resolved_by,
-            "channel_ids": "",
+            "channel_ids": row.get("channel_ids") or "",
             "timestamp": now,
         }
         try:
@@ -1182,7 +1276,8 @@ async def _notify_resolved(rows: list[dict], resolved_by: str) -> None:
 async def resolve_rule_alerts(rule_id: int, resolved_by: str = RULE_REMOVED_RESOLVED_BY) -> int:
     """Resolve the alerts an alert rule raised, as ``resolve_monitoring_alerts``
     does (open ones acknowledged, held ones cleared): the rule was disabled
-    or is being deleted. Returns how many were open."""
+    or is being deleted (not a recovery: no notice). Returns how many were
+    open."""
     return len(await _resolve_alerts_where("rule_id = ?", (int(rule_id),), resolved_by))
 
 
@@ -1251,26 +1346,45 @@ async def list_open_monitoring_alerts_by_metric(metrics: Iterable[str], *, inclu
 
 
 async def resolve_stale_monitoring_alerts(
-    alert_type: str, metric: str, older_than_minutes: int, resolved_by: str = "auto-resolved"
+    alert_type: str,
+    metric: str,
+    older_than_minutes: int,
+    resolved_by: str = "auto-resolved",
+    *,
+    notify: bool = True,
 ) -> int:
     """Acknowledge the open ``alert_type`` / ``metric`` alerts last seen
     more than ``older_than_minutes`` ago as ``resolved_by`` (0: every open
     one): the event that raises them has not been seen again. Returns how
     many were open. Those an operator acknowledged that are held until the
-    event stops (``create_monitoring_alert``) get ``cleared_at``."""
+    event stops (``create_monitoring_alert``) get ``cleared_at``. Each
+    closed alert sends its recovery notice unless ``notify`` is False (its
+    rule was deleted or disabled)."""
     closed = await _resolve_alerts_where(
         "alert_type = ? AND metric = ? AND last_seen_at <= datetime('now', '-' || ? || ' minutes')",
         (alert_type, metric, max(0, int(older_than_minutes))),
         resolved_by,
         held_where="auto_clear = 1",
+        notify=notify,
     )
     return len(closed)
 
 
 async def delete_old_monitoring_alerts(retention_days: int) -> int:
+    """Delete the alerts that closed more than ``retention_days`` ago.
+
+    An open alert, and one an operator acknowledged that its source still
+    holds (``auto_clear`` and not cleared), is kept however old it is:
+    deleting it would raise it again at the next poll. A closed alert is
+    aged by when it closed: ``cleared_at`` for an alert its source clears,
+    otherwise its acknowledgement (rows from before those columns were
+    filled fall back to the last time it was seen, then its creation)."""
     return await _dbcore.chunked_delete(
         "monitoring_alerts",
-        "created_at < datetime('now', '-' || ? || ' days')",
+        "acknowledged = 1 AND NOT (auto_clear = 1 AND cleared_at IS NULL)"
+        " AND COALESCE(CASE WHEN auto_clear = 1 THEN cleared_at END,"
+        " acknowledged_at, cleared_at, last_seen_at, created_at)"
+        " < datetime('now', '-' || ? || ' days')",
         (retention_days,),
     )
 
@@ -1599,23 +1713,43 @@ async def create_alert_suppression(
     reason: str = "",
     starts_at: str = "",
     created_by: str = "",
+    recurrence: str = "none",
+    weekday_mask: int = 0,
 ) -> int:
+    """Add a suppression: ``starts_at``..``ends_at`` (``starts_at`` empty:
+    from now), repeated ``recurrence`` (``none``, ``daily``, ``weekly`` on
+    the weekdays of ``weekday_mask``, ``monthly``;
+    ``netcontrol.maintenance_schedule``)."""
+    if recurrence not in RECURRENCES:
+        raise ValueError(f"invalid recurrence '{recurrence}'")
     db = await _dbcore.get_db()
     try:
-        starts = starts_at if starts_at else "datetime('now')"
         if starts_at:
             cursor = await db.execute(
                 """INSERT INTO alert_suppressions
-                   (name, host_id, group_id, metric, reason, starts_at, ends_at, created_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
-                (name, host_id, group_id, metric, reason, starts_at, ends_at, created_by),
+                   (name, host_id, group_id, metric, reason, starts_at, ends_at,
+                    recurrence, weekday_mask, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))""",
+                (
+                    name,
+                    host_id,
+                    group_id,
+                    metric,
+                    reason,
+                    starts_at,
+                    ends_at,
+                    recurrence,
+                    int(weekday_mask),
+                    created_by,
+                ),
             )
         else:
             cursor = await db.execute(
                 """INSERT INTO alert_suppressions
-                   (name, host_id, group_id, metric, reason, starts_at, ends_at, created_by, created_at)
-                   VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?, datetime('now'))""",
-                (name, host_id, group_id, metric, reason, ends_at, created_by),
+                   (name, host_id, group_id, metric, reason, starts_at, ends_at,
+                    recurrence, weekday_mask, created_by, created_at)
+                   VALUES (?, ?, ?, ?, ?, datetime('now'), ?, ?, ?, ?, datetime('now'))""",
+                (name, host_id, group_id, metric, reason, ends_at, recurrence, int(weekday_mask), created_by),
             )
         await db.commit()
         return cursor.lastrowid
@@ -1624,38 +1758,76 @@ async def create_alert_suppression(
 
 
 async def get_alert_suppressions(active_only: bool = False) -> list[dict]:
+    """Every suppression row, newest end first; ``active_only``: those not
+    over yet (a repeating one never is). Each row has ``is_active``: in
+    force now."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        where = "WHERE s.ends_at > datetime('now')" if active_only else ""
+        where = "WHERE s.ends_at > datetime('now') OR s.recurrence <> 'none'" if active_only else ""
         cursor = await db.execute(
             f"""SELECT s.*, h.hostname, h.ip_address, g.name as group_name
                 FROM alert_suppressions s
                 LEFT JOIN hosts h ON h.id = s.host_id
                 LEFT JOIN inventory_groups g ON g.id = s.group_id
                 {where}
-                ORDER BY s.ends_at DESC""",
+                ORDER BY s.ends_at DESC""",  # nosec B608 - fixed fragment
         )
-        return rows_to_list(await cursor.fetchall())
+        rows = rows_to_list(await cursor.fetchall())
     finally:
         await db.close()
+    now = datetime.now(UTC)
+    for r in rows:
+        r["is_active"] = _suppression_in_force(r, now)
+    return rows
+
+
+def _suppression_in_force(row: dict, now: datetime) -> bool:
+    try:
+        return row_active(row, now, start_key="starts_at", end_key="ends_at")
+    except KeyError, TypeError, ValueError:
+        _LOGGER.debug("alert suppression %s: unreadable times", row.get("id"))
+        return False
 
 
 async def get_active_alert_suppressions() -> list[dict]:
-    """Return the currently-active suppression rows (starts_at <= now < ends_at).
+    """The suppressions in force now, as rows ``(host_id, group_id,
+    metric)`` for in-memory matching (``maintenance_schedule.suppression_matches``):
+    one-shot rows with ``starts_at <= now < ends_at``, repeating rows in an
+    occurrence, and the rows an active maintenance window that silences
+    alerts stands for (``window_suppression_rows``: those carry
+    ``window_id``).
 
-    Lean projection (host_id, group_id, metric) for in-memory matching by the
-    monitoring poll loop, which preloads these once per cycle instead of issuing
-    one is_alert_suppressed() query per firing check per host.
+    The monitoring poll loop preloads these once per cycle instead of
+    issuing one is_alert_suppressed() query per firing check per host.
     """
     db = await _dbcore.get_db(read_only=True)
     try:
         cursor = await db.execute(
             """SELECT host_id, group_id, metric FROM alert_suppressions
-               WHERE starts_at <= datetime('now') AND ends_at > datetime('now')"""
+               WHERE recurrence = 'none' AND starts_at <= datetime('now') AND ends_at > datetime('now')"""
         )
-        return rows_to_list(await cursor.fetchall())
+        rows = rows_to_list(await cursor.fetchall())
+        cursor = await db.execute(
+            """SELECT id, host_id, group_id, metric, starts_at, ends_at, recurrence, weekday_mask
+               FROM alert_suppressions WHERE recurrence <> 'none'"""
+        )
+        repeating = rows_to_list(await cursor.fetchall())
+        windows = await list_monitoring_windows(db)
     finally:
         await db.close()
+    now = datetime.now(UTC)
+    for r in repeating:
+        if _suppression_in_force(r, now):
+            rows.append({"host_id": r["host_id"], "group_id": r["group_id"], "metric": r["metric"]})
+    for w in windows:
+        if not w.get("silence_alerts"):
+            continue
+        try:
+            if row_active(w, now):
+                rows.extend(window_suppression_rows(w))
+        except KeyError, TypeError, ValueError:
+            _LOGGER.debug("maintenance window %s: unreadable times", w.get("id"))
+    return rows
 
 
 async def is_alert_suppressed(
@@ -1663,25 +1835,9 @@ async def is_alert_suppressed(
     metric: str,
     group_id: int | None = None,
 ) -> bool:
-    """Check if alerts for this host+metric are currently suppressed."""
-    db = await _dbcore.get_db(read_only=True)
-    try:
-        cursor = await db.execute(
-            """SELECT COUNT(*) FROM alert_suppressions
-               WHERE starts_at <= datetime('now')
-                 AND ends_at > datetime('now')
-                 AND (
-                     (host_id IS NULL AND group_id IS NULL AND metric = '')
-                     OR (host_id = ? AND (metric = '' OR metric = ?))
-                     OR (group_id = ? AND (metric = '' OR metric = ?))
-                     OR (host_id IS NULL AND group_id IS NULL AND metric = ?)
-                 )""",
-            (host_id, metric, group_id or 0, metric, metric),
-        )
-        count = await fetch_scalar(cursor, 0)
-        return count > 0
-    finally:
-        await db.close()
+    """Check if alerts for this host+metric are currently suppressed (a
+    suppression or a maintenance window that silences alerts)."""
+    return suppression_matches(await get_active_alert_suppressions(), host_id, metric, group_id)
 
 
 async def delete_alert_suppression(suppression_id: int) -> None:
@@ -1697,7 +1853,7 @@ async def delete_expired_suppressions() -> int:
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            "DELETE FROM alert_suppressions WHERE ends_at < datetime('now', '-7 days')",
+            "DELETE FROM alert_suppressions WHERE recurrence = 'none' AND ends_at < datetime('now', '-7 days')",
         )
         await db.commit()
         return cursor.rowcount
@@ -1738,20 +1894,93 @@ async def get_alerts_for_escalation(escalate_after_minutes: int) -> list[dict]:
         await db.close()
 
 
-async def escalate_alert(alert_id: int, new_severity: str) -> None:
+async def escalate_alert(
+    alert_id: int,
+    new_severity: str,
+    *,
+    message: str | None = None,
+    value: float | None = None,
+) -> bool:
+    """Raise an alert to ``new_severity`` and send its ``escalated`` notice.
+
+    The row is marked escalated (count and time); ``message`` and ``value``,
+    when given, replace the alert's (the source's newer text). An alert
+    already escalated to that severity is left alone, so two passes (or two
+    processes) escalating the same alert change it, and notify, once.
+    Returns whether this call escalated it.
+
+    The notice goes through the alert-created hook (the notification
+    channels) with ``event: escalated``, the new severity (each channel's
+    severity floor is checked against it), ``previous_severity`` and the
+    owning rule's ``channel_ids``; the channels keep it on the alert's
+    notice timeline. Fire-and-forget, after the commit."""
     db = await _dbcore.get_db()
     try:
-        await db.execute(
+        cursor = await db.execute(
+            """SELECT a.severity, a.host_id, a.rule_id, a.alert_type, a.metric, a.message,
+                      a.value, a.threshold, a.dedup_key, a.subject_kind, a.subject_ref,
+                      a.subject_name, a.poll_id, h.hostname, r.channel_ids
+               FROM monitoring_alerts a
+               LEFT JOIN hosts h ON h.id = a.host_id
+               LEFT JOIN alert_rules r ON r.id = a.rule_id
+               WHERE a.id = ?""",
+            (int(alert_id),),
+        )
+        before = row_to_dict(await cursor.fetchone())
+        if not before:
+            return False
+        cursor = await db.execute(
             """UPDATE monitoring_alerts
                SET severity = ?, escalated = 1,
                    escalation_count = escalation_count + 1,
-                   escalated_at = datetime('now')
-               WHERE id = ?""",
-            (new_severity, alert_id),
+                   escalated_at = datetime('now'),
+                   message = COALESCE(?, message),
+                   value = COALESCE(?, value)
+               WHERE id = ? AND (severity != ? OR escalated = 0)
+               RETURNING id""",
+            (new_severity, message, value, int(alert_id), new_severity),
         )
+        changed = await cursor.fetchone() is not None
         await db.commit()
     finally:
         await db.close()
+    if changed:
+        await _notify_escalated(int(alert_id), before, new_severity, message=message, value=value)
+    return changed
+
+
+async def _notify_escalated(
+    alert_id: int, before: dict, new_severity: str, *, message: str | None, value: float | None
+) -> None:
+    """Hand an escalated alert to the alert-created hook as an ``escalated``
+    notice. Never raises: a notice must never break an escalation."""
+    if _alert_created_hook is None:
+        return
+    event = {
+        "event": "escalated",
+        "alert_id": alert_id,
+        "host_id": before.get("host_id"),
+        "hostname": before.get("hostname") or before.get("subject_name") or "",
+        "subject_kind": before.get("subject_kind") or "",
+        "subject_ref": before.get("subject_ref") or "",
+        "subject_name": before.get("subject_name") or "",
+        "poll_id": before.get("poll_id"),
+        "rule_id": before.get("rule_id"),
+        "alert_type": before.get("alert_type") or "",
+        "metric": before.get("metric") or "",
+        "message": message if message is not None else before.get("message") or "",
+        "severity": new_severity,
+        "previous_severity": before.get("severity") or "",
+        "value": value if value is not None else before.get("value"),
+        "threshold": before.get("threshold"),
+        "dedup_key": before.get("dedup_key") or "",
+        "channel_ids": before.get("channel_ids") or "",
+        "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    try:
+        await _alert_created_hook(event)
+    except Exception as exc:  # noqa: BLE001 - a notice must never break an escalation
+        _LOGGER.warning("Escalation notice failed for alert %s: %s", alert_id, type(exc).__name__)
 
 
 async def bulk_acknowledge_alerts(
@@ -2129,9 +2358,15 @@ async def _sla_host_aggregates(
     return rows_to_list(await cursor.fetchall()), start_s, _sla_ts(now)
 
 
-def _sla_values(r: dict) -> dict:
+def _sla_values(r: dict, uptime: dict | None = None) -> dict:
     """Uptime %, mean latency, jitter (population stddev of the response
-    time) and mean packet loss from one aggregate row's counts and sums."""
+    time across the polls) and mean packet loss from one aggregate row's
+    counts and sums. ``uptime``: the host's time-weighted uptime over the
+    window (``_sla_uptime``); its ``uptime_pct`` is the SLA uptime (the
+    Availability summary's figure), with ``down_seconds`` and
+    ``unknown_seconds`` (time with no state, left out) and
+    ``maintenance_seconds`` (maintenance windows left out of SLA). Without it the
+    uptime is unknown (``None``); the poll counts are kept either way."""
     total = int(r.get("total_polls") or 0)
     ok = int(round(float(r.get("ok_polls") or 0)))
     rt_n = int(r.get("rt_n") or 0)
@@ -2147,13 +2382,24 @@ def _sla_values(r: dict) -> dict:
     return {
         "total_polls": total,
         "ok_polls": ok,
-        "uptime_pct": round(ok / total * 100, 3) if total else None,
+        "uptime_pct": uptime.get("uptime_pct") if uptime else None,
+        "down_seconds": uptime.get("down_seconds") if uptime else None,
+        "unknown_seconds": uptime.get("unknown_seconds") if uptime else None,
+        "maintenance_seconds": uptime.get("maintenance_seconds") if uptime else None,
         "avg_latency_ms": latency,
         "jitter_ms": jitter,
         "avg_packet_loss_pct": packet_loss,
         "latency_samples": rt_n,
         "packet_loss_samples": pl_n,
     }
+
+
+async def _sla_uptime(db, rows: list[dict], window_start: str, window_end: str) -> dict[int, dict]:
+    """The time-weighted uptime (``routes.db.metrics.get_host_uptime``'s
+    figure) of each host of ``rows`` over ``[window_start, window_end)``."""
+    ids = sorted({int(r["host_id"]) for r in rows})
+    before, inside, excluded = await host_state_history(db, window_start, window_end, ids)
+    return {h: host_uptime_from_history(h, before, inside, window_start, window_end, excluded=excluded) for h in ids}
 
 
 async def get_sla_host_metrics(
@@ -2170,12 +2416,16 @@ async def get_sla_host_metrics(
         rows, window_start, window_end = await _sla_host_aggregates(
             db, days, _sla_now(now), host_id=host_id, group_id=group_id
         )
+        uptime = await _sla_uptime(db, rows, window_start, window_end)
     finally:
         await db.close()
     return {
         "window_start": window_start,
         "window_end": window_end,
-        "hosts": {int(r["host_id"]): {**_sla_values(r), "hostname": r["hostname"]} for r in rows},
+        "hosts": {
+            int(r["host_id"]): {**_sla_values(r, uptime.get(int(r["host_id"]))), "hostname": r["hostname"]}
+            for r in rows
+        },
     }
 
 
@@ -2227,6 +2477,36 @@ async def count_sla_compliance(*, group_ids: Iterable[int] | None = None) -> dic
         await db.close()
 
 
+# When an alert ended, for MTTR: its clear time, or, for an alert no source
+# clears (``auto_clear`` 0), the acknowledgement that closed it. A held alert
+# (acknowledged, still going on) has not ended.
+_ALERT_ENDED_AT_SQL = (
+    "CASE WHEN a.cleared_at IS NOT NULL THEN a.cleared_at "
+    "WHEN a.acknowledged = 1 AND a.auto_clear = 0 THEN a.acknowledged_at END"
+)
+
+
+def _alert_response_columns() -> str:
+    """The SELECT columns of the alert response times of a period, over
+    ``monitoring_alerts a``: ``avg_mttr_minutes`` (alert to its end),
+    ``avg_mtta_minutes`` (alert to an operator's acknowledgement; an
+    automatic resolve is no acknowledgement), ``resolved_alerts`` (ended)
+    and ``total_alerts``."""
+    mttr = _dbcore._minutes_between_expr(_ALERT_ENDED_AT_SQL, "a.created_at")
+    mtta = _dbcore._minutes_between_expr("a.acknowledged_at", "a.created_at")
+    operator_ack = (
+        f"a.acknowledged = 1 AND a.acknowledged_at IS NOT NULL AND a.acknowledged_by NOT LIKE '{AUTO_RESOLVED}%'"
+    )
+    return f"""AVG(CASE WHEN ({_ALERT_ENDED_AT_SQL}) IS NOT NULL THEN {mttr} END) AS avg_mttr_minutes,
+               AVG(CASE WHEN {operator_ack} THEN {mtta} END) AS avg_mtta_minutes,
+               COUNT(CASE WHEN ({_ALERT_ENDED_AT_SQL}) IS NOT NULL THEN 1 END) AS resolved_alerts,
+               COUNT(*) AS total_alerts"""
+
+
+def _minutes(value: Any) -> float | None:
+    return round(float(value), 1) if value is not None else None
+
+
 async def get_sla_summary(
     group_id: int | None = None,
     days: int = 30,
@@ -2250,23 +2530,27 @@ async def get_sla_summary(
             group_filter += f" AND {scope_sql}"
             params.extend(scope_params)
 
-        rows, _start, _end = await _sla_host_aggregates(db, days, _sla_now(now), group_id=group_id, group_ids=group_ids)
+        rows, window_start, window_end = await _sla_host_aggregates(
+            db, days, _sla_now(now), group_id=group_id, group_ids=group_ids
+        )
+        uptime = await _sla_uptime(db, rows, window_start, window_end)
 
         worst_by_host, compliance = await _sla_compliance(db, group_filter, tuple(params[1:]))
 
         hosts = []
-        total_uptime = 0.0
+        uptimes: list[float] = []
         total_latency = 0.0
         total_packet_loss = 0.0
         latency_count = 0
         pkt_count = 0
 
         for r in rows:
-            values = _sla_values(r)
-            uptime_pct = values["uptime_pct"] or 0.0
+            values = _sla_values(r, uptime.get(int(r["host_id"])))
+            uptime_pct = values["uptime_pct"]
             lat = values["avg_latency_ms"]
             pkt = values["avg_packet_loss_pct"]
-            total_uptime += uptime_pct
+            if uptime_pct is not None:
+                uptimes.append(uptime_pct)
             if lat is not None:
                 total_latency += lat
                 latency_count += 1
@@ -2283,6 +2567,8 @@ async def get_sla_summary(
                     "total_polls": values["total_polls"],
                     "ok_polls": values["ok_polls"],
                     "uptime_pct": uptime_pct,
+                    "down_seconds": values["down_seconds"],
+                    "unknown_seconds": values["unknown_seconds"],
                     "avg_latency_ms": lat,
                     "avg_packet_loss_pct": pkt,
                     "jitter_ms": values["jitter_ms"],
@@ -2290,27 +2576,20 @@ async def get_sla_summary(
                 }
             )
 
-        host_count = len(hosts) or 1
-
-        # MTTR / MTTD from alerts
-        mttr_expr = _dbcore._minutes_between_expr("a.acknowledged_at", "a.created_at")
+        # MTTR / MTTA / MTTD from alerts
         cursor = await db.execute(
-            f"""SELECT
-                   AVG(CASE WHEN a.acknowledged = 1 AND a.acknowledged_at IS NOT NULL
-                        THEN {mttr_expr}
-                        ELSE NULL END) AS avg_mttr_minutes,
-                   COUNT(CASE WHEN a.acknowledged = 1 THEN 1 END) AS resolved_alerts,
-                   COUNT(*) AS total_alerts
+            f"""SELECT {_alert_response_columns()}
                 FROM monitoring_alerts a
                 JOIN hosts h ON h.id = a.host_id
                 WHERE a.created_at >= datetime('now', '-' || ? || ' days')
-                {group_filter}""",
+                {group_filter}""",  # nosec B608 - fixed clauses, placeholders only
             tuple(params),
         )
         alert_row = await cursor.fetchone()
-        mttr = round(alert_row[0], 1) if alert_row and alert_row[0] is not None else None
-        resolved_alerts = alert_row[1] if alert_row else 0
-        total_alerts = alert_row[2] if alert_row else 0
+        mttr = _minutes(alert_row[0]) if alert_row else None
+        mtta = _minutes(alert_row[1]) if alert_row else None
+        resolved_alerts = alert_row[2] if alert_row else 0
+        total_alerts = alert_row[3] if alert_row else 0
 
         # MTTD: time from first failed poll to alert creation
         mttd_earlier = (
@@ -2339,11 +2618,12 @@ async def get_sla_summary(
         return {
             "period_days": days,
             "host_count": len(hosts),
-            "avg_uptime_pct": round(total_uptime / host_count, 3),
+            "avg_uptime_pct": round(sum(uptimes) / len(uptimes), 3) if uptimes else None,
             "avg_latency_ms": round(total_latency / latency_count, 2) if latency_count else None,
             "avg_jitter_ms": avg_jitter,
             "avg_packet_loss_pct": round(total_packet_loss / pkt_count, 2) if pkt_count else None,
             "mttr_minutes": mttr,
+            "mtta_minutes": mtta,
             "mttd_minutes": mttd,
             "total_alerts": total_alerts,
             "resolved_alerts": resolved_alerts,
@@ -2363,14 +2643,29 @@ async def get_sla_host_detail(
     from raw polls and the SLA rollups)."""
     db = await _dbcore.get_db(read_only=True)
     try:
-        rows, _start, _end = await _sla_host_aggregates(db, days, _sla_now(now), host_id=host_id, by_day=True)
+        rows, window_start, window_end = await _sla_host_aggregates(
+            db, days, _sla_now(now), host_id=host_id, by_day=True
+        )
+        before, inside, excluded = await host_state_history(db, window_start, window_end, [host_id])
+        opening = before.get(host_id, "unknown")
+        changes = inside.get(host_id, [])
         daily = []
         for r in rows:
-            values = _sla_values(r)
+            # The day's time-weighted uptime: the part of the day inside the
+            # window, opening with the state the host was in at its start.
+            day_start = max(f"{r['day']} 00:00:00", window_start)
+            day_end = min(_sla_ts(_sla_parse_ts(f"{r['day']} 00:00:00") + timedelta(days=1)), window_end)
+            day_before = {host_id: next((st for at, st in reversed(changes) if at < day_start), opening)}
+            day_inside = {host_id: [(at, st) for at, st in changes if day_start <= at < day_end]}
+            values = _sla_values(
+                r, host_uptime_from_history(host_id, day_before, day_inside, day_start, day_end, excluded=excluded)
+            )
             daily.append(
                 {
                     "day": r["day"],
                     "uptime_pct": values["uptime_pct"],
+                    "unknown_seconds": values["unknown_seconds"],
+                    "maintenance_seconds": values["maintenance_seconds"],
                     "avg_latency_ms": values["avg_latency_ms"],
                     "avg_packet_loss_pct": values["avg_packet_loss_pct"],
                     "jitter_ms": values["jitter_ms"],
@@ -2379,18 +2674,12 @@ async def get_sla_host_detail(
                 }
             )
 
-        # MTTR for this host
-        host_mttr_expr = _dbcore._minutes_between_expr("a.acknowledged_at", "a.created_at")
+        # MTTR / MTTA for this host
         cursor = await db.execute(
-            f"""SELECT
-                   AVG(CASE WHEN a.acknowledged = 1 AND a.acknowledged_at IS NOT NULL
-                        THEN {host_mttr_expr}
-                        ELSE NULL END) AS avg_mttr_minutes,
-                   COUNT(CASE WHEN a.acknowledged = 1 THEN 1 END) AS resolved,
-                   COUNT(*) AS total
+            f"""SELECT {_alert_response_columns()}
                FROM monitoring_alerts a
                WHERE a.host_id = ?
-                 AND a.created_at >= datetime('now', '-' || ? || ' days')""",
+                 AND a.created_at >= datetime('now', '-' || ? || ' days')""",  # nosec B608 - fixed columns
             (host_id, days),
         )
         ar = await cursor.fetchone()
@@ -2410,9 +2699,10 @@ async def get_sla_host_detail(
             "group_id": host_row[3] if host_row else None,
             "period_days": days,
             "daily": daily,
-            "mttr_minutes": round(ar[0], 1) if ar and ar[0] is not None else None,
-            "resolved_alerts": ar[1] if ar else 0,
-            "total_alerts": ar[2] if ar else 0,
+            "mttr_minutes": _minutes(ar[0]) if ar else None,
+            "mtta_minutes": _minutes(ar[1]) if ar else None,
+            "resolved_alerts": ar[2] if ar else 0,
+            "total_alerts": ar[3] if ar else 0,
         }
     finally:
         await db.close()

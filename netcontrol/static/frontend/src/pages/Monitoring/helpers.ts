@@ -1,7 +1,7 @@
 import type { AlertMatchFilter, AlertSuppression, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
-import { pathTestPath, probePath } from '@/lib/serviceMonitoringPaths';
+import { pathTestPath, probePath, servicePath } from '@/lib/serviceMonitoringPaths';
 import type { Tone } from '@/lib/severity';
 
 import { VENDOR_ALERT_FEEDS } from './vendorAlertFeeds';
@@ -64,6 +64,16 @@ export function parseAvailabilityHost(value: string | null): number | null {
   return id > 0 ? id : null;
 }
 
+/** The entity detail's parameter on Availability & SLA > Integrations: `?entity=<topologyEntityKey>`. */
+export const ENTITY_PARAM = 'entity';
+
+/** Availability & SLA > Integrations with the entity of `key` (`provider:org_ref:entity_type:entity_id`) open. */
+export function topologyEntityKeyPath(key: string, days?: number): string {
+  const params = new URLSearchParams({ [ENTITY_PARAM]: key });
+  if (days) params.set(AVAILABILITY_DAYS_PARAM, String(days));
+  return `/monitoring/availability/integrations?${params.toString()}`;
+}
+
 /** Availability > Devices with one device's outages and state changes open, over `days`. */
 export function availabilityHostPath(hostId: number, days?: number): string {
   const params = new URLSearchParams({ [AVAILABILITY_HOST_PARAM]: String(hostId) });
@@ -96,9 +106,16 @@ export const INACTIVE_OPACITY = 0.55;
  * a scheduled one is still to come.
  */
 export function suppressionStatus(
-  suppression: Pick<AlertSuppression, 'starts_at' | 'ends_at'>,
+  suppression: Pick<AlertSuppression, 'starts_at' | 'ends_at' | 'recurrence' | 'is_active'>,
   now: Date,
-): { label: 'Active' | 'Scheduled' | 'Expired'; tone: Tone; dim: boolean } {
+): { label: 'Active' | 'Scheduled' | 'Expired' | 'Repeats'; tone: Tone; dim: boolean } {
+  // A repeating suppression never expires: in force now (the server's
+  // reading), or between occurrences.
+  if (suppression.recurrence && suppression.recurrence !== 'none') {
+    return suppression.is_active
+      ? { label: 'Active', tone: 'success', dim: false }
+      : { label: 'Repeats', tone: 'info', dim: false };
+  }
   const starts = parseBackendDate(suppression.starts_at) ?? new Date(NaN);
   const ends = parseBackendDate(suppression.ends_at) ?? new Date(NaN);
   if (ends <= now) return { label: 'Expired', tone: 'neutral', dim: true };
@@ -109,6 +126,14 @@ export function suppressionStatus(
 /** Uptime percentage with two decimals, or "-" when unknown. */
 export function formatUptimePct(pct: number | null | undefined): string {
   return pct != null ? `${pct.toFixed(2)}%` : '-';
+}
+
+/**
+ * Time in a window with no known up / down state (never polled yet, or not
+ * polled), which the uptime leaves out; "-" when there was none.
+ */
+export function formatUnknownTime(seconds: number | null | undefined): string {
+  return seconds ? formatUptime(seconds) : '-';
 }
 
 export function formatUptime(seconds: number | null | undefined): string {
@@ -363,11 +388,16 @@ export function alertCheckLink(alert: Pick<MonitoringAlert, 'subject_kind' | 'su
   return null;
 }
 
+/** Settings > System, where the System health view is. */
+export const SYSTEM_HEALTH_PATH = '/settings/system';
+
 /**
  * Where the subject of an alert with no inventory host opens: its probe or
  * path test detail (`?probe=<id>`, `?path_test=<id>`; the list when the
  * ref is not an id), a vendor feed entry the Alerts list kept to that feed
- * (where the feed's own entries show). Null for a host alert (its name is
+ * (where the feed's own entries show), a service its detail, an
+ * integration entity its detail on Availability & SLA > Integrations, a Cato
+ * check finding the Alerts list kept to that check. Null for a host alert (its name is
  * a ``DeviceLink``) and a subject with no place of its own.
  */
 export function alertSubjectLink(
@@ -380,7 +410,29 @@ export function alertSubjectLink(
     const provider = (alert.subject_ref ?? '').split(':')[0];
     return parseAlertsSource(provider) ? alertsSourceLink(provider) : null;
   }
+  // Plexus itself (its poll loop behind): the System health view.
+  if (alert.subject_kind === 'system') return SYSTEM_HEALTH_PATH;
+  // A service: its detail (the list when the ref is not an id).
+  if (alert.subject_kind === 'service') return servicePath(alert.subject_ref);
+  if (alert.subject_kind === 'entity') return entityAlertLink(alert.subject_ref ?? '');
   return null;
+}
+
+/** The dedup key prefix of a Cato check finding's alert and its Alerts source filter. */
+const CHECK_SUBJECT_SOURCES: Record<string, string> = {
+  cato_egress: 'cato-egress',
+  cato_shared_host: 'cato-shared-hosts',
+};
+
+/**
+ * Where an alert about an integration entity opens: a Cato check finding
+ * (`<check>:<finding key>`) the Alerts list kept to that check, a tracked
+ * entity (`provider:org_ref:entity_type:entity_id`) its detail.
+ */
+function entityAlertLink(ref: string): string | null {
+  const check = CHECK_SUBJECT_SOURCES[ref.split(':')[0]];
+  if (check) return alertsSourceLink(check);
+  return /^[a-z]+:-?\d{1,10}:[a-z_]+:.+$/.test(ref) ? topologyEntityKeyPath(ref) : null;
 }
 
 /**

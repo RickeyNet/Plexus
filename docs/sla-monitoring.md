@@ -11,17 +11,55 @@ and how targets are evaluated and alerted on.
 
 Every monitoring poll (SNMP/SSH plus ICMP) stores one row in
 `monitoring_polls` with the poll status, the response time and the packet
-loss. For a host over a period:
+loss, and each change of the device's state (up after a good poll, down
+after a failed one) is stored as an availability transition. For a host
+over a period:
 
 | Metric | Computed as |
 |---|---|
-| Uptime % | polls with status `ok` / all polls x 100 |
+| Uptime % | time up / (time up + time down) x 100, from the state changes |
+| Unknown | time with no known state, left out of the uptime |
+| Maintenance | time inside a maintenance window set to leave SLA, left out of the uptime (`maintenance_seconds`) |
 | Latency | mean response time of the polls that measured one |
-| Jitter | population standard deviation of those response times |
+| Jitter | population standard deviation of those response times (their spread across the polls of the period, not packet-to-packet jitter) |
 | Packet loss % | mean packet loss of the polls that measured it |
 
-MTTR (alert to acknowledgement) and MTTD (first failed poll to alert) come from
-the monitoring alerts of the period.
+**Uptime is time.** A device is up from a good poll until the poll that
+fails, and down from that poll until the next good one, so the uptime is
+the share of the period it was up, however often it was polled: a manual
+poll adds no weight, and a changed poll interval does not re-weight the
+window. This is the figure **Availability & SLA > Devices** shows for the
+same device and period, and the one SLA targets are evaluated against. A
+period that opens in an outage counts as down from its start.
+
+**Unknown time** is time Plexus had no state for the device: before its
+first poll, and time it was not polled (once it is flagged **Not polled**,
+from one poll interval after its last poll until its next poll; see
+[A poll that did not happen](monitoring.md#a-poll-that-did-not-happen)). It
+is shown in the **Unknown** column of the SLA and Devices tables and left
+out of the uptime: a device known for half the window and up all that
+time reads 100%. A device with no known state in the window has no uptime
+(`-`), and an uptime target on it is `no_data`.
+
+**Maintenance time** is the open time of a
+[maintenance window](maintenance-windows.md#silencing-alerts-and-leaving-sla)
+with **Leave this time out of SLA and availability** set, for the devices
+of its groups. It is left out of the uptime as unknown time is, whatever
+state the device was in, so planned work does not count against a target;
+the outage itself is still listed. The API answers carry it as
+`maintenance_seconds` (SLA host values, the per-day uptime, the
+Availability summary rows and the availability report).
+
+A poll that timed out, failed with an error or was skipped by the failure
+backoff is stored as a failed poll, so a device that hangs or stops
+answering is down from that poll on.
+
+MTTR (alert to the time its condition cleared; for an alert nothing clears,
+to the acknowledgement that closed it), MTTA (alert to an operator's
+acknowledgement; an automatic resolve is not one) and MTTD (first failed poll
+to alert) come from the monitoring alerts of the period. An acknowledged alert
+whose condition is still going on counts for MTTA but not yet for MTTR. The
+host detail shows the same MTTR and MTTA for one device.
 
 ## Rollups and long windows
 
@@ -86,10 +124,13 @@ warning thresholds and the window. The alerts appear on the **Alerts** tab and
 go to the notification channels like any other monitoring alert. While the
 alert is unacknowledged, later passes only bump its occurrence count (no new
 notification); a warning that turns into a breach escalates the open alert to
-critical. A host's alert resolves (`auto-resolved (target met)`) at the
+critical and sends its
+[escalation notice](alert-notification-channels.md#routing). A host's alert resolves (`auto-resolved (target met)`) at the
 first pass that finds its target met again; no data resolves nothing.
-Acknowledge the alert, or let it resolve, to be notified again on the next
-warn or breach. An active alert suppression for the host, its group or globally, with
+An alert an operator acknowledged is held while the target stays missed:
+later passes count on that alert (it stays acknowledged, no new alert, no
+notification) until the target is met, and the next warn or breach after that
+opens a new alert. An active alert suppression for the host, its group or globally, with
 metric empty or `sla_<metric>`, silences the alert; the status is still
 recorded.
 
@@ -166,10 +207,14 @@ the partial first day comes from the raw samples while they are kept).
 
 Results go to `topology_sla_target_status` and its history. A status that
 gets worse (to warning, or to breach) raises an `sla_breach` alert once, on
-its inventory device when it has one, else straight to the
-notification channels; it is not raised again while the status stays the
-same. Its alert resolves (`auto-resolved (target met)`) at the first pass
-that finds the target met again, as a host's; no data resolves nothing.
+its inventory device when it has one, else as an alert with no device about
+the entity (listed on the Alerts tab as "Integration <entity>", a link to its
+detail on **Availability & SLA > Integrations**; users limited to inventory
+groups do not see it); it is not raised again while the status stays the
+same, and a warning that turns into a breach is escalated to critical (one
+escalation notice). Its alert resolves (`auto-resolved (target met)`) at the
+first pass that finds the target met again, as a host's, and the channels
+get a recovery notice; no data resolves nothing.
 What is muted (see [Muting](meraki-topology.md#muting)) is evaluated
 and recorded but raises nothing. Host alert suppressions do not apply to
 these targets.
@@ -183,16 +228,17 @@ A service (a named set of hosts, interfaces and synthetic probes) carries an
 SLA of its own: an uptime target from its time-weighted status history and
 a latency target from the checks of its probes, each with a warning level,
 over its own window. It is evaluated with the same met / warn / breach rule
-at most every 15 minutes and alerts `sla_uptime` / `sla_latency` (type
-`sla_breach`) to the notification channels. See
+at most every 15 minutes and raises `sla_uptime` / `sla_latency` alerts
+(type `sla_breach`, about the service, listed on the Alerts tab) that
+resolve with a recovery notice when the target is met again. See
 [Service Monitoring](service-monitoring.md#sla).
 
 ## API
 
 | Method and path | Purpose |
 |---|---|
-| `GET /api/sla/summary?days=&group_id=` | Per-host and average uptime, latency, jitter, packet loss over `days` (1-365), MTTR/MTTD, plus `compliance` (`met`, `warn`, `breach`, `no_data`, `hosts`, `evaluated_at`) and each host's `sla_status` |
-| `GET /api/sla/host/{id}?days=` | One point per day for a host |
+| `GET /api/sla/summary?days=&group_id=` | Per-host and average uptime (per host also `down_seconds` and `unknown_seconds`; the average is over the hosts with a known uptime), latency, jitter, packet loss over `days` (1-365), MTTR/MTTA/MTTD (`mttr_minutes`, `mtta_minutes`, `mttd_minutes`), plus `compliance` (`met`, `warn`, `breach`, `no_data`, `hosts`, `evaluated_at`) and each host's `sla_status` |
+| `GET /api/sla/host/{id}?days=` | One point per day for a host (each day's time-weighted uptime and `unknown_seconds`) |
 | `GET /api/sla/targets`, `POST`, `PUT /{id}`, `DELETE /{id}` | Target CRUD; `window_days` 1-365, `metric` one of the four above (HTTP 400 otherwise) |
 | `GET /api/sla/compliance?group_id=&host_id=&target_id=` | Latest status of every (target, host); `group_id` includes sub-groups |
 | `GET /api/sla/compliance/history?target_id=&host_id=&limit=` | Status changes, newest first (`limit` 1-1000, default 100) |

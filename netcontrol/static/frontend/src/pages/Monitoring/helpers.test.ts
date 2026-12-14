@@ -3,6 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { suppressionStatus } from './helpers';
 
 describe('suppressionStatus', () => {
+  it('reads a repeating suppression from the server and never expires it', () => {
+    const now = new Date('2026-01-05T12:00:00Z');
+    const old = { starts_at: '2025-01-01 11:00:00', ends_at: '2025-01-01 13:00:00', recurrence: 'daily' };
+    expect(suppressionStatus({ ...old, is_active: true }, now).label).toBe('Active');
+    expect(suppressionStatus({ ...old, is_active: false }, now)).toEqual({ label: 'Repeats', tone: 'info', dim: false });
+  });
+
   // The server stores UTC as "YYYY-MM-DD HH:MM:SS".
   const now = new Date('2026-01-05T12:00:00Z');
 

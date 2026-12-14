@@ -37,6 +37,7 @@ Tables:
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
+    notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
@@ -578,6 +579,9 @@ CREATE TABLE IF NOT EXISTS interface_stats (
     prev_out_octets     BIGINT  DEFAULT 0,
     polled_at           TEXT    NOT NULL DEFAULT (datetime('now')),
     prev_polled_at      TEXT    DEFAULT NULL,
+    -- Who read the counters (metrics_engine.POLL_COUNTER_SOURCE or a
+    -- topology source): a rate is only taken between two reads of one.
+    counter_source      TEXT    NOT NULL DEFAULT '',
     UNIQUE(host_id, if_index)
 );
 
@@ -857,6 +861,8 @@ CREATE TABLE IF NOT EXISTS maintenance_windows (
     weekday_mask    INTEGER NOT NULL DEFAULT 0,
     policy          TEXT    NOT NULL DEFAULT 'block_outside_window',
     enabled         INTEGER NOT NULL DEFAULT 1,
+    silence_alerts  INTEGER NOT NULL DEFAULT 0,
+    exclude_from_sla INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -955,8 +961,9 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     subject_name    TEXT    NOT NULL DEFAULT ''
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
--- stay few while acknowledged ones accumulate until retention.
-CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
+-- stay few while acknowledged ones accumulate until retention. Unique: one
+-- open alert per key (an installed database gets it from migration 0195).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_monitoring_alerts_open_dedup
     ON monitoring_alerts (dedup_key) WHERE acknowledged = 0;
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
     ON monitoring_alerts (host_id, metric) WHERE acknowledged = 0;
@@ -985,6 +992,25 @@ CREATE TABLE IF NOT EXISTS monitoring_alert_notifications (
 );
 CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notifications_alert
     ON monitoring_alert_notifications (alert_id, id);
+
+-- Notices waiting for their notification channel (migration 0197,
+-- netcontrol/routes/notification_channels.py): stored so a restart or a
+-- channel edit loses none. A sender claims rows (claimed_by/claimed_until,
+-- a lease), highest severity_rank first; a sent or given-up row is deleted.
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    id               BIGINT PRIMARY KEY AUTOINCREMENT,
+    channel_id       TEXT        NOT NULL,
+    severity_rank    INTEGER     NOT NULL DEFAULT 1,
+    payload          TEXT        NOT NULL DEFAULT '{}',
+    attempts         INTEGER     NOT NULL DEFAULT 0,
+    last_error       TEXT        NOT NULL DEFAULT '',
+    next_attempt_at  TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    claimed_by       TEXT        NOT NULL DEFAULT '',
+    claimed_until    TIMESTAMPTZ,
+    created_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_notification_outbox_channel
+    ON notification_outbox (channel_id, severity_rank DESC, id);
 
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -1069,6 +1095,8 @@ CREATE TABLE IF NOT EXISTS alert_suppressions (
     reason          TEXT    NOT NULL DEFAULT '',
     starts_at       TEXT    NOT NULL DEFAULT (datetime('now')),
     ends_at         TEXT    NOT NULL,
+    recurrence      TEXT    NOT NULL DEFAULT 'none',
+    weekday_mask    INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -1124,11 +1152,16 @@ CREATE TABLE IF NOT EXISTS metric_rollups (
     val_max         REAL    NOT NULL DEFAULT 0,
     val_p95         REAL    NOT NULL DEFAULT 0,
     sample_count    INTEGER NOT NULL DEFAULT 0,
+    -- Population standard deviation of the samples (migration 0194);
+    -- NULL on rows rolled up before it. Baselines pool it per hour.
+    val_stddev      REAL,
     created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
 CREATE TABLE IF NOT EXISTS interface_ts (
     -- BIGINT key and native time, like metric_samples (migration 0144).
+    -- Migration 0200 makes it partitioned by sampled_at, one partition per
+    -- UTC day (routes/db/interface_history.py), keyed on (id, sampled_at).
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
     if_index        INTEGER NOT NULL,
@@ -1172,6 +1205,41 @@ CREATE TABLE IF NOT EXISTS interface_ts_rollups (
 CREATE TABLE IF NOT EXISTS interface_ts_rollup_coverage (
     id              INTEGER PRIMARY KEY,
     covered_from    TIMESTAMPTZ NOT NULL,
+    covered_to      TIMESTAMPTZ NOT NULL
+);
+
+-- The hourly and daily tiers of interface history (migration 0200), rolled
+-- up from interface_ts once a bucket closed: per rate the count of samples
+-- that had it, the average, the maximum and the 95th percentile. Kept for
+-- the interface_hourly_retention_days / interface_daily_retention_days
+-- monitoring settings (routes/db/interface_history.py).
+CREATE TABLE IF NOT EXISTS interface_ts_tiers (
+    tier            TEXT    NOT NULL,
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_index        INTEGER NOT NULL,
+    bucket_start    TIMESTAMPTZ NOT NULL,
+    if_name         TEXT    NOT NULL DEFAULT '',
+    if_speed_mbps   INTEGER DEFAULT 0,
+    sample_count    INTEGER NOT NULL DEFAULT 0,
+    in_rate_count   INTEGER NOT NULL DEFAULT 0,
+    in_rate_avg     REAL    DEFAULT NULL,
+    in_rate_max     REAL    DEFAULT NULL,
+    in_rate_p95     REAL    DEFAULT NULL,
+    out_rate_count  INTEGER NOT NULL DEFAULT 0,
+    out_rate_avg    REAL    DEFAULT NULL,
+    out_rate_max    REAL    DEFAULT NULL,
+    out_rate_p95    REAL    DEFAULT NULL,
+    utilization_count INTEGER NOT NULL DEFAULT 0,
+    utilization_avg REAL    DEFAULT NULL,
+    utilization_max REAL    DEFAULT NULL,
+    utilization_p95 REAL    DEFAULT NULL,
+    PRIMARY KEY (tier, host_id, if_index, bucket_start)
+);
+
+-- Per tier, the end of the buckets written to interface_ts_tiers (only
+-- moves forward).
+CREATE TABLE IF NOT EXISTS interface_ts_tier_coverage (
+    tier            TEXT    PRIMARY KEY,
     covered_to      TIMESTAMPTZ NOT NULL
 );
 
@@ -1676,6 +1744,45 @@ CREATE TABLE IF NOT EXISTS host_poller_assignments (
 );
 CREATE INDEX IF NOT EXISTS idx_host_poller_assignments_poller ON host_poller_assignments (poller_id);
 
+-- Which app server polls a host (migration 0199, db.claim_poll_hosts): servers
+-- that share the database claim each due host here before polling it, so a
+-- host is polled by one of them per interval; epoch seconds.
+CREATE TABLE IF NOT EXISTS monitoring_poll_claims (
+    host_id        INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    claimed_at     DOUBLE PRECISION NOT NULL DEFAULT 0,
+    next_claim_at  DOUBLE PRECISION NOT NULL DEFAULT 0
+);
+
+-- Plexus's own poller (migration 0196, netcontrol/poller_health.py): one row
+-- per monitoring sweep with its figures, kept for retention_days, and the
+-- last pass of each background loop that reports one.
+CREATE TABLE IF NOT EXISTS poll_sweeps (
+    id                BIGINT PRIMARY KEY AUTOINCREMENT,
+    finished_at       TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    duration_seconds  REAL    NOT NULL DEFAULT 0,
+    manual            INTEGER NOT NULL DEFAULT 0,
+    targets           INTEGER NOT NULL DEFAULT 0,
+    due               INTEGER NOT NULL DEFAULT 0,
+    polled            INTEGER NOT NULL DEFAULT 0,
+    failed            INTEGER NOT NULL DEFAULT 0,
+    backed_off        INTEGER NOT NULL DEFAULT 0,
+    late              INTEGER NOT NULL DEFAULT 0,
+    not_due           INTEGER NOT NULL DEFAULT 0,
+    remote            INTEGER NOT NULL DEFAULT 0,
+    alerts_created    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_poll_sweeps_finished ON poll_sweeps (finished_at);
+
+CREATE TABLE IF NOT EXISTS loop_heartbeats (
+    name                   TEXT    PRIMARY KEY,
+    last_finished_at       TIMESTAMPTZ,
+    last_duration_seconds  REAL,
+    last_failed_at         TIMESTAMPTZ,
+    last_error             TEXT    NOT NULL DEFAULT '',
+    passes                 BIGINT  NOT NULL DEFAULT 0,
+    failures               BIGINT  NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS vendor_oid_registry (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     vendor          TEXT    NOT NULL,
@@ -1722,6 +1829,8 @@ CREATE INDEX IF NOT EXISTS idx_interface_ts_sampled_at
     ON interface_ts (sampled_at);
 CREATE INDEX IF NOT EXISTS idx_interface_ts_rollups_bucket_start
     ON interface_ts_rollups (bucket_start);
+CREATE INDEX IF NOT EXISTS idx_interface_ts_tiers_bucket_start
+    ON interface_ts_tiers (tier, bucket_start);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_received
     ON trap_syslog_events (received_at);
 CREATE INDEX IF NOT EXISTS idx_trap_syslog_host
@@ -1787,6 +1896,9 @@ CREATE TABLE IF NOT EXISTS availability_transitions (
 
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_host
     ON availability_transitions (host_id, entity_type, transition_at);
+-- The newest state per entity (get_down_host_states, get_last_availability_states).
+CREATE INDEX IF NOT EXISTS idx_avail_transitions_entity
+    ON availability_transitions (host_id, entity_type, entity_id, id);
 -- poll_id is ON DELETE SET NULL: poll retention deletes look rows up by it.
 CREATE INDEX IF NOT EXISTS idx_avail_transitions_poll
     ON availability_transitions (poll_id);
@@ -4137,6 +4249,7 @@ from routes.db.health_memory import *  # noqa: E402,F403
 from routes.db.host_dependencies import *  # noqa: E402,F403
 from routes.db.host_health import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
+from routes.db.interface_history import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403
 from routes.db.ipam import *  # noqa: E402,F403
 from routes.db.ipam_model import *  # noqa: E402,F403
@@ -4153,6 +4266,7 @@ from routes.db.metrics import *  # noqa: E402,F403
 from routes.db.monitoring import *  # noqa: E402,F403
 from routes.db.monitoring_modes import *  # noqa: E402,F403
 from routes.db.network_objects import *  # noqa: E402,F403
+from routes.db.notification_outbox import *  # noqa: E402,F403
 from routes.db.object_changes import *  # noqa: E402,F403
 from routes.db.opnsense_alias_tables import *  # noqa: E402,F403
 from routes.db.opnsense_filterlog import *  # noqa: E402,F403
@@ -4161,6 +4275,7 @@ from routes.db.organization import *  # noqa: E402,F403
 from routes.db.path_tests import *  # noqa: E402,F403
 from routes.db.playbooks import *  # noqa: E402,F403
 from routes.db.poll_intervals import *  # noqa: E402,F403
+from routes.db.poller_health import *  # noqa: E402,F403
 from routes.db.qos import *  # noqa: E402,F403
 from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403

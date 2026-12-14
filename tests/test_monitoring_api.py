@@ -273,6 +273,33 @@ def test_rule_update_rejects_bad_fields(monkeypatch, request):
     assert client.get(f"/api/monitoring/rules/{rule_id}").json()["name"] == "strict"
 
 
+def test_rule_refuses_an_unknown_metric_severity_or_type(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {"name": "strict", "metric": "cpu", "value": 85}
+    bad = (
+        ("metric", "cpu_pct"),
+        ("severity", "urgent"),
+        ("escalate_to", "page"),
+        ("rule_type", "anomaly"),
+    )
+    for field, value in bad:
+        resp = client.post("/api/monitoring/rules", json={**base, field: value})
+        assert resp.status_code == 400 and field in resp.json()["error"]["message"]
+    created = client.post(
+        "/api/monitoring/rules",
+        json={**base, "metric": "route_count", "severity": "info", "escalate_to": "warning", "rule_type": "threshold"},
+    )
+    assert created.status_code == 201
+    rule_id = created.json()["id"]
+    for metric in ("if_utilization_pct", "ups_runtime_minutes", "fw_pf_states", "module_down", "bgp_peer_down"):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json={"metric": metric}).status_code == 200, metric
+    for field, value in bad:
+        resp = client.put(f"/api/monitoring/rules/{rule_id}", json={field: value})
+        assert resp.status_code == 400 and field in resp.json()["error"]["message"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert (rule["metric"], rule["severity"], rule["escalate_to"]) == ("bgp_peer_down", "info", "warning")
+
+
 def test_rule_update_missing_returns_404(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     assert client.put("/api/monitoring/rules/99999", json={"value": 1}).status_code == 404
@@ -456,6 +483,66 @@ def test_suppression_active_only_filter(monkeypatch, request):
     active_only = {s["id"] for s in client.get("/api/monitoring/suppressions?active_only=true").json()}
     assert active in active_only
     assert expired not in active_only
+
+
+def test_repeating_suppression_api(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.post(
+        "/api/monitoring/suppressions",
+        json={
+            "name": "monthly patching",
+            "starts_at": "2000-01-01 02:00:00",
+            "ends_at": "2000-01-01 04:00:00",
+            "recurrence": "monthly",
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    sup_id = resp.json()["id"]
+    # Its first occurrence is long over, yet it still repeats.
+    active_only = {s["id"]: s for s in client.get("/api/monitoring/suppressions?active_only=true").json()}
+    assert active_only[sup_id]["recurrence"] == "monthly"
+    assert "is_active" in active_only[sup_id]
+
+    bad = (
+        ({"recurrence": "yearly", "starts_at": "2099-01-01 00:00:00"}, "recurrence must be one of"),
+        ({"recurrence": "weekly", "starts_at": "2099-01-01 00:00:00"}, "weekday_mask"),
+        ({"recurrence": "daily"}, "starts_at is required"),
+    )
+    for extra, message in bad:
+        resp = client.post(
+            "/api/monitoring/suppressions",
+            json={"name": "bad", "ends_at": "2099-01-01 01:00:00", **extra},
+        )
+        assert resp.status_code == 400, resp.text
+        assert message in resp.json()["error"]["message"]
+
+
+def test_maintenance_window_silence_and_sla_flags_api(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    resp = client.post(
+        "/api/maintenance-windows",
+        json={
+            "name": "quarterly reload",
+            "start_at": "2099-01-15T01:00:00Z",
+            "end_at": "2099-01-15T03:00:00Z",
+            "recurrence": "monthly",
+            "policy": "allow_changes",
+            "silence_alerts": True,
+            "exclude_from_sla": True,
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    window_id = resp.json()["id"]
+    window = client.get(f"/api/maintenance-windows/{window_id}").json()
+    assert (window["silence_alerts"], window["exclude_from_sla"], window["recurrence"]) == (1, 1, "monthly")
+
+    assert client.put(f"/api/maintenance-windows/{window_id}", json={"silence_alerts": False}).status_code == 200
+    window = client.get(f"/api/maintenance-windows/{window_id}").json()
+    assert (window["silence_alerts"], window["exclude_from_sla"]) == (0, 1)
+
+    # A schedule change is checked as it will be stored.
+    resp = client.put(f"/api/maintenance-windows/{window_id}", json={"recurrence": "weekly"})
+    assert resp.status_code == 400
 
 
 # ── Alert acknowledge ────────────────────────────────────────────────────────
@@ -966,13 +1053,17 @@ def _sweep_fakes(monkeypatch, poll) -> dict[str, list]:
     async def nothing(*args, **kwargs):
         return None
 
+    async def claim_all(gaps, now, *, force=False):
+        # A fleet of hosts not in the database: this server claims them all.
+        return set(gaps)
+
     monkeypatch.setattr(monitoring, "_HOST_POLLS_RUNNING", {})
+    monkeypatch.setattr(monitoring.db, "claim_poll_hosts", claim_all)
     monkeypatch.setattr(monitoring, "_build_poll_targets", targets)
     monkeypatch.setattr(monitoring, "_poll_host_monitoring", poll)
     monkeypatch.setattr(monitoring, "_process_poll_result", store)
     monkeypatch.setattr(monitoring, "_poll_backoff_record", lambda host_id, ok: seen["backoff"].append((host_id, ok)))
     monkeypatch.setattr(monitoring, "_poll_backoff_should_skip", lambda host_id: False)
-    monkeypatch.setattr(monitoring, "_run_retention_cleanup_throttled", nothing)
     monkeypatch.setattr(monitoring, "_audit", nothing)
     monkeypatch.setattr(monitoring.db, "get_alert_rules", empty)
     monkeypatch.setattr(monitoring.db, "get_active_alert_suppressions", empty)

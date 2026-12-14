@@ -63,8 +63,8 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
 ## `maintenance_window_scopes`
 
 - Created in: base schema, 0039_add_maintenance_windows
-- Queries (5):
-  - `routes/db/maintenance.py`: `create_maintenance_window`, `get_maintenance_window`, `get_windows_for_groups`, `list_maintenance_windows`, `update_maintenance_window`
+- Queries (6):
+  - `routes/db/maintenance.py`: `_monitoring_windows`, `create_maintenance_window`, `get_maintenance_window`, `get_windows_for_groups`, `list_maintenance_windows`, `update_maintenance_window`
 - Callers (8):
   - `netcontrol/host_health.py:_reads` uses `list_maintenance_windows`
   - `netcontrol/routes/maintenance_windows.py:create_window` uses `create_maintenance_window` · `POST /api/maintenance-windows` ← `api/maintenanceWindows.ts:useCreateMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindowModal.tsx`)
@@ -74,23 +74,23 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/maintenance_windows.py:list_windows` uses `list_maintenance_windows` · `GET /api/maintenance-windows` ← `api/maintenanceWindows.ts:useMaintenanceWindows` (used by `pages/MaintenanceWindows/MaintenanceWindows.tsx`)
   - `netcontrol/routes/maintenance_windows.py:update_window` uses `get_maintenance_window`, `update_maintenance_window` · `PUT /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useUpdateMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindowModal.tsx`)
   - `netcontrol/routes/topology_monitoring.py:monitoring_overlay` uses `list_maintenance_windows`
-- Candidate tests: `tests/test_host_health.py`, `tests/test_maintenance_windows.py`, `tests/test_topology_monitoring_overlay.py`
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_host_health.py`, `tests/test_maintenance_windows.py`, `tests/test_topology_monitoring_overlay.py`
 
 ## `maintenance_windows`
 
 - Created in: base schema, 0039_add_maintenance_windows
-- Queries (6):
-  - `routes/db/maintenance.py`: `create_maintenance_window`, `delete_maintenance_window`, `get_maintenance_window`, `get_windows_for_groups`, `list_maintenance_windows`, `update_maintenance_window`
+- Queries (7):
+  - `routes/db/maintenance.py`: `_monitoring_windows`, `create_maintenance_window`, `delete_maintenance_window`, `get_maintenance_window`, `get_windows_for_groups`, `list_maintenance_windows`, `update_maintenance_window`
 - Callers (8):
   - `netcontrol/host_health.py:_reads` uses `list_maintenance_windows`
-  - `netcontrol/routes/maintenance_windows.py:create_window` uses `create_maintenance_window` · `POST /api/maintenance-windows` ← `api/maintenanceWindows.ts:useCreateMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindowModal.tsx`)
-  - `netcontrol/routes/maintenance_windows.py:delete_window` uses `delete_maintenance_window`, `get_maintenance_window` · `DELETE /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useDeleteMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindows.tsx`)
+  - `netcontrol/routes/maintenance_windows.py:create_window` uses `create_maintenance_window` · `POST /api/maintenance-windows` ← `api/maintenanceWindows.ts:useCreateMaintenanceWindow`
+  - `netcontrol/routes/maintenance_windows.py:delete_window` uses `delete_maintenance_window`, `get_maintenance_window` · `DELETE /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useDeleteMaintenanceWindow`
   - `netcontrol/routes/maintenance_windows.py:evaluate_change_gate` uses `get_windows_for_groups`
-  - `netcontrol/routes/maintenance_windows.py:get_window` uses `get_maintenance_window` · `GET /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindowModal.tsx`)
-  - `netcontrol/routes/maintenance_windows.py:list_windows` uses `list_maintenance_windows` · `GET /api/maintenance-windows` ← `api/maintenanceWindows.ts:useMaintenanceWindows` (used by `pages/MaintenanceWindows/MaintenanceWindows.tsx`)
-  - `netcontrol/routes/maintenance_windows.py:update_window` uses `get_maintenance_window`, `update_maintenance_window` · `PUT /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useUpdateMaintenanceWindow` (used by `pages/MaintenanceWindows/MaintenanceWindowModal.tsx`)
+  - `netcontrol/routes/maintenance_windows.py:get_window` uses `get_maintenance_window` · `GET /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useMaintenanceWindow`
+  - `netcontrol/routes/maintenance_windows.py:list_windows` uses `list_maintenance_windows` · `GET /api/maintenance-windows` ← `api/maintenanceWindows.ts:useMaintenanceWindows`
+  - `netcontrol/routes/maintenance_windows.py:update_window` uses `get_maintenance_window`, `update_maintenance_window` · `PUT /api/maintenance-windows/{window_id}` ← `api/maintenanceWindows.ts:useUpdateMaintenanceWindow`
   - `netcontrol/routes/topology_monitoring.py:monitoring_overlay` uses `list_maintenance_windows`
-- Candidate tests: `tests/test_maintenance_windows.py`, `tests/test_host_health.py`, `tests/test_topology_monitoring_overlay.py`
+- Candidate tests: `tests/test_maintenance_windows.py`, `tests/test_monitoring_api.py`, `tests/test_host_health.py`, `tests/test_topology_monitoring_overlay.py`
 
 ## `manufacturers`
 
@@ -135,7 +135,7 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
   - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
   - `netcontrol/routes/meraki_alerts.py:list_meraki_alerts_api` uses `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts` · `GET /api/monitoring/meraki-alerts` ← `api/merakiAlerts.ts:useMerakiAlerts` (used by `pages/Monitoring/MerakiAlertsPanel.tsx`)
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_meraki_alerts`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
   - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
   - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
 - Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`

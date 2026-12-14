@@ -7,22 +7,19 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
 ## `availability_transitions`
 
 - Created in: base schema
-- Queries (10):
-  - `routes/db/metrics.py`: `get_availability_summary`, `get_availability_transitions`, `get_down_host_states`, `get_last_availability_states`, `get_outage_history`, `record_availability_transition`, `record_availability_transitions_batch`
+- Queries (11):
+  - `routes/db/metrics.py` (8): `get_availability_summary`, `get_availability_transitions`, `get_down_host_states` (+5)
   - `routes/db/monitoring.py`: `delete_old_availability_transitions`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
-- Callers (9):
-  - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_down_host_states`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `delete_old_availability_transitions`
-  - `netcontrol/routes/monitoring.py:_track_availability_from_poll` uses `get_last_availability_states`, `record_availability_transitions_batch`
-  - `netcontrol/routes/monitoring.py:availability_outages_api` uses `get_outage_history` · `GET /api/availability/outages` ← `api/monitoring.ts:useAvailabilityOutages`
-  - `netcontrol/routes/monitoring.py:availability_summary_api` uses `get_availability_summary` · `GET /api/availability/summary` ← `api/monitoring.ts:useAvailabilitySummary`
-  - `netcontrol/routes/monitoring.py:availability_transitions_api` uses `get_availability_transitions` · `GET /api/availability/transitions` ← `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityTransitions`
-  - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_availability_report_data`
-  - `netcontrol/routes/reporting.py:export_availability_csv` uses `generate_availability_report_data` · `GET /api/reports/export/availability`
-  - `netcontrol/routes/services.py:evaluate_services` uses `get_service_member_inputs`
-- Candidate tests: `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_monitoring_api.py`, `tests/test_offloop_cpu_work.py` (+4)
+- Callers (10 in 4 files):
+  - `netcontrol/poll_staleness.py`: `mark_unknown`
+  - `netcontrol/routes/monitoring.py` (6): `_current_host_reachability`, `_retention_steps`, `_track_availability_from_poll` (+3)
+  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
+  - `netcontrol/routes/services.py`: `evaluate_services`
+- Routes (4): `GET /api/availability/outages`, `GET /api/availability/summary`, `GET /api/availability/transitions`, `GET /api/reports/export/availability`
+- Requested by (4): `api/deviceDetail.ts:useHostTransitions`, `api/monitoring.ts:useAvailabilityOutages`, `api/monitoring.ts:useAvailabilitySummary`, `api/monitoring.ts:useAvailabilityTransitions`
+- Candidate tests: `tests/test_poll_staleness.py`, `tests/test_availability_state_index.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_db_error_responses.py` (+9)
 
 ## `baseline_alert_rules`
 
@@ -37,7 +34,7 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:list_rules` uses `list_baseline_alert_rules` · `GET /api/baseline-rules`
   - `netcontrol/routes/baseline_alerting.py:run_baseline_computation_cycle` uses `list_baseline_alert_rules`
   - `netcontrol/routes/baseline_alerting.py:update_rule` uses `get_baseline_alert_rule`, `update_baseline_alert_rule` · `PUT /api/baseline-rules/{rule_id}`
-- Candidate tests: `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`
+- Candidate tests: `tests/test_feature_write_permissions.py`, `tests/test_alert_lifecycle.py`, `tests/test_baseline_learning.py`
 
 ## `bgp_peer_groups`
 

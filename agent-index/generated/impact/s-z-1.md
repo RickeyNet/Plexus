@@ -63,7 +63,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `routes/db/security_events.py`: `_existing_keys`, `insert_security_events`, `latest_alerting_security_events`, `list_security_events`, `purge_security_events`, `security_event_categories`, `security_event_watermark`, `trim_security_events`
 - Callers (6):
   - `netcontrol/routes/meraki_topology.py:delete_meraki_org_api` uses `delete_meraki_org` · `DELETE /api/sources/{org_ref}` ← `api/meraki.ts:useDeleteMerakiOrg` (used by `pages/Topology/SourcesModal.tsx`)
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_security_events`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_security_events`
   - `netcontrol/routes/opnsense_ids.py:_section_rows` uses `list_security_events`
   - `netcontrol/routes/opnsense_ids.py:read_state` uses `security_event_categories`, `security_event_watermark`
   - `netcontrol/routes/security_events.py:list_security_events_api` uses `list_security_events` · `GET /api/monitoring/security-events` ← `api/securityEvents.ts:useSecurityEvents` (used by `pages/Monitoring/SecurityTab.tsx`)
@@ -85,12 +85,13 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+225)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+228)
 
 ## `service_members`
 
 - Created in: base schema, 0155_probes_and_services
-- Queries (4):
+- Queries (5):
+  - `routes/db/monitoring.py`: `_alert_scope_condition`
   - `routes/db/services.py`: `_attach_members`, `_replace_members`, `apply_service_evaluation`, `get_service_member_inputs`
 - Callers (1):
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `get_service_member_inputs`
@@ -102,12 +103,12 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
 - Queries (5):
   - `routes/db/services.py`: `apply_service_evaluation`, `create_service`, `get_service_history`, `get_service_periods`, `purge_service_history`
 - Callers (5):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_service_history`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_service_history`
   - `netcontrol/routes/services.py:_availability` uses `get_service_periods`
   - `netcontrol/routes/services.py:create_service` uses `create_service` · `POST /api/monitoring/services` ← `api/serviceMonitoring.ts:useCreateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`
   - `netcontrol/routes/services.py:get_service` uses `get_service_history`, `get_service_periods` · `GET /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useService` (used by `pages/Monitoring/ServiceDetailModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`
 
 ## `services`
 
@@ -125,7 +126,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_host_health.py`
 
 ## `sla_metrics`
 
@@ -133,7 +134,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
 - Queries (4):
   - `routes/db/monitoring.py`: `_sla_host_aggregates`, `_sla_watermark`, `delete_old_sla_metrics`, `rollup_sla_metrics`
 - Callers (2):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `delete_old_sla_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
   - `netcontrol/routes/monitoring.py:run_sla_cycle` uses `rollup_sla_metrics`
 - Candidate tests: `tests/test_retention_latest_rows.py`, `tests/test_sla_evaluation.py`, `tests/test_sla_summary.py`
 
@@ -155,7 +156,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
 - Queries (2):
   - `routes/db/monitoring.py`: `delete_old_sla_metrics`, `get_sla_compliance_history`
 - Callers (2):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `delete_old_sla_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_sla_metrics`
   - `netcontrol/routes/monitoring.py:sla_compliance_history` uses `get_sla_compliance_history` · `GET /api/sla/compliance/history` ← `api/monitoring.ts:useSlaComplianceHistory` (used by `pages/Monitoring/SlaTab.tsx`)
 - Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_retention_latest_rows.py`, `tests/test_topology_availability.py`
 

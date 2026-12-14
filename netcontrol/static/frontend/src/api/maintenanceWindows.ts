@@ -4,7 +4,7 @@ import { apiRequest } from './client';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
-export type WindowRecurrence = 'none' | 'daily' | 'weekly';
+export type WindowRecurrence = 'none' | 'daily' | 'weekly' | 'monthly';
 export type WindowPolicy =
   | 'allow_changes'
   | 'block_outside_window'
@@ -25,6 +25,10 @@ export interface MaintenanceWindow {
   weekday_mask: number;
   policy: WindowPolicy;
   enabled: number;
+  /** 1: while in force, the alerts of the hosts it covers are suppressed. */
+  silence_alerts?: number;
+  /** 1: its time is left out of those hosts' SLA and availability uptime. */
+  exclude_from_sla?: number;
   created_by?: string | null;
   created_at?: string | null;
   group_ids: number[];
@@ -41,6 +45,8 @@ export interface MaintenanceWindowPayload {
   weekday_mask: number;
   policy: WindowPolicy;
   enabled: boolean;
+  silence_alerts: boolean;
+  exclude_from_sla: boolean;
   group_ids: number[];
 }
 
@@ -127,6 +133,21 @@ export function formatWeekdayMask(mask: number): string {
   return WEEKDAYS.filter((d) => mask & d.bit)
     .map((d) => d.short)
     .join(', ');
+}
+
+/** The repeat choices of a maintenance window or an alert suppression. */
+export const RECURRENCE_LABEL: Record<WindowRecurrence, string> = {
+  none: 'One-shot',
+  daily: 'Daily',
+  weekly: 'Weekly',
+  monthly: 'Monthly',
+};
+
+/** "Weekly: Mon, Wed", "Monthly", or "" for a one-shot schedule. */
+export function describeRecurrence(recurrence: string | null | undefined, mask: number | null | undefined): string {
+  if (!recurrence || recurrence === 'none') return '';
+  const label = RECURRENCE_LABEL[recurrence as WindowRecurrence] ?? recurrence;
+  return recurrence === 'weekly' && mask ? `${label}: ${formatWeekdayMask(mask)}` : label;
 }
 
 export function toggleWeekdayBit(mask: number, bit: number): number {

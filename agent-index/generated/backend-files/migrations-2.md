@@ -46,3 +46,12 @@
 - `0190_geo_floor_plans.py`: Migration 0190: a floor holds several floor plans.
 - `0191_hostless_alerts.py`: Migration 0191: alerts whose subject is not an inventory host.
 - `0192_alert_notifications.py`: Migration 0192: the notices each alert's notification channels were sent.
+- `0193_interface_counter_source.py`: Migration 0193: who read each interface's stored counters.
+- `0194_metric_rollup_stddev.py`: Migration 0194: the spread of the samples behind each metric rollup.
+- `0195_alert_open_key_unique.py`: Migration 0195: at most one open monitoring alert per dedup key.
+- `0196_poller_health.py`: Migration 0196: Plexus reports its own poller.
+- `0197_notification_outbox.py`: Migration 0197: notices wait for their notification channel in a stored outbox.
+- `0198_availability_entity_index.py`: Migration 0198: Index availability transitions by entity, newest last.
+- `0199_monitoring_poll_claims.py`: Migration 0199: app servers that share one database claim the hosts they poll.
+- `0200_interface_history_tiers.py`: Migration 0200: interface history in tiers, ``interface_ts`` partitioned by day.
+- `0201_maintenance_silence_and_recurring_suppressions.py`: Migration 0201: maintenance windows that silence alerts and are left out of SLA; recurring alert suppressions.

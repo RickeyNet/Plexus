@@ -302,7 +302,7 @@ export interface AlertNotification {
   channel_name: string;
   /** `email`, `pagerduty`, `webhook`, `teams`, `slack`, ... */
   channel_type: string;
-  /** `raised` or `resolved` (the recovery notice). */
+  /** `raised`, `escalated` (the alert's severity rose) or `resolved` (the recovery notice). */
   event: string;
   /** 1: delivered; 0: the channel gave up after its retries. */
   ok: number | boolean;
@@ -359,6 +359,11 @@ export interface AlertSuppression {
   host_id?: number | null;
   group_id?: number | null;
   created_by?: string | null;
+  /** none (one shot), daily, weekly (on weekday_mask, bit 0 = Monday) or monthly. */
+  recurrence?: string | null;
+  weekday_mask?: number | null;
+  /** In force now (the server's reading, repeats included). */
+  is_active?: boolean;
 }
 
 /** Server-side SLA target evaluation result for one (target, host). */
@@ -368,7 +373,10 @@ export interface SlaHostSummary {
   host_id: number;
   hostname?: string | null;
   ip_address?: string | null;
+  /** Time-weighted uptime over the window (the Availability figure); null with no known state. */
   uptime_pct?: number | null;
+  /** Seconds of the window with no known state, left out of the uptime. */
+  unknown_seconds?: number | null;
   avg_latency_ms?: number | null;
   jitter_ms?: number | null;
   avg_packet_loss_pct?: number | null;
@@ -392,6 +400,7 @@ export interface SlaSummary {
   avg_jitter_ms?: number | null;
   avg_packet_loss_pct?: number | null;
   mttr_minutes?: number | null;
+  mtta_minutes?: number | null;
   mttd_minutes?: number | null;
   total_alerts?: number;
   resolved_alerts?: number;
@@ -415,6 +424,7 @@ export interface SlaHostDetail {
   total_alerts: number;
   resolved_alerts: number;
   mttr_minutes?: number | null;
+  mtta_minutes?: number | null;
   daily?: SlaDailyPoint[];
 }
 
@@ -500,7 +510,10 @@ export interface AvailabilityHost {
   host_id: number;
   hostname?: string | null;
   ip_address?: string | null;
+  /** Time-weighted uptime over the window (the SLA figure); null with no known state. */
   uptime_pct?: number | null;
+  /** Seconds of the window with no known state, left out of the uptime. */
+  unknown_seconds?: number | null;
   /** The host's inventory status (online, offline, unreachable, unknown, ...). */
   current_state?: string;
   outage_count?: number;
@@ -1036,6 +1049,8 @@ export interface SuppressionCreate {
   reason?: string;
   host_id?: number;
   group_id?: number;
+  recurrence?: 'none' | 'daily' | 'weekly' | 'monthly';
+  weekday_mask?: number;
 }
 
 export function useCreateSuppression() {

@@ -98,11 +98,11 @@ auditors review every tool with credentials, and medical devices have unique net
   - [x] Phase 3 - `SecurityPostureRule` (six sub-checks: SNMPv2, default community, telnet, http, weak password, no AAA).
   - [x] Phase 4 - grouped/filterable findings UI (category sections + severity chips).
   - [x] Phase 5 - **scheduled runs** - the Phase-1 commit message claimed `audit_runs.schedule_id` already existed but it actually didn't, so migration 0043 lands both the column and a new `audit_schedules` table (`id`, `name`, `schedule`, `enabled`, `last_run_at`, `created_by`, `created_at`, `updated_at`) with a `(enabled, last_run_at)` index. Cadence strings reuse `reporting._parse_schedule_interval_seconds` exactly (`@hourly`/`@daily`/`@weekly`/`@monthly` or `N[s|m|h|d|w]`) - if the grammar drifts in one place a future ruff/tsc run will notice but the audit-side validator imports the parser directly so they can't diverge in practice. The existing `_audit_run_loop` is extended with a `_enqueue_due_scheduled_runs()` sweep that runs *before* the queue-claim each tick: it walks `audit_schedules`, filters with `_is_schedule_due` (enabled + parseable cadence + interval elapsed since `last_run_at`, or never-ran), advances `last_run_at` *before* enqueueing the run so a backed-up queue or slow execution can't double-fire the same schedule the next tick, and inserts an `audit_runs` row with `status='queued'`, `trigger='scheduled'`, `schedule_id=<id>`. The existing `_claim_queued_run` picks the row up unchanged - one execution path serves both manual and scheduled triggers. `_create_run` and `run_audit` grew an optional `schedule_id` parameter so the sync `POST /api/audit/runs` path can also stamp scheduled-trigger linkage if a future caller wants it. The schedule-sweep exception path is its own try/except inside the loop so a broken schedule row (e.g., malformed cadence after a manual DB edit) doesn't tank the queue-claim that runs the next line down. New endpoints: `GET /api/audit/schedules`, `GET /api/audit/schedules/{id}`, `POST /api/audit/schedules` (validates name length + cadence parseability), `PUT /api/audit/schedules/{id}` (validates the effective post-merge state, not just the deltas, so a partial PUT can't end up with a half-valid row), `DELETE /api/audit/schedules/{id}`, and `POST /api/audit/schedules/{id}/run-now` (inserts a queued row stamped with the schedule's id immediately, no cadence wait). `list_audit_runs` now also returns `schedule_id` so the runs grid can label scheduled rows. Frontend Audit page gains a Schedules card above Recent Runs: list with name / cadence / enabled badge / last-run / row actions (Run now / Pause-Resume / Edit / Delete), and an inline editor modal with name input, cadence-preset chips (Hourly / 6h / Daily / Weekly) plus a free-form cadence input for arbitrary `N[s|m|h|d|w]` values and an Enabled checkbox; the cadence input shows a hint line that doubles as a contract spec for the backend grammar. Pause/Resume is a single-field PUT so toggling a schedule off doesn't require typing the cadence again. 16-test coverage in `tests/test_audit_schedules.py` covering migration shape (audit_schedules columns + audit_runs.schedule_id), CRUD round-trip including partial-update semantics, all six `_is_schedule_due` branches (never-ran / interval-elapsed / interval-recent / disabled / unparseable / empty), the sweep happy path (one queued row with correct trigger + schedule_id, last_run_at advances, second immediate sweep is a no-op), the sweep disabled-skip path, end-to-end queue handoff (sweep → `_claim_queued_run` returns the right id and preserves schedule linkage on status flip), the explicit run-now path also stamps schedule_id, and the payload validator covering empty-name reject / unparseable-cadence reject / empty-cadence allow (paused / draft mode). Full sweep clean: 16 schedule tests + 9 audit-chain + 18 reporting (network-docs + IPAM) = 43 passed in 3.3s; ruff clean on the touched files; React `tsc --noEmit` clean.
-  - [ ] Phase 6 - **finding overrides** - `audit_rule_overrides` table exists but nothing reads/writes it. Add per-host mute / accept-risk / expiry, and have the engine filter overridden findings out of the report (still log them as suppressed so the count is auditable). Without this, a single chronic false positive pollutes every scheduled run forever.
+  - [x] Phase 6 - **finding overrides** - built: `audit_rule_overrides` is read and written (`/api/audit/overrides`, `netcontrol/routes/audit.py`), per host or global, mute or accept-risk, with an expiry; a run filters overridden findings out and keeps their counts (`suppressed_total`, by rule and by mode); the Audit page lists, adds and deletes overrides; `tests/test_audit_overrides.py`.
   - [ ] Phase 7 - **PDF/CSV export** - per-run export so findings can be handed to auditors as a compliance artifact. PDF should group by category + severity (matching the UI). Reuse the existing report-rendering machinery.
   - [ ] Phase 8 - **per-host drill-down** - new `/audit/host/:id` route showing every finding for one device across runs, with a sparkline of severity counts over time. Pure frontend on top of `findings?host_id=…`.
   - [ ] Phase 9 - **trending charts** - "findings count by severity over the last 30 days" panel on the `/audit` page, sourced from the existing `audit_runs` rows. Pairs with Phase 5 so scheduled runs actually produce a meaningful series.
-  - [ ] Phase 10 - **`config_templates` Jinja2 golden config** - the table is reserved for v2; build it out so `ConfigDriftRule` can compare a device against a templated baseline-by-role instead of one frozen capture per host. Lets the rule meaningfully grade a fleet that doesn't have hand-captured baselines yet.
+  - [ ] Phase 10 - **audit drift against the intended configuration** - the Jinja2 templates are built (`config_templates`, intended configuration: `docs/intended-config.md`). Left: `ConfigDriftRule` (`netcontrol/routes/audit.py`) still grades a host only against its captured baseline; a host with an intended configuration should be graded against that, so a fleet without hand-captured baselines is graded.
 
 ### SNMP Trap & Syslog Coverage Gaps (2026-11-23 review)
 
@@ -166,6 +166,36 @@ parity gap stay where they are: NOC wall dashboard mode, rogue APs and an AP
 map, what-if failure simulation, device lifecycle (EoL), power and
 environment.
 
+**Second review (2026-12-12).** Five read-only audits of the code (collection,
+alerting, user interface, troubleshooting, reliability and scale) added MP-15
+to MP-67 below: bugs first, then scale, then the gaps MP-01 to MP-14 did not
+name. A claim marked *unverified* was read from the code and not run; its
+mission proves it with a failing test before changing anything, and ticks the
+item "not a bug" with the test kept when the code was right.
+
+**How the director works it.** One mission per item, in the run order below. A
+mission reads this block, its own item and one guide
+(`agent-index/backend/monitoring.md`; a user interface item
+`agent-index/frontend/monitoring-ux.md`; a path item
+`agent-index/backend/integrations.md`); it greps `agent-index/generated/` for
+anything else and does not read the other items. An item's finish line is its
+**Finish** sentence; MP-01 to MP-14 have none: theirs is everything the item
+names, built, tested and in its user guide. Every item ends the same way: the
+covering tests pass as CI runs them (run-tests-locally skill), `python
+tools/verify.py --strict <changed paths>` passes, the guides and user docs it
+touched are true, a schema change has its migration, and the item is ticked
+with `*Done <date>: what changed; files: ...*`. Work left over is written
+into the item as `Left:`, never dropped. A prerequisite item that is not
+ticked stops the mission: it says so and changes nothing. The vendor parity
+standard and the no-live-data rule of `AGENTS.md` hold throughout.
+
+Run order: bugs MP-15 to MP-25; scale MP-26 to MP-33; check MP-34; alerting
+MP-03, MP-35 to MP-39, MP-05, MP-40 to MP-42, MP-02, MP-01; collection MP-43,
+MP-44, MP-07, MP-08, MP-45 to MP-49, MP-12; check MP-50; troubleshooting
+MP-51, MP-09, MP-52 to MP-54, MP-06, MP-55, MP-56, MP-11; user interface
+MP-04, MP-57 to MP-64, MP-10, MP-13, MP-14; close MP-65. MP-66 and MP-67 are
+not queued (each needs a choice first).
+
 - [ ] **MP-01 [M]: Baseline rules in the UI and the band on charts** -
   `/api/baseline-rules` and `/api/baselines/{host_id}/{metric}/chart` exist
   and the poll raises baseline deviation alerts, but no frontend file calls
@@ -191,7 +221,7 @@ environment.
   Center's issue opens the exact device, client or AP; a name search misses
   renames and finds look-alikes.* Extends: **Alert lifecycle follow-ups
   (2026-11-30)**.
-- [ ] **MP-03 [M]: Every alert is a row with a recovery** - left by MC-07
+- [x] **MP-03 [M]: Every alert is a row with a recovery** - left by MC-07
   and in the alert lifecycle follow-ups: service alerts (`service_down`,
   `service_degraded`, service SLA) and an integration entity's SLA alert
   with no inventory device go to the channels only, with no alert row and no
@@ -203,6 +233,35 @@ environment.
   the hostless Cato check notices. *Why: an alert that is not listed cannot
   be acknowledged, counted or shown as recovered, unlike all three
   references.* Extends: **Alert lifecycle follow-ups (2026-11-30)**.
+  *Done 2026-12-13: subject kinds `service` and `entity`; service status and
+  SLA alerts, topology SLA alerts of an entity with no host and Cato check
+  findings with no host are alert rows (listed, acknowledged, notices on
+  the timeline); a service alert is read by whoever reads the service
+  (`_alert_scope_condition`, `require_alert_service`). Every resolve by the
+  source sends a recovery notice, host alerts included (named by the host,
+  to the rule's channels); mutes, rule removal, entities gone, hosts no
+  longer polled, a worse certificate tier, a service disabled or deleted
+  close without one (`notify=False`). Degraded to down replaces the
+  service's warning with a critical alert; SLA warn to breach escalates.
+  The timeline cannot be backfilled before migration 0191 (documented).
+  Files: routes/db/monitoring.py, netcontrol/routes/services.py,
+  netcontrol/routes/topology_availability.py, netcontrol/routes/topology_sla.py,
+  netcontrol/routes/cato_egress_check.py, netcontrol/routes/monitoring.py,
+  netcontrol/routes/notification_channels.py, netcontrol/routes/vendor_alerts.py,
+  netcontrol/routes/host_monitor.py, netcontrol/poll_staleness.py,
+  netcontrol/syslog_rules.py, frontend src/lib/healthReason.ts,
+  src/pages/Monitoring/helpers.ts, src/pages/Monitoring/topologyEntities.ts,
+  tests (test_services, test_hostless_alerts, test_cato_egress_check,
+  test_cato_shared_host_check, test_topology_availability, test_link_metrics,
+  AlertsTab.test.tsx, healthReason.test.ts),
+  docs (alert-notification-channels, service-monitoring, sla-monitoring,
+  monitoring, cato-topology), agent-index guides, CHANGELOG.md.*
+  Left: still channel-only with no device: the topology tracker's state,
+  failover and expiry alerts of an entity with no inventory host (the
+  tracker also resolves no state alert on recovery), and the AP planner,
+  DHCP pool, IPAM fill and wireless alerts with no device; scoped callers
+  do not see service alerts in the bulk acknowledge by id, GraphQL, ChatOps
+  or MCP alert lists (fail closed).
 - [ ] **MP-04 [L]: Health over time** - host health (`ok`, `warning`,
   `critical`, `down`) is worked out per request and never stored; only up /
   down transitions are kept (`/api/availability/transitions`). Store the
@@ -297,6 +356,771 @@ environment.
   surface copies the exception.* Extends: **Playwright E2E suite** (the live
   check of the unsuited rows).
 
+### Bugs (second review)
+
+- [x] **MP-15 [M]: IPFIX is decoded** - `parse_netflow_v9`
+  (`netcontrol/routes/flow_collector.py`) takes only set ID 0 as a template
+  set; IPFIX sends templates in set 2 and options templates in set 3, so no
+  IPFIX template is stored and every IPFIX data set is skipped.
+  `_nf9_store_template` adds the variable-length marker (65535) into the
+  record length, and enterprise-bit field specifiers are not parsed.
+  `docs/flow-collector.md` shows a `summary_retention_days` setting that does
+  nothing. **Finish:** hand-built IPFIX packets (template set 2, a
+  variable-length field, an enterprise field, an options set skipped cleanly)
+  give flow records in `tests/test_flow_collector.py`; NetFlow v9 unchanged;
+  the docs say what is decoded and the dead setting is gone or works.
+  *Done 2026-12-12: IPFIX template sets (2) are cached and options template sets (3)
+  read and skipped (they drop a flow template of their ID); variable-length fields
+  decode per record (the marker counts 1 byte toward the minimum record); enterprise
+  specifiers are parsed (4-byte PEN) and their values not kept; v9 vendor types
+  above 32767 stay 4-byte specifiers; IPFIX rows are `flow_type` `ipfix`.
+  `summary_retention_days` works (it drains the `flow_summaries` an older release
+  wrote): kept, said so, and dropped from the PUT example. New section "What is
+  decoded" and a Retention heading in the flow guide. Files:
+  `netcontrol/routes/flow_collector.py`, `tests/test_flow_collector.py`,
+  `tests/test_flow_collector_limits.py`, `docs/flow-collector.md`,
+  `docs/network-tools.md`, `CHANGELOG.md`, `TODO.md`.*
+- [x] **MP-16 [S]: A rule fires only on a value the poll read** -
+  `_evaluate_alerts_for_poll` (`netcontrol/routes/monitoring.py`) triggers on
+  `_metric_value_from_poll`, which gives 0 for `route_count`, `if_up`,
+  `uptime`, `interface_down` and `vpn_down` the poll did not read; only the
+  resolve path uses `_metric_read_from_poll`. The rule create and update
+  endpoints accept an unknown `severity`, `escalate_to`, `rule_type` and
+  `metric` (a misspelled metric never fires). **Finish:** a rule
+  `route_count < 10` raises nothing on a failed poll or one without the CLI
+  part, the per-interface rules hold the same, and a rule with an unknown
+  metric, severity or type is refused with a 400 naming the field.
+  *Done 2026-12-12: user rules fire and resolve on `_metric_read_from_poll`
+  (per-interface rules already needed an interface table read; tested);
+  `_validate_alert_rule_fields` refuses a metric `_is_rule_metric` does not
+  know and a `severity` / `escalate_to` outside info, warning, critical or a
+  `rule_type` other than threshold, 400 naming the field. Test poll fixtures
+  that lacked `poll_status` / `routes_read` now carry them. Files:
+  `netcontrol/routes/monitoring.py`, `tests/test_alert_lifecycle.py`,
+  `tests/test_interface_rules.py`, `tests/test_monitoring_api.py`,
+  `tests/test_monitoring.py`, `tests/test_apc_ups.py`,
+  `tests/test_environment_health.py`, `tests/test_module_health.py`,
+  `tests/test_synology_nas.py`, `docs/monitoring.md`,
+  `agent-index/backend/monitoring.md`,
+  `.claude/skills/add-monitoring-metric-or-alert/SKILL.md`, `CHANGELOG.md`.*
+- [x] **MP-17 [S]: An escalation is heard** - `db.escalate_alert`
+  (`routes/db/monitoring.py`) only updates the row; `_run_alert_escalation`,
+  the warn-to-breach step of `_raise_sla_alert` and
+  `ipam_snapshots.evaluate_fill_alerts` send nothing, and a channel's
+  severity floor is checked only when the alert is created. **Finish:** an
+  escalation sends an `escalated` notice to the alert's channels with the
+  floor checked against the new severity, written to the alert's notice
+  timeline, once per escalation; tested for all three callers.
+  *Done 2026-12-12: `db.escalate_alert` changes a row only when it is not
+  already escalated to that severity (returns whether it did) and hands the
+  alert-created hook one `event: escalated` notice (new severity, which the
+  channel floor checks; `previous_severity`; the rule's `channel_ids`); the
+  channels record it on the notice timeline as `escalated` and title it
+  ESCALATED (webhook `monitoring.alert.escalated`); the escalation pass
+  counts only what it escalated; IPAM fill escalation passes its new text
+  and no longer also sends a channel-only notice; the alert page timeline
+  says "Escalation notice sent on". Files: `routes/db/monitoring.py`,
+  `netcontrol/routes/notification_channels.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/ipam_snapshots.py`,
+  `netcontrol/static/frontend/src/pages/Monitoring/alertDetailParts.ts`
+  (+ `.test.ts`), `netcontrol/static/frontend/src/api/monitoring.ts`,
+  `tests/test_alert_escalation_notice.py` (new),
+  `tests/test_ipam_snapshot_schedule.py`, `docs/alert-notification-channels.md`,
+  `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/ipam.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-18 [S]: Retention keeps open alerts** -
+  `delete_old_monitoring_alerts` deletes on `created_at` alone, so an alert
+  open or acknowledged-and-held for longer than `retention_days` is deleted
+  and raised again (`tests/test_retention_latest_rows.py` asserts the
+  delete). **Finish:** only resolved or cleared alerts are deleted, by the
+  time they closed; the test asserts an open and a held alert survive.
+  *Done 2026-12-12: retention deletes only closed alerts (acknowledged, and
+  not held: an `auto_clear` alert needs `cleared_at`), aged by `cleared_at`
+  for a source-cleared alert, else `acknowledged_at` (older rows fall back
+  to `last_seen_at`, `created_at`); the test asserts open, held, recently
+  closed and recently cleared alerts survive. Files: `routes/db/monitoring.py`,
+  `tests/test_retention_latest_rows.py`, `docs/monitoring.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`, `TODO.md`.*
+- [x] **MP-19 [M]: Interface counters are never invented** - a counter column
+  the walk did not return is stored as 0 (`_column_int`), so the next poll's
+  delta is the whole counter; `_counter_delta` reads any drop below 2^32 as a
+  32-bit wrap even for 64-bit counters; topology discovery writes 32-bit
+  `ifInOctets` into the same `interface_stats` row; `compute_interface_rates`
+  divides by the time the result was processed, not the time the counters
+  were read. **Finish:** an unread column gives no rate and leaves the stored
+  counter; a drop on a 64-bit counter is a reset (no rate that poll); the two
+  writers cannot share a baseline; the poll result carries its read time and
+  the rate uses it; each case tested in `tests/test_metrics_rate_calc.py`.
+  *Done 2026-12-12: an unread counter is None (poll, remote poller protocol, topology
+  walk), gives no rate and leaves the stored counter and its time; `_counter_delta`
+  takes `bits` (64 for octets: a drop is a reset; 32 for errors); `interface_stats`
+  gains `counter_source` (migration 0193): a writer change starts a new baseline, the
+  poll rates only against its own rows, discovery leaves a poll row under an hour old;
+  the poll result carries `read_at` (remote: its own or the entry's poll time), rates
+  and stored `polled_at` use it. Files: `netcontrol/routes/metrics_engine.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/topology.py`,
+  `netcontrol/routes/snmp.py`, `netcontrol/remote_poller_protocol.py`,
+  `netcontrol/routes/remote_pollers.py`, `routes/db/topology.py`, `routes/db/metrics.py`,
+  `routes/database.py`, `routes/migrations/0193_interface_counter_source.py`,
+  `tests/test_metrics_rate_calc.py`, `tests/test_billing_interface_match.py`,
+  `tests/test_snmp_interface_join.py`,
+  `docs/monitoring.md`, `agent-index/backend/monitoring.md`, `CHANGELOG.md`, `TODO.md`.*
+- [x] **MP-20 [M]: A poll that did not happen is seen** - a poll that times
+  out or raises in `_poll_target` writes no row, `_POLL_BACKOFF` then skips
+  the host for up to 8 cycles, `host_health` has no stale reason and SLA
+  counts stored rows only, so a hung host reads up. **Finish:** such a poll
+  stores a row with its status, counts towards `host_down_after_polls` and
+  SLA, and a host not polled for a set number of its intervals carries a "not
+  polled since" health reason and one alert that resolves on the next good
+  poll; hosts in mode `source` / `off` and remote-poller hosts are not
+  flagged by the central server's absence.
+  *Done 2026-12-12: a timed-out, failed or backoff-skipped poll stores a
+  failed row (central and remote poller), counted by down detection and SLA;
+  new `not_polled` alert (setting `not_polled_after_intervals`, default 3)
+  shown as a health reason, resolved after a good poll, never for
+  source/off/remote hosts; files: netcontrol/poll_staleness.py,
+  netcontrol/routes/monitoring.py, netcontrol/remote_poller.py,
+  netcontrol/alert_guidance.py, netcontrol/routes/state.py,
+  routes/db/poll_intervals.py, frontend src/api/settings.ts and
+  src/pages/Settings/MonitoringTab.tsx, tests/test_poll_staleness.py,
+  docs/monitoring.md, docs/sla-monitoring.md, docs/api-reference.md,
+  agent-index/backend/monitoring.md, CHANGELOG.md.*
+- [x] **MP-21 [M]: CPU and memory are read right** - `_poll_host_monitoring`
+  takes the first walked row (`next(iter(...))`): one CPU of many, the first
+  `hrStorage` row whether or not it is RAM, used and size divided as bytes
+  though they are allocation units. *Unverified:* Juniper `jnxOperating*`
+  reads a chassis row (0%); Fortinet OIDs ending `.0` are walked and return
+  nothing; an interface walk stops at `max_rows=500`. **Finish:** mocked
+  walks per vendor family of `VENDOR_OID_DEFAULTS` prove each reading; CPU is
+  the mean of the processor rows with the per-CPU values kept; memory is the
+  RAM row times its allocation unit; a chassis with more than 500 interfaces
+  is read whole or the cut is reported in the poll.
+  *Done 2026-12-12: proved by invented walks, one test per family of
+  `VENDOR_OID_DEFAULTS`: the first-row CPU and memory, the hrStorage first
+  row and units, the Juniper chassis row (0%) and the Fortinet `.0` walks
+  (nothing; also Cisco `avgBusy5`) were bugs. The 500-row cut held for
+  SNMPv1 walks only (`_snmp_walk`'s `max_rows` counts GETBULK replies of up
+  to 25 rows on v2c/v3). New `netcontrol/cpu_memory.py`: CPU is the mean of
+  the processor rows (Juniper: Routing Engine rows), kept per row as
+  `cpu_per_cpu` and metric `cpu_core_percent`; memory is the RAM row times
+  its unit (Juniper Routing Engine buffer, Fortinet usage with capacity);
+  `.0` scalars walked from their object OID. Interface columns read up to
+  10,000 rows, a cut said in `poll_error` (Poll history: partial). Left:
+  central refuses a remote poller's result above 4,096 interfaces
+  (`MAX_INTERFACES`). Files: `netcontrol/cpu_memory.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/metrics_engine.py`,
+  `netcontrol/remote_poller_protocol.py`,
+  `netcontrol/static/frontend/src/pages/DeviceDetail/PollHistory.tsx`,
+  `tests/test_cpu_memory_reads.py`, `tests/snmp_health_fakes.py`,
+  `tests/test_synology_nas.py`,
+  `docs/monitoring.md`, `docs/vendor-monitoring-coverage.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-22 [M]: Baselines learn from data that exists** -
+  `compute_baselines_for_host` (`netcontrol/routes/baseline_alerting.py`)
+  reads `learning_days` (14) of raw `metric_samples`, which are kept 48 hours
+  (`RAW_SAMPLE_RETENTION_HOURS`); `evaluate_baseline_alerts_for_poll` ignores
+  group suppressions, passes no hostname and reads the host once per rule.
+  **Finish:** baselines are learned from the hourly rollups over the whole
+  window, a bucket with fewer than `min_samples` raises nothing, a group
+  suppression holds, the notice names the host, one host read per poll.
+  *Done 2026-12-13: baselines pool the hourly rollups of the window (new
+  `metric_rollups.val_stddev`, migration 0194; a rollup without it reads its
+  spread from p95) plus the raw hours not rolled up (`get_metric_hours`); a
+  window longer than the 30-day hourly retention learns from those 30 days;
+  `baseline_reading` takes the rule's `min_samples`; the poll passes its host
+  row and suppressions (group and global suppressions hold, hostname on the
+  alert, no host read). Files: `netcontrol/routes/baseline_alerting.py`,
+  `netcontrol/routes/monitoring.py`, `routes/db/metrics.py`,
+  `routes/database.py`, `routes/migrations/0194_metric_rollup_stddev.py`,
+  `tests/test_baseline_learning.py`, `docs/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-23 [S]: Suppression, SLA alerts and MTTR agree** - *unverified:*
+  `_raise_sla_alert` passes no `hold_acknowledged` or cooldown, so an
+  acknowledged breach may open a new alert each SLA cycle;
+  `netcontrol/routes/services.py` and `netcontrol/hardware_lifecycle.py`
+  raise without a suppression check; `get_sla_summary` measures MTTR to
+  `acknowledged_at`; `docs/monitoring.md` says maintenance windows apply to
+  `qos_class_drops` (they silence nothing until MP-35). **Finish:** an
+  acknowledged SLA breach stays one alert while the breach lasts; both
+  producers honour suppressions; MTTR runs to the clear time and MTTA to the
+  operator acknowledgement; the doc line is true.
+  *Done 2026-12-13: confirmed by failing tests first. `_raise_sla_alert` passes
+  `hold_acknowledged` (an acknowledged breach counts on its alert until met);
+  service status and SLA alerts check `alert_suppressed` (global, by metric;
+  a silenced status alert is sent after the suppression ends); the lifecycle
+  check matches `suppression_active` by host, group and metric and reports
+  `suppressed` (the producer is `netcontrol/routes/hardware_lifecycle.py`;
+  `lifecycle_hosts` returns `group_id`); `get_sla_summary` and
+  `get_sla_host_detail` share `_alert_response_columns`: MTTR to the clear
+  time (or the closing acknowledgement of an alert nothing clears), new
+  `mtta_minutes` to an operator acknowledgement, shown on the SLA tab;
+  `docs/monitoring.md` no longer says maintenance windows silence
+  `qos_class_drops`. Files: `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/services.py`, `netcontrol/routes/hardware_lifecycle.py`,
+  `routes/db/monitoring.py`, `routes/db/hardware_lifecycle.py`,
+  `netcontrol/static/frontend/src/api/monitoring.ts`,
+  `netcontrol/static/frontend/src/pages/Monitoring/SlaTab.tsx`,
+  `SlaTab.test.tsx`, `tests/test_sla_evaluation.py`, `tests/test_services.py`,
+  `tests/test_hardware_lifecycle.py`, `tests/test_sla_summary.py`,
+  `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/service-monitoring.md`,
+  `docs/hardware-lifecycle.md`, `docs/api-reference.md`, `CHANGELOG.md`.*
+- [x] **MP-24 [S]: One open alert per key** - `create_monitoring_alert` does
+  a SELECT then an INSERT and `idx_monitoring_alerts_open_dedup` is not
+  unique, so two processes (or two coroutines) can open the same alert and
+  notify twice. **Finish:** a migration merges existing duplicates and makes
+  the open-key index unique; a concurrent create of one key gives one row and
+  one notice (tested).
+  *Done 2026-12-13: migration 0195 keys open alerts that had no dedup key,
+  merges the open duplicates of a key into the newest (summed count,
+  earliest start; the others closed `auto-resolved (duplicate of alert
+  <id>)`) and makes the index unique (unique in the base schema too).
+  `create_monitoring_alert` always sets the key, counts occurrences in the
+  UPDATE, and a create that loses the race (unique violation on its insert
+  or cooldown reopen) rolls back and counts on the open alert without a
+  notice (`_bump_or_continue_alert`). Coroutines in one process share a
+  serialized connection, so the lost race is tested by a lookup made to miss
+  the open row; files: `routes/db/monitoring.py`, `routes/database.py`,
+  `routes/migrations/0195_alert_open_key_unique.py`,
+  `tests/test_alert_open_key_unique.py`, `docs/monitoring.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-25 [S]: Dashboard panel bugs, write controls, stale docs** - a
+  `$host` panel asks for `host=$host` until a host is picked (the variable's
+  default is never applied), `PanelModal.tsx` drops a panel's `group` on
+  save, custom panels never refresh (`Panel.tsx`); Poll Now, Acknowledge and
+  the rule buttons show to a user without `monitoring.write` (known-issues
+  row); `docs/graph-templates.md` names three removed sub-tabs;
+  `docs/path-trace.md` says learned routes are not collected (true of API
+  sources only); the audit Phase 6 and 10 items, **Chart-axis timestamp
+  shift** and **Topology export** are partly done. **Finish:** each fixed
+  with a vitest where it is code, the known-issues row deleted, the stale
+  items reworded to what is left.
+  *Done 2026-12-13: a dashboard variable takes its default until one is
+  picked and an unknown `$name` gives every host; an edit keeps the panel's
+  group and grid place (and a modal mounted open now seeds its form);
+  custom panels and their markers refresh every 60 s; the monitoring write
+  controls (Poll Now, Acknowledge, Suppress, metric / syslog / trap rule and
+  suppression controls, Create rule) hide without `monitoring.write`; the
+  known-issues row deleted; `docs/graph-templates.md` names the Graphs
+  sections, `docs/path-trace.md` says learned routes are missing from API
+  sources only; audit Phase 6 and Chart-axis timestamp shift ticked (built),
+  audit Phase 10 and Topology export reworded to what is left; files:
+  `pages/Dashboard/{helpers.ts,Panel.tsx,PanelModal.tsx,DashboardViewer.tsx,customPanels.test.tsx}`,
+  `pages/Monitoring/{AlertsTab,AlertDetail,DevicesTab,RulesTab,SyslogRulesTab,TrapRulesSection,SyslogActivitySection,SuppressionsTab}.tsx`,
+  `pages/Monitoring/{AlertsTab,AlertDetail,DevicesTab,RulesTab}.test.tsx`,
+  `pages/Monitoring/ruleWriteControls.test.tsx` (under `netcontrol/static/frontend/src/`),
+  `docs/dashboard.md`, `docs/monitoring.md`, `docs/graph-templates.md`,
+  `docs/path-trace.md`, `agent-index/known-issues.md`, `CHANGELOG.md`,
+  `TODO.md`.*
+
+### Scale and operation (second review)
+
+- [x] **MP-26 [M]: Plexus reports its own poller** - nothing stores how long
+  a sweep took, how many hosts were due, late, failed or backed off, or when
+  each background loop last finished; `/api/health` probes the database
+  only. **Finish:** per-sweep figures and a heartbeat per loop are stored, a
+  System health view (Settings or Monitoring > Configure) shows them with the
+  receiver drop counts and queue depths, an admin-readable API returns them,
+  and an alert is raised when the poll loop has not finished a sweep in a set
+  number of intervals. *Why: SolarWinds' polling engine status and Catalyst
+  Center's system health say when monitoring itself is behind.*
+  *Done 2026-12-13: every sweep (scheduled or manual) stores its duration and
+  host counts (targets, due, polled, failed, backed off, late, not due, remote)
+  in `poll_sweeps`; the poll loop, escalation, SLA rollup, baseline, watchdog
+  and every `run_on_schedule` loop store a heartbeat in `loop_heartbeats`
+  (`poller_health.timed_pass`), and every lifespan task's state is listed;
+  Settings > System > System health shows them with the receiver drop counts
+  and the delivery queue depths; `GET /api/admin/system-health` (admin);
+  `poller_watchdog_loop` raises one critical `poller_behind` alert (subject
+  `system`) after `poll_behind_after_intervals` (default 3) intervals without a
+  finished sweep. Files: `netcontrol/poller_health.py`, `routes/db/poller_health.py`,
+  `routes/migrations/0196_poller_health.py`, `routes/database.py`,
+  `routes/db/monitoring.py`, `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/state.py`, `netcontrol/routes/admin.py`,
+  `netcontrol/routes/flow_collector.py`, `netcontrol/schedule_wake.py`,
+  `netcontrol/app.py`, `netcontrol/alert_guidance.py`, `tests/test_poller_health.py`, frontend
+  `src/api/systemHealth.ts`, `src/api/settings.ts`,
+  `src/pages/Settings/{SystemHealthSection.tsx,SystemHealthSection.test.tsx,systemHealth.ts,Settings.tsx,Settings.test.tsx,MonitoringTab.tsx}`,
+  `src/lib/healthReason.ts`, `src/pages/Monitoring/helpers.ts`, `docs/monitoring.md`,
+  `docs/api-reference.md`, `DATA_RETENTION.md`, `CHANGELOG.md`,
+  `agent-index/backend/monitoring.md`, `.claude/skills/add-background-loop/SKILL.md`.
+  Left: the other background loops (discovery, collectors, syncs, drift,
+  backups, compliance, metrics downsampling, FDM poll) report only their task
+  state, in the process that started them; they store no pass heartbeat until
+  each wraps its pass in `timed_pass`.*
+- [x] **MP-27 [L]: The poller keeps its interval** - `poll_concurrency` (16)
+  and the per-host timeout are not in `_sanitize_monitoring_config`
+  (`netcontrol/routes/state.py`), so no admin can set them; results are
+  processed one at a time (`_run_monitoring_poll_once`); the loop sleeps the
+  interval after the sweep; retention deletes run inside the sweep and one
+  failure skips the rest for an hour. Needs MP-26. **Finish:** both are
+  settings with bounds; results are processed by several workers with the
+  per-host order kept; the next sweep is timed from the start of the last;
+  retention has its own loop and one failed table does not stop the others;
+  a test with 2,000 simulated hosts shows the sweep inside its interval, the
+  measured figures in the Done note.
+  *Done 2026-12-13: `poll_concurrency` (default 16, 1 to 256) and
+  `per_host_timeout_seconds` (default 90, 5 to 3600) are bounded settings
+  (`_sanitize_monitoring_config`, Settings > Monitoring **Devices polled at
+  once**, **Device poll timeout (s)**; the remote poller's bounds); results go
+  to up to 8 workers (`_result_worker_count`), a host always to the same one,
+  and `_HOST_STORE_ORDER` keeps a host's results in poll order across the
+  scheduled sweep and Poll Now; `_poll_sleep_seconds(elapsed)` times the next
+  sweep from the start of the last (0 after an overrun); retention is
+  `_monitoring_retention_loop` (300 s after start, then hourly, claimed once
+  per interval across processes, polling on or off), one `try` per table in
+  `run_retention_cleanup`. Measured (`test_a_2000_host_sweep_stays_inside_its_interval`,
+  this Windows box, 2,000 hosts, 50 ms poll, 10 ms store, 64 at once, 10 s
+  interval): 4.06 s with 8 workers, 31.5 s with 1 (the old serial store);
+  polls alone 1.56 s. Files: `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/state.py`, `netcontrol/app.py`, `tests/test_poll_intervals.py`,
+  `tests/test_retention_latest_rows.py`, `tests/test_topology_availability.py`,
+  `tests/test_monitoring_api.py`, `tests/test_poll_engine_and_cli_cadence.py`,
+  `tests/test_host_address_collection_paths.py`, frontend `src/api/settings.ts`,
+  `src/pages/Settings/{MonitoringTab.tsx,MonitoringTab.test.tsx}`,
+  `docs/monitoring.md`, `docs/api-reference.md`, `DATA_RETENTION.md`,
+  `CHANGELOG.md`, `agent-index/backend/monitoring.md`.
+  Left: the SSH thread pool and the default executor are sized from
+  `poll_concurrency` at start only, so a raise applies to SSH reads after a
+  restart.*
+- [x] **MP-28 [M]: Notices survive a restart** - each channel's queue is in
+  memory (`netcontrol/routes/notification_channels.py`): lost on restart and
+  when a channel is edited (`apply_channels`), oldest dropped when full
+  whatever its severity, drops not in `monitoring_alert_notifications`, and
+  one dead endpoint holds its channel about a minute per alert. **Finish:** a
+  stored outbox claimed by row, highest severity first, several sends per
+  channel at once, every drop and give-up on the alert's timeline; a restart
+  mid-delivery sends each notice once.
+  *Done 2026-12-13: notices wait in a stored outbox (`notification_outbox`,
+  migration 0197, queries in `routes/db/notification_outbox.py`), one row per
+  notice and channel; each channel's sender claims rows with a lease
+  (`claimed_by`, `claimed_until`, `FOR UPDATE SKIP LOCKED`), highest severity
+  first, and sends up to `concurrency` (1-16, default 4) at once; a failed
+  send frees its row until its backoff is due, so it no longer holds the
+  channel; a full channel drops its lowest-severity oldest notice; a channel
+  edit keeps its notices, a removed channel drops them; every drop is a
+  timeline row (`attempts` 0, the alert page says "dropped on"); a stopped
+  sender frees the rows it held, so a restart mid-delivery sends each notice
+  once (test). `_config_changed` now also compares `name`, `relay_url` and
+  `relay_token` (a relay edit was not applied until restart). Left: a
+  process that dies between a send and the row's removal sends that notice
+  again after the 5-minute lease; a floor-filtered notice stays a counter,
+  not a timeline row; `concurrency` is an API field, not in the channel form.
+  Files: `netcontrol/routes/notification_channels.py`,
+  `routes/db/notification_outbox.py`, `routes/migrations/0197_notification_outbox.py`,
+  `routes/database.py`, `tests/test_notification_channels.py`,
+  `netcontrol/static/frontend/src/pages/Monitoring/alertDetailParts.ts` (+ test),
+  `netcontrol/static/frontend/src/api/settings.ts`,
+  `netcontrol/static/frontend/src/pages/Settings/DeliveryTargets.tsx` and
+  `NotificationsTab.tsx` (queue size help), `CHANGELOG.md`,
+  `docs/alert-notification-channels.md`, `agent-index/backend/monitoring.md`.*
+- [x] **MP-29 [M]: A remote poller's outage is backfilled** - the results
+  route (`netcontrol/routes/remote_pollers.py`) keeps the newest result per
+  host and counts the rest `superseded`; `create_monitoring_poll` stamps the
+  central server's time; every batch runs the whole fleet's
+  `_evaluate_host_reachability`. **Finish:** every buffered result is stored
+  under the poller's read time, in order, with rates and availability worked
+  out from those times; reachability is evaluated once per interval;
+  `docs/remote-pollers.md` Limits is true.
+  *Done 2026-12-13: the results route stores every result of a host oldest
+  first through `_process_poll_result(backfill=True)`: poll row
+  (`create_monitoring_poll(polled_at=)`), availability transitions,
+  metric samples and `interface_ts` under the read time; rates were already
+  read-time based. Only the newest result per host is evaluated for alerts
+  (`evaluate=`); a result not newer than the host's newest stored poll, or
+  older than `MAX_BUFFER_PER_HOST` + 1 intervals, is `stale`;
+  `superseded` now counts a duplicate poll in one request. The route runs
+  `evaluate_host_reachability_if_due` (once per global interval).
+  `MAX_BUFFER_PER_HOST` moved to the protocol module. Files:
+  `netcontrol/routes/remote_pollers.py`, `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/remote_poller.py`,
+  `netcontrol/remote_poller_protocol.py`, `routes/db/monitoring.py`,
+  `routes/db/metrics.py`, `routes/db/poll_intervals.py`,
+  `tests/test_remote_pollers.py`, `docs/remote-pollers.md`,
+  `docs/api-reference.md`, `agent-index/backend/monitoring.md`,
+  `CHANGELOG.md`.*
+- [x] **MP-30 [M]: SLA uptime is time** - host SLA is successful polls over
+  total polls (`get_sla_host_metrics`), so unpolled time counts for nothing,
+  a manual poll adds weight, a changed interval re-weights the window and the
+  figure disagrees with the Availability summary; "jitter" is the spread of
+  round-trip time across polls. Needs MP-20. **Finish:** host uptime is
+  time-weighted from `availability_transitions` as a topology entity's is,
+  time with no data is shown as unknown and left out, both views give one
+  figure for one host and window, and the guide's SLA table and
+  `docs/sla-monitoring.md` say so.
+  *Done 2026-12-13: host uptime is time-weighted from the host's
+  `availability_transitions` by one shared function (`time_weighted_uptime`,
+  moved from the topology module, which keeps `topology_uptime` as its
+  alias; `get_host_uptime` / `host_state_history` in `routes/db/metrics.py`),
+  read by the SLA summary, the SLA targets, the per-day SLA detail, the
+  Availability summary and the availability report, so they give one figure
+  (tested side by side); poll counts stay. Unknown time (before the first
+  state, and a host flagged `not_polled`: `poll_staleness.mark_unknown`
+  records an `unknown` transition one interval after its last poll) is left
+  out and returned as `unknown_seconds`, shown in a new Unknown column of the
+  SLA and Devices tables; no known state gives `uptime_pct` null (target
+  `no_data`, averages over the known hosts). `get_down_host_states`, the service
+  member state and the Devices current state skip `unknown` rows, so a down
+  host not polled stays down (an up one reads unknown, "not polled"). The Availability
+  summary also stops treating the time before a window's first change as up
+  when the window opened in an outage. Jitter stays the spread across polls
+  (said in the doc). Left: a host of a remote poller that is offline gets
+  no unknown time (its results are backfilled when it reconnects); an
+  outage interrupted by unknown time counts as two outages. Files:
+  `routes/db/metrics.py`, `routes/db/monitoring.py`, `routes/db/reporting.py`,
+  `routes/db/topology_availability.py`, `routes/db/services.py`,
+  `netcontrol/poll_staleness.py`, `netcontrol/service_status.py`,
+  `tests/test_services.py`, `docs/service-monitoring.md`,
+  `netcontrol/static/frontend/src/api/monitoring.ts`,
+  `netcontrol/static/frontend/src/pages/Monitoring/helpers.ts`,
+  `netcontrol/static/frontend/src/pages/Monitoring/AvailabilityTab.tsx`,
+  `netcontrol/static/frontend/src/pages/Monitoring/AvailabilityTab.test.tsx`,
+  `netcontrol/static/frontend/src/pages/Monitoring/SlaTab.tsx`,
+  `tests/test_sla_evaluation.py`, `tests/test_poll_staleness.py`,
+  `tests/test_metrics_set_based_queries.py`, `docs/sla-monitoring.md`,
+  `docs/monitoring.md`, `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-31 [M]: Receivers under load, hot queries** - traps and syslog
+  share one 10,000-event buffer that drops the newest
+  (`_TRAP_EVENT_BUFFER_MAX`), so a syslog flood drops link-down traps;
+  `MAX_TRACKED_SOURCES` (4,096) is below a large fleet. *Unverified (no
+  EXPLAIN run):* `get_down_host_states` orders by `id` on an index that
+  cannot serve it and `get_last_availability_states` groups over 400 days of
+  transitions twice per host per poll. **Finish:** traps and syslog have
+  their own buffers and drop counts, the source table scales with the
+  inventory, and the two queries have an EXPLAIN on a seeded scratch database
+  before and after in the Done note, with an index or a last-state table
+  where the plan was a scan.
+  *Done 2026-12-13: traps and syslog queue in `_trap_event_buffer` and
+  `_syslog_event_buffer` (10,000 each) with their own drop counts
+  (`trap_events_dropped`, `syslog_events_dropped`, `*_events_pending`; the
+  Syslog & Traps settings show both); the rate-limit table holds one bucket per
+  inventory address plus `MAX_TRACKED_SOURCES` (`tracked_sources_cap`,
+  `max_tracked_sources`). EXPLAIN (ANALYZE, BUFFERS) on a seeded scratch
+  database (2,000 hosts, 2.4 million transitions over 400 days, 100 polls
+  each, warm cache), before -> after index `idx_avail_transitions_entity`
+  (`host_id, entity_type, entity_id, id`, migration 0198):
+  `get_down_host_states` 546 ms, 411,562 buffers, a bitmap heap scan of all
+  200 host transitions per host plus a top-N sort -> 41 ms, 11,233 buffers,
+  an index scan backward reading the newest entry per host;
+  `get_last_availability_states` host 0.36 ms, 208 buffers (bitmap heap
+  scan of all 200 rows) -> 0.11 ms, 8 buffers, and interface 0.57 ms, 233
+  buffers (bitmap heap scan of 1,000 rows) -> 0.37 ms, 210 buffers (an
+  index-only scan, no heap rows; the rest are the 50 newest rows). Query
+  text unchanged; a last-state table was not needed. Files:
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/listener_sources.py`,
+  `routes/database.py`, `routes/migrations/0198_availability_entity_index.py`,
+  `netcontrol/static/frontend/src/pages/Settings/EventReceiversTab.tsx`,
+  `netcontrol/static/frontend/src/api/settings.ts`,
+  `tests/test_availability_state_index.py`, `tests/test_listener_sources.py`,
+  `tests/test_event_receivers_config.py`, `tests/test_syslog_stream.py`,
+  `tests/test_opnsense_filterlog.py`, `tests/test_trap_authentication.py`,
+  `docs/administration.md`, `docs/snmp-traps.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-32 [L]: Two servers are safe** - the poll, escalation, retention,
+  SLA, baseline and downsampling loops claim nothing, so a second process on
+  one database doubles polls, transitions and notices; there is no standby.
+  Needs MP-24. **Finish:** each loop claims its pass or its hosts in the
+  database (`claim_scheduled_run`, row claims), a test runs two loop
+  instances on one database and gets one set of rows, and
+  `deploy/DEPLOYMENT.md` says how to run an active and a standby server.
+  *Done 2026-12-13: the sweep claims each due host in `monitoring_poll_claims`
+  (`db.claim_poll_hosts`, held its interval less 10 s; a manual poll claims
+  outright) and runs the fleet checks only where it claimed hosts; escalation,
+  SLA, baseline and retention passes and the hourly, daily, retention and
+  minute passes of the downsampling loop take `claim_scheduled_run` with
+  `schedule_wake.claim_gap`; `tests/test_standby_server.py` runs two servers'
+  state on one database (one set of polls and transitions, takeover after the
+  active stops, one escalation, one pass per loop); the deployment guide has
+  "Active and standby servers". Retention's claim gap is unchanged for its
+  intervals. Files: `netcontrol/routes/monitoring.py`,
+  `netcontrol/routes/metrics_engine.py`, `netcontrol/schedule_wake.py`,
+  `routes/db/poll_intervals.py`, `routes/database.py`,
+  `routes/migrations/0199_monitoring_poll_claims.py`,
+  `tests/test_standby_server.py`, `tests/test_poll_intervals.py`,
+  `tests/test_monitoring_api.py`, `tests/test_poll_engine_and_cli_cadence.py`,
+  `tests/test_remote_poller_failover.py`, `deploy/DEPLOYMENT.md`,
+  `agent-index/backend/monitoring.md`,
+  `.claude/skills/add-background-loop/SKILL.md`, `CHANGELOG.md`.*
+  Left: the cloud sync loops (flow logs, traffic metrics, discovery) and the
+  other collectors outside monitoring still claim nothing and run on both
+  servers (the deployment guide says so).
+- [x] **MP-33 [L]: Interface history tiers** - `interface_ts` and its rollups
+  end at 35 days (`INTERFACE_TS_RETENTION_DAYS`), hold no 95th percentile,
+  are not partitioned, and every retention period is a constant
+  (`run_retention_cleanup`). **Finish:** detail, hourly and daily tiers with
+  admin settings (defaults keep today's disk use near), a p95 per interface
+  per tier, `interface_ts` partitioned by time with partitions dropped not
+  deleted, the migration tested on a seeded table, the retention table of
+  the guide true.
+  *Done 2026-12-13: settings `interface_detail_retention_days` (35),
+  `interface_hourly_retention_days` (60), `interface_daily_retention_days`
+  (400) under Settings > Monitoring > Interface history; `interface_ts_tiers`
+  hourly/daily rows rolled up from the samples with count, avg, max and p95
+  per rate; `interface_ts` partitioned by UTC day (migration 0200 swaps it
+  catalog-only and the 0144 history mover brings the rows back), past days
+  dropped, only the cutoff day and the default partition deleted row by row;
+  `/api/metrics/interfaces` ranges `90d`/`365d` read the tiers and every
+  range returns a per-interface `p95`. Other 0144-era metric retentions
+  (`metric_samples` 48 h/30 d/365 d, trap events 30 d) stay constants: not
+  interface history. Left: the device page's charts offer ranges up to 30 d
+  only (the shared time range presets), so the 90 d / 365 d ranges and the
+  p95 line are API-only. Files: `netcontrol/interface_history.py`,
+  `routes/db/interface_history.py`,
+  `routes/migrations/0200_interface_history_tiers.py`, `routes/database.py`,
+  `routes/db/metrics.py`, `netcontrol/routes/metrics_engine.py`,
+  `netcontrol/routes/state.py`, `netcontrol/sample_history.py`,
+  `netcontrol/routes/billing.py`, `netcontrol/static/frontend/src/api/settings.ts`,
+  `netcontrol/static/frontend/src/api/deviceDetail.ts`,
+  `netcontrol/static/frontend/src/pages/Settings/MonitoringTab.tsx`,
+  `tests/test_interface_history_tiers.py`, `tests/test_sample_timestamptz.py`,
+  `tests/test_poll_write_volume.py` (unknown time compared within the poll gap),
+  `docs/monitoring.md`, `DATA_RETENTION.md`, `deploy/DEPLOYMENT.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
+- [x] **MP-34 [M]: Check of MP-15 to MP-33** - run every CI step covering
+  the files those items changed, fix failures at the root, review the
+  authorization of each new or changed route against
+  `agent-index/generated/api-routes/` (finding details stay out of the
+  repository), walk the monitoring journeys in the running app (verify-plexus
+  skill), make guides and generated index true. **Finish:** all of it holds
+  and every item is ticked or carries its `Left:`.
+  *Done 2026-12-13: MP-15 to MP-33 all ticked (MP-21, MP-26 to MP-28, MP-30,
+  MP-32 and MP-33 with their `Left:`). On the files they changed: `ruff
+  check .`, `mypy netcontrol templates`, bandit, `build_agent_index.py
+  --check`, `check_rules.py`, `build_wiki.py --check`, the 45 covering pytest
+  files (1076 passed, 2 skipped), frontend lint, typecheck and `vitest
+  related` (683 passed) all clean; full suite, coverage gate, pip-audit,
+  upgrade check and `npm run build` left to CI. The one new route
+  (`GET /api/admin/system-health`, admin only) and the four changed ones
+  hold their gates. Journeys walked: monitoring-tabs, every
+  monitoring-drilldown journey, system-health (admin and reader) and alerts;
+  all pass. Found and fixed: a probe's **Recent failed checks** keyed rows by
+  the second, so two checks in one second gave a duplicate React key; guide
+  `agent-index/backend/monitoring.md` checked true. Files:
+  `netcontrol/static/frontend/src/pages/Monitoring/ProbeResultsModal.tsx`,
+  `CHANGELOG.md`, `TODO.md`.*
+
+### Alerting (second review)
+
+- [x] **MP-35 [M]: A maintenance window silences and is excused** -
+  maintenance windows gate deployments only; a planned change needs a
+  hand-made one-shot suppression and SLA still counts the outage;
+  suppressions cannot recur. **Finish:** a window can be set to silence the
+  alerts of its hosts or groups and to leave its time out of SLA and
+  availability, a suppression can recur (daily, weekly, monthly), the device
+  header already shows either in force, both guides say so. *Why:
+  SolarWinds' scheduled unmanage and mute, Catalyst Center's maintenance
+  mode.*
+  *Done 2026-12-13: a window has `silence_alerts` (while open, a
+  suppression of every metric for its groups, global with none, added by
+  `get_active_alert_suppressions` so every reader and the device health
+  header see it) and `exclude_from_sla` (its open time is left out of host
+  uptime as `maintenance_seconds`: SLA values, targets, per-day uptime,
+  Availability summary, availability report); windows and suppressions
+  repeat daily, weekly or monthly (`netcontrol/maintenance_schedule.py`,
+  one schedule rule and the suppression match); repeating suppressions are
+  never expired; migration 0201; window form check boxes, suppression
+  **Repeat**. Topology-only entities (no inventory host) are not covered by
+  windows: they keep the topology mute. files:
+  netcontrol/maintenance_schedule.py, netcontrol/routes/maintenance_windows.py,
+  netcontrol/routes/monitoring.py, netcontrol/routes/topology_monitoring.py,
+  routes/database.py, routes/db/maintenance.py, routes/db/monitoring.py,
+  routes/db/metrics.py, routes/db/reporting.py,
+  routes/migrations/0201_maintenance_silence_and_recurring_suppressions.py,
+  netcontrol/static/frontend/src/api/maintenanceWindows.ts,
+  netcontrol/static/frontend/src/api/monitoring.ts,
+  netcontrol/static/frontend/src/pages/MaintenanceWindows/MaintenanceWindowModal.tsx,
+  netcontrol/static/frontend/src/pages/MaintenanceWindows/MaintenanceWindows.tsx,
+  netcontrol/static/frontend/src/pages/Monitoring/SuppressionsTab.tsx,
+  netcontrol/static/frontend/src/pages/Monitoring/helpers.ts,
+  netcontrol/static/frontend/src/pages/Monitoring/helpers.test.ts,
+  tests/test_maintenance_windows.py, tests/test_monitoring_api.py,
+  tests/test_metrics_set_based_queries.py, docs/maintenance-windows.md,
+  docs/monitoring.md, docs/sla-monitoring.md, agent-index/backend/monitoring.md,
+  CHANGELOG.md.*
+- [ ] **MP-36 [L]: Rules with levels, reset and duration** - a rule is one
+  metric, operator, value and severity; it resolves when the trigger is
+  false; `consecutive` counts polls in memory. **Finish:** a rule can carry a
+  warning and a critical level, a reset level apart from the trigger, a
+  "held for N minutes" condition kept in the database, a no-data condition
+  and a rate-of-change condition; a **Test** action shows when it would have
+  fired over the stored history; existing rules behave as before (migration
+  tested). *Why: SolarWinds' trigger and reset conditions.*
+- [ ] **MP-37 [M]: Compound conditions and wider scope** - needs MP-36. A
+  rule cannot combine metrics and is scoped to one host or group. **Finish:**
+  AND / OR groups of conditions in one rule, scope by site, tag or device
+  type as well, and an active schedule (hours and days) per rule, in the API
+  and the rule editor.
+- [ ] **MP-38 [M]: Escalation chains and repeats** - needs MP-17 and MP-28.
+  Escalation is one severity bump; the hook fires on a new row only.
+  **Finish:** a policy of steps (notify these channels, after N minutes
+  those), repeat while open and unacknowledged, an on-call rotation a step
+  can name, applied per rule or by default, each step on the alert's
+  timeline.
+- [ ] **MP-39 [M]: Alert lifecycle** - `acknowledged` serves as both
+  acknowledged and resolved; no note, owner or acknowledgement expiry.
+  **Finish:** open, acknowledged and resolved are distinct states (migration
+  keeps today's rows right, every `acknowledged = 0` query checked), an
+  alert has notes, an owner and an acknowledgement that can expire, and
+  Alerts filters by state and owner.
+- [ ] **MP-40 [M]: Routing and storm control** - needs MP-28. Channels are
+  chosen by rule or default and a severity floor; syslog and trap rules
+  apply to every host and name no channel; notice text is fixed. **Finish:**
+  routing rules by group, site, severity and source; syslog and trap rules
+  take a host or group scope and channels; a notice template with variables
+  per channel; a per-channel rate limit that folds a storm into a digest.
+- [ ] **MP-41 [M]: Tickets and paging** - no ServiceNow incident or Jira
+  issue, no Opsgenie, no inbound acknowledgement, and alerts are not
+  forwarded as syslog or traps (the SIEM forwarder sends audit events only).
+  **Finish:** ServiceNow incident and Jira issue channels that open, update
+  and close with the alert, an inbound route (signed, behind the outbound
+  address guard's rules) that acknowledges or resolves from PagerDuty,
+  ServiceNow and Jira, an Opsgenie channel, alerts as a SIEM forwarder
+  source; each tested against a local sink.
+- [ ] **MP-42 [M]: Event viewer** - `GET /api/metrics/events` filters by
+  type, host and severity only; 30 days is hard-coded. **Finish:** text
+  search, a time range, paging, saved searches, a volume chart by severity
+  and sender, and a retention setting, with Monitoring > Events using them.
+
+### Collection (second review)
+
+- [ ] **MP-43 [M]: Status poll and interface choices** - one sweep reads
+  status and counters together, so a down host is seen after two full
+  intervals; every `ifTable` row is polled with no choice; no bandwidth
+  override, no `ifAlias`, `ifType`, CRC / FCS or broadcast and multicast
+  counters, no 32-bit fallback. Needs MP-19. **Finish:** a status poll (ping
+  and oper status) on its own shorter interval; per interface a monitored
+  flag with a rule by type and name, a bandwidth override in and out, alias
+  and type shown; the added counters stored and charted; a device without
+  64-bit counters still gets rates.
+- [ ] **MP-44 [L]: Flow depth** - needs MP-15. No IPv6 flow fields, no
+  sampling rate for NetFlow v9, no NBAR application name (element 95),
+  applications named by port only, DSCP and AS stored and never shown, raw
+  records only (48 hours), no flow alert. **Finish:** IPv6 and sampled flows
+  decoded, application names from the exporter's options data with custom
+  definitions, hourly summaries that carry the views past 30 days, DSCP and
+  AS views, and a threshold alert on a talker, application or interface.
+- [ ] **MP-45 [L]: Custom pollers** - `netcontrol/custom_oids.py` reads
+  scalar numbers only. **Finish:** table OIDs with a row label, a transform
+  expression (a safe evaluator, no `eval`), text and enumerated values,
+  assignment by host or group, the values in the metric pickers, run by
+  remote pollers too, an SNMP walk tool, and MIB upload so OIDs are picked
+  by name.
+- [ ] **MP-46 [M]: Discovery crawl** - discovery scans address ranges; a
+  CDP / LLDP neighbor outside the inventory is added by hand. **Finish:** a
+  crawl from seed devices with a hop limit and address bounds, its finds
+  listed for review before they are added, on a schedule or on demand.
+- [ ] **MP-47 [M]: REST poller** - **Finish:** a user-defined poll of a JSON
+  endpoint (the outbound address guard, a stored secret, a path expression
+  to each value) whose values are metrics for rules and charts, as a custom
+  OID's are.
+- [ ] **MP-48 [L]: Streaming telemetry** - no gNMI or model-driven telemetry
+  receiver. **Finish:** a receiver for dial-out telemetry from Cisco IOS XE
+  first (interface counters, CPU, memory), its samples in the same tables as
+  the poll's, off by default, behind the listener source guard, with the
+  vendor parity table saying which vendors are covered; a new dependency
+  updates `ci.yml` and requirements.
+- [ ] **MP-49 [M]: IP SLA and sensor values** - IP SLA is read as up or down
+  (`rttMonLatestRttOperSense`); temperature, voltage and current are pass or
+  fail. **Finish:** round-trip time, jitter, loss and MOS per operation and
+  the sensor values as series with rules and charts on the device page.
+
+- [ ] **MP-50 [M]: Check of the alerting and collection items** - as MP-34,
+  for MP-01 to MP-03, MP-05, MP-07, MP-08, MP-12 and MP-35 to MP-49.
+
+### Troubleshooting (second review)
+
+- [ ] **MP-51 [M]: Command runner** - nothing runs read-only show commands
+  on many devices and keeps the output. **Finish:** a user with the jobs
+  feature runs an allow-listed show command set (per driver, no
+  configuration mode) on hosts or a group, the output is stored per host and
+  two runs can be compared; a command outside the allow list is refused
+  server-side. MP-09 builds on it.
+- [ ] **MP-52 [M]: Before and after a change** - a deployment is verified by
+  config drift, CPU, memory, loss and round-trip time only
+  (`netcontrol/routes/deployments.py`). Needs MP-51. **Finish:** a state
+  capture (routes, routing neighbors, interface states, MAC and ARP counts)
+  before and after a deployment and on demand, the difference shown on the
+  deployment and failing its verification by a set rule.
+- [ ] **MP-53 [L]: Checks of running state** - compliance rules read config
+  text only. Needs MP-51. **Finish:** a check that runs a show command or
+  reads polled state and compares it with an expected value (neighbor count,
+  an active gateway, a route present), on a schedule and when a named alert
+  is raised, its failures as alerts and on the device header.
+- [ ] **MP-54 [M]: The trace says all it knows** - `longest_route`
+  (`netcontrol/integrations/pathtrace/model.py`) follows the first of
+  several equal-cost routes and says nothing of the rest; policy routes on
+  inventory devices are a note; the trace stops at the gateway and shows no
+  interface state. **Finish:** equal-cost paths are each followed or named
+  with the verdict saying so, inventory route-maps decide the next hop where
+  parsed, each end shows its access switch and port from the MAC and ARP
+  data, and each hop shows its interface's utilization, errors and drops.
+- [ ] **MP-55 [L]: Saved and past paths** - needs MP-06. A trace is run by
+  hand against today's data. **Finish:** a trace can be saved, run on a
+  schedule and alert when its verdict or hops change; a trace can be run as
+  of a past date from the stored route history and config backups; two runs
+  can be compared.
+- [ ] **MP-56 [M]: Endpoint tracking** - MAC tracking rides on topology
+  discovery and has no watch list. **Finish:** its own collection schedule,
+  a watch list that alerts when an address appears or moves, an alert on an
+  address never seen before in a chosen scope, and a free-port report per
+  switch.
+
+### User interface (second review)
+
+- [ ] **MP-57 [M]: Health score by site and role** - needs MP-04. The home
+  page rolls health up by inventory group only. **Finish:** a network health
+  figure and its trend, rolled up by site and device type, each opening its
+  flagged devices.
+- [ ] **MP-58 [M]: Charts and time range** - charts have no zoom, export or
+  statistics (`lib/echart-core.ts`), the device Overview and interface
+  charts carry no alert or change marks, and the time range is in local
+  storage with presets to 30 days. **Finish:** drag zoom, PNG and CSV
+  export, minimum, average, maximum and 95th percentile per series, marks
+  for alerts, config changes and deployments, the range in the URL with a
+  custom range, 90 and 365 days and compare-with-previous.
+- [ ] **MP-59 [L]: Metrics side by side** - needs MP-58. **Finish:** a page
+  where metrics of several devices and interfaces share one timeline with a
+  common cursor, a second axis and the marks of MP-58, its selection in the
+  URL, opened from a device, an interface and an alert. *Why: SolarWinds
+  PerfStack.*
+- [ ] **MP-60 [M]: Global search** - search is per feature. **Finish:** one
+  box in the header finds devices, interfaces, addresses, MAC addresses,
+  alerts, sites and integration entities, scoped to what the user may read,
+  opened from the keyboard.
+- [ ] **MP-61 [M]: Top lists and CSV** - the home page ranks five by CPU,
+  memory, errors and peak rate. **Finish:** a top list page with a chosen
+  count for utilization percent, loss, response time, flapping interfaces
+  and most alerts, and CSV export of the Devices, Alerts, Events,
+  Availability and SLA lists, filtered as shown.
+- [ ] **MP-62 [M]: Device and interface pages** - no per-device poll, no
+  neighbors list, no link to the map from a device or an alert; the
+  interface table has no search, sort, alias or trend; the interface detail
+  has no utilization percent, optic levels or connected device. **Finish:**
+  each of those, the write actions shown only to who may use them.
+- [ ] **MP-63 [M]: The map has a URL** - group, layout, overlay and focus
+  are component state; one `topology_node_positions` layout serves every
+  user. **Finish:** the map state in the URL, named views per user with the
+  shared layout kept as the default, and a link that opens a device with
+  its neighbors.
+- [ ] **MP-64 [L]: Dashboards and graph templates** - needs MP-25. Custom
+  panels are line, bar, gauge, heatmap and table of one metric; a dashboard
+  is its owner's only; graph templates are stored and drawn nowhere
+  (`docs/graph-templates.md`). **Finish:** top list, alert list, status and
+  text panels, several metrics per panel, a metric picker, sharing by role,
+  import and export, a wall mode (full screen, rotation) and the device page
+  drawing its graph templates. Closes **NOC wall dashboard mode**.
+
+- [ ] **MP-65 [M]: Final check and close** - as MP-34 for everything since
+  MP-50; then every MP item is ticked or carries its `Left:`, finished items
+  move to `DONE.md`, and the final report holds one commit message per
+  stage.
+
+### Not queued
+
+- [ ] **MP-66 [L each]: Vendor deep views** - F5, Cisco Catalyst SD-WAN,
+  ACI, Nexus vPC, Arista MLAG, ASA / FTD rule hit counts. Needs a choice of
+  vendor and its API reference first.
+- [ ] **MP-67 [S / L]: Time zone and languages** - a per-user time zone or
+  UTC switch (small); translated text (large, needs a decision).
+
 ---
 
 ## Automation & Workflow Enhancements
@@ -323,7 +1147,7 @@ environment.
 
 ### Now - Operations Team Essentials
 
-- [ ] **Topology export (Visio/draw.io/SVG)** - export discovered network topology as editable diagrams in Visio (vsdx), draw.io (XML), and SVG formats; include device metadata (model, IP, role), link labels (speed, utilization), and VLAN annotations; support filtered exports (single group, single site, L2-only, L3-only). *Why: network teams live in Visio diagrams for documentation, presentations, and change planning. Auto-generated editable diagrams from live discovery data save hours of manual drawing and stay current with the actual network state.*
+- [ ] **Topology export (Visio, richer diagrams)** - built: the Topology page exports PNG, SVG and JSON (`pages/Topology/exporters.ts`), and the network documentation report saves an SVG and a draw.io diagram of one group (`netcontrol/routes/reporting.py`). Left: Visio (vsdx); device metadata (model, IP, role) and link labels (speed, utilization) in the exported diagrams; VLAN annotations; filtered exports by site, L2 only and L3 only. *Why: network teams live in Visio diagrams for documentation, presentations, and change planning. Auto-generated editable diagrams from live discovery data save hours of manual drawing and stay current with the actual network state.*
 - [ ] **NOC wall dashboard mode** - add full-screen, auto-rotating dashboard view optimized for large displays; show critical alerts, topology status, top talkers, and SLA summary; auto-refresh with configurable rotation interval; no interaction needed; support multiple display profiles (network ops, security, executive). *Why: every NOC has wall-mounted displays. If Plexus can't fill them, operators will keep their old tool running alongside Plexus just for the wall view. First-class NOC display support drives adoption.*
 - [ ] **Device and interface annotation notes** - let operators attach timestamped notes, ticket references, or "known issue" tags to devices and interfaces; display notes in inventory, topology, and device detail views; support filtering by annotation (e.g., "show all devices tagged 'pending-RMA'"). *Why: institutional knowledge lives in operators' heads and sticky notes. Structured annotations in the NMS make that knowledge searchable and persistent across shifts and staff turnover.*
 - [ ] **Shift handoff / operations log** - add structured log where NOC operators record events, actions taken, escalations, and pending items per shift; timestamped and searchable; link entries to devices, alerts, and jobs; support shift templates and handoff acknowledgment. *Why: shift handoff is where information gets lost. A structured ops log ensures the next shift knows what happened, what's in progress, and what needs attention. Reduces repeat troubleshooting and missed follow-ups.*
@@ -418,12 +1242,11 @@ migration completed and the legacy files were deleted).
 Detailed security findings and remediation tracking are maintained privately.
 Their absence from this roadmap does not mean that every finding is resolved.
 
-- [ ] **Chart-axis timestamp shift** - `InterfaceTab`/`DeviceDetail` feed raw
-  naive-UTC strings into the time-series chart's `time:` field; the chart parses
-  them internally as local time, so axis/hover labels are offset. Series are
-  internally consistent (relative positions correct), so this is labels-only.
-  Fix means normalizing at the chart boundary (or teaching the chart wrapper to
-  parse backend timestamps) - touches many chart callers, so deferred.
+- [x] **Chart-axis timestamp shift** - fixed at the chart boundary: the
+  time-series chart turns every point and marker time into an instant with
+  `chartTime` (`lib/chartLayout.ts`, `parseBackendDate`: a naive server time
+  is UTC), so the axis and hover labels are local time for every caller;
+  `lib/chartLayout.test.ts`. No other chart has a time axis.
 - [ ] **Silent frontend mutation-failure feedback** - several destructive/bulk
   actions swallow errors with no UI feedback (Lab delete/destroy/remove, Drift
   bulk accept/resolve-all, CustomDashboards delete, ErrorTrending ack/resolve,

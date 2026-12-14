@@ -21,7 +21,13 @@ from routes.database import (
     row_to_dict,
     rows_to_list,
 )
-from routes.db.metrics import _interface_parts_params, _interface_parts_sql, _interface_rollup_window
+from routes.db.metrics import (
+    _interface_parts_params,
+    _interface_parts_sql,
+    _interface_rollup_window,
+    host_state_history,
+    host_uptime_from_history,
+)
 from routes.db.scalars import fetch_required_scalar
 
 __all__ = [
@@ -288,7 +294,11 @@ async def generate_availability_report_data(
     group_id: int | None = None,
     days: int = 30,
 ) -> list[dict]:
-    """Generate availability report rows for CSV export."""
+    """Generate availability report rows for CSV export. ``uptime_pct`` is
+    the host's time-weighted uptime over the last ``days``
+    (``routes.db.metrics.get_host_uptime``, the SLA and Availability
+    figure; ``None`` with no known state), ``unknown_seconds`` the time left
+    out."""
     db = await _dbcore.get_db(read_only=True)
     try:
         # In the order of the statement's placeholders: the outage subquery,
@@ -324,10 +334,17 @@ async def generate_availability_report_data(
             tuple(params),
         )
         rows = rows_to_list(await cursor.fetchall())
+        end_at = datetime.now(UTC).replace(tzinfo=None)
+        window_end = end_at.strftime("%Y-%m-%d %H:%M:%S")
+        window_start = (end_at - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        before, inside, excluded = await host_state_history(db, window_start, window_end, [r["host_id"] for r in rows])
         for r in rows:
-            total = r["total_polls"] or 1
-            ok = r["ok_polls"] or 0
-            r["uptime_pct"] = round(ok / total * 100, 3)
+            uptime = host_uptime_from_history(
+                int(r["host_id"]), before, inside, window_start, window_end, excluded=excluded
+            )
+            r["uptime_pct"] = uptime["uptime_pct"]
+            r["unknown_seconds"] = uptime["unknown_seconds"]
+            r["maintenance_seconds"] = uptime["maintenance_seconds"]
             for k in ("avg_latency_ms", "max_latency_ms", "avg_packet_loss_pct", "avg_cpu", "avg_memory"):
                 if r.get(k) is not None:
                     r[k] = round(r[k], 2)

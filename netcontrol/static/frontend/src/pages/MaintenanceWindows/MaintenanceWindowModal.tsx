@@ -34,6 +34,8 @@ const DEFAULT_PAYLOAD: MaintenanceWindowPayload = {
   weekday_mask: 0,
   policy: 'block_outside_window',
   enabled: true,
+  silence_alerts: false,
+  exclude_from_sla: false,
   group_ids: [],
 };
 
@@ -47,6 +49,8 @@ function payloadFromWindow(w: MaintenanceWindow): MaintenanceWindowPayload {
     weekday_mask: w.weekday_mask,
     policy: w.policy,
     enabled: !!w.enabled,
+    silence_alerts: !!w.silence_alerts,
+    exclude_from_sla: !!w.exclude_from_sla,
     group_ids: w.group_ids || [],
   };
 }
@@ -237,6 +241,7 @@ function WindowForm({ formId, initial, groups, onSubmit }: WindowFormProps) {
             <option value="none">One-shot</option>
             <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
+            <option value="monthly">Monthly (same day of the month)</option>
           </select>
         </div>
         <div className="form-group" style={half}>
@@ -316,6 +321,30 @@ function WindowForm({ formId, initial, groups, onSubmit }: WindowFormProps) {
         </div>
         <div className="form-help" id={`${fid}-scope-help`}>
           Pick the inventory groups this window applies to. Leave empty to apply globally.
+        </div>
+      </div>
+
+      <div className="form-group">
+        <label className="form-check">
+          <input
+            type="checkbox"
+            checked={form.silence_alerts}
+            onChange={(e) => setForm({ ...form, silence_alerts: e.target.checked })}
+            aria-describedby={`${fid}-monitoring-help`}
+          />
+          <span>Silence alerts while in force</span>
+        </label>
+        <label className="form-check">
+          <input
+            type="checkbox"
+            checked={form.exclude_from_sla}
+            onChange={(e) => setForm({ ...form, exclude_from_sla: e.target.checked })}
+            aria-describedby={`${fid}-monitoring-help`}
+          />
+          <span>Leave this time out of SLA and availability</span>
+        </label>
+        <div className="form-help" id={`${fid}-monitoring-help`}>
+          For the devices of the groups above (every device when none is picked).
         </div>
       </div>
 

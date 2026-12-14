@@ -4,6 +4,17 @@
 
 Tables from i to l (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `interface_ts_tiers`
+
+- Created in: base schema, 0200_interface_history_tiers
+- Queries (4):
+  - `routes/db/interface_history.py`: `delete_old_interface_tier_rows`, `interface_window_p95`, `query_interface_tier_series`, `rollup_interface_tier`
+- Callers (3):
+  - `netcontrol/interface_history.py:run_retention` uses `delete_old_interface_tier_rows`
+  - `netcontrol/interface_history.py:run_tier_rollup` uses `rollup_interface_tier`
+  - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`)
+- Candidate tests: `tests/test_interface_history_tiers.py`
+
 ## `inventory_groups`
 
 - Created in: base schema
@@ -25,7 +36,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - (+38 files)
 - Routes (57): `POST /api/admin/chatops/presets`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/topology-stp-root-policies`, `PUT /api/admin/topology-stp-root-policies` (+51)
 - Requested by (50): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+44)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py`, `tests/test_authz_cache.py` (+237)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+245)
 
 ## `ipam_allocations`
 
@@ -60,7 +71,7 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:get_history_for_hostname_api` uses `list_ip_history_for_hostname` · `GET /api/ipam/history/host/{hostname}` ← `api/ipam.ts:useIpamHostHistory` (used by `pages/Ipam/AddressHistoryModal.tsx`)
   - `netcontrol/routes/ipam.py:get_ip_history_api` uses `get_ip_history` · `GET /api/ipam/history/{address}` ← `api/ipam.ts:useIpamIpHistory` (used by `pages/Ipam/AddressHistoryModal.tsx`), `api/ipam.ts:useIpamIpOwnerAt` (used by `pages/Ipam/AddressHistoryModal.tsx`)
   - `netcontrol/routes/ipam.py:get_ip_owner_at_api` uses `find_ip_owner_at` · `GET /api/ipam/history/{address}/at` ← `api/ipam.ts:useIpamIpOwnerAt` (used by `pages/Ipam/AddressHistoryModal.tsx`)
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `prune_ip_history`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `prune_ip_history`
   - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_ipam_history_report_data`
   - `netcontrol/routes/reporting.py:export_ipam_history_csv` uses `generate_ipam_history_report_data` · `GET /api/reports/export/ipam_history`
 - Candidate tests: `tests/test_ipam_history.py`, `tests/test_retention_latest_rows.py`, `tests/test_db_error_responses.py`, `tests/test_ipam_allocate.py`, `tests/test_ipam_reporting.py`, `tests/test_network_objects_db.py`

@@ -52,7 +52,7 @@
 - `jobs.ts`: Jobs API - playbooks, jobs, templates, credentials, secret variables.
 - `lab.ts`: exports LabEnvironment, LabDeviceSummary, LabDevice, LabRuntimeStatus, LabRuntimeEvent, DeployRuntimeResult, SimulateLiveResult, LabRunSummary, LabRunDetail, SimulateResult (+38)
 - `lifecycle.ts`: Hardware lifecycle under /api/lifecycle: end-of-life notices (on a device type or a part number), support contracts with the devices they c…
-- `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+4)
+- `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+6)
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+75)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
 - `monitoring.ts` **[large: ~1k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
@@ -80,6 +80,7 @@
 - `stream.ts`: Reading a streamed response (server-sent events, NDJSON) piece by piece.
 - `sync.ts`: Sync framework under /api/sync: connections to NetBox, Nautobot and ServiceNow (admin only to change), sync jobs (direction, conflict polic…
 - `syslogRules.ts`: Syslog alert rule hooks.
+- `systemHealth.ts`: exports PollLoopState, PollSweep, LoopHeartbeat, ReceiverCounters, DeliveryQueue, SystemHealth, useSystemHealth
 - `toolHistory.ts`: exports ToolKind, ToolHistoryEntry, useToolHistory, useRecordToolHistory, useDeleteToolHistory
 - `topology.ts`: Topology API hooks - graph data, positions, discovery, STP, changes, util.
 - `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, useUpgradeImages, uploadUpgradeImage (+23)

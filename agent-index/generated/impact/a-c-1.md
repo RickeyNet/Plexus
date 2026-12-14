@@ -68,44 +68,38 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 ## `alert_rules`
 
 - Created in: base schema
-- Queries (7):
+- Queries (9):
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
-  - `routes/db/monitoring.py` (6): `create_alert_rule`, `delete_alert_rule`, `get_alert_rule` (+3)
-- Callers (17 in 7 files):
+  - `routes/db/monitoring.py` (8): `_resolve_alerts_where`, `create_alert_rule`, `delete_alert_rule` (+5)
+- Callers (20 in 9 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
+  - `netcontrol/ipam_snapshots.py`: `evaluate_fill_alerts`
   - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
-  - `netcontrol/routes/monitoring.py` (11): `_alert_rule_summary`, `_run_alert_escalation`, `_run_monitoring_poll_once` (+8)
+  - `netcontrol/routes/monitoring.py` (12): `_alert_rule_summary`, `_raise_sla_alert`, `_run_alert_escalation` (+9)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
+  - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (8): `GET /api/availability/topology/entity`, `GET /api/monitoring/alerts`, `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `POST /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}` (+2)
 - Requested by (8): `api/deviceDetail.ts:useMonitoringAlerts`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules`, `api/monitoring.ts:useCreateAlertRule`, `api/monitoring.ts:useDeleteAlertRule`, `api/monitoring.ts:useMonitoringAlerts` (+2)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+44)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+48)
 
 ## `alert_suppressions`
 
 - Created in: base schema
-- Queries (6):
-  - `routes/db/monitoring.py` (6): `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions` (+3)
-- Callers (22 in 14 files):
-  - `netcontrol/hardware_components.py`: `apply_supervisor_alert`
+- Queries (5):
+  - `routes/db/monitoring.py` (5): `create_alert_suppression`, `delete_alert_suppression`, `delete_expired_suppressions` (+2)
+- Callers (13 in 6 files):
   - `netcontrol/host_health.py`: `_reads`
-  - `netcontrol/integrations/apc/traps.py`: `handle_apc_trap`
-  - `netcontrol/route_monitor.py`: `apply`
-  - `netcontrol/routes/baseline_alerting.py`: `evaluate_baseline_alerts_for_poll`
-  - `netcontrol/routes/host_monitor.py`: `apply_conditions`
-  - `netcontrol/routes/monitoring.py` (9): `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `_run_monitoring_poll_once` (+6)
+  - `netcontrol/poller_health.py`: `evaluate_poll_loop`
+  - `netcontrol/routes/hardware_lifecycle.py`: `run_lifecycle_check`
+  - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_retention_steps`, `_run_monitoring_poll_once` (+5)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
-  - `netcontrol/routes/security_events.py`: `host_suppressed`
-  - `netcontrol/routes/synthetic_probes.py`: `_suppressed`
-  - `netcontrol/routes/tls_certificates.py`: `evaluate`
-  - `netcontrol/routes/topology_availability.py`: `alert_suppressed`
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
-  - `netcontrol/syslog_rules.py`: `apply_actions`
 - Routes (4): `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/suppressions`, `POST /api/monitoring/suppressions`, `DELETE /api/monitoring/suppressions/{suppression_id}`
 - Requested by (4): `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertSuppressions`, `api/monitoring.ts:useCreateSuppression`, `api/monitoring.ts:useDeleteSuppression`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_module_health.py`, `tests/test_monitoring.py`, `tests/test_path_tests.py` (+17)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_maintenance_windows.py`, `tests/test_baseline_learning.py`, `tests/test_ap_planner.py`, `tests/test_environment_health.py`, `tests/test_hardware_lifecycle.py` (+21)
 
 ## `arp_table`
 
@@ -167,17 +161,17 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Created in: base schema
 - Queries (4):
   - `routes/db/users.py` (4): `claim_scheduled_run`, `encrypt_legacy_auth_settings`, `get_auth_setting` (+1)
-- Callers (64 in 27 files):
+- Callers (69 in 27 files):
   - `netcontrol/routes/admin.py` (7): `_persist_and_apply_channels`, `_persist_and_apply_sinks`, `admin_update_auth_config` (+4)
   - `netcontrol/routes/inventory.py` (7): `admin_create_snmp_profile`, `admin_delete_snmp_profile`, `admin_update_discovery_sync_config` (+4)
   - `netcontrol/idle_accounts.py` (5): `_held`, `load_state`, `note_limit` (+2)
   - `netcontrol/routes/cloud_visibility.py` (5): `persist_cloud_flow_sync_status`, `persist_cloud_traffic_sync_status`, `update_cloud_discovery_sync_config_api` (+2)
+  - `netcontrol/routes/monitoring.py` (5): `_claimed_baseline_pass`, `_claimed_escalation_pass`, `_claimed_retention_pass` (+2)
   - `netcontrol/app.py`: `_ensure_default_admin`, `_load_persisted_security_settings`, `lifespan`
-  - `netcontrol/ldap_recheck.py`: `load_state`, `run_recheck`, `run_scheduled`
   - (+21 files)
 - Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
 - Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
-- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+30)
+- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+31)
 
 ## `autonomous_systems`
 

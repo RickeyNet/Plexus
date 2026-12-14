@@ -71,7 +71,7 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_apc_ups.py` (+134)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+144)
 
 ## `host_template_graph_links`
 
@@ -137,27 +137,27 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_vrfs`
 - Routes (7): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}`, `PUT /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}/route-targets` (+1)
 - Requested by (6): `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVrf`, `api/networkObjects.ts:useVrfs`
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+14)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+15)
 
 ## `hosts`
 
 - Created in: base schema
-- Queries (252):
+- Queries (257):
   - `routes/db/topology.py` (33): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+30)
   - `routes/db/inventory.py` (29): `_groups_with_hosts_from_rows`, `add_host`, `bulk_delete_hosts` (+26)
-  - `routes/db/monitoring.py` (25): `_sla_compliance`, `_sla_host_aggregates`, `acknowledge_matching_alerts` (+22)
+  - `routes/db/monitoring.py` (28): `_alert_scope_condition`, `_resolve_alerts_where`, `_sla_compliance` (+25)
   - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
   - `routes/db/metrics.py` (16): `_top_interfaces_from_rollups`, `create_trap_syslog_events_batch`, `get_annotations_in_range` (+13)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
-  - (+38 files)
-- Callers (518 in 117 files):
-  - `netcontrol/routes/monitoring.py` (46): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+43)
+  - (+39 files)
+- Callers (523 in 119 files):
+  - `netcontrol/routes/monitoring.py` (47): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+44)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
   - `netcontrol/routes/routing.py` (23): `_check_host`, `_instance_for_write`, `_instance_values` (+20)
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
-  - (+111 files)
+  - (+113 files)
 - Routes (231): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+225)
 - Requested by (212): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+206)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_network_objects_db.py` (+331)
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+341)

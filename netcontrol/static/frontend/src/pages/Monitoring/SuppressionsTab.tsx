@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
 import { Badge } from '@/components/Badge';
 import { Callout } from '@/components/Callout';
 import { DeleteButton } from '@/components/DeleteButton';
@@ -17,8 +18,16 @@ import {
   type AlertSuppression,
   type SuppressionCreate,
 } from '@/api/monitoring';
+import {
+  RECURRENCE_LABEL,
+  WEEKDAYS,
+  describeRecurrence,
+  toggleWeekdayBit,
+  type WindowRecurrence,
+} from '@/api/maintenanceWindows';
 import { formatBackendDateTime, toLocalInputValue } from '@/lib/datetime';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY, suppressionStatus } from './helpers';
 import { INTERFACE_METRIC_OPTIONS } from './interfaceRules';
@@ -30,6 +39,8 @@ export function SuppressionsTab() {
   const suppressions = useAlertSuppressions();
   const deleteMut = useDeleteSuppression();
   const [showCreate, setShowCreate] = useState(false);
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const deleting = usePendingKeys<number>();
   const now = new Date();
 
@@ -46,9 +57,11 @@ export function SuppressionsTab() {
 
   return (
     <div>
-      <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn btn-primary" onClick={() => setShowCreate(true)}>+ New Suppression</button>
-      </div>
+      {canWrite && (
+        <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn btn-primary" onClick={() => setShowCreate(true)}>+ New Suppression</button>
+        </div>
+      )}
 
       {suppressions.error && !suppressions.data ? (
         <QueryError what="suppressions" query={suppressions} />
@@ -74,10 +87,11 @@ export function SuppressionsTab() {
                       {` · ${s.metric ? `Metric: ${s.metric}` : 'All metrics'}`}
                     </span>
                   </div>
-                  <DeleteButton busy={deleting.isPending(s.id)} onClick={() => void handleDelete(s)} />
+                  {canWrite && <DeleteButton busy={deleting.isPending(s.id)} onClick={() => void handleDelete(s)} />}
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
                   {formatBackendDateTime(s.starts_at)} - {formatBackendDateTime(s.ends_at)}
+                  {describeRecurrence(s.recurrence, s.weekday_mask) && ` · Repeats ${describeRecurrence(s.recurrence, s.weekday_mask).toLowerCase()}`}
                   {s.reason && ` · Reason: ${s.reason}`}
                   {s.created_by && ` · By ${s.created_by}`}
                 </div>
@@ -125,6 +139,8 @@ export function CreateSuppressionModal({
   const [hostId, setHostId] = useState(initial ? String(initial.hostId) : '');
   const [metric, setMetric] = useState(initial?.metric ?? '');
   const [reason, setReason] = useState('');
+  const [recurrence, setRecurrence] = useState<WindowRecurrence>('none');
+  const [weekdayMask, setWeekdayMask] = useState(0);
   const [startsError, setStartsError] = useState('');
   const [endsError, setEndsError] = useState('');
   const [saveError, setSaveError] = useState('');
@@ -145,6 +161,10 @@ export function CreateSuppressionModal({
     setStartsError(startsErr);
     setEndsError(endsErr);
     if (startsErr || endsErr) return;
+    if (recurrence === 'weekly' && weekdayMask === 0) {
+      setSaveError('Pick at least one weekday to repeat on');
+      return;
+    }
     // UTC as "YYYY-MM-DD HH:MM:SS": the server stores the text and compares
     // it as text with SQL datetime('now'), which has this form; an ISO
     // "...T...Z" would sort after it on the same day.
@@ -154,6 +174,8 @@ export function CreateSuppressionModal({
       ends_at: endsDate.toISOString().replace('T', ' ').slice(0, 19),
       metric: metric || undefined,
       reason: reason.trim() || undefined,
+      recurrence,
+      weekday_mask: recurrence === 'weekly' ? weekdayMask : 0,
     };
     if (hostId) data.host_id = parseInt(hostId, 10);
     else if (groupId) data.group_id = parseInt(groupId, 10);
@@ -215,6 +237,44 @@ export function CreateSuppressionModal({
             <FieldError>{endsError}</FieldError>
           </div>
         </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${formId}-repeat`}>Repeat</label>
+          <select
+            id={`${formId}-repeat`}
+            className="form-select"
+            value={recurrence}
+            onChange={(e) => setRecurrence(e.target.value as WindowRecurrence)}
+            aria-describedby={`${formId}-repeat-help`}
+          >
+            {(Object.keys(RECURRENCE_LABEL) as WindowRecurrence[]).map((r) => (
+              <option key={r} value={r}>{r === 'none' ? 'Does not repeat' : RECURRENCE_LABEL[r]}</option>
+            ))}
+          </select>
+          <div className="form-help" id={`${formId}-repeat-help`}>
+            A repeating suppression repeats the start and end above, at the same time of day, until deleted.
+          </div>
+        </div>
+        {recurrence === 'weekly' && (
+          <div className="form-group">
+            <div className="form-label" id={`${formId}-weekdays`}>Weekdays</div>
+            <div role="group" aria-labelledby={`${formId}-weekdays`} style={{ display: 'flex', gap: 'var(--space-1)', flexWrap: 'wrap' }}>
+              {WEEKDAYS.map((d) => {
+                const on = !!(weekdayMask & d.bit);
+                return (
+                  <button
+                    key={d.bit}
+                    type="button"
+                    className={`btn btn-sm ${on ? 'btn-primary' : 'btn-ghost'}`}
+                    aria-pressed={on}
+                    onClick={() => setWeekdayMask(toggleWeekdayBit(weekdayMask, d.bit))}
+                  >
+                    {d.short}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>
           <select id={`${formId}-scope-group`} className="form-select" value={groupId} onChange={(e) => setGroupId(e.target.value)}>

@@ -33,6 +33,7 @@ from typing import Any
 import routes.database as db
 
 from netcontrol import interface_rules
+from netcontrol.maintenance_schedule import window_covers_group
 from netcontrol.routes.maintenance_windows import window_is_active
 from netcontrol.routes.monitoring import annotate_host_reachability, critical_interface_sets, suppression_active
 from netcontrol.telemetry import configure_logging
@@ -104,12 +105,7 @@ def suppression_of(suppressions: list[dict], host_id: int, group_id: int | None)
 def maintenance_of(windows: list[dict], group_id: int | None) -> list[str]:
     """The names of the active maintenance windows that cover a host's
     group (a window covering no group covers every host)."""
-    names = []
-    for window in windows:
-        groups = window.get("group_ids") or []
-        if not groups or (group_id is not None and int(group_id) in {int(g) for g in groups}):
-            names.append(str(window.get("name") or ""))
-    return sorted(names)
+    return sorted(str(w.get("name") or "") for w in windows if window_covers_group(w, group_id))
 
 
 def active_windows(windows: Iterable[dict], now: datetime | None = None) -> list[dict]:
