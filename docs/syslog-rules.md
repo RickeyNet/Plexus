@@ -230,6 +230,8 @@ Click **+ New Syslog Rule** and fill in:
 | **Severity** | Info, Warning or Critical |
 | **Matches to raise** / **Within (seconds)** | The threshold: 1 raises on every match |
 | **Auto-resolve (min, 0 = off)** | Resolve after this long without a new match; 0 waits for a clear message |
+| **Scope: Group** / **Scope: Device** | Optional: raise only for the devices of that inventory group, or that one device (see [Scope and channels](#scope-and-channels)) |
+| **Notification Channels** | Optional: where its alerts go |
 
 Regex patterns run on RE2: matching takes time linear in the message, and
 lookarounds and backreferences are refused when the rule is saved. A group
@@ -251,6 +253,29 @@ needs **monitoring**), `POST` (create), `PUT /{id}` and `DELETE /{id}`
 `POST /test` (`message`, optional `rule`): the changes need
 **monitoring.write** and are audit logged. A user limited to selected
 inventory groups can read the rules but not change them.
+
+### Scope and channels
+
+Every syslog rule, built-in or custom, applies to every device unless it
+has a scope, and sends its alerts to the default channels unless it names
+channels:
+
+- **Scope.** One inventory group (`group_id`) or one device (`host_id`,
+  which overrides a group). A message from any other device does not raise
+  the rule's alert. A removed device or group leaves the rule matching no
+  device; it never widens it to all of them.
+- **Channels** (`channel_ids`). The rule's alerts, and their recovery and
+  escalation notices, go to these [notification channels](alert-notification-channels.md#routing)
+  instead of the default ones; [routing rules](alert-notification-channels.md#routing-rules)
+  can add more. A channel that is deleted is dropped from the rule when it
+  is next saved.
+
+A custom rule takes them in its editor (API: the same fields on `POST` and
+`PUT`; a `PUT` that leaves them out keeps them, `null` clears the scope). A
+built-in rule takes them from **Scope** on its row, or
+`PATCH /builtin/{key}` with `host_id`, `group_id` and `channel_ids` beside
+`enabled` and `severity` (a field left out keeps its value). The rule's row
+shows its scope and how many channels it names.
 
 ## Checking the rules against received traffic
 

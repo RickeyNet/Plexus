@@ -31,6 +31,7 @@ import {
   TestResultBadge,
 } from './DeliveryTargets';
 import { EscalationPoliciesSection } from './EscalationPoliciesSection';
+import { NotificationRoutesSection } from './NotificationRoutesSection';
 import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
 import { PublicUrlSection } from './PublicUrlSection';
 import { AutoSaveNote } from './SaveBar';
@@ -75,6 +76,10 @@ const EMPTY_CHANNEL: NotificationChannel = {
   verify_tls: true,
   teams_webhook_url: '',
   chat_channel: '',
+  title_template: '',
+  body_template: '',
+  rate_limit_count: 0,
+  rate_limit_window_seconds: 300,
 };
 
 const GUIDE_LIST: CSSProperties = { margin: 0, paddingLeft: 'var(--space-5)', lineHeight: 1.6 };
@@ -227,8 +232,9 @@ function SetupInstructions() {
       {SETUP_GUIDE[tab]}
       <p className="form-help" style={{ marginTop: 'var(--space-3)', marginBottom: 0 }}>
         For every type: <strong>Severity floor</strong> drops alerts below the chosen level; check{' '}
-        <strong>Default</strong> on a saved channel so it receives alerts not tied to a rule; and
-        assign channels to specific alerts under <strong>Monitoring → Rules</strong>.
+        <strong>Default</strong> on a saved channel so it receives alerts not tied to a rule;
+        assign channels to specific alerts under <strong>Monitoring → Rules</strong>; and send alerts by
+        group, site, severity or source with <strong>Routing rules</strong> below.
       </p>
     </Disclosure>
   );
@@ -427,6 +433,11 @@ export function NotificationsTab() {
                           <Badge tone={c.enabled ? 'success' : 'info'} size="sm">
                             {c.enabled ? 'Enabled' : 'Disabled'}
                           </Badge>
+                          {statsById.get(c.id)?.rate_limited && (
+                            <Badge tone="warning" size="sm" title="Notices past the rate limit wait for one digest">
+                              Rate limited
+                            </Badge>
+                          )}
                         </td>
                         <DeliveryStatsCells stats={statsById.get(c.id)} />
                         <td>
@@ -450,6 +461,8 @@ export function NotificationsTab() {
         </>
       )}
 
+      <NotificationRoutesSection channels={channels} routes={query.data.routes ?? []} />
+
       <EscalationPoliciesSection channels={channels} />
 
       <PublicUrlSection />
@@ -459,6 +472,7 @@ export function NotificationsTab() {
           channel={editor.draft}
           dirty={isDirty(editor.draft, editor.saved)}
           existing={channels}
+          variables={query.data.template_variables ?? []}
           onChange={(draft) => setEditor({ ...editor, draft })}
           onClose={() => setEditor(null)}
           onSave={onSave}
@@ -474,6 +488,8 @@ interface ChannelEditorProps {
   channel: NotificationChannel;
   dirty: boolean;
   existing: NotificationChannel[];
+  /** The `{variable}`s a notice template may use. */
+  variables: string[];
   onChange: (next: NotificationChannel) => void;
   onClose: () => void;
   onSave: () => void;
@@ -481,7 +497,7 @@ interface ChannelEditorProps {
   error: string | null;
 }
 
-function ChannelEditor({ channel, dirty, existing, onChange, onClose, onSave, saving, error }: ChannelEditorProps) {
+function ChannelEditor({ channel, dirty, existing, variables, onChange, onClose, onSave, saving, error }: ChannelEditorProps) {
   const isEdit = Boolean(channel.id) && existing.some((c) => c.id === channel.id);
   const fid = useId();
   const set = <K extends keyof NotificationChannel>(key: K, value: NotificationChannel[K]) =>
@@ -713,6 +729,57 @@ function ChannelEditor({ channel, dirty, existing, onChange, onClose, onSave, sa
           />
         </>
       )}
+
+      <Disclosure title="Notice template and rate limit">
+        <TextField
+          label="Title template (optional)"
+          value={channel.title_template ?? ''}
+          onChange={(v) => set('title_template', v)}
+          placeholder="[{severity}] {hostname}: {metric}"
+        />
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${fid}-body-template`}>Text template (optional)</label>
+          <textarea
+            id={`${fid}-body-template`}
+            className="form-textarea"
+            rows={3}
+            maxLength={4000}
+            value={channel.body_template ?? ''}
+            onChange={(e) => set('body_template', e.target.value)}
+            placeholder="{state}: {message} (value {value}, threshold {threshold})"
+            aria-describedby={`${fid}-template-help`}
+          />
+          <div className="form-help" id={`${fid}-template-help`}>
+            Empty keeps the built-in wording. Variables:{' '}
+            {variables.map((v, i) => (
+              <span key={v}>
+                {i > 0 && ', '}
+                <code>{`{${v}}`}</code>
+              </span>
+            ))}
+            .
+          </div>
+        </div>
+        <FormRow>
+          <NumberField
+            label="Rate limit (notices, 0 = off)"
+            flex="1 1 180px"
+            min={0}
+            max={10000}
+            value={channel.rate_limit_count ?? 0}
+            onChange={(v) => set('rate_limit_count', v)}
+          />
+          <NumberField
+            label="Per (seconds)"
+            flex="1 1 160px"
+            min={10}
+            max={86400}
+            value={channel.rate_limit_window_seconds ?? 300}
+            onChange={(v) => set('rate_limit_window_seconds', v)}
+            help="Past the limit, the notices wait and go as one digest when the window lets one more through."
+          />
+        </FormRow>
+      </Disclosure>
 
       <RetryFields
         value={channel}

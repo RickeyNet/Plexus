@@ -150,6 +150,14 @@ describe('alertTimeline', () => {
     ]);
   });
 
+  it('notes a notice that went in a rate-limit digest', () => {
+    const entries = alertTimeline(ALERT, [notice({ error: 'In a digest of 12 notices' })]);
+    expect(entries.map((e) => [e.kind, e.text])).toEqual([
+      ['raised', 'Raised (critical)'],
+      ['notified', 'Notified on NOC email (email) (in a digest of 12 notices)'],
+    ]);
+  });
+
   it('tells a source resolving it from an operator acknowledging it, and adds escalation and repeats', () => {
     const entries = alertTimeline({
       ...ALERT,

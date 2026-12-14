@@ -949,6 +949,27 @@ export interface NotificationChannel {
   chat_channel?: string;
   relay_url?: string;
   relay_token?: string;
+  /** Notice templates with `{variable}`s (`template_variables`); empty: the built-in wording. */
+  title_template?: string;
+  body_template?: string;
+  /** Storm control: at most this many notices per window, the rest as one digest (0: no limit). */
+  rate_limit_count?: number;
+  rate_limit_window_seconds?: number;
+}
+
+/** A routing rule: an alert matching every condition it sets also goes to its channels. */
+export interface NotificationRoute {
+  id: string;
+  name: string;
+  enabled: boolean;
+  channel_ids: string[];
+  /** Inventory groups, geo sites, severities and alert types (sources); empty: any. */
+  group_ids: number[];
+  site_ids: number[];
+  severities: string[];
+  sources: string[];
+  /** The rules after this one are not looked at for an alert it matched. */
+  stop: boolean;
 }
 
 export interface NotificationChannelStats {
@@ -968,11 +989,18 @@ export interface NotificationChannelStats {
   last_error: string;
   last_delivery_at: string;
   last_failure_at: string;
+  /** Storm control: notices held for a digest now, digests sent, notices they carried. */
+  rate_limited?: boolean;
+  digests_sent?: number;
+  folded?: number;
 }
 
 export interface NotificationChannelsResponse {
   channels: NotificationChannel[];
   default_channel_ids: string[];
+  routes?: NotificationRoute[];
+  /** The `{variable}` names a notice template may use. */
+  template_variables?: string[];
   stats: NotificationChannelStats[];
 }
 
@@ -1044,6 +1072,16 @@ export function useSetNotificationDefaults() {
         '/admin/notification-channels-defaults',
         { method: 'PUT', body: { default_channel_ids } },
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
+  });
+}
+
+/** Replace the ordered routing rules (a rule with no id gets one). */
+export function useSetNotificationRoutes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (routes: NotificationRoute[]) =>
+      apiRequest<{ routes: NotificationRoute[] }>('/admin/notification-routes', { method: 'PUT', body: { routes } }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin', 'notification-channels'] }),
   });
 }

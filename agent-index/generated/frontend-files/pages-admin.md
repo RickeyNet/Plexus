@@ -71,6 +71,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `McpTokenModal.tsx`: Creates an MCP token.
 - `MonitoringTab.tsx`: exports MonitoringTab
 - `NetFlowTab.tsx`: exports NetFlowTab
+- `NotificationRoutesSection.tsx`: Settings > Notifications: routing rules.
 - `NotificationsTab.tsx`: exports NotificationsTab
 - `OsCveFeedStatus.tsx`: The vendor security feeds of the Linux package CVE check (docs/os-cve-feeds.md): which are wanted, when each was downloaded, the last error…
 - `PluginsTab.tsx`: Installed plugins, read-only: which load is set by PLEXUS_PLUGINS on the server.
@@ -106,6 +107,7 @@ Settings, organization, plugins, federation, sync, login and help pages. One lin
 - `gitSources.ts`: Pure helpers of the Git sources tab.
 - `labImages.ts`: exports MAX_LAB_IMAGE_ENTRIES, labImageEntries, isLabImageEntry, validateLabImageEntries
 - `listenerSources.ts`: exports MAX_EXTRA_CIDRS, MAX_RATE_LIMIT, LISTENERS, LISTENER_LABEL, RateLimitKey, RATE_LIMIT_DEFAULT, ListenerSourceErrors, extraNetworks, listenerSourceSettings, validateListenerSources (+1)
+- `notificationRoutes.ts`: Helpers of Settings > Notifications, Routing rules (NotificationRoutesSection).
 - `oidcSettings.ts`: exports OIDC_CALLBACK_PATH, OIDC_MAX_GROUP_MAPPINGS, OIDC_BUTTON_LABEL_MAX, oidcRedirectUri, parseGroupLines, updateMapping, removeMapping, oidcProblem, SAML_MAX_CERTS, samlProblem (+2)
 - `securityCheck.ts`: A setting as plain text: booleans as Yes / No, lists joined, nested objects as "key: value" pairs.
 - `systemHealth.ts`: exports LOOP_TASK_LABELS, QUEUE_KIND_LABELS, formatSeconds, pollLoopSummary, receiverDropped

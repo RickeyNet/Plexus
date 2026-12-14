@@ -1208,3 +1208,127 @@ async def test_the_migration_adds_the_table():
             await conn.commit()
         finally:
             await conn.close()
+
+
+# ── Scope and channels ───────────────────────────────────────────────────────
+
+
+BPDU = "%SPANTREE-2-BLOCK_BPDUGUARD: Received BPDU on port Gi1/0/7 with BPDU Guard enabled."
+
+
+def _channels(monkeypatch, *ids: str) -> None:
+    from netcontrol.routes import notification_channels as nc
+
+    monkeypatch.setattr(
+        state,
+        "NOTIFICATION_CHANNELS",
+        [nc.sanitize_channel({"id": c, "type": "webhook", "webhook_url": "https://example.com/h"}) for c in ids],
+    )
+
+
+def test_a_rule_takes_a_scope_and_channels(monkeypatch):
+    _channels(monkeypatch, "noc", "pager")
+    values = sr.clean_custom_rule(
+        {
+            "name": "BPDU",
+            "match_type": "tag",
+            "pattern": "SPANTREE-2-BLOCK_BPDUGUARD",
+            "group_id": "4",
+            "channel_ids": ["pager", "pager", "removed-channel"],
+        }
+    )
+    assert (values["host_id"], values["group_id"], values["channel_ids"]) == (None, 4, ["pager"])
+    for body, error in (
+        ({"host_id": 0}, "host_id must be 1 or more."),
+        ({"group_id": "x"}, "group_id must be a whole number."),
+        ({"channel_ids": "noc"}, "channel_ids must be a list."),
+    ):
+        with pytest.raises(sr.RuleError) as raised:
+            sr.clean_custom_rule({"name": "x", "match_type": "contains", "pattern": "y", **body})
+        assert raised.value.message == error
+    rule = sr.draft_rule({"name": "x", "match_type": "contains", "pattern": "y", "host_id": 5})
+    assert rule.covers(5, None) and not rule.covers(6, None)
+    rule = sr.draft_rule({"name": "x", "match_type": "contains", "pattern": "y", "group_id": 2})
+    assert rule.covers(9, 2) and not rule.covers(9, 3) and not rule.covers(9, None)
+
+
+async def test_a_scoped_rule_raises_only_for_its_hosts(engine, monkeypatch):
+    _channels(monkeypatch, "pager")
+    group_a, host_a = await _host("scope-a", "192.0.2.61")
+    _group_b, host_b = await _host("scope-b", "192.0.2.62")
+    row = await db.create_syslog_alert_rule(
+        sr.clean_custom_rule(
+            {
+                "name": "BPDU guard",
+                "match_type": "regex",
+                "pattern": r"BPDU on port (\S+)",
+                "group_id": group_a,
+                "channel_ids": ["pager"],
+            }
+        )
+    )
+    await db.set_syslog_builtin_override(
+        "bgp_neighbor", True, "warning", routing={"host_id": host_b, "group_id": None, "channel_ids": []}
+    )
+    sr.invalidate_rules_cache()
+    out = await sr.process_syslog_batch(
+        [
+            (host_a, BPDU),
+            (host_b, BPDU),
+            (host_a, "%BGP-5-NBR_RESET: Neighbor 203.0.113.2 reset"),
+            (host_b, "%BGP-5-NBR_RESET: Neighbor 203.0.113.2 reset"),
+        ]
+    )
+    assert out["raised"] == 2
+    assert [a["metric"] for a in (await _open(host_a)).values()] == [f"syslog_custom_{row['id']}"]
+    assert [a["metric"] for a in (await _open(host_b)).values()] == ["syslog_bgp_neighbor"]
+    # The rule's channels, found by its alerts' metric.
+    assert await sr.rule_channel_ids(f"syslog_custom_{row['id']}") == ["pager"]
+    assert await sr.rule_channel_ids("syslog_bgp_neighbor") == []
+    assert await sr.rule_channel_ids("syslog_no_such_rule") == []
+
+
+def test_the_api_keeps_a_rules_scope_and_channels(admin, monkeypatch):
+    _channels(monkeypatch, "noc")
+    created = admin.post(
+        PREFIX,
+        json={"name": "Err", "match_type": "contains", "pattern": "err-disabled", "host_id": 7, "channel_ids": ["noc"]},
+    )
+    assert created.status_code == 201, created.text
+    assert (created.json()["host_id"], created.json()["group_id"], created.json()["channel_ids"]) == (7, None, ["noc"])
+    # An update that leaves them out keeps them; null clears the scope.
+    kept = admin.put(f"{PREFIX}/{created.json()['id']}", json={"threshold_count": 2}).json()
+    assert (kept["host_id"], kept["channel_ids"]) == (7, ["noc"])
+    cleared = admin.put(f"{PREFIX}/{created.json()['id']}", json={"host_id": None, "group_id": 3}).json()
+    assert (cleared["host_id"], cleared["group_id"]) == (None, 3)
+    # A built-in rule takes them too, beside enabled and severity.
+    fan = admin.patch(f"{PREFIX}/builtin/fan", json={"group_id": 2, "channel_ids": ["noc"]})
+    assert fan.status_code == 200, fan.text
+    assert (fan.json()["group_id"], fan.json()["channel_ids"], fan.json()["enabled"]) == (2, ["noc"], True)
+    fan = admin.patch(f"{PREFIX}/builtin/fan", json={"severity": "critical"}).json()
+    assert (fan["group_id"], fan["channel_ids"], fan["severity"]) == (2, ["noc"], "critical")
+    fan = admin.patch(f"{PREFIX}/builtin/fan", json={"group_id": None, "channel_ids": None}).json()
+    assert (fan["group_id"], fan["channel_ids"]) == (None, [])
+    assert admin.patch(f"{PREFIX}/builtin/fan", json={"host_id": -1}).status_code == 400
+
+
+async def test_the_migration_adds_the_scope_and_channel_columns():
+    await db.init_db()
+    conn = await db.get_db(read_only=True)
+    try:
+        cursor = await conn.execute("SELECT version FROM schema_migrations WHERE version = 207")
+        assert await cursor.fetchone() is not None
+    finally:
+        await conn.close()
+    import importlib
+
+    module = importlib.import_module("routes.migrations.0207_event_rule_scope_channels")
+    conn = await db.get_db()
+    try:
+        await module.up(conn)  # runs again: changes nothing
+    finally:
+        await conn.close()
+    row = await db.create_syslog_alert_rule(
+        sr.clean_custom_rule({"name": "m", "match_type": "contains", "pattern": "z"})
+    )
+    assert (row["host_id"], row["group_id"], row["channel_ids"]) == (None, None, [])

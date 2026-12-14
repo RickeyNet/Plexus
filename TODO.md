@@ -1065,12 +1065,35 @@ not queued (each needs a choice first).
   tests, `tests/test_alert_lifecycle.py`, `tests/test_monitoring_api.py`,
   `docs/monitoring.md`, `docs/api-reference.md`, `DATA_RETENTION.md`,
   `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
-- [ ] **MP-40 [M]: Routing and storm control** - needs MP-28. Channels are
+- [x] **MP-40 [M]: Routing and storm control** - needs MP-28. Channels are
   chosen by rule or default and a severity floor; syslog and trap rules
   apply to every host and name no channel; notice text is fixed. **Finish:**
   routing rules by group, site, severity and source; syslog and trap rules
   take a host or group scope and channels; a notice template with variables
   per channel; a per-channel rate limit that folds a storm into a digest.
+  *Done 2026-12-14: Settings > Notifications > Routing rules (ordered; inventory
+  groups, sites, severities, sources = alert types; Stop; added to the rule's
+  channels, defaults stay the fallback; `PUT /api/admin/notification-routes`);
+  syslog and trap rules, built-in (Scope on the row) and custom, take
+  `host_id` / `group_id` / `channel_ids` (migration 0207; recoveries and
+  escalations follow by metric); per-channel title and text templates with
+  `{variable}`s (unknown ones refused); per-channel rate limit that holds the
+  rest in the outbox and sends one digest when the window allows (timeline:
+  "in a digest of N notices"). The rate count is per process (documented).
+  Files: `netcontrol/routes/notification_channels.py`,
+  `netcontrol/routes/admin.py`, `netcontrol/routes/state.py`,
+  `netcontrol/app.py`, `netcontrol/syslog_rules.py`,
+  `netcontrol/routes/syslog_rules.py`, `routes/db/syslog_rules.py`,
+  `routes/migrations/0207_event_rule_scope_channels.py`, frontend
+  `src/api/{settings,syslogRules}.ts`, `pages/Settings/{NotificationsTab,
+  NotificationRoutesSection}.tsx`, `notificationRoutes.ts` (+ test),
+  `pages/Monitoring/{RuleSettingsFields,SyslogRulesTab,TrapRulesSection}.tsx`,
+  `syslogRules.ts`, `alertDetailParts.ts` and their tests,
+  `monitoringRules.test.tsx`, `tests/test_notification_channels.py`,
+  `tests/test_syslog_rules.py`, `tests/test_trap_custom_rules.py`,
+  `tests/test_alert_guidance.py`, `docs/alert-notification-channels.md`, `docs/syslog-rules.md`,
+  `docs/snmp-traps.md`, `docs/api-reference.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
 - [ ] **MP-41 [M]: Tickets and paging** - no ServiceNow incident or Jira
   issue, no Opsgenie, no inbound acknowledgement, and alerts are not
   forwarded as syslog or traps (the SIEM forwarder sends audit events only).

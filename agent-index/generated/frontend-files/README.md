@@ -15,4 +15,4 @@ One line per source file under `netcontrol/static/frontend/src/` (its leading co
 | [pages-network.md](pages-network.md) | Topology, routing, IPAM, floor plan and network tool pages | 14.9 |
 | [pages-devices.md](pages-devices.md) | Inventory, device detail, hardware, software, upgrade, DCIM, circuit and cloud pages | 12.0 |
 | [pages-config.md](pages-config.md) | Configuration, compliance, jobs, deployments, change and audit pages | 8.4 |
-| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.1 |
+| [pages-admin.md](pages-admin.md) | Settings, organization, plugins, federation, sync, login and help pages | 10.3 |

@@ -21,7 +21,17 @@ from pydantic import BaseModel, Field
 from routes.secret_resolver import referenced_secret_names, schema_secret_references, secret_rule
 
 import netcontrol.routes.state as state
-from netcontrol import account_rules, idle_accounts, lab_images, ldap_recheck, listener_sources, oidc, public_url, saml
+from netcontrol import (
+    account_rules,
+    idle_accounts,
+    lab_images,
+    ldap_recheck,
+    listener_sources,
+    oidc,
+    poller_health,
+    public_url,
+    saml,
+)
 from netcontrol.job_inputs import is_open_rule
 from netcontrol.mcp import auth as mcp_auth
 from netcontrol.object_scope import scope_for_user
@@ -391,6 +401,33 @@ class NotificationChannelRequest(BaseModel):
     # Matrix/Session relay
     relay_url: str = ""
     relay_token: str = ""
+    # Notice templates (notification_channels.TEMPLATE_VARIABLES); empty: built-in wording
+    title_template: str = Field(default="", max_length=300)
+    body_template: str = Field(default="", max_length=4000)
+    # Storm control: at most this many notices per window, the rest as one digest (0: off)
+    rate_limit_count: int = Field(default=0, ge=0, le=10_000)
+    rate_limit_window_seconds: int = Field(default=300, ge=10, le=86_400)
+
+
+class NotificationRouteRequest(BaseModel):
+    """One routing rule (``notification_channels.RouteRule``): an alert that
+    matches every condition it sets is also sent to its channels."""
+
+    id: str = Field(default="", max_length=64)
+    name: str = Field(default="", max_length=200)
+    enabled: bool = True
+    channel_ids: list[str] = Field(default_factory=list, max_length=200)
+    group_ids: list[int] = Field(default_factory=list, max_length=200)
+    site_ids: list[int] = Field(default_factory=list, max_length=200)
+    severities: list[str] = Field(default_factory=list, max_length=3)
+    sources: list[str] = Field(default_factory=list, max_length=200)
+    stop: bool = False
+
+
+class NotificationRoutesRequest(BaseModel):
+    """The whole ordered list of routing rules (it replaces the stored one)."""
+
+    routes: list[NotificationRouteRequest] = Field(default_factory=list, max_length=200)
 
 
 class NotificationDefaultsRequest(BaseModel):
@@ -909,6 +946,19 @@ async def admin_update_listener_sources(body: AdminListenerSourcesRequest, reque
         correlation_id=_corr_id(request),
     )
     return listener_sources.snapshot()
+
+
+@router.get("/api/admin/system-health")
+async def admin_system_health():
+    """Plexus's own poller (``netcontrol.poller_health``): whether the poll
+    loop is behind, the newest sweeps' figures, each background loop's
+    heartbeat and task, the receivers' drop counters and the delivery
+    queues' depths."""
+    try:
+        return await poller_health.snapshot()
+    except Exception as exc:
+        LOGGER.warning("system health: reading failed: %s", type(exc).__name__)
+        raise HTTPException(status_code=500, detail="System health could not be read") from exc
 
 
 @router.get("/api/admin/security-check")
@@ -1999,9 +2049,12 @@ async def _persist_and_apply_channels() -> list[dict]:
             notification_channels.channel_config_to_dict(c, redact_secrets=False) for c in state.NOTIFICATION_CHANNELS
         ],
         "default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS),
+        "routes": [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES],
     }
     await db.set_auth_setting("notification_channels", payload)
-    await notification_channels.apply_channels(state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS)
+    await notification_channels.apply_channels(
+        state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS, state.NOTIFICATION_ROUTES
+    )
     return [notification_channels.channel_config_to_dict(c) for c in state.NOTIFICATION_CHANNELS]
 
 
@@ -2025,6 +2078,14 @@ async def _refuse_guarded_smtp_host(
         raise HTTPException(status_code=400, detail=str(exc)) from None
 
 
+def _refuse_bad_templates(cfg: notification_channels.ChannelConfig) -> None:
+    """400 naming an unknown variable in the channel's notice templates."""
+    for text in (cfg.title_template, cfg.body_template):
+        problem = notification_channels.template_problem(text)
+        if problem:
+            raise HTTPException(status_code=400, detail=problem)
+
+
 @router.get("/api/admin/notification-channels")
 async def admin_list_notification_channels():
     """Return configured channels (secrets redacted), default channel ids, and
@@ -2032,6 +2093,8 @@ async def admin_list_notification_channels():
     return {
         "channels": [notification_channels.channel_config_to_dict(c) for c in state.NOTIFICATION_CHANNELS],
         "default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS),
+        "routes": [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES],
+        "template_variables": list(notification_channels.TEMPLATE_VARIABLES),
         "stats": notification_channels.get_stats(),
     }
 
@@ -2044,6 +2107,7 @@ async def admin_create_notification_channel(body: NotificationChannelRequest, re
     cfg = notification_channels.sanitize_channel(data)
     if cfg is None:
         raise HTTPException(status_code=400, detail="Invalid channel configuration")
+    _refuse_bad_templates(cfg)
     await _refuse_guarded_smtp_host(cfg)
     async with _channel_mutation_lock:
         if _channel_index(cfg.id) >= 0:
@@ -2083,6 +2147,7 @@ async def admin_update_notification_channel(
             notification_channels.refuse_moved_secrets(existing, cfg, reused)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        _refuse_bad_templates(cfg)
         await _refuse_guarded_smtp_host(cfg, existing)
         state.NOTIFICATION_CHANNELS[idx] = cfg
         redacted = await _persist_and_apply_channels()
@@ -2106,6 +2171,11 @@ async def admin_delete_notification_channel(channel_id: str, request: Request):
         state.NOTIFICATION_CHANNELS.pop(idx)
         # Drop the deleted channel from the default set too.
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = [c for c in state.NOTIFICATION_DEFAULT_CHANNEL_IDS if c != channel_id]
+        # And from the routing rules (a rule left with no channel goes).
+        state.NOTIFICATION_ROUTES = notification_channels.sanitize_routes(
+            [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES],
+            {c.id for c in state.NOTIFICATION_CHANNELS},
+        )
         await _persist_and_apply_channels()
     session = _get_session(request)
     await _audit(
@@ -2134,6 +2204,35 @@ async def admin_set_notification_defaults(body: NotificationDefaultsRequest, req
         correlation_id=_corr_id(request),
     )
     return {"default_channel_ids": list(state.NOTIFICATION_DEFAULT_CHANNEL_IDS)}
+
+
+@router.put("/api/admin/notification-routes")
+async def admin_set_notification_routes(body: NotificationRoutesRequest, request: Request):
+    """Replace the ordered routing rules: an alert matching a rule's groups,
+    sites, severities and sources (each when set) also goes to its channels."""
+    async with _channel_mutation_lock:
+        valid_ids = {c.id for c in state.NOTIFICATION_CHANNELS}
+        raw = []
+        for item in body.routes:
+            data = item.model_dump()
+            data["id"] = data["id"] or secrets.token_hex(8)
+            problem = notification_channels.route_problem(data, valid_ids)
+            if problem:
+                raise HTTPException(status_code=400, detail=f"Routing rule {data['name'] or data['id']}: {problem}")
+            raw.append(data)
+        if len({r["id"] for r in raw}) != len(raw):
+            raise HTTPException(status_code=400, detail="Two routing rules have the same id")
+        state.NOTIFICATION_ROUTES = notification_channels.sanitize_routes(raw, valid_ids)
+        await _persist_and_apply_channels()
+    session = _get_session(request)
+    await _audit(
+        "system",
+        "notification.routes.update",
+        user=session["user"] if session else "",
+        detail=f"routes={len(state.NOTIFICATION_ROUTES)}",
+        correlation_id=_corr_id(request),
+    )
+    return {"routes": [notification_channels.route_to_dict(r) for r in state.NOTIFICATION_ROUTES]}
 
 
 @router.post("/api/admin/notification-channels/{channel_id}/test")

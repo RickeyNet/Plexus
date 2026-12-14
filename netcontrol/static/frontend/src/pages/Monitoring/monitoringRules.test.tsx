@@ -1012,6 +1012,7 @@ const SURFACES: Surface[] = [
  */
 const NOT_RENDERED: Record<string, string> = {
   'Monitoring/RulesTab.tsx': 'names a rule scope device through ScopeLabel (rendered by /monitoring/configure); its host list is a picker',
+  'Monitoring/RuleSettingsFields.tsx': 'names a syslog or trap rule scope device through ScopeLabel; its host list is a picker',
   'Monitoring/SuppressionsTab.tsx': 'names a suppression scope device through ScopeLabel; its host list is a picker',
   'Monitoring/SlaTargetsTab.tsx': 'names a target scope device through ScopeLabel; its host list is a picker',
   'Monitoring/RouteSnapshotsModal.tsx': 'names its device only in the dialog title (a string), opened from the alert page whose device link is beside it; filed under MC-22',

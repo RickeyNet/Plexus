@@ -25,6 +25,8 @@ import {
   transportSummary,
   udpTransportNote,
   unmatchedGroupLabel,
+  routingBodyFromForm,
+  routingFormFromRule,
 } from './syslogRules';
 
 const RULE: SyslogRule = {
@@ -161,7 +163,22 @@ describe('syslog rule form', () => {
       threshold_count: 2,
       threshold_window_seconds: 120,
       auto_resolve_minutes: 60,
+      host_id: null,
+      group_id: null,
+      channel_ids: [],
     });
+  });
+
+  it('keeps a scope and channels: a device overrides a group', () => {
+    const form = routingFormFromRule({ host_id: null, group_id: 4, channel_ids: ['noc'] });
+    expect(form).toEqual({ host_id: '', group_id: '4', channel_ids: ['noc'] });
+    expect(routingBodyFromForm(form)).toEqual({ host_id: null, group_id: 4, channel_ids: ['noc'] });
+    expect(routingBodyFromForm({ host_id: '9', group_id: '4', channel_ids: [] })).toEqual({
+      host_id: 9,
+      group_id: null,
+      channel_ids: [],
+    });
+    expect(routingFormFromRule({})).toEqual({ host_id: '', group_id: '', channel_ids: [] });
   });
 
   it('trims text and falls back on blank or fractional numbers', () => {

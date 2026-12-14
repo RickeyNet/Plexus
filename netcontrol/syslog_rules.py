@@ -101,6 +101,8 @@ PATTERN_MAX = 500
 THRESHOLD_COUNT_MAX = 1000
 THRESHOLD_WINDOW_MAX = 86400
 AUTO_RESOLVE_MAX = 10080
+# The notification channels one rule may name.
+CHANNELS_MAX = 50
 CACHE_TTL_SECONDS = 30.0
 
 # Two matches of one rule for the same host and instance closer together
@@ -1932,6 +1934,18 @@ class Rule:
     # A custom trap rule's varbind conditions and instance
     # (``trap_rules.clean_custom_trap_rule``); None for every other rule.
     trap_match: dict | None = None
+    # Scope: the one host, or the inventory group, whose messages raise the
+    # rule's alerts (None: any); the notification channels its alerts go
+    # to (none: the default channels and routing rules).
+    host_id: int | None = None
+    group_id: int | None = None
+    channel_ids: tuple[str, ...] = ()
+
+    def covers(self, host_id: int, group_id: Any) -> bool:
+        """Whether the rule raises alerts for ``host_id`` (of ``group_id``)."""
+        if self.host_id is not None and self.host_id != host_id:
+            return False
+        return self.group_id is None or (group_id is not None and int(group_id) == self.group_id)
 
     @property
     def metric(self) -> str:
@@ -1967,6 +1981,9 @@ class Rule:
             "threshold_count": self.threshold_count,
             "threshold_window_seconds": self.threshold_window_seconds,
             "auto_resolve_minutes": self.auto_resolve_minutes,
+            "host_id": self.host_id,
+            "group_id": self.group_id,
+            "channel_ids": list(self.channel_ids),
             "created_by": self.created_by,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
@@ -1985,12 +2002,23 @@ def builtin_override(override: dict | None, severity: str) -> dict:
     """The fields a stored override row (``syslog_alert_rules`` with a
     ``builtin_key``) sets on a built-in rule of either source: ``severity``
     (the rule's own when unset), ``enabled`` (on without a row),
-    ``updated_at`` and ``overridden``."""
+    ``updated_at``, ``overridden`` and the scope and channels."""
     return {
         "severity": (override or {}).get("severity") or severity,
         "enabled": bool(override["enabled"]) if override else True,
         "updated_at": (override or {}).get("updated_at", ""),
         "overridden": override is not None,
+        **_routing(override),
+    }
+
+
+def _routing(row: dict | None) -> dict:
+    """A stored row's ``host_id``, ``group_id`` and ``channel_ids`` as ``Rule`` fields."""
+    row = row or {}
+    return {
+        "host_id": int(row["host_id"]) if row.get("host_id") is not None else None,
+        "group_id": int(row["group_id"]) if row.get("group_id") is not None else None,
+        "channel_ids": tuple(str(c) for c in row.get("channel_ids") or ()),
     }
 
 
@@ -2102,6 +2130,7 @@ def custom_rule(
         updated_at=row.get("updated_at", ""),
         source=source,
         trap_match=trap_match,
+        **_routing(row),
     )
 
 
@@ -2133,10 +2162,42 @@ def _check_pattern(match_type: str, pattern: str, label: str) -> None:
             raise RuleError(f"The {label} is not a valid regular expression: {exc}") from None
 
 
+def _scope_id(body: dict, name: str) -> int | None:
+    raw = body.get(name)
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, bool):
+        raise RuleError(f"{name} must be a whole number.")
+    try:
+        value = int(raw)
+    except TypeError, ValueError:
+        raise RuleError(f"{name} must be a whole number.") from None
+    if value < 1:
+        raise RuleError(f"{name} must be 1 or more.")
+    return value
+
+
+def clean_routing(body: dict) -> dict:
+    """A rule's scope and channels from an API body, or ``RuleError``:
+    ``host_id`` and ``group_id`` (each a whole number or none) and
+    ``channel_ids`` (at most ``CHANNELS_MAX``; an id that names no
+    configured notification channel, such as a removed one, is dropped)."""
+    raw = body.get("channel_ids")
+    raw = [] if raw is None else raw
+    if not isinstance(raw, list):
+        raise RuleError("channel_ids must be a list.")
+    channels = list(dict.fromkeys(str(c).strip() for c in raw if str(c).strip()))
+    if len(channels) > CHANNELS_MAX:
+        raise RuleError(f"A rule names at most {CHANNELS_MAX} channels.")
+    known = {c.id for c in state.NOTIFICATION_CHANNELS}
+    channels = [c for c in channels if c in known]
+    return {"host_id": _scope_id(body, "host_id"), "group_id": _scope_id(body, "group_id"), "channel_ids": channels}
+
+
 def clean_rule_settings(body: dict) -> dict:
     """The values every custom rule (syslog or trap) has, from an API body,
-    or ``RuleError``: ``name``, ``enabled``, ``severity`` and the threshold
-    and auto-resolve numbers."""
+    or ``RuleError``: ``name``, ``enabled``, ``severity``, the threshold
+    and auto-resolve numbers, and the scope and channels (``clean_routing``)."""
     if not isinstance(body, dict):
         raise RuleError("The rule must be an object.")
     name = str(body.get("name") or "").strip()
@@ -2154,6 +2215,7 @@ def clean_rule_settings(body: dict) -> dict:
         "threshold_count": _int_field(body, "threshold_count", 1, 1, THRESHOLD_COUNT_MAX),
         "threshold_window_seconds": _int_field(body, "threshold_window_seconds", 300, 1, THRESHOLD_WINDOW_MAX),
         "auto_resolve_minutes": _int_field(body, "auto_resolve_minutes", 0, 0, AUTO_RESOLVE_MAX),
+        **clean_routing(body),
     }
 
 
@@ -2221,6 +2283,26 @@ async def rule_rows() -> list[dict]:
     rows = await db.list_syslog_alert_rules()
     _rows_cache = (now + CACHE_TTL_SECONDS, rows)
     return rows
+
+
+def _row_metric(row: dict) -> str:
+    """The alert metric of a stored row's rule: a custom rule's
+    ``<source>_custom_<id>``, a built-in override's ``syslog_<key>`` (a
+    trap override's ``builtin_key`` is its metric already)."""
+    source = row.get("source") or ALERT_TYPE
+    if row.get("builtin_key"):
+        return metric_name(row["builtin_key"]) if source == ALERT_TYPE else str(row["builtin_key"])
+    return metric_name(custom_rule_key(row["id"]), source)
+
+
+async def rule_channel_ids(metric: str) -> list[str]:
+    """The notification channels the syslog or trap rule of alert metric
+    ``metric`` names ([] for none, or no such rule): where its raise,
+    recovery and escalation notices go (``notification_channels``)."""
+    for row in await rule_rows():
+        if row.get("channel_ids") and _row_metric(row) == metric:
+            return [str(c) for c in row["channel_ids"]]
+    return []
 
 
 async def get_rules() -> list[Rule]:
@@ -2382,7 +2464,7 @@ async def apply_actions(actions: list[tuple[bool, Rule, int, str, Any]], outcome
             outcome["resolved"] += await db.resolve_monitoring_alerts(key, alert_type=rule.source, host_id=host_id)
             continue
         host = hosts.get(host_id)
-        if host is None:
+        if host is None or not rule.covers(host_id, host.get("group_id")):
             continue
         if await db.is_alert_suppressed(host_id, rule.metric, host.get("group_id")):
             continue
@@ -2422,7 +2504,7 @@ async def resolve_expired_alerts() -> int:
 async def resolve_rule_alerts(rule_key: str, source: str = ALERT_TYPE, reason: str = "rule deleted") -> int:
     """Resolve every open alert of a rule of ``source`` (it was deleted, or
     a custom trap rule was disabled)."""
-    return await db.resolve_stale_monitoring_alerts(source, metric_name(rule_key, source), 0, reason)
+    return await db.resolve_stale_monitoring_alerts(source, metric_name(rule_key, source), 0, reason, notify=False)
 
 
 async def explain_message(message: str, draft: dict | None = None) -> dict:

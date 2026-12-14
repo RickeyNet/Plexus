@@ -35,6 +35,7 @@ or via the admin API:
 | DELETE | `/api/admin/notification-channels/{id}`           | Delete a channel                     |
 | POST   | `/api/admin/notification-channels/{id}/test`      | Deliver a synthetic probe alert      |
 | PUT    | `/api/admin/notification-channels-defaults`       | Set the default channel set          |
+| PUT    | `/api/admin/notification-routes`                  | Replace the ordered [routing rules](#routing-rules) (`{"routes": [...]}`) |
 | GET    | `/api/admin/public-url`                           | The [public base URL](#public-base-url) (`base_url`, `""` when unset) |
 | PUT    | `/api/admin/public-url`                           | Set it (`{"base_url": ...}`), or clear it with `""` |
 
@@ -132,8 +133,15 @@ the optional, separate command path.
 ### Routing
 
 - Each alert rule (**Monitoring → Rules**) can be assigned one or more channels.
-- Alerts not tied to a rule — built-in thresholds, baseline deviations, route
-  churn — use the **default** channel set.
+- Each syslog and SNMP trap rule, built-in or custom, can be assigned
+  channels too (its **Notification Channels** in the rule's editor, or
+  **Scope** on a built-in rule's row): its alerts, their recovery and
+  escalation notices go there. See [syslog-rules.md](syslog-rules.md#scope-and-channels).
+- [Routing rules](#routing-rules) send alerts by inventory group, site,
+  severity and source to more channels.
+- Alerts that no rule assigns a channel and no routing rule matches —
+  built-in thresholds, baseline deviations, route churn — use the
+  **default** channel set.
 - Each channel has a **severity floor**; alerts below it are dropped for that
   channel.
 - Repeated occurrences of the same alert are de-duplicated and do **not**
@@ -238,6 +246,95 @@ edit alert rules can pick a rule's policy.
   policies and the rotations with who is on call; `POST`/`PUT`/`DELETE
   /api/escalation-policies[/{id}]` and `/api/oncall-rotations[/{id}]` are
   admin only. A rule takes `escalation_policy_id` (null: the default).
+
+### Routing rules
+
+**Settings → Notifications → Routing rules** (admin only) is an ordered list.
+An alert that matches every condition a rule sets also goes to the rule's
+channels; a condition left empty matches anything:
+
+| Condition | Matches |
+|---|---|
+| Inventory groups | An alert of a device in one of the groups |
+| Sites | An alert of a device at one of the sites (the device's site) |
+| Severities | The alert's severity (an escalation notice: the new one) |
+| Sources | The alert type: `threshold`, `status`, `syslog`, `trap`, `sla_breach`, `vendor_alert`, `synthetic_probe` and so on |
+
+An alert of no inventory device (a vendor site, a probe with no device)
+never matches a group or site condition. The rules are looked at in order
+(**↑** and **↓** move one) and their channels added up; a rule marked
+**Stop** ends the list for the alerts it matches. The channels of a rule
+are added to the channels the alert's own rule names; the default channels
+are used only when neither names one. Each channel's severity floor still
+applies. Recovery, escalation and incident notices are routed the same
+way; an escalation policy step's notice goes only to the step's channels.
+
+`PUT /api/admin/notification-routes` takes the whole list:
+
+```json
+{"routes": [
+  {"name": "Data centre criticals", "channel_ids": ["a1b2c3d4"],
+   "site_ids": [3], "severities": ["critical"], "stop": true},
+  {"name": "Syslog to the NOC", "channel_ids": ["e5f6a7b8"],
+   "sources": ["syslog", "trap"], "group_ids": [], "enabled": true}
+]}
+```
+
+A rule needs at least one existing channel (`400` naming the rule
+otherwise); `id` is made when left out. Deleting a channel removes it from
+the routing rules, and a rule left with no channel goes.
+
+### Notice templates
+
+A channel's **Notice template and rate limit** section (API fields
+`title_template`, `body_template`) sets the title and the text of every
+notice it sends. Empty keeps the built-in wording. A template names
+variables in braces:
+
+| Variable | Value |
+|---|---|
+| `{hostname}` | The device, else what the alert is about |
+| `{severity}`, `{previous_severity}` | `info`, `warning` or `critical`; the one before an escalation |
+| `{state}` | `Raised`, `Resolved`, `Escalated`, `Unacknowledged` or `Incident` |
+| `{metric}`, `{alert_type}`, `{message}` | The alert's metric, type and message |
+| `{value}`, `{threshold}` | The value read and the limit it passed (empty when none) |
+| `{alert_id}`, `{host_id}`, `{dedup_key}`, `{subject_name}`, `{event}`, `{timestamp}` | As in the webhook body |
+| `{summary}` | The built-in title, such as `[Plexus][CRITICAL] core-sw1: cpu` |
+
+For example `[{severity}] {hostname}: {metric}` and
+`{state}: {message} (value {value}, threshold {threshold})`. A save that
+names any other variable is refused with `400`, listing the known ones;
+other brace text is kept as typed. The title is one line (line breaks
+become spaces) and is the email subject, the Teams and chat card title and
+the PagerDuty summary; the text is the email body's message, the card's
+text and the webhook body's `message` (the webhook keeps its other
+fields). A digest (below) keeps its own wording.
+
+### Rate limit and digest
+
+A channel's **Rate limit** (API `rate_limit_count`, 0 to 10,000, 0: off)
+and **Per (seconds)** (`rate_limit_window_seconds`, 10 to 86,400, default
+300) fold an alert storm into one message. Once the channel has sent
+`rate_limit_count` notices within the window, the next ones wait in its
+outbox (the channel's **State** shows **Rate limited**, `rate_limited` in
+the stats). When the window lets one more through, every notice waiting
+then (up to 500) goes as one digest, which counts as one notice:
+
+- Title `[Plexus][CRITICAL DIGEST] 37 notices held by the rate limit` (the
+  highest severity among them); the text lists the first 50 (severity,
+  state, device, metric, message) and how many more.
+- The webhook body's `event` is `monitoring.digest` with `digest_count` and
+  `digest_items`; PagerDuty gets one `trigger` with the dedup key
+  `plexus:digest:<channel id>` and the items in its custom details. A
+  recovery notice in a digest does not resolve its PagerDuty incident on its
+  own.
+- Each alert in it lists **Notified on** the channel **(in a digest of 37
+  notices)** on its timeline; the stats count `digests_sent` and `folded`.
+- A digest that fails is retried as a digest after the backoff, and given
+  up on (each alert's timeline says so) after `max_retries`.
+
+The count is kept per Plexus process: with several processes on one
+database, each may send up to the limit.
 
 ### Delivery
 

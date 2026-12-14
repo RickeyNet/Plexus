@@ -55,10 +55,13 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import smtplib
 import socket
 import ssl
+import time
 import uuid
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -109,6 +112,20 @@ DEFAULT_BACKOFF_BASE = 1.0  # seconds
 DEFAULT_BACKOFF_CAP = 60.0  # seconds
 DEFAULT_HTTP_TIMEOUT = 10.0  # seconds
 DEFAULT_SMTP_TIMEOUT = 15.0  # seconds
+
+DEFAULT_RATE_WINDOW = 300  # seconds
+RATE_LIMIT_MAX = 10_000
+RATE_WINDOW_MIN = 10
+RATE_WINDOW_MAX = 86_400
+# A digest carries at most this many held notices (the rest wait for the
+# next one) and lists the first DIGEST_LINES of them.
+DIGEST_MAX_NOTICES = 500
+DIGEST_LINES = 50
+TITLE_TEMPLATE_MAX = 300
+BODY_TEMPLATE_MAX = 4000
+# The routing rules a configuration keeps, and each rule's list sizes.
+ROUTES_MAX = 200
+ROUTE_LIST_MAX = 200
 
 PAGERDUTY_ENQUEUE_URL = "https://events.pagerduty.com/v2/enqueue"
 
@@ -163,6 +180,47 @@ class ChannelConfig:
     relay_url: str = ""
     relay_token: str = ""
 
+    # Notice template (``render_template``): the title and the text of each
+    # notice; empty keeps the built-in wording.
+    title_template: str = ""
+    body_template: str = ""
+    # Storm control: at most ``rate_limit_count`` notices in any
+    # ``rate_limit_window_seconds``; the rest go as one digest when the
+    # window ends. 0: no limit.
+    rate_limit_count: int = 0
+    rate_limit_window_seconds: int = DEFAULT_RATE_WINDOW
+
+
+@dataclass(frozen=True)
+class RouteRule:
+    """A routing rule: an alert that matches every condition it sets is also
+    sent to its ``channel_ids``. An empty condition matches anything;
+    ``group_ids`` and ``site_ids`` match only an alert of an inventory host
+    in one of them. ``stop``: the rules after it are not looked at for an
+    alert it matched."""
+
+    id: str
+    name: str
+    enabled: bool
+    channel_ids: tuple[str, ...]
+    group_ids: tuple[int, ...] = ()
+    site_ids: tuple[int, ...] = ()
+    severities: tuple[str, ...] = ()
+    sources: tuple[str, ...] = ()
+    stop: bool = False
+
+    def needs_host(self) -> bool:
+        return bool(self.group_ids or self.site_ids)
+
+    def matches(self, alert: dict, host: dict | None) -> bool:
+        if self.severities and _severity_label(alert.get("severity")) not in self.severities:
+            return False
+        if self.sources and str(alert.get("alert_type") or "") not in self.sources:
+            return False
+        if self.group_ids and (host is None or _int_or_none(host.get("group_id")) not in self.group_ids):
+            return False
+        return not self.site_ids or (host is not None and _int_or_none(host.get("site_id")) in self.site_ids)
+
 
 @dataclass
 class ChannelRuntime:
@@ -183,6 +241,14 @@ class ChannelRuntime:
     last_error: str = ""
     last_delivery_at: str = ""
     last_failure_at: str = ""
+    # Storm control (``_claim_pass``): when this process started each send
+    # in the rate window (monotonic), whether notices are being held for a
+    # digest, the wake at the window's end, and the counts.
+    sent_at: deque = field(default_factory=deque)
+    storm: bool = False
+    window_timer: asyncio.TimerHandle | None = None
+    digests_sent: int = 0
+    folded: int = 0
     _stop_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
@@ -270,6 +336,12 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
         chat_channel=str(raw.get("chat_channel") or "").strip(),
         relay_url=str(raw.get("relay_url") or "").strip(),
         relay_token=str(raw.get("relay_token") or "").strip(),
+        title_template=str(raw.get("title_template") or "").strip()[:TITLE_TEMPLATE_MAX],
+        body_template=str(raw.get("body_template") or "").strip()[:BODY_TEMPLATE_MAX],
+        rate_limit_count=_coerce_int(raw.get("rate_limit_count"), 0, 0, RATE_LIMIT_MAX),
+        rate_limit_window_seconds=_coerce_int(
+            raw.get("rate_limit_window_seconds"), DEFAULT_RATE_WINDOW, RATE_WINDOW_MIN, RATE_WINDOW_MAX
+        ),
     )
 
     # Type-specific required fields. A channel that can't possibly deliver is
@@ -350,6 +422,10 @@ def channel_config_to_dict(cfg: ChannelConfig, *, redact_secrets: bool = True) -
         "chat_channel": cfg.chat_channel,
         "relay_url": cfg.relay_url,
         "relay_token": secret(cfg.relay_token),
+        "title_template": cfg.title_template,
+        "body_template": cfg.body_template,
+        "rate_limit_count": cfg.rate_limit_count,
+        "rate_limit_window_seconds": cfg.rate_limit_window_seconds,
     }
 
 
@@ -441,10 +517,230 @@ def parse_channel_ids(raw: Any) -> list[str]:
     return []
 
 
+def _int_or_none(value: Any) -> int | None:
+    try:
+        return None if value is None or isinstance(value, bool) else int(value)
+    except TypeError, ValueError:
+        return None
+
+
+# ── Notice templates ─────────────────────────────────────────────────────────
+
+# The variables a channel's title and text templates may name, as
+# ``{hostname}``: each is the alert's field of that name, except ``state``
+# (Raised, Resolved, Escalated, Unacknowledged, Incident) and ``summary``
+# (the built-in title).
+TEMPLATE_VARIABLES = (
+    "alert_id",
+    "alert_type",
+    "dedup_key",
+    "event",
+    "host_id",
+    "hostname",
+    "message",
+    "metric",
+    "previous_severity",
+    "severity",
+    "state",
+    "subject_name",
+    "summary",
+    "threshold",
+    "timestamp",
+    "value",
+)
+_TEMPLATE_VAR = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+# A value put into a template is cut to this many characters.
+_TEMPLATE_VALUE_MAX = 2000
+
+
+def template_problem(text: str) -> str:
+    """Why a template cannot be saved (it names a variable that is not one
+    of ``TEMPLATE_VARIABLES``), or ''."""
+    unknown = sorted({m.group(1) for m in _TEMPLATE_VAR.finditer(text or "")} - set(TEMPLATE_VARIABLES))
+    if unknown:
+        return f"Unknown template variable: {', '.join('{' + u + '}' for u in unknown)}. Known: {', '.join(TEMPLATE_VARIABLES)}."
+    return ""
+
+
+def _notice_state(alert: dict) -> str:
+    if is_recovery(alert):
+        return "Resolved"
+    if is_escalation(alert):
+        return "Escalated"
+    if is_policy_step(alert):
+        return "Unacknowledged"
+    if is_incident(alert):
+        return "Incident"
+    return "Raised"
+
+
+def render_template(text: str, alert: dict) -> str:
+    """``text`` with each ``{variable}`` of ``TEMPLATE_VARIABLES`` replaced
+    by the alert's value ('' when it has none); any other brace text is
+    left as it is. Plain substitution: no attribute or index lookups."""
+    values = {
+        **{name: alert.get(name) for name in TEMPLATE_VARIABLES},
+        "hostname": alert.get("hostname") or alert.get("subject_name") or "",
+        "severity": _severity_label(alert.get("severity")),
+        "state": _notice_state(alert),
+        "summary": alert_summary({k: v for k, v in alert.items() if k != "notice_title"}),
+    }
+
+    def one(match: re.Match) -> str:
+        name = match.group(1)
+        if name not in values:
+            return match.group(0)
+        value = values[name]
+        return "" if value is None else str(value)[:_TEMPLATE_VALUE_MAX]
+
+    return _TEMPLATE_VAR.sub(one, text or "")
+
+
+def templated_notice(cfg: ChannelConfig, alert: dict) -> dict:
+    """The notice ``alert`` as ``cfg`` sends it: with its title
+    (``notice_title``, one line) and text (``message``) from the channel's
+    templates when it has them. A digest keeps its own wording."""
+    if is_digest(alert) or not (cfg.title_template or cfg.body_template):
+        return alert
+    out = dict(alert)
+    if cfg.title_template:
+        title = " ".join(render_template(cfg.title_template, alert).split())
+        if title:
+            out["notice_title"] = title[:1024]
+    if cfg.body_template:
+        out["message"] = render_template(cfg.body_template, alert)[: BODY_TEMPLATE_MAX * 2]
+    return out
+
+
+# ── Routing rules ────────────────────────────────────────────────────────────
+
+_SOURCE_NAME = re.compile(r"^[a-z0-9_]{1,40}$")
+
+
+def _id_list(raw: Any) -> tuple[int, ...]:
+    if not isinstance(raw, list):
+        return ()
+    out: list[int] = []
+    for item in raw[:ROUTE_LIST_MAX]:
+        value = _int_or_none(item)
+        if value is not None and value > 0 and value not in out:
+            out.append(value)
+    return tuple(out)
+
+
+def route_problem(raw: Any, channel_ids: set[str]) -> str:
+    """Why a routing rule from the API cannot be saved, or ''."""
+    if not isinstance(raw, dict):
+        return "A routing rule must be an object."
+    channels = parse_channel_ids(raw.get("channel_ids"))
+    if not channels:
+        return "A routing rule needs at least one channel."
+    missing = [c for c in channels if c not in channel_ids]
+    if missing:
+        return f"Unknown channel: {', '.join(missing)}."
+    bad = [s for s in raw.get("severities") or [] if str(s).strip().lower() not in SUPPORTED_SEVERITIES]
+    if bad:
+        return f"severities must be of: {', '.join(SUPPORTED_SEVERITIES)}."
+    bad = [s for s in raw.get("sources") or [] if not _SOURCE_NAME.match(str(s).strip().lower())]
+    if bad:
+        return "A source is an alert type: lower-case letters, digits and _ (up to 40)."
+    for name in ("group_ids", "site_ids", "severities", "sources"):
+        value = raw.get(name)
+        if value is not None and not isinstance(value, list):
+            return f"{name} must be a list."
+        if isinstance(value, list) and len(value) > ROUTE_LIST_MAX:
+            return f"{name} has more than {ROUTE_LIST_MAX} entries."
+    if len(str(raw.get("name") or "")) > 200:
+        return "The name is longer than 200 characters."
+    return ""
+
+
+def sanitize_route(raw: Any, channel_ids: set[str] | None = None) -> RouteRule | None:
+    """A ``RouteRule`` from a stored or API dict; None when it has no id or
+    no channel (of ``channel_ids``, when given)."""
+    if not isinstance(raw, dict):
+        return None
+    route_id = str(raw.get("id") or "").strip()[:64]
+    channels = tuple(
+        dict.fromkeys(c for c in parse_channel_ids(raw.get("channel_ids")) if channel_ids is None or c in channel_ids)
+    )
+    if not route_id or not channels:
+        return None
+    severities = tuple(
+        dict.fromkeys(
+            s for s in (str(x).strip().lower() for x in raw.get("severities") or []) if s in SUPPORTED_SEVERITIES
+        )
+    )
+    sources = tuple(
+        dict.fromkeys(
+            s
+            for s in (str(x).strip().lower() for x in (raw.get("sources") or [])[:ROUTE_LIST_MAX])
+            if _SOURCE_NAME.match(s)
+        )
+    )
+    return RouteRule(
+        id=route_id,
+        name=str(raw.get("name") or "").strip()[:200] or route_id,
+        enabled=_coerce_bool(raw.get("enabled"), True),
+        channel_ids=channels,
+        group_ids=_id_list(raw.get("group_ids")),
+        site_ids=_id_list(raw.get("site_ids")),
+        severities=severities if isinstance(raw.get("severities"), list) else (),
+        sources=sources if isinstance(raw.get("sources"), list) else (),
+        stop=_coerce_bool(raw.get("stop"), False),
+    )
+
+
+def sanitize_routes(raw: Any, channel_ids: set[str] | None = None) -> list[RouteRule]:
+    """The stored list of routing rules, in order; invalid and repeated ids
+    skipped, at most ``ROUTES_MAX``."""
+    if not isinstance(raw, list):
+        return []
+    out: list[RouteRule] = []
+    seen: set[str] = set()
+    for entry in raw:
+        route = sanitize_route(entry, channel_ids)
+        if route is None or route.id in seen:
+            continue
+        seen.add(route.id)
+        out.append(route)
+        if len(out) >= ROUTES_MAX:
+            break
+    return out
+
+
+def route_to_dict(route: RouteRule) -> dict:
+    return {
+        "id": route.id,
+        "name": route.name,
+        "enabled": route.enabled,
+        "channel_ids": list(route.channel_ids),
+        "group_ids": list(route.group_ids),
+        "site_ids": list(route.site_ids),
+        "severities": list(route.severities),
+        "sources": list(route.sources),
+        "stop": route.stop,
+    }
+
+
+def routed_channel_ids(routes: list[RouteRule], alert: dict, host: dict | None) -> list[str]:
+    """The channels of the enabled ``routes`` that ``alert`` (of ``host``,
+    None for an alert of no inventory host) matches, in order, up to the
+    first matching rule with ``stop``."""
+    out: list[str] = []
+    for route in routes:
+        if not route.enabled or not route.matches(alert, host):
+            continue
+        out.extend(c for c in route.channel_ids if c not in out)
+        if route.stop:
+            break
+    return out
+
+
 # ── Formatters ───────────────────────────────────────────────────────────────
 
 
-def _severity_label(severity: str) -> str:
+def _severity_label(severity: Any) -> str:
     s = (severity or "warning").lower()
     return s if s in SUPPORTED_SEVERITIES else "warning"
 
@@ -479,6 +775,14 @@ def is_incident(alert: dict) -> bool:
     return alert.get("event") == "incident"
 
 
+def is_digest(alert: dict) -> bool:
+    """Whether the event is a channel's digest (``_send_digest``): the
+    notices its rate limit held, in one; it carries ``digest_count`` and
+    ``digest_items`` (the first ``DIGEST_LINES``: ``alert_id``, ``hostname``,
+    ``severity``, ``metric``, ``state``, ``message``)."""
+    return alert.get("event") == "digest"
+
+
 def policy_step_text(alert: dict) -> str:
     """``step 2, repeat 1, on call: Alex`` for a policy step's notice, else ''."""
     if not is_policy_step(alert):
@@ -492,7 +796,14 @@ def policy_step_text(alert: dict) -> str:
 
 
 def alert_summary(alert: dict) -> str:
-    """One-line human summary used as the notification title."""
+    """One-line human summary used as the notification title (the
+    channel's title template's, ``notice_title``, when it has one)."""
+    if alert.get("notice_title"):
+        return str(alert["notice_title"])
+    if is_digest(alert):
+        count = int(alert.get("digest_count") or 0)
+        sev = _severity_label(alert.get("severity", "warning")).upper()
+        return f"[Plexus][{sev} DIGEST] {count} notice{'s' if count != 1 else ''} held by the rate limit"
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
@@ -529,6 +840,9 @@ def format_pagerduty(alert: dict, cfg: ChannelConfig) -> dict:
         custom["threshold"] = alert.get("threshold")
     if alert.get("rule_id") is not None:
         custom["rule_id"] = alert.get("rule_id")
+    if is_digest(alert):
+        custom["digest_count"] = alert.get("digest_count")
+        custom["digest_items"] = alert.get("digest_items") or []
 
     payload: dict[str, Any] = {
         "routing_key": cfg.routing_key,
@@ -563,6 +877,8 @@ def format_webhook(alert: dict) -> dict:
             if is_policy_step(alert)
             else "monitoring.incident"
             if is_incident(alert)
+            else "monitoring.digest"
+            if is_digest(alert)
             else "monitoring.alert"
         ),
         "alert_id": alert.get("alert_id"),
@@ -600,12 +916,23 @@ def format_webhook(alert: dict) -> dict:
             if is_incident(alert)
             else {}
         ),
+        **(
+            {"digest_count": alert.get("digest_count"), "digest_items": alert.get("digest_items") or []}
+            if is_digest(alert)
+            else {}
+        ),
     }
 
 
 def alert_facts(alert: dict) -> list[tuple[str, str]]:
     """The label / value facts of an alert card (Teams, Slack, Webex)."""
     sev = _severity_label(alert.get("severity", "warning"))
+    if is_digest(alert):
+        return [
+            ("Severity", f"{sev.upper()} (highest held)"),
+            ("Notices", str(alert.get("digest_count") or 0)),
+            ("Time", str(alert.get("timestamp") or "")),
+        ]
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     facts = [("Host", str(host)), ("Severity", sev.upper()), ("Metric", str(alert.get("metric", "")))]
     if is_recovery(alert):
@@ -673,6 +1000,9 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     msg["From"] = cfg.mail_from
     msg["To"] = ", ".join(_parse_recipients(cfg.mail_to))
     msg["Date"] = formatdate(localtime=True)
+    if is_digest(alert):
+        msg.set_content(f"{alert.get('message', '')}\n\n-- Plexus Network Management Platform")
+        return msg
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     # An alert of no inventory host (a vendor site, a floor-plan site) has no id.
@@ -817,7 +1147,9 @@ async def _deliver_email(cfg: ChannelConfig, alert: dict) -> None:
 
 
 async def deliver(cfg: ChannelConfig, alert: dict) -> None:
-    """Format and send one alert through one channel. Raises on failure."""
+    """Format and send one alert through one channel (with the channel's
+    notice templates, ``templated_notice``). Raises on failure."""
+    alert = templated_notice(cfg, alert)
     if cfg.type in CHAT_TYPES:
         # Imported here: the ChatOps package imports the MCP tools.
         from netcontrol.chatops.notify import deliver_chat_alert
@@ -842,6 +1174,7 @@ async def deliver(cfg: ChannelConfig, alert: dict) -> None:
 _runtime_lock = asyncio.Lock()
 _channels: dict[str, ChannelRuntime] = {}
 _default_channel_ids: list[str] = []
+_routes: list[RouteRule] = []
 _started = False
 
 
@@ -907,22 +1240,174 @@ async def _channel_loop(rt: ChannelRuntime) -> None:
     try:
         while True:
             rt.wake.clear()
-            free = cfg.concurrency - sum(1 for t in rt.sending if not t.done())
-            if free > 0:
-                try:
-                    rows = await db.claim_notification_outbox(cfg.id, free, _OWNER, _CLAIM_LEASE_SECONDS)
-                    for row in rows:
-                        task = asyncio.create_task(_send_one(rt, row))
-                        rt.sending.add(task)
-                        task.add_done_callback(rt.sending.discard)
-                    rt.queue_depth = await db.count_notification_outbox(cfg.id)
-                except Exception as exc:  # noqa: BLE001 - the next pass tries again
-                    LOGGER.warning("notify channel %s: outbox not read: %s", cfg.id, type(exc).__name__)
+            try:
+                await _claim_pass(rt)
+            except Exception as exc:  # noqa: BLE001 - the next pass tries again
+                LOGGER.warning("notify channel %s: outbox not read: %s", cfg.id, type(exc).__name__)
             await _wait_for_work(rt)
     except asyncio.CancelledError:
         LOGGER.info("notify channel %s: stopping", cfg.id)
         await _stop_sending(rt)
         raise
+
+
+def _start_send(rt: ChannelRuntime, coro: Any) -> None:
+    task = asyncio.create_task(coro)
+    rt.sending.add(task)
+    task.add_done_callback(rt.sending.discard)
+
+
+def _rate_room(rt: ChannelRuntime, now: float) -> int | None:
+    """How many more notices the channel's rate limit lets this process
+    start now (None: no limit), after forgetting the sends older than the
+    window."""
+    cfg = rt.config
+    if cfg.rate_limit_count <= 0:
+        return None
+    while rt.sent_at and rt.sent_at[0] <= now - cfg.rate_limit_window_seconds:
+        rt.sent_at.popleft()
+    return cfg.rate_limit_count - len(rt.sent_at)
+
+
+def _wake_at_window_end(rt: ChannelRuntime, now: float) -> None:
+    """Wake the sender when the oldest send in the window leaves it."""
+    if not rt.sent_at:
+        return
+    delay = max(0.0, rt.sent_at[0] + rt.config.rate_limit_window_seconds - now) + 0.05
+    if rt.window_timer is not None:
+        rt.window_timer.cancel()
+    rt.window_timer = asyncio.get_running_loop().call_later(delay, rt.wake.set)
+
+
+async def _claim_pass(rt: ChannelRuntime) -> None:
+    """Claim and start sending the channel's due notices, as many as its
+    free sends allow. With a rate limit: once it has started
+    ``rate_limit_count`` notices in the window, the rest wait (a storm);
+    when the window lets one more go, the waiting ones go as one digest
+    (``_send_digest``) and the limit counts it as one notice."""
+    cfg = rt.config
+    db = _db()
+    active = sum(1 for t in rt.sending if not t.done())
+    free = cfg.concurrency - active
+    now = time.monotonic()
+    room = _rate_room(rt, now)
+    if room is not None and room <= 0:
+        rt.queue_depth = await db.count_notification_outbox(cfg.id)
+        if rt.queue_depth > active:
+            rt.storm = True
+        _wake_at_window_end(rt, now)
+        return
+    if room is not None and rt.storm and free > 0:
+        rows = await db.claim_notification_outbox(cfg.id, DIGEST_MAX_NOTICES, _OWNER, _CLAIM_LEASE_SECONDS)
+        rt.queue_depth = await db.count_notification_outbox(cfg.id)
+        if len(rows) > 1:
+            rt.sent_at.append(now)
+            _start_send(rt, _send_digest(rt, rows))
+        elif rows:
+            rt.sent_at.append(now)
+            _start_send(rt, _send_one(rt, rows[0]))
+        # Held notices still waiting (a retry's backoff) keep the storm on.
+        rt.storm = bool(rows) and rt.queue_depth > len(rows)
+        return
+    elif room is not None:
+        free = min(free, room)
+    if free > 0:
+        rows = await db.claim_notification_outbox(cfg.id, free, _OWNER, _CLAIM_LEASE_SECONDS)
+        for row in rows:
+            if room is not None:
+                rt.sent_at.append(now)
+            _start_send(rt, _send_one(rt, row))
+    rt.queue_depth = await db.count_notification_outbox(cfg.id)
+
+
+def build_digest(cfg: ChannelConfig, alerts: list[dict]) -> dict:
+    """The digest notice of the held ``alerts`` (``is_digest``): the
+    highest severity among them, how many, and one line for each of the
+    first ``DIGEST_LINES``."""
+    severity = max((_severity_label(a.get("severity")) for a in alerts), key=lambda s: _SEVERITY_ORDER[s])
+    items = []
+    lines = []
+    for alert in alerts[:DIGEST_LINES]:
+        host = alert.get("hostname") or alert.get("subject_name") or f"host {alert.get('host_id', '?')}"
+        state = _notice_state(alert)
+        sev = _severity_label(alert.get("severity"))
+        message = str(alert.get("message") or "")[:300]
+        items.append(
+            {
+                "alert_id": alert.get("alert_id"),
+                "hostname": host,
+                "severity": sev,
+                "metric": alert.get("metric", ""),
+                "state": state,
+                "message": message,
+            }
+        )
+        lines.append(f"- {sev.upper()} {state}: {host}: {alert.get('metric', '')}: {message}")
+    more = len(alerts) - len(items)
+    if more > 0:
+        lines.append(f"... and {more} more")
+    window = cfg.rate_limit_window_seconds
+    head = (
+        f"{len(alerts)} notices arrived while this channel was at its limit of "
+        f"{cfg.rate_limit_count} in {window} seconds:"
+    )
+    return {
+        "event": "digest",
+        "alert_id": None,
+        "host_id": None,
+        "hostname": "",
+        "severity": severity,
+        "metric": "digest",
+        "alert_type": "digest",
+        "message": "\n".join([head, *lines]),
+        "value": None,
+        "threshold": None,
+        "rule_id": None,
+        "dedup_key": f"plexus:digest:{cfg.id}",
+        "digest_count": len(alerts),
+        "digest_items": items,
+        "timestamp": _utc_now_iso(),
+    }
+
+
+async def _send_digest(rt: ChannelRuntime, rows: list[dict]) -> None:
+    """Send the claimed ``rows`` as one digest. Sent: each row is removed
+    and kept on its alert's timeline as sent in the digest. Failed: every
+    row waits for a retry after the backoff (the next pass sends a digest
+    again), or, past ``max_retries``, is given up on."""
+    cfg = rt.config
+    alerts = [_payload(r) for r in rows]
+    digest = build_digest(cfg, [a for a in alerts if a])
+    attempt = max(int(r.get("attempts") or 0) for r in rows) + 1
+    try:
+        await deliver(cfg, digest)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        rt.delivery_failures += 1
+        rt.last_error = _error_text(cfg, exc)
+        rt.last_failure_at = _utc_now_iso()
+        if attempt > cfg.max_retries:
+            LOGGER.warning("notify channel %s: giving up on a digest of %d: %s", cfg.id, len(rows), rt.last_error)
+            for row, alert in zip(rows, alerts, strict=True):
+                await _finish(rt, int(row["id"]), (alert, False, attempt, f"Digest: {rt.last_error}"))
+            return
+        delay = min(cfg.backoff_cap, cfg.backoff_base * (2 ** (attempt - 1)))
+        for row in rows:
+            try:
+                await _db().retry_notification_outbox(int(row["id"]), attempt, delay, rt.last_error)
+            except Exception as db_exc:  # noqa: BLE001 - the lease frees the row later
+                LOGGER.warning("notify channel %s: retry not stored: %s", cfg.id, type(db_exc).__name__)
+        rt.storm = True
+        asyncio.get_running_loop().call_later(delay + 0.05, rt.wake.set)
+        return
+    rt.delivered += 1
+    rt.digests_sent += 1
+    rt.folded += len(rows)
+    rt.last_delivery_at = _utc_now_iso()
+    note = f"In a digest of {len(rows)} notices"
+    for row, alert in zip(rows, alerts, strict=True):
+        await _finish(rt, int(row["id"]), (alert, True, attempt, note) if alert else None)
 
 
 async def _wait_for_work(rt: ChannelRuntime) -> None:
@@ -939,6 +1424,8 @@ async def _stop_sending(rt: ChannelRuntime) -> None:
     """End the channel's sends, let a sent row's removal finish, then free
     every row this process still holds for the channel: the next sender
     (this process after an edit, another after a restart) sends each once."""
+    if rt.window_timer is not None:
+        rt.window_timer.cancel()
     sending = list(rt.sending)
     for task in sending:
         task.cancel()
@@ -1072,16 +1559,18 @@ async def on_alert_created(alert: dict) -> None:
     drops its lowest-severity oldest notice, kept on that alert's timeline).
     Never raises - alert inserts must not break.
 
-    Channel resolution:
-      - ``alert["channel_ids"]`` (the rule's assignment, if any) wins.
-      - Otherwise the global default channel set is used (built-in thresholds,
-        baseline deviations, route churn -- alerts with no rule).
+    Channel resolution (``target_channel_ids``):
+      - ``alert["channel_ids"]`` (the alert rule's assignment, an escalation
+        policy step's channels), else a syslog or trap alert's rule's
+        channels (``syslog_rules.rule_channel_ids``);
+      - plus the channels of every routing rule the alert matches (not for
+        a policy step, which names its own);
+      - when neither names one, the global default channel set (built-in
+        thresholds, baseline deviations, route churn -- alerts with no rule).
     """
     try:
-        targets = parse_channel_ids(alert.get("channel_ids"))
+        targets = await target_channel_ids(alert)
         async with _runtime_lock:
-            if not targets:
-                targets = list(_default_channel_ids)
             # Resolve to runtimes, de-duplicating ids.
             seen: set[str] = set()
             runtimes: list[ChannelRuntime] = []
@@ -1112,6 +1601,37 @@ async def on_alert_created(alert: dict) -> None:
         await _record_drops(dropped, DROP_QUEUE_FULL)
     except Exception as exc:  # pragma: no cover - defensive
         LOGGER.warning("notify: on_alert_created failed: %s", type(exc).__name__)
+
+
+async def _event_rule_channel_ids(alert: dict) -> list[str]:
+    """The channels a syslog or trap alert's rule names (none for another alert)."""
+    if str(alert.get("alert_type") or "") not in ("syslog", "trap"):
+        return []
+    # Imported here: the syslog engine imports the database facade.
+    from netcontrol import syslog_rules
+
+    return await syslog_rules.rule_channel_ids(str(alert.get("metric") or ""))
+
+
+async def _alert_host(alert: dict) -> dict | None:
+    host_id = _int_or_none(alert.get("host_id"))
+    if host_id is None:
+        return None
+    hosts = await _db().get_hosts_by_ids([host_id])
+    return hosts[0] if hosts else None
+
+
+async def target_channel_ids(alert: dict) -> list[str]:
+    """The channel ids a notice goes to, before each channel's floor (see
+    ``on_alert_created``)."""
+    targets = parse_channel_ids(alert.get("channel_ids"))
+    if not targets and not is_policy_step(alert):
+        targets = await _event_rule_channel_ids(alert)
+    routes = [] if is_policy_step(alert) else [r for r in _routes if r.enabled]
+    if routes:
+        host = await _alert_host(alert) if any(r.needs_host() for r in routes) else None
+        targets = [*targets, *(c for c in routed_channel_ids(routes, alert, host) if c not in targets)]
+    return targets or list(_default_channel_ids)
 
 
 async def on_alert_resolved(alert: dict) -> None:
@@ -1154,24 +1674,35 @@ def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:
         "chat_channel",
         "relay_url",
         "relay_token",
+        "title_template",
+        "body_template",
+        "rate_limit_count",
+        "rate_limit_window_seconds",
     ):
         if getattr(old, fname) != getattr(new, fname):
             return True
     return False
 
 
-async def apply_channels(configs: list[ChannelConfig], default_channel_ids: list[str] | None = None) -> None:
+async def apply_channels(
+    configs: list[ChannelConfig],
+    default_channel_ids: list[str] | None = None,
+    routes: list[RouteRule] | None = None,
+) -> None:
     """Reconcile the running channel set against a new desired config list.
 
     New channels get a sender task; removed/changed channels are stopped
     (changed ones are recreated). A changed channel keeps its stored
     notices; a removed channel's are dropped and kept on their alerts'
-    timelines. The default-channel-id list is updated too.
+    timelines. The default-channel-id list and the routing rules (when
+    given) are updated too.
     """
-    global _default_channel_ids
+    global _default_channel_ids, _routes
     async with _runtime_lock:
         if default_channel_ids is not None:
             _default_channel_ids = [str(c).strip() for c in default_channel_ids if str(c).strip()]
+        if routes is not None:
+            _routes = list(routes)
         desired = {c.id: c for c in configs}
         to_remove = [
             cid for cid, rt in _channels.items() if cid not in desired or _config_changed(rt.config, desired[cid])
@@ -1201,10 +1732,14 @@ async def apply_channels(configs: list[ChannelConfig], default_channel_ids: list
     await _record_drops(dropped, DROP_CHANNEL_REMOVED, removed)
 
 
-async def start_dispatcher(configs: list[ChannelConfig], default_channel_ids: list[str] | None = None) -> None:
+async def start_dispatcher(
+    configs: list[ChannelConfig],
+    default_channel_ids: list[str] | None = None,
+    routes: list[RouteRule] | None = None,
+) -> None:
     """Lifespan entry point. Idempotent."""
     global _started
-    await apply_channels(configs, default_channel_ids or [])
+    await apply_channels(configs, default_channel_ids or [], routes or [])
     _started = True
 
 
@@ -1245,6 +1780,9 @@ def get_stats() -> list[dict]:
                 "delivery_failures": rt.delivery_failures,
                 "dropped_queue_full": rt.dropped_queue_full,
                 "dropped_below_severity": rt.dropped_below_severity,
+                "rate_limited": rt.storm,
+                "digests_sent": rt.digests_sent,
+                "folded": rt.folded,
                 "last_error": rt.last_error,
                 "last_delivery_at": rt.last_delivery_at,
                 "last_failure_at": rt.last_failure_at,

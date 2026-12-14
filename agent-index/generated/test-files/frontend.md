@@ -363,6 +363,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `eventReceivers.test.ts`
 - `gitSources.test.ts`
 - `ldapSettings.test.tsx`
+- `notificationRoutes.test.ts`: Settings > Notifications, Routing rules: the pure helpers.
 - `oidcSettings.test.tsx`
 - `samlSettings.test.tsx`
 - `validationRules.test.ts`

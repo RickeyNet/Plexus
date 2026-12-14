@@ -6,7 +6,7 @@ Built-in FastAPI routes: method, full path, handler (router variable when not `r
 
 | File | Area | KB |
 |------|------|----|
-| [admin-and-auth-1.md](admin-and-auth-1.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 1 of 2) | 14.7 |
+| [admin-and-auth-1.md](admin-and-auth-1.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 1 of 2) | 14.8 |
 | [admin-and-auth-2.md](admin-and-auth-2.md) | Sign-in, users, admin, audit, credentials, secret variables, API and MCP tokens, billing (part 2 of 2) | 1.8 |
 | [config-and-jobs-1.md](config-and-jobs-1.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 1 of 2) | 14.6 |
 | [config-and-jobs-2.md](config-and-jobs-2.md) | Jobs, playbooks, templates, config backups and drift, deployments, upgrades, maintenance windows (part 2 of 2) | 6.0 |

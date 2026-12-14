@@ -110,9 +110,9 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 
 | Question | Tests |
 |---|---|
-| Host rollups, alerts, and retention | `tests/test_sla_evaluation.py`; `tests/test_metrics_set_based_queries.py`, `tests/test_poll_staleness.py` for host uptime; `tests/test_monitoring.py` for host/interface transitions. |
-| Topology state, uptime, retention, and alerting | `tests/test_topology_availability.py`; `tests/test_source_status_read.py` for status-only ingestion. |
-| Notification selection or delivery | `tests/test_notification_channels.py` (severity, channel selection, outbox, retry). |
+| Host rollups, alerts, retention | `tests/test_sla_evaluation.py`; host uptime: `tests/test_metrics_set_based_queries.py`, `tests/test_poll_staleness.py`; transitions: `tests/test_monitoring.py` |
+| Topology state, uptime, retention, alerting | `tests/test_topology_availability.py`; status-only: `tests/test_source_status_read.py` |
+| Notification routing, delivery | `tests/test_notification_channels.py` |
 
 ## Retention: raw vs rollups
 
@@ -179,13 +179,14 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 
 - Window `silence_alerts` suppresses while open; `exclude_from_sla` spans: `host_state_history`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
+- Notice routing `target_channel_ids`; rate limit, digest `_claim_pass`; syslog/trap scope `Rule.covers`.
 - A NEW alert joins its incident before its notice; pass `root_host_id` when the down host it is behind is known. An opening alert sends `event: incident` instead of its own notice.
 - A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
 - Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
 - The notification hook fires only on a NEW alert row (dedup bumps, reopens within cooldown never notify), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`, on the timeline); never UPDATE `severity` directly.
 - A value the poll did not read raises and resolves nothing: rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
 - The rule API (`_validate_alert_rule_fields`) refuses a `metric` `_is_rule_metric` does not know, and a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES` (400 naming the field).
-- An interface counter the poll did not read is None in `if_details`, never 0: it gives no rate and the stored counter stays (`store_interface_ts_from_poll` skips the row). `interface_stats.counter_source` (`poll`, `topology_hc`, `topology_32`) names who read the counters; `upsert_interface_stats_batch` starts a new baseline when it changes, the poll rates only against its own rows, and topology discovery leaves a poll row under an hour old (`_topology_stat_rows`). Stored `polled_at` is the read time.
+- An interface counter the poll did not read is None in `if_details`, never 0: it gives no rate and the stored counter stays (`store_interface_ts_from_poll` skips the row). `interface_stats.counter_source` (`poll`, `topology_hc`, `topology_32`) names who read the counters; `upsert_interface_stats_batch` starts a new baseline when it changes, the poll rates only its own rows; topology discovery leaves a poll row under an hour old (`_topology_stat_rows`). Stored `polled_at` is the read time.
 - Rule streaks (`_RULE_STREAKS`), CLI cadence: in memory; holds: `alert_rule_holds`; site/tag/type scope: `scope_host_ids`.
 - Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller are never polled centrally: not "down", never `not_polled`.
 - A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.

@@ -129,7 +129,9 @@ export function alertTimeline(
             ? 'Incident notice'
             : 'Notice';
     if (n.ok) {
-      push(n.sent_at, resolved ? 'recovery' : 'notified', `${notice === 'Notice' ? 'Notified' : `${notice} sent`} on ${channelText(n)}`);
+      // A note on a sent notice: "In a digest of 12 notices" (the channel's rate limit).
+      const note = n.error ? ` (${n.error.charAt(0).toLowerCase()}${n.error.slice(1)})` : '';
+      push(n.sent_at, resolved ? 'recovery' : 'notified', `${notice === 'Notice' ? 'Notified' : `${notice} sent`} on ${channelText(n)}${note}`);
     } else if (n.attempts === 0) {
       // Never tried: dropped from the channel's outbox (a full queue, a removed channel).
       const why = n.error.replace(/^Dropped: /, '');

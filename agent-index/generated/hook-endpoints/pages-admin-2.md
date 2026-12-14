@@ -35,12 +35,13 @@ Modules imported mostly by `pages-admin` files (part 2 of 3). Each exported `src
 - `useUpdateSiemSink`: `PUT /api/admin/siem-sinks/{id}` → `netcontrol/routes/admin.py:admin_update_siem_sink` · used by `pages/Settings/SiemTab.tsx`
 - `useDeleteSiemSink`: `DELETE /api/admin/siem-sinks/{id}` → `netcontrol/routes/admin.py:admin_delete_siem_sink` · used by `pages/Settings/SiemTab.tsx`
 - `useTestSiemSink`: `POST /api/admin/siem-sinks/{id}/test` → `netcontrol/routes/admin.py:admin_test_siem_sink` · used by `pages/Settings/SiemTab.tsx`
-- `useNotificationChannels`: `GET /api/admin/notification-channels` → `netcontrol/routes/admin.py:admin_list_notification_channels` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Monitoring/RulesTab.tsx`, `pages/Settings/NotificationsTab.tsx`
+- `useNotificationChannels`: `GET /api/admin/notification-channels` → `netcontrol/routes/admin.py:admin_list_notification_channels` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Monitoring/RuleSettingsFields.tsx`, `pages/Monitoring/RulesTab.tsx` (+1)
 - `useCreateNotificationChannel`: `POST /api/admin/notification-channels` → `netcontrol/routes/admin.py:admin_create_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useUpdateNotificationChannel`: `PUT /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_update_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useDeleteNotificationChannel`: `DELETE /api/admin/notification-channels/{id}` → `netcontrol/routes/admin.py:admin_delete_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useTestNotificationChannel`: `POST /api/admin/notification-channels/{id}/test` → `netcontrol/routes/admin.py:admin_test_notification_channel` · used by `pages/Settings/NotificationsTab.tsx`
 - `useSetNotificationDefaults`: `PUT /api/admin/notification-channels-defaults` → `netcontrol/routes/admin.py:admin_set_notification_defaults` · used by `pages/Settings/NotificationsTab.tsx`
+- `useSetNotificationRoutes`: `PUT /api/admin/notification-routes` → `netcontrol/routes/admin.py:admin_set_notification_routes` · used by `pages/Settings/NotificationRoutesSection.tsx`
 - `usePublicUrl`: `GET /api/admin/public-url` → `netcontrol/routes/admin.py:admin_get_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
 - `useUpdatePublicUrl`: `PUT /api/admin/public-url` → `netcontrol/routes/admin.py:admin_set_public_url` · used by `pages/Settings/PublicUrlSection.tsx`
 - `useUpdateFeatureVisibility`: `PUT /api/admin/feature-visibility` → `netcontrol/routes/admin.py:admin_update_feature_visibility` · used by `pages/Settings/FeaturesTab.tsx`
@@ -82,18 +83,3 @@ Modules imported mostly by `pages-admin` files (part 2 of 3). Each exported `src
 - `useObjectScopeModels`: `GET /api/admin/object-scope/models` → `netcontrol/routes/scope_rules.py:list_object_scope_models` · used by `pages/Settings/ScopeRulesEditor.tsx`
 - `useAccessGroupScopeRules`: `GET /api/admin/access-groups/{groupId}/scope-rules` → `netcontrol/routes/scope_rules.py:get_access_group_scope_rules` · used by `pages/Settings/AccessGroupModal.tsx`
 - `useSaveAccessGroupScopeRules`: `PUT /api/admin/access-groups/{groupId}/scope-rules` → `netcontrol/routes/scope_rules.py:put_access_group_scope_rules` · used by `pages/Settings/AccessGroupModal.tsx`
-
-## netcontrol/static/frontend/src/api/sync.ts
-
-- `useSyncCatalog`: `GET /api/sync/catalog` → `netcontrol/routes/sync.py:get_catalog` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`
-- `useSyncConnections`: `GET /api/sync/connections` → `netcontrol/routes/sync.py:list_connections` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`, `pages/Sync/JobsTab.tsx`
-- `useSyncJobs`: `GET /api/sync/jobs` → `netcontrol/routes/sync.py:list_jobs` · used by `pages/Sync/JobsTab.tsx`, `pages/Sync/RunDetailModal.tsx`, `pages/Sync/RunsTab.tsx`
-- `useSyncRuns`: `GET /api/sync/runs` → `netcontrol/routes/sync.py:list_runs` · used by `pages/Sync/RunsTab.tsx`
-- `useSyncRun`: `GET /api/sync/runs/{id}` → `netcontrol/routes/sync.py:get_run` · used by `pages/Sync/RunDetailModal.tsx`
-- `useSyncRunEntries`: `GET /api/sync/runs/{id}/entries` → `netcontrol/routes/sync.py:list_run_entries` · used by `pages/Sync/RunDetailModal.tsx`
-- `useSaveSyncConnection`: `POST /api/sync/connections` → `netcontrol/routes/sync.py:create_connection`; `PUT /api/sync/connections/{id}` → `netcontrol/routes/sync.py:update_connection` · used by `pages/Sync/ConnectionsTab.tsx`
-- `useDeleteSyncConnection`: `DELETE /api/sync/connections/{id}` → `netcontrol/routes/sync.py:delete_connection` · used by `pages/Sync/ConnectionsTab.tsx`
-- `useTestSyncConnection`: `POST /api/sync/connections/{id}/test` → `netcontrol/routes/sync.py:test_connection` · used by `pages/Sync/ConnectionsTab.tsx`
-- `useSaveSyncJob`: `POST /api/sync/jobs` → `netcontrol/routes/sync.py:create_job`; `PUT /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:update_job` · used by `pages/Sync/JobModal.tsx`
-- `useDeleteSyncJob`: `DELETE /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:delete_job` · used by `pages/Sync/JobsTab.tsx`
-- `useRunSyncJob`: `POST /api/sync/jobs/{id}/run` → `netcontrol/routes/sync.py:run_job` · used by `pages/Sync/JobsTab.tsx`

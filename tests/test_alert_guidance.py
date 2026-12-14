@@ -23,6 +23,8 @@ _TYPE_RE = re.compile(
 _NOT_ALERT_TYPES = {
     # The notification channel test message (notification_channels.py): sent, never stored.
     "test",
+    # A channel's rate-limit digest (notification_channels.build_digest): sent, never stored.
+    "digest",
 }
 
 

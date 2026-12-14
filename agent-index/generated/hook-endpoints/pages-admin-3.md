@@ -4,6 +4,25 @@
 
 Modules imported mostly by `pages-admin` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/sync.ts
+
+- `useSyncCatalog`: `GET /api/sync/catalog` → `netcontrol/routes/sync.py:get_catalog` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`
+- `useSyncConnections`: `GET /api/sync/connections` → `netcontrol/routes/sync.py:list_connections` · used by `pages/Sync/ConnectionsTab.tsx`, `pages/Sync/JobModal.tsx`, `pages/Sync/JobsTab.tsx`
+- `useSyncJobs`: `GET /api/sync/jobs` → `netcontrol/routes/sync.py:list_jobs` · used by `pages/Sync/JobsTab.tsx`, `pages/Sync/RunDetailModal.tsx`, `pages/Sync/RunsTab.tsx`
+- `useSyncRuns`: `GET /api/sync/runs` → `netcontrol/routes/sync.py:list_runs` · used by `pages/Sync/RunsTab.tsx`
+- `useSyncRun`: `GET /api/sync/runs/{id}` → `netcontrol/routes/sync.py:get_run` · used by `pages/Sync/RunDetailModal.tsx`
+- `useSyncRunEntries`: `GET /api/sync/runs/{id}/entries` → `netcontrol/routes/sync.py:list_run_entries` · used by `pages/Sync/RunDetailModal.tsx`
+- `useSaveSyncConnection`: `POST /api/sync/connections` → `netcontrol/routes/sync.py:create_connection`; `PUT /api/sync/connections/{id}` → `netcontrol/routes/sync.py:update_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useDeleteSyncConnection`: `DELETE /api/sync/connections/{id}` → `netcontrol/routes/sync.py:delete_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useTestSyncConnection`: `POST /api/sync/connections/{id}/test` → `netcontrol/routes/sync.py:test_connection` · used by `pages/Sync/ConnectionsTab.tsx`
+- `useSaveSyncJob`: `POST /api/sync/jobs` → `netcontrol/routes/sync.py:create_job`; `PUT /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:update_job` · used by `pages/Sync/JobModal.tsx`
+- `useDeleteSyncJob`: `DELETE /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:delete_job` · used by `pages/Sync/JobsTab.tsx`
+- `useRunSyncJob`: `POST /api/sync/jobs/{id}/run` → `netcontrol/routes/sync.py:run_job` · used by `pages/Sync/JobsTab.tsx`
+
+## netcontrol/static/frontend/src/api/systemHealth.ts
+
+- `useSystemHealth`: `GET /api/admin/system-health` → `netcontrol/routes/admin.py:admin_system_health` · used by `pages/Settings/SystemHealthSection.tsx`
+
 ## netcontrol/static/frontend/src/api/validationRules.ts
 
 - `useValidationRules`: `GET /api/validation-rules` → `netcontrol/routes/validation_rules.py:list_rules` · used by `pages/Settings/ValidationRulesTab.tsx`

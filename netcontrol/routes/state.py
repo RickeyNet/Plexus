@@ -919,6 +919,9 @@ SIEM_SINKS: list = []
 # are the channels used for alerts not tied to a user rule.
 NOTIFICATION_CHANNELS: list = []
 NOTIFICATION_DEFAULT_CHANNEL_IDS: list[str] = []
+# Notification routing rules (notification_channels.RouteRule, in order):
+# an alert that matches one also goes to its channels.
+NOTIFICATION_ROUTES: list = []
 FEATURE_VISIBILITY_HIDDEN: list[str] = list(DEFAULT_HIDDEN_FEATURES)
 
 CLOUD_FLOW_SYNC_DEFAULTS = {

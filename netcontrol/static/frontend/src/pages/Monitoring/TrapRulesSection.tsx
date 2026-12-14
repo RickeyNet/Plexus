@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
 import { SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -22,10 +23,18 @@ import {
   type TrapConditionOp,
 } from '@/api/syslogRules';
 import { useOpenAlertCountsByRule } from '@/api/monitoring';
+import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY } from './helpers';
 import { RuleAlertCount } from './RuleAlertCount';
-import { RuleNameField, RuleSeverityField, RuleThresholdFields } from './RuleSettingsFields';
+import {
+  BuiltinRoutingModal,
+  RuleNameField,
+  RuleRoutingFields,
+  RuleScopeNote,
+  RuleSeverityField,
+  RuleThresholdFields,
+} from './RuleSettingsFields';
 import {
   autoResolveLabel,
   conditionLabel,
@@ -55,8 +64,12 @@ export function TrapRulesSection() {
     deleteCustom: useDeleteTrapRule(),
     what: 'trap rule',
   });
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<SyslogRule | null>(null);
+  const [scoping, setScoping] = useState<SyslogRule | null>(null);
+  const patchBuiltin = usePatchBuiltinTrapRule();
 
   return (
     <div>
@@ -66,7 +79,7 @@ export function TrapRulesSection() {
           its SNMPv3 user). Their alerts have metric <code>trap_&lt;rule&gt;</code>, apart from the syslog and polled
           alerts. A Cisco <code>clogMessageGenerated</code> trap goes through the syslog rules.
         </span>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Trap Rule</button>
+        {canWrite && <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Trap Rule</button>}
       </div>
       {rules.error && !rules.data ? <QueryError what="trap rules" query={rules} /> : rules.isPending && <LoadingState />}
       {rules.data && (rules.data.length === 0 ? (
@@ -97,6 +110,7 @@ export function TrapRulesSection() {
                     {r.families.length > 0 && (
                       <div className="text-muted" style={{ fontSize: '0.8em' }}>{r.families.join(', ')}</div>
                     )}
+                    <RuleScopeNote rule={r} />
                   </td>
                   <td style={{ fontSize: '0.82em', maxWidth: '28rem', overflowWrap: 'anywhere' }}>
                     {r.builtin ? (
@@ -125,7 +139,7 @@ export function TrapRulesSection() {
                       className="form-select"
                       style={{ width: 'auto', minWidth: '7rem' }}
                       value={r.severity}
-                      disabled={busy}
+                      disabled={busy || !canWrite}
                       onChange={(e) => void change(r, { severity: e.target.value as SyslogSeverity })}
                     >
                       {SYSLOG_SEVERITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -135,11 +149,16 @@ export function TrapRulesSection() {
                   <td style={{ whiteSpace: 'nowrap' }}>{autoResolveLabel(r.auto_resolve_minutes)}</td>
                   <td>
                     <div style={{ display: 'flex', gap: '0.4rem', justifyContent: 'flex-end' }}>
-                      {!r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>}
-                      <BusyButton className="btn btn-sm btn-secondary" busy={busy} onClick={() => void change(r, { enabled: !r.enabled })}>
-                        {r.enabled ? 'Disable' : 'Enable'}
-                      </BusyButton>
-                      {!r.builtin && <DeleteButton busy={deleting.isPending(r.key)} onClick={() => void remove(r)} />}
+                      {canWrite && (
+                        <>
+                          {!r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>}
+                          {r.builtin && <button className="btn btn-sm btn-secondary" onClick={() => setScoping(r)}>Scope</button>}
+                          <BusyButton className="btn btn-sm btn-secondary" busy={busy} onClick={() => void change(r, { enabled: !r.enabled })}>
+                            {r.enabled ? 'Disable' : 'Enable'}
+                          </BusyButton>
+                          {!r.builtin && <DeleteButton busy={deleting.isPending(r.key)} onClick={() => void remove(r)} />}
+                        </>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -150,6 +169,11 @@ export function TrapRulesSection() {
       ))}
 
       <TrapRuleModal rule={editing} isCreate={creating} onClose={() => { setEditing(null); setCreating(false); }} />
+      <BuiltinRoutingModal
+        rule={scoping}
+        onClose={() => setScoping(null)}
+        onSave={(r, data) => patchBuiltin.mutateAsync({ key: r.key, data })}
+      />
     </div>
   );
 }
@@ -289,6 +313,7 @@ function TrapRuleModal({ rule, isCreate, onClose }: { rule: SyslogRule | null; i
         )}
         <RuleSeverityField formId={formId} value={form.severity} onChange={patch} />
         <RuleThresholdFields formId={formId} form={form} onChange={patch} />
+        <RuleRoutingFields formId={formId} form={form} onChange={patch} />
 
         <div className="form-group" style={{ marginTop: '1rem' }}>
           <label className="form-label" htmlFor={`${formId}-oid`}>Test against a trap: its OID</label>

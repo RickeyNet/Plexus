@@ -1416,9 +1416,11 @@ async def _load_persisted_security_settings():
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = [
             str(c).strip() for c in (notify_raw.get("default_channel_ids") or []) if str(c).strip() in valid_ids
         ]
+        state.NOTIFICATION_ROUTES = notification_channels.sanitize_routes(notify_raw.get("routes"), valid_ids)
     else:
         state.NOTIFICATION_CHANNELS = []
         state.NOTIFICATION_DEFAULT_CHANNEL_IDS = []
+        state.NOTIFICATION_ROUTES = []
     cloud_flow_sync = await db.get_auth_setting("cloud_flow_sync")
     state.CLOUD_FLOW_SYNC_CONFIG = _sanitize_cloud_flow_sync_config(cloud_flow_sync)
     cloud_flow_sync_status = await db.get_auth_setting("cloud_flow_sync_status")
@@ -2151,7 +2153,7 @@ async def lifespan(app: FastAPI):
     # recovery of those with a subject, out to them.
     try:
         await notification_channels.start_dispatcher(
-            state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS
+            state.NOTIFICATION_CHANNELS, state.NOTIFICATION_DEFAULT_CHANNEL_IDS, state.NOTIFICATION_ROUTES
         )
         db.set_alert_created_hook(notification_channels.on_alert_created)
         db.set_alert_resolved_hook(notification_channels.on_alert_resolved)

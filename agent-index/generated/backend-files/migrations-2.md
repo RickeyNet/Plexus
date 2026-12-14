@@ -60,3 +60,4 @@
 - `0204_escalation_policies.py`: Migration 0204: escalation policies, on-call rotations and the steps each alert reached (netcontrol/escalation_policies.py).
 - `0205_alert_lifecycle.py`: Migration 0205: the alert lifecycle - open, acknowledged and resolved as distinct states, an owner, an acknowledgement that expires, and no…
 - `0206_monitoring_incidents.py`: Migration 0206: one incident for one event.
+- `0207_event_rule_scope_channels.py`: Migration 0207: syslog and trap rules take a scope and channels.

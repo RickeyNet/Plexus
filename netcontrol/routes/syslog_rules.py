@@ -10,9 +10,13 @@ the custom rules (full create, update, delete), and a test endpoint that
 shows what a sample message would do. Rule logic and the engine live in
 ``netcontrol.syslog_rules``; see ``docs/syslog-rules.md``.
 
-Object scope: the rules apply to every host and hold no host data. A
-caller limited to selected inventory groups reads them but cannot change
-them (like a global alert rule). The trap rule test reads a stored trap
+Each rule (built-in or custom) may take a scope, one host (``host_id``)
+or one inventory group (``group_id``), and the notification channels its
+alerts go to (``channel_ids``); without a scope it applies to every host.
+
+Object scope: the rules hold no host data beyond those ids. A caller
+limited to selected inventory groups reads them but cannot change them
+(like a global alert rule). The trap rule test reads a stored trap
 only of a host the caller can read. The activity analysis (``/activity``,
 ``netcontrol.syslog_activity``) reads host messages: such a caller gets the
 messages of their groups' hosts only, and none from unknown sources.
@@ -43,6 +47,27 @@ class BuiltinPatch(BaseModel):
 
     enabled: bool | None = None
     severity: str | None = Field(default=None, max_length=20)
+    # Scope and channels (``syslog_rules.clean_routing``); sent: replaced, null clears.
+    host_id: int | None = None
+    group_id: int | None = None
+    channel_ids: list[str] | None = Field(default=None, max_length=50)
+
+
+def _routing_patch(current: engine.Rule, body: BuiltinPatch) -> dict | None:
+    """The built-in rule's scope and channels after ``body`` (None when it
+    sends none of them), or ``RuleError``."""
+    sent = body.model_fields_set & {"host_id", "group_id", "channel_ids"}
+    if not sent:
+        return None
+    merged = {
+        "host_id": current.host_id,
+        "group_id": current.group_id,
+        "channel_ids": list(current.channel_ids),
+        **{k: getattr(body, k) for k in sent},
+    }
+    if merged["channel_ids"] is None:
+        merged["channel_ids"] = []
+    return engine.clean_routing(merged)
 
 
 class RuleTest(BaseModel):
@@ -66,7 +91,7 @@ async def _payload(rule_key: str) -> dict:
 
 
 @router.get(PREFIX)
-@scope_exempt("Syslog alert rules apply to every host and hold no host data")
+@scope_exempt("Syslog alert rules hold no host data beyond a scope host or group id")
 async def list_syslog_rules():
     return [r.payload() for r in await _merged()]
 
@@ -156,14 +181,18 @@ async def patch_builtin_syslog_rule(key: str, body: BuiltinPatch, request: Reque
     if severity not in engine.SEVERITIES:
         raise HTTPException(status_code=400, detail=f"severity must be one of: {', '.join(engine.SEVERITIES)}.")
     enabled = current.enabled if body.enabled is None else body.enabled
+    try:
+        routing = _routing_patch(current, body)
+    except engine.RuleError as exc:
+        raise _bad(exc) from None
     user = _session_user(request)
-    await db.set_syslog_builtin_override(key, enabled, severity, user)
+    await db.set_syslog_builtin_override(key, enabled, severity, user, routing=routing)
     engine.invalidate_rules_cache()
     await _audit(
         "monitoring",
         "syslog_rule.builtin_updated",
         user=user,
-        detail=f"rule={key} enabled={enabled} severity={severity}",
+        detail=f"rule={key} enabled={enabled} severity={severity} routing_changed={routing is not None}",
         correlation_id=_corr_id(request),
     )
     return await _payload(key)
@@ -217,7 +246,7 @@ async def _trap_payload(rule_key: str) -> dict:
 
 
 @router.get(TRAP_PREFIX)
-@scope_exempt("SNMP trap alert rules apply to every host and hold no host data")
+@scope_exempt("SNMP trap alert rules hold no host data beyond a scope host or group id")
 async def list_trap_rules():
     return [r.payload() for r in await _trap_rules()]
 
@@ -307,14 +336,20 @@ async def patch_builtin_trap_rule(key: str, body: BuiltinPatch, request: Request
     if severity not in engine.SEVERITIES:
         raise HTTPException(status_code=400, detail=f"severity must be one of: {', '.join(engine.SEVERITIES)}.")
     enabled = current.enabled if body.enabled is None else body.enabled
+    try:
+        routing = _routing_patch(current, body)
+    except engine.RuleError as exc:
+        raise _bad(exc) from None
     user = _session_user(request)
-    await db.set_syslog_builtin_override(current.ref, enabled, severity, user, source=trap_rules.SOURCE)
+    await db.set_syslog_builtin_override(
+        current.ref, enabled, severity, user, source=trap_rules.SOURCE, routing=routing
+    )
     engine.invalidate_rules_cache()
     await _audit(
         "monitoring",
         "trap_rule.builtin_updated",
         user=user,
-        detail=f"rule={key} enabled={enabled} severity={severity}",
+        detail=f"rule={key} enabled={enabled} severity={severity} routing_changed={routing is not None}",
         correlation_id=_corr_id(request),
     )
     return await _trap_payload(key)

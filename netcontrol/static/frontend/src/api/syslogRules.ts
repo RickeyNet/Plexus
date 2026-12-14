@@ -43,6 +43,18 @@ export interface SyslogRule {
   updated_at: string;
   /** A custom trap rule's varbind conditions and instance. */
   trap_match?: TrapMatch;
+  /** Scope: the one device, or the inventory group, whose messages raise it (null: any). */
+  host_id?: number | null;
+  group_id?: number | null;
+  /** Notification channels its alerts go to (empty: the default channels and routing rules). */
+  channel_ids?: string[];
+}
+
+/** A rule's scope and channels (built-in or custom). */
+export interface RuleRouting {
+  host_id?: number | null;
+  group_id?: number | null;
+  channel_ids?: string[];
 }
 
 export type TrapConditionOp = 'equals' | 'contains' | 'regex';
@@ -62,7 +74,7 @@ export interface TrapMatch {
 }
 
 /** The settings every custom rule (syslog or trap) has. */
-export interface RuleSettingsBody {
+export interface RuleSettingsBody extends RuleRouting {
   name: string;
   enabled?: boolean;
   severity: SyslogSeverity;
@@ -144,7 +156,7 @@ function useDeleteRuleAt(path: string, key: string[]) {
 
 function usePatchBuiltinAt(path: string, key: string[]) {
   const qc = useQueryClient();
-  return useMutation<SyslogRule, Error, { key: string; data: { enabled?: boolean; severity?: string } }>({
+  return useMutation<SyslogRule, Error, { key: string; data: { enabled?: boolean; severity?: string } & RuleRouting }>({
     mutationFn: ({ key: rule, data }) => apiRequest(`${path}/builtin/${encodeURIComponent(rule)}`, { method: 'PATCH', body: data }),
     onSuccess: () => qc.invalidateQueries({ queryKey: key }),
   });

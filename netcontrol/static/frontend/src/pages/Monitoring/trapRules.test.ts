@@ -56,6 +56,9 @@ describe('trap rule form', () => {
       pattern: '1.3.6.1.4.1.32473.2.0.5',
       clear_pattern: '1.3.6.1.4.1.32473.2.0.6',
       trap_match: TRAP_RULE.trap_match,
+      host_id: null,
+      group_id: null,
+      channel_ids: [],
     });
   });
 
