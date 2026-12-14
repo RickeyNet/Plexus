@@ -26,17 +26,17 @@ Tables from s to z (part 5 of 7). Per table, what a change to it moves, first or
 - Queries (12):
   - `routes/db/topology_availability.py` (9): `_delete_state_rows`, `_muting_device_names`, `apply_topology_entity_states` (+6)
   - `routes/db/host_dependencies.py`: `count_topology_entities_behind_hosts`, `list_topology_entity_behind`, `set_topology_entities_behind`
-- Callers (30 in 12 files):
+- Callers (31 in 13 files):
   - `netcontrol/routes/monitoring.py` (8): `_evaluate_host_reachability`, `_require_tracked`, `_retention_steps` (+5)
   - `netcontrol/routes/topology_availability.py` (5): `_stored_roles`, `_tracked_entities`, `dashboard_topology_summary` (+2)
   - `netcontrol/routes/vendor_alerts.py`: `_tracked`, `record_security`, `resolve_cleared`
   - `netcontrol/monitored_hosts.py`: `backfill_source_links`, `entity_states`
   - `netcontrol/routes/entity_root_cause.py`: `evaluate`, `scope_behind`
   - `netcontrol/routes/meraki_alerts.py`: `_topology_device`, `remove_vanished_devices`
-  - (+6 files)
+  - (+7 files)
 - Routes (5): `GET /api/availability/topology/entity`, `POST /api/availability/topology/mutes`, `GET /api/availability/topology/outages`, `GET /api/availability/topology/summary`, `GET /api/monitoring/certificates`
 - Requested by (5): `api/certificates.ts:useCertificates`, `api/monitoring.ts:useMuteTopologyEntity`, `api/monitoring.ts:useTopologyAvailabilityOutages`, `api/monitoring.ts:useTopologyAvailabilitySummary`, `api/monitoring.ts:useTopologyEntityDetail`
-- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py`, `tests/test_source_status_read.py` (+10)
+- Candidate tests: `tests/test_topology_availability.py`, `tests/test_dashboard_topology.py`, `tests/test_meraki_alerts.py`, `tests/test_opnsense_certificates.py`, `tests/test_retention_latest_rows.py`, `tests/test_source_status_read.py` (+11)
 
 ## `topology_links`
 

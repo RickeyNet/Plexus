@@ -17,8 +17,9 @@ did not answer, the farthest hop that did (`hop 4 (192.0.2.9, core-sw-1) of
 links to its device page. A click on the row opens the test's detail, which
 has its own URL (`/monitoring/services/path-tests?path_test=<id>`, Back
 closes it): the same reason, the last hop that answered with a link to its
-device, the test's device, a link to its alerts in the Alerts list (Source
-**Path tests**, searched for the test's name), the hops and the run history.
+device, the test's device, a link to its alerts in the Alerts list (those
+about this test by its id, `?subject_kind=path_test&subject_ref=<id>`), the
+hops and the run history.
 
 ## What a run does
 

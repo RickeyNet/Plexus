@@ -70,6 +70,9 @@ describe('alert feed rows', () => {
     const site = vendorAlertRow({ ...cato, entity_name: 'Branch-Madison', status: 'resolved', resolved_at: '2026-11-20 09:00:00' });
     expect(site.where).toBe('');
     expect(site.lastAt).toBe('2026-11-20 09:00:00');
+    // The entity it is about, for its detail view ('' from an older server).
+    expect(row.entityKey).toBe('');
+    expect(vendorAlertRow({ ...cato, entity_key: 'cato:7:uplink:x' }).entityKey).toBe('cato:7:uplink:x');
   });
 
   it('maps a Meraki alert to the same row shape', () => {
@@ -102,6 +105,7 @@ describe('alert feed rows', () => {
     expect(row.searchText).not.toContain('5');
     expect(row.via).toBe('poll, webhook');
     expect(row.muted).toBe(true);
+    expect(merakiAlertRow({ ...meraki, entity_key: 'meraki:5:device:d:Q2XX' }).entityKey).toBe('meraki:5:device:d:Q2XX');
   });
 
   it('labels how Plexus alerted and the feed status', () => {

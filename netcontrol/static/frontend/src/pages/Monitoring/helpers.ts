@@ -1,4 +1,11 @@
-import type { AlertMatchFilter, AlertSuppression, MonitoringAlert, MonitoringPoll, SlaStatus } from '@/api/monitoring';
+import type {
+  AlertMatchFilter,
+  AlertSubjectKind,
+  AlertSuppression,
+  MonitoringAlert,
+  MonitoringPoll,
+  SlaStatus,
+} from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import { countLabel } from '@/lib/formatCount';
 import { pathTestPath, probePath, servicePath } from '@/lib/serviceMonitoringPaths';
@@ -195,6 +202,54 @@ export const ALERTS_RULE_PARAM = 'rule';
 export const ALERTS_METRIC_PARAM = 'metric';
 /** The longest search the server takes (``q``). */
 export const ALERTS_SEARCH_MAX = 200;
+/** With ``subject_ref``: the one thing whose alerts it lists, exactly (``AlertSubjectKind``). */
+export const ALERTS_SUBJECT_KIND_PARAM = 'subject_kind';
+/** The id or key of that thing (``subject_kind``). */
+export const ALERTS_SUBJECT_REF_PARAM = 'subject_ref';
+/** The name the filter chip shows for that thing (display only, not sent). */
+export const ALERTS_ABOUT_PARAM = 'about';
+
+const ALERT_SUBJECT_KINDS: readonly AlertSubjectKind[] = [
+  'probe',
+  'path_test',
+  'service',
+  'vendor_alert',
+  'system',
+  'entity',
+  'ap',
+  'certificate',
+];
+
+/** `?subject_kind=`: an ``AlertSubjectKind``, else null. */
+export function parseAlertsSubjectKind(value: string | null): AlertSubjectKind | null {
+  return ALERT_SUBJECT_KINDS.find((k) => k === value) ?? null;
+}
+
+/** `?subject_ref=`: at most 500 characters with no space, else null. */
+export function parseAlertsSubjectRef(value: string | null): string | null {
+  return value && value.length <= 500 && /^\S+$/.test(value) ? value : null;
+}
+
+/** `?about=`: the chip's name, at most 200 characters, else null. */
+export function parseAlertsAbout(value: string | null): string | null {
+  return value && value.length <= 200 ? value : null;
+}
+
+/**
+ * The Alerts list kept to the alerts about one thing, by its id or key
+ * (never its name, which misses renames and finds look-alikes), every
+ * state: a probe, path test or service (its id), an integration entity
+ * (its key), an access point (its id), a certificate (its key). `about`
+ * names it on the filter chip.
+ */
+export function subjectAlertsPath(kind: AlertSubjectKind, ref: string | number, about = ''): string {
+  const params = new URLSearchParams();
+  params.set(ALERTS_SUBJECT_KIND_PARAM, kind);
+  params.set(ALERTS_SUBJECT_REF_PARAM, String(ref));
+  if (about) params.set(ALERTS_ABOUT_PARAM, about.slice(0, 200));
+  params.set(ALERTS_ACK_PARAM, 'all');
+  return `/monitoring/alerts?${params.toString()}`;
+}
 
 /**
  * The Alerts tab's state filter: open, acknowledged, both (unresolved),
@@ -354,7 +409,10 @@ export function alertsEmptyState(f: {
   metric?: string;
   /** `?owner=` narrows the list to the signed-in user's alerts or nobody's. */
   owner?: AlertsOwner | null;
+  /** `?subject_kind=` narrows the list to the alerts about one thing. */
+  subject?: boolean;
 }): { message: string; showAcknowledged: boolean } {
+  if (f.subject) return { message: 'No alert about this matches the filters.', showAcknowledged: false };
   if (f.ruleId != null || f.metric) {
     return { message: 'No alert of this rule matches the filters.', showAcknowledged: f.ackFilter === 'open' };
   }
@@ -532,9 +590,17 @@ const ALERTS_ACK_STATE: Record<AlertsAck, AlertStateFilter> = {
  * the acknowledgement filter and paging.
  */
 export function alertMatchFilter(
-  filter: Omit<ReturnType<typeof alertsFilter>, 'state'> & { host_id?: number | null; rule_id?: number | null },
+  filter: Omit<ReturnType<typeof alertsFilter>, 'state'> & {
+    host_id?: number | null;
+    rule_id?: number | null;
+    subject_kind?: AlertSubjectKind | '';
+    subject_ref?: string;
+  },
 ): AlertMatchFilter {
   return {
+    ...(filter.subject_kind && filter.subject_ref
+      ? { subject_kind: filter.subject_kind, subject_ref: filter.subject_ref }
+      : {}),
     host_id: filter.host_id ?? null,
     rule_id: filter.rule_id ?? null,
     severity: filter.severity,

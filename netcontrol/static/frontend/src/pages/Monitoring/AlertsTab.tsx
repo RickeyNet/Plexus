@@ -29,6 +29,7 @@ import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { severityTone, toneColor } from '@/lib/severity';
 import {
+  ALERTS_ABOUT_PARAM,
   ALERTS_ACK_CHOICES,
   ALERTS_ACK_PARAM,
   ALERTS_CHURN_PARAM,
@@ -40,6 +41,8 @@ import {
   ALERTS_SEARCH_PARAM,
   ALERTS_SEVERITY_PARAM,
   ALERTS_SOURCE_PARAM,
+  ALERTS_SUBJECT_KIND_PARAM,
+  ALERTS_SUBJECT_REF_PARAM,
   ALERT_SOURCES,
   ALERT_SOURCE_FILTERS,
   ackAllMatchingMessage,
@@ -56,6 +59,7 @@ import {
   defaultAlertsAck,
   offersAckAllMatching,
   parseAlertId,
+  parseAlertsAbout,
   parseAlertsAck,
   parseAlertsChurn,
   parseAlertsHost,
@@ -63,6 +67,8 @@ import {
   parseAlertsOwner,
   parseAlertsSeverity,
   parseAlertsSource,
+  parseAlertsSubjectKind,
+  parseAlertsSubjectRef,
   resolvedByText,
   type AlertsAck,
 } from './helpers';
@@ -86,6 +92,11 @@ export function AlertsTab() {
   const [metricParam, setMetric] = useParamFilter(ALERTS_METRIC_PARAM, parseAlertsMetric);
   // The signed-in user's alerts (`me`) or nobody's (`none`).
   const [ownerParam, setOwner] = useParamFilter(ALERTS_OWNER_PARAM, parseAlertsOwner);
+  // The alerts about one thing, by its id or key (a probe, service, entity, access point, certificate...).
+  const [subjectKind] = useParamFilter(ALERTS_SUBJECT_KIND_PARAM, parseAlertsSubjectKind);
+  const [subjectRef] = useParamFilter(ALERTS_SUBJECT_REF_PARAM, parseAlertsSubjectRef);
+  const [about] = useParamFilter(ALERTS_ABOUT_PARAM, parseAlertsAbout);
+  const subject = subjectKind && subjectRef ? { subject_kind: subjectKind, subject_ref: subjectRef } : null;
   const authStatus = useAuthStatus().data;
   const metric = metricParam ?? '';
   const setParams = useSetParams();
@@ -112,6 +123,7 @@ export function AlertsTab() {
     }),
     ...(hostId != null ? { host_id: hostId } : {}),
     ...(ruleId != null ? { rule_id: ruleId } : {}),
+    ...(subject ?? {}),
   };
   const [offset, setOffset] = useFilterOffset(filter);
   const alerts = useMonitoringAlerts({ ...filter, offset });
@@ -141,6 +153,7 @@ export function AlertsTab() {
     ruleId,
     metric,
     owner: ownerParam,
+    subject: subject != null,
   });
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
@@ -315,6 +328,17 @@ export function AlertsTab() {
         {ruleId != null && (
           <Badge tone="info" onClick={() => setRuleId(null)} title="Show the alerts of every rule">
             Rule: {rows.find((a) => a.rule_id === ruleId)?.rule_name || `#${ruleId}`} ×
+          </Badge>
+        )}
+        {subject && (
+          <Badge
+            tone="info"
+            onClick={() =>
+              setParams({ [ALERTS_SUBJECT_KIND_PARAM]: null, [ALERTS_SUBJECT_REF_PARAM]: null, [ALERTS_ABOUT_PARAM]: null })
+            }
+            title="Show the alerts of everything"
+          >
+            About: {about || subject.subject_ref} ×
           </Badge>
         )}
         {metric && !routeChurnOnly && (

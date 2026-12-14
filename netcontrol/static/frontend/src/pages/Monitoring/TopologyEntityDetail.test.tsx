@@ -190,5 +190,9 @@ describe('TopologyEntityDetail', () => {
     expect(html).toContain('Not matched to an inventory device');
     expect(html).toContain('No alert has been raised about it.');
     expect(html).toContain('Up: nothing wrong reported.');
+    // Every alert about it, its feeds' too, by its key: not a name search.
+    const key = encodeURIComponent(`${entity.provider}:${entity.org_ref}:${entity.entity_type}:${entity.entity_id}`);
+    expect(html).toContain(`href="/monitoring/alerts?subject_kind=entity&amp;subject_ref=${key}&amp;about=`);
+    expect(html).toContain(`>All alerts of ${entity.name}</a>`);
   });
 });

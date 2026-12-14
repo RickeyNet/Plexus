@@ -30,6 +30,7 @@ import netcontrol.routes.state as state
 from netcontrol import (
     alert_guidance,
     alert_rule_conditions,
+    cert_inventory,
     cpu_memory,
     custom_oids,
     device_restart,
@@ -3288,6 +3289,13 @@ _ALERT_NOT_FOUND = "Alert not found"
 # The alert list's lifecycle state filter (``db.ALERT_STATE_FILTERS``; '' for any).
 _ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
+# What the alert list's subject filter takes (``_alert_subject_filter``):
+# the subject kinds of ``db.ALERT_SUBJECT_KINDS``, an access point, a certificate.
+_ALERT_SUBJECT_PATTERN = rf"^({'|'.join((*db.ALERT_SUBJECT_KINDS, 'ap', 'certificate'))})?$"
+# A checked or manual certificate's key (``scan:12``, ``manual:3``) or id;
+# an OPNsense one's (``opnsense:<org_ref>:<entity id>``).
+_CERT_ID_KEY_RE = re.compile(r"^(?:(?:scan|manual):)?(\d{1,18})$")
+_CERT_OPNSENSE_KEY_RE = re.compile(r"^opnsense:(-?\d{1,10}):(.+)$")
 _ENTITY_NOT_FOUND = "No such tracked entity"
 _MUTE_NOT_FOUND = "Mute not found"
 
@@ -3485,7 +3493,11 @@ async def monitoring_alerts(
     state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
     owner: str | None = Query(default=None, max_length=150),
     unowned: bool = Query(default=False),
+    subject_kind: str = Query(default="", pattern=_ALERT_SUBJECT_PATTERN),
+    subject_ref: str = Query(default="", max_length=db.SUBJECT_REF_MAX),
 ):
+    # ``subject_kind`` with ``subject_ref`` keeps the alerts about that one
+    # thing, exactly (``_alert_subject_filter``), never by its name;
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
     # an integration raised (meraki, cato, aws, azure, topology); ``rule_id``
     # those one alert rule raised; ``state`` those open, acknowledged,
@@ -3495,6 +3507,7 @@ async def monitoring_alerts(
     scope = await group_filter(request)
     if unowned:
         owner = ""
+    subject = await _alert_subject_filter(subject_kind, subject_ref)
     alerts = await db.get_monitoring_alerts(
         host_id,
         acknowledged,
@@ -3507,6 +3520,7 @@ async def monitoring_alerts(
         rule_id=rule_id,
         state=state,
         owner=owner,
+        **subject,
         **scope,
     )
     _annotate_alert_rows(alerts)
@@ -3522,9 +3536,36 @@ async def monitoring_alerts(
         rule_id=rule_id,
         state=state,
         owner=owner,
+        **subject,
         **scope,
     )
     return {"alerts": alerts, "total": total}
+
+
+async def _alert_subject_filter(kind: str, ref: str) -> dict[str, Any]:
+    """The alert list filter of one subject, as ``db.get_monitoring_alerts``
+    keywords: a probe, path test, service, feed entry or integration entity
+    by its subject (``subject_kind``, ``subject_ref``); an access point
+    (``ap``, its id) by its alerts' keys (``wireless_health.ap_alert_keys``);
+    a certificate (``certificate``, its key or id) by its alerts' key
+    (``tlscert:<id>``), an OPNsense one as the entity it is. A subject that
+    is not found matches nothing. The object scope of the list still
+    applies; the lookup itself returns nothing to the caller."""
+    if not kind:
+        return {}
+    ref = ref.strip()
+    if not ref:
+        raise HTTPException(status_code=400, detail="subject_ref is required with subject_kind")
+    if kind == "ap":
+        row = await db.get_wireless_ap(int(ref)) if ref.isdigit() and len(ref) <= 18 else None
+        return {"dedup_keys": wireless_health.ap_alert_keys(row) if row else []}
+    if kind == "certificate":
+        if found := _CERT_ID_KEY_RE.match(ref):
+            return {"dedup_key": cert_inventory.alert_key_prefix(int(found.group(1)))}
+        if found := _CERT_OPNSENSE_KEY_RE.match(ref):
+            return {"subject_kind": "entity", "subject_ref": f"opnsense:{found.group(1)}:certificate:{found.group(2)}"}
+        return {"dedup_keys": []}
+    return {"subject_kind": kind, "subject_ref": ref}
 
 
 def _annotate_alert_rows(alerts: list[dict]) -> None:
@@ -4894,6 +4935,8 @@ class AlertMatchFilter(BaseModel):
     rule_id: int | None = Field(default=None, ge=1)
     owner: str | None = Field(default=None, max_length=150)
     expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+    subject_kind: str = Field(default="", pattern=_ALERT_SUBJECT_PATTERN)
+    subject_ref: str = Field(default="", max_length=db.SUBJECT_REF_MAX)
 
 
 @router.post("/api/monitoring/alerts/acknowledge-matching")
@@ -4917,6 +4960,7 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
         rule_id=body.rule_id,
         owner=body.owner,
         expires_minutes=body.expires_minutes,
+        **await _alert_subject_filter(body.subject_kind, body.subject_ref),
         **await group_filter(request, write=True),
     )
     used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))
@@ -5296,7 +5340,8 @@ async def topology_availability_entity_api(
     measurements of the period, ``sla_status``), ``sla``: the latest
     evaluation of each SLA target that applies to it, ``host``: the
     inventory device it is matched to (``{id, hostname, ip_address}`` or
-    null), and ``alerts``: its state, failover and expiry alerts, newest
+    null), and ``alerts``: its state, failover, expiry and SLA alerts and
+    the vendor feed alerts about it (``subject_kind`` ``entity``), newest
     first. 404 when unknown or out of the caller's scope. Its outages and
     state changes are the outages and transitions lists with ``entity_id``."""
     host_ids = await readable_host_ids(request)
@@ -5311,7 +5356,8 @@ async def topology_availability_entity_api(
     host = await db.get_host(int(entity["host_id"])) if entity.get("host_id") else None
     alerts = await db.get_monitoring_alerts(
         limit=_ENTITY_ALERTS_LIMIT,
-        dedup_key=topology_tracking.dedup_key(entity),
+        subject_kind="entity",
+        subject_ref=topology_tracking.entity_subject_ref(entity),
         **await group_filter(request),
     )
     return {

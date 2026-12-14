@@ -87,7 +87,7 @@ not inventory devices).
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule | badges, reason line | - | - |
 | /monitoring/incidents/<id> | IncidentDetail.tsx, IncidentsPanel.tsx | incident, alert | title, device, metric | reason line | - | - |
-| /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device | how alerted | finding not linked | MP-02 |
+| /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device; entry, resource: `?entity=` | how alerted | - | - |
 | /monitoring/configure?kind=feed | AlertFeedsTab.tsx | feed, check | Poll, Run | status | - | - |
 | /monitoring/events | EventsTab.tsx, EventDetailModal.tsx, EventParts.tsx | event | sender, alert; row: `?event=` | severity, rule | - | - |
 | /monitoring/configure?kind=syslog | SyslogActivitySection.tsx | sender, tag | Events `?q=` | rule badge | - | - |
@@ -113,7 +113,7 @@ not inventory devices).
 | Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors, QoS, error events): row detail `?if=<name>`; class: history | status badges; error counts, "N dropping", error event severity, root cause | - | - |
 | Routes | RoutesTab.tsx | route, change | nothing | change badges | - | - |
 | Timeline | TimelineTab.tsx (merge: timeline.ts), AlertCorrelationModal.tsx | alert, syslog message, change, up / down change | alert: its alert page, Correlate: modal; interface up / down: its row detail; Kind filter `?kind=` | severity or state badge, alert metric and state, changed fields and user | - | - |
-| Hardware | HardwareTab.tsx, DeviceCertificates.tsx (`#certificates`) | component, certificate | certificate: detail `?cert=<key>` | state badges, certificate reason line | a certificate reason (`reasonLink`) opens `hardware#certificates`, not `?cert=` | MP-02 |
+| Hardware | HardwareTab.tsx, DeviceCertificates.tsx (`#certificates`) | component, certificate | certificate, its reason: `?cert=<key>` | state badges, certificate reason line | - | - |
 | Overview | DeviceDetail.tsx, PollHistory.tsx (`#poll-history`) | poll, chart | nothing; `?metric=`: see MC-13 | status (error text in the title) | - | - |
 
 ### Topology details pane and Inventory
@@ -207,8 +207,7 @@ not inventory devices).
   `opnsense:...`); open pushes, Close drops it. A page whose filter can
   hide every row mounts `AccessPointDetailFromUrl` /
   `CertificateDetailFromUrl` itself (`detailOutside`). `apReasons`,
-  `certificateReasons` write the why; `apAlertsLink`,
-  `certificateAlertsLink` search Alerts by the name the messages carry.
+  `certificateReasons` write the why.
 - 2026-12-12 (MC-07): migration 0191 lets `host_id` be NULL:
   `subject_kind` (`probe`, `path_test`, `vendor_alert`), `subject_ref`,
   `subject_name`. `deliver_alert(subject_kind=)` raises it; resolving
@@ -226,17 +225,14 @@ not inventory devices).
   `?entity=<topologyEntityKey>` (`topologyEntityPath`, `withEntityParam`,
   `TopologyEntityDetailFromUrl`; MC-15 links there). `GET
   /api/availability/topology/entity` returns `{entity, sla, host, alerts}`
-  (alerts by `dedup_key` prefix, `get_monitoring_alerts(dedup_key=)`);
   summary entities carry `behind`. `topologyEntityReasons` writes an
-  entity's why, `slaMiss.ts` a missed target's. Feed alerts (other keys)
-  are not in an entity's related alerts.
+  entity's why, `slaMiss.ts` a missed target's.
 - 2026-12-12 (MC-12; its map rows dropped: ServiceListTab, ProbesTab,
   PathTestsTab and their details): details are list parameters
   (`lib/serviceMonitoringPaths.ts`): `?service=`, `?probe=`, `?path_test=`,
   opened by `useDetailParam`; a gone id says "not found". Services keep
   `?days=`. Why: `serviceCauses`, `probeReasonLine`, `pathTestReasonLine`
-  (`lastAnsweringHop`). Alerts: `subjectAlertsLink` (Source and name; a
-  service, no subject, by name). Exact `subject_ref` filter: not built.
+  (`lastAnsweringHop`).
 - 2026-12-12 (MC-13; its map rows dropped: CapacityTab, DhcpPoolsPanel,
   QosTopDropsPanel): filters in the URL (`?metric=`, `?range=`, `?group=`,
   `?threshold=`, `none` = cleared; `?dhcp_q=`, `?dhcp_level=`). Why:
@@ -282,3 +278,9 @@ not inventory devices).
   Space (`stopActivationKey`), never Escape.
 - 2026-12-12 (MC-20): scoped callers: `behind` names their root causes
   (`scope_behind`), an event's `alert` their hosts'; notice `error`: admins.
+- 2026-12-14 (MP-02): alerts of one thing: `subjectAlertsPath` (`helpers.ts`,
+  `?subject_kind=&subject_ref=`, `about` the chip), resolved server-side by
+  `_alert_subject_filter`
+  (`netcontrol/routes/monitoring.py`; kinds and keys there).
+  Feed rows and Cato findings carry `entity_key`; a certificate reason's
+  subject `key`.

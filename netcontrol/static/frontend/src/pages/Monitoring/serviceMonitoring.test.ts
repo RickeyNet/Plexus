@@ -72,10 +72,14 @@ describe('number fields', () => {
 });
 
 describe('subjectAlertsLink and parseServiceDays', () => {
-  it('opens the one Alerts list filtered to a probe, path test or service', () => {
-    expect(subjectAlertsLink('probe', 'Portal health')).toBe('/monitoring/alerts?source=probe&q=Portal+health&ack=all');
-    expect(subjectAlertsLink('path_test', 'To edge')).toBe('/monitoring/alerts?source=path_test&q=To+edge&ack=all');
-    expect(subjectAlertsLink('service', 'Payroll')).toBe('/monitoring/alerts?q=Payroll&ack=all');
+  it('opens the one Alerts list filtered to a probe, path test or service by its id', () => {
+    expect(subjectAlertsLink('probe', 4, 'Portal health')).toBe(
+      '/monitoring/alerts?subject_kind=probe&subject_ref=4&about=Portal+health&ack=all',
+    );
+    expect(subjectAlertsLink('path_test', 9, 'To edge')).toBe(
+      '/monitoring/alerts?subject_kind=path_test&subject_ref=9&about=To+edge&ack=all',
+    );
+    expect(subjectAlertsLink('service', 2)).toBe('/monitoring/alerts?subject_kind=service&subject_ref=2&ack=all');
   });
 
   it('takes only a listed window', () => {

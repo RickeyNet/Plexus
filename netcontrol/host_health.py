@@ -360,6 +360,12 @@ def _sla_reason(row: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def certificate_key(row: Mapping[str, Any]) -> str:
+    """A checked or manual certificate's key (``scan:12``, ``manual:3``):
+    what its detail opens by (``?cert=``)."""
+    return f"{row.get('source') or 'scan'}:{int(row['id'])}"
+
+
 def _certificate_reason(row: Mapping[str, Any], settings: dict, now: datetime) -> dict[str, Any] | None:
     if row.get("status") == "missing":
         return None
@@ -377,7 +383,7 @@ def _certificate_reason(row: Mapping[str, Any], settings: dict, now: datetime) -
         "severity": CERTIFICATE_TIER_SEVERITY[tier],
         "since": None,
         "message": message,
-        "subject": {"type": "certificate", "id": int(row["id"]), "name": name},
+        "subject": {"type": "certificate", "id": int(row["id"]), "name": name, "key": certificate_key(row)},
         "metric": ci.metric_of("expiry"),
         "value": float(left) if left is not None else None,
         "threshold": float(settings["warning_days"] if tier == "expiring" else settings["critical_days"]),
@@ -585,6 +591,7 @@ async def health_for_hosts(
                 # resolved by the next sweep.
                 continue
             _merge_alert(reasons, alert)
+        _add_certificate_keys(reasons.values(), certs.get(host_id, ()))
         health["reasons"] = sorted(reasons.values(), key=_order)
         health["state"] = state_of(health["reachability"], health["reasons"])
         group_id = row.get("group_id")
@@ -592,6 +599,19 @@ async def health_for_hosts(
         health["maintenance"] = maintenance_of(data["windows"], group_id)
         result[host_id] = health
     return result
+
+
+def _add_certificate_keys(reasons: Iterable[dict[str, Any]], certs: Iterable[Mapping[str, Any]]) -> None:
+    """Give a certificate subject an alert named by id only its key
+    (``certificate_key``), from the host's certificates, so its link opens
+    that certificate's detail."""
+    keys = {int(c["id"]): certificate_key(c) for c in certs}
+    for reason in reasons:
+        subject = reason.get("subject")
+        if subject and subject.get("type") == "certificate" and not subject.get("key"):
+            found = keys.get(subject.get("id")) if isinstance(subject.get("id"), int) else None
+            if found:
+                subject["key"] = found
 
 
 def summary(health: Mapping[str, Any] | None) -> dict[str, Any]:

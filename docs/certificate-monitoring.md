@@ -131,7 +131,9 @@ left, why it is flagged. A click on a row opens its detail, at its own URL
 why it is flagged (the expiry against today, a certificate no longer
 served, not trusted, a name that does not match, weak findings, and who
 alerts on its expiry when another source does), its device page, its
-alerts, every field, the chain the device sent, the certificates it
+alerts (the Alerts list kept to this certificate's expiry, weak key and
+replaced alerts by its key, `?subject_kind=certificate&subject_ref=<key>`,
+not a search for its name), every field, the chain the device sent, the certificates it
 replaced (the last 10) and, for a checked one, the host's last and next
 check. Back closes it.
 

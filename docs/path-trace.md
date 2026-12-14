@@ -342,10 +342,13 @@ It changes the verdict only when the flow depends on it:
   without a configuration backup,
   Cato WAN firewall rules for a destination a site range or a user address
   covers and internet firewall rules for any other
-- routes that are not collected, such as routes learned over BGP or OSPF,
-  make the route lookup *unknown* when it finds no route or only a default
-  route, unless a site-to-site VPN then takes the flow: a default route and
-  a tunnel whose protected networks match is how a policy-based VPN is built
+- routes that are not collected, such as the routes an API source (a
+  Cisco FMC, a Cato account, a Panorama without the firewall's routing
+  table) learns over BGP or OSPF, make the route lookup *unknown* when it
+  finds no route or only a default route, unless a site-to-site VPN then
+  takes the flow: a default route and a tunnel whose protected networks
+  match is how a policy-based VPN is built. An inventory device's route
+  capture holds its learned routes, so they are traced
 - anything else, such as Layer 7 rules, group policies or the rules
   configured locally on a Panorama-managed firewall, is a note. The
   summary of each direction ends with **Not checked:** and those names, so
@@ -727,7 +730,10 @@ alert when the instance's public or private address is an inventory host
 (deduplicated per finding; acknowledged as `auto-resolved` when the
 finding resolves or turns informational), otherwise straight to the
 notification channels. `GET /api/monitoring/cato-egress/findings`
-(`include_resolved`, `limit`) lists them; both endpoints need the
+(`include_resolved`, `limit`) lists them, each with `entity_key`: the
+tracked entity of its cloud resource (the one cloud device entity of that
+provider whose id is the resource's; '' for none or more than one), whose
+view the finding's **Resource** opens; both endpoints need the
 `monitoring` feature (`monitoring.write` to run).
 
 ## What each source contributes

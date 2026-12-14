@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import type { UseQueryResult } from '@tanstack/react-query';
 
 import type { CatoCheckFinding } from '@/api/monitoring';
@@ -7,6 +8,8 @@ import { LoadingState } from '@/components/LoadingState';
 import { QueryError } from '@/components/QueryError';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 import { formatBackendDateTime } from '@/lib/datetime';
+
+import { topologyEntityKeyPath } from './helpers';
 
 
 export interface CatoCheckPanelProps {
@@ -78,7 +81,12 @@ export function CatoCheckPanel({ title, description, what, emptyText, ruleHeader
                   <td>
                     {f.provider ? (
                       <>
-                        {f.resource_name || f.resource_id}
+                        {/* The tracked entity of the cloud resource opens its detail; else its name. */}
+                        {f.entity_key ? (
+                          <Link to={topologyEntityKeyPath(f.entity_key)}>{f.resource_name || f.resource_id}</Link>
+                        ) : (
+                          f.resource_name || f.resource_id
+                        )}
                         <span className="text-muted" style={{ fontSize: '0.85em' }}> {sourceTypeLabel(f.provider)} {f.public_ip || f.private_ip}</span>
                       </>
                     ) : '-'}

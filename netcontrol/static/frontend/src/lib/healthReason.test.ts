@@ -130,7 +130,11 @@ describe('reasonLine and reasonLink', () => {
     });
     expect(line(r)).toBe('Certificate web expires on 2026-12-20 · 9 days left, limit 30 days · raised by the certificate check');
     expect(reasonMeasure({ ...r, days_left: -2, threshold: 7 })).toBe('expired 2 days ago, limit 7 days');
+    // No key from the server: the Hardware tab's list.
     expect(reasonLink(r, 5)).toEqual({ to: '/devices/5/hardware#certificates', label: 'Certificate web' });
+    // Its key: that certificate's detail.
+    const keyed = { ...r, subject: { type: 'certificate', id: 3, name: 'web', key: 'manual:3' } };
+    expect(reasonLink(keyed, 5)).toEqual({ to: '/devices/5/hardware?cert=manual%3A3#certificates', label: 'Certificate web' });
   });
 
   it('probe: its latency against the limit, to its detail', () => {
@@ -197,6 +201,13 @@ describe('alertSubjectName', () => {
     expect(alertSubjectName({ host_id: 4, hostname: 'core-sw1' })).toBe('core-sw1');
     expect(alertSubjectName({ host_id: 4, ip_address: '192.0.2.4' })).toBe('192.0.2.4');
     expect(alertSubjectName({ host_id: 4, subject_kind: 'probe', subject_name: 'portal' })).toBe('Device #4');
+  });
+
+  it('names the service or integration entity of an alert with no host', () => {
+    expect(alertSubjectName({ host_id: null, subject_kind: 'service', subject_name: 'Payroll' })).toBe('Service Payroll');
+    expect(alertSubjectName({ host_id: null, subject_kind: 'entity', subject_name: 'Uplink wan1 (Meraki)' })).toBe(
+      'Integration Uplink wan1 (Meraki)',
+    );
   });
 
   it('names the probe, path test or feed entry of an alert with no host', () => {

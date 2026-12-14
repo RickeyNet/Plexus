@@ -5,8 +5,7 @@ import type { TimeSeries, TimeSeriesPoint } from '@/lib/echart';
 import type { Tone } from '@/lib/severity';
 import { formatBackendDateTime, formatRelativeTime } from '@/lib/datetime';
 
-import { ALERTS_HOST_PARAM, ALERTS_SEARCH_PARAM } from './helpers';
-import { ALERTS_BASE } from './monitoringTabs';
+import { subjectAlertsPath } from './helpers';
 
 export const AP_STATE_LABELS: Record<AccessPointState, string> = {
   up: 'Joined',
@@ -180,13 +179,10 @@ export function apReasons(ap: AccessPoint, limits: ApThresholds, now: number = D
 }
 
 /**
- * The alerts of an access point: its controller's alerts searched for its
- * name (the wireless alert messages name the AP); a Meraki AP, with no
- * controller host, searches every alert.
+ * The alerts of an access point, every state: its own down, channel
+ * utilization and clients alerts, by the AP's id (the server turns it into
+ * their keys), not by its name.
  */
-export function apAlertsLink(ap: Pick<AccessPoint, 'host_id' | 'name' | 'mac'>): string {
-  const params = new URLSearchParams();
-  if (ap.host_id != null) params.set(ALERTS_HOST_PARAM, String(ap.host_id));
-  params.set(ALERTS_SEARCH_PARAM, ap.name || ap.mac);
-  return `${ALERTS_BASE}?${params.toString()}`;
+export function apAlertsLink(ap: Pick<AccessPoint, 'id' | 'name' | 'mac'>): string {
+  return subjectAlertsPath('ap', ap.id, ap.name || ap.mac);
 }

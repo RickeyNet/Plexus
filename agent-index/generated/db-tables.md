@@ -170,7 +170,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `maintenance_windows`: created in base schema, 0039_add_maintenance_windows; used by db/maintenance
 - `manufacturers`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle
 - `mcp_tokens`: created in 0082_add_mcp_tokens; used by db/mcp_tokens, db/users
-- `meraki_alerts`: created in 0081_add_meraki_alerts; used by db/meraki_alerts
+- `meraki_alerts`: created in 0081_add_meraki_alerts; used by db/meraki_alerts, db/monitoring
 - `meraki_clients`: created in 0065_add_meraki_clients_table; used by db/ipam, db/meraki
 - `meraki_compliance_assignments`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
 - `meraki_compliance_results`: created in 0068_add_meraki_compliance_tables; used by db/meraki_compliance
@@ -296,7 +296,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `users`: created in base schema; used by db/chatops, db/mcp_tokens, db/users
 - `validation_rules`: created in 0096_add_validation_rules; used by db/validation_rules
 - `vendor_alert_feeds`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
-- `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/vendor_alerts
+- `vendor_alerts`: created in 0132_add_vendor_alerts; used by db/monitoring, db/vendor_alerts
 - `vendor_oid_registry`: created in base schema; used by db/metrics
 - `virtual_machines`: created in 0100_add_virtualization; used by db/virtualization
 - `vlan_definitions`: created in 0042_add_audit_report_tables; used by db/network_objects, db/topology

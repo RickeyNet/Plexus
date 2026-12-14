@@ -134,7 +134,7 @@ Tables from s to z (part 7 of 7). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/wireless.py`: `apply_wireless_read`, `list_wireless_ap_samples`, `purge_wireless_data`
 - Callers (4):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_wireless_data`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
   - `netcontrol/routes/wireless.py:wireless_ap_history` uses `list_wireless_ap_samples` · `GET /api/monitoring/wireless/access-points/{ap_id}/history` ← `api/wireless.ts:useAccessPointHistory` (used by `pages/Monitoring/AccessPointHistoryModal.tsx`)
   - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`
   - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`
@@ -146,7 +146,7 @@ Tables from s to z (part 7 of 7). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/wireless.py`: `apply_wireless_read`, `list_wireless_ap_transitions`, `purge_wireless_data`
 - Callers (4):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_wireless_data`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
   - `netcontrol/routes/wireless.py:wireless_ap_history` uses `list_wireless_ap_transitions` · `GET /api/monitoring/wireless/access-points/{ap_id}/history` ← `api/wireless.ts:useAccessPointHistory` (used by `pages/Monitoring/AccessPointHistoryModal.tsx`)
   - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`
   - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`
@@ -157,15 +157,16 @@ Tables from s to z (part 7 of 7). Per table, what a change to it moves, first or
 - Created in: base schema, 0162_wireless_monitoring
 - Queries (5):
   - `routes/db/wireless.py`: `apply_wireless_read`, `delete_wireless_ap`, `get_wireless_ap`, `list_wireless_aps`, `purge_wireless_data`
-- Callers (7):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_wireless_data`
+- Callers (8):
+  - `netcontrol/routes/monitoring.py:_alert_subject_filter` uses `get_wireless_ap`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_wireless_data`
   - `netcontrol/routes/wireless.py:_require_ap` uses `get_wireless_ap`
   - `netcontrol/routes/wireless.py:wireless_ap_forget` uses `delete_wireless_ap` · `DELETE /api/monitoring/wireless/access-points/{ap_id}` ← `api/wireless.ts:useForgetAccessPoint` (used by `pages/Monitoring/AccessPointTable.tsx`)
   - `netcontrol/routes/wireless.py:wireless_host_access_points` uses `list_wireless_aps` · `GET /api/monitoring/wireless/hosts/{host_id}/access-points` ← `api/wireless.ts:useHostAccessPoints` (used by `pages/Monitoring/WirelessApsPanel.tsx`)
   - `netcontrol/routes/wireless.py:wireless_overview` uses `list_wireless_aps` · `GET /api/monitoring/wireless` ← `api/wireless.ts:useWireless` (used by `pages/Monitoring/WirelessTab.tsx`)
   - `netcontrol/wireless_health.py:_read_and_store` uses `apply_wireless_read`, `list_wireless_aps`
   - `netcontrol/wireless_health.py:record_meraki_snapshot` uses `apply_wireless_read`, `list_wireless_aps`
-- Candidate tests: `tests/test_wireless_health.py`
+- Candidate tests: `tests/test_wireless_health.py`, `tests/test_alert_subject_filter.py`
 
 ## `wireless_controllers`
 

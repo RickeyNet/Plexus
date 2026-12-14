@@ -678,6 +678,22 @@ def alert_key(host_id: int, metric: str, ap_key: str) -> str:
     return f"{host_id}:{metric}:{ap_key}"
 
 
+def ap_alert_keys(row: dict[str, Any]) -> list[str]:
+    """Every dedup key an access point's own alerts may have (``row``: its
+    ``wireless_aps`` row): down, channel utilization and clients on its
+    controller host, utilization and clients of a Meraki AP. The Alerts
+    list filters by these (``?subject_kind=ap``), not by the AP's name."""
+    ap_key = str(row.get("ap_key") or "")
+    if not ap_key:
+        return []
+    if row.get("source") == SOURCE_MERAKI and row.get("org_ref") is not None:
+        return [meraki_alert_key(int(row["org_ref"]), kind, ap_key) for kind in ("util", "clients")]
+    if row.get("host_id") is None:
+        return []
+    host_id = int(row["host_id"])
+    return [alert_key(host_id, metric, ap_key) for metric in (METRIC_AP_DOWN, METRIC_CHANNEL_UTIL, METRIC_AP_CLIENTS)]
+
+
 def summary_key(host_id: int) -> str:
     return alert_key(host_id, METRIC_AP_DOWN, SUMMARY_KEY_PART)
 

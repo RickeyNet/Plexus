@@ -78,7 +78,7 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
           rows={[
             ['Why', why || 'Nothing flagged.'],
             ['Device', probe.host_id != null ? <DeviceLink hostId={probe.host_id} name={probe.hostname} /> : 'None (not on an inventory device)'],
-            ['Alerts', <Link key="a" to={subjectAlertsLink('probe', probe.name)}>{`Alerts of probe ${probe.name}`}</Link>],
+            ['Alerts', <Link key="a" to={subjectAlertsLink('probe', probe.id, probe.name)}>{`Alerts of probe ${probe.name}`}</Link>],
           ]}
         />
 
@@ -125,8 +125,10 @@ export function ProbeResultsModal({ probe, onClose }: { probe: Probe; onClose: (
                     <tr><th>Checked</th><th>Latency</th><th>Detail</th></tr>
                   </thead>
                   <tbody>
-                    {failed.map((r) => (
-                      <tr key={r.checked_at}>
+                    {failed.map((r, i) => (
+                      // Two checks can finish in the same second (a manual
+                      // run beside the scheduled one): the index keeps keys unique.
+                      <tr key={`${r.checked_at}-${i}`}>
                         <td style={{ whiteSpace: 'nowrap' }}>{formatBackendTimestamp(r.checked_at)}</td>
                         <td>{formatMs(r.latency_ms)}</td>
                         <td>{r.detail || '-'}</td>

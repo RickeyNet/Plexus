@@ -31,6 +31,8 @@ export interface DeviceTabQuery {
   kind?: string;
   /** Overview: the metric whose chart is picked out (a `CAPACITY_METRICS` key). */
   metric?: string;
+  /** Hardware: the certificate whose detail is open, by key (`scan:12`). */
+  cert?: string;
 }
 
 /**

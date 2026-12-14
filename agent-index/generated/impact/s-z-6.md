@@ -107,7 +107,8 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
 ## `vendor_alerts`
 
 - Created in: 0132_add_vendor_alerts
-- Queries (9):
+- Queries (10):
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`
   - `routes/db/vendor_alerts.py`: `_resolve_where`, `apply_vendor_alert_events`, `count_vendor_alerts`, `list_open_vendor_alert_keys`, `list_vendor_alert_sources`, `list_vendor_alerts`, `purge_vendor_alerts`, `set_vendor_alert_raised`, `vendor_alert_covers_entity`
 - Callers (10):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
@@ -120,7 +121,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/vendor_alerts.py:resolve_absent` uses `list_open_vendor_alert_keys`
   - `netcontrol/routes/vendor_alerts.py:resolve_cleared` uses `list_vendor_alerts`
   - `netcontrol/routes/vendor_alerts.py:resolve_orphaned` uses `list_open_vendor_alert_keys`
-- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_cloud_alerts.py`, `tests/test_hot_handler_json_path.py`
+- Candidate tests: `tests/test_cato_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`, `tests/test_alert_subject_filter.py`, `tests/test_cloud_alerts.py`, `tests/test_hot_handler_json_path.py`
 
 ## `vendor_oid_registry`
 

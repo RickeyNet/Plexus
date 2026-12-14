@@ -103,8 +103,9 @@ describe('wireless helpers', () => {
   });
 
   it('links an AP to its alerts and reads its id and state from the URL', () => {
-    expect(apAlertsLink(APS[0])).toBe('/monitoring/alerts?host=3&q=ap-lobby');
-    expect(apAlertsLink(APS[2])).toBe('/monitoring/alerts?q=mr-cafe');
+    // By the AP's id, never its name: a rename or a look-alike changes nothing.
+    expect(apAlertsLink(APS[0])).toBe('/monitoring/alerts?subject_kind=ap&subject_ref=1&about=ap-lobby&ack=all');
+    expect(apAlertsLink(APS[2])).toBe('/monitoring/alerts?subject_kind=ap&subject_ref=3&about=mr-cafe&ack=all');
     expect(parseApId('12')).toBe(12);
     expect(parseApId('0')).toBeNull();
     expect(parseApId('x1')).toBeNull();

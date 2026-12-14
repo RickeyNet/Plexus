@@ -112,7 +112,7 @@ from netcontrol.integrations.meraki.enrich import load_inventory_index
 from netcontrol.integrations.meraki.normalize import InventoryIndex
 from netcontrol.object_scope import readable_host_ids, scoped
 from netcontrol.routes.shared import _audit, _corr_id, _session_user, admin_session
-from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert
+from netcontrol.routes.topology_availability import PROVIDER_LABELS, _mute_index, deliver_alert, entity_subject_ref
 from netcontrol.telemetry import configure_logging
 
 router = APIRouter()
@@ -329,6 +329,15 @@ def _entity(row: dict) -> dict:
         "site": str(row.get("site") or ""),
         "meta": {},
     }
+
+
+def entity_key(row: dict) -> str:
+    """The key of the tracked entity a feed entry is about
+    (``<provider>:<org_ref>:<entity_type>:<entity_id>``, its detail view
+    ``?entity=``), or '' when the provider does not name one."""
+    if not row.get("entity_type") or not row.get("entity_id"):
+        return ""
+    return entity_subject_ref(_entity(row))
 
 
 def muted(row: dict, index: db.TopologyMuteIndex | None) -> dict | None:
@@ -570,7 +579,7 @@ async def mute_covered(provider: str, org_ref: int, index: db.TopologyMuteIndex)
             if not muted(row, index):
                 continue
             key = str(row["alert_key"])
-            acknowledged += await db.resolve_monitoring_alerts(dedup_key(key), MUTED_BY)
+            acknowledged += await db.resolve_monitoring_alerts(dedup_key(key), MUTED_BY, notify=False)
             await db.set_vendor_alert_raised(
                 provider, key, str(row.get("severity") or ""), MUTED_BY, row.get("host_id")
             )
@@ -887,7 +896,8 @@ async def list_vendor_alerts_api(
     muted entity or site. ``q`` searches the name, message, entity, site,
     source and event type; ``total`` is how many match before ``limit``;
     ``sources`` the sources with alerts (any ``org_ref``, ``q`` or
-    ``severity`` aside)."""
+    ``severity`` aside). ``entity_key`` names the tracked entity an
+    alert is about ('' for none), for its detail view."""
     host_ids = await readable_host_ids(request)
     rows = await db.list_vendor_alerts(
         provider=provider,
@@ -917,6 +927,7 @@ async def list_vendor_alerts_api(
         if name not in indexes:
             indexes[name] = await _mute_index(name, org_ref)
         row["muted"] = bool(muted(row, indexes[name]))
+        row["entity_key"] = entity_key(row)
     sources = await db.list_vendor_alert_sources(
         provider=provider, include_resolved=include_resolved, host_ids=host_ids
     )

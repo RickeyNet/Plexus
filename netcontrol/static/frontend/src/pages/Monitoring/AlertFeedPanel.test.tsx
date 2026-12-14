@@ -81,6 +81,19 @@ describe('AlertFeedPanel', () => {
     expect(html).not.toContain('Open in Alerts');
   });
 
+  it('links an entry about a tracked entity to its detail view, not its Source', () => {
+    const entity = { ...row('Site down', 'Example Org A'), subject: 'Branch One', entityKey: 'cato:1:site:s-9' };
+    let html = render([entity]);
+    expect(html).toContain('href="/monitoring/availability/integrations?entity=cato%3A1%3Asite%3As-9"');
+    expect(html).toContain('>Branch One</a>');
+    // Matched to an inventory device too: the device page, and the entity view beside it.
+    html = render([{ ...entity, hostId: 7 }]);
+    expect(html).toContain('href="/devices/7"');
+    expect(html).toContain('>Availability of Branch One</a>');
+    // Neither: the name as text.
+    expect(render([{ ...entity, entityKey: '' }])).not.toContain('availability/integrations');
+  });
+
   it('offers the organizations when the alerts come from more than one', () => {
     const html = render([row('APs went down', 'Example Org B', 2), row('Uplink down', 'Example Org A', 1)]);
     expect(html).toContain('aria-label="Filter Meraki alerts by organization"');

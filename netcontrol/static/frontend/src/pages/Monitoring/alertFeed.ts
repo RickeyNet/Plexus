@@ -33,6 +33,8 @@ export interface AlertFeedRow {
   muted: boolean;
   /** The inventory device the entry was matched to, or null. */
   hostId: number | null;
+  /** The tracked entity the entry is about (its detail `?entity=`); absent or '' for none. */
+  entityKey?: string;
   /**
    * The lowered text of the columns the server's search looks in, so the
    * search narrows the rows loaded at once exactly as the server will.
@@ -90,6 +92,7 @@ export function merakiAlertRow(a: MerakiAlert): AlertFeedRow {
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
     hostId: a.host_id ?? null,
+    entityKey: a.entity_key ?? '',
     // The columns GET /api/monitoring/meraki-alerts searches (``q``).
     searchText: haystack([
       a.title,
@@ -121,6 +124,7 @@ export function vendorAlertRow(a: VendorAlert): AlertFeedRow {
     alertVia: a.alert_via,
     muted: Boolean(a.muted),
     hostId: a.host_id ?? null,
+    entityKey: a.entity_key ?? '',
     // The columns GET /api/monitoring/vendor-alerts searches (``q``).
     searchText: haystack([
       a.title,

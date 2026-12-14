@@ -206,7 +206,7 @@ not queued (each needs a choice first).
   "normal for this hour" next to the value; built but unreachable is lost.*
   Extends: **Interface alert follow-ups (2026-11-30)** (no per-interface
   baseline either).
-- [ ] **MP-02 [M]: Alerts carry the exact link to what they are about** -
+- [x] **MP-02 [M]: Alerts carry the exact link to what they are about** -
   left by MC-06, MC-08, MC-11, MC-12: a certificate reason (`reasonLink`,
   `lib/healthReason.ts`) opens `hardware#certificates`, not the
   certificate's `?cert=` detail (the reason's subject has the id, not the
@@ -221,6 +221,28 @@ not queued (each needs a choice first).
   Center's issue opens the exact device, client or AP; a name search misses
   renames and finds look-alikes.* Extends: **Alert lifecycle follow-ups
   (2026-11-30)**.
+  *Done 2026-12-14: `GET /api/monitoring/alerts` and acknowledge-matching
+  take `subject_kind` + `subject_ref` (probe, path test, service, feed
+  entry by id; an entity by key with its state, SLA and Meraki / vendor
+  feed alerts; an AP by id to its alert keys; a certificate by key to
+  `tlscert:<id>`); the probe, path test, service, AP and certificate
+  details and the entity view link there (chip **About:**), never by name;
+  the entity view's related alerts use the entity filter; a certificate
+  reason carries its key and opens `?cert=` on the Hardware tab; feed
+  entries and Cato check findings carry `entity_key` and open the entity
+  view. Files: routes/db/monitoring.py, netcontrol/routes/monitoring.py,
+  netcontrol/routes/vendor_alerts.py, netcontrol/routes/meraki_alerts.py,
+  netcontrol/routes/cato_egress_check.py, netcontrol/wireless_health.py,
+  netcontrol/host_health.py, netcontrol/cert_inventory.py,
+  tests/test_alert_subject_filter.py; frontend api/monitoring.ts,
+  api/vendorAlerts.ts, api/merakiAlerts.ts, lib/healthReason.ts,
+  lib/devicePath.ts, pages/Monitoring/{helpers,serviceMonitoring,wireless,
+  certificates,alertFeed}.ts, AlertsTab, AlertFeedPanel, CatoCheckPanel,
+  TopologyEntityDetail, ProbeResultsModal, PathTestDetailModal,
+  ServiceDetailModal (.tsx) and their tests, new CatoCheckPanel.test.tsx;
+  docs monitoring.md, api-reference.md, certificate-monitoring.md,
+  service-monitoring.md, path-tests.md, path-trace.md, cato-topology.md;
+  agent-index/frontend/monitoring-ux.md.*
 - [x] **MP-03 [M]: Every alert is a row with a recovery** - left by MC-07
   and in the alert lifecycle follow-ups: service alerts (`service_down`,
   `service_degraded`, service SLA) and an integration entity's SLA alert

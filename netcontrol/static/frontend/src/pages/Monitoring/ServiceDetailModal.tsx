@@ -88,7 +88,7 @@ function ServiceDetailBody({ service, days }: { service: ServiceDetail; days: nu
               <div key="why">{causes.map((c) => <div key={c.text}>{c.text}</div>)}</div>
             ),
           ],
-          ['Alerts', <Link key="a" to={subjectAlertsLink('service', service.name)}>{`Alerts of service ${service.name}`}</Link>],
+          ['Alerts', <Link key="a" to={subjectAlertsLink('service', service.id, service.name)}>{`Alerts of service ${service.name}`}</Link>],
         ]}
       />
 

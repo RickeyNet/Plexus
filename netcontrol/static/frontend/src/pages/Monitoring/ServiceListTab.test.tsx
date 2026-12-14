@@ -243,6 +243,6 @@ describe('ServiceDetailModal', () => {
     expect(html).toContain('href="/devices/12"');
     expect(html).toContain('href="/devices/12/interfaces?if=Gi0%2F1"');
     expect(html).toContain('href="/monitoring/services/probes?probe=4"');
-    expect(html).toContain('href="/monitoring/alerts?q=Imaging+backbone&amp;ack=all"');
+    expect(html).toContain('href="/monitoring/alerts?subject_kind=service&amp;subject_ref=1&amp;about=Imaging+backbone&amp;ack=all"');
   });
 });

@@ -106,7 +106,7 @@ describe('WirelessTab', () => {
     const html = render('/monitoring/devices/wireless?ap=2');
     expect(html).toContain('role="dialog"');
     expect(html).toContain('Access point: ap-hall');
-    expect(html).toContain('href="/monitoring/alerts?host=3&amp;q=ap-hall"');
+    expect(html).toContain('href="/monitoring/alerts?subject_kind=ap&amp;subject_ref=2&amp;about=ap-hall&amp;ack=all"');
     expect(html.split('href="/devices/3"').length).toBeGreaterThan(2);
   });
 

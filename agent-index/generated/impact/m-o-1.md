@@ -129,8 +129,9 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
 ## `meraki_alerts`
 
 - Created in: 0081_add_meraki_alerts
-- Queries (9):
+- Queries (10):
   - `routes/db/meraki_alerts.py`: `_resolve_where`, `apply_meraki_alert_events`, `count_meraki_alerts`, `list_meraki_alert_sources`, `list_meraki_alerts`, `meraki_device_down_alerted`, `purge_meraki_alerts`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
+  - `routes/db/monitoring.py`: `_entity_alerts_condition`
 - Callers (6):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_meraki_alerts`
   - `netcontrol/routes/meraki_alerts.py:ingest` uses `apply_meraki_alert_events`, `resolve_missing_meraki_alerts`, `set_meraki_alert_raised`
@@ -138,4 +139,4 @@ Tables from m to o (part 1 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_meraki_alerts`
   - `netcontrol/routes/topology_availability.py:_meraki_alert_already_raised` uses `meraki_device_down_alerted`
   - `netcontrol/routes/topology_availability.py:mute_entities` uses `list_meraki_alerts`, `set_meraki_alert_raised`
-- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_mcp_tools_monitoring_topology.py`
+- Candidate tests: `tests/test_meraki_alerts.py`, `tests/test_alert_subject_filter.py`, `tests/test_mcp_tools_monitoring_topology.py`

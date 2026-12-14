@@ -100,7 +100,10 @@ describe('CertificatesTab', () => {
     expect(html).toContain('Certificate fw-edge-01.example.com:443');
     expect(html).toContain('Not trusted: self-signed');
     expect(html).toContain('href="/devices/7"');
-    expect(html).toContain('href="/monitoring/alerts?host=7&amp;q=fw-edge-01.example.com%3A443"');
+    // The certificate's alerts by its key, not a name search.
+    expect(html).toContain(
+      'href="/monitoring/alerts?subject_kind=certificate&amp;subject_ref=scan%3A12&amp;about=fw-edge-01.example.com%3A443&amp;ack=all"',
+    );
   });
 
   it('opens a certificate the filter hides, and keeps the filter from the URL', () => {
@@ -134,6 +137,8 @@ describe('certificate helpers', () => {
     expect(certificateReasons(cert({ tier: 'valid', status: 'missing', detail: 'connection refused', trusted: true, self_signed: false }))).toEqual([
       'No longer served on port 443 (connection refused)',
     ]);
-    expect(certificateAlertsLink(CERTS[1])).toBe('/monitoring/alerts?q=VPN+portal');
+    expect(certificateAlertsLink(CERTS[1])).toBe(
+      `/monitoring/alerts?subject_kind=certificate&subject_ref=${encodeURIComponent(CERTS[1].key)}&about=VPN+portal&ack=all`,
+    );
   });
 });

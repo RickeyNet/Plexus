@@ -4,7 +4,7 @@
 // state and why (the vendor's status, the root cause it is down behind, a
 // missed SLA target by how much), the inventory device it is matched to, the
 // mute, its outages and state changes over the period, what the vendor
-// measures, and the alerts raised about it.
+// measures, and the alerts raised about it (its own and the vendor feeds').
 
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -32,7 +32,7 @@ import { useParamFilter, useSetParams } from '@/lib/useLinkedParam';
 import { entityTypeLabel, muteBadgeTitle } from '@/pages/Dashboard/sourceHealth';
 import { sourceTypeLabel } from '@/pages/Topology/merakiHelpers';
 
-import { AVAILABILITY_DAYS_PARAM, formatUptime, formatUptimePct, slaStatusBadge } from './helpers';
+import { AVAILABILITY_DAYS_PARAM, formatUptime, formatUptimePct, slaStatusBadge, subjectAlertsPath } from './helpers';
 import { formatSlaValue, slaMissFromOutages, slaMissLine } from './slaMiss';
 import { ENTITY_PARAM, parseTopologyEntityKey, topologyEntityKey, topologyEntityReasons } from './topologyEntities';
 import { TopologyEntityMeasurements } from './TopologyEntityMeasurements';
@@ -284,6 +284,12 @@ export function TopologyEntityDetail({
                 ))}
               </ul>
             )}
+            {/* Its state, failover, expiry and SLA alerts and the vendor feed alerts about it, every state, by its key. */}
+            <p style={{ margin: 'var(--space-2) 0 0', fontSize: '0.85em' }}>
+              <Link to={subjectAlertsPath('entity', topologyEntityKey(ref), entity.name)}>
+                {`All alerts of ${entity.name || 'this entity'}`}
+              </Link>
+            </p>
           </section>
         </div>
       )}

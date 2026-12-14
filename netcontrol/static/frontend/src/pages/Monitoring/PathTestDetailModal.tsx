@@ -88,7 +88,7 @@ export function PathTestDetailModal({ test, onClose }: { test: PathTest; onClose
                 ]] as [string, ReactNode][])
               : []),
             ['Device', test.host_id != null ? <DeviceLink key="d" hostId={test.host_id} name={test.hostname} /> : 'None (not on an inventory device)'],
-            ['Alerts', <Link key="a" to={subjectAlertsLink('path_test', test.name)}>{`Alerts of path test ${test.name}`}</Link>],
+            ['Alerts', <Link key="a" to={subjectAlertsLink('path_test', test.id, test.name)}>{`Alerts of path test ${test.name}`}</Link>],
           ]}
         />
 

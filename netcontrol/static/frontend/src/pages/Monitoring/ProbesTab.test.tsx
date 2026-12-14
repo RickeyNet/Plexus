@@ -153,7 +153,7 @@ describe('ProbesTab', () => {
     const html = inRouter(<ProbesTab />, '/monitoring/services/probes?probe=2');
     expect(html).toContain('Probe: B database port');
     expect(html).toMatch(/<dt[^>]*>Why<\/dt><dd[^>]*>Down[^<]*connection refused/);
-    expect(html).toContain('href="/monitoring/alerts?source=probe&amp;q=B+database+port&amp;ack=all"');
+    expect(html).toContain('href="/monitoring/alerts?subject_kind=probe&amp;subject_ref=2&amp;about=B+database+port&amp;ack=all"');
     expect(html).toContain('>Alerts of probe B database port</a>');
     const gone = inRouter(<ProbesTab />, '/monitoring/services/probes?probe=99');
     expect(gone).toContain('Probe not found');

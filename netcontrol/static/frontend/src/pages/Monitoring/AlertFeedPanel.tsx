@@ -1,4 +1,5 @@
 import { useMemo, type ReactNode } from 'react';
+import { Link } from 'react-router';
 
 import type { AlertFeedSource } from '@/api/vendorAlerts';
 import { Badge, SeverityBadge } from '@/components/Badge';
@@ -24,6 +25,7 @@ import {
   type AlertFeedRow,
   type FeedSortKey,
 } from './alertFeed';
+import { topologyEntityKeyPath } from './helpers';
 
 // Open alerts first, most severe first: the order the server sends.
 const INITIAL_SORT: SortState<FeedSortKey> = { key: 'severity', dir: 'asc' };
@@ -211,9 +213,20 @@ export function AlertFeedPanel({
                       )}
                     </td>
                     <td>
-                      {/* The inventory device the entry was matched to opens its page. */}
-                      {a.hostId != null ? <DeviceLink hostId={a.hostId} name={a.subject} /> : a.subject}
+                      {/* The inventory device the entry was matched to opens its page; else the entity it is about its detail. */}
+                      {a.hostId != null ? (
+                        <DeviceLink hostId={a.hostId} name={a.subject} />
+                      ) : a.entityKey ? (
+                        <Link to={topologyEntityKeyPath(a.entityKey)}>{a.subject}</Link>
+                      ) : (
+                        a.subject
+                      )}
                       <span className="text-muted" style={{ fontSize: '0.85em' }}> {a.where}</span>
+                      {a.hostId != null && a.entityKey && (
+                        <div style={{ fontSize: '0.85em' }}>
+                          <Link to={topologyEntityKeyPath(a.entityKey)}>{`Availability of ${a.subject}`}</Link>
+                        </div>
+                      )}
                     </td>
                     <td>{a.source}</td>
                     <td style={{ whiteSpace: 'nowrap' }}>{formatBackendDateTime(a.startedAt)}</td>

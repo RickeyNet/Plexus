@@ -12,8 +12,7 @@ import type {
 import type { Tone } from '@/lib/severity';
 import { formatBackendDate } from '@/lib/datetime';
 
-import { ALERTS_HOST_PARAM, ALERTS_SEARCH_PARAM } from './helpers';
-import { ALERTS_BASE } from './monitoringTabs';
+import { subjectAlertsPath } from './helpers';
 
 export type CertificateFilter = 'all' | 'expiring' | 'expired' | 'self-signed' | 'weak';
 
@@ -258,13 +257,10 @@ export function certificateReasons(cert: Certificate): string[] {
 }
 
 /**
- * The alerts of a certificate: its device's alerts searched for the name
- * the certificate alerts carry (`cert_inventory.label`); without a device,
- * every alert searched for it.
+ * The alerts of a certificate, every state: by its key (`scan:12`,
+ * `manual:3`: its expiry, weak key and replaced alerts; an OPNsense one's:
+ * the alerts of its entity), not by the name the alerts carry.
  */
 export function certificateAlertsLink(cert: Certificate): string {
-  const params = new URLSearchParams();
-  if (cert.host_id != null) params.set(ALERTS_HOST_PARAM, String(cert.host_id));
-  params.set(ALERTS_SEARCH_PARAM, certificateWhere(cert));
-  return `${ALERTS_BASE}?${params.toString()}`;
+  return subjectAlertsPath('certificate', cert.key, certificateWhere(cert));
 }

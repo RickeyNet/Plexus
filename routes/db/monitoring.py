@@ -47,6 +47,8 @@ __all__ = [
     "set_alert_resolved_hook",
     "set_alert_grouping_hook",
     "ALERT_SUBJECT_KINDS",
+    "SUBJECT_REF_MAX",
+    "parse_entity_key",
     "create_monitoring_poll",
     "get_latest_monitoring_polls",
     "count_latest_monitoring_polls",
@@ -968,6 +970,58 @@ def _alert_scope_condition(group_ids: Iterable[int] | None) -> tuple[str, tuple[
     return f"({host_sql} OR {service_sql})", (*host_params, *member_params)
 
 
+# The subject kinds an alert names by ``subject_ref`` alone (the probe,
+# path test or service id, ``<provider>:<alert key>`` of a feed entry).
+_EXACT_SUBJECT_KINDS: frozenset[str] = frozenset(k for k in ALERT_SUBJECT_KINDS if k != "entity")
+# The most characters of a subject ref the alert list filters by.
+SUBJECT_REF_MAX = 500
+
+
+def parse_entity_key(key: str) -> tuple[str, int, str, str] | None:
+    """``<provider>:<org_ref>:<entity_type>:<entity_id>`` (the key an
+    integration entity's detail view opens by) as its four parts, else
+    None. The entity id may hold colons (``d:<serial>``)."""
+    parts = str(key or "").split(":", 3)
+    if len(parts) != 4 or not all(parts):
+        return None
+    provider, org_ref, entity_type, entity_id = parts
+    try:
+        org = int(org_ref)
+    except ValueError:
+        return None
+    return provider, org, entity_type, entity_id
+
+
+def _entity_alerts_condition(key: str, params: list) -> str:
+    """The alerts about one integration entity (``key``, see
+    ``parse_entity_key``): its state, failover and expiry alerts (dedup key
+    ``topo:<key>`` and the keys under it), the alerts whose subject is the
+    entity (its SLA alerts), and the vendor feed alerts about it: a feed
+    entry the provider names by the entity (``vendor_alerts``) and a Meraki
+    alert of the Meraki device (``meraki_alerts``, entity ``d:<serial>``).
+    An unparsable key matches nothing."""
+    parsed = parse_entity_key(key)
+    if parsed is None:
+        return "1=0"
+    provider, org_ref, entity_type, entity_id = parsed
+    topo = f"topo:{key}"
+    parts = [
+        "a.dedup_key = ?",
+        "a.dedup_key LIKE ? ESCAPE '\\'",
+        "(a.subject_kind = 'entity' AND a.subject_ref = ?)",
+        "(a.subject_kind = 'vendor_alert' AND a.subject_ref IN (SELECT v.provider || ':' || v.alert_key"
+        " FROM vendor_alerts v WHERE v.provider = ? AND v.org_ref = ? AND v.entity_type = ? AND v.entity_id = ?))",
+    ]
+    params.extend([topo, like_prefix(f"{topo}:"), key, provider, org_ref, entity_type, entity_id])
+    if provider == "meraki" and entity_type == "device" and entity_id.startswith("d:") and len(entity_id) > 2:
+        parts.append(
+            "(a.subject_kind = 'vendor_alert' AND a.subject_ref IN (SELECT 'meraki:' || m.alert_key"
+            " FROM meraki_alerts m WHERE m.org_ref = ? AND m.device_serial = ?))"
+        )
+        params.extend([org_ref, entity_id[2:]])
+    return "(" + " OR ".join(parts) + ")"
+
+
 def _alerts_where(
     host_id: int | None,
     acknowledged: bool | None,
@@ -984,6 +1038,9 @@ def _alerts_where(
     state: str = "",
     owner: str | None = None,
     incident_id: int | None = None,
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -1012,9 +1069,31 @@ def _alerts_where(
     ``state`` keeps the alerts in that lifecycle state (``ALERT_STATES``),
     or ``unresolved`` those open or acknowledged; ``owner`` those that user
     owns ('' : the alerts nobody owns); ``incident_id`` those grouped into
-    that incident (``routes.db.incidents``)."""
+    that incident (``routes.db.incidents``).
+
+    ``subject_kind`` and ``subject_ref`` keep the alerts about that one
+    thing, exactly: a probe, path test, service, feed entry or Plexus
+    itself by its subject (``ALERT_SUBJECT_KINDS``), an integration entity
+    (``entity``, its key) by ``_entity_alerts_condition``. ``dedup_keys``
+    keeps the alerts of those keys exactly (an access point's,
+    ``wireless_health.ap_alert_keys``); an empty list matches nothing."""
     clauses: list[str] = []
     params: list = []
+    if subject_kind:
+        if subject_kind == "entity":
+            clauses.append(_entity_alerts_condition(subject_ref, params))
+        elif subject_kind in _EXACT_SUBJECT_KINDS:
+            clauses.append("a.subject_kind = ? AND a.subject_ref = ?")
+            params.extend([subject_kind, str(subject_ref or "")])
+        else:
+            raise ValueError(f"unknown alert subject kind {subject_kind!r}")
+    if dedup_keys is not None:
+        keys = list(dict.fromkeys(str(k) for k in dedup_keys))
+        if keys:
+            clauses.append(f"a.dedup_key IN ({', '.join('?' for _ in keys)})")
+            params.extend(keys)
+        else:
+            clauses.append("1=0")
     if incident_id is not None:
         clauses.append("a.incident_id = ?")
         params.append(int(incident_id))
@@ -1097,12 +1176,16 @@ async def get_monitoring_alerts(
     state: str = "",
     owner: str | None = None,
     incident_id: int | None = None,
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
 ) -> list[dict]:
     """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
     metric, ``source`` those an integration raised and ``dedup_key`` those
     of one key and the keys under it, ``rule_id`` those one alert rule
-    raised (``_alerts_where``),
+    raised, ``subject_kind`` / ``subject_ref`` those about one thing and
+    ``dedup_keys`` those of exactly those keys (``_alerts_where``),
     ``search`` those whose hostname, message or metric contains it
     (case-insensitive, wildcards literal), and ``seen_since`` /
     ``seen_until`` those last seen in that window, to the whole second.
@@ -1130,6 +1213,9 @@ async def get_monitoring_alerts(
             state=state,
             owner=owner,
             incident_id=incident_id,
+            subject_kind=subject_kind,
+            subject_ref=subject_ref,
+            dedup_keys=dedup_keys,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1162,6 +1248,10 @@ async def count_monitoring_alerts(
     state: str = "",
     owner: str | None = None,
     incident_id: int | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
@@ -1175,10 +1265,14 @@ async def count_monitoring_alerts(
         seen_since,
         seen_until,
         source,
+        dedup_key=dedup_key,
         rule_id=rule_id,
         state=state,
         owner=owner,
         incident_id=incident_id,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
     )
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -2491,6 +2585,10 @@ async def acknowledge_matching_alerts(
     rule_id: int | None = None,
     owner: str | None = None,
     expires_minutes: int | None = None,
+    dedup_key: str = "",
+    subject_kind: str = "",
+    subject_ref: str = "",
+    dedup_keys: Iterable[str] | None = None,
 ) -> int:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
@@ -2499,7 +2597,21 @@ async def acknowledge_matching_alerts(
     ``expires_minutes`` as ``acknowledge_monitoring_alert``. Returns how
     many were acknowledged."""
     where, params = _alerts_where(
-        host_id, False, severity, group_ids, search, metric, None, None, source, rule_id=rule_id, owner=owner
+        host_id,
+        False,
+        severity,
+        group_ids,
+        search,
+        metric,
+        None,
+        None,
+        source,
+        rule_id=rule_id,
+        owner=owner,
+        dedup_key=dedup_key,
+        subject_kind=subject_kind,
+        subject_ref=subject_ref,
+        dedup_keys=dedup_keys,
     )
     expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()

@@ -4,8 +4,7 @@
 
 import { statusTone, type Tone } from '@/lib/severity';
 
-import { ALERTS_ACK_PARAM, ALERTS_SEARCH_PARAM, ALERTS_SOURCE_PARAM } from './helpers';
-import { ALERTS_BASE } from './monitoringTabs';
+import { subjectAlertsPath } from './helpers';
 
 export type ServiceMonitoringSubTab = 'services' | 'probes' | 'path-tests';
 
@@ -112,14 +111,9 @@ export function numberText(v: number | null | undefined): string {
 
 /**
  * The alerts of a probe, path test or service in the one Alerts list,
- * acknowledged and cleared too: a probe's or path test's by its Source
- * (`probe`, `path_test`) searched for its name (the alerts' `subject_name`),
- * a service's searched for its name (its status and SLA alerts name it).
+ * acknowledged and cleared too: those whose subject is it, by its id
+ * (`subjectAlertsPath`), so a rename or a look-alike name changes nothing.
  */
-export function subjectAlertsLink(kind: 'probe' | 'path_test' | 'service', name: string): string {
-  const params = new URLSearchParams();
-  if (kind !== 'service') params.set(ALERTS_SOURCE_PARAM, kind);
-  params.set(ALERTS_SEARCH_PARAM, name);
-  params.set(ALERTS_ACK_PARAM, 'all');
-  return `${ALERTS_BASE}?${params.toString()}`;
+export function subjectAlertsLink(kind: 'probe' | 'path_test' | 'service', id: number, name = ''): string {
+  return subjectAlertsPath(kind, id, name);
 }

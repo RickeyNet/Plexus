@@ -244,6 +244,8 @@ export interface HealthReasonSubject {
   type: 'interface' | 'sla_target' | 'certificate' | 'probe' | 'service' | 'vendor' | string;
   id: number | null;
   name: string;
+  /** A certificate's key (`scan:12`, `manual:3`): its detail opens by it (`?cert=`). */
+  key?: string;
 }
 
 /** A host health reason kind, in the server's order at one severity. */
@@ -841,9 +843,20 @@ export interface MonitoringAlertsQuery {
   source?: string;
   /** Only the alerts this alert rule raised. */
   rule_id?: number | null;
+  /** With `subject_ref`: only the alerts about that one thing, exactly (`AlertSubjectKind`). */
+  subject_kind?: AlertSubjectKind | '';
+  subject_ref?: string;
   limit?: number;
   offset?: number;
 }
+
+/**
+ * What the alert list's exact subject filter names: a probe, path test or
+ * service (its id), a vendor feed entry (`<provider>:<alert key>`), an
+ * integration entity (its key: its state, SLA and feed alerts), an access
+ * point (its id) or a certificate (its key).
+ */
+export type AlertSubjectKind = 'probe' | 'path_test' | 'service' | 'vendor_alert' | 'system' | 'entity' | 'ap' | 'certificate';
 
 export interface MonitoringAlertsPage {
   alerts: MonitoringAlert[];
@@ -861,6 +874,9 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
   const query = {
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
     ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
+    ...(params.subject_kind && params.subject_ref
+      ? { subject_kind: params.subject_kind, subject_ref: params.subject_ref }
+      : {}),
     acknowledged: params.acknowledged ?? null,
     state: params.state ?? '',
     owner: params.owner ?? '',
@@ -1169,6 +1185,9 @@ export interface AlertMatchFilter {
   source?: string;
   /** The alerts this user owns ('' : nobody's); absent: any owner. */
   owner?: string | null;
+  /** The alerts about one thing (`MonitoringAlertsQuery`). */
+  subject_kind?: AlertSubjectKind | '';
+  subject_ref?: string;
 }
 
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
@@ -2145,6 +2164,8 @@ export interface CatoCheckFinding {
   first_seen: string;
   last_seen: string;
   resolved_at: string;
+  /** The tracked entity of its cloud resource (its detail `?entity=`); '' for none. */
+  entity_key?: string;
 }
 
 export interface CatoCheckRunResult {

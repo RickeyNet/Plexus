@@ -338,7 +338,13 @@ def weak_findings(cert: dict) -> list[str]:
 def dedup_key(cert_id: int, kind: str) -> str:
     """``tlscert:<id>:expiry:<tier>``, ``tlscert:<id>:weak``,
     ``tlscert:<id>:changed:<fingerprint prefix>``."""
-    return f"tlscert:{int(cert_id)}:{kind}"
+    return f"{alert_key_prefix(cert_id)}:{kind}"
+
+
+def alert_key_prefix(cert_id: int) -> str:
+    """``tlscert:<id>``: the key every alert of one certificate starts with
+    (the Alerts list filters a certificate's alerts by it)."""
+    return f"tlscert:{int(cert_id)}"
 
 
 def metric_of(kind: str) -> str:

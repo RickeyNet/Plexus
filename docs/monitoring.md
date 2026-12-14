@@ -1198,7 +1198,9 @@ busy: what the controller reports and since when, or the channel
 utilization or client count against its threshold, and whether an alert is
 open. A controller's name opens its device page. A row opens the AP's
 detail, at its own URL (`?ap=<id>` on the Wireless tab or the controller's
-device page): its state and why, its controller's device page, its alerts,
+device page): its state and why, its controller's device page, its alerts
+(its own down, channel utilization and clients alerts by their keys,
+`?subject_kind=ap&subject_ref=<id>`, not a search for its name),
 its client and utilization history and its uptime and outages over 30
 days. A controller's device page lists its APs. An AP that left its
 controller can be forgotten (monitoring write access). A sample per AP and
@@ -1999,6 +2001,14 @@ ownership**, **Clear owner**, or **Assign** to a username on its page), and
 or with an acknowledgement or a resolve; notes are kept oldest first, with
 their author and time, until the alert is removed by retention.
 
+**The alerts about one thing.** A detail's alerts link (a probe's, path
+test's, service's, access point's, certificate's or integration entity's)
+opens this list kept to the alerts about that one thing, every state, by
+its id or key, never by searching its name, so a renamed thing keeps its
+alerts and a look-alike name brings none
+(`?subject_kind=<kind>&subject_ref=<id or key>`; the chip **About: <name>**
+clears it). **Acknowledge all matching** keeps the same filter.
+
 The upgrade to this version gives every alert its state: an unacknowledged
 alert is open; an acknowledged one whose condition has not cleared and that
 no source closed is acknowledged; every other acknowledged alert is
@@ -2760,8 +2770,11 @@ period, the mute (with **Mute** or **Unmute** for an account that may),
 each SLA target that applies to it with, when missed, by how much and
 against which target (an uptime target links the outages over its window),
 its outages and state changes over the period, the measurements, and the
-alerts raised about it (its state, failover and certificate expiry alerts,
-each a link to the alert).
+alerts raised about it (its state, failover, certificate expiry and SLA
+alerts and the vendor feed alerts about it: a Cato, AWS or Azure feed entry
+that names it, a Meraki alert of the Meraki device; each a link to the
+alert), with **All alerts of** it: the Alerts list kept to those, every
+state (`?subject_kind=entity&subject_ref=<key>`).
 
 ### Vendor alerts
 
@@ -2794,7 +2807,10 @@ them. Click a column heading (**Severity**, **Alert**, the device or
 resource, the organization or account, **Started**, **Last seen**) to sort
 the alerts listed by it, and again to reverse it; the list starts with the
 open alerts, most severe first. An entry matched to an inventory device
-names it as a link to its device page; the last column says what Plexus did
+names it as a link to its device page; an entry about an entity the
+availability tracker follows (a Cato site or link, a Meraki device, a cloud
+resource) opens that entity's view (`?entity=`), and under a device link
+**Availability of** it does; the last column says what Plexus did
 (an alert raised, notified only, already notified by availability, muted,
 listed only).
 
@@ -2900,7 +2916,8 @@ flagged: its state (**OK**, **Warning**, **Critical**, **Down**,
 **Unreachable**), its open alert count (a link to **Alerts** filtered to
 it) and one line per open [health reason](#health-reasons), worst first.
 Each reason links to what is behind it: the alert, the interface's detail,
-the certificate, the SLA target, the probe or the service; **What to
+the certificate's detail (on the Hardware tab, `?cert=<key>`), the SLA
+target, the probe or the service; **What to
 check** opens what it means and what to check next. A suppression or
 maintenance window in force is named under them; a clean device reads
 **Nothing open**.

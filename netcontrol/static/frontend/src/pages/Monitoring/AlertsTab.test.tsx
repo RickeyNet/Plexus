@@ -30,7 +30,10 @@ import {
   parseAlertsOwner,
   parseAlertsSeverity,
   parseAlertsSource,
+  parseAlertsSubjectKind,
+  parseAlertsSubjectRef,
   ruleAlertsLink,
+  subjectAlertsPath,
 } from './helpers';
 
 // Rendered without a DOM, at a URL: the offset hook stands in for the
@@ -574,6 +577,41 @@ describe('AlertsTab: one rule\'s alerts (Configure > Rules links here)', () => {
     const html = render('/monitoring/alerts?metric=syslog_link_down');
     expect(state.alertArgs.at(-1)).toMatchObject({ metric: 'syslog_link_down' });
     expect(html).toContain('Metric: syslog_link_down');
+  });
+
+  it('asks the server for the alerts about one thing by ?subject_kind= and ?subject_ref=, with a chip that clears it', () => {
+    const html = render('/monitoring/alerts?subject_kind=ap&subject_ref=3&about=ap-lobby&ack=all');
+    expect(state.alertArgs.at(-1)).toMatchObject({ subject_kind: 'ap', subject_ref: '3', state: '' });
+    expect(html).toContain('About: ap-lobby');
+    // The request carries the exact filter, never a name search.
+    expect(monitoringAlertsPath({ subject_kind: 'entity', subject_ref: 'cato:1:site:s-9' })).toContain(
+      'subject_kind=entity&subject_ref=cato%3A1%3Asite%3As-9',
+    );
+    // Without its ref (or with an unknown kind) there is no subject filter.
+    render('/monitoring/alerts?subject_kind=ap');
+    expect(state.alertArgs.at(-1)).not.toHaveProperty('subject_kind');
+    render('/monitoring/alerts?subject_kind=bogus&subject_ref=3');
+    expect(state.alertArgs.at(-1)).not.toHaveProperty('subject_kind');
+    expect(parseAlertsSubjectKind('certificate')).toBe('certificate');
+    expect(parseAlertsSubjectKind('host')).toBeNull();
+    expect(parseAlertsSubjectRef('scan:12')).toBe('scan:12');
+    expect(parseAlertsSubjectRef('a b')).toBeNull();
+    expect(parseAlertsSubjectRef('x'.repeat(501))).toBeNull();
+    expect(subjectAlertsPath('certificate', 'manual:3', 'VPN portal')).toBe(
+      '/monitoring/alerts?subject_kind=certificate&subject_ref=manual%3A3&about=VPN+portal&ack=all',
+    );
+    expect(alertsEmptyState({ ackFilter: 'all', severity: '', search: '', source: '', routeChurnOnly: false, hostId: null, subject: true }).message).toBe(
+      'No alert about this matches the filters.',
+    );
+  });
+
+  it('carries the subject into Acknowledge all matching', () => {
+    const filter = alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: false, source: '' });
+    expect(alertMatchFilter({ ...filter, subject_kind: 'service', subject_ref: '4' })).toMatchObject({
+      subject_kind: 'service',
+      subject_ref: '4',
+    });
+    expect(alertMatchFilter(filter)).not.toHaveProperty('subject_kind');
   });
 
   it('carries the rule into Acknowledge all matching, and says when the rule has none open', () => {

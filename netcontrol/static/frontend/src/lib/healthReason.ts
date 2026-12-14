@@ -23,6 +23,11 @@ export const ALERT_SUBJECT_LABELS: Record<string, string> = {
   probe: 'Probe',
   path_test: 'Path test',
   vendor_alert: 'Vendor alert',
+  /** Plexus itself (its poll loop behind). */
+  system: 'Plexus',
+  service: 'Service',
+  /** An integration entity or check finding with no inventory device. */
+  entity: 'Integration',
 };
 
 /** The fields of an alert that name what it is about. */
@@ -221,7 +226,8 @@ export interface ReasonLink {
 
 /**
  * The link of a reason: the thing behind it - the interface, certificate,
- * SLA target, probe or service - else its alert. An SLA target opens the
+ * SLA target, probe or service - else its alert. A certificate opens its
+ * detail on the Hardware tab (`?cert=<key>`). An SLA target opens the
  * device's SLA detail (`?host=`); a probe and a service open their detail
  * (`?probe=<id>`, `?service=<id>`, `lib/serviceMonitoringPaths.ts`).
  */
@@ -232,7 +238,11 @@ export function reasonLink(reason: HealthReason, hostId: number): ReasonLink | n
     case 'interface_down':
       return { to: devicePath(hostId, 'interfaces', { if: subject?.name || undefined }), label: `Interface${name}` };
     case 'certificate':
-      return { to: `${devicePath(hostId, 'hardware')}#certificates`, label: `Certificate${name}` };
+      // Its detail on the Hardware tab when the server named its key; else the list.
+      return {
+        to: `${devicePath(hostId, 'hardware', { cert: subject?.key || undefined })}#certificates`,
+        label: `Certificate${name}`,
+      };
     case 'sla_missed':
       return { to: `/monitoring/availability/sla?host=${hostId}`, label: `SLA target${name}` };
     case 'probe':

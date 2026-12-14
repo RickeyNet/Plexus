@@ -157,7 +157,7 @@ describe('PathTestsTab', () => {
     const html = inRouter(<PathTestsTab />, '/monitoring/services/path-tests?path_test=2');
     expect(html).toContain('Path test: B unreached');
     expect(html).toContain('Last hop that answered');
-    expect(html).toContain('href="/monitoring/alerts?source=path_test&amp;q=B+unreached&amp;ack=all"');
+    expect(html).toContain('href="/monitoring/alerts?subject_kind=path_test&amp;subject_ref=2&amp;about=B+unreached&amp;ack=all"');
     expect(html).toContain('>Alerts of path test B unreached</a>');
     const gone = inRouter(<PathTestsTab />, '/monitoring/services/path-tests?path_test=99');
     expect(gone).toContain('Path test not found');

@@ -640,8 +640,10 @@ that comes back. A warning alerts once while it stays open: as a
 `cato_shared_host` monitoring alert when the finding's address (one
 affected host, or the next hop) is an inventory host (acknowledged as
 `auto-resolved` when the finding resolves or turns informational), otherwise
-straight to the notification channels. Informational findings are listed,
-never alerted.
+as the same alert with no device, about the finding (listed on the Alerts tab
+as "Integration <name>" for users not limited to inventory groups). Either
+way its notices are on the alert's timeline and its resolve sends a recovery
+notice. Informational findings are listed, never alerted.
 
 **System range.** The default is Cato's `10.254.254.0/24`. An account that
 changed it in the Cato Management Application sets the environment variable
@@ -740,5 +742,5 @@ groups sees no finding and cannot run it):
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/api/monitoring/cato-shared-hosts/findings?include_resolved=<bool>&limit=<int>` | `{"findings": [...]}`: each stored finding (`finding_key`, `cato_org_ref`, `cato_org_name`, `provider`, `resource_id`, `resource_name`, `private_ip`, `protocol`, `ports`, `filter_name`, `rule_name`, `rule_id`, `kind`, `severity`, `message`, `detail`, `status`, `first_seen`, `last_seen`, `resolved_at`, `alert_state`, `alert_via`, `check_name`) with its `kind_label`; open ones only unless `include_resolved`; `limit` 1 to 10000 (default 1000) |
+| `GET` | `/api/monitoring/cato-shared-hosts/findings?include_resolved=<bool>&limit=<int>` | `{"findings": [...]}`: each stored finding (`finding_key`, `cato_org_ref`, `cato_org_name`, `provider`, `resource_id`, `resource_name`, `private_ip`, `protocol`, `ports`, `filter_name`, `rule_name`, `rule_id`, `kind`, `severity`, `message`, `detail`, `status`, `first_seen`, `last_seen`, `resolved_at`, `alert_state`, `alert_via`, `check_name`) with its `kind_label` and `entity_key` (the tracked entity of its cloud resource, whose view the finding's **Resource** opens; '' for none); open ones only unless `include_resolved`; `limit` 1 to 10000 (default 1000) |
 | `POST` | `/api/monitoring/cato-shared-hosts/run` | Runs the check now: `{"ok", "trigger", "cato_accounts", "clouds", "clouds_not_read", "findings", "warnings", "new", "resolved", "alerted", "alerts_cleared"}` (`error` instead when it failed); audited as `cato_shared_host.checked` |
