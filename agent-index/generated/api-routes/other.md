@@ -4,6 +4,12 @@
 
 Not in any named area. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/alert_inbound.py
+
+- `POST /api/notifications/inbound/jira` → `jira_inbound` · deps: none declared
+- `POST /api/notifications/inbound/pagerduty` → `pagerduty_inbound` · deps: none declared
+- `POST /api/notifications/inbound/servicenow` → `servicenow_inbound` · deps: none declared
+
 ## netcontrol/routes/escalation_policies.py
 
 - `DELETE /api/escalation-policies/{policy_id}` → `delete_escalation_policy` (admin_router) · deps: `require_admin`

@@ -834,6 +834,8 @@ export interface SiemSink {
   max_retries: number;
   backoff_base: number;
   backoff_cap: number;
+  /** What the sink takes: `audit` events, `alerts` (every alert notice), or both. */
+  sources?: ('audit' | 'alerts')[];
 }
 
 export interface SiemSinkStats {
@@ -913,7 +915,17 @@ export function useTestSiemSink() {
 // ── Alert notification channels ─────────────────────────────────────────────
 
 export type NotificationChannelType =
-  'email' | 'pagerduty' | 'webhook' | 'teams' | 'slack' | 'webex' | 'matrix' | 'session';
+  | 'email'
+  | 'pagerduty'
+  | 'webhook'
+  | 'teams'
+  | 'slack'
+  | 'webex'
+  | 'matrix'
+  | 'session'
+  | 'servicenow'
+  | 'jira'
+  | 'opsgenie';
 
 export interface NotificationChannel {
   id: string;
@@ -936,8 +948,23 @@ export interface NotificationChannel {
   smtp_password: string;
   mail_from: string;
   mail_to: string;
-  // pagerduty
+  // pagerduty: integration key; opsgenie: API key
   routing_key: string;
+  /** Opsgenie API region: `us` or `eu`. */
+  opsgenie_region?: string;
+  // servicenow / jira
+  ticket_url?: string;
+  /** Empty: the token is sent as a bearer token. */
+  ticket_username?: string;
+  ticket_token?: string;
+  /** Jira project key; ServiceNow assignment group. */
+  ticket_project?: string;
+  /** Jira issue type (default Task). */
+  ticket_issue_type?: string;
+  /** Jira resolve transition (default Done); ServiceNow close code (default Solved (Permanently)). */
+  ticket_resolve_as?: string;
+  /** PagerDuty / ServiceNow / Jira: signs the messages that acknowledge or resolve an alert. */
+  inbound_secret?: string;
   // webhook
   webhook_url: string;
   webhook_auth_header: string;

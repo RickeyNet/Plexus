@@ -93,6 +93,7 @@ from netcontrol.routes.admin_updates import (
     read_update_notice,
     router as admin_updates_router,
 )
+from netcontrol.routes.alert_inbound import WEBHOOK_PATHS as ALERT_INBOUND_PATHS, router as alert_inbound_router
 from netcontrol.routes.ansible_inventory import (
     router as ansible_inventory_router,
 )
@@ -1036,6 +1037,9 @@ WEBHOOK_PATHS = frozenset({MERAKI_WEBHOOK_PATH}) | CHATOPS_WEBHOOK_PATHS
 # The remote poller API (netcontrol/routes/remote_pollers.py) is handled the
 # same way: each route authenticates a poller token itself, never a session.
 WEBHOOK_PATHS |= REMOTE_POLLER_PATHS | {SERVER_AGENT_REPORT_PATH}
+# PagerDuty, ServiceNow and Jira acknowledge / resolve alerts: each message is
+# signed with a notification channel's inbound secret.
+WEBHOOK_PATHS |= ALERT_INBOUND_PATHS
 # Webhook deliveries per rate-limit window per source IP. Meraki bursts when
 # many devices alert at once, so this is above the anonymous write limit.
 WEBHOOK_RATE_LIMIT_MAX = 600
@@ -3307,6 +3311,10 @@ app.include_router(
 # platform's request signature (404 until a bot is set up); bots, user
 # mappings, job presets and the command log are admin-only.
 app.include_router(chatops_inbound_router)
+# Inbound acknowledge / resolve from PagerDuty, ServiceNow and Jira
+# (docs/alert-notification-channels.md): no session; each message is signed
+# with a notification channel's inbound secret (404 until one has one).
+app.include_router(alert_inbound_router)
 app.include_router(chatops_admin_router, dependencies=[Depends(require_admin)])
 # AI access (MCP): endpoint settings and token management, admin-only. The
 # /mcp endpoint itself is mounted separately and authenticates by MCP token.

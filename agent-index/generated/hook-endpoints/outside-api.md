@@ -24,6 +24,10 @@ Requests and `/api/` literals in `src/pages/`, `src/components/` and `src/lib/`.
 
 - `downloadReportExport`: `GET` unresolved: `url`
 
+## netcontrol/static/frontend/src/pages/Settings/NotificationsTab.tsx
+
+- `INBOUND_PATH`: `/api/notifications/inbound` (link) → no registered route
+
 ## netcontrol/static/frontend/src/pages/Settings/oidcSettings.ts
 
 - `OIDC_CALLBACK_PATH`: `/api/auth/oidc/callback` (link) → `netcontrol/routes/auth.py:oidc_callback`

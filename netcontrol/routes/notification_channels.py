@@ -6,8 +6,11 @@ but a toast in a browser tab nobody is watching does not wake the on-call
 engineer at 3 AM. This module owns the engine that turns each NEWLY created
 monitoring alert into one or more outbound notifications: email (SMTP),
 PagerDuty Events API v2, a generic JSON webhook, Microsoft Teams incoming
-webhooks, Slack and Webex ChatOps bots, and operator-managed Matrix and
-Session relays.
+webhooks, Slack and Webex ChatOps bots, operator-managed Matrix and
+Session relays, and (``netcontrol.alert_tickets``) ServiceNow incidents,
+Jira issues and Opsgenie alerts that open, update and close with the alert.
+Every notice is also handed to the SIEM forwarder's sinks that take alerts
+(``siem_forwarder.enqueue_alert``).
 
 Architecture (mirrors ``siem_forwarder``)
 -----------------------------------------
@@ -71,7 +74,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from netcontrol import alert_tickets
 from netcontrol.chat_relay import RELAY_PLATFORMS, valid_relay_id, valid_relay_secret
+from netcontrol.routes import siem_forwarder
 from netcontrol.routes.outbound_http import (
     DELIVERY_RESPONSE_MAX_BYTES,
     OutboundRequestError,
@@ -94,7 +99,20 @@ LOGGER = configure_logging("plexus.notify")
 
 # ── Constants ────────────────────────────────────────────────────────────────
 
-SUPPORTED_TYPES = ("email", "pagerduty", "webhook", "teams", "slack", "webex", *RELAY_PLATFORMS)
+SUPPORTED_TYPES = (
+    "email",
+    "pagerduty",
+    "webhook",
+    "teams",
+    "slack",
+    "webex",
+    *RELAY_PLATFORMS,
+    *alert_tickets.TICKET_TYPES,
+    *alert_tickets.PAGING_TYPES,
+)
+# The types whose channel can keep an inbound secret: a message signed with
+# it acknowledges or resolves an alert (``netcontrol.routes.alert_inbound``).
+INBOUND_TYPES = alert_tickets.INBOUND_PROVIDERS
 # Delivered through the ChatOps bot of the same platform (docs/chatops.md).
 CHAT_TYPES = ("slack", "webex")
 # Alerts only ever carry these three severities (see monitoring evaluator),
@@ -163,8 +181,9 @@ class ChannelConfig:
     mail_from: str = ""
     mail_to: str = ""  # comma/space separated recipient list
 
-    # pagerduty
-    routing_key: str = ""  # Events API v2 integration key (secret)
+    # pagerduty: Events API v2 integration key; opsgenie: API key (secret)
+    routing_key: str = ""
+    opsgenie_region: str = "us"  # us | eu
 
     # webhook
     webhook_url: str = ""
@@ -179,6 +198,20 @@ class ChannelConfig:
     chat_channel: str = ""
     relay_url: str = ""
     relay_token: str = ""
+
+    # servicenow / jira: the instance address, the user name (empty: the
+    # token is a bearer token), the password or API token (secret), the
+    # Jira project key or ServiceNow assignment group, the Jira issue type,
+    # and the Jira resolve transition or ServiceNow close code.
+    ticket_url: str = ""
+    ticket_username: str = ""
+    ticket_token: str = ""
+    ticket_project: str = ""
+    ticket_issue_type: str = ""
+    ticket_resolve_as: str = ""
+    # pagerduty / servicenow / jira: signs the messages that acknowledge or
+    # resolve an alert (secret).
+    inbound_secret: str = ""
 
     # Notice template (``render_template``): the title and the text of each
     # notice; empty keeps the built-in wording.
@@ -336,6 +369,14 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
         chat_channel=str(raw.get("chat_channel") or "").strip(),
         relay_url=str(raw.get("relay_url") or "").strip(),
         relay_token=str(raw.get("relay_token") or "").strip(),
+        opsgenie_region=str(raw.get("opsgenie_region") or "us").strip().lower(),
+        ticket_url=str(raw.get("ticket_url") or "").strip(),
+        ticket_username=str(raw.get("ticket_username") or "").strip()[:200],
+        ticket_token=str(raw.get("ticket_token") or "").strip(),
+        ticket_project=str(raw.get("ticket_project") or "").strip()[:200],
+        ticket_issue_type=str(raw.get("ticket_issue_type") or "").strip()[:100],
+        ticket_resolve_as=str(raw.get("ticket_resolve_as") or "").strip()[:100],
+        inbound_secret=str(raw.get("inbound_secret") or "").strip() if ctype in INBOUND_TYPES else "",
         title_template=str(raw.get("title_template") or "").strip()[:TITLE_TEMPLATE_MAX],
         body_template=str(raw.get("body_template") or "").strip()[:BODY_TEMPLATE_MAX],
         rate_limit_count=_coerce_int(raw.get("rate_limit_count"), 0, 0, RATE_LIMIT_MAX),
@@ -360,6 +401,14 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
             return None
     elif ctype in CHAT_TYPES:
         if not cfg.chat_channel or len(cfg.chat_channel) > 200:
+            return None
+    elif ctype in alert_tickets.TICKET_TYPES:
+        if not cfg.ticket_url.lower().startswith(("http://", "https://")) or not cfg.ticket_token:
+            return None
+        if ctype == "jira" and not cfg.ticket_project:
+            return None
+    elif ctype == "opsgenie":
+        if not cfg.routing_key or cfg.opsgenie_region not in alert_tickets.OPSGENIE_REGIONS:
             return None
     elif ctype in RELAY_PLATFORMS:
         if not (
@@ -422,6 +471,14 @@ def channel_config_to_dict(cfg: ChannelConfig, *, redact_secrets: bool = True) -
         "chat_channel": cfg.chat_channel,
         "relay_url": cfg.relay_url,
         "relay_token": secret(cfg.relay_token),
+        "opsgenie_region": cfg.opsgenie_region,
+        "ticket_url": cfg.ticket_url,
+        "ticket_username": cfg.ticket_username,
+        "ticket_token": secret(cfg.ticket_token),
+        "ticket_project": cfg.ticket_project,
+        "ticket_issue_type": cfg.ticket_issue_type,
+        "ticket_resolve_as": cfg.ticket_resolve_as,
+        "inbound_secret": secret(cfg.inbound_secret),
         "title_template": cfg.title_template,
         "body_template": cfg.body_template,
         "rate_limit_count": cfg.rate_limit_count,
@@ -452,8 +509,13 @@ def reused_secrets(new: dict, existing: ChannelConfig | None) -> list[str]:
 
 def _secret_destination(cfg: ChannelConfig) -> dict:
     """Where a channel's secrets are sent: the SMTP server and whether the
-    session is encrypted, the webhook address and its certificate check."""
+    session is encrypted, the webhook or ticketing address and the
+    certificate check, the Opsgenie region and the channel type (a PagerDuty
+    key is not sent to Opsgenie)."""
     return {
+        "type": cfg.type,
+        "ticket_url": url_origin(cfg.ticket_url),
+        "opsgenie_region": cfg.opsgenie_region,
         "smtp_host": cfg.smtp_host.lower(),
         "smtp_port": cfg.smtp_port,
         "smtp_tls": cfg.smtp_use_tls or cfg.smtp_use_ssl,
@@ -475,7 +537,9 @@ def refuse_moved_secrets(existing: ChannelConfig, cfg: ChannelConfig, reused: li
     new = _secret_destination(cfg)
     for flag in ("smtp_tls", "verify_tls"):
         new[flag] = compared_tls_verify(old[flag], new[flag])
-    refuse_secret_reuse(old, new, tuple(old), stored=[f for f in reused if f != "relay_token"], resent=[])
+    # The inbound secret is never sent anywhere: it only checks messages.
+    moved = [f for f in reused if f not in ("relay_token", "inbound_secret")]
+    refuse_secret_reuse(old, new, tuple(old), stored=moved, resent=[])
 
 
 def _parse_recipients(raw: str) -> list[str]:
@@ -1000,9 +1064,15 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     msg["From"] = cfg.mail_from
     msg["To"] = ", ".join(_parse_recipients(cfg.mail_to))
     msg["Date"] = formatdate(localtime=True)
+    msg.set_content("\n".join([*notice_lines(alert), "", "-- Plexus Network Management Platform"]))
+    return msg
+
+
+def notice_lines(alert: dict) -> list[str]:
+    """The text of a notice, line by line: the email body (without its
+    signature), a ticket's description."""
     if is_digest(alert):
-        msg.set_content(f"{alert.get('message', '')}\n\n-- Plexus Network Management Platform")
-        return msg
+        return [str(alert.get("message", ""))]
     sev = _severity_label(alert.get("severity", "warning")).upper()
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     # An alert of no inventory host (a vendor site, a floor-plan site) has no id.
@@ -1020,11 +1090,8 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     if alert.get("timestamp"):
         lines.append(f"Time:      {alert.get('timestamp')}")
     lines.append("")
-    lines.append(alert.get("message", ""))
-    lines.append("")
-    lines.append("-- Plexus Network Management Platform")
-    msg.set_content("\n".join(lines))
-    return msg
+    lines.append(str(alert.get("message", "")))
+    return lines
 
 
 # ── Channel drivers ──────────────────────────────────────────────────────────
@@ -1165,6 +1232,10 @@ async def deliver(cfg: ChannelConfig, alert: dict) -> None:
         await _deliver_teams(cfg, alert)
     elif cfg.type in RELAY_PLATFORMS:
         await _deliver_relay(cfg, alert)
+    elif cfg.type in alert_tickets.TICKET_TYPES:
+        await alert_tickets.deliver_ticket(cfg, alert)
+    elif cfg.type == "opsgenie":
+        await alert_tickets.deliver_opsgenie(cfg, alert)
     else:
         raise ValueError(f"unsupported channel type: {cfg.type}")
 
@@ -1567,7 +1638,11 @@ async def on_alert_created(alert: dict) -> None:
         a policy step, which names its own);
       - when neither names one, the global default channel set (built-in
         thresholds, baseline deviations, route churn -- alerts with no rule).
+
+    Each notice also goes to the SIEM sinks that take alerts
+    (``siem_forwarder.enqueue_alert``), whatever its channels.
     """
+    await siem_forwarder.enqueue_alert(alert)
     try:
         targets = await target_channel_ids(alert)
         async with _runtime_lock:
@@ -1674,6 +1749,14 @@ def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:
         "chat_channel",
         "relay_url",
         "relay_token",
+        "opsgenie_region",
+        "ticket_url",
+        "ticket_username",
+        "ticket_token",
+        "ticket_project",
+        "ticket_issue_type",
+        "ticket_resolve_as",
+        "inbound_secret",
         "title_template",
         "body_template",
         "rate_limit_count",

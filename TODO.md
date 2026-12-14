@@ -1094,7 +1094,7 @@ not queued (each needs a choice first).
   `tests/test_alert_guidance.py`, `docs/alert-notification-channels.md`, `docs/syslog-rules.md`,
   `docs/snmp-traps.md`, `docs/api-reference.md`,
   `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
-- [ ] **MP-41 [M]: Tickets and paging** - no ServiceNow incident or Jira
+- [x] **MP-41 [M]: Tickets and paging** - no ServiceNow incident or Jira
   issue, no Opsgenie, no inbound acknowledgement, and alerts are not
   forwarded as syslog or traps (the SIEM forwarder sends audit events only).
   **Finish:** ServiceNow incident and Jira issue channels that open, update
@@ -1102,6 +1102,35 @@ not queued (each needs a choice first).
   address guard's rules) that acknowledges or resolves from PagerDuty,
   ServiceNow and Jira, an Opsgenie channel, alerts as a SIEM forwarder
   source; each tested against a local sink.
+  *Done 2026-12-14: channel types `servicenow` (Table API incident: create,
+  work note / urgency on escalation, state 6 + close code on recovery),
+  `jira` (issue in a project, comments, resolve transition, default Done)
+  and `opsgenie` (alert by dedup-key alias, note + priority on escalation,
+  close on recovery; region us/eu); the ticket per alert and channel is kept
+  in `alert_external_tickets` (migration 0208). Inbound
+  `POST /api/notifications/inbound/{pagerduty,servicenow,jira}`: no session,
+  HMAC-SHA256 of the body with the channel's `inbound_secret`
+  (`X-PagerDuty-Signature` v1, Jira `X-Hub-Signature`, or
+  `X-Plexus-Signature`), the sender address checked by the outbound address
+  guard's rules (`validate_outbound_host`; read as: the guard's refusals
+  apply to the inbound sender), replays answered once; acknowledges or
+  resolves through the operator paths with a note and an audit event. SIEM
+  sinks take `sources` `audit` and/or `alerts`; every notice through
+  `on_alert_created` goes to alert sinks as CEF / ECS JSON (MSGID `alert`).
+  Tests run each against a local HTTP sink. Left: an alert that joins an
+  open incident quietly reaches the SIEM only as the incident's event; an
+  operator's resolve in Plexus sends no notice, so it does not close a
+  ticket (as for PagerDuty). Files: `netcontrol/alert_tickets.py`,
+  `netcontrol/routes/alert_inbound.py`,
+  `netcontrol/routes/notification_channels.py`,
+  `netcontrol/routes/siem_forwarder.py`, `netcontrol/routes/admin.py`,
+  `netcontrol/app.py`, `netcontrol/secret_fields.py`,
+  `routes/db/alert_tickets.py`, `routes/database.py`,
+  `routes/migrations/0208_alert_external_tickets.py`, frontend
+  `src/api/settings.ts`, `src/pages/Settings/{NotificationsTab,SiemTab}.tsx`,
+  `tests/test_alert_tickets.py`, `docs/alert-notification-channels.md`,
+  `docs/audit-log.md`, `docs/api-reference.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`, `TODO.md`.*
 - [ ] **MP-42 [M]: Event viewer** - `GET /api/metrics/events` filters by
   type, host and severity only; 30 days is hard-coded. **Finish:** text
   search, a time range, paging, saved searches, a volume chart by severity

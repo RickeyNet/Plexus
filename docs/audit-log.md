@@ -5,7 +5,8 @@ and most create, change and delete actions in its features. Each event says
 who did what and when. Events are stored in the database in a hash chain:
 the database refuses to change or delete them, and a check can prove that
 no event was changed, removed or inserted later. Use the audit log to answer
-"who changed this?", for security reviews, and to feed a SIEM.
+"who changed this?", for security reviews, and to feed a SIEM (which can
+take monitoring alerts too).
 
 ## Where to find it
 
@@ -147,6 +148,7 @@ or more sinks. Choose **Add Sink** and set:
 | **Protocol** | **UDP**, **TCP**, **TLS** (all three send syslog-framed messages) or **HTTPS** (HTTP POST). |
 | **Format** | **CEF** or **JSON** (ECS-shaped JSON). Both carry the `row_hash`; JSON also carries `prev_hash`. |
 | **Severity floor** | `debug`, `info`, `notice`, `warning`, `error` or `critical`. Events below the floor are not sent. |
+| **Audit events**, **Alerts** | What the sink takes (API `sources`: `audit`, `alerts`, or both; default `audit`). See [Alerts to the SIEM](#alerts-to-the-siem). |
 | **Host**, **Port** | For `udp`, `tcp` and `tls`. |
 | **URL**, **Bearer token (optional)** | For `https`. |
 | **Verify TLS certificate**, **CA PEM (optional, pins trust)**, **Client cert PEM (mutual TLS)**, **Client key PEM** | TLS options. |
@@ -185,6 +187,26 @@ each sink has a queue (default 1,000 events) and retries with back-off
 (default 5 retries). When the queue is full, the oldest queued event is
 dropped and counted. The database copy is always kept, so a SIEM outage
 never loses events from Plexus itself.
+
+### Alerts to the SIEM
+
+Tick **Alerts** on a sink (API `"sources": ["alerts"]`, or both sources)
+and it also receives every monitoring alert notice, whatever the alert's
+notification channels: raised, escalated, an escalation policy step, a new
+incident, and resolved by its source. An alert that joins an open incident
+without a notice of its own reaches the sink as that incident's event. The
+severity floor applies to the alert's severity (`critical`, `warning`,
+`info`); a resolve is `notice`.
+
+- **CEF**: `CEF:0|Plexus|NMS|1.0|alert.<event>|<metric>|<severity>|`
+  with `rt`, `act` (the event), `cat=alert`, `dhost` (the host or
+  subject), `msg`, `externalId` (the alert id) and `cs1` to `cs4`: dedup
+  key, metric, alert type, alert severity.
+- **JSON**: `event.kind: "alert"`, `event.dataset: "plexus.alert"`,
+  `event.action: "alert.<event>"`, `host.name`, `trace.id` (the dedup key),
+  `message`, and the alert's fields under `plexus.alert`.
+- UDP, TCP and TLS sinks frame both in syslog with MSGID `alert` (audit
+  events: `audit`).
 
 ## Rules worth knowing
 

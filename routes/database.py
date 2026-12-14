@@ -41,6 +41,7 @@ Tables:
     monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
                              into one incident; monitoring_alerts.incident_id (migration 0206)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
+    alert_external_tickets - the ticket or incident a ticketing channel opened for an alert (migration 0208)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
     alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
@@ -1072,6 +1073,26 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 );
 CREATE INDEX IF NOT EXISTS idx_notification_outbox_channel
     ON notification_outbox (channel_id, severity_rank DESC, id);
+
+-- The ticket or incident a ticketing notification channel (ServiceNow, Jira)
+-- opened for an alert (migration 0208, netcontrol/alert_tickets.py): its
+-- notices update and close it, and the inbound route finds the alert by it.
+-- status: open, or closed once Plexus or the ticketing system closed it.
+CREATE TABLE IF NOT EXISTS alert_external_tickets (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    channel_id      TEXT    NOT NULL,
+    provider        TEXT    NOT NULL,
+    external_id     TEXT    NOT NULL DEFAULT '',
+    external_key    TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'open',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alert_external_tickets_alert_channel
+    ON alert_external_tickets (alert_id, channel_id);
+CREATE INDEX IF NOT EXISTS idx_alert_external_tickets_external
+    ON alert_external_tickets (provider, external_id);
 
 -- On-call rotations (migration 0204, netcontrol/escalation_policies.py):
 -- members (JSON [{name, channel_id}]) take turns of shift_hours from
@@ -4367,6 +4388,7 @@ def rows_to_list(rows) -> list[dict]:
 # the ``routes.database`` facade surface unchanged for the ~500 callsites
 # that do ``import routes.database as db``.  Each domain module defines
 # __all__, so only its own public names land here.
+from routes.db.alert_tickets import *  # noqa: E402,F403
 from routes.db.audit import *  # noqa: E402,F403
 from routes.db.baselines import *  # noqa: E402,F403
 from routes.db.billing import *  # noqa: E402,F403

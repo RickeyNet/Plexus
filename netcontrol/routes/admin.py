@@ -342,7 +342,7 @@ class SyslogConfigRequest(BaseModel):
 
 
 class SiemSinkRequest(BaseModel):
-    """One audit-event forwarding sink. Validated by
+    """One audit-event and alert forwarding sink. Validated by
     siem_forwarder.sanitize_sink before being stored."""
 
     id: str = ""  # generated if blank on create
@@ -363,6 +363,8 @@ class SiemSinkRequest(BaseModel):
     max_retries: int = Field(default=5, ge=0, le=20)
     backoff_base: float = Field(default=1.0, ge=0.1, le=30.0)
     backoff_cap: float = Field(default=60.0, ge=1.0, le=600.0)
+    # What the sink takes (siem_forwarder.SUPPORTED_SOURCES): audit events, alerts
+    sources: list[str] = Field(default_factory=lambda: ["audit"], max_length=2)
 
 
 class NotificationChannelRequest(BaseModel):
@@ -387,8 +389,20 @@ class NotificationChannelRequest(BaseModel):
     smtp_password: str = ""
     mail_from: str = ""
     mail_to: str = ""
-    # pagerduty
+    # pagerduty: integration key; opsgenie: API key
     routing_key: str = ""
+    opsgenie_region: str = Field(default="us", max_length=10)
+    # servicenow / jira: instance address, user name, password or API token,
+    # Jira project key or ServiceNow assignment group, Jira issue type,
+    # Jira resolve transition or ServiceNow close code
+    ticket_url: str = Field(default="", max_length=500)
+    ticket_username: str = Field(default="", max_length=200)
+    ticket_token: str = Field(default="", max_length=2000)
+    ticket_project: str = Field(default="", max_length=200)
+    ticket_issue_type: str = Field(default="", max_length=100)
+    ticket_resolve_as: str = Field(default="", max_length=100)
+    # pagerduty / servicenow / jira: signs inbound acknowledge / resolve messages
+    inbound_secret: str = Field(default="", max_length=500)
     # webhook
     webhook_url: str = ""
     webhook_auth_header: str = ""

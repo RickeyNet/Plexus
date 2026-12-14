@@ -10,6 +10,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `access_groups`: created in base schema; used by db/object_scope, db/users
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
 - `alert_escalation_steps`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
+- `alert_external_tickets`: created in base schema, 0208_alert_external_tickets; used by db/alert_tickets
 - `alert_rule_holds`: created in base schema, 0202_alert_rule_levels_and_holds; used by db/monitoring
 - `alert_rules`: created in base schema; used by db/escalation_policies, db/host_health, db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
@@ -180,7 +181,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
 - `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
-- `monitoring_alerts`: created in base schema; used by db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
+- `monitoring_alerts`: created in base schema; used by db/alert_tickets, db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
 - `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
 - `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services

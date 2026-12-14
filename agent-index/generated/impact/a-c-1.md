@@ -76,6 +76,16 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
 - Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py`, `tests/test_monitoring_api.py`
 
+## `alert_external_tickets`
+
+- Created in: base schema, 0208_alert_external_tickets
+- Queries (4):
+  - `routes/db/alert_tickets.py`: `find_alert_ticket`, `get_alert_ticket`, `save_alert_ticket`, `set_alert_ticket_status`
+- Callers (2):
+  - `netcontrol/routes/alert_inbound.py:_alert_id_for` uses `find_alert_ticket`
+  - `netcontrol/routes/alert_inbound.py:_receive` uses `set_alert_ticket_status`
+- Candidate tests: `tests/test_alert_tickets.py`
+
 ## `alert_rule_holds`
 
 - Created in: base schema, 0202_alert_rule_levels_and_holds
@@ -179,20 +189,3 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Created in: 0043_add_audit_schedules
 - Queries: none found (its SQL may be composed at run time)
 - Callers: none
-
-## `auth_settings`
-
-- Created in: base schema
-- Queries (4):
-  - `routes/db/users.py` (4): `claim_scheduled_run`, `encrypt_legacy_auth_settings`, `get_auth_setting` (+1)
-- Callers (69 in 27 files):
-  - `netcontrol/routes/admin.py` (7): `_persist_and_apply_channels`, `_persist_and_apply_sinks`, `admin_update_auth_config` (+4)
-  - `netcontrol/routes/inventory.py` (7): `admin_create_snmp_profile`, `admin_delete_snmp_profile`, `admin_update_discovery_sync_config` (+4)
-  - `netcontrol/idle_accounts.py` (5): `_held`, `load_state`, `note_limit` (+2)
-  - `netcontrol/routes/cloud_visibility.py` (5): `persist_cloud_flow_sync_status`, `persist_cloud_traffic_sync_status`, `update_cloud_discovery_sync_config_api` (+2)
-  - `netcontrol/routes/monitoring.py` (5): `_claimed_baseline_pass`, `_claimed_escalation_pass`, `_claimed_retention_pass` (+2)
-  - `netcontrol/app.py`: `_ensure_default_admin`, `_load_persisted_security_settings`, `lifespan`
-  - (+21 files)
-- Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
-- Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
-- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+32)

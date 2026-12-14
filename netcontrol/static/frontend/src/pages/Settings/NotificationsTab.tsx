@@ -38,10 +38,28 @@ import { AutoSaveNote } from './SaveBar';
 import type { FormStatus } from './StatusLine';
 import { isDirty } from './unsaved-context';
 
-const TYPES: NotificationChannelType[] = ['email', 'pagerduty', 'webhook', 'teams', 'slack', 'webex', 'matrix', 'session'];
+const TYPES: NotificationChannelType[] = [
+  'email',
+  'pagerduty',
+  'opsgenie',
+  'servicenow',
+  'jira',
+  'webhook',
+  'teams',
+  'slack',
+  'webex',
+  'matrix',
+  'session',
+];
+// The types whose channel keeps an inbound secret (acknowledge / resolve from there).
+const INBOUND_TYPES = ['pagerduty', 'servicenow', 'jira'];
+const INBOUND_PATH = '/api/notifications/inbound/';
 const TYPE_LABELS: Record<string, string> = {
   email: 'Email (SMTP)',
   pagerduty: 'PagerDuty',
+  opsgenie: 'Opsgenie',
+  servicenow: 'ServiceNow incident',
+  jira: 'Jira issue',
   webhook: 'Webhook (JSON)',
   teams: 'Microsoft Teams',
   slack: 'Slack (ChatOps bot)',
@@ -70,6 +88,14 @@ const EMPTY_CHANNEL: NotificationChannel = {
   mail_from: '',
   mail_to: '',
   routing_key: '',
+  opsgenie_region: 'us',
+  ticket_url: '',
+  ticket_username: '',
+  ticket_token: '',
+  ticket_project: '',
+  ticket_issue_type: '',
+  ticket_resolve_as: '',
+  inbound_secret: '',
   webhook_url: '',
   webhook_auth_header: '',
   webhook_auth_value: '',
@@ -142,6 +168,60 @@ const SETUP_GUIDE: Record<NotificationChannelType, React.ReactNode> = {
       <li>
         <strong>Save</strong>, then <strong>Test</strong> to trigger (and auto-resolve) a sample
         incident.
+      </li>
+    </ol>
+  ),
+  opsgenie: (
+    <ol style={GUIDE_LIST}>
+      <li>
+        In Opsgenie, open the team&apos;s <strong>Integrations → Add integration</strong>, choose{' '}
+        <strong>API</strong> and copy its API key.
+      </li>
+      <li>
+        In Plexus, <strong>Add Channel</strong>, set <strong>Type</strong> to <em>Opsgenie</em>, paste the key
+        and pick the region of your Opsgenie account.
+      </li>
+      <li>
+        Each alert opens one Opsgenie alert named by its dedup key; an escalation adds a note and raises its
+        priority, and the recovery closes it.
+      </li>
+    </ol>
+  ),
+  servicenow: (
+    <ol style={GUIDE_LIST}>
+      <li>
+        Create a ServiceNow user for Plexus that may create and update incidents (role <code>itil</code>).
+      </li>
+      <li>
+        In Plexus, <strong>Add Channel</strong>, set <strong>Type</strong> to <em>ServiceNow incident</em>, and
+        enter the instance address, that user and its password, and optionally an assignment group.
+      </li>
+      <li>
+        Each alert opens one incident; escalations and policy steps add a work note, and the recovery resolves it.
+      </li>
+      <li>
+        To acknowledge and resolve from ServiceNow, set an <strong>Inbound secret</strong> and add a business rule
+        that posts the incident&apos;s state to <code>{INBOUND_PATH}servicenow</code> (see the user guide).
+      </li>
+    </ol>
+  ),
+  jira: (
+    <ol style={GUIDE_LIST}>
+      <li>
+        Create an API token for the Jira account Plexus uses, and note the project key (for example{' '}
+        <code>NET</code>).
+      </li>
+      <li>
+        In Plexus, <strong>Add Channel</strong>, set <strong>Type</strong> to <em>Jira issue</em>, and enter the
+        site address, the account&apos;s email, the token and the project key.
+      </li>
+      <li>
+        Each alert opens one issue; later notices add a comment, and the recovery moves it through the resolve
+        transition (<em>Done</em> unless you name another).
+      </li>
+      <li>
+        To acknowledge and resolve from Jira, set an <strong>Inbound secret</strong> and add a Jira webhook for
+        updated issues to <code>{INBOUND_PATH}jira</code> with the same secret.
       </li>
     </ol>
   ),
@@ -246,6 +326,11 @@ function channelTarget(c: NotificationChannel): string {
       return `${c.mail_to} via ${c.smtp_host}:${c.smtp_port}`;
     case 'pagerduty':
       return 'PagerDuty Events API v2';
+    case 'opsgenie':
+      return `Opsgenie (${(c.opsgenie_region ?? 'us').toUpperCase()})`;
+    case 'servicenow':
+    case 'jira':
+      return `${c.ticket_url ?? ''}${c.ticket_project ? ` (${c.ticket_project})` : ''}`;
     case 'webhook':
       return c.webhook_url;
     case 'teams':
@@ -633,6 +718,116 @@ function ChannelEditor({ channel, dirty, existing, variables, onChange, onClose,
               From a PagerDuty service&apos;s Events API v2 integration. The alert dedup key is reused
               so repeated alerts collapse onto one incident. Leave masked (••••••••) to keep the
               stored key.
+            </>
+          }
+        />
+      )}
+
+      {channel.type === 'opsgenie' && (
+        <FormRow>
+          <TextField
+            label="API key"
+            type="password"
+            flex="1 1 280px"
+            value={channel.routing_key}
+            onChange={(v) => set('routing_key', v)}
+            placeholder="Opsgenie API integration key"
+            autoComplete="off"
+            help="Leave masked (••••••••) to keep the stored key."
+          />
+          <div className="form-group" style={{ flex: '0 1 160px' }}>
+            <label className="form-label" htmlFor={`${fid}-opsgenie-region`}>Region</label>
+            <select
+              id={`${fid}-opsgenie-region`}
+              className="form-select"
+              value={channel.opsgenie_region ?? 'us'}
+              onChange={(e) => set('opsgenie_region', e.target.value)}
+            >
+              <option value="us">US</option>
+              <option value="eu">EU</option>
+            </select>
+          </div>
+        </FormRow>
+      )}
+
+      {(channel.type === 'servicenow' || channel.type === 'jira') && (
+        <>
+          <TextField
+            label={channel.type === 'jira' ? 'Jira site address' : 'ServiceNow instance address'}
+            value={channel.ticket_url ?? ''}
+            onChange={(v) => set('ticket_url', v)}
+            placeholder={channel.type === 'jira' ? 'https://example.atlassian.net' : 'https://example.service-now.com'}
+          />
+          <FormRow>
+            <TextField
+              label={channel.type === 'jira' ? 'Account email (optional)' : 'User name (optional)'}
+              flex="1 1 220px"
+              value={channel.ticket_username ?? ''}
+              onChange={(v) => set('ticket_username', v)}
+              autoComplete="off"
+              help="Empty: the token is sent as a bearer token."
+            />
+            <TextField
+              label={channel.type === 'jira' ? 'API token' : 'Password or token'}
+              type="password"
+              flex="1 1 220px"
+              value={channel.ticket_token ?? ''}
+              onChange={(v) => set('ticket_token', v)}
+              placeholder="Leave masked (••••••••) to keep existing"
+              autoComplete="new-password"
+            />
+          </FormRow>
+          <FormRow>
+            <TextField
+              label={channel.type === 'jira' ? 'Project key' : 'Assignment group (optional)'}
+              flex="1 1 200px"
+              value={channel.ticket_project ?? ''}
+              onChange={(v) => set('ticket_project', v)}
+              placeholder={channel.type === 'jira' ? 'NET' : 'Network Operations'}
+            />
+            {channel.type === 'jira' && (
+              <TextField
+                label="Issue type"
+                flex="1 1 160px"
+                value={channel.ticket_issue_type ?? ''}
+                onChange={(v) => set('ticket_issue_type', v)}
+                placeholder="Task"
+              />
+            )}
+            <TextField
+              label={channel.type === 'jira' ? 'Resolve transition' : 'Close code'}
+              flex="1 1 200px"
+              value={channel.ticket_resolve_as ?? ''}
+              onChange={(v) => set('ticket_resolve_as', v)}
+              placeholder={channel.type === 'jira' ? 'Done' : 'Solved (Permanently)'}
+            />
+          </FormRow>
+          <CheckboxRow>
+            <CheckboxField
+              label="Verify TLS certificate"
+              checked={channel.verify_tls}
+              onChange={(v) => set('verify_tls', v)}
+            />
+          </CheckboxRow>
+        </>
+      )}
+
+      {INBOUND_TYPES.includes(channel.type) && (
+        <TextField
+          label="Inbound secret (optional)"
+          type="password"
+          value={channel.inbound_secret ?? ''}
+          onChange={(v) => set('inbound_secret', v)}
+          autoComplete="new-password"
+          help={
+            <>
+              Set it to acknowledge and resolve alerts from{' '}
+              {TYPE_LABELS[channel.type].replace(/ (incident|issue)$/, '')}: messages to{' '}
+              <code>
+                {INBOUND_PATH}
+                {channel.type}
+              </code>{' '}
+              must be signed with it. Leave masked (••••••••) to keep it.
             </>
           }
         />

@@ -4,6 +4,23 @@
 
 Tables from a to c (part 2 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `auth_settings`
+
+- Created in: base schema
+- Queries (4):
+  - `routes/db/users.py` (4): `claim_scheduled_run`, `encrypt_legacy_auth_settings`, `get_auth_setting` (+1)
+- Callers (69 in 27 files):
+  - `netcontrol/routes/admin.py` (7): `_persist_and_apply_channels`, `_persist_and_apply_sinks`, `admin_update_auth_config` (+4)
+  - `netcontrol/routes/inventory.py` (7): `admin_create_snmp_profile`, `admin_delete_snmp_profile`, `admin_update_discovery_sync_config` (+4)
+  - `netcontrol/idle_accounts.py` (5): `_held`, `load_state`, `note_limit` (+2)
+  - `netcontrol/routes/cloud_visibility.py` (5): `persist_cloud_flow_sync_status`, `persist_cloud_traffic_sync_status`, `update_cloud_discovery_sync_config_api` (+2)
+  - `netcontrol/routes/monitoring.py` (5): `_claimed_baseline_pass`, `_claimed_escalation_pass`, `_claimed_retention_pass` (+2)
+  - `netcontrol/app.py`: `_ensure_default_admin`, `_load_persisted_security_settings`, `lifespan`
+  - (+21 files)
+- Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
+- Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
+- Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+32)
+
 ## `autonomous_systems`
 
 - Created in: 0101_add_routing
@@ -172,26 +189,3 @@ Tables from a to c (part 2 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/chatops.py:chatops_delete_bot` uses `delete_chatops_bot` · `DELETE /api/admin/chatops/bots/{platform}` ← `api/chatops.ts:useDeleteChatBot` (used by `pages/Settings/ChatOpsTab.tsx`)
   - `netcontrol/routes/chatops.py:chatops_update_bot` uses `get_chatops_bot`, `upsert_chatops_bot` · `PUT /api/admin/chatops/bots/{platform}` ← `api/chatops.ts:useUpdateChatBot` (used by `pages/Settings/ChatOpsTab.tsx`)
 - Candidate tests: `tests/test_chatops.py`
-
-## `chatops_command_log`
-
-- Created in: 0105_add_chatops
-- Queries (3):
-  - `routes/db/chatops.py`: `add_chatops_command_log`, `list_chatops_command_log`, `prune_chatops_command_log`
-- Callers (2):
-  - `netcontrol/chatops/dispatcher.py:_record` uses `add_chatops_command_log`, `prune_chatops_command_log`
-  - `netcontrol/routes/chatops.py:chatops_command_log` uses `list_chatops_command_log` · `GET /api/admin/chatops/log` ← `api/chatops.ts:useChatCommandLog` (used by `pages/Settings/ChatOpsLog.tsx`)
-- Candidate tests: `tests/test_chatops.py`
-
-## `chatops_job_presets`
-
-- Created in: 0105_add_chatops
-- Queries (5):
-  - `routes/db/chatops.py`: `_preset_where`, `create_chatops_job_preset`, `delete_chatops_job_preset`, `list_chatops_job_presets`, `update_chatops_job_preset`
-- Callers (5):
-  - `netcontrol/chatops/commands.py:_run` uses `list_chatops_job_presets`
-  - `netcontrol/routes/chatops.py:chatops_create_preset` uses `create_chatops_job_preset` · `POST /api/admin/chatops/presets` ← `api/chatops.ts:useCreateChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
-  - `netcontrol/routes/chatops.py:chatops_delete_preset` uses `delete_chatops_job_preset` · `DELETE /api/admin/chatops/presets/{preset_id}` ← `api/chatops.ts:useDeleteChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
-  - `netcontrol/routes/chatops.py:chatops_list_presets` uses `list_chatops_job_presets` · `GET /api/admin/chatops/presets` ← `api/chatops.ts:useChatJobPresets` (used by `pages/Settings/ChatOpsPresets.tsx`)
-  - `netcontrol/routes/chatops.py:chatops_update_preset` uses `update_chatops_job_preset` · `PUT /api/admin/chatops/presets/{preset_id}` ← `api/chatops.ts:useUpdateChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
-- Candidate tests: `tests/test_account_disabled_deferred_work.py`, `tests/test_chatops.py`

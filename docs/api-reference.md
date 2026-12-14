@@ -652,6 +652,17 @@ The address people open Plexus at, which alert messages build their links on (to
 | GET    | `/api/admin/public-url` | Admin. `{"base_url"}`: `scheme://host[:port]`, `""` when unset |
 | PUT    | `/api/admin/public-url` | Admin, audited (`system` / `public_url.update`). `{"base_url"}`: an `http` or `https` address with a host name or IP address and an optional port; no user name or password, path, query, fragment, spaces or control characters; at most 255 characters. A trailing `/` is dropped and the scheme and host are lower-cased; `""` clears it. Returns the stored `{"base_url"}`; `400` with the reason when refused |
 
+### Inbound acknowledge / resolve
+PagerDuty, ServiceNow and Jira acknowledge or resolve the Plexus alert a message names. No session or CSRF token: each body must carry an HMAC-SHA256 signature made with the inbound secret of a notification channel of that type (`inbound_secret`), and the sender's address must pass the outbound address guard. See [alert-notification-channels.md](alert-notification-channels.md#acknowledge-and-resolve-from-pagerduty-servicenow-and-jira).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| POST   | `/api/notifications/inbound/pagerduty` | PagerDuty webhook V3. `X-PagerDuty-Signature: v1=<hex>` (or `X-Plexus-Signature: sha256=<hex>`). `incident.acknowledged` / `incident.resolved` act on the open alert whose dedup key is the incident key |
+| POST   | `/api/notifications/inbound/servicenow` | `{"sys_id", "number", "state", "user"}`, `X-Plexus-Signature: sha256=<hex>`. State 2 / 3 acknowledges, 6 / 7 resolves the alert of an incident the signing channel opened |
+| POST   | `/api/notifications/inbound/jira` | Jira issue webhook, `X-Hub-Signature: sha256=<hex>`. A status in the In Progress category acknowledges, Done resolves the alert of an issue the signing channel opened |
+
+All three answer `{"ok": true, "action": "acknowledge" | "resolve" | "unchanged" | "ignored" | "duplicate", "alert_id"}`; `404` while no channel of the type has an inbound secret, `401` bad signature, `400` not JSON, `403` refused sender address, `413` over 256 KiB.
+
 ### Security events
 The security events integrations read from a device, today the intrusion detection (Suricata) alerts of OPNsense firewalls. Stored and alerted on the server; see [opnsense-topology.md](opnsense-topology.md#ids-alerts) and [monitoring.md](monitoring.md#security).
 

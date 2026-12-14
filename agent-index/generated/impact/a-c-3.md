@@ -4,6 +4,29 @@
 
 Tables from a to c (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `chatops_command_log`
+
+- Created in: 0105_add_chatops
+- Queries (3):
+  - `routes/db/chatops.py`: `add_chatops_command_log`, `list_chatops_command_log`, `prune_chatops_command_log`
+- Callers (2):
+  - `netcontrol/chatops/dispatcher.py:_record` uses `add_chatops_command_log`, `prune_chatops_command_log`
+  - `netcontrol/routes/chatops.py:chatops_command_log` uses `list_chatops_command_log` · `GET /api/admin/chatops/log` ← `api/chatops.ts:useChatCommandLog` (used by `pages/Settings/ChatOpsLog.tsx`)
+- Candidate tests: `tests/test_chatops.py`
+
+## `chatops_job_presets`
+
+- Created in: 0105_add_chatops
+- Queries (5):
+  - `routes/db/chatops.py`: `_preset_where`, `create_chatops_job_preset`, `delete_chatops_job_preset`, `list_chatops_job_presets`, `update_chatops_job_preset`
+- Callers (5):
+  - `netcontrol/chatops/commands.py:_run` uses `list_chatops_job_presets`
+  - `netcontrol/routes/chatops.py:chatops_create_preset` uses `create_chatops_job_preset` · `POST /api/admin/chatops/presets` ← `api/chatops.ts:useCreateChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
+  - `netcontrol/routes/chatops.py:chatops_delete_preset` uses `delete_chatops_job_preset` · `DELETE /api/admin/chatops/presets/{preset_id}` ← `api/chatops.ts:useDeleteChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
+  - `netcontrol/routes/chatops.py:chatops_list_presets` uses `list_chatops_job_presets` · `GET /api/admin/chatops/presets` ← `api/chatops.ts:useChatJobPresets` (used by `pages/Settings/ChatOpsPresets.tsx`)
+  - `netcontrol/routes/chatops.py:chatops_update_preset` uses `update_chatops_job_preset` · `PUT /api/admin/chatops/presets/{preset_id}` ← `api/chatops.ts:useUpdateChatJobPreset` (used by `pages/Settings/ChatOpsPresets.tsx`)
+- Candidate tests: `tests/test_account_disabled_deferred_work.py`, `tests/test_chatops.py`
+
 ## `chatops_user_mappings`
 
 - Created in: 0105_add_chatops

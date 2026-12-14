@@ -9,6 +9,7 @@
 - `__init__.py`
 - `admin.py` **[large: ~2k lines]**: admin.py -- Core admin routes: capabilities, security-check, users CRUD, access-groups CRUD, audit-events, login-rules, auth-config, retent…
 - `admin_updates.py`: Admin self-update routes.
+- `alert_inbound.py`: Inbound acknowledge / resolve: PagerDuty, ServiceNow and Jira act on alerts.
 - `ansible_inventory.py`: ansible_inventory.py - Ansible dynamic inventory provider for Plexus.
 - `audit.py` **[large: ~1k lines]**: audit.py -- Network audit report engine.
 - `auth.py` **[large: ~2k lines]**: auth.py -- Authentication routes: login, register, logout, status, profile, change-password.
@@ -121,7 +122,7 @@
 - `server_agents.py`: Enroll Linux agents and receive one-way, host-scoped reports over HTTPS.
 - `services.py`: Services: the API, the evaluation loop, the status alerts and the SLA (docs/service-monitoring.md).
 - `shared.py`: shared.py -- Cross-domain helper functions used by multiple route modules.
-- `siem_forwarder.py`: siem_forwarder.py -- Audit-event forwarding to external SIEM systems.
+- `siem_forwarder.py`: siem_forwarder.py -- Audit-event and alert forwarding to external SIEM systems.
 - `snmp.py` **[large: ~1k lines]**: snmp.py -- Shared SNMP infrastructure (no routes).
 - `software.py`: software.py -- Software version tracker and vulnerability alerts.
 - `software_connectivity.py`: software_connectivity.py -- Whether the advisory feeds of the software tracker can be reached from the Plexus server, and if not, why (docs…
@@ -144,4 +145,3 @@
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
 - `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool
 - `validation_rules.py`: Data validation rules admin API: ``/api/validation-rules``.
-- `vendor_alerts.py`: Vendor alert feeds: near-real-time alerts read from a vendor's API feed.

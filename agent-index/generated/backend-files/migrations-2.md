@@ -61,3 +61,4 @@
 - `0205_alert_lifecycle.py`: Migration 0205: the alert lifecycle - open, acknowledged and resolved as distinct states, an owner, an acknowledgement that expires, and no…
 - `0206_monitoring_incidents.py`: Migration 0206: one incident for one event.
 - `0207_event_rule_scope_channels.py`: Migration 0207: syslog and trap rules take a scope and channels.
+- `0208_alert_external_tickets.py`: Migration 0208: the tickets ticketing channels open for alerts.

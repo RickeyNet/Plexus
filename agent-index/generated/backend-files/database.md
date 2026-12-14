@@ -21,6 +21,7 @@
 ## routes/db/
 
 - `__init__.py`: Domain modules split from routes/database.py.
+- `alert_tickets.py`: The tickets ticketing notification channels open for alerts (migration 0208).
 - `audit.py`: Audit persistence helpers.
 - `baselines.py`: Baselines persistence helpers.
 - `billing.py`: Billing persistence helpers.

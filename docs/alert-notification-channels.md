@@ -21,6 +21,17 @@ Supported channel types:
   user who presses it. Set up the bot first under **Settings → ChatOps**.
 - **Matrix** and **Session** — deliver to a private encrypted Matrix room or
   a Session account through a [relay you operate](#matrix-and-session-alert-relays).
+- **ServiceNow incident** and **Jira issue** — an alert opens a ticket that
+  its later notices update and its recovery closes; see
+  [Tickets and paging](#tickets-and-paging).
+- **Opsgenie** — an alert opens an Opsgenie alert, escalations add a note and
+  raise its priority, the recovery closes it.
+
+PagerDuty, ServiceNow and Jira can also send back: an acknowledgement or a
+resolve there acknowledges or resolves the Plexus alert
+([Acknowledge and resolve from PagerDuty, ServiceNow and Jira](#acknowledge-and-resolve-from-pagerduty-servicenow-and-jira)).
+Every alert notice can also go to a SIEM sink as a syslog or HTTPS event
+([audit-log.md](audit-log.md#alerts-to-the-siem)).
 
 ### Configuration
 
@@ -39,12 +50,15 @@ or via the admin API:
 | GET    | `/api/admin/public-url`                           | The [public base URL](#public-base-url) (`base_url`, `""` when unset) |
 | PUT    | `/api/admin/public-url`                           | Set it (`{"base_url": ...}`), or clear it with `""` |
 
-Secrets (SMTP password, PagerDuty routing key, webhook auth value, relay token) are masked
+Secrets (SMTP password, PagerDuty routing key or Opsgenie API key, webhook
+auth value, relay token, ServiceNow or Jira token, inbound secret) are masked
 as `••••••••` in API responses; submit the mask to keep the stored value.
 The mask keeps a secret only while it goes to the same place: a save that
-changes the SMTP server or port, turns SMTP encryption off, changes the
-webhook URL's scheme, host or port, or turns certificate checks off is
-refused with `400` until the secret is typed again. The secrets are stored
+changes the channel type, the SMTP server or port, turns SMTP encryption off,
+changes the webhook or ticketing address's scheme, host or port or the
+Opsgenie region, or turns certificate checks off is refused with `400` until
+the secret is typed again. The inbound secret is never sent anywhere, so it
+may stay. The secrets are stored
 encrypted in the database.
 A failed delivery is kept as the channel's last error (`last_error` in the
 live stats), and a failed test returns its error and writes it to the audit
@@ -129,6 +143,112 @@ should fail rather than fall back to plaintext. Keep an independent paging
 route for critical alerts. Plexus does not include Matrix or Session client
 software. See [relay ChatOps](chatops.md#set-up-matrix-and-session-relays) for
 the optional, separate command path.
+
+### Tickets and paging
+
+Add the channel under **Settings → Notifications** like any other. Its
+severity floor, routing, templates (the ticket title and text) and rate
+limit work as for every channel; each request goes through the outbound
+address guard, follows no redirect and checks the certificate unless
+**Verify TLS certificate** is cleared.
+
+**ServiceNow incident** (API `type: "servicenow"`):
+
+| Field | API | Notes |
+|---|---|---|
+| Instance address | `ticket_url` | `https://example.service-now.com` |
+| User name, password or token | `ticket_username`, `ticket_token` | A user that may create and update incidents (role `itil`). No user name: the token is sent as `Authorization: Bearer`. |
+| Assignment group (optional) | `ticket_project` | Set on each new incident. |
+| Close code | `ticket_resolve_as` | Default `Solved (Permanently)`. |
+
+- A raised alert (or a new incident's notice) creates an incident
+  (`POST /api/now/table/incident`): short description the notice title,
+  description the notice text with the alert's key and id, urgency and
+  impact 1 (critical), 2 (warning) or 3 (info), correlation id the alert's
+  dedup key.
+- An escalation adds a work note and raises urgency and impact; an
+  escalation policy step adds a work note.
+- The recovery (the alert's source resolved it) sets the incident to
+  Resolved (state 6) with the close code and the notice as close notes.
+
+**Jira issue** (API `type: "jira"`):
+
+| Field | API | Notes |
+|---|---|---|
+| Site address | `ticket_url` | `https://example.atlassian.net` or a Jira Data Center address |
+| Account email, API token | `ticket_username`, `ticket_token` | No email: the token is a personal access token sent as `Authorization: Bearer` (Data Center). |
+| Project key | `ticket_project` | Required, such as `NET`. |
+| Issue type | `ticket_issue_type` | Default `Task`. |
+| Resolve transition | `ticket_resolve_as` | The transition, or its target status, the recovery moves the issue through; default `Done`. |
+
+- A raised alert creates an issue (`POST /rest/api/2/issue`) with the
+  labels `plexus` and `plexus-<severity>`.
+- Escalations and policy steps add a comment.
+- The recovery adds a comment and moves the issue through the resolve
+  transition. When the issue has no transition of that name the send fails
+  (and is retried, then listed on the alert's timeline); the issue stays open.
+
+Plexus keeps the incident or issue it opened for each alert and channel
+(`alert_external_tickets`), so a second notice of the alert never opens a
+second ticket; an alert raised again after it was resolved is a new alert
+and opens a new one. A ticket already closed (by its recovery, or from the
+ticketing system through the inbound route) is not touched again. An
+operator's resolve in Plexus sends no notice, so it leaves the ticket open,
+as it leaves a PagerDuty incident open.
+
+**Opsgenie** (API `type: "opsgenie"`): the **API key** of an API
+integration (`routing_key`) and the **Region** of the account
+(`opsgenie_region`, `us` or `eu`). A raised alert creates an Opsgenie alert
+(`POST /v2/alerts`) whose alias is the Plexus dedup key, so repeats collapse
+onto it, with priority P1 (critical), P3 (warning) or P5 (info). An
+escalation adds a note and sets the new priority, a policy step adds a note,
+and the recovery closes it, each by the alias.
+
+### Acknowledge and resolve from PagerDuty, ServiceNow and Jira
+
+Set an **Inbound secret** on a PagerDuty, ServiceNow or Jira channel and
+point the service at Plexus. No sign-in is needed: each message must be
+signed with the secret, an HMAC-SHA256 of the raw body.
+
+| Service | Address | Signature header | Acknowledges | Resolves |
+|---|---|---|---|---|
+| PagerDuty (webhook V3, subscribe to `incident.acknowledged` and `incident.resolved`) | `POST /api/notifications/inbound/pagerduty` | `X-PagerDuty-Signature: v1=<hex>` (the webhook's secret) | `incident.acknowledged` | `incident.resolved` |
+| ServiceNow (a business rule on the incident table) | `POST /api/notifications/inbound/servicenow` | `X-Plexus-Signature: sha256=<hex>` | state 2 In Progress or 3 On Hold | state 6 Resolved or 7 Closed |
+| Jira (a webhook on issue updated, with a secret) | `POST /api/notifications/inbound/jira` | `X-Hub-Signature: sha256=<hex>` | a status in the In Progress category | a status in the Done category |
+
+Every service may send `X-Plexus-Signature: sha256=<hex>` instead.
+
+- **PagerDuty** finds the alert by the incident key, which is the Plexus
+  dedup key the channel sent: the open or acknowledged alert of that key.
+  Use the PagerDuty webhook's signing secret as the channel's inbound
+  secret.
+- **ServiceNow** posts `{"sys_id": "...", "number": "INC...", "state":
+  "6", "user": "..."}` (state as its number or label). A business rule
+  (after update, when State changes) can build it with
+  `GlideDigest`/`CertificateEncryption.generateMac` or a scripted REST
+  message; the body Plexus checks is exactly the bytes sent.
+- **Jira** sends its standard issue webhook; set the same secret on the
+  webhook.
+- ServiceNow and Jira messages act only on a ticket the signing channel
+  opened. The alert is acknowledged or resolved as `PagerDuty (<person>)`,
+  `ServiceNow (<person>)` or `Jira (<person>)`, a note such as
+  "Resolved in Jira NET-42 by Kim Poe" is kept on it, and the action is
+  audited (`monitoring` / `alert.acknowledged` or `alert.resolved`, the
+  service and channel in the detail). Like an operator's action in Plexus it
+  sends no notice.
+
+Answers: `404` while no channel of that type has an inbound secret, `401`
+for a missing or wrong signature, `413` past 256 KiB, `400` for a body that
+is not JSON, `403` for a sender address the outbound address guard refuses
+([webhooks.md](webhooks.md#outbound-address-check): a metadata, link-local,
+multicast or reserved address always, a private one when
+`APP_SSRF_BLOCK_PRIVATE=true` unless `APP_SSRF_ALLOW` names it; behind a
+reverse proxy that is the proxy's address unless it forwards the client's).
+An event Plexus does not act on, or one naming no open alert or kept
+ticket, is answered `200` with `"action": "ignored"` so the service does
+not retry it; the same signed message again within ten minutes is answered
+`"action": "duplicate"` without acting twice. The paths share the webhook
+rate limit per source address.
 
 ### Routing
 
