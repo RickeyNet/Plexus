@@ -100,42 +100,45 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `upsert_metric_baseline`
   - `netcontrol/routes/baseline_alerting.py:get_baseline_chart_data` uses `get_baselines_for_host` · `GET /api/baselines/{host_id}/{metric}/chart`
   - `netcontrol/routes/baseline_alerting.py:get_baselines` uses `get_baselines_for_host` · `GET /api/baselines`
-- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_baseline_learning.py`, `tests/test_alert_lifecycle.py`, `tests/test_postgres_compat.py`, `tests/test_sample_timestamptz.py`
 
 ## `metric_rollups`
 
 - Created in: base schema
-- Queries (6):
-  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `query_metric_rollups`, `rollup_metric_samples`
+- Queries (7):
+  - `routes/db/metrics.py`: `create_metric_rollup`, `create_metric_rollups_batch`, `delete_old_metric_rollups`, `get_metric_hours`, `query_metric_rollups`, `rollup_metric_samples`
   - `routes/db/qos.py`: `query_qos_class_series`
-- Callers (5):
+- Callers (6):
+  - `netcontrol/routes/baseline_alerting.py:compute_baselines_for_host` uses `get_metric_hours`
   - `netcontrol/routes/metrics_engine.py:_downsample_window` uses `rollup_metric_samples`
   - `netcontrol/routes/metrics_engine.py:capacity_planning` uses `query_metric_rollups` · `GET /api/metrics/capacity-planning` ← `api/monitoring.ts:useCapacityPlanning` (used by `pages/Monitoring/CapacityTab.tsx`)
   - `netcontrol/routes/metrics_engine.py:metrics_query` uses `query_metric_rollups` · `GET /api/metrics/query` ← `api/dashboard.ts:useMetricsQuery` (used by `pages/Dashboard/Panel.tsx`, `pages/Dashboard/ResponseTimePanel.tsx`, `pages/Settings/HostMonitorReadings.tsx` (+1)), `api/deviceDetail.ts:useMetricQuery` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/AlertDetail.tsx`)
   - `netcontrol/routes/metrics_engine.py:run_retention_cleanup` uses `delete_old_metric_rollups`
   - `netcontrol/routes/qos.py:get_host_qos_history` uses `query_qos_class_series` · `GET /api/monitoring/hosts/{host_id}/qos/history` ← `api/qos.ts:useQosClassHistory` (used by `pages/DeviceDetail/QosTab.tsx`)
-- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py`, `tests/test_oid_profile_poll.py` (+2)
+- Candidate tests: `tests/test_billing_interface_match.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_poll_write_volume.py`, `tests/test_baseline_learning.py`, `tests/test_batch_b_authz.py`, `tests/test_hot_handler_json_path.py` (+3)
 
 ## `metric_samples`
 
 - Created in: base schema
-- Queries (12):
+- Queries (13):
   - `routes/db/graphs.py`: `seed_built_in_graph_templates`
-  - `routes/db/metrics.py` (8): `create_metric_sample`, `create_metric_samples_batch`, `delete_old_metric_samples` (+5)
+  - `routes/db/metrics.py` (9): `create_metric_sample`, `create_metric_samples_batch`, `delete_old_metric_samples` (+6)
   - `routes/db/qos.py`: `query_qos_class_series`
   - `routes/db/server_agents.py`: `ingest`, `record_posture_history`
-- Callers (15 in 8 files):
+- Callers (17 in 10 files):
   - `netcontrol/app.py`: `lifespan`
+  - `netcontrol/routes/baseline_alerting.py`: `compute_baselines_for_host`
   - `netcontrol/routes/dashboards.py`: `dashboard_top_interface_errors_api`
   - `netcontrol/routes/deployments.py`: `_run_deployment_job`, `_run_post_deployment_verification`
   - `netcontrol/routes/host_monitor.py`: `evaluate_host_monitor`
   - `netcontrol/routes/interface_errors.py`: `interface_error_detail`, `interface_error_summary`
   - `netcontrol/routes/metrics_engine.py` (5): `_downsample_window`, `emit_metric_samples_from_poll`, `metrics_query` (+2)
+  - `netcontrol/routes/monitoring.py`: `test_alert_rule_endpoint`
   - `netcontrol/routes/qos.py`: `get_host_qos_history`
   - `netcontrol/routes/server_agents.py`: `_evaluate_agent`, `receive_report`
-- Routes (6): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/server-agent/v1/report`
-- Requested by (7): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+1)
-- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+16)
+- Routes (7): `GET /api/dashboard/top-interface-errors`, `GET /api/interfaces/{host_id}/errors`, `GET /api/interfaces/{host_id}/port/{if_index}/errors`, `GET /api/metrics/query`, `GET /api/monitoring/hosts/{host_id}/qos/history`, `POST /api/monitoring/rules/test` (+1)
+- Requested by (8): `api/dashboard.ts:useMetricsQuery`, `api/dashboard.ts:useTopInterfaceErrors`, `api/deviceDetail.ts:useInterfaceErrorDetail`, `api/deviceDetail.ts:useInterfaceErrorSummary`, `api/deviceDetail.ts:useMetricQuery`, `api/host-details.ts:useHostInterfaceErrors` (+2)
+- Candidate tests: `tests/test_poll_write_volume.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_errors.py`, `tests/test_dashboard_top_interface_errors.py`, `tests/test_sql_scope_paging.py`, `tests/test_billing_interface_match.py` (+19)
 
 ## `modules`
 
@@ -153,13 +156,3 @@ Tables from m to o (part 2 of 3). Per table, what a change to it moves, first or
 - Routes (24): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}`, `GET /api/dcim/racks/{rack_id}/power` (+18)
 - Requested by (8): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useHostDcim`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord` (+2)
 - Candidate tests: `tests/test_object_scope_features.py`, `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py` (+4)
-
-## `monitoring_alert_notifications`
-
-- Created in: base schema, 0192_alert_notifications
-- Queries (2):
-  - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
-- Callers (2):
-  - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-  - `netcontrol/routes/notification_channels.py:_record_delivery` uses `record_alert_notification`
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`

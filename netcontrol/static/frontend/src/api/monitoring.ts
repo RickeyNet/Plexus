@@ -281,6 +281,10 @@ export interface AlertRuleSummary {
   operator: string;
   value: number;
   severity: string;
+  rule_type?: AlertRuleType;
+  critical_value?: number | null;
+  reset_value?: number | null;
+  duration_minutes?: number;
 }
 
 /** GET /api/monitoring/alerts/{id}: one alert, its host and the rule that raised it. */
@@ -342,7 +346,18 @@ export interface AlertRule {
   interface_scope?: InterfaceScope;
   /** Case-insensitive glob over the interface name; "" for none. */
   interface_match?: string;
+  /** threshold (the value), rate_of_change (its change per minute) or no_data (no value read). */
+  rule_type?: AlertRuleType;
+  /** A second level that raises the alert at critical; null for one level. */
+  critical_value?: number | null;
+  /** An open alert resolves only once the value is back past this; null: when the trigger is false. */
+  reset_value?: number | null;
+  /** Minutes the condition must hold before the rule fires (0: none). */
+  duration_minutes?: number;
 }
+
+/** What a rule judges: the value, its change per minute, or that no value was read. */
+export type AlertRuleType = 'threshold' | 'rate_of_change' | 'no_data';
 
 /** The interfaces a per-interface alert rule covers: "" when the rule metric is not per interface. */
 export type InterfaceScope = '' | 'all' | 'critical';
@@ -967,6 +982,43 @@ export interface AlertRuleCreate {
   interface_scope?: InterfaceScope;
   /** Optional glob over the interface name (at most 128 characters); "" for none. */
   interface_match?: string;
+  /** threshold (the value), rate_of_change (its change per minute) or no_data (no value read). */
+  rule_type?: AlertRuleType;
+  /** A second level that raises the alert at critical; null for one level. */
+  critical_value?: number | null;
+  /** An open alert resolves only once the value is back past this; null: when the trigger is false. */
+  reset_value?: number | null;
+  /** Minutes the condition must hold before the rule fires (0: none). */
+  duration_minutes?: number;
+}
+
+/** One stretch over which a tested rule's alert would have been open. */
+export interface AlertRuleTestFiring {
+  started_at: string;
+  /** Null: still open at the end of the window. */
+  ended_at: string | null;
+  severity: string;
+  peak: number | null;
+  polls: number;
+}
+
+/** POST /api/monitoring/rules/test: when a rule would have fired over the stored samples. */
+export interface AlertRuleTestResult {
+  metric: string;
+  hours: number;
+  start: string;
+  end: string;
+  hosts: { host_id: number; hostname: string; samples: number; firings: AlertRuleTestFiring[] }[];
+  hosts_truncated: boolean;
+  samples_truncated: boolean;
+  firing_hosts: number;
+  firings: number;
+}
+
+export function useTestAlertRule() {
+  return useMutation<AlertRuleTestResult, Error, AlertRuleCreate & { hours?: number }>({
+    mutationFn: (data) => apiRequest('/monitoring/rules/test', { method: 'POST', body: data }),
+  });
 }
 
 export function useCreateAlertRule() {

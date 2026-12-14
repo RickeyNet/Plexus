@@ -9,6 +9,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `access_group_scope_rules`: created in 0111_saml_and_scope_rules; used by db/object_scope
 - `access_groups`: created in base schema; used by db/object_scope, db/users
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
+- `alert_rule_holds`: created in base schema, 0202_alert_rule_levels_and_holds; used by db/monitoring
 - `alert_rules`: created in base schema; used by db/host_health, db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
 - `arp_table`: created in base schema; used by db/ipam, db/mac_tracking

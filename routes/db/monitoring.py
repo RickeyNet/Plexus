@@ -81,6 +81,9 @@ __all__ = [
     "get_alert_rule",
     "update_alert_rule",
     "delete_alert_rule",
+    "get_alert_rule_holds",
+    "set_alert_rule_hold",
+    "clear_alert_rule_holds",
     "create_alert_suppression",
     "get_alert_suppressions",
     "get_active_alert_suppressions",
@@ -1580,10 +1583,14 @@ async def create_alert_rule(
     channel_ids: str = "",
     interface_scope: str = "",
     interface_match: str = "",
+    critical_value: float | None = None,
+    reset_value: float | None = None,
+    duration_minutes: int = 0,
 ) -> int:
     """``interface_scope`` / ``interface_match``: which interfaces a rule on
     a per-interface metric evaluates (``netcontrol.interface_rules``); ''
-    for a whole-host metric."""
+    for a whole-host metric. ``critical_value``, ``reset_value`` and
+    ``duration_minutes``: ``netcontrol.alert_rule_conditions``."""
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -1591,8 +1598,10 @@ async def create_alert_rule(
                (name, description, metric, rule_type, operator, value, severity,
                 consecutive, cooldown_minutes, escalate_after_minutes, escalate_to,
                 host_id, group_id, channel_ids, interface_scope, interface_match,
+                critical_value, reset_value, duration_minutes,
                 created_by, created_at, updated_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))""",
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       datetime('now'), datetime('now'))""",
             (
                 name,
                 description,
@@ -1610,6 +1619,9 @@ async def create_alert_rule(
                 channel_ids,
                 interface_scope,
                 interface_match,
+                critical_value,
+                reset_value,
+                duration_minutes,
                 created_by,
             ),
         )
@@ -1671,6 +1683,9 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
         "channel_ids",
         "interface_scope",
         "interface_match",
+        "critical_value",
+        "reset_value",
+        "duration_minutes",
     }
     updates = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:
@@ -1685,6 +1700,48 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
     db = await _dbcore.get_db()
     try:
         await db.execute(sql, sql_params)
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_alert_rule_holds(host_id: int) -> dict[int, str]:
+    """Since when each rule's condition has held on a host: rule id ->
+    time text (``alert_rule_holds``)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT rule_id, since FROM alert_rule_holds WHERE host_id = ?", (int(host_id),))
+        return {int(r["rule_id"]): str(r["since"]) for r in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def set_alert_rule_hold(host_id: int, rule_id: int, since: str | None) -> None:
+    """Record since when a rule's condition has held on a host, or with
+    ``since`` None that it no longer holds."""
+    db = await _dbcore.get_db()
+    try:
+        if since is None:
+            await db.execute(
+                "DELETE FROM alert_rule_holds WHERE host_id = ? AND rule_id = ?", (int(host_id), int(rule_id))
+            )
+        else:
+            await db.execute(
+                """INSERT INTO alert_rule_holds (host_id, rule_id, since) VALUES (?, ?, ?)
+                   ON CONFLICT (host_id, rule_id) DO UPDATE SET since = excluded.since""",
+                (int(host_id), int(rule_id), since),
+            )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def clear_alert_rule_holds(rule_id: int) -> None:
+    """Forget the held conditions of a rule on every host (its conditions
+    or scope changed: the duration counts again)."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute("DELETE FROM alert_rule_holds WHERE rule_id = ?", (int(rule_id),))
         await db.commit()
     finally:
         await db.close()

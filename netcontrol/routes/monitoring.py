@@ -29,6 +29,7 @@ from pydantic import BaseModel, Field
 import netcontrol.routes.state as state
 from netcontrol import (
     alert_guidance,
+    alert_rule_conditions,
     cpu_memory,
     custom_oids,
     device_restart,
@@ -1124,19 +1125,9 @@ def _metric_read_from_poll(res: dict, metric: str) -> float | None:
     return _metric_value_from_poll(res, metric)
 
 
-def _check_threshold(value: float | None, operator: str, threshold: float) -> bool:
-    """Evaluate a threshold condition."""
-    if value is None:
-        return False
-    ops = {
-        ">=": value >= threshold,
-        ">": value > threshold,
-        "<=": value <= threshold,
-        "<": value < threshold,
-        "==": value == threshold,
-        "!=": value != threshold,
-    }
-    return ops.get(operator, False)
+# Evaluate a threshold condition (one compare for the poll, interface rules
+# and the rule Test).
+_check_threshold = alert_rule_conditions.check_threshold
 
 
 # In-memory equivalent of db.is_alert_suppressed against a preloaded set of
@@ -1170,10 +1161,13 @@ ROUTE_CHURN_ALERT_TYPE = route_monitor.CHURN_ALERT_TYPE
 _default_cooldown_minutes = state.default_cooldown_minutes
 
 
-# (host id, rule id) -> polls in a row at which the rule's condition held,
-# for the rule's ``consecutive``. In memory: after a restart a rule waits
-# for that many polls again before it fires.
-_RULE_STREAKS: dict[tuple[int, int], int] = {}
+# (host id, rule id) -> the rule's state between polls
+# (``alert_rule_conditions.HoldState``): polls in a row at which its
+# condition held, for ``consecutive`` (in memory: after a restart a rule
+# waits for that many polls again), since when it held, for
+# ``duration_minutes`` (also kept in ``alert_rule_holds``, read back after a
+# restart), and the previous read of a rate-of-change rule (in memory).
+_RULE_STREAKS: dict[tuple[int, int], alert_rule_conditions.HoldState] = {}
 
 # The same for a rule on a per-interface metric: (host id, rule id) ->
 # interface name -> polls in a row at which the condition held.
@@ -1182,6 +1176,28 @@ _INTERFACE_RULE_STREAKS: dict[tuple[int, int], dict[str, int]] = {}
 
 def _rule_alert_key(host_id: int, metric: str, rule_id: int) -> str:
     return interface_rules.rule_alert_key(host_id, metric, rule_id)
+
+
+def _rule_threshold(rule: dict, level: str) -> float | None:
+    """The level a rule's alert crossed: its critical level at critical,
+    else its value (none for a no-data rule)."""
+    if alert_rule_conditions.rule_type(rule) == alert_rule_conditions.RULE_TYPE_NO_DATA:
+        return None
+    if level == alert_rule_conditions.LEVEL_CRITICAL and rule.get("critical_value") is not None:
+        return float(rule["critical_value"])
+    return float(rule.get("value") or 0)
+
+
+def _rule_alert_message(rule: dict, value: float | None, level: str) -> str:
+    """The text of a whole-host rule's alert."""
+    kind = alert_rule_conditions.rule_type(rule)
+    name, metric, operator = rule.get("name"), rule.get("metric"), rule.get("operator")
+    if kind == alert_rule_conditions.RULE_TYPE_NO_DATA:
+        return f"Rule '{name}': no {metric} value read"
+    threshold = _rule_threshold(rule, level)
+    if kind == alert_rule_conditions.RULE_TYPE_RATE:
+        return f"Rule '{name}': {metric} changing {value} per minute {operator} {threshold}"
+    return f"Rule '{name}': {metric} = {value} {operator} {threshold}"
 
 
 # The critical interfaces of every host (netcontrol/interface_rules.py),
@@ -1568,6 +1584,12 @@ async def _evaluate_alerts_for_poll(
 
     # ── User-defined rule checks ──
     applicable: set[int] = set()
+    read_at = poll_read_time(res)
+    # Since when each rule with a duration has held on this host, as stored
+    # (read once per poll, only when an enabled rule has a duration).
+    holds: dict[int, str] | None = None
+    if any(int(r.get("duration_minutes") or 0) > 0 for r in rules):
+        holds = await db.get_alert_rule_holds(host_id)
     for rule in rules:
         # Scope check: rule applies to this host?
         if rule.get("host_id") and rule["host_id"] != host_id:
@@ -1588,37 +1610,44 @@ async def _evaluate_alerts_for_poll(
         # Only a value the poll read fires or resolves the rule: not the 0
         # of a value it lacked (a failed poll, no CLI read of the routes or
         # tunnels, no interface table), so ``route_count < 10`` stays quiet.
+        # A no-data rule fires on exactly that.
         metric_val = _metric_read_from_poll(res, rule["metric"])
-        if metric_val is None:
-            continue
-
-        triggered = _check_threshold(metric_val, rule.get("operator", ">="), rule["value"])
-        if not triggered:
+        rule_state = _RULE_STREAKS.get(streak_key) or alert_rule_conditions.HoldState()
+        duration = int(rule.get("duration_minutes") or 0)
+        if duration > 0 and holds is not None:
+            # The stored start wins (a restart, or another server polled the
+            # host since): the duration is not counted again.
+            rule_state.since = _parse_db_time(holds.get(rule_id))
+        step = alert_rule_conditions.step(rule, rule_state, metric_val, read_at)
+        if rule_state.streak or rule_state.previous is not None:
+            _RULE_STREAKS[streak_key] = rule_state
+        else:
             _RULE_STREAKS.pop(streak_key, None)
+        if duration > 0 and step.held_since_changed:
+            await db.set_alert_rule_hold(
+                host_id, rule_id, db_time_text(rule_state.since) if rule_state.since is not None else None
+            )
+        if step.resolve:
             await _resolve_if_active(dedup_key)
-            continue
-
-        # ``consecutive``: the condition held at that many polls in a row.
-        streak = _RULE_STREAKS.get(streak_key, 0) + 1
-        _RULE_STREAKS[streak_key] = streak
-        if streak < max(1, int(rule.get("consecutive") or 1)):
+        if not step.fire:
             continue
 
         # Check suppression
         if await _suppressed(rule["metric"]):
             continue
 
-        msg = f"Rule '{rule['name']}': {rule['metric']} = {metric_val} {rule['operator']} {rule['value']}"
-
-        await db.create_monitoring_alert(
+        level = step.level or str(rule.get("severity") or "warning")
+        msg = _rule_alert_message(rule, step.value, level)
+        was_open = dedup_key in await _active_keys()
+        alert_id = await db.create_monitoring_alert(
             host_id=host_id,
             poll_id=poll_id,
-            alert_type=rule.get("rule_type", "threshold"),
+            alert_type=alert_rule_conditions.rule_type(rule),
             metric=rule["metric"],
             message=msg,
-            severity=rule.get("severity", "warning"),
-            value=metric_val,
-            threshold=rule["value"],
+            severity=level,
+            value=step.value,
+            threshold=_rule_threshold(rule, level),
             rule_id=rule_id,
             dedup_key=dedup_key,
             channel_ids=rule.get("channel_ids", "") or "",
@@ -1626,6 +1655,12 @@ async def _evaluate_alerts_for_poll(
             cooldown_minutes=max(0, int(rule.get("cooldown_minutes") or 0)),
             hold_acknowledged=True,
         )
+        if was_open and level == alert_rule_conditions.LEVEL_CRITICAL and level != rule.get("severity"):
+            # An open alert of the rule's own level that crossed the critical
+            # level: raised to critical, with its escalated notice.
+            current = await db.get_monitoring_alert(alert_id)
+            if current is not None and current.get("severity") != level:
+                await db.escalate_alert(alert_id, level, message=msg, value=step.value)
         alerts_created += 1
 
     # The streaks of rules no longer applying to the host are dropped, and
@@ -1634,6 +1669,8 @@ async def _evaluate_alerts_for_poll(
     # raised (another metric, or between whole-host and per-interface).
     for streak_key in [k for k in _RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
         del _RULE_STREAKS[streak_key]
+    for stale_rule in sorted(set(holds or {}) - applicable):
+        await db.set_alert_rule_hold(host_id, stale_rule, None)
     for if_streak_key in [k for k in _INTERFACE_RULE_STREAKS if k[0] == host_id and k[1] not in applicable]:
         del _INTERFACE_RULE_STREAKS[if_streak_key]
     if res.get("poll_status") == "ok":
@@ -3461,7 +3498,18 @@ async def acknowledge_alert(alert_id: int, request: Request):
 
 
 # The fields of the rule that raised an alert the alert detail page shows.
-_ALERT_RULE_FIELDS = ("id", "name", "metric", "operator", "value", "severity")
+_ALERT_RULE_FIELDS = (
+    "id",
+    "name",
+    "metric",
+    "rule_type",
+    "operator",
+    "value",
+    "severity",
+    "critical_value",
+    "reset_value",
+    "duration_minutes",
+)
 
 
 async def _alert_rule_summary(request: Request, rule_id: Any) -> dict | None:
@@ -3840,18 +3888,36 @@ def _normalize_channel_ids(raw) -> str:
 _ALERT_RULE_OPERATORS = {">", ">=", "<", "<=", "==", "!="}
 # A rule's type (the alert type of its alerts) and the severities of its
 # alerts and of their escalation.
-_ALERT_RULE_TYPES = ("threshold",)
+_ALERT_RULE_TYPES = alert_rule_conditions.RULE_TYPES
 _ALERT_RULE_SEVERITIES = SUPPORTED_SEVERITIES
 
 
 # A rule's whole-number settings and their bounds: polls in a row before it
-# fires, the cooldown (0: a new alert every time) and its own escalation
-# wait (0: the global one).
+# fires, the cooldown (0: a new alert every time), its own escalation wait
+# (0: the global one) and the minutes its condition must hold (0: none).
 _ALERT_RULE_INT_BOUNDS: dict[str, tuple[int, int]] = {
     "consecutive": (1, 100),
     "cooldown_minutes": (0, 1440),
     "escalate_after_minutes": (0, 1440),
+    "duration_minutes": (0, 10080),
 }
+# A rule's optional levels (None: not set): its critical and reset levels.
+_ALERT_RULE_LEVELS = ("critical_value", "reset_value")
+# The fields that change when a rule's condition holds: a change to any of
+# them starts its duration again.
+_ALERT_RULE_CONDITION_FIELDS = (
+    "metric",
+    "rule_type",
+    "operator",
+    "value",
+    "severity",
+    "critical_value",
+    "reset_value",
+    "duration_minutes",
+    "host_id",
+    "group_id",
+    "enabled",
+)
 
 
 def _validate_alert_rule_fields(body: dict) -> dict:
@@ -3864,6 +3930,10 @@ def _validate_alert_rule_fields(body: dict) -> dict:
         for key in _ALERT_RULE_INT_BOUNDS:
             if key in body:
                 out[key] = int(body[key])
+        for key in _ALERT_RULE_LEVELS:
+            if key in body:
+                raw = body[key]
+                out[key] = None if raw is None or raw == "" else float(raw)
     except ValueError, TypeError:
         raise HTTPException(status_code=400, detail="Numeric fields must be valid numbers")
     for key, (low, high) in _ALERT_RULE_INT_BOUNDS.items():
@@ -3900,6 +3970,22 @@ def _validate_alert_rule_fields(body: dict) -> dict:
             raise HTTPException(status_code=400, detail=f"Operator must be one of {_ALERT_RULE_OPERATORS}")
         out["operator"] = body["operator"]
     return out
+
+
+def _check_rule_conditions(rule: dict) -> None:
+    """HTTP 400 for a rule (its fields after the change) whose levels do not
+    fit together, or a per-interface rule with a condition only a whole-host
+    rule has (another type, a second or reset level, a duration)."""
+    fault = alert_rule_conditions.validate_levels(rule)
+    if fault is None and interface_rules.is_interface_metric(str(rule.get("metric") or "")):
+        if (
+            alert_rule_conditions.rule_type(rule) != alert_rule_conditions.RULE_TYPE_THRESHOLD
+            or any(rule.get(key) is not None for key in _ALERT_RULE_LEVELS)
+            or int(rule.get("duration_minutes") or 0) > 0
+        ):
+            fault = "A rule on a per-interface metric is a threshold with no critical, reset level or duration"
+    if fault is not None:
+        raise HTTPException(status_code=400, detail=fault)
 
 
 _INTERFACE_RULE_FIELDS = ("interface_scope", "interface_match")
@@ -3949,12 +4035,16 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
             "consecutive": 1,
             "cooldown_minutes": 15,
             "escalate_after_minutes": 0,
+            "duration_minutes": 0,
+            "critical_value": None,
+            "reset_value": None,
             "rule_type": "threshold",
             "severity": "warning",
             "escalate_to": "critical",
             **body,
         }
     )
+    _check_rule_conditions(fields)
     interface_fields = _interface_rule_fields(body, fields["metric"])
     rule_id = await db.create_alert_rule(
         name=fields["name"],
@@ -3967,6 +4057,9 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         cooldown_minutes=fields["cooldown_minutes"],
         escalate_after_minutes=fields["escalate_after_minutes"],
         escalate_to=fields["escalate_to"],
+        critical_value=fields["critical_value"],
+        reset_value=fields["reset_value"],
+        duration_minutes=fields["duration_minutes"],
         host_id=body.get("host_id"),
         group_id=body.get("group_id"),
         description=body.get("description", ""),
@@ -3984,6 +4077,128 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
     return {"id": rule_id}
 
 
+# The stored sample (``metric_samples.metric_name``) of a rule metric whose
+# sample is named otherwise; every other metric is stored under its own name.
+_RULE_SAMPLE_NAMES: dict[str, str] = {
+    "cpu": "cpu_percent",
+    "memory": "memory_percent",
+    "interface_down": "if_down_count",
+    "vpn_down": "vpn_tunnels_down",
+    "if_up": "if_up_count",
+    "uptime": "uptime_seconds",
+}
+# The rule Test: how far back (raw samples are kept 48 hours), how many hosts
+# and samples at most.
+RULE_TEST_MAX_HOURS = 48
+RULE_TEST_MAX_HOSTS = 200
+RULE_TEST_MAX_SAMPLES = 200_000
+
+
+def _firing_payload(firing: alert_rule_conditions.Firing) -> dict:
+    return {
+        "started_at": db_time_text(firing.started_at),
+        "ended_at": db_time_text(firing.ended_at) if firing.ended_at is not None else None,
+        "severity": firing.severity,
+        "peak": firing.peak,
+        "polls": firing.polls,
+    }
+
+
+@router.post("/api/monitoring/rules/test")
+@scoped("create")
+async def test_alert_rule_endpoint(body: dict, request: Request):
+    """When a rule (the fields of a new or changed rule, as for a create)
+    would have fired over the stored history: its hosts' samples of the
+    last ``hours`` (1 to 48), replayed with the rule's levels, reset,
+    ``consecutive`` and duration. Cooldown, suppressions and
+    acknowledgements are not replayed. Nothing is stored or raised."""
+    await require_new_row(
+        request, MONITORING_RULE.name, {"host_id": body.get("host_id"), "group_id": body.get("group_id")}
+    )
+    try:
+        hours = int(body.get("hours") or 24)
+    except ValueError, TypeError:
+        raise HTTPException(status_code=400, detail="hours must be a whole number") from None
+    if not 1 <= hours <= RULE_TEST_MAX_HOURS:
+        raise HTTPException(status_code=400, detail=f"hours must be 1 to {RULE_TEST_MAX_HOURS}")
+    fields = _validate_alert_rule_fields(
+        {
+            "name": "test",
+            "operator": ">=",
+            "value": 0,
+            "consecutive": 1,
+            "duration_minutes": 0,
+            "critical_value": None,
+            "reset_value": None,
+            "rule_type": "threshold",
+            "severity": "warning",
+            **{k: v for k, v in body.items() if k != "hours"},
+            "metric": body.get("metric") or "",
+        }
+    )
+    _check_rule_conditions(fields)
+    metric = fields["metric"]
+    if interface_rules.is_interface_metric(metric):
+        raise HTTPException(status_code=400, detail="The test covers whole-host metrics only")
+    host_id, group_id = body.get("host_id"), body.get("group_id")
+    if host_id:
+        hosts = await db.get_all_hosts(host_ids=[int(host_id)], thin=True)
+    elif group_id:
+        hosts = await db.get_all_hosts(group_ids=[int(group_id)], thin=True, limit=RULE_TEST_MAX_HOSTS + 1)
+    else:
+        hosts = await db.get_all_hosts(thin=True, limit=RULE_TEST_MAX_HOSTS + 1)
+    truncated = len(hosts) > RULE_TEST_MAX_HOSTS
+    hosts = hosts[:RULE_TEST_MAX_HOSTS]
+    end = datetime.now(UTC)
+    start = end - timedelta(hours=hours)
+    rows = (
+        await db.query_metric_samples(
+            _RULE_SAMPLE_NAMES.get(metric, metric),
+            [int(h["id"]) for h in hosts],
+            start=db_time_text(start),
+            limit=RULE_TEST_MAX_SAMPLES,
+        )
+        if hosts
+        else []
+    )
+    by_host: dict[int, list[tuple[datetime, float]]] = {}
+    for row in reversed(rows):  # oldest first
+        if str(row.get("labels_json") or "{}") != "{}":
+            continue  # a per-item series (a CPU, a disk), not the whole-host value
+        at = _parse_db_time(str(row.get("sampled_at") or ""))
+        if at is not None and row.get("value") is not None:
+            by_host.setdefault(int(row["host_id"]), []).append((at, float(row["value"])))
+    interval = int(state.MONITORING_CONFIG.get("interval_seconds") or state.MONITORING_DEFAULTS["interval_seconds"])
+    out_hosts = []
+    for host in hosts:
+        samples = by_host.get(int(host["id"]), [])
+        if fields["rule_type"] == alert_rule_conditions.RULE_TYPE_NO_DATA:
+            points: list[tuple[datetime, float | None]] = alert_rule_conditions.fill_gaps(samples, interval, start, end)
+        else:
+            points = list(samples)
+        result = alert_rule_conditions.replay(fields, points)
+        out_hosts.append(
+            {
+                "host_id": int(host["id"]),
+                "hostname": host.get("hostname") or "",
+                "samples": len(samples),
+                "firings": [_firing_payload(f) for f in result.firings],
+            }
+        )
+    out_hosts.sort(key=lambda h: (-len(h["firings"]), str(h["hostname"])))
+    return {
+        "metric": metric,
+        "hours": hours,
+        "start": db_time_text(start),
+        "end": db_time_text(end),
+        "hosts": out_hosts,
+        "hosts_truncated": truncated,
+        "samples_truncated": len(rows) >= RULE_TEST_MAX_SAMPLES,
+        "firing_hosts": sum(1 for h in out_hosts if h["firings"]),
+        "firings": sum(len(h["firings"]) for h in out_hosts),
+    }
+
+
 @router.get("/api/monitoring/rules/{rule_id}")
 @scoped("rule")
 async def get_alert_rule_endpoint(rule_id: int, request: Request):
@@ -3999,8 +4214,16 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
     if "channel_ids" in body:
         body["channel_ids"] = _normalize_channel_ids(body.get("channel_ids"))
     fields = _validate_alert_rule_fields(body)
+    _check_rule_conditions({**rule, **fields})
     interface_fields = _interface_rule_fields(body, fields.get("metric", str(rule.get("metric") or "")), rule)
     await db.update_alert_rule(rule_id, **{**body, **fields, **interface_fields})
+    changed = {**body, **fields}
+    if any(key in changed and changed[key] != rule.get(key) for key in _ALERT_RULE_CONDITION_FIELDS):
+        # A new condition or scope: the duration counts from the next poll.
+        await db.clear_alert_rule_holds(rule_id)
+        for key in [k for k in _RULE_STREAKS if k[1] == rule_id]:
+            _RULE_STREAKS[key].since = None
+            _RULE_STREAKS[key].streak = 0
     if "enabled" in body and not body["enabled"]:
         # A disabled rule's alerts resolve now, not at the hosts' next polls.
         await db.resolve_rule_alerts(rule_id)

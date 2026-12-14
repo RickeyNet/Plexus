@@ -59,7 +59,7 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
         _evaluate_alerts_for_poll                                      EVALUATE
             built-in checks (cpu/memory/interface_down/vpn_down, _VENDOR_ALERTS,
             health_checks.CHECKS, ipsec/qos/wireless/dhcp, critical interfaces, events)
-            + user alert_rules (consecutive streaks, interface rules)
+            + user alert_rules (alert_rule_conditions; interface rules)
             -> db.create_monitoring_alert(dedup_key, cooldown, hold_acknowledged)   ALERT
         emit_metric_samples_from_poll -> metric_samples; interface_ts
         baseline_alerting.evaluate_baseline_alerts_for_poll; route_monitor.process_capture
@@ -167,12 +167,11 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - Alert creation/dedup/hold/cooldown, one open row per key (unique; a lost race bumps the winner): `db.create_monitoring_alert`; open keys: `db.list_open_monitoring_alert_keys`.
 - Suppression match: `maintenance_schedule.suppression_matches`; for an alert sent through
   `topology_availability.deliver_alert` (a host or none), `alert_suppressed(host, metric)`.
-- Producers outside the poll that raise, escalate and resolve on level changes and keep their
-  levels: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
+- Producers outside the poll that raise, escalate and resolve on level changes: `dhcp_pools.record_api_pools` (`dhcp_pools.level`), `ipam_snapshots.evaluate_fill_alerts`
   (`ipam_subnet_alerts`; one key per subnet and VRF, raised to critical with `db.escalate_alert`).
-- Threshold compare: `_check_threshold`; SLA classification: `classify_sla_value`.
+- Compare: `_check_threshold`; user rule conditions, Test replay: `alert_rule_conditions`; SLA: `classify_sla_value`.
 - Uptime: `time_weighted_uptime`; a host's: `get_host_uptime`.
-- A host's state and open reasons (down, alerts, interfaces, SLA, certificates, probes, services, vendor faults): `host_health.health_for_hosts` (set-based, any number of hosts), `host_health.alert_reason` for one alert row.
+- A host's state and open reasons (down, alerts, interfaces, SLA, certificates, probes, services, vendor faults): `host_health.health_for_hosts`, `host_health.alert_reason` for one alert row.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
 - Interface rates/counters: `metrics_engine.compute_interface_rates` (`read_at`: the poll's `poll_read_time`), `_counter_delta` (`bits=64` for octets, `bits=32` for errors).
 - Item health tables: `snmp_health.select`, `alert_checks`, `cleared_keys`.
@@ -187,7 +186,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - A value the poll did not read must raise and resolve nothing: user rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
 - The rule API (`_validate_alert_rule_fields`) refuses a `metric` `_is_rule_metric` does not know, and a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES` (400 naming the field).
 - An interface counter the poll did not read is None in `if_details`, never 0: it gives no rate and the stored counter stays (`store_interface_ts_from_poll` skips the row). `interface_stats.counter_source` (`poll`, `topology_hc`, `topology_32`) names who read the counters; `upsert_interface_stats_batch` starts a new baseline when it changes, the poll rates only against its own rows, and topology discovery leaves a poll row under an hour old (`_topology_stat_rows`). Stored `polled_at` is the read time, not the write time.
-- Rule streaks (`_RULE_STREAKS`) and CLI cadence state are in memory: reset on restart.
+- Rule streaks (`_RULE_STREAKS`) and CLI cadence are in memory; `duration_minutes` starts: `alert_rule_holds`.
 - Hosts in mode `source`/`off`, hosts awaiting address confirmation, and hosts assigned to a remote poller are never polled centrally; they are not "down" and never `not_polled`.
 - A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. Its `poll_error` names the exception type only, never its text.
 - Remote pollers do SNMP + ping only, never SSH, and never poll API vendors.

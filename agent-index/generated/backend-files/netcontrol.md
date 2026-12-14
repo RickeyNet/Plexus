@@ -10,6 +10,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `account_rules.py`: Rules for account names and local passwords.
 - `admin_settings.py`: Admin settings stored as one JSON object under an ``auth_settings`` key.
 - `alert_guidance.py`: alert_guidance.py -- what an alert means and what to check next.
+- `alert_rule_conditions.py`: The conditions of a user alert rule (``alert_rules``), shared by the poll (``netcontrol.routes.monitoring._evaluate_alerts_for_poll``) and…
 - `ap_planner.py`: AP planner: Wi-Fi access points on floor plans.
 - `app.py` **[large: ~3k lines]**: app.py - Plexus FastAPI Application
 - `approvals.py`: approvals.py -- the shared pieces of Plexus's four-eyes approval workflows.

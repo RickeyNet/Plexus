@@ -55,3 +55,4 @@
 - `0199_monitoring_poll_claims.py`: Migration 0199: app servers that share one database claim the hosts they poll.
 - `0200_interface_history_tiers.py`: Migration 0200: interface history in tiers, ``interface_ts`` partitioned by day.
 - `0201_maintenance_silence_and_recurring_suppressions.py`: Migration 0201: maintenance windows that silence alerts and are left out of SLA; recurring alert suppressions.
+- `0202_alert_rule_levels_and_holds.py`: Migration 0202: alert rules with a critical level, a reset level and a duration; no-data and rate-of-change rules (netcontrol/alert_rule_co…

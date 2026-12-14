@@ -2212,18 +2212,60 @@ Tunnels Down** or without the interface table for **Interfaces Down** (so
 
 Through the API (`POST` / `PUT /api/monitoring/rules`) a `metric` that is
 none of the metrics above, a `severity` or `escalate_to` other than
-`info`, `warning` or `critical`, and a `rule_type` other than `threshold`
-are refused (`400`, the message names the field).
+`info`, `warning` or `critical`, and a `rule_type` other than `threshold`,
+`rate_of_change` or `no_data` are refused (`400`, the message names the
+field).
+
+**Fires on** (`rule_type`) says what a rule on a device metric judges:
+
+| Fires on | The rule fires when |
+|---|---|
+| **Value** (`threshold`, the default) | The value the poll read meets **Operator** and **Value** |
+| **Change per minute** (`rate_of_change`) | The change of the value since the previous read, per minute, meets **Operator** and **Value** (`Route Count <= -10`: the table lost more than 10 routes a minute). The first read after a restart of Plexus has nothing to compare with and judges nothing |
+| **No value read** (`no_data`) | The poll read no value of the metric: a failed poll, no SNMP answer, no SSH read. It resolves at the first poll that reads a value. Scope it to the devices that report the metric: on a device that never reads it, it fires at every poll |
+
+- **Critical level (optional)** (`critical_value`): a second level past
+  **Value** in the direction of **Operator** (above it for `>` and `>=`,
+  below it for `<` and `<=`). A value past it raises the alert at
+  **Critical**; an open alert at the rule's own severity is raised to
+  critical, with its **escalated** notice, and stays critical until it
+  resolves. Only for a rule of severity Warning or Info and one of those
+  four operators.
+- **Reset level (optional)** (`reset_value`): an open alert resolves only
+  once the value is back past this level (at or below it for `>` and `>=`,
+  at or above it for `<` and `<=`), not as soon as the trigger is false.
+  Between the reset level and **Value** the open alert stays open and no
+  new alert is raised. It must be on the clear side of **Value**
+  (`cpu >= 90`, reset 70).
+- **Held for (min)** (`duration_minutes`, 0 to 10080): the condition must
+  hold this long, from the read time of the first poll that met it, before
+  the rule fires (together with **Polls in a row**). The time it started is
+  stored, so a restart of Plexus does not start the wait again; a change to
+  the rule's condition or scope does.
+
+A rule on a per-interface metric is a plain threshold: it takes none of
+these (`400`).
+
+**Test rule** (at the bottom of the form, for a device metric) replays the
+rule as it stands in the form over the stored samples of the devices in
+its scope, for the last **Test over the last (hours)** (1 to 48; samples
+are kept 48 hours), and lists when it would have fired: device, from, to
+(**still open** at the end of the window), the highest severity and the
+furthest value. It uses the levels, the reset level, **Polls in a row**
+and **Held for**; cooldown, suppressions and acknowledgements are not
+replayed. Nothing is saved or raised. A rule with no scope checks at most
+200 devices: narrow it to a group or a device for the rest.
 
 - **Polls in a row** (default 1, 1 to 100): the rule fires only when its
   condition held at that many polls in a row. The count is kept in memory:
-  after a restart of Plexus the rule waits for that many polls again.
+  after a restart of Plexus the rule waits for that many polls again (use
+  **Held for** for a wait that outlasts a restart).
 - **Cooldown (min, 0=off)** (default 15, 0 to 1440): an alert of the rule
   that resolved less than this long ago and comes back is opened again
   without a new notification.
 - **Escalate After (min, 0=global)** (0 to 1440): see **Escalation** above.
 - The rule's alert resolves at the first poll that read the value and found
-  the condition gone. Disabling or deleting a rule resolves its alerts at
+  the condition gone (with a reset level: back past it). Disabling or deleting a rule resolves its alerts at
   once (`auto-resolved (rule removed)`); a rule whose scope no longer covers
   a host resolves that host's alert at the host's next poll.
 
@@ -2858,7 +2900,8 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
-| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric |
+| `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null) and `duration_minutes` (0 to 10080): [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
+| `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
 | `GET /api/monitoring/hosts/{host_id}/qos`, `GET /api/monitoring/hosts/{host_id}/qos/history?if_name=&direction=&policy=&class=&parent=&range=`, `GET /api/monitoring/qos/top-drops?limit=&group_id=` | [QoS](#qos-policy-monitoring): a host's classes at its last read, one class's history, the classes dropping the most |

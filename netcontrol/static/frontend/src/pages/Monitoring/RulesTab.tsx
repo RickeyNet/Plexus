@@ -1,5 +1,6 @@
 import { useId, useState, type FormEvent } from 'react';
 
+import { useAuthStatus } from '@/api/auth';
 import { SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { Callout } from '@/components/Callout';
@@ -16,14 +17,17 @@ import {
   useDeleteAlertRule,
   useOidProfiles,
   useOpenAlertCountsByRule,
+  useTestAlertRule,
   useUpdateAlertRule,
   type AlertRule,
   type AlertRuleCreate,
+  type AlertRuleType,
 } from '@/api/monitoring';
 import { useNotificationChannels } from '@/api/settings';
 import { parseBoundedInt } from '@/lib/numberInput';
 import { useParamFilter } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
+import { canWriteFeature } from '@/lib/tabGating';
 
 import { INACTIVE_OPACITY, RULES_EDIT_PARAM, parseAlertId } from './helpers';
 import {
@@ -35,6 +39,8 @@ import {
 } from './interfaceRules';
 import { customMetricOptions } from './oidProfiles';
 import { RuleAlertCount } from './RuleAlertCount';
+import { ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, RULE_TYPE_OPTIONS, optionalNumber, ruleConditionText } from './ruleConditions';
+import { RuleTestResults } from './RuleTestResults';
 import { ScopeLabel } from './ScopeLabel';
 
 const METRIC_OPTIONS: { value: string; label: string }[] = [
@@ -119,6 +125,8 @@ export function RulesTab() {
   const [linkedId, setLinkedId] = useParamFilter(RULES_EDIT_PARAM, parseAlertId);
   const linked = linkedId != null && !editing && !creating ? (rules.data?.find((r) => r.id === linkedId) ?? null) : null;
   const shown = editing ?? linked;
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const toggling = usePendingKeys<number>();
   const deleting = usePendingKeys<number>();
 
@@ -145,9 +153,11 @@ export function RulesTab() {
 
   return (
     <div>
-      <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
-        <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Rule</button>
-      </div>
+      {canWrite && (
+        <div className="toolbar" style={{ justifyContent: 'flex-end' }}>
+          <button className="btn btn-primary" onClick={() => setCreating(true)}>+ New Rule</button>
+        </div>
+      )}
 
       {rules.error && !rules.data ? (
         <QueryError what="alert rules" query={rules} />
@@ -168,7 +178,7 @@ export function RulesTab() {
                     <SeverityBadge severity={r.severity} />
                     <strong style={{ marginLeft: '0.4rem' }}>{r.name || 'Unnamed'}</strong>
                     <span className="text-muted" style={{ fontSize: '0.85em', marginLeft: '0.5rem' }}>
-                      {r.metric} {r.operator} {r.value}
+                      {ruleConditionText(r)}
                     </span>
                     {!r.enabled && <span className="text-muted" style={{ fontSize: '0.75em', marginLeft: '0.3rem' }}>(disabled)</span>}
                   </div>
@@ -176,17 +186,22 @@ export function RulesTab() {
                     <span style={{ fontSize: '0.85em', marginRight: '0.4rem', whiteSpace: 'nowrap' }}>
                       <RuleAlertCount counts={openCounts} rule={{ ruleId: r.id }} name={r.name} />
                     </span>
-                    <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>
-                    <BusyButton className="btn btn-sm btn-secondary" busy={toggling.isPending(r.id)} onClick={() => void toggleEnabled(r)}>
-                      {r.enabled ? 'Disable' : 'Enable'}
-                    </BusyButton>
-                    <DeleteButton busy={deleting.isPending(r.id)} onClick={() => void handleDelete(r)} />
+                    {canWrite && (
+                      <>
+                        <button className="btn btn-sm btn-secondary" onClick={() => setEditing(r)}>Edit</button>
+                        <BusyButton className="btn btn-sm btn-secondary" busy={toggling.isPending(r.id)} onClick={() => void toggleEnabled(r)}>
+                          {r.enabled ? 'Disable' : 'Enable'}
+                        </BusyButton>
+                        <DeleteButton busy={deleting.isPending(r.id)} onClick={() => void handleDelete(r)} />
+                      </>
+                    )}
                   </div>
                 </div>
                 <div className="text-muted" style={{ marginTop: '0.3rem', fontSize: '0.85em', opacity: dim }}>
                   <ScopeLabel hostId={r.host_id} hostName={r.hostname} groupName={r.group_name} everything="All devices" />
                   {interfaceScopeText(r)}
                   {(r.consecutive ?? 1) > 1 && ` · After ${r.consecutive} polls in a row`}
+                  {(r.duration_minutes ?? 0) > 0 && ` · Held for ${r.duration_minutes}m`}
                   {` · Cooldown: ${r.cooldown_minutes}m`}
                   {r.escalate_after_minutes > 0 && ` · Escalate to ${r.escalate_to} after ${r.escalate_after_minutes}m`}
                   {(() => {
@@ -247,6 +262,12 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const [channelIds, setChannelIds] = useState<string[]>(() => parseChannelIds(rule?.channel_ids));
   const [ifScope, setIfScope] = useState(rule?.interface_scope === 'critical' ? 'critical' : 'all');
   const [ifMatch, setIfMatch] = useState(rule?.interface_match ?? '');
+  const [ruleType, setRuleType] = useState<AlertRuleType>(rule?.rule_type ?? 'threshold');
+  const [criticalValue, setCriticalValue] = useState(rule?.critical_value != null ? String(rule.critical_value) : '');
+  const [resetValue, setResetValue] = useState(rule?.reset_value != null ? String(rule.reset_value) : '');
+  const [duration, setDuration] = useState(String(rule?.duration_minutes ?? 0));
+  const [testHours, setTestHours] = useState('24');
+  const testMut = useTestAlertRule();
 
   // The metrics of the custom OID profiles (custom_<metric_name>) after the built-in ones.
   const profilesData = useOidProfiles(null).data;
@@ -264,6 +285,39 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
     ? SEVERITY_OPTIONS
     : [...SEVERITY_OPTIONS, { value: severity, label: severity }];
   const operatorOptions = OPERATOR_OPTIONS.includes(operator) ? OPERATOR_OPTIONS : [...OPERATOR_OPTIONS, operator];
+  // A per-interface rule is a plain threshold; a no-data rule has no value or levels.
+  const noData = !perInterface && ruleType === 'no_data';
+  const levels = !perInterface && !noData && ORDERED_OPERATORS.includes(operator);
+
+  function conditionFields(): Pick<AlertRuleCreate, 'rule_type' | 'critical_value' | 'reset_value' | 'duration_minutes'> {
+    return {
+      rule_type: perInterface ? 'threshold' : ruleType,
+      critical_value: levels ? optionalNumber(criticalValue) : null,
+      reset_value: levels ? optionalNumber(resetValue) : null,
+      duration_minutes: perInterface ? 0 : parseBoundedInt(duration, 0, 10080, 0),
+    };
+  }
+
+  function handleTest() {
+    setSaveError('');
+    testMut.mutate(
+      {
+        name: name.trim() || 'test',
+        metric,
+        operator,
+        value: parseFloat(value) || 0,
+        severity,
+        consecutive: parseBoundedInt(consecutive, 1, 100, 1),
+        cooldown_minutes: 0,
+        escalate_after_minutes: 0,
+        host_id: hostId ? parseInt(hostId, 10) : null,
+        group_id: !hostId && groupId ? parseInt(groupId, 10) : null,
+        hours: parseBoundedInt(testHours, 1, RULE_TEST_MAX_HOURS, 24),
+        ...conditionFields(),
+      },
+      { onError: (err: Error) => { setSaveError(err.message); } },
+    );
+  }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -280,6 +334,7 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
       escalate_to: rule?.escalate_to || 'critical',
       description: description.trim(),
       ...interfaceRuleFields(metric, ifScope, ifMatch),
+      ...conditionFields(),
     };
     const onError = (err: Error) => { setSaveError(err.message); };
     if (rule) {
@@ -361,6 +416,15 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
             </div>
           </>
         )}
+        {!perInterface && (
+          <div className="form-group">
+            <label className="form-label" htmlFor={`${formId}-rule-type`}>Fires on</label>
+            <select id={`${formId}-rule-type`} className="form-select" value={ruleType} onChange={(e) => setRuleType(e.target.value as AlertRuleType)}>
+              {RULE_TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+            </select>
+          </div>
+        )}
+        {!noData && (
         <div style={{ display: 'flex', gap: '0.5rem' }}>
           <div className="form-group" style={{ flex: 1 }}>
             <label className="form-label" htmlFor={`${formId}-operator`}>Operator</label>
@@ -370,9 +434,22 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
           </div>
           <div className="form-group" style={{ flex: 1 }}>
             <label className="form-label" htmlFor={`${formId}-value`}>Value</label>
-            <input id={`${formId}-value`} className="form-input" type="number" step="0.1" value={value} onChange={(e) => setValue(e.target.value)} />
+            <input id={`${formId}-value`} className="form-input" type="number" step="any" value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
         </div>
+        )}
+        {levels && (
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <div className="form-group" style={{ flex: '1 1 8rem' }}>
+              <label className="form-label" htmlFor={`${formId}-critical`}>Critical level (optional)</label>
+              <input id={`${formId}-critical`} className="form-input" type="number" step="any" value={criticalValue} onChange={(e) => setCriticalValue(e.target.value)} />
+            </div>
+            <div className="form-group" style={{ flex: '1 1 8rem' }}>
+              <label className="form-label" htmlFor={`${formId}-reset`}>Reset level (optional)</label>
+              <input id={`${formId}-reset`} className="form-input" type="number" step="any" value={resetValue} onChange={(e) => setResetValue(e.target.value)} />
+            </div>
+          </div>
+        )}
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-severity`}>Severity</label>
           <select id={`${formId}-severity`} className="form-select" value={severity} onChange={(e) => setSeverity(e.target.value)}>
@@ -384,6 +461,12 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
             <label className="form-label" htmlFor={`${formId}-consecutive`}>Polls in a row</label>
             <input id={`${formId}-consecutive`} className="form-input" type="number" min="1" max="100" value={consecutive} onChange={(e) => setConsecutive(e.target.value)} />
           </div>
+          {!perInterface && (
+            <div className="form-group" style={{ flex: '1 1 8rem' }}>
+              <label className="form-label" htmlFor={`${formId}-duration`}>Held for (min)</label>
+              <input id={`${formId}-duration`} className="form-input" type="number" min="0" max="10080" value={duration} onChange={(e) => setDuration(e.target.value)} />
+            </div>
+          )}
           <div className="form-group" style={{ flex: '1 1 8rem' }}>
             <label className="form-label" htmlFor={`${formId}-cooldown`}>Cooldown (min, 0=off)</label>
             <input id={`${formId}-cooldown`} className="form-input" type="number" min="0" max="1440" value={cooldown} onChange={(e) => setCooldown(e.target.value)} />
@@ -394,9 +477,11 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
           </div>
         </div>
         <div className="text-muted" style={{ fontSize: '0.82em', marginTop: '-0.4rem', marginBottom: '0.6rem' }}>
-          The rule fires when its condition holds at that many polls in a row, and resolves at the first poll
-          that reads it gone. An alert back within the cooldown reopens without a new notification. An
-          unacknowledged alert escalates after this wait (0: the global wait in Settings &gt; Monitoring).
+          The rule fires when its condition holds at that many polls in a row and for the minutes held (0: no
+          wait), and resolves at the first poll that reads it gone, or, with a reset level, back past it. Past
+          the critical level the alert is raised to critical. An alert back within the cooldown reopens without
+          a new notification. An unacknowledged alert escalates after this wait (0: the global wait in
+          Settings &gt; Monitoring).
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-scope-group`}>Scope: Group</label>
@@ -458,6 +543,22 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
           <label className="form-label" htmlFor={`${formId}-description`}>Description</label>
           <textarea id={`${formId}-description`} className="form-input" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </div>
+        {!perInterface && (
+          <>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
+              <div className="form-group" style={{ flex: '0 1 10rem' }}>
+                <label className="form-label" htmlFor={`${formId}-test-hours`}>Test over the last (hours)</label>
+                <input id={`${formId}-test-hours`} className="form-input" type="number" min="1" max={RULE_TEST_MAX_HOURS} value={testHours} onChange={(e) => setTestHours(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <BusyButton type="button" className="btn btn-secondary" busy={testMut.isPending} onClick={handleTest}>
+                  Test rule
+                </BusyButton>
+              </div>
+            </div>
+            {testMut.data && <RuleTestResults result={testMut.data} />}
+          </>
+        )}
       </form>
     </Modal>
   );

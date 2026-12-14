@@ -36,6 +36,7 @@ import { EventsTab } from './EventsTab';
 import { PathTestsTab } from './PathTestsTab';
 import { ProbesTab } from './ProbesTab';
 import { RuleAlertCount } from './RuleAlertCount';
+import { RuleTestResults } from './RuleTestResults';
 import { ScopeLabel } from './ScopeLabel';
 import { SecurityTab } from './SecurityTab';
 import { ServiceListTab } from './ServiceListTab';
@@ -896,6 +897,36 @@ const SURFACES: Surface[] = [
       ),
     devices: [{ id: 36, name: 'edge-a.example.com' }],
     counts: [{ href: '/monitoring/alerts?rule=7', text: '3 open' }],
+  },
+  {
+    name: '/monitoring/configure (an alert rule\'s Test)',
+    files: ['Monitoring/RuleTestResults.tsx'],
+    render: () =>
+      at(
+        '/monitoring/configure',
+        <RuleTestResults
+          result={{
+            metric: 'cpu',
+            hours: 24,
+            start: '2026-11-20 08:00:00+00:00',
+            end: '2026-11-21 08:00:00+00:00',
+            hosts: [
+              {
+                host_id: 37,
+                hostname: 'core-b.example.com',
+                samples: 288,
+                firings: [{ started_at: '2026-11-20 09:00:00+00:00', ended_at: null, severity: 'critical', peak: 97, polls: 3 }],
+              },
+            ],
+            hosts_truncated: false,
+            samples_truncated: false,
+            firing_hosts: 1,
+            firings: 1,
+          }}
+        />,
+      ),
+    devices: [{ id: 37, name: 'core-b.example.com' }],
+    reasons: ['Would have fired 1 time on 1 device'],
   },
   {
     name: '/ (Dashboard: rings, group health, needs attention)',

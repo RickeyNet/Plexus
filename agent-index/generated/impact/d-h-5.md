@@ -150,14 +150,14 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - `routes/db/metrics.py` (16): `_top_interfaces_from_rollups`, `create_trap_syslog_events_batch`, `get_annotations_in_range` (+13)
   - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
   - (+39 files)
-- Callers (523 in 119 files):
-  - `netcontrol/routes/monitoring.py` (47): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+44)
+- Callers (525 in 119 files):
+  - `netcontrol/routes/monitoring.py` (49): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+46)
   - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
   - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
   - `netcontrol/routes/routing.py` (23): `_check_host`, `_instance_for_write`, `_instance_values` (+20)
   - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
   - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
   - (+113 files)
-- Routes (231): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+225)
-- Requested by (212): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+206)
+- Routes (232): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+226)
+- Requested by (213): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+207)
 - Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+341)

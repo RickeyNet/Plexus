@@ -935,7 +935,7 @@ not queued (each needs a choice first).
   tests/test_metrics_set_based_queries.py, docs/maintenance-windows.md,
   docs/monitoring.md, docs/sla-monitoring.md, agent-index/backend/monitoring.md,
   CHANGELOG.md.*
-- [ ] **MP-36 [L]: Rules with levels, reset and duration** - a rule is one
+- [x] **MP-36 [L]: Rules with levels, reset and duration** - a rule is one
   metric, operator, value and severity; it resolves when the trigger is
   false; `consecutive` counts polls in memory. **Finish:** a rule can carry a
   warning and a critical level, a reset level apart from the trigger, a
@@ -943,6 +943,22 @@ not queued (each needs a choice first).
   and a rate-of-change condition; a **Test** action shows when it would have
   fired over the stored history; existing rules behave as before (migration
   tested). *Why: SolarWinds' trigger and reset conditions.*
+  *Done 2026-12-13: a whole-host rule carries `critical_value` (raises or escalates
+  to critical), `reset_value` (an open alert resolves only back past it),
+  `duration_minutes` (start stored in the new `alert_rule_holds`) and `rule_type`
+  `rate_of_change` / `no_data`; `POST /api/monitoring/rules/test` replays a rule over
+  the last 1 to 48 hours of `metric_samples` and the rule form has the fields and
+  **Test rule**; migration 0202, existing rules unchanged (tested). Files:
+  netcontrol/alert_rule_conditions.py, netcontrol/routes/monitoring.py,
+  routes/db/monitoring.py, routes/database.py,
+  routes/migrations/0202_alert_rule_levels_and_holds.py, tests/test_alert_lifecycle.py,
+  tests/test_monitoring_api.py, frontend src/api/monitoring.ts,
+  src/pages/Monitoring/RulesTab.tsx, RuleTestResults.tsx, ruleConditions.ts,
+  ruleConditions.test.ts, RulesTab.test.tsx, monitoringRules.test.tsx, docs/monitoring.md, docs/api-reference.md,
+  agent-index/backend/monitoring.md, CHANGELOG.md.*
+  Left: per-interface rules stay plain thresholds (levels, reset, duration and the
+  Test are refused for them); the Test replays raw samples only (48 hours), not the
+  hourly rollups.
 - [ ] **MP-37 [M]: Compound conditions and wider scope** - needs MP-36. A
   rule cannot combine metrics and is scoped to one host or group. **Finish:**
   AND / OR groups of conditions in one rule, scope by site, tag or device

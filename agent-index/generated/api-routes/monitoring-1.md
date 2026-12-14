@@ -102,6 +102,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now/stream` → `monitoring_poll_now_stream` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now` → `monitoring_poll_now` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/rules/test` → `test_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/rules` → `create_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/suppressions` → `create_alert_suppression_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/sla/evaluate` → `admin_evaluate_sla` (admin_router) · deps: `require_admin`

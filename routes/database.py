@@ -42,6 +42,7 @@ Tables:
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
     alert_rules            - user-defined threshold/anomaly alert rules
+    alert_rule_holds       - since when a rule's condition has held on a host (migration 0202)
     alert_suppressions     - time-windowed alert suppression entries
     critical_interfaces    - interfaces an operator flagged as critical, by host and name (migration 0152)
     path_tests             - scheduled traceroutes from the Plexus server, with path_test_runs (migration 0154)
@@ -1081,9 +1082,24 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     -- (netcontrol/interface_rules.py); '' for a whole-host metric.
     interface_scope TEXT    NOT NULL DEFAULT '',
     interface_match TEXT    NOT NULL DEFAULT '',
+    -- 0202: a second, critical level; the level an open alert resolves at
+    -- (NULL: when the trigger is false); minutes the condition must hold
+    -- (netcontrol/alert_rule_conditions.py).
+    critical_value  REAL    DEFAULT NULL,
+    reset_value     REAL    DEFAULT NULL,
+    duration_minutes INTEGER NOT NULL DEFAULT 0,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- 0202: since when a rule's condition has held on a host, for its
+-- duration_minutes (a row only while it holds).
+CREATE TABLE IF NOT EXISTS alert_rule_holds (
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    rule_id         INTEGER NOT NULL REFERENCES alert_rules(id) ON DELETE CASCADE,
+    since           TEXT    NOT NULL,
+    PRIMARY KEY (host_id, rule_id)
 );
 
 CREATE TABLE IF NOT EXISTS alert_suppressions (

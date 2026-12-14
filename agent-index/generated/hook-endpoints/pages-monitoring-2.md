@@ -27,6 +27,7 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useAcknowledgeAlert`: `POST /api/monitoring/alerts/{alertId}/acknowledge` → `netcontrol/routes/monitoring.py:acknowledge_alert` · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
 - `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useTestAlertRule`: `POST /api/monitoring/rules/test` → `netcontrol/routes/monitoring.py:test_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useCreateAlertRule`: `POST /api/monitoring/rules` → `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useUpdateAlertRule`: `PUT /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useDeleteAlertRule`: `DELETE /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:delete_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`

@@ -56,6 +56,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `RouteSnapshotsModal.tsx`: exports RouteSnapshotsModal
 - `RuleAlertCount.tsx`: How many open (unacknowledged) alerts a rule raised, as a link to the Alerts list filtered to them (monitoring-ux rule 5); "0" when none, a…
 - `RuleSettingsFields.tsx`: The fields every custom rule editor (syslog and SNMP trap rules) has: the name, the severity, and the threshold, auto-resolve and enabled s…
+- `RuleTestResults.tsx`: exports RuleTestResults
 - `RulesTab.tsx`: exports RulesTab, RuleFormModal
 - `ScopeLabel.tsx`: What a rule, suppression or SLA target covers: "Device: <name>" with the name a link to its device page (monitoring-ux rule 1), "Group: <na…
 - `SecurityEventDetailModal.tsx`: The detail of the security event the URL names (`?event=<id>` on Monitoring > Events > Security), from the page of events listed: every fie…
@@ -93,7 +94,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, dhcpPoolReason, parseDhcpLevel, parsePoolId, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, availabilityHostPath, slaHostPath (+48)
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+52)
 - `interfaceRules.ts`: Per-interface alert rule metrics.
 - `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA; Alerts is one list), and the paths t…
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
@@ -101,6 +102,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `pollNowStore.ts`: exports PollProgressLine, PollProgress, STORAGE_KEY, bindQueryClient, getPollProgress, subscribePollProgress, isPollRunning, dismissPollProgress, clearPollProgress, startPollNow
 - `probes.ts`: Synthetic probes (Monitoring -> Services -> Probes): the form per probe type (defaults, validation, request body), certificate expiry and t…
 - `ruleAlerts.ts`: The open alerts `rule` raised and the Alerts list filtered to them; null when none (or not loaded).
+- `ruleConditions.ts`: exports RULE_TYPE_OPTIONS, ORDERED_OPERATORS, RULE_TEST_MAX_HOURS, optionalNumber, ruleConditionText
 - `securityEvents.ts`: exports SECURITY_WINDOWS, SECURITY_SEVERITIES, SECURITY_ACTIONS, SECURITY_PAGE_SIZE, actionBadge, addressPort, eventDevice, pageLabel, SECURITY_HOURS_PARAM, SECURITY_SEVERITY_PARAM (+8)
 - `serviceMonitoring.ts`: Helpers the Services, Probes and Path tests sub-tabs share (Monitoring -> Services).
 - `services.ts`: Services (Monitoring -> Services -> Services): counts, member grouping, the add / edit form's state, validation and request body, and why a…

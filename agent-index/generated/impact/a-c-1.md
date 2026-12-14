@@ -65,25 +65,35 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/ipam_model.py`: `_check_aggregate`
 - Callers: none outside the database layer
 
+## `alert_rule_holds`
+
+- Created in: base schema, 0202_alert_rule_levels_and_holds
+- Queries (3):
+  - `routes/db/monitoring.py`: `clear_alert_rule_holds`, `get_alert_rule_holds`, `set_alert_rule_hold`
+- Callers (2):
+  - `netcontrol/routes/monitoring.py:_evaluate_alerts_for_poll` uses `get_alert_rule_holds`, `set_alert_rule_hold`
+  - `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` uses `clear_alert_rule_holds` · `PUT /api/monitoring/rules/{rule_id}` ← `api/monitoring.ts:useUpdateAlertRule` (used by `pages/Monitoring/RulesTab.tsx`)
+- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py`, `tests/test_monitoring_api.py`
+
 ## `alert_rules`
 
 - Created in: base schema
 - Queries (9):
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
   - `routes/db/monitoring.py` (8): `_resolve_alerts_where`, `create_alert_rule`, `delete_alert_rule` (+5)
-- Callers (20 in 9 files):
+- Callers (21 in 9 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
   - `netcontrol/ipam_snapshots.py`: `evaluate_fill_alerts`
   - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
-  - `netcontrol/routes/monitoring.py` (12): `_alert_rule_summary`, `_raise_sla_alert`, `_run_alert_escalation` (+9)
+  - `netcontrol/routes/monitoring.py` (13): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+10)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (8): `GET /api/availability/topology/entity`, `GET /api/monitoring/alerts`, `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `POST /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}` (+2)
 - Requested by (8): `api/deviceDetail.ts:useMonitoringAlerts`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules`, `api/monitoring.ts:useCreateAlertRule`, `api/monitoring.ts:useDeleteAlertRule`, `api/monitoring.ts:useMonitoringAlerts` (+2)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_hostless_alerts.py`, `tests/test_alert_lifecycle.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+48)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+48)
 
 ## `alert_suppressions`
 

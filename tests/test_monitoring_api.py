@@ -300,6 +300,67 @@ def test_rule_refuses_an_unknown_metric_severity_or_type(monkeypatch, request):
     assert (rule["metric"], rule["severity"], rule["escalate_to"]) == ("bgp_peer_down", "info", "warning")
 
 
+def test_rule_levels_reset_and_duration_are_saved_and_checked(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    base = {"name": "two levels", "metric": "cpu", "operator": ">=", "value": 80}
+    resp = client.post(
+        "/api/monitoring/rules", json={**base, "critical_value": 95, "reset_value": 70, "duration_minutes": 10}
+    )
+    assert resp.status_code == 201
+    rule_id = resp.json()["id"]
+    rule = client.get(f"/api/monitoring/rules/{rule_id}").json()
+    assert (rule["critical_value"], rule["reset_value"], rule["duration_minutes"]) == (95.0, 70.0, 10)
+    # A critical level below the trigger, a reset above it, a level on a no-data rule.
+    for bad in ({"critical_value": 60}, {"reset_value": 85}, {"rule_type": "no_data"}):
+        assert client.put(f"/api/monitoring/rules/{rule_id}", json=bad).status_code == 400, bad
+    # Cleared levels: one level again.
+    cleared = client.put(f"/api/monitoring/rules/{rule_id}", json={"critical_value": None, "reset_value": ""})
+    assert cleared.status_code == 200
+    assert (cleared.json()["critical_value"], cleared.json()["reset_value"]) == (None, None)
+    no_data = client.post("/api/monitoring/rules", json={**base, "name": "silent", "rule_type": "no_data"})
+    assert no_data.status_code == 201
+
+
+def test_rule_test_replays_the_stored_samples(monkeypatch, request):
+    from datetime import UTC, datetime, timedelta
+
+    client = _auth_client(monkeypatch, request)
+
+    async def _seed() -> int:
+        group_id = await db.create_group("replay")
+        host_id = await db.add_host(group_id, "core-1", "192.0.2.20")
+        start = datetime.now(UTC) - timedelta(minutes=60)
+        for i, value in enumerate([50, 85, 85, 97, 60, 50]):
+            at = (start + timedelta(minutes=5 * i)).isoformat()
+            await db.create_metric_samples_batch([(host_id, "cpu_percent", "{}", float(value))], sampled_at=at)
+        return host_id
+
+    host_id = asyncio.run(_seed())
+    rule = {"metric": "cpu", "operator": ">=", "value": 80, "critical_value": 95, "consecutive": 2, "host_id": host_id}
+    resp = client.post("/api/monitoring/rules/test", json={**rule, "hours": 2})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["firing_hosts"] == 1 and body["firings"] == 1
+    [host] = body["hosts"]
+    assert host["hostname"] == "core-1" and host["samples"] == 6
+    [firing] = host["firings"]
+    assert firing["severity"] == "critical" and firing["peak"] == 97.0 and firing["ended_at"]
+    # Nothing was stored or raised.
+    assert client.get("/api/monitoring/rules").json() == []
+    # A no-data rule over the same history: the hour after the last sample.
+    silent = client.post(
+        "/api/monitoring/rules/test", json={"metric": "cpu", "rule_type": "no_data", "host_id": host_id, "hours": 2}
+    ).json()
+    assert silent["hosts"][0]["firings"] and silent["hosts"][0]["firings"][-1]["ended_at"] is None
+    # A bad window, a per-interface metric, levels that do not fit.
+    for bad in (
+        {**rule, "hours": 49},
+        {**rule, "metric": "if_utilization_pct"},
+        {**rule, "critical_value": 10},
+    ):
+        assert client.post("/api/monitoring/rules/test", json=bad).status_code == 400, bad
+
+
 def test_rule_update_missing_returns_404(monkeypatch, request):
     client = _auth_client(monkeypatch, request)
     assert client.put("/api/monitoring/rules/99999", json={"value": 1}).status_code == 404
@@ -804,6 +865,10 @@ def test_alert_detail_gives_the_alert_its_host_and_its_rule(monkeypatch, request
         "operator": ">=",
         "value": 85.0,
         "severity": "critical",
+        "rule_type": "threshold",
+        "critical_value": None,
+        "reset_value": None,
+        "duration_minutes": 0,
     }
     host = body["host"]
     assert host["host_id"] == w["linked"] and host["ip_address"] == "192.0.2.21"

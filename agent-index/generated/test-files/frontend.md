@@ -148,6 +148,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
+- `customPanels.test.tsx`: Custom dashboard panels, rendered without a DOM with invented data: a `$host` panel asks for the variable's default before a host is picked…
 - `dashboardLinks.test.ts`
 - `deviceReason.test.ts`
 - `helpers.test.ts`
@@ -261,7 +262,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `SecurityTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
-- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR and MTTD are shown once, in the cards, and the alert counts card only explains them; no…
+- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown once, in the cards, and the alert counts card only explains the…
 - `SourceReadTimes.test.tsx`
 - `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
@@ -288,6 +289,8 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `probes.test.ts`
 - `reachability.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
+- `ruleConditions.test.ts`
+- `ruleWriteControls.test.tsx`: Configure > Rules (syslog and trap kinds) and Suppressions, rendered without a DOM with invented data: a user without `monitoring.write` se…
 - `securityEvents.test.ts`
 - `serviceMonitoring.test.ts`
 - `services.test.ts`
@@ -342,6 +345,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `ListenerSourcesTab.test.tsx`
 - `McpTokenExpiryModal.test.tsx`
 - `McpTokenModal.test.tsx`
+- `MonitoringTab.test.tsx`: Settings > Monitoring: the poll fan-out and the per-device poll timeout are settings with their bounds.
 - `OsCveFeedStatus.test.tsx`
 - `PublicUrlSection.test.tsx`
 - `RemotePollersSection.test.tsx`
@@ -349,6 +353,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `SecurityCheckTab.test.tsx`
 - `ServerAgentsSection.test.tsx`
 - `Settings.test.tsx`
+- `SystemHealthSection.test.tsx`: Settings > System > System health: the poll loop line and its behind warning, the recent sweeps, the background jobs, the receivers' drops…
 - `TagModal.test.tsx`
 - `UpdateProgressPanel.test.tsx`
 - `UserModals.test.tsx`

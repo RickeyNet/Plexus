@@ -17,7 +17,9 @@
                  no baseline for the hour resolves nothing; cooldown and
                  hold as the poll alerts
 * one resolve  - the security event alerts resolve with the same statement
-* migration    - 0150 backfills cleared_at
+* conditions   - two levels, a reset level, held for minutes (stored),
+                 no data, rate of change, the Test replay
+* migration    - 0150 backfills cleared_at; 0202 keeps old rules
 """
 
 from __future__ import annotations
@@ -154,8 +156,6 @@ async def test_metric_read_tells_a_real_zero_from_an_unread_one():
     assert monitoring._metric_read_from_poll(_poll(1, if_details=[]), "interface_down") is None
     assert monitoring._metric_read_from_poll(_poll(1, routes_read=False), "route_count") is None
     assert monitoring._metric_read_from_poll(_poll(1, poll_status="error"), "cpu") is None
-    # The value for firing is unchanged.
-    assert monitoring._metric_value_from_poll(_poll(1, vpn_read=False), "vpn_down") == 0.0
 
 
 async def test_a_poll_reads_the_hosts_alert_keys_at_most_once(monkeypatch):
@@ -277,6 +277,31 @@ async def test_a_rule_fires_after_consecutive_polls_and_resolves(_quiet):
     assert len(await _alerts(host_id)) == 1
 
 
+@pytest.mark.parametrize(
+    ("metric", "operator", "value", "unread"),
+    [
+        ("route_count", "<", 10.0, {"poll_status": "error", "route_count": 0}),
+        ("route_count", "<", 10.0, {"route_count": 0, "routes_read": False}),
+        ("vpn_down", "==", 0.0, {"vpn_tunnels_down": 0, "vpn_read": False}),
+        ("interface_down", "<", 1.0, {"if_down_count": 0, "if_details": []}),
+        ("if_up", "<", 1.0, {"if_up_count": 0, "if_details": []}),
+        ("uptime", "<", 300.0, {"uptime_seconds": None}),
+    ],
+)
+async def test_a_rule_fires_only_on_a_value_the_poll_read(metric, operator, value, unread):
+    group_id, host_id = await _host()
+    rule = await _rule(metric=metric, operator=operator, value=value, cooldown_minutes=0)
+    # The 0 a poll gives for a value it did not read raises nothing.
+    await _evaluate(host_id, group_id, [rule], **unread)
+    assert await _alerts(host_id) == []
+    # The same value read does.
+    read = {k: v for k, v in unread.items() if k not in ("poll_status", "routes_read", "vpn_read", "if_details")}
+    read = {k: (0 if v is None else v) for k, v in read.items()}
+    await _evaluate(host_id, group_id, [rule], **read)
+    [alert] = await _alerts(host_id)
+    assert alert["rule_id"] == rule["id"]
+
+
 async def test_a_rule_removed_resolves_its_alerts():
     group_id, host_id = await _host()
     rule = await _rule()
@@ -330,6 +355,177 @@ async def test_rule_settings_are_validated():
     with pytest.raises(HTTPException):
         monitoring._validate_alert_rule_fields({"cooldown_minutes": -1})
     assert monitoring._validate_alert_rule_fields({"cooldown_minutes": 0})["cooldown_minutes"] == 0
+
+
+# ── levels, reset, duration, no data, rate of change ─────────────────────────
+
+
+async def _rule_alerts(host_id: int) -> list[dict]:
+    """The host's alerts raised by rules (not the built-in CPU check)."""
+    return [a for a in await _alerts(host_id) if a["rule_id"]]
+
+
+def _at(minutes: float) -> str:
+    """A poll's read time, ``minutes`` after a fixed start."""
+    return (datetime(2026, 1, 5, 8, 0, tzinfo=UTC) + timedelta(minutes=minutes)).isoformat()
+
+
+async def test_a_rule_with_two_levels_raises_warning_then_escalates_to_critical(_quiet):
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", value=80.0, critical_value=95.0, cooldown_minutes=0)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["severity"] == "warning" and alert["threshold"] == 80.0
+    await _evaluate(host_id, group_id, [rule], cpu_percent=97.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["severity"] == "critical" and alert["escalated"] == 1
+    escalated = [n for n in _quiet if n.get("event") == "escalated"]
+    assert [n["alert_id"] for n in escalated] == [alert["id"]]
+    # Again at critical: no second escalation.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=98.0)
+    assert (await _rule_alerts(host_id))[0]["escalation_count"] == 1
+
+
+async def test_a_rule_past_its_critical_level_opens_at_critical():
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", value=80.0, critical_value=95.0, cooldown_minutes=0)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=99.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["severity"] == "critical" and alert["threshold"] == 95.0 and alert["escalated"] == 0
+
+
+async def test_a_reset_level_keeps_the_alert_open_until_the_value_is_back_past_it():
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", value=90.0, reset_value=70.0, cooldown_minutes=0)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0)
+    # Below the trigger, above the reset: still open.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=80.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["acknowledged"] == 0
+    # At the reset level: resolved.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=70.0)
+    [alert] = await _rule_alerts(host_id)
+    assert alert["acknowledged_by"] == "auto-resolved"
+    # Between the levels with no alert open: nothing is raised.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=80.0)
+    assert len(await _rule_alerts(host_id)) == 1
+
+
+async def test_a_held_for_condition_fires_after_its_minutes_and_survives_a_restart(monkeypatch):
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", value=90.0, duration_minutes=10, cooldown_minutes=0)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, read_at=_at(0))
+    assert await db_module.get_alert_rule_holds(host_id) != {}
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, read_at=_at(5))
+    assert await _rule_alerts(host_id) == []
+    # A restart: the in-memory state is gone, the stored start is not.
+    monkeypatch.setattr(monitoring, "_RULE_STREAKS", {})
+    await _evaluate(host_id, group_id, [rule], cpu_percent=95.0, read_at=_at(10))
+    [alert] = await _rule_alerts(host_id)
+    assert alert["rule_id"] == rule["id"]
+    # The condition clears: the stored start goes, and the alert resolves.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=50.0, read_at=_at(15))
+    assert await db_module.get_alert_rule_holds(host_id) == {}
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+async def test_a_rule_no_longer_applying_drops_its_stored_hold():
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", value=90.0, duration_minutes=10)
+    other = await _rule(name="other", metric="memory", value=99.0, duration_minutes=5)
+    await _evaluate(host_id, group_id, [rule, other], cpu_percent=95.0, read_at=_at(0))
+    assert set(await db_module.get_alert_rule_holds(host_id)) == {rule["id"]}
+    await _evaluate(host_id, group_id, [other], cpu_percent=95.0, read_at=_at(1))
+    assert await db_module.get_alert_rule_holds(host_id) == {}
+
+
+async def test_a_no_data_rule_fires_when_the_value_is_not_read_and_resolves_when_it_is():
+    group_id, host_id = await _host()
+    rule = await _rule(metric="cpu", rule_type="no_data", consecutive=2, cooldown_minutes=0)
+    await _evaluate(host_id, group_id, [rule], cpu_percent=None)
+    assert await _rule_alerts(host_id) == []
+    await _evaluate(host_id, group_id, [rule], poll_status="error")
+    [alert] = await _rule_alerts(host_id)
+    assert alert["alert_type"] == "no_data" and alert["value"] is None and "no cpu value" in alert["message"]
+    await _evaluate(host_id, group_id, [rule], cpu_percent=12.0)
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+async def test_a_rate_of_change_rule_judges_the_change_per_minute():
+    group_id, host_id = await _host()
+    rule = await _rule(rule_type="rate_of_change", metric="route_count", operator="<=", value=-10.0, cooldown_minutes=0)
+    # The first read has nothing to compare with.
+    await _evaluate(host_id, group_id, [rule], route_count=500, read_at=_at(0))
+    # 500 -> 480 in 5 minutes: -4 a minute.
+    await _evaluate(host_id, group_id, [rule], route_count=480, read_at=_at(5))
+    assert await _rule_alerts(host_id) == []
+    # 480 -> 300 in 5 minutes: -36 a minute.
+    await _evaluate(host_id, group_id, [rule], route_count=300, read_at=_at(10))
+    [alert] = await _rule_alerts(host_id)
+    assert alert["alert_type"] == "rate_of_change" and alert["value"] == -36.0
+    # Steady again: resolved.
+    await _evaluate(host_id, group_id, [rule], route_count=300, read_at=_at(15))
+    assert (await _rule_alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"rule_type": "sometimes"},
+        {"duration_minutes": -1},
+        {"critical_value": "high"},
+    ],
+)
+async def test_rule_condition_fields_are_validated(fields):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        monitoring._validate_alert_rule_fields(fields)
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        {"operator": ">=", "value": 80, "critical_value": 70},
+        {"operator": "<", "value": 10, "critical_value": 20},
+        {"operator": ">=", "value": 80, "reset_value": 90},
+        {"operator": "==", "value": 1, "reset_value": 0},
+        {"operator": ">=", "value": 80, "critical_value": 90, "severity": "critical"},
+        {"rule_type": "no_data", "critical_value": 1},
+        {"metric": "if_utilization_pct", "operator": ">=", "value": 80, "duration_minutes": 5},
+    ],
+)
+async def test_rule_levels_that_do_not_fit_are_refused(rule):
+    from fastapi import HTTPException
+
+    with pytest.raises(HTTPException):
+        monitoring._check_rule_conditions({"metric": "cpu", "severity": "warning", **rule})
+
+
+def test_replay_reports_when_a_rule_would_have_fired():
+    from netcontrol import alert_rule_conditions as cond
+
+    start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    values = [50, 85, 85, 97, 60, 85, 50]
+    points = [(start + timedelta(minutes=5 * i), float(v)) for i, v in enumerate(values)]
+    rule = {"operator": ">=", "value": 80, "critical_value": 95, "consecutive": 2, "severity": "warning"}
+    result = cond.replay(rule, points)
+    assert result.points == 7
+    [first] = result.firings  # the single 85 at 25 minutes is one poll: not two in a row
+    assert first.started_at == points[2][0] and first.ended_at == points[4][0]
+    assert first.severity == "critical" and first.peak == 97.0
+
+
+def test_replay_of_a_no_data_rule_fills_the_gaps_of_the_history():
+    from netcontrol import alert_rule_conditions as cond
+
+    start = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
+    samples = [(start + timedelta(minutes=m), 1.0) for m in (5, 10, 40, 45)]
+    points = cond.fill_gaps(samples, 300, start, start + timedelta(minutes=50))
+    assert [v for _t, v in points].count(None) == 5
+    result = cond.replay({"rule_type": "no_data", "duration_minutes": 10}, points)
+    [gap] = result.firings
+    assert gap.started_at == start + timedelta(minutes=25) and gap.ended_at == start + timedelta(minutes=40)
 
 
 # ── events ───────────────────────────────────────────────────────────────────
@@ -548,3 +744,31 @@ async def test_migration_0150_backfills_cleared_at():
         await conn.close()
     [alert] = await _alerts(host_id)
     assert alert["cleared_at"] == alert["acknowledged_at"] and alert["still_active"] == 0
+
+
+async def test_migration_0202_keeps_existing_rules_as_they_were():
+    group_id, host_id = await _host()
+    await _sql(
+        "ALTER TABLE alert_rules DROP COLUMN critical_value, DROP COLUMN reset_value, DROP COLUMN duration_minutes"
+    )
+    await _sql("DROP TABLE alert_rule_holds")
+    await _sql(
+        "INSERT INTO alert_rules (name, metric, operator, value, cooldown_minutes) VALUES ('old', 'cpu', '>=', 80, 0)"
+    )
+    migration = importlib.import_module("routes.migrations.0202_alert_rule_levels_and_holds")
+    conn = await db_module.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)  # again: nothing changes
+    finally:
+        await conn.close()
+    [rule] = await db_module.get_alert_rules()
+    assert rule["rule_type"] == "threshold" and rule["critical_value"] is None
+    assert rule["reset_value"] is None and rule["duration_minutes"] == 0
+    # It fires and resolves as before.
+    await _evaluate(host_id, group_id, [rule], cpu_percent=85.0)
+    [alert] = await _alerts(host_id)
+    assert alert["severity"] == "warning" and alert["message"] == "Rule 'old': cpu = 85.0 >= 80.0"
+    await _evaluate(host_id, group_id, [rule], cpu_percent=79.0)
+    assert (await _alerts(host_id))[0]["acknowledged_by"] == "auto-resolved"
+    assert await db_module.get_alert_rule_holds(host_id) == {}
