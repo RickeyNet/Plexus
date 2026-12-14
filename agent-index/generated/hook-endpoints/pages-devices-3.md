@@ -4,52 +4,6 @@
 
 Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
-## netcontrol/static/frontend/src/api/hostDependencies.ts
-
-- `useHostDependencies`: `GET /api/hosts/{hostId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_host_dependencies` · used by `lib/useDependsOnDraft.ts`, `pages/DeviceDetail/HostDependencies.tsx`
-- `useGroupDependencies`: `GET /api/inventory/{groupId}/dependencies` → `netcontrol/routes/host_dependencies.py:get_group_dependencies` · used by `lib/useDependsOnDraft.ts`
-- `useSaveDependencies`: `PUT /api/hosts/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_host_dependencies`; `PUT /api/inventory/{id}/dependencies` → `netcontrol/routes/host_dependencies.py:set_group_dependencies` · used by `lib/useDependsOnDraft.ts`
-
-## netcontrol/static/frontend/src/api/inventory.ts
-
-- `inventoryGroupsQueryOptions`: `GET /api/inventory` → `netcontrol/routes/inventory.py:list_groups`
-- `useSnmpProfiles`: `GET /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_list_snmp_profiles` · used by `pages/Dashboard/useSetupGuide.ts`, `pages/Inventory/BulkSnmpProfileModal.tsx`, `pages/Inventory/HostModal.tsx` (+3)
-- `useGroupSnmpAssignments`: `GET /api/inventory/snmp-profile-assignments` → `netcontrol/routes/inventory.py:list_snmp_profile_assignments` · used by `pages/Inventory/Inventory.tsx`
-- `useReorderInventoryGroups`: `POST /api/inventory/groups/reorder` → `netcontrol/routes/inventory.py:reorder_groups` · used by `pages/Inventory/Inventory.tsx`
-- `useCreateInventoryGroup`: `POST /api/inventory` → `netcontrol/routes/inventory.py:create_group` · used by `pages/Inventory/GroupModal.tsx`, `pages/Topology/InventoryGroupPicker.tsx`
-- `useUpdateInventoryGroup`: `PUT /api/inventory/{id}` → `netcontrol/routes/inventory.py:update_group` · used by `pages/Inventory/GroupModal.tsx`
-- `useDeleteInventoryGroup`: `DELETE /api/inventory/{id}` → `netcontrol/routes/inventory.py:delete_group` · used by `pages/Inventory/Inventory.tsx`
-- `useAddHost`: `POST /api/inventory/{groupId}/hosts` → `netcontrol/routes/inventory.py:add_host` · used by `pages/Inventory/HostModal.tsx`, `pages/Topology/AddToInventoryModal.tsx`
-- `bulkAddHostsInChunks`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped`
-- `useBulkAddHosts`: `POST /api/inventory/hosts/bulk` → `netcontrol/routes/inventory.py:bulk_add_hosts_grouped` · used by `pages/Topology/BulkAddToInventoryModal.tsx`
-- `useUpdateHost`: `PUT /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:update_host` · used by `pages/Inventory/HostModal.tsx`
-- `useDeleteHost`: `DELETE /api/hosts/{hostId}` → `netcontrol/routes/inventory.py:remove_host` · used by `pages/Inventory/Inventory.tsx`
-- `useBulkDeleteHosts`: `POST /api/hosts/bulk-delete` → `netcontrol/routes/inventory.py:bulk_delete_hosts` · used by `pages/Inventory/Inventory.tsx`
-- `useConfirmHostAddresses`: `POST /api/admin/hosts/confirm-address` → `netcontrol/routes/inventory.py:admin_confirm_host_addresses` · used by `pages/Inventory/AddressConfirmation.tsx`
-- `useMoveHosts`: `POST /api/hosts/move` → `netcontrol/routes/inventory.py:move_hosts` · used by `pages/Inventory/BulkMoveModal.tsx`
-- `useCreateSnmpProfile`: `POST /api/admin/snmp-profiles` → `netcontrol/routes/inventory.py:admin_create_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
-- `useUpdateSnmpProfile`: `PUT /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_update_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
-- `useDeleteSnmpProfile`: `DELETE /api/admin/snmp-profiles/{id}` → `netcontrol/routes/inventory.py:admin_delete_snmp_profile` · used by `pages/Inventory/SnmpProfilesModal.tsx`
-- `useAssignSnmpProfile`: `PUT /api/inventory/{groupId}/snmp-profile-assignment` → `netcontrol/routes/inventory.py:update_group_snmp_profile_assignment` · used by `pages/Inventory/Inventory.tsx`
-- `useSetHostsSnmpProfile`: `POST /api/hosts/snmp-profile` → `netcontrol/routes/inventory.py:set_hosts_snmp_profile` · used by `pages/Inventory/BulkSnmpProfileModal.tsx`
-- `useSetHostsMonitoringMode`: `POST /api/hosts/monitoring-mode` → `netcontrol/routes/inventory.py:set_hosts_monitoring_mode` · used by `pages/Inventory/BulkMonitoringModeModal.tsx`
-- `useTestHostSnmpProfile`: `POST /api/hosts/{hostId}/snmp-profile/test` → `netcontrol/routes/inventory.py:test_host_snmp_profile` · used by `pages/Inventory/HostModal.tsx`
-- `useDiscoverySshDefaults`: `GET /api/inventory/{groupId}/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:group_discovery_ssh_defaults`; `GET /api/inventory/discovery/ssh-defaults` → `netcontrol/routes/inventory.py:discovery_ssh_defaults` · used by `pages/Inventory/DiscoveryModal.tsx`
-- `useScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan` → `netcontrol/routes/inventory.py:discovery_scan`
-- `useOnboardDiscoveredHosts`: `POST /api/inventory/{groupId}/discovery/onboard` → `netcontrol/routes/inventory.py:discovery_onboard` · used by `pages/Inventory/DiscoveryModal.tsx`
-- `useTestGroupSnmpProfile`: `POST /api/inventory/{groupId}/snmp-discovery-profile/test` → `netcontrol/routes/inventory.py:test_group_snmp_profile` · used by `pages/Inventory/DiscoveryModal.tsx`
-- `streamScanInventoryGroup`: `POST /api/inventory/{groupId}/discovery/scan/stream` → `netcontrol/routes/inventory.py:discovery_scan_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
-- `streamSyncInventoryGroup`: `POST /api/inventory/{groupId}/discovery/sync/stream` → `netcontrol/routes/inventory.py:discovery_sync_stream` · used by `pages/Inventory/DiscoveryModal.tsx`
-- `useFetchHostSerial`: `POST /api/hosts/{hostId}/fetch-serial` → `netcontrol/routes/inventory.py:fetch_host_serial` · used by `pages/Inventory/SerialModal.tsx`
-- `useFetchGroupSerials`: `POST /api/groups/{groupId}/fetch-serials` → `netcontrol/routes/inventory.py:bulk_fetch_group_serials` · used by `pages/Inventory/SerialModal.tsx`
-- `inventoryCsvExportUrl`: `/api/inventory/export/csv` (link) → `netcontrol/routes/inventory.py:export_inventory_csv` · used by `pages/Inventory/Inventory.tsx`
-- `inventoryYamlExportUrl`: `/api/inventory/export/yaml` (link) → `netcontrol/routes/inventory.py:export_inventory_yaml` · used by `pages/Inventory/Inventory.tsx`
-
-## netcontrol/static/frontend/src/api/ipsecPeers.ts
-
-- `useIpsecPeers`: `GET /api/monitoring/hosts/{hostId}/ipsec-peers` → `netcontrol/routes/monitoring.py:get_ipsec_peers` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-- `useForgetIpsecPeer`: `DELETE /api/monitoring/hosts/{hostId}/ipsec-peers/{peer}` → `netcontrol/routes/monitoring.py:forget_ipsec_peer` · used by `pages/DeviceDetail/IpsecPeersSection.tsx`
-
 ## netcontrol/static/frontend/src/api/lifecycle.ts
 
 - `useFleetLifecycle`: `GET /api/lifecycle/status` → `netcontrol/routes/hardware_lifecycle.py:fleet_status` · used by `pages/Software/LifecycleTab.tsx`
@@ -109,3 +63,22 @@ Modules imported mostly by `pages-devices` files (part 3 of 4). Each exported `s
 - `useSoftwareEolEntries`: `GET /api/software/eol-entries` → `netcontrol/routes/software_eol.py:list_eol_entries_api` · used by `pages/Software/SoftwareEol.tsx`
 - `useSaveSoftwareEolEntry`: `POST /api/software/eol-entries` → `netcontrol/routes/software_eol.py:create_eol_entry_api`; `PUT /api/software/eol-entries/{id}` → `netcontrol/routes/software_eol.py:update_eol_entry_api` · used by `pages/Software/SoftwareEol.tsx`
 - `useDeleteSoftwareEolEntry`: `DELETE /api/software/eol-entries/{id}` → `netcontrol/routes/software_eol.py:delete_eol_entry_api` · used by `pages/Software/SoftwareEol.tsx`
+
+## netcontrol/static/frontend/src/api/upgrades.ts
+
+- `useUpgradeBackups`: `GET /api/upgrades/backups` → `netcontrol/routes/upgrades.py:list_backups` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useDeleteUpgradeBackup`: `DELETE /api/upgrades/backups/{filename}` → `netcontrol/routes/upgrades.py:delete_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `upgradeBackupDownloadUrl`: `/api/upgrades/backups/{filename}` (link) → `netcontrol/routes/upgrades.py:download_backup` · used by `pages/Upgrades/BackupsTab.tsx`
+- `useUpgradeImages`: `GET /api/upgrades/images` → `netcontrol/routes/upgrades.py:list_images` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/ImagesTab.tsx`
+- `useUpdateUpgradeImage`: `PATCH /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:update_image` · used by `pages/Upgrades/EditImageModal.tsx`
+- `useDeleteUpgradeImage`: `DELETE /api/upgrades/images/{id}` → `netcontrol/routes/upgrades.py:delete_image` · used by `pages/Upgrades/ImagesTab.tsx`
+- `useUpgradeCampaigns`: `GET /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:list_campaigns` · used by `pages/Upgrades/CampaignsTab.tsx`
+- `useUpgradeCampaign`: `GET /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:get_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`, `pages/Upgrades/CampaignViewerModal.tsx`
+- `useCreateUpgradeCampaign`: `POST /api/upgrades/campaigns` → `netcontrol/routes/upgrades.py:create_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
+- `useUpdateUpgradeCampaign`: `PATCH /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:update_campaign` · used by `pages/Upgrades/CampaignFormModal.tsx`
+- `useDeleteUpgradeCampaign`: `DELETE /api/upgrades/campaigns/{id}` → `netcontrol/routes/upgrades.py:delete_campaign` · used by `pages/Upgrades/CampaignsTab.tsx`
+- `useExecuteUpgradePhase`: `POST /api/upgrades/campaigns/{campaignId}/execute` → `netcontrol/routes/upgrades.py:execute_phase` · used by `pages/Upgrades/PhaseConfirmModal.tsx`
+- `useCancelUpgradeCampaign`: `POST /api/upgrades/campaigns/{campaignId}/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign` · used by `pages/Upgrades/CampaignViewerModal.tsx`
+- `useCancelUpgradeDevices`: `POST /api/upgrades/campaigns/{campaignId}/devices/cancel` → `netcontrol/routes/upgrades.py:cancel_campaign_devices` · used by `pages/Upgrades/CampaignViewerModal.tsx`
+- `useConfirmUpgradeLogicReset`: `POST /api/upgrades/campaigns/{campaignId}/devices/{deviceId}/logic-reset-confirm` → `netcontrol/routes/upgrades.py:confirm_device_logic_reset` · used by `pages/Upgrades/CampaignViewerModal.tsx`
+- `useUpgradeDeviceEvents`: `GET /api/upgrades/campaigns/{campaignId}/events` → `netcontrol/routes/upgrades.py:get_campaign_events` · used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`

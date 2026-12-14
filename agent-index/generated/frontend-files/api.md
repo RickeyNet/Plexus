@@ -82,7 +82,6 @@
 - `stream.ts`: Reading a streamed response (server-sent events, NDJSON) piece by piece.
 - `sync.ts`: Sync framework under /api/sync: connections to NetBox, Nautobot and ServiceNow (admin only to change), sync jobs (direction, conflict polic…
 - `syslogRules.ts`: Syslog alert rule hooks.
-- `systemHealth.ts`: exports PollLoopState, PollSweep, LoopHeartbeat, ReceiverCounters, DeliveryQueue, SystemHealth, useSystemHealth
 - `toolHistory.ts`: exports ToolKind, ToolHistoryEntry, useToolHistory, useRecordToolHistory, useDeleteToolHistory
 - `topology.ts`: Topology API hooks - graph data, positions, discovery, STP, changes, util.
 - `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, useUpgradeImages, uploadUpgradeImage (+23)

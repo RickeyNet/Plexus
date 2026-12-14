@@ -227,24 +227,27 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 
 ## netcontrol/routes/metrics_engine.py
 
-- `_downsampling_loop`: Interface rollups: closed buckets, then the backfill. Its own guard: a failure here must not stop the passes below.
-- `_downsampling_loop`: Syslog alerts that time out (a flapping link quiet again). Its own guard: a failure here must not delay the rollups.
+- `_downsampling_minute`: Interface rollups: closed buckets, then the backfill. Its own guard: a failure here must not stop the passes below.
+- `_downsampling_minute`: Syslog alerts that time out (a flapping link quiet again). Its own guard: a failure here must not delay the rollups.
 
 ## netcontrol/routes/monitoring.py
 
 - `_poll_host_monitoring._walk_table`: A walk and whether it ran to its end: a table cut short by a timeout, or by the row cap (the walk stops there without an error), must not read as rows that left it. `cap`: the health walks' cap, or a reader's own (hardware components).
 - `_metric_read_from_poll`: The value of `metric` the poll actually read; None when it read none. `_metric_value_from_poll` gives 0 for some values the poll did not read (no interface table, no CLI read): a 0 that must not resolve an alert. A failed poll read nothing.
 - `_down_host_names`: These down hosts for the message of an alert on a host of inventory group `group_id`: the names of those in that group, by name, capped; the others are only counted. An alert is read by the users who may see its host's group, and its text must not name a host outside it.
+- `_process_poll_result`: `evaluate` False stores the reading only (poll row, availability, rates, metric samples): no alert, baseline, vendor state, DHCP / QoS state or route history, for a result an hour-old condition must not alert on because a newer one follows.
+- `_HostStoreOrder.turn`: Shielded: cancelling this store must not cancel the other.
 - `_poll_target`: That sweep stores the result and records the failure; the caller must not do either again.
 - `_poll_target`: Shielded: cancelling this sweep must not cancel the other's future.
-- `_run_monitoring_poll_once`: one host's persistence must not abort the cycle
+- `_store_failed_poll`: one host's persistence must not abort the cycle
+- `_run_monitoring_poll_once._store`: one host's persistence must not abort the cycle
 - `monitoring_poll_now_stream._sweep_events`: one host's persistence must not kill the stream
 - `forget_ipsec_peer`: Stop tracking an IPsec peer removed on purpose: it is forgotten and ignored until it is seen up again, and its open alert resolves.
 
 ## netcontrol/routes/notification_channels.py
 
-- `(module)`: When a queue is full and a new alert arrives, the OLDEST queued alert is dropped and counted; alert *creation* (the DB insert) must never block on a wedged notification endpoint. We deliberately do not gate alert inserts on notification delivery.
-- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. Never raises: a failed write must not stop the channel.
+- `_finish`: Remove a sent or given-up row and keep the notice (`alert`, `ok`, `attempts`, `error`) on its alert's timeline. Shielded: a stop that arrives now must not leave a sent row to be sent again.
+- `_record_delivery`: Keep the notice on its alert's timeline (`monitoring_alert_notifications`): only a stored monitoring alert (a whole-number `alert_id`) has one. `channel` is its id, name and type. A dropped notice has no `attempts` (0). Never raises: a failed write must not stop the channel.
 - `on_alert_created`: Never raises - alert inserts must not break.
 
 ## netcontrol/routes/outbound_http.py
@@ -368,6 +371,7 @@ Comments that record a deliberate choice or an invariant, so a change does not u
 ## routes/db/monitoring.py
 
 - `create_monitoring_alert`: Notification delivery must never break alert ingestion.
+- `_notify_escalated`: Hand an escalated alert to the alert-created hook as an `escalated` notice. Never raises: a notice must never break an escalation.
 
 ## routes/db/webhooks.py
 

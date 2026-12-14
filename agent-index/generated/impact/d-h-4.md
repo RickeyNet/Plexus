@@ -78,7 +78,7 @@ Tables from d to h (part 4 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
-- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
+- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
 
 ## `hardware_collection_state`
 

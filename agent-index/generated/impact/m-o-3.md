@@ -24,7 +24,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+3)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_subject_filter.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+2)
 
 ## `monitoring_alerts`
 
@@ -37,17 +37,17 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/alert_tickets.py`: `get_unresolved_alert_by_dedup_key`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - (+3 files)
-- Callers (69 in 30 files):
+- Callers (68 in 29 files):
   - `netcontrol/routes/monitoring.py` (28): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+25)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
-  - (+24 files)
+  - (+23 files)
 - Routes (19): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+13)
 - Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+11)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+67)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py`, `tests/test_incidents.py` (+60)
 
 ## `monitoring_incidents`
 
@@ -63,11 +63,8 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
 ## `monitoring_poll_claims`
 
 - Created in: base schema, 0199_monitoring_poll_claims
-- Queries (1):
-  - `routes/db/poll_intervals.py`: `claim_poll_hosts`
-- Callers (1):
-  - `netcontrol/routes/monitoring.py:_claim_poll_targets` uses `claim_poll_hosts`
-- Candidate tests: `tests/test_standby_server.py`, `tests/test_monitoring_api.py`, `tests/test_poll_engine_and_cli_cadence.py`, `tests/test_poll_intervals.py`, `tests/test_remote_poller_failover.py`
+- Queries: none found (its SQL may be composed at run time)
+- Callers: none
 
 ## `monitoring_polls`
 
@@ -75,23 +72,22 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/metrics.py`: `get_down_host_states`
   - `routes/db/monitoring.py` (8): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+5)
-  - `routes/db/poll_intervals.py`: `get_last_poll_states`
+  - `routes/db/poll_intervals.py`: `get_last_poll_times`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
   - `routes/db/topology_overlay.py`: `list_down_interfaces`
-- Callers (21 in 9 files):
+- Callers (20 in 8 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (11): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+8)
-  - `netcontrol/routes/remote_pollers.py`: `_store_results`
+  - `netcontrol/routes/monitoring.py` (11): `_current_host_reachability`, `_due_poll_targets`, `_interface_choices_payload` (+8)
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/routes/services.py`: `evaluate_services`
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (4): `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (4): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py` (+32)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py` (+29)
 
 ## `notification_outbox`
 

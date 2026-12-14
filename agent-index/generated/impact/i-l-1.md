@@ -47,7 +47,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - (+8 files)
 - Routes (9): `GET /api/ipam/address/{ip}`, `GET /api/ipam/subnets/{subnet:path}`, `GET /api/ipam/vlans/{vlan_id}`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}` (+3)
 - Requested by (8): `api/deviceDetail.ts:useIpamAddressContext`, `api/ipam.ts:useIpamSubnetDetail`, `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVlan` (+2)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_network_objects_api.py` (+24)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_ipam.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_network_objects_api.py` (+23)
 
 ## `interface_error_events`
 
@@ -75,7 +75,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/interface_errors.py:interface_error_summary` uses `get_interface_error_summary` · `GET /api/interfaces/{host_id}/errors` ← `api/deviceDetail.ts:useInterfaceErrorSummary` (used by `pages/DeviceDetail/ErrorTrendingTab.tsx`, `pages/DeviceDetail/InterfaceDetail.tsx`), `api/host-details.ts:useHostInterfaceErrors` (used by `pages/Topology/HostDataTabs.tsx`)
   - `netcontrol/routes/metrics_engine.py:compute_interface_rates` uses `get_interface_error_stats_for_host`
   - `netcontrol/routes/metrics_engine.py:store_interface_error_metrics_from_poll` uses `upsert_interface_error_stats_batch`
-- Candidate tests: `tests/test_interface_errors.py`, `tests/test_metrics_rate_calc.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_sample_timestamptz.py`
+- Candidate tests: `tests/test_interface_errors.py`, `tests/test_poll_write_volume.py`, `tests/test_interface_rules.py`, `tests/test_sample_timestamptz.py`
 
 ## `interface_inventory`
 
@@ -127,7 +127,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/topology.py:_compute_util_map_and_links` uses `get_interface_stats_by_hosts`
   - `netcontrol/routes/topology.py:_topology_stat_rows` uses `get_interface_stats_for_host`
   - `netcontrol/routes/topology.py:_write_links_and_stats` uses `upsert_interface_stats_batch`
-- Candidate tests: `tests/test_metrics_rate_calc.py`, `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_interface_rules.py`, `tests/test_topology.py`
+- Candidate tests: `tests/test_circuits.py`, `tests/test_opnsense_netflow.py`, `tests/test_interface_rules.py`, `tests/test_metrics_rate_calc.py`, `tests/test_topology.py`
 
 ## `interface_ts`
 
@@ -146,7 +146,7 @@ Tables from i to l (part 1 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_interface_csv`
 - Routes (6): `GET /api/billing/periods/{period_id}/usage`, `GET /api/dashboard/top-interfaces`, `GET /api/interfaces/{host_id}/port/{if_index}`, `GET /api/interfaces/{host_id}/summary`, `GET /api/metrics/interfaces/{host_id}`, `GET /api/reports/export/interface`
 - Requested by (3): `api/dashboard.ts:useTopInterfaces`, `api/deviceDetail.ts:useInterfaceTimeSeries`, `api/reports.ts:useBillingPeriodUsage`
-- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+9)
+- Candidate tests: `tests/test_interface_ts_rollups.py`, `tests/test_interface_ts_multi.py`, `tests/test_sample_timestamptz.py`, `tests/test_interface_history_tiers.py`, `tests/test_metrics_set_based_queries.py`, `tests/test_billing_interface_match.py` (+8)
 
 ## `interface_ts_rollup_coverage`
 

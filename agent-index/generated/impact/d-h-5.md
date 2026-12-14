@@ -98,7 +98,7 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+152)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_alert_subject_filter.py` (+145)
 
 ## `host_template_graph_links`
 
@@ -164,4 +164,4 @@ Tables from d to h (part 5 of 6). Per table, what a change to it moves, first or
   - `netcontrol/sync/adapters/plexus.py`: `PlexusAdapter._load_vrfs`
 - Routes (7): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}`, `PUT /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}/route-targets` (+1)
 - Requested by (6): `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVrf`, `api/networkObjects.ts:useVrfs`
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+15)
+- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+14)

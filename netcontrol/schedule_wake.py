@@ -44,6 +44,17 @@ class ScheduleWake:
                 pass
 
 
+def claim_gap(interval_seconds: float, margin_seconds: float = 60.0) -> int:
+    """The ``min_gap_seconds`` of ``db.claim_scheduled_run`` for a loop
+    whose passes come every ``interval_seconds``: the interval less
+    ``margin_seconds``, never under half of it. Servers that share the
+    database then run one pass per interval between them, and the one
+    whose pass comes a little early (sleep and jitter) still gets its
+    claim."""
+    interval = max(0.0, float(interval_seconds))
+    return int(max(interval / 2, interval - max(0.0, float(margin_seconds))))
+
+
 async def run_on_schedule(
     wake: ScheduleWake,
     interval_seconds: Callable[[], float],

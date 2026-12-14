@@ -2,7 +2,7 @@
 
 # Test files: frontend
 
-Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
+Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest) grouped by filename, and frontend colocated tests (`src/`, Vitest). Summaries come from source; this is a discovery aid, not a coverage map.
 
 ## netcontrol/static/frontend/src/api/
 
@@ -149,7 +149,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `availability.test.ts`
 - `checks.test.ts`
 - `criticalIssues.test.ts`
-- `customPanels.test.tsx`: Custom dashboard panels, rendered without a DOM with invented data: a `$host` panel asks for the variable's default before a host is picked…
 - `dashboardLinks.test.ts`
 - `deviceReason.test.ts`
 - `helpers.test.ts`
@@ -267,7 +266,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `SecurityTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
-- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR, MTTA and MTTD are shown once, in the cards, and the alert counts card only explains the…
+- `SlaTab.test.tsx`: The SLA tab, rendered without a DOM at a URL: MTTR and MTTD are shown once, in the cards, and the alert counts card only explains them; no…
 - `SourceReadTimes.test.tsx`
 - `SuppressionsTab.test.tsx`: The suppression form, rendered without a DOM: its Metric list names every interface alert a suppression can match, so none of them needs "A…
 - `TopologyAvailabilityPanel.test.tsx`: Tests of Monitoring > Availability & SLA > Integrations, rendered without a DOM at a URL: its own period select (in the URL), one page with…
@@ -296,7 +295,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `reachability.test.ts`
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
 - `ruleConditions.test.ts`
-- `ruleWriteControls.test.tsx`: Configure > Rules (syslog and trap kinds) and Suppressions, rendered without a DOM with invented data: a user without `monitoring.write` se…
 - `securityEvents.test.ts`
 - `serviceMonitoring.test.ts`
 - `services.test.ts`
@@ -351,7 +349,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `ListenerSourcesTab.test.tsx`
 - `McpTokenExpiryModal.test.tsx`
 - `McpTokenModal.test.tsx`
-- `MonitoringTab.test.tsx`: Settings > Monitoring: the poll fan-out and the per-device poll timeout are settings with their bounds.
 - `OsCveFeedStatus.test.tsx`
 - `PublicUrlSection.test.tsx`
 - `RemotePollersSection.test.tsx`
@@ -359,7 +356,6 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `SecurityCheckTab.test.tsx`
 - `ServerAgentsSection.test.tsx`
 - `Settings.test.tsx`
-- `SystemHealthSection.test.tsx`: Settings > System > System health: the poll loop line and its behind warning, the recent sweeps, the background jobs, the receivers' drops…
 - `TagModal.test.tsx`
 - `UpdateProgressPanel.test.tsx`
 - `UserModals.test.tsx`
@@ -381,4 +377,37 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `EntryIds.test.tsx`
 - `LifecycleModals.test.tsx`
 - `connectivity.test.tsx`
+- `helpers.test.ts`
+
+## netcontrol/static/frontend/src/pages/Topology/
+
+- `MonitoringSummary.test.tsx`
+- `NodeDetails.test.tsx`: The topology details panes, rendered without a DOM with invented nodes: an inventory device's name and status open its device page (whose h…
+- `SourceFormModal.test.tsx`
+- `addSourceOptions.test.ts`
+- `exporters.test.ts`
+- `filterlogEvidence.test.ts`
+- `history.test.ts`
+- `inventoryAdd.test.ts`
+- `layout.test.ts`
+- `merakiHelpers.test.ts`
+- `monitoringOverlay.test.ts`
+- `networkSync.test.ts`
+- `nodeTitle.test.ts`
+- `opnsenseRules.test.ts`
+- `panelWidth.test.ts`
+- `pathTrace.test.ts`
+- `paths.test.ts`
+- `providerLabels.test.ts`
+- `routes.test.ts`
+- `sourceFilter.test.ts`
+- `sourceForm.test.ts`
+- `sourceSetup.test.ts`
+- `summarizeHelpers.test.ts`
+- `sweep.test.ts`
+- `themeRamps.test.ts`
+- `toolbarModel.test.ts`
+
+## netcontrol/static/frontend/src/pages/Upgrades/
+
 - `helpers.test.ts`

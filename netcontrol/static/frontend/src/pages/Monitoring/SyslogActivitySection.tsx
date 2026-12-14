@@ -40,7 +40,8 @@ export function SyslogActivitySection({ hours, onHoursChange, activity, rules, o
   onHoursChange: (hours: number) => void;
   activity: UseQueryResult<SyslogActivity, Error>;
   rules: SyslogRule[] | undefined;
-  onCreateRule: (prefill: SyslogRulePrefill) => void;
+  /** Absent for a user who may not change rules: no Create rule button. */
+  onCreateRule?: (prefill: SyslogRulePrefill) => void;
 }) {
   const [onlyRelated, setOnlyRelated] = useState(false);
   const data = activity.data;
@@ -164,7 +165,8 @@ function UnmatchedTable({ groups, anyUnmatched, rules, onCreateRule }: {
   groups: SyslogUnmatchedGroup[];
   anyUnmatched: boolean;
   rules: SyslogRule[] | undefined;
-  onCreateRule: (prefill: SyslogRulePrefill) => void;
+  /** Absent for a user who may not change rules: no Create rule button. */
+  onCreateRule?: (prefill: SyslogRulePrefill) => void;
 }) {
   if (!anyUnmatched) {
     return <EmptyState compact message="No unmatched messages" description="Every message from an inventory host was acted on by a rule or trigger." />;
@@ -209,15 +211,17 @@ function UnmatchedTable({ groups, anyUnmatched, rules, onCreateRule }: {
                 {g.sample ? <code>{g.sample}</code> : '-'}
               </td>
               <td>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  style={{ whiteSpace: 'nowrap' }}
-                  aria-label={`Create rule from ${label.kind === 'none' ? 'untagged messages' : label.text}`}
-                  onClick={() => onCreateRule(prefillFromGroup(g))}
-                >
-                  Create rule
-                </button>
+                {onCreateRule && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    style={{ whiteSpace: 'nowrap' }}
+                    aria-label={`Create rule from ${label.kind === 'none' ? 'untagged messages' : label.text}`}
+                    onClick={() => onCreateRule(prefillFromGroup(g))}
+                  >
+                    Create rule
+                  </button>
+                )}
               </td>
             </tr>
           );

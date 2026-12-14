@@ -19,10 +19,6 @@ Modules imported mostly by `pages-admin` files (part 3 of 3). Each exported `src
 - `useDeleteSyncJob`: `DELETE /api/sync/jobs/{id}` → `netcontrol/routes/sync.py:delete_job` · used by `pages/Sync/JobsTab.tsx`
 - `useRunSyncJob`: `POST /api/sync/jobs/{id}/run` → `netcontrol/routes/sync.py:run_job` · used by `pages/Sync/JobsTab.tsx`
 
-## netcontrol/static/frontend/src/api/systemHealth.ts
-
-- `useSystemHealth`: `GET /api/admin/system-health` → `netcontrol/routes/admin.py:admin_system_health` · used by `pages/Settings/SystemHealthSection.tsx`
-
 ## netcontrol/static/frontend/src/api/validationRules.ts
 
 - `useValidationRules`: `GET /api/validation-rules` → `netcontrol/routes/validation_rules.py:list_rules` · used by `pages/Settings/ValidationRulesTab.tsx`

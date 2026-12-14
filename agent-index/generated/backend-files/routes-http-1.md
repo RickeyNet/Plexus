@@ -52,7 +52,7 @@
 - `event_viewer.py`: Event viewer extras of Monitoring > Events (received syslog messages and SNMP traps, ``trap_syslog_events``).
 - `export_templates.py`: Export templates: ``/api/export-templates``.
 - `federation.py`: federation.py -- Multi-instance federation APIs.
-- `flow_collector.py` **[large: ~1k lines]**: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
+- `flow_collector.py`: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
 - `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
@@ -144,3 +144,4 @@
 - `topology_monitoring.py`: Monitoring state for the topology status overlay.
 - `topology_sla.py`: SLA targets of topology (API-collected) entities.
 - `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
+- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool

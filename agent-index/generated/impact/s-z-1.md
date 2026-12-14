@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+232)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+231)
 
 ## `service_members`
 
@@ -108,7 +108,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:create_service` uses `create_service` · `POST /api/monitoring/services` ← `api/serviceMonitoring.ts:useCreateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`
   - `netcontrol/routes/services.py:get_service` uses `get_service_history`, `get_service_periods` · `GET /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useService` (used by `pages/Monitoring/ServiceDetailModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`
 
 ## `services`
 
@@ -126,7 +126,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_host_health.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
 
 ## `sla_metrics`
 

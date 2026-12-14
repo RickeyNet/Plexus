@@ -117,7 +117,7 @@ async def test_an_alert_needs_a_host_or_a_known_subject():
     with pytest.raises(ValueError, match="host or a subject"):
         await db.create_monitoring_alert(None, None, "threshold", "cpu", "m")
     with pytest.raises(ValueError, match="subject kind"):
-        await db.create_monitoring_alert(None, None, "x", "m", "m", subject_kind="service", subject_ref="1")
+        await db.create_monitoring_alert(None, None, "x", "m", "m", subject_kind="unknown", subject_ref="1")
 
 
 @pytest.mark.parametrize("kind", sorted(SUBJECTS))
@@ -153,12 +153,13 @@ async def test_each_subject_kind_raises_lists_and_resolves(kind, _hooks):
     assert len(_hooks["resolved"]) == 1
 
 
-async def test_host_alerts_send_no_recovery_notice(_hooks):
+async def test_host_alerts_send_a_recovery_notice(_hooks):
     await db.init_db()
     host = await db.add_host(await db.create_group("plain"), "edge-2", "192.0.2.22")
     await db.create_monitoring_alert(host, None, "threshold", "cpu", "cpu high", dedup_key="cpu-key")
     assert await db.resolve_monitoring_alerts("cpu-key") == 1
-    assert _hooks["resolved"] == []
+    (notice,) = _hooks["resolved"]
+    assert (notice["event"], notice["host_id"], notice["hostname"]) == ("resolved", host, "edge-2")
 
 
 async def test_host_only_readers_leave_hostless_alerts_out():

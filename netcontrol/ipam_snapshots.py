@@ -377,6 +377,10 @@ async def ipam_snapshot_loop() -> None:
         lambda: CHECK_SECONDS,
         lambda: bool(state.IPAM_SNAPSHOT_CONFIG.get("enabled")),
         lambda: scheduled_pass(),
-        name="IPAM snapshots",
+        name=LOOP_NAME,
         pass_on_wake=True,
     )
+
+
+# The loop's heartbeat name (System health, ``poller_health``).
+LOOP_NAME = "IPAM snapshots"

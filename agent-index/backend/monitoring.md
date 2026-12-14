@@ -19,7 +19,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | SNMP helpers (get/walk, engine, secrets) | `netcontrol/routes/snmp.py` (no routes), `netcontrol/snmp_health.py` (`HealthCheck`), `netcontrol/health_checks.py` (`CHECKS`, `METRICS`) |
 | Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids` (all `netcontrol/*.py`) |
 | Vendor poll extras | `integrations/apc/snmp.py`, `integrations/synology/snmp.py`, `integrations/opnsense/health.py` (via `_VENDOR_ALERTS`, `_VENDOR_STATES`) |
-| CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
+| CPU / memory from OID walks | `netcontrol/cpu_memory.py` |
 | Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
 | Interface history tiers, day partitions | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
@@ -113,7 +113,7 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 
 | Question | Tests |
 |---|---|
-| Host rollups, alerts, retention | `tests/test_sla_evaluation.py`; host uptime: `tests/test_metrics_set_based_queries.py`, `tests/test_poll_staleness.py`; transitions: `tests/test_monitoring.py` |
+| Host rollups, alerts, retention | `tests/test_sla_evaluation.py`; host uptime: `tests/test_metrics_set_based_queries.py`; transitions: `tests/test_monitoring.py` |
 | Topology state, uptime, retention, alerting | `tests/test_topology_availability.py`; status-only: `tests/test_source_status_read.py` |
 | Notification routing, delivery | `tests/test_notification_channels.py` |
 
@@ -145,7 +145,7 @@ started and its sleep: `agent-index/generated/background-loops.md`.
 - **Waiting:** `schedule_wake.run_on_schedule` (a PUT wakes its
   `ScheduleWake`; interval and enabled read each pass); `pass_on_wake` runs
   the pass on a wake (IPAM snapshot loop).
-- **Active and standby** (`deploy/DEPLOYMENT.md`, `tests/test_standby_server.py`):
+- **Active and standby** (`deploy/DEPLOYMENT.md`):
   no leader; every process on the database runs every loop, so run-once work
   claims: `claim_scheduled_run` (`run:<name>` in `auth_settings`, gap
   `schedule_wake.claim_gap`), hosts (`claim_poll_hosts`; fake-host sweep tests

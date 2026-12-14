@@ -4,6 +4,20 @@
 
 Tables from p to r (part 2 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `rack_roles`
+
+- Created in: 0102_add_dcim
+- Queries (7):
+  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
+- Callers (36 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
+- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+
 ## `racks`
 
 - Created in: 0102_add_dcim
@@ -139,31 +153,3 @@ Tables from p to r (part 2 of 3). Per table, what a change to it moves, first or
 - Created in: 0110_add_ipam_and_device_model_gaps
 - Queries: none found (its SQL may be composed at run time)
 - Callers: none
-
-## `risk_analyses`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/topology.py`: `approve_risk_analysis`, `create_risk_analysis`, `delete_risk_analysis`, `get_risk_analyses`, `get_risk_analysis`, `get_risk_analysis_summary`
-- Callers (8):
-  - `netcontrol/routes/deployments.py:plan_deployment` uses `get_risk_analysis`
-  - `netcontrol/routes/risk_analysis.py:approve_risk_analysis` uses `approve_risk_analysis` · `POST /api/risk-analysis/{analysis_id}/approve` ← `api/riskAnalysis.ts:useApproveRiskAnalysis`
-  - `netcontrol/routes/risk_analysis.py:delete_risk_analysis` uses `delete_risk_analysis` · `DELETE /api/risk-analysis/{analysis_id}` ← `api/riskAnalysis.ts:useDeleteRiskAnalysis`
-  - `netcontrol/routes/risk_analysis.py:get_risk_analysis_summary_endpoint` uses `get_risk_analysis_summary` · `GET /api/risk-analysis/summary` ← `api/riskAnalysis.ts:useRiskAnalysisSummary`
-  - `netcontrol/routes/risk_analysis.py:list_risk_analyses` uses `get_risk_analyses` · `GET /api/risk-analysis` ← `api/riskAnalysis.ts:useRiskAnalyses`
-  - `netcontrol/routes/risk_analysis.py:require_risk_analysis` uses `get_risk_analysis`
-  - `netcontrol/routes/risk_analysis.py:run_offline_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze-offline` ← `api/riskAnalysis.ts:useRunOfflineRiskAnalysis`
-  - `netcontrol/routes/risk_analysis.py:run_risk_analysis` uses `create_risk_analysis` · `POST /api/risk-analysis/analyze` ← `api/riskAnalysis.ts:useRunRiskAnalysis`
-- Candidate tests: `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_feature_write_permissions.py`, `tests/test_pagination_limits.py`
-
-## `route_changes`
-
-- Created in: base schema, 0169_route_history
-- Queries (4):
-  - `routes/db/route_history.py`: `list_route_changes`, `list_route_changes_between`, `purge_route_changes`, `record_route_changes`
-- Callers (4):
-  - `netcontrol/route_monitor.py:process_capture` uses `record_route_changes`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_route_changes`
-  - `netcontrol/routes/route_monitoring.py:get_host_route_diff` uses `list_route_changes_between` · `GET /api/monitoring/hosts/{host_id}/routes/diff` ← `api/routeMonitor.ts:useRouteDiff` (used by `pages/DeviceDetail/RoutesTab.tsx`)
-  - `netcontrol/routes/route_monitoring.py:get_host_route_history` uses `list_route_changes` · `GET /api/monitoring/hosts/{host_id}/routes/history` ← `api/routeMonitor.ts:useRouteHistory` (used by `pages/DeviceDetail/RoutesTab.tsx`)
-- Candidate tests: `tests/test_route_monitor.py`

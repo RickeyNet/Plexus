@@ -48,3 +48,13 @@ Tables from i to l (part 4 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/lab_topology.py:list_topologies_endpoint` uses `list_lab_topologies` · `GET /api/lab/environments/{env_id}/topologies` ← `api/lab.ts:useTopologies` (used by `pages/Lab.tsx`)
   - `netcontrol/routes/lab_topology.py:remove_link_endpoint` uses `delete_lab_topology_link` · `DELETE /api/lab/topologies/{topology_id}/links/{link_id}` ← `api/lab.ts:useRemoveTopologyLink` (used by `pages/Lab.tsx`)
 - Candidate tests: `tests/test_lab_topology.py`, `tests/test_lab_image_allowlist.py`, `tests/test_lab_mgmt_subnet.py`
+
+## `loop_heartbeats`
+
+- Created in: base schema, 0196_poller_health
+- Queries (2):
+  - `routes/db/poller_health.py`: `get_loop_heartbeats`, `record_loop_pass`
+- Callers (3):
+  - `netcontrol/poller_health.py:evaluate_poll_loop` uses `get_loop_heartbeats`
+  - `netcontrol/poller_health.py:record_pass` uses `record_loop_pass`
+  - `netcontrol/poller_health.py:snapshot` uses `get_loop_heartbeats`

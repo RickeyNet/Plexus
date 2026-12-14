@@ -7,11 +7,9 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 ## tests/
 
 - `snmp_health_fakes.py`: A fake SNMP agent for the poll's state-based health checks (netcontrol/snmp_health.py and the vendor tables on it), and the poll and alert-…
-- `test_alert_escalation_notice.py`: An escalation is heard (``db.escalate_alert``).
 - `test_alert_guidance.py`: The "what to check" catalog (netcontrol/alert_guidance.py): every alert type the code raises and every built-in syslog and trap rule has an…
 - `test_alert_lifecycle.py`: The poll alert lifecycle.
 - `test_alert_one_list.py`: The one Alerts list and the alert page's timeline (MC-08).
-- `test_alert_open_key_unique.py`: One open monitoring alert per dedup key.
 - `test_alert_subject_filter.py`: Alerts carry the exact link to what they are about (MP-02).
 - `test_alert_tickets.py`: Tickets and paging (``netcontrol.alert_tickets``), the inbound acknowledge / resolve route (``netcontrol.routes.alert_inbound``) and alerts…
 - `test_app_monitors.py`: Application checks: Home Assistant and Jellyfin read over their own API (netcontrol/integrations/apps, the ``app`` probe type of netcontrol…
@@ -40,7 +38,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_health_state_persist.py`: An open alert of the IPsec, layer 2 and QoS health reads survives a restart (netcontrol/health_memory.py): it is neither raised again nor c…
 - `test_host_health.py`: Host health reasons (``netcontrol.host_health``): ``GET /api/monitoring/hosts/{host_id}/health``, the ``health`` summary of ``GET /api/moni…
 - `test_host_snmp_profile.py`: Tests for per-host SNMP profiles (``hosts.snmp_profile_id``).
-- `test_hostless_alerts.py`: Alerts whose subject is not an inventory host (MC-07, migration 0191; services and integration entities, MP-03).
+- `test_hostless_alerts.py`: Alerts whose subject is not an inventory host (MC-07, migration 0191).
 - `test_interface_choices.py`: Interface polling choices and the added interface reads (netcontrol/interface_choices.py, the poll's interface walks and rates).
 - `test_interface_errors.py`: Tests for interface error/discard trending with root-cause correlation.
 - `test_interface_history_tiers.py`: Interface history tiers (migration 0200, ``netcontrol/interface_history.py``).
@@ -65,9 +63,7 @@ Polling, SNMP, traps, syslog, flows, health, alerts, SLA, metrics, dashboards. B
 - `test_poe_health.py`: Power over Ethernet state in the monitoring poll (netcontrol/poe_health.py on netcontrol/snmp_health.py).
 - `test_poll_engine_and_cli_cadence.py`: One SNMP engine per device job, and the CLI (SSH) part of the monitoring poll on its own cadence (``cli_poll_interval_seconds``).
 - `test_poll_intervals.py`: Tests for per-group and per-host monitoring poll intervals (``netcontrol.poll_schedule``, migration 0156).
-- `test_poll_staleness.py`: A poll that did not happen is seen (``netcontrol.poll_staleness`` and the failed-poll rows of ``netcontrol.routes.monitoring``).
 - `test_poll_write_volume.py`: Per-poll write volume: what one device poll stores, and that the readers of it still get the same answers.
-- `test_poller_health.py`: Tests for Plexus reporting its own poller (``netcontrol.poller_health``, ``routes/db/poller_health.py``, migration 0196).
 - `test_qos_health.py`: QoS policy monitoring (netcontrol/qos_health.py: CISCO-CLASS-BASED-QOS-MIB class statistics, drop alerts, samples; netcontrol/routes/qos.py…
 - `test_retention_latest_rows.py`: Latest-row reads driven from the hosts table, chunked retention deletes, and the retention of availability transitions, IPAM history and fl…
 - `test_route_monitor.py`: Route table monitoring (netcontrol/route_monitor.py).

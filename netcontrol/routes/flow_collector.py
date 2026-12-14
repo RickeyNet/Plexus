@@ -1326,6 +1326,21 @@ def _drop_counters() -> dict[str, int]:
     }
 
 
+def receiver_stats() -> dict[str, int | bool]:
+    """Whether a listener runs, the drop counters (``_drop_counters``) and
+    what waits now: datagrams to decode and records to store, over both
+    listeners (the System health view, ``netcontrol.poller_health``)."""
+    protocols = [p for p in (_flow_protocol, _sflow_protocol) if isinstance(p, _FlowCollectorProtocol)]
+    return {
+        "running": _flow_transport is not None or _sflow_transport is not None,
+        **_drop_counters(),
+        "decode_queue": sum(p._queue.qsize() for p in protocols),
+        "decode_queue_max": FLOW_DECODE_QUEUE_MAX,
+        "buffered_records": sum(len(p._buffer) for p in protocols),
+        "buffer_max": FLOW_BUFFER_MAX,
+    }
+
+
 def _log_flow_records_dropped() -> None:
     """Warn about records dropped at a full buffer, at most once per
     ``listener_sources.DROP_LOG_INTERVAL_SECONDS`` (a flood would otherwise

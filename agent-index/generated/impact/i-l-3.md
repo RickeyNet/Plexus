@@ -64,7 +64,7 @@ Tables from i to l (part 3 of 4). Per table, what a change to it moves, first or
   - `netcontrol/ipam_snapshots.py:subnet_forecast` uses `list_subnet_utilization_points`
   - `netcontrol/routes/ipam.py:list_subnet_utilization_api` uses `list_subnet_utilization` · `GET /api/ipam/utilization` ← `api/ipam.ts:useIpamUtilization`
   - `netcontrol/routes/ipam.py:snapshot_utilization_api` uses `snapshot_subnet_utilization` · `POST /api/ipam/utilization/snapshot` ← `api/ipam.ts:useTakeUtilizationSnapshot`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `prune_subnet_utilization`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `prune_subnet_utilization`
   - `netcontrol/routes/reporting.py:_generate_report_rows` uses `generate_ipam_forecast_report_data`, `generate_ipam_utilization_report_data`
   - `netcontrol/routes/reporting.py:export_ipam_forecast_csv` uses `generate_ipam_forecast_report_data` · `GET /api/reports/export/ipam_forecast`
   - `netcontrol/routes/reporting.py:export_ipam_forecast_pdf` uses `generate_ipam_forecast_report_data` · `GET /api/reports/export/ipam_forecast.pdf`

@@ -1,11 +1,14 @@
-"""Move the rows migration 0144 left behind into the new sample tables.
+"""Move the rows migration 0144 (and, for ``interface_ts``, 0200) left
+behind into the new sample tables.
 
 Migration 0144 swapped ``metric_samples``, ``interface_ts`` and
 ``flow_records`` for new tables (BIGINT keys, native ``sampled_at``) without
 copying a row, so the upgrade starts at once. After startup
 ``move_sample_history`` moves each old table (``<table>_pre0144``) into the
 new one in batches, newest first by id, the three tables in turn, so every
-view gets its most recent history back within seconds. A row past its
+view gets its most recent history back within seconds. Migration 0200
+swapped ``interface_ts`` again, for a table partitioned by day, the same
+way (its old table has the same name and marker). A row past its
 table's retention, or whose time is no timestamp, is deleted, not moved.
 An old table is dropped once it is empty. The move resumes after a restart
 (each batch is one statement that deletes what it moves) and two processes
@@ -49,9 +52,9 @@ def _metric_samples_retention() -> int:
 
 
 def _interface_ts_retention() -> int:
-    from netcontrol.routes.metrics_engine import INTERFACE_TS_RETENTION_DAYS
+    from netcontrol.interface_history import detail_retention_days
 
-    return INTERFACE_TS_RETENTION_DAYS * 86400
+    return detail_retention_days() * 86400
 
 
 def _flow_records_retention() -> int:

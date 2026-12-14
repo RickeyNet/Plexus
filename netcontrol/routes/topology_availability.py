@@ -96,6 +96,16 @@ def dedup_key(t: dict) -> str:
     return f"topo:{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
 
 
+# The subject of an alert about a tracked entity (``db.ALERT_SUBJECT_KINDS``).
+ENTITY_SUBJECT_KIND = "entity"
+
+
+def entity_subject_ref(t: dict) -> str:
+    """``<provider>:<org_ref>:<entity_type>:<entity_id>``: the subject ref of
+    an alert about entity ``t``, the key its detail view opens by."""
+    return f"{t['provider']}:{t['org_ref']}:{t['entity_type']}:{t['entity_id']}"
+
+
 def failover_dedup_key(t: dict, role: str) -> str:
     """The dedup key of a failover alert of entity ``t`` into ``role``: one
     per direction, so a failover is raised again once the last one into the

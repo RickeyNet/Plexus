@@ -90,7 +90,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
 - Queries (3):
   - `routes/db/tls_certificates.py`: `list_tls_certificate_changes`, `purge_tls_certificates`, `upsert_scanned_certificate`
 - Callers (3):
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_tls_certificates`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:get_certificate` uses `list_tls_certificate_changes` · `GET /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useCertificateDetail` (used by `pages/Monitoring/CertificateDetailModal.tsx`)
   - `netcontrol/routes/tls_certificates.py:scan_host` uses `upsert_scanned_certificate`
 - Candidate tests: `tests/test_cert_inventory.py`
@@ -103,7 +103,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `routes/db/tls_certificates.py`: `create_manual_certificate`, `delete_scanned_certificates_except`, `delete_tls_certificate`, `get_tls_certificate`, `list_tls_certificates`, `mark_certificate_missing`, `purge_tls_certificates`, `set_tls_certificate_alert_state`, `update_manual_certificate`, `upsert_scanned_certificate`
 - Callers (10):
   - `netcontrol/host_health.py:_reads` uses `list_certificates_for_hosts`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_tls_certificates`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_tls_certificates`
   - `netcontrol/routes/tls_certificates.py:_require_cert` uses `get_tls_certificate`
   - `netcontrol/routes/tls_certificates.py:create_manual` uses `create_manual_certificate`, `get_tls_certificate` · `POST /api/monitoring/certificates` ← `api/certificates.ts:useSaveManualCertificate`
   - `netcontrol/routes/tls_certificates.py:delete_certificate` uses `delete_tls_certificate` · `DELETE /api/monitoring/certificates/{cert_id}` ← `api/certificates.ts:useDeleteCertificate`
@@ -133,7 +133,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `routes/db/topology_availability.py`: `_window_history`, `apply_topology_entity_states`, `get_topology_transitions`, `purge_topology_availability`
 - Callers (4):
   - `netcontrol/mcp/tools/monitoring.py:list_outages` uses `get_topology_transitions`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_availability`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_availability`
   - `netcontrol/routes/monitoring.py:topology_availability_transitions_api` uses `get_topology_transitions` · `GET /api/availability/topology/transitions` ← `api/monitoring.ts:useTopologyAvailabilityTransitions` (used by `pages/Monitoring/TopologyEntityDetail.tsx`)
   - `netcontrol/routes/topology_availability.py:record_snapshot_states` uses `apply_topology_entity_states`
 - Candidate tests: `tests/test_topology_availability.py`, `tests/test_retention_latest_rows.py`, `tests/test_dashboard_topology.py`, `tests/test_down_root_cause.py`, `tests/test_meraki_alerts.py`, `tests/test_monitoring_api.py` (+5)
@@ -161,7 +161,7 @@ Tables from s to z (part 4 of 7). Per table, what a change to it moves, first or
   - `routes/db/topology_availability.py`: `get_topology_entity_metric_history`, `get_topology_entity_metric_values`, `purge_topology_entity_metrics`, `record_topology_entity_metrics`
 - Callers (6):
   - `netcontrol/routes/monitoring.py:_add_topology_entity_facts` uses `get_topology_entity_metric_values`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_topology_entity_metrics`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_topology_entity_metrics`
   - `netcontrol/routes/monitoring.py:topology_availability_metrics_api` uses `get_topology_entity_metric_history` · `GET /api/availability/topology/metrics` ← `api/monitoring.ts:useTopologyEntityMetrics` (used by `pages/Monitoring/TopologyEntityMeasurements.tsx`)
   - `netcontrol/routes/topology_availability.py:_record_metrics` uses `record_topology_entity_metrics`
   - `netcontrol/routes/topology_sla.py:evaluate_topology_sla_targets` uses `get_topology_entity_metric_values`
