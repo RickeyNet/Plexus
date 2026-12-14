@@ -178,6 +178,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `metric_rollups`: created in base schema; used by db/metrics, db/qos
 - `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/server_agents
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
+- `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
 - `monitoring_alerts`: created in base schema; used by db/escalation_policies, db/host_dependencies, db/host_health, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals

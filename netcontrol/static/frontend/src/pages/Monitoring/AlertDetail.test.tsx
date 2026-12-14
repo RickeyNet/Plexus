@@ -17,6 +17,14 @@ const state = vi.hoisted(() => ({
   samples: [] as { sampled_at: string; value: number }[],
 }));
 
+// The signed-in user: an administrator unless a test makes them read-only.
+const auth = vi.hoisted(() => ({ current: { role: 'admin' } as Record<string, unknown> }));
+const READ_ONLY = { role: 'viewer', feature_access: ['monitoring'] };
+vi.mock('@/api/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  useAuthStatus: () => ({ data: auth.current }),
+}));
+
 vi.mock('@/api/deviceDetail', () => ({
   useMetricQuery: (metric: string, hostId: number | null, range: string, enabled = true) => {
     state.metrics.push({ metric, hostId, range, enabled });
@@ -54,6 +62,9 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     return state.result;
   },
   useAcknowledgeAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useResolveAlert: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useSetAlertOwner: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useAddAlertNote: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 // Invented host: in the inventory, linked to a Cato site it was imported from.
@@ -135,6 +146,7 @@ beforeEach(() => {
   state.result = ok(DETAIL);
   state.metrics = [];
   state.samples = [];
+  auth.current = { role: 'admin' };
 });
 
 describe('AlertDetail', () => {
@@ -225,10 +237,12 @@ describe('AlertDetail', () => {
       ],
     });
     const html = render();
+    // The timeline section only (the handling section above it names the acknowledgement too).
+    const timeline = html.slice(html.indexOf('aria-label="Timeline"'));
     const order = ['Raised (critical)', 'Notified on NOC email (email)', 'Notice not delivered on On-call (pagerduty) after 4 attempts: HTTP 503', 'Last seen (2 occurrences)', 'Escalated to critical', 'Acknowledged by operator'];
     let at = -1;
     for (const text of order) {
-      const next = html.indexOf(text);
+      const next = timeline.indexOf(text);
       expect(next, text).toBeGreaterThan(at);
       at = next;
     }
@@ -295,6 +309,54 @@ describe('AlertDetail', () => {
     expect(html).not.toContain('Still active');
   });
 
+  it('shows its handling: state, owner, acknowledgement expiry and notes', () => {
+    auth.current = { role: 'admin', username: 'night-shift' };
+    state.result = ok({
+      ...DETAIL,
+      alert: {
+        ...DETAIL.alert,
+        acknowledged: true,
+        acknowledged_by: 'operator',
+        state: 'acknowledged',
+        owner: 'operator',
+        ack_expires_at: '2026-01-02 06:00:00',
+      },
+      notes: [
+        { id: 1, alert_id: 42, author: 'operator', body: 'Carrier ticket opened.', created_at: '2026-01-02 03:30:00' },
+      ],
+    });
+    let html = render();
+    expect(html).toContain('aria-label="Handling"');
+    expect(html).toContain('Owner: operator.');
+    expect(html).toContain('then it opens again unless it is resolved');
+    expect(html).toContain('Carrier ticket opened.');
+    expect(html).toContain('Take ownership');
+    expect(html).toContain('Acknowledge again');
+    expect(html).toContain('>Resolve</button>');
+    expect(html).toContain('Acknowledged until');
+
+    // Resolved by an operator: no Acknowledge or Resolve, and the timeline says who.
+    state.result = ok({
+      ...DETAIL,
+      alert: {
+        ...DETAIL.alert,
+        acknowledged: true,
+        acknowledged_by: 'operator',
+        acknowledged_at: '2026-01-02 03:40:00',
+        state: 'resolved',
+        resolved_by: 'operator',
+        resolved_at: '2026-01-02 03:50:00',
+        cleared_at: '2026-01-02 03:50:00',
+      },
+    });
+    html = render();
+    expect(html).not.toContain('>Resolve</button>');
+    expect(html).not.toContain('Acknowledge again');
+    expect(html).toContain('Resolved by operator');
+    expect(html).not.toContain('its source saw the condition gone');
+    expect(html).toContain('No notes on this alert.');
+  });
+
   it('shows not found for an id that is not a number or that the server does not know', () => {
     let html = render('/monitoring/alerts/abc');
     expect(state.asked.at(-1)).toBeNull();
@@ -304,6 +366,15 @@ describe('AlertDetail', () => {
     html = render();
     expect(html).toContain('Alert not found');
     expect(html).toContain('Back to Alerts');
+  });
+
+  it('shows no Acknowledge or Suppress to a read-only user', () => {
+    auth.current = READ_ONLY;
+    const html = render();
+    expect(html).toContain('edge-rtr-02.example.com · cpu');
+    expect(html).not.toContain('>Acknowledge</button>');
+    expect(html).not.toContain('>Suppress</button>');
+    expect(html).toContain('href="/devices/7"');
   });
 
   it('shows any other failure as a failed load with Retry', () => {
@@ -323,13 +394,17 @@ describe('alert detail helpers and route', () => {
     expect(parseAlertId('99999999999999999999')).toBeNull();
   });
 
-  it('tells open, acknowledged and cleared alerts apart', () => {
+  it('tells open, acknowledged and resolved alerts apart', () => {
     expect(alertState({ acknowledged: false, cleared_at: null })).toMatchObject({ label: 'Open', stillActive: false });
     expect(alertState({ acknowledged: true, cleared_at: null, still_active: 1 })).toMatchObject({
       label: 'Acknowledged',
       stillActive: true,
     });
-    expect(alertState({ acknowledged: true, cleared_at: '2026-01-02 04:00:00' }).label).toBe('Cleared');
+    // An older server's row (no state): resolved once its source saw the condition gone.
+    expect(alertState({ acknowledged: true, cleared_at: '2026-01-02 04:00:00' }).label).toBe('Resolved');
+    expect(alertState({ acknowledged: true, cleared_at: null, state: 'resolved' }).label).toBe('Resolved');
+    expect(alertState({ acknowledged: true, cleared_at: null, state: 'acknowledged' }).label).toBe('Acknowledged');
+    expect(alertState({ acknowledged: false, cleared_at: null, state: 'open' }).label).toBe('Open');
   });
 
   it('outranks the Monitoring tabs route only below /monitoring/alerts', () => {

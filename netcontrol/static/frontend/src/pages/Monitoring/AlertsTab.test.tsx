@@ -27,6 +27,7 @@ import {
   parseAlertsChurn,
   parseAlertsHost,
   parseAlertsMetric,
+  parseAlertsOwner,
   parseAlertsSeverity,
   parseAlertsSource,
   ruleAlertsLink,
@@ -48,6 +49,14 @@ const state = vi.hoisted(() => ({
   ackMatching: vi.fn(),
   emptyAction: null as unknown,
   paramSets: [] as [string, unknown][],
+}));
+
+// The signed-in user: an administrator unless a test makes them read-only.
+const auth = vi.hoisted(() => ({ current: { role: 'admin' } as Record<string, unknown> }));
+const READ_ONLY = { role: 'viewer', feature_access: ['monitoring'] };
+vi.mock('@/api/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/auth')>()),
+  useAuthStatus: () => ({ data: auth.current }),
 }));
 
 vi.mock('@/lib/useFilterOffset', () => ({ useFilterOffset: () => [state.offset, state.setOffset] }));
@@ -115,6 +124,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => {
     },
     useAcknowledgeAlert: () => idle,
     useBulkAcknowledgeAlerts: () => idle,
+    useResolveAlert: () => idle,
+    useBulkResolveAlerts: () => idle,
     useAcknowledgeMatchingAlerts: () => ({ ...idle, mutateAsync: state.ackMatching }),
   };
 });
@@ -136,7 +147,7 @@ function render(url = '/monitoring/alerts') {
 }
 
 // What the tab asks the server for with no filter in the URL.
-const OPEN = { acknowledged: false, severity: '', q: '', metric: '', source: '', offset: 0 };
+const OPEN = { state: 'open', severity: '', q: '', metric: '', source: '', offset: 0 };
 
 beforeEach(() => {
   state.offset = 0;
@@ -151,6 +162,7 @@ beforeEach(() => {
   state.ackMatching.mockReset().mockResolvedValue({ ok: true, acknowledged: 449 });
   state.emptyAction = null;
   state.paramSets = [];
+  auth.current = { role: 'admin' };
 });
 
 describe('AlertsTab with nothing to list', () => {
@@ -161,7 +173,7 @@ describe('AlertsTab with nothing to list', () => {
 
   it('says no alert is unacknowledged, and offers the acknowledged ones', () => {
     const html = render();
-    expect(html).toContain('<div class="empty-state-message">No unacknowledged alerts.</div>');
+    expect(html).toContain('<div class="empty-state-message">No open alerts.</div>');
     expect(html).toContain('Acknowledged alerts are not listed here, even while their condition lasts.');
     expect(html).toContain('>Show acknowledged alerts</button>');
     // The button switches the Acknowledgement filter to Acknowledged.
@@ -187,7 +199,7 @@ describe('AlertsTab with nothing to list', () => {
 
   it('words the empty list from the filters', () => {
     const none = { ackFilter: 'open' as const, severity: '', search: '', source: '', routeChurnOnly: false, hostId: null };
-    expect(alertsEmptyState(none)).toEqual({ message: 'No unacknowledged alerts.', showAcknowledged: true });
+    expect(alertsEmptyState(none)).toEqual({ message: 'No open alerts.', showAcknowledged: true });
     expect(alertsEmptyState({ ...none, ackFilter: 'all' })).toEqual({ message: 'No alerts', showAcknowledged: false });
     expect(alertsEmptyState({ ...none, hostId: 7 }).showAcknowledged).toBe(false);
     expect(alertsEmptyState({ ...none, search: 'edge' }).message).toBe('No alert matches the search and filters.');
@@ -219,7 +231,7 @@ describe('AlertsTab', () => {
   it('reads every filter from the URL and shows it in the toolbar', () => {
     const html = render('/monitoring/alerts?q=edge&source=meraki&severity=critical&ack=ack&churn=1');
     expect(state.alertArgs.at(-1)).toEqual({
-      acknowledged: true,
+      state: 'acknowledged',
       severity: 'critical',
       q: 'edge',
       metric: ROUTE_CHURN,
@@ -249,17 +261,17 @@ describe('AlertsTab', () => {
   it('opens the link of a feed panel on the alerts its integration raised, acknowledged too', () => {
     expect(alertsSourceLink('cato')).toBe('/monitoring/alerts?source=cato&ack=all');
     render(alertsSourceLink('cato'));
-    expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, acknowledged: null, source: 'cato' });
+    expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, state: '', source: 'cato' });
   });
 
   it('sends the route churn toggle, search and severity as server filters', () => {
     const filter = alertsFilter({ ackFilter: 'all', severity: 'critical', search: 'edge', routeChurnOnly: true, source: '' });
-    expect(filter).toEqual({ acknowledged: null, severity: 'critical', q: 'edge', metric: ROUTE_CHURN, source: '' });
+    expect(filter).toEqual({ state: '', severity: 'critical', q: 'edge', metric: ROUTE_CHURN, source: '' });
     expect(monitoringAlertsPath({ ...filter, limit: 200, offset: 200 })).toBe(
       '/monitoring/alerts?severity=critical&q=edge&metric=route_churn&limit=200&offset=200&with_total=true',
     );
     expect(alertsFilter({ ackFilter: 'ack', severity: '', search: '', routeChurnOnly: false, source: '' })).toMatchObject({
-      acknowledged: true,
+      state: 'acknowledged',
       metric: '',
     });
   });
@@ -285,7 +297,7 @@ describe('AlertsTab', () => {
     for (const s of ALERT_SOURCE_FILTERS) expect(html).toContain(`<option value="${s.key}">${s.label}</option>`);
     const filter = alertsFilter({ ackFilter: 'open', severity: '', search: 'lobby', routeChurnOnly: false, source: 'meraki' });
     expect(monitoringAlertsPath({ ...filter, offset: 0 })).toBe(
-      '/monitoring/alerts?acknowledged=false&q=lobby&source=meraki&offset=0&with_total=true',
+      '/monitoring/alerts?state=open&q=lobby&source=meraki&offset=0&with_total=true',
     );
   });
 
@@ -352,6 +364,22 @@ describe('AlertsTab', () => {
     expect(alertSubjectLink({ host_id: null, subject_kind: 'probe', subject_ref: '' })).toBe('/monitoring/services/probes');
   });
 
+  it('opens the service, integration entity or Cato check finding of an alert with no host', () => {
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'service', subject_ref: '4' })).toBe(
+      '/monitoring/services?service=4',
+    );
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'entity', subject_ref: 'meraki:9:uplink:Q2-AB:wan1' })).toBe(
+      '/monitoring/availability/integrations?entity=meraki%3A9%3Auplink%3AQ2-AB%3Awan1',
+    );
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'entity', subject_ref: 'cato_egress:aws:abc' })).toBe(
+      '/monitoring/alerts?source=cato-egress&ack=all',
+    );
+    expect(
+      alertSubjectLink({ host_id: null, subject_kind: 'entity', subject_ref: 'cato_shared_host:shared_host:1:no_route' }),
+    ).toBe('/monitoring/alerts?source=cato-shared-hosts&ack=all');
+    expect(alertSubjectLink({ host_id: null, subject_kind: 'entity', subject_ref: 'not a key' })).toBeNull();
+  });
+
   it('opens the probe or path test of an alert raised on a device', () => {
     // The row names the device; the check it raised from still opens (seen in MC-19).
     expect(alertSubjectLink({ host_id: 7, subject_kind: 'probe', subject_ref: '5' })).toBeNull();
@@ -373,7 +401,7 @@ describe('AlertsTab', () => {
 
   it('opened on one host (?host=7): asks for its alerts, acknowledged ones too, and names it', () => {
     const html = render(hostAlertsLink(7));
-    expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, acknowledged: null, host_id: 7 });
+    expect(state.alertArgs.at(-1)).toEqual({ ...OPEN, state: '', host_id: 7 });
     expect(html).toContain('Device: edge-rtr-02.example.com');
     expect(monitoringAlertsPath({ host_id: 7, acknowledged: null })).toBe('/monitoring/alerts?host_id=7&with_total=true');
     // An explicit ?ack= wins over the host's default.
@@ -406,6 +434,16 @@ describe('AlertsTab', () => {
     // The checkbox and Acknowledge stay outside the links.
     expect(html).toMatch(/<input type="checkbox" aria-label="Select alert: edge-rtr-02.example.com route_churn"/);
     expect(html).toContain('<button type="button">Acknowledge</button>');
+  });
+
+  it('shows no Acknowledge, selection or bulk action to a read-only user', () => {
+    auth.current = READ_ONLY;
+    const html = render();
+    expect(html).toContain('edge-rtr-02.example.com');
+    expect(html).not.toContain('>Acknowledge</button>');
+    expect(html).not.toContain('Acknowledge page');
+    expect(html).not.toContain('type="checkbox"');
+    expect(state.buttons).toEqual([]);
   });
 
   it('offers to acknowledge every matching alert only when more match than the page shows', () => {
@@ -495,10 +533,39 @@ describe('AlertsTab: one rule\'s alerts (Configure > Rules links here)', () => {
     expect(parseAlertsMetric(null)).toBeNull();
   });
 
+  it('filters by state and owner, and shows each row\'s owner, state and Resolve', () => {
+    auth.current = { role: 'admin', username: 'night-shift' };
+    let html = render('/monitoring/alerts?ack=resolved&owner=me');
+    expect(state.alertArgs.at(-1)).toMatchObject({ state: 'resolved', owner: 'night-shift' });
+    expect(html).toContain('<option value="resolved" selected="">Resolved</option>');
+    expect(html).toContain('<option value="me" selected="">Owned by me</option>');
+    render('/monitoring/alerts?ack=unresolved&owner=none');
+    expect(state.alertArgs.at(-1)).toMatchObject({ state: 'unresolved', unowned: true });
+    expect(state.alertArgs.at(-1)).not.toHaveProperty('owner');
+    expect(parseAlertsOwner('me')).toBe('me');
+    expect(parseAlertsOwner('someone')).toBeNull();
+    expect(offersAckAllMatching('resolved', 450, 200)).toBe(false);
+    const unowned = alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: false, source: '', owner: 'none' });
+    expect(alertMatchFilter(unowned)).toMatchObject({ owner: '' });
+    expect(alertMatchFilter(alertsFilter({ ackFilter: 'open', severity: '', search: '', routeChurnOnly: false, source: '' }))).not.toHaveProperty('owner');
+
+    state.alerts = [
+      { ...ALERT, id: 21, owner: 'night-shift', state: 'open' },
+      { ...ALERT, id: 22, acknowledged: true, acknowledged_by: 'operator', state: 'acknowledged', ack_expires_at: '2026-01-02 05:00:00' },
+      { ...ALERT, id: 23, acknowledged: true, state: 'resolved', resolved_by: 'auto-resolved', cleared_at: '2026-01-02 03:04:05' },
+    ];
+    html = render('/monitoring/alerts?ack=all');
+    expect(html).toContain('Owner: night-shift');
+    expect(html).toContain('Acknowledged by operator until');
+    expect(html).toContain('Resolved by its source');
+    // Resolve for the open and the acknowledged alert, not the resolved one.
+    expect(html.match(/>Resolve<\/button>/g)).toHaveLength(2);
+  });
+
   it('asks the server for one alert rule\'s alerts by ?rule=, with a chip that clears it', () => {
     state.alerts = [{ ...ALERT, rule_id: 7, rule_name: 'Route churn high' }];
     const html = render('/monitoring/alerts?rule=7');
-    expect(state.alertArgs.at(-1)).toMatchObject({ rule_id: 7, acknowledged: false });
+    expect(state.alertArgs.at(-1)).toMatchObject({ rule_id: 7, state: 'open' });
     expect(html).toContain('Rule: Route churn high');
     expect(monitoringAlertsPath({ rule_id: 7 })).toContain('rule_id=7');
   });

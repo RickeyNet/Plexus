@@ -183,8 +183,10 @@ export const ALERTS_SEARCH_PARAM = 'q';
 export const ALERTS_SOURCE_PARAM = 'source';
 /** ``critical``, ``warning`` or ``info``. */
 export const ALERTS_SEVERITY_PARAM = 'severity';
-/** ``open``, ``ack`` or ``all`` (``defaultAlertsAck`` when absent). */
+/** The state filter: ``open``, ``ack``, ``unresolved``, ``resolved`` or ``all`` (``defaultAlertsAck`` when absent). */
 export const ALERTS_ACK_PARAM = 'ack';
+/** The owner filter: ``me`` (the signed-in user's alerts) or ``none`` (nobody's). */
+export const ALERTS_OWNER_PARAM = 'owner';
 /** ``1``: the route churn alerts only. */
 export const ALERTS_CHURN_PARAM = 'churn';
 /** The id of the alert rule whose alerts it lists (Configure > Rules links here). */
@@ -194,7 +196,37 @@ export const ALERTS_METRIC_PARAM = 'metric';
 /** The longest search the server takes (``q``). */
 export const ALERTS_SEARCH_MAX = 200;
 
-export type AlertsAck = 'open' | 'ack' | 'all';
+/**
+ * The Alerts tab's state filter: open, acknowledged, both (unresolved),
+ * resolved, or every alert.
+ */
+export type AlertsAck = 'open' | 'ack' | 'unresolved' | 'resolved' | 'all';
+
+/** The state filter's choices, in the order the toolbar lists them. */
+export const ALERTS_ACK_CHOICES: readonly { value: AlertsAck; label: string }[] = [
+  { value: 'open', label: 'Open' },
+  { value: 'ack', label: 'Acknowledged' },
+  { value: 'unresolved', label: 'Open and acknowledged' },
+  { value: 'resolved', label: 'Resolved' },
+  { value: 'all', label: 'All states' },
+];
+
+/** The Alerts tab's owner filter (`?owner=`). */
+export type AlertsOwner = 'me' | 'none';
+
+/** `?owner=`: ``me`` or ``none``, else null. */
+export function parseAlertsOwner(value: string | null): AlertsOwner | null {
+  return value === 'me' || value === 'none' ? value : null;
+}
+
+/** How long an acknowledgement may last before the alert opens again (minutes; 0: until resolved). */
+export const ACK_EXPIRY_CHOICES: readonly { minutes: number; label: string }[] = [
+  { minutes: 0, label: 'Until resolved' },
+  { minutes: 60, label: 'For 1 hour' },
+  { minutes: 240, label: 'For 4 hours' },
+  { minutes: 1440, label: 'For 24 hours' },
+  { minutes: 10080, label: 'For 7 days' },
+];
 
 export const ALERT_SEVERITIES: readonly string[] = ['critical', 'warning', 'info'];
 
@@ -237,16 +269,25 @@ export function parseAlertId(value: string | null | undefined): number | null {
 }
 
 /**
- * Where an alert stands: `Cleared` once its source saw the condition gone,
+ * Where an alert stands: `Resolved` (by its source or an operator),
  * `Acknowledged` (with `stillActive` while the condition is still there),
- * else `Open`.
+ * else `Open`. A row without a `state` (an older server) is resolved once
+ * its source saw the condition gone.
  */
 export function alertState(
-  alert: Pick<MonitoringAlert, 'acknowledged' | 'cleared_at' | 'still_active'>,
-): { label: 'Open' | 'Acknowledged' | 'Cleared'; tone: Tone; stillActive: boolean } {
-  if (alert.cleared_at) return { label: 'Cleared', tone: 'success', stillActive: false };
-  if (alert.acknowledged) return { label: 'Acknowledged', tone: 'neutral', stillActive: Boolean(alert.still_active) };
+  alert: Pick<MonitoringAlert, 'acknowledged' | 'cleared_at' | 'still_active' | 'state'>,
+): { label: 'Open' | 'Acknowledged' | 'Resolved'; tone: Tone; stillActive: boolean } {
+  const state = alert.state ?? (alert.cleared_at ? 'resolved' : alert.acknowledged ? 'acknowledged' : 'open');
+  if (state === 'resolved') return { label: 'Resolved', tone: 'success', stillActive: false };
+  if (state === 'acknowledged') return { label: 'Acknowledged', tone: 'neutral', stillActive: Boolean(alert.still_active) };
   return { label: 'Open', tone: 'warning', stillActive: false };
+}
+
+/** Who resolved an alert, in words: its source (`auto-resolved…`), else the operator's name. */
+export function resolvedByText(resolvedBy: string | null | undefined): string {
+  const by = resolvedBy ?? '';
+  if (!by) return '';
+  return by.startsWith('auto-resolved') ? 'its source' : by;
 }
 
 /**
@@ -274,9 +315,9 @@ export function parseAlertsSeverity(value: string | null): string | null {
   return value && ALERT_SEVERITIES.includes(value) ? value : null;
 }
 
-/** `?ack=`: ``open``, ``ack`` or ``all``, else null. */
+/** `?ack=`: one of ``ALERTS_ACK_CHOICES``, else null. */
 export function parseAlertsAck(value: string | null): AlertsAck | null {
-  return value === 'open' || value === 'ack' || value === 'all' ? value : null;
+  return ALERTS_ACK_CHOICES.find((c) => c.value === value)?.value ?? null;
 }
 
 /** `?churn=1`: true, else null. */
@@ -311,10 +352,13 @@ export function alertsEmptyState(f: {
   /** `?rule=` or `?metric=` narrows the list to one rule's alerts. */
   ruleId?: number | null;
   metric?: string;
+  /** `?owner=` narrows the list to the signed-in user's alerts or nobody's. */
+  owner?: AlertsOwner | null;
 }): { message: string; showAcknowledged: boolean } {
   if (f.ruleId != null || f.metric) {
     return { message: 'No alert of this rule matches the filters.', showAcknowledged: f.ackFilter === 'open' };
   }
+  if (f.owner) return { message: 'No alert with this owner matches the filters.', showAcknowledged: false };
   if (f.routeChurnOnly && !f.search && !f.source) {
     return {
       message: 'No route churn alerts. They are generated when a route table changes between polling cycles.',
@@ -323,7 +367,7 @@ export function alertsEmptyState(f: {
   }
   if (f.search || f.source) return { message: 'No alert matches the search and filters.', showAcknowledged: false };
   if (f.ackFilter === 'open' && !f.severity && !f.routeChurnOnly && f.hostId == null) {
-    return { message: 'No unacknowledged alerts.', showAcknowledged: true };
+    return { message: 'No open alerts.', showAcknowledged: true };
   }
   return { message: 'No alerts', showAcknowledged: false };
 }
@@ -440,7 +484,7 @@ function entityAlertLink(ref: string): string | null {
  * maps to a query parameter of GET /api/monitoring/alerts.
  */
 export function alertsFilter(controls: {
-  ackFilter: 'all' | 'open' | 'ack';
+  ackFilter: AlertsAck;
   severity: string;
   search: string;
   routeChurnOnly: boolean;
@@ -448,15 +492,39 @@ export function alertsFilter(controls: {
   source: string;
   /** One metric (`?metric=`); Route churn, when on, wins. */
   metric?: string;
-}): { acknowledged: boolean | null; severity: string; q: string; metric: string; source: string } {
+  /** `?owner=`: the signed-in user's alerts (`me`, with their `username`) or nobody's (`none`). */
+  owner?: AlertsOwner | null;
+  username?: string;
+}): {
+  state: AlertStateFilter;
+  severity: string;
+  q: string;
+  metric: string;
+  source: string;
+  owner?: string;
+  unowned?: true;
+} {
   return {
-    acknowledged: controls.ackFilter === 'open' ? false : controls.ackFilter === 'ack' ? true : null,
+    state: ALERTS_ACK_STATE[controls.ackFilter],
     severity: controls.severity,
     q: controls.search,
     metric: controls.routeChurnOnly ? ROUTE_CHURN : (controls.metric ?? ''),
     source: controls.source,
+    ...(controls.owner === 'me' && controls.username ? { owner: controls.username } : {}),
+    ...(controls.owner === 'none' ? { unowned: true as const } : {}),
   };
 }
+
+/** The `state` of GET /api/monitoring/alerts: a lifecycle state, `unresolved`, or '' for every one. */
+export type AlertStateFilter = 'open' | 'acknowledged' | 'unresolved' | 'resolved' | '';
+
+const ALERTS_ACK_STATE: Record<AlertsAck, AlertStateFilter> = {
+  open: 'open',
+  ack: 'acknowledged',
+  unresolved: 'unresolved',
+  resolved: 'resolved',
+  all: '',
+};
 
 /**
  * What "Acknowledge all matching" sends: the list request's own filters
@@ -464,7 +532,7 @@ export function alertsFilter(controls: {
  * the acknowledgement filter and paging.
  */
 export function alertMatchFilter(
-  filter: Omit<ReturnType<typeof alertsFilter>, 'acknowledged'> & { host_id?: number | null; rule_id?: number | null },
+  filter: Omit<ReturnType<typeof alertsFilter>, 'state'> & { host_id?: number | null; rule_id?: number | null },
 ): AlertMatchFilter {
   return {
     host_id: filter.host_id ?? null,
@@ -473,16 +541,17 @@ export function alertMatchFilter(
     q: filter.q,
     metric: filter.metric,
     source: filter.source,
+    ...(filter.unowned ? { owner: '' } : filter.owner ? { owner: filter.owner } : {}),
   };
 }
 
 /**
  * Whether "Acknowledge all matching" is offered: more alerts match than the
- * page shows, and some of them may be unacknowledged (not with the
- * Acknowledged-only filter).
+ * page shows, and some of them may be open (not with the Acknowledged or
+ * Resolved filter).
  */
 export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown: number): boolean {
-  return ackFilter !== 'ack' && total > shown;
+  return ackFilter !== 'ack' && ackFilter !== 'resolved' && total > shown;
 }
 
 /**
@@ -493,7 +562,13 @@ export function offersAckAllMatching(ackFilter: AlertsAck, total: number, shown:
  */
 export function ackAllMatchingMessage(ackFilter: AlertsAck, total: number, filter: AlertMatchFilter): string {
   const filtered = Boolean(
-    filter.host_id != null || filter.rule_id != null || filter.severity || filter.q || filter.metric || filter.source,
+    filter.host_id != null ||
+      filter.rule_id != null ||
+      filter.severity ||
+      filter.q ||
+      filter.metric ||
+      filter.source ||
+      filter.owner != null,
   );
   const what =
     ackFilter === 'open'

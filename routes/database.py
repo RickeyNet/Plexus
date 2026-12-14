@@ -37,6 +37,7 @@ Tables:
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
+    monitoring_alert_notes - operators' notes on an alert, oldest first (migration 0205)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
@@ -962,7 +963,18 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     -- 0191, which also adds the host-or-subject check and the subject index).
     subject_kind    TEXT    NOT NULL DEFAULT '',
     subject_ref     TEXT    NOT NULL DEFAULT '',
-    subject_name    TEXT    NOT NULL DEFAULT ''
+    subject_name    TEXT    NOT NULL DEFAULT '',
+    -- The alert's lifecycle state (migration 0205): open, acknowledged or
+    -- resolved. ``acknowledged`` stays the "not open" flag every open-alert
+    -- query and index reads: 0 exactly when the state is open.
+    state           TEXT    NOT NULL DEFAULT 'open',
+    -- The user who owns the alert ('' for none).
+    owner           TEXT    NOT NULL DEFAULT '',
+    -- When an acknowledgement runs out and the alert opens again (NULL: never).
+    ack_expires_at  TEXT,
+    -- When and by whom (an operator or ``auto-resolved...``) it was resolved.
+    resolved_at     TEXT,
+    resolved_by     TEXT    NOT NULL DEFAULT ''
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one
@@ -978,6 +990,17 @@ CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_open_host_metric
 -- so an existing table does not have them yet.
 CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_closed_dedup
     ON monitoring_alerts (dedup_key, id) WHERE acknowledged = 1;
+
+-- Operators' notes on an alert (migration 0205). Removed with its alert.
+CREATE TABLE IF NOT EXISTS monitoring_alert_notes (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    author          TEXT    NOT NULL DEFAULT '',
+    body            TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_alert_notes_alert
+    ON monitoring_alert_notes (alert_id, id);
 
 -- Each notice an alert's notification channels were sent (raised or
 -- resolved), delivered or given up on: the alert page's timeline

@@ -2980,6 +2980,15 @@ async def _claimed_escalation_pass() -> int:
     nothing. Each alert escalates once besides (``db.escalate_alert``)."""
     if not await db.claim_scheduled_run(LOOP_ESCALATION, schedule_wake.claim_gap(_escalation_interval_seconds(), 5)):
         return 0
+    # Acknowledgements that ran out: their alerts are open again, so this
+    # pass escalates them and their escalation policies resume.
+    try:
+        reopened = await db.expire_alert_acknowledgements()
+    except Exception as exc:  # noqa: BLE001 - the next pass tries again
+        LOGGER.warning("acknowledgement expiry pass failed: %s", type(exc).__name__)
+        reopened = 0
+    if reopened:
+        LOGGER.info("monitoring: %d alert acknowledgements expired; the alerts are open again", reopened)
     escalated = await _run_alert_escalation()
     # Escalation policies: the steps and repeats of open, unacknowledged
     # alerts (netcontrol.escalation_policies), whether or not severity
@@ -3270,6 +3279,8 @@ async def _sla_rollup_loop() -> None:
 # ── Scope helpers ─────────────────────────────────────────────────────────────
 
 _ALERT_NOT_FOUND = "Alert not found"
+# The alert list's lifecycle state filter (``db.ALERT_STATE_FILTERS``; '' for any).
+_ALERT_STATE_PATTERN = rf"^({'|'.join(db.ALERT_STATE_FILTERS)})?$"
 _TARGET_NOT_FOUND = "Target not found"
 _ENTITY_NOT_FOUND = "No such tracked entity"
 _MUTE_NOT_FOUND = "Mute not found"
@@ -3465,12 +3476,19 @@ async def monitoring_alerts(
     offset: int = Query(default=0, ge=0),
     with_total: bool = Query(default=False),
     rule_id: int | None = Query(default=None, ge=1),
+    state: str = Query(default="", pattern=_ALERT_STATE_PATTERN),
+    owner: str | None = Query(default=None, max_length=150),
+    unowned: bool = Query(default=False),
 ):
     # ``q`` matches hostname, message or metric; ``source`` keeps the alerts
     # an integration raised (meraki, cato, aws, azure, topology); ``rule_id``
-    # those one alert rule raised; with_total wraps the page with the number
-    # of matching alerts (same scope and filters).
+    # those one alert rule raised; ``state`` those open, acknowledged,
+    # resolved or unresolved (open or acknowledged); ``owner`` those that
+    # user owns ('' or ``unowned``: nobody); with_total wraps the page with the number of
+    # matching alerts (same scope and filters).
     scope = await group_filter(request)
+    if unowned:
+        owner = ""
     alerts = await db.get_monitoring_alerts(
         host_id,
         acknowledged,
@@ -3481,6 +3499,8 @@ async def monitoring_alerts(
         source=source,
         offset=offset,
         rule_id=rule_id,
+        state=state,
+        owner=owner,
         **scope,
     )
     # The facts of each alert's reason line (netcontrol.host_health).
@@ -3493,7 +3513,16 @@ async def monitoring_alerts(
     if not with_total:
         return alerts
     total = await db.count_monitoring_alerts(
-        host_id, acknowledged, severity, search=q, metric=metric, source=source, rule_id=rule_id, **scope
+        host_id,
+        acknowledged,
+        severity,
+        search=q,
+        metric=metric,
+        source=source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
+        **scope,
     )
     return {"alerts": alerts, "total": total}
 
@@ -3517,17 +3546,133 @@ async def monitoring_open_alerts_by_rule(request: Request):
     return await db.count_open_alerts_by_rule(**await group_filter(request))
 
 
+class AlertAckBody(BaseModel):
+    """An acknowledgement: ``expires_minutes`` > 0 makes it run out after
+    that long (the alert opens again); ``note`` is kept on the alert."""
+
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
+    note: str = Field(default="", max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+class AlertResolveBody(BaseModel):
+    """An operator's resolve; ``note`` is kept on the alert."""
+
+    note: str = Field(default="", max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+class AlertOwnerBody(BaseModel):
+    """The alert's owner: a username, or '' for none."""
+
+    owner: str = Field(default="", max_length=150)
+
+
+class AlertNoteBody(BaseModel):
+    """A note an operator keeps on an alert."""
+
+    body: str = Field(min_length=1, max_length=db.MAX_ALERT_NOTE_LENGTH)
+
+
+async def _writable_alert(request: Request, alert_id: int) -> dict:
+    """The alert, when it exists and the caller may change it: 404 (unknown
+    or unreadable), 403 (readable only)."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert, write=True)
+    return alert
+
+
+async def _keep_note(alert_id: int, user: str, note: str) -> None:
+    if note.strip():
+        await db.add_alert_note(alert_id, user, note.strip())
+
+
 @router.post("/api/monitoring/alerts/{alert_id}/acknowledge")
 @scoped("alert")
-async def acknowledge_alert(alert_id: int, request: Request):
+async def acknowledge_alert(alert_id: int, request: Request, body: AlertAckBody | None = None):
+    """Acknowledge an open (or acknowledged) alert; a resolved one stays
+    resolved (``acknowledged`` false). With ``expires_minutes`` the
+    acknowledgement runs out and the alert opens again."""
+    body = body or AlertAckBody()
     await _require_alert(request, alert_id, write=True)
-    session = _get_session(request)
-    user = session["user"] if session else ""
-    await db.acknowledge_monitoring_alert(alert_id, user)
+    user = _session_user(request)
+    done = await db.acknowledge_monitoring_alert(alert_id, user, expires_minutes=body.expires_minutes)
+    if done:
+        await _keep_note(alert_id, user, body.note)
     await _audit(
-        "monitoring", "alert.acknowledged", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+        "monitoring",
+        "alert.acknowledged",
+        user=user,
+        detail=f"alert_id={alert_id} expires_minutes={body.expires_minutes or 0}",
+        correlation_id=_corr_id(request),
     )
-    return {"ok": True}
+    return {"ok": True, "acknowledged": done}
+
+
+@router.post("/api/monitoring/alerts/{alert_id}/resolve")
+@scoped("alert")
+async def resolve_alert(alert_id: int, request: Request, body: AlertResolveBody | None = None):
+    """An operator resolves an open or acknowledged alert: the next
+    occurrence of its condition is a new alert. No recovery notice."""
+    body = body or AlertResolveBody()
+    await _writable_alert(request, alert_id)
+    user = _session_user(request)
+    count = await db.resolve_alerts_by_operator([alert_id], user)
+    if count:
+        await _keep_note(alert_id, user, body.note)
+    await _audit(
+        "monitoring", "alert.resolved", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+    )
+    return {"ok": True, "resolved": bool(count)}
+
+
+@router.put("/api/monitoring/alerts/{alert_id}/owner")
+@scoped("alert")
+async def set_alert_owner_endpoint(alert_id: int, body: AlertOwnerBody, request: Request):
+    """Make a user (by username; '' for none) the alert's owner."""
+    await _writable_alert(request, alert_id)
+    owner = body.owner.strip()
+    if owner and not await db.get_user_by_username(owner):
+        raise HTTPException(status_code=400, detail="owner must be the username of a Plexus user")
+    await db.set_alert_owner(alert_id, owner)
+    user = _session_user(request)
+    await _audit(
+        "monitoring",
+        "alert.owner_set",
+        user=user,
+        detail=f"alert_id={alert_id} owner={owner or '-'}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "owner": owner}
+
+
+@router.get("/api/monitoring/alerts/{alert_id}/notes")
+@scoped("alert")
+async def list_alert_notes_endpoint(alert_id: int, request: Request):
+    """The notes kept on an alert, oldest first."""
+    alert = await db.get_monitoring_alert(alert_id)
+    if not alert:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _require_alert_row(request, alert)
+    return await db.list_alert_notes(alert_id)
+
+
+@router.post("/api/monitoring/alerts/{alert_id}/notes")
+@scoped("alert")
+async def add_alert_note_endpoint(alert_id: int, body: AlertNoteBody, request: Request):
+    """Keep a note on an alert, under the caller's name."""
+    await _writable_alert(request, alert_id)
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="note must not be empty")
+    user = _session_user(request)
+    note = await db.add_alert_note(alert_id, user, text)
+    if note is None:
+        raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
+    await _audit(
+        "monitoring", "alert.note_added", user=user, detail=f"alert_id={alert_id}", correlation_id=_corr_id(request)
+    )
+    return note
 
 
 # The fields of the rule that raised an alert the alert detail page shows.
@@ -3564,7 +3709,7 @@ async def get_alert_detail(alert_id: int, request: Request):
     rule that raised it (None when it has none or the caller cannot read
     it) and the notices its notification channels were sent
     (``notifications``, oldest first; a delivery ``error`` for admins
-    only), the escalation policy steps it reached (``escalation_steps``,
+    only), operators' notes (``notes``, oldest first), the escalation policy steps it reached (``escalation_steps``,
     oldest first; ``netcontrol.escalation_policies``) and what to check
     (``guidance``, ``netcontrol.alert_guidance``): the alert detail page.
     An alert of a host the caller cannot read is a 404, as an unknown one."""
@@ -3585,6 +3730,7 @@ async def get_alert_detail(alert_id: int, request: Request):
         "rule": await _alert_rule_summary(request, alert.get("rule_id")),
         "notifications": notifications,
         "escalation_steps": await db.list_alert_escalation_steps(alert_id),
+        "notes": await db.list_alert_notes(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
     }
 
@@ -4618,17 +4764,60 @@ async def bulk_acknowledge_alerts_endpoint(body: dict, request: Request):
         raise HTTPException(status_code=400, detail="alert_ids required")
     if not isinstance(alert_ids, list) or len(alert_ids) > 1000:
         raise HTTPException(status_code=400, detail="alert_ids must be a list of at most 1000 IDs")
+    expires = _expiry_minutes(body.get("expires_minutes"))
     session = _get_session(request)
     user = session["user"] if session else ""
-    count = await db.bulk_acknowledge_alerts(alert_ids, user, host_ids=await readable_host_ids(request, write=True))
+    count = await db.bulk_acknowledge_alerts(
+        alert_ids, user, host_ids=await readable_host_ids(request, write=True), expires_minutes=expires
+    )
     await _audit(
         "monitoring",
         "alerts.bulk_acknowledged",
         user=user,
-        detail=f"count={count} ids={alert_ids[:10]}",
+        detail=f"count={count} ids={alert_ids[:10]} expires_minutes={expires or 0}",
         correlation_id=_corr_id(request),
     )
     return {"ok": True, "acknowledged": count}
+
+
+def _expiry_minutes(value: Any) -> int | None:
+    """An acknowledgement's ``expires_minutes`` from a request body: None or
+    a whole number from 0 to ``db.MAX_ACK_EXPIRY_MINUTES``; 400 otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= db.MAX_ACK_EXPIRY_MINUTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"expires_minutes must be a whole number from 0 to {db.MAX_ACK_EXPIRY_MINUTES}",
+        )
+    return value
+
+
+@router.post("/api/monitoring/alerts/bulk-resolve")
+@scoped("hosts")
+async def bulk_resolve_alerts_endpoint(body: dict, request: Request):
+    """Resolve many open or acknowledged alerts as the caller; a caller
+    limited by object scope resolves only the alerts of hosts it may change
+    (the others are skipped and not counted)."""
+    alert_ids = body.get("alert_ids", [])
+    if not alert_ids:
+        raise HTTPException(status_code=400, detail="alert_ids required")
+    if (
+        not isinstance(alert_ids, list)
+        or len(alert_ids) > 1000
+        or not all(isinstance(i, int) and not isinstance(i, bool) for i in alert_ids)
+    ):
+        raise HTTPException(status_code=400, detail="alert_ids must be a list of at most 1000 IDs")
+    user = _session_user(request)
+    count = await db.resolve_alerts_by_operator(alert_ids, user, host_ids=await readable_host_ids(request, write=True))
+    await _audit(
+        "monitoring",
+        "alerts.bulk_resolved",
+        user=user,
+        detail=f"count={count} ids={alert_ids[:10]}",
+        correlation_id=_corr_id(request),
+    )
+    return {"ok": True, "resolved": count}
 
 
 class AlertMatchFilter(BaseModel):
@@ -4641,6 +4830,8 @@ class AlertMatchFilter(BaseModel):
     metric: str | None = Field(default=None, max_length=200)
     source: str = Field(default="", max_length=32, pattern=r"^[a-z0-9_-]*$")
     rule_id: int | None = Field(default=None, ge=1)
+    owner: str | None = Field(default=None, max_length=150)
+    expires_minutes: int | None = Field(default=None, ge=0, le=db.MAX_ACK_EXPIRY_MINUTES)
 
 
 @router.post("/api/monitoring/alerts/acknowledge-matching")
@@ -4662,6 +4853,8 @@ async def acknowledge_matching_alerts_endpoint(body: AlertMatchFilter, request: 
         metric=body.metric or None,
         source=body.source,
         rule_id=body.rule_id,
+        owner=body.owner,
+        expires_minutes=body.expires_minutes,
         **await group_filter(request, write=True),
     )
     used = " ".join(f"{key}={value!r}" for key, value in filters.items() if value not in (None, ""))

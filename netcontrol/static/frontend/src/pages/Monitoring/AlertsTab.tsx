@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 
+import { useAuthStatus } from '@/api/auth';
 import { Badge, SeverityBadge } from '@/components/Badge';
 import { BusyButton } from '@/components/BusyButton';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -9,7 +10,9 @@ import {
   useAcknowledgeAlert,
   useAcknowledgeMatchingAlerts,
   useBulkAcknowledgeAlerts,
+  useBulkResolveAlerts,
   useMonitoringAlerts,
+  useResolveAlert,
   type MonitoringAlert,
 } from '@/api/monitoring';
 import { EmptyState } from '@/components/EmptyState';
@@ -19,16 +22,19 @@ import { QueryError } from '@/components/QueryError';
 import { formatBackendDateTime } from '@/lib/datetime';
 import { alertSubjectName, reasonLine } from '@/lib/healthReason';
 import { countLabel, formatCount } from '@/lib/formatCount';
+import { canWriteFeature } from '@/lib/tabGating';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 import { useFilterOffset } from '@/lib/useFilterOffset';
 import { useParamFilter, useParamText, useSetParams } from '@/lib/useLinkedParam';
 import { usePendingKeys } from '@/lib/usePendingKeys';
 import { severityTone, toneColor } from '@/lib/severity';
 import {
+  ALERTS_ACK_CHOICES,
   ALERTS_ACK_PARAM,
   ALERTS_CHURN_PARAM,
   ALERTS_HOST_PARAM,
   ALERTS_METRIC_PARAM,
+  ALERTS_OWNER_PARAM,
   ALERTS_RULE_PARAM,
   ALERTS_SEARCH_MAX,
   ALERTS_SEARCH_PARAM,
@@ -54,8 +60,10 @@ import {
   parseAlertsChurn,
   parseAlertsHost,
   parseAlertsMetric,
+  parseAlertsOwner,
   parseAlertsSeverity,
   parseAlertsSource,
+  resolvedByText,
   type AlertsAck,
 } from './helpers';
 import { AlertSourceEntriesPanel } from './AlertSourceEntriesPanel';
@@ -75,6 +83,9 @@ export function AlertsTab() {
   // One rule's alerts: an alert rule by id, a syslog or trap rule by its metric (Configure > Rules links here).
   const [ruleId, setRuleId] = useParamFilter(ALERTS_RULE_PARAM, parseAlertId);
   const [metricParam, setMetric] = useParamFilter(ALERTS_METRIC_PARAM, parseAlertsMetric);
+  // The signed-in user's alerts (`me`) or nobody's (`none`).
+  const [ownerParam, setOwner] = useParamFilter(ALERTS_OWNER_PARAM, parseAlertsOwner);
+  const authStatus = useAuthStatus().data;
   const metric = metricParam ?? '';
   const setParams = useSetParams();
   const source = sourceParam ?? '';
@@ -88,14 +99,27 @@ export function AlertsTab() {
   // newest first. A new filter starts again on the newest page.
   const search = useDebouncedValue(query.trim());
   const filter = {
-    ...alertsFilter({ ackFilter, severity, search, routeChurnOnly, source, metric }),
+    ...alertsFilter({
+      ackFilter,
+      severity,
+      search,
+      routeChurnOnly,
+      source,
+      metric,
+      owner: ownerParam,
+      username: authStatus?.username,
+    }),
     ...(hostId != null ? { host_id: hostId } : {}),
     ...(ruleId != null ? { rule_id: ruleId } : {}),
   };
   const [offset, setOffset] = useFilterOffset(filter);
   const alerts = useMonitoringAlerts({ ...filter, offset });
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', authStatus);
   const ackMut = useAcknowledgeAlert();
+  const resolveMut = useResolveAlert();
   const bulkMut = useBulkAcknowledgeAlerts();
+  const bulkResolveMut = useBulkResolveAlerts();
   const matchingMut = useAcknowledgeMatchingAlerts();
   const pendingAcks = usePendingKeys<number>();
 
@@ -106,7 +130,17 @@ export function AlertsTab() {
   const showAckMatching = Boolean(alerts.data) && offersAckAllMatching(ackFilter, total, rows.length);
   // A vendor feed or Cato check keeps entries of its own, listed under the alerts.
   const entries = alertSourceEntries(source);
-  const empty = alertsEmptyState({ ackFilter, severity, search, source, routeChurnOnly, hostId, ruleId, metric });
+  const empty = alertsEmptyState({
+    ackFilter,
+    severity,
+    search,
+    source,
+    routeChurnOnly,
+    hostId,
+    ruleId,
+    metric,
+    owner: ownerParam,
+  });
   const visibleSelected = useMemo(() => {
     const set = new Set(unackedIds);
     return [...selected].filter((id) => set.has(id));
@@ -186,6 +220,31 @@ export function AlertsTab() {
     });
   }
 
+  function resolveOne(id: number) {
+    return pendingAcks.run(id, async () => {
+      try {
+        await resolveMut.mutateAsync({ alertId: id });
+      } catch (e) {
+        void alert({ message: (e as Error).message, variant: 'error' });
+      }
+    });
+  }
+
+  async function bulkResolve(ids: number[]) {
+    if (!ids.length) return;
+    const ok = await confirm({
+      title: 'Resolve selected alerts',
+      message: `Resolve ${countLabel(ids.length, 'alert', 'alerts')}? If a condition is still there, its next check opens a new alert.`,
+      confirmLabel: 'Resolve',
+      confirmVariant: 'primary',
+    });
+    if (!ok) return;
+    bulkResolveMut.mutate(ids, {
+      onSuccess: () => setSelected(new Set()),
+      onError: (e) => { void alert({ message: (e as Error).message, variant: 'error' }); },
+    });
+  }
+
   return (
     <div>
       <div className="toolbar">
@@ -214,13 +273,25 @@ export function AlertsTab() {
         </select>
         <select
           className="form-select form-select-sm"
-          aria-label="Filter by acknowledgement"
+          aria-label="Filter by state"
           value={ackFilter}
           onChange={(e) => setAckParam(alertsAckParam(e.target.value as AlertsAck, hostId != null))}
         >
-          <option value="open">Unacknowledged</option>
-          <option value="ack">Acknowledged</option>
-          <option value="all">All</option>
+          {ALERTS_ACK_CHOICES.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+        <select
+          className="form-select form-select-sm"
+          aria-label="Filter by owner"
+          value={ownerParam ?? ''}
+          onChange={(e) => setOwner(e.target.value || null)}
+        >
+          <option value="">Any owner</option>
+          <option value="me">Owned by me</option>
+          <option value="none">No owner</option>
         </select>
         <button
           type="button"
@@ -277,7 +348,7 @@ export function AlertsTab() {
         />
       )}
 
-      {(unackedIds.length > 0 || showAckMatching) && (
+      {canWrite && (unackedIds.length > 0 || showAckMatching) && (
         <div className="toolbar">
           {unackedIds.length > 0 && (
             <>
@@ -296,6 +367,14 @@ export function AlertsTab() {
                 onClick={() => bulkAck(visibleSelected)}
               >
                 Acknowledge Selected ({visibleSelected.length})
+              </BusyButton>
+              <BusyButton
+                className="btn btn-sm btn-secondary"
+                busy={bulkResolveMut.isPending}
+                disabled={visibleSelected.length === 0}
+                onClick={() => void bulkResolve(visibleSelected)}
+              >
+                Resolve Selected ({visibleSelected.length})
               </BusyButton>
               <BusyButton
                 className="btn btn-sm btn-secondary"
@@ -325,9 +404,11 @@ export function AlertsTab() {
             key={a.id}
             alert={a}
             checked={selected.has(a.id)}
+            canWrite={canWrite}
             onToggle={(c) => toggleSelect(a.id, c)}
             isAcking={pendingAcks.isPending(a.id)}
             onAck={() => void ackOne(a.id)}
+            onResolve={() => void resolveOne(a.id)}
           />
         ))}
       </div>
@@ -341,15 +422,19 @@ export function AlertsTab() {
 function AlertRow({
   alert,
   checked,
+  canWrite,
   onToggle,
   isAcking,
   onAck,
+  onResolve,
 }: {
   alert: MonitoringAlert;
   checked: boolean;
+  canWrite: boolean;
   onToggle: (checked: boolean) => void;
   isAcking: boolean;
   onAck: () => void;
+  onResolve: () => void;
 }) {
   const occurrences = alert.occurrence_count ?? 1;
   const state = alertState(alert);
@@ -361,7 +446,7 @@ function AlertRow({
     <div className="card card-sm" style={{ borderLeft: `3px solid ${toneColor(severityTone(alert.severity))}` }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.4rem' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-          {!alert.acknowledged && (
+          {canWrite && !alert.acknowledged && (
             <input
               type="checkbox"
               checked={checked}
@@ -421,12 +506,25 @@ function AlertRow({
               Still active
             </Badge>
           ) : null}
-          {alert.acknowledged ? (
+          {alert.owner ? (
+            <Badge size="sm" title="The user who owns this alert">
+              Owner: {alert.owner}
+            </Badge>
+          ) : null}
+          {state.label === 'Resolved' ? (
+            <span style={{ color: 'var(--success)', fontSize: '0.8em' }}>
+              Resolved{resolvedByText(alert.resolved_by) ? ` by ${resolvedByText(alert.resolved_by)}` : ''}
+            </span>
+          ) : alert.acknowledged ? (
             <span style={{ color: 'var(--success)', fontSize: '0.8em' }}>
               Acknowledged{alert.acknowledged_by ? ` by ${alert.acknowledged_by}` : ''}
+              {alert.ack_expires_at ? ` until ${formatBackendDateTime(alert.ack_expires_at)}` : ''}
             </span>
-          ) : (
+          ) : canWrite ? (
             <BusyButton className="btn btn-sm btn-secondary" busy={isAcking} onClick={onAck}>Acknowledge</BusyButton>
+          ) : null}
+          {canWrite && state.label !== 'Resolved' && (
+            <BusyButton className="btn btn-sm btn-ghost" busy={isAcking} onClick={onResolve}>Resolve</BusyButton>
           )}
         </div>
       </div>

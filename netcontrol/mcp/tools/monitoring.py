@@ -63,6 +63,8 @@ def _inventory_alert(alert: dict[str, Any]) -> dict[str, Any]:
         "value": alert.get("value"),
         "threshold": alert.get("threshold"),
         "acknowledged": bool(alert.get("acknowledged")),
+        "state": alert.get("state") or ("acknowledged" if alert.get("acknowledged") else "open"),
+        "owner": alert.get("owner") or None,
         "occurrences": alert.get("occurrence_count"),
         "started_at": alert.get("created_at"),
         "last_seen": alert.get("last_seen_at") or alert.get("created_at"),

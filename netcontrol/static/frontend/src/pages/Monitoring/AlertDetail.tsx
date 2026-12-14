@@ -2,7 +2,8 @@
 // known about an alert (GET /api/monitoring/alerts/{id}): its facts, what
 // raised it (the rule a link to its editor), the measured value against the
 // threshold over time, its own timeline (raised, notified on which channel,
-// escalated, acknowledged, cleared), its host (inventory record, monitoring
+// escalated, acknowledged, cleared or resolved), its handling (owner,
+// acknowledge for a while or until resolved, resolve, notes), its host (inventory record, monitoring
 // mode, the topology source device it is linked to), what to check next
 // (the server's catalog, `WhatToCheck`) and the related
 // deployments, drift and alerts; Suppress, Open device and, for route churn,
@@ -38,6 +39,7 @@ import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBa
 import { canWriteFeature } from '@/lib/tabGating';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
+import { AlertLifecyclePanel } from './AlertLifecyclePanel';
 import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
 import { alertOrigin } from './alertOrigin';
 import {
@@ -48,6 +50,7 @@ import {
   alertSubjectLink,
   hostAlertsLink,
   parseAlertId,
+  resolvedByText,
 } from './helpers';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
 import { WhatToCheck } from './WhatToCheck';
@@ -108,7 +111,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const { alert, host, rule } = detail;
   const { alert: showDialog } = useDialogs();
   // Write controls only for a user who may change monitoring (the server refuses the rest).
-  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
+  const authStatus = useAuthStatus().data;
+  const canWrite = canWriteFeature('monitoring', authStatus);
   const ackMut = useAcknowledgeAlert();
   const correlation = useAlertCorrelation(alert.id);
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
@@ -131,7 +135,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   return (
     <div className="stack">
       <PageHeader title={`${hostName} · ${alert.metric}`}>
-        {canWrite && !alert.acknowledged && (
+        {canWrite && state.label === 'Open' && (
           <BusyButton className="btn btn-sm btn-primary" busy={ackMut.isPending} onClick={() => void acknowledge()}>
             Acknowledge
           </BusyButton>
@@ -185,6 +189,8 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
           {alert.message || 'No message.'}
         </p>
       </section>
+
+      <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />
 
       <section className="card">
         <h3 style={SECTION_HEADING}>What raised it</h3>
@@ -340,6 +346,14 @@ function alertRows({ alert, rule }: MonitoringAlertDetail): [string, ReactNode][
     rows.push(['Acknowledged by', alert.acknowledged_by || '-']);
     rows.push(['Acknowledged at', when(alert.acknowledged_at)]);
   }
+  if (alert.ack_expires_at && alert.state === 'acknowledged') {
+    rows.push(['Acknowledged until', when(alert.ack_expires_at)]);
+  }
+  if (alert.state === 'resolved') {
+    rows.push(['Resolved by', resolvedByText(alert.resolved_by) || '-']);
+    if (alert.resolved_at) rows.push(['Resolved at', when(alert.resolved_at)]);
+  }
+  rows.push(['Owner', alert.owner || 'None']);
   if (alert.escalated) {
     rows.push(['Escalated at', when(alert.escalated_at)]);
     rows.push(['Escalations', String(alert.escalation_count ?? 1)]);

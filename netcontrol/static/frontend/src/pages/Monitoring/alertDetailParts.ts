@@ -79,6 +79,7 @@ export interface AlertTimelineEntry {
     | 'policy_step'
     | 'acknowledged'
     | 'cleared'
+    | 'resolved'
     | 'recovery'
     | 'last_seen';
   text: string;
@@ -151,7 +152,11 @@ export function alertTimeline(
   if (alert.acknowledged && alert.acknowledged_by !== AUTO_RESOLVED) {
     push(alert.acknowledged_at, 'acknowledged', `Acknowledged${alert.acknowledged_by ? ` by ${alert.acknowledged_by}` : ''}`);
   }
-  if (alert.cleared_at) {
+  const resolvedBy = alert.resolved_by ?? '';
+  if (alert.state === 'resolved' && resolvedBy && !resolvedBy.startsWith(AUTO_RESOLVED)) {
+    // An operator resolved it (its cleared time is that moment, not its source's).
+    push(alert.resolved_at ?? alert.cleared_at, 'resolved', `Resolved by ${resolvedBy}`);
+  } else if (alert.cleared_at) {
     push(alert.cleared_at, 'cleared', 'Cleared: its source saw the condition gone');
   } else if (alert.acknowledged && alert.acknowledged_by === AUTO_RESOLVED) {
     push(alert.acknowledged_at, 'cleared', 'Cleared: its source resolved it');

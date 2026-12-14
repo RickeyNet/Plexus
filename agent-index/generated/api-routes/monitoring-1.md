@@ -75,6 +75,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/alert-counts/by-rule` → `monitoring_open_alerts_by_rule` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alert-guidance` → `monitoring_alert_guidance` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}/correlation` → `get_alert_correlation` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/alerts/{alert_id}/notes` → `list_alert_notes_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts/{alert_id}` → `get_alert_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -99,7 +100,10 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `POST /api/availability/topology/mutes` → `create_topology_mute_api` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/acknowledge-matching` → `acknowledge_matching_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/bulk-acknowledge` → `bulk_acknowledge_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/bulk-resolve` → `bulk_resolve_alerts_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/alerts/{alert_id}/acknowledge` → `acknowledge_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/{alert_id}/notes` → `add_alert_note_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/alerts/{alert_id}/resolve` → `resolve_alert` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now/stream` → `monitoring_poll_now_stream` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/poll-now` → `monitoring_poll_now` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `POST /api/monitoring/rules/test` → `test_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -108,6 +112,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `POST /api/sla/evaluate` → `admin_evaluate_sla` (admin_router) · deps: `require_admin`
 - `POST /api/sla/targets` → `sla_target_create` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/admin/monitoring` → `admin_update_monitoring_config` (admin_router) · deps: `require_admin`
+- `PUT /api/monitoring/alerts/{alert_id}/owner` → `set_alert_owner_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/hosts/{host_id}/critical-interfaces` → `put_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/rules/{rule_id}` → `update_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/sla/targets/{target_id}` → `sla_target_update` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -140,13 +145,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `POST /api/monitoring/services/evaluate` → `evaluate_services_now` (admin_router) · deps: `require_admin`
 - `POST /api/monitoring/services` → `create_service` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/services/{service_id}` → `update_service` · deps: `require_auth`, `require_feature_method('monitoring')`
-
-## netcontrol/routes/synthetic_probes.py
-
-- `DELETE /api/monitoring/probes/{probe_id}` → `delete_probe` (admin_router) · deps: `require_admin`
-- `GET /api/monitoring/probes/{probe_id}/results` → `probe_results` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/probes` → `list_probes` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/probes/test` → `test_probe` (admin_router) · deps: `require_admin`
-- `POST /api/monitoring/probes/{probe_id}/run` → `run_probe_now` (admin_router) · deps: `require_admin`
-- `POST /api/monitoring/probes` → `create_probe` (admin_router) · deps: `require_admin`
-- `PUT /api/monitoring/probes/{probe_id}` → `update_probe` (admin_router) · deps: `require_admin`

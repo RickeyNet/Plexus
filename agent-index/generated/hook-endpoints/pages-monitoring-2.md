@@ -24,8 +24,12 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useAvailabilityOutages`: `GET /api/availability/outages` → `netcontrol/routes/monitoring.py:availability_outages_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`, `pages/Monitoring/AvailabilityTab.tsx`
 - `useAvailabilityTransitions`: `GET /api/availability/transitions` → `netcontrol/routes/monitoring.py:availability_transitions_api` · used by `pages/Monitoring/AvailabilityHostDetail.tsx`
 - `useCapacityPlanning`: `GET /api/metrics/capacity-planning` → `netcontrol/routes/metrics_engine.py:capacity_planning` · used by `pages/Monitoring/CapacityTab.tsx`
-- `useAcknowledgeAlert`: `POST /api/monitoring/alerts/{alertId}/acknowledge` → `netcontrol/routes/monitoring.py:acknowledge_alert` · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertsTab.tsx`
+- `useAcknowledgeAlert`: `GET /api/monitoring/alerts/{alertId}/acknowledge` → no registered route · used by `pages/Dashboard/AlertsSection.tsx`, `pages/Monitoring/AlertDetail.tsx`, `pages/Monitoring/AlertLifecyclePanel.tsx` (+1)
+- `useResolveAlert`: `GET /api/monitoring/alerts/{alertId}/resolve` → no registered route · used by `pages/Monitoring/AlertLifecyclePanel.tsx`, `pages/Monitoring/AlertsTab.tsx`
+- `useSetAlertOwner`: `PUT /api/monitoring/alerts/{alertId}/owner` → `netcontrol/routes/monitoring.py:set_alert_owner_endpoint` · used by `pages/Monitoring/AlertLifecyclePanel.tsx`
+- `useAddAlertNote`: `POST /api/monitoring/alerts/{alertId}/notes` → `netcontrol/routes/monitoring.py:add_alert_note_endpoint` · used by `pages/Monitoring/AlertLifecyclePanel.tsx`
 - `useBulkAcknowledgeAlerts`: `POST /api/monitoring/alerts/bulk-acknowledge` → `netcontrol/routes/monitoring.py:bulk_acknowledge_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
+- `useBulkResolveAlerts`: `POST /api/monitoring/alerts/bulk-resolve` → `netcontrol/routes/monitoring.py:bulk_resolve_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useAcknowledgeMatchingAlerts`: `POST /api/monitoring/alerts/acknowledge-matching` → `netcontrol/routes/monitoring.py:acknowledge_matching_alerts_endpoint` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useTestAlertRule`: `POST /api/monitoring/rules/test` → `netcontrol/routes/monitoring.py:test_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useCreateAlertRule`: `POST /api/monitoring/rules` → `netcontrol/routes/monitoring.py:create_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`

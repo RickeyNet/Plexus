@@ -56,7 +56,7 @@
 - `maintenanceWindows.ts`: exports WindowRecurrence, WindowPolicy, MaintenanceWindowScope, MaintenanceWindow, MaintenanceWindowPayload, GateVerdict, useMaintenanceWindows, useMaintenanceWindow, useCreateMaintenanceWindow, useUpdateMaintenanceWindow (+6)
 - `meraki.ts`: exports MerakiBuildOptions, CloudProvider, CloudAccountProvider, ORG_PROVIDERS, CLOUD_ACCOUNT_PROVIDERS, isCloudAccountProvider, CatoBuildOptions, FmcBuildOptions, PanoramaBuildOptions, AppgateBuildOptions (+75)
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
-- `monitoring.ts` **[large: ~1k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
+- `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
 - `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+32)
 - `objectChanges.ts`: exports ObjectChangeAction, ObjectChangeType, FieldChange, ObjectChange, ObjectChangePage, ObjectChangeFilter, useObjectChanges

@@ -107,6 +107,18 @@ export interface MonitoringSource {
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
 
+/** The lifecycle states of an alert (`monitoring_alerts.state`). */
+export type AlertLifecycleState = 'open' | 'acknowledged' | 'resolved';
+
+/** A note an operator kept on an alert (`monitoring_alert_notes`). */
+export interface AlertNote {
+  id: number;
+  alert_id: number;
+  author: string;
+  body: string;
+  created_at: string;
+}
+
 export interface MonitoringAlert {
   id: number;
   /** Null: the alert is about a probe, path test or vendor feed entry with no inventory host. */
@@ -145,6 +157,15 @@ export interface MonitoringAlert {
   cleared_at?: string | null;
   /** 1: acknowledged, but the condition is still there (the alert is held until it clears). */
   still_active?: number | boolean;
+  /** Where the alert stands: open, acknowledged or resolved (`acknowledged` is false exactly when open). */
+  state?: AlertLifecycleState;
+  /** The user who owns the alert; '' for none. */
+  owner?: string;
+  /** When its acknowledgement runs out and it opens again; null: never. */
+  ack_expires_at?: string | null;
+  /** When and by whom (an operator, or `auto-resolved…` for its source) it was resolved. */
+  resolved_at?: string | null;
+  resolved_by?: string;
   /** The facts of its reason line (`host_health.alert_reason`): sent with each alert of the list. */
   reason?: HealthReason;
   /** The name of the rule that raised it; empty for none. */
@@ -297,6 +318,8 @@ export interface MonitoringAlertDetail {
   rule: AlertRuleSummary | null;
   /** The notices its notification channels were sent, oldest first (absent from older servers). */
   notifications?: AlertNotification[];
+  /** Operators' notes on the alert, oldest first. */
+  notes?: AlertNote[];
   /** The escalation policy steps it reached, oldest first (absent from older servers). */
   escalation_steps?: AlertEscalationStep[];
   /** What it means and what to check next (absent from older servers). */
@@ -751,6 +774,12 @@ export interface MonitoringAlertsQuery {
   /** Only the alerts of this host. */
   host_id?: number | null;
   acknowledged?: boolean | null;
+  /** Only alerts in this state; `unresolved`: open or acknowledged. */
+  state?: AlertLifecycleState | 'unresolved' | '';
+  /** Only the alerts this user owns. */
+  owner?: string;
+  /** Only the alerts nobody owns. */
+  unowned?: boolean;
   severity?: string;
   /** Hostname, message or metric contains this (server side). */
   q?: string;
@@ -781,6 +810,9 @@ export function useMonitoringAlerts(params: MonitoringAlertsQuery = {}) {
     ...(params.host_id != null ? { host_id: params.host_id } : {}),
     ...(params.rule_id != null ? { rule_id: params.rule_id } : {}),
     acknowledged: params.acknowledged ?? null,
+    state: params.state ?? '',
+    owner: params.owner ?? '',
+    unowned: params.unowned ? true : undefined,
     severity: params.severity ?? '',
     q: params.q ?? '',
     metric: params.metric ?? '',
@@ -970,12 +1002,61 @@ function invalidateAlerts(qc: ReturnType<typeof useQueryClient>) {
   qc.invalidateQueries({ queryKey: ['monitoring-summary'] });
 }
 
+/** An acknowledgement: `expiresMinutes` > 0 makes it run out (the alert opens again); `note` is kept on the alert. */
+export interface AlertAckOptions {
+  expiresMinutes?: number | null;
+  note?: string;
+}
+
+/** Acknowledge one alert: its id, or its id with `AlertAckOptions`. */
 export function useAcknowledgeAlert() {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (alertId: number) =>
-      apiRequest(`/monitoring/alerts/${alertId}/acknowledge`, { method: 'POST' }),
+  return useMutation<{ ok: boolean; acknowledged: boolean }, Error, number | ({ alertId: number } & AlertAckOptions)>({
+    mutationFn: (arg) => {
+      const { alertId, expiresMinutes, note } = typeof arg === 'number' ? { alertId: arg } : arg;
+      const body = {
+        ...(expiresMinutes ? { expires_minutes: expiresMinutes } : {}),
+        ...(note?.trim() ? { note: note.trim() } : {}),
+      };
+      return apiRequest(`/monitoring/alerts/${alertId}/acknowledge`, {
+        method: 'POST',
+        ...(Object.keys(body).length ? { body } : {}),
+      });
+    },
     onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/** An operator resolves one alert (`note` kept on it): the next occurrence of its condition is a new alert. */
+export function useResolveAlert() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean; resolved: boolean }, Error, { alertId: number; note?: string }>({
+    mutationFn: ({ alertId, note }) =>
+      apiRequest(`/monitoring/alerts/${alertId}/resolve`, {
+        method: 'POST',
+        ...(note?.trim() ? { body: { note: note.trim() } } : {}),
+      }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/** Make a user (by username; '' for none) an alert's owner. */
+export function useSetAlertOwner() {
+  const qc = useQueryClient();
+  return useMutation<{ ok: boolean; owner: string }, Error, { alertId: number; owner: string }>({
+    mutationFn: ({ alertId, owner }) =>
+      apiRequest(`/monitoring/alerts/${alertId}/owner`, { method: 'PUT', body: { owner } }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
+/** Keep a note on an alert, under the signed-in user's name. */
+export function useAddAlertNote() {
+  const qc = useQueryClient();
+  return useMutation<AlertNote, Error, { alertId: number; body: string }>({
+    mutationFn: ({ alertId, body }) =>
+      apiRequest(`/monitoring/alerts/${alertId}/notes`, { method: 'POST', body: { body } }),
+    onSuccess: (_note, { alertId }) => qc.invalidateQueries({ queryKey: monitoringAlertKey(alertId) }),
   });
 }
 
@@ -991,6 +1072,16 @@ export function useBulkAcknowledgeAlerts() {
   });
 }
 
+/** Resolve many open or acknowledged alerts at once. */
+export function useBulkResolveAlerts() {
+  const qc = useQueryClient();
+  return useMutation<{ resolved: number }, Error, number[]>({
+    mutationFn: (alertIds) =>
+      apiRequest('/monitoring/alerts/bulk-resolve', { method: 'POST', body: { alert_ids: alertIds } }),
+    onSuccess: () => invalidateAlerts(qc),
+  });
+}
+
 /**
  * The Alerts tab's filters an acknowledge-matching request applies (the
  * list's own, without the acknowledgement filter and paging).
@@ -1002,6 +1093,8 @@ export interface AlertMatchFilter {
   q?: string;
   metric?: string;
   source?: string;
+  /** The alerts this user owns ('' : nobody's); absent: any owner. */
+  owner?: string | null;
 }
 
 /** Acknowledge every unacknowledged alert the filters match, on every page. */
@@ -1018,6 +1111,7 @@ export function useAcknowledgeMatchingAlerts() {
           q: filter.q ?? '',
           metric: filter.metric || null,
           source: filter.source ?? '',
+          ...(filter.owner != null ? { owner: filter.owner } : {}),
         },
       }),
     onSuccess: () => invalidateAlerts(qc),

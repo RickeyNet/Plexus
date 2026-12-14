@@ -37,9 +37,9 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Own poller health, `poller_behind` | `netcontrol/poller_health.py` |
 | Host health reasons (state and why, per host) | `netcontrol/host_health.py`, `routes/db/host_health.py`; `GET /api/monitoring/hosts/{id}/health`, the `health` of poll and Dashboard rows, the `reason` of each alert |
 
-Docs: `docs/monitoring.md`, `docs/sla-monitoring.md`, `docs/snmp-traps.md`,
-`docs/syslog-rules.md`, `docs/flow-collector.md`, `docs/alert-notification-channels.md`,
-`docs/webhooks.md`, `docs/maintenance-windows.md`, `docs/remote-pollers.md`.
+Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
+`flow-collector.md`, `alert-notification-channels.md`, `webhooks.md`,
+`maintenance-windows.md`, `remote-pollers.md`.
 
 ## Data flow
 
@@ -183,15 +183,16 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - Window `silence_alerts` suppresses while open; `exclude_from_sla` spans: `host_state_history`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
 - A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
-- The notification hook fires only on a NEW alert row; dedup bumps and reopen-within-cooldown never notify. The exception is `db.escalate_alert`: one `event: escalated` notice per escalation (new severity against the channel floor, rule's `channel_ids`, kept on the timeline); escalate through it, never with an UPDATE of `severity`.
-- A value the poll did not read must raise and resolve nothing: user rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
+- Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
+- The notification hook fires only on a NEW alert row (dedup bumps, reopens within cooldown never notify), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`, on the timeline); never UPDATE `severity` directly.
+- A value the poll did not read raises and resolves nothing: rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
 - The rule API (`_validate_alert_rule_fields`) refuses a `metric` `_is_rule_metric` does not know, and a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES` (400 naming the field).
 - An interface counter the poll did not read is None in `if_details`, never 0: it gives no rate and the stored counter stays (`store_interface_ts_from_poll` skips the row). `interface_stats.counter_source` (`poll`, `topology_hc`, `topology_32`) names who read the counters; `upsert_interface_stats_batch` starts a new baseline when it changes, the poll rates only against its own rows, and topology discovery leaves a poll row under an hour old (`_topology_stat_rows`). Stored `polled_at` is the read time.
 - Rule streaks (`_RULE_STREAKS`), CLI cadence: in memory; holds: `alert_rule_holds`; site/tag/type scope: `scope_host_ids`.
-- Hosts in mode `source`/`off`, hosts awaiting address confirmation, and hosts assigned to a remote poller are never polled centrally; they are not "down" and never `not_polled`.
-- A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. Its `poll_error` names the exception type only, never its text.
-- Remote pollers do SNMP + ping only, never SSH, and never poll API vendors.
-- Remote results are backfilled: stored oldest first under their read time (`_process_poll_result(backfill=True)`); only a host's newest alerts (`evaluate`). Host down: `evaluate_host_reachability_if_due` (once an interval).
+- Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller are never polled centrally: not "down", never `not_polled`.
+- A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.
+- Remote pollers do SNMP + ping only: no SSH, no API vendors.
+- Remote results are backfilled oldest first at their read time (`_process_poll_result(backfill=True)`); only the newest alerts (`evaluate`). Host down: `evaluate_host_reachability_if_due` (once an interval).
 - Interface walks stop at `IF_WALK_MAX_ROWS`; a cut sets `poll_error` on an `ok` poll.
 - Trap/syslog/flow receivers accept only inventory-host sources by default (`listener_sources`); a test sender must be an inventory host or in `extra_cidrs`. Rate buckets: `tracked_sources_cap`.
 - Newest state per entity: `idx_avail_transitions_entity` (order by `id`).

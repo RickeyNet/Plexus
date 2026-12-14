@@ -383,8 +383,9 @@ async def _ack(inv: Invocation, args: list[str]) -> Reply:
         raise CommandError(f"There is no alert #{alert_id}.")
     host = alert.get("hostname") or alert.get("subject_name") or f"host {alert.get('host_id')}"
     if alert.get("acknowledged"):
+        resolved = alert.get("state") == "resolved"
         return Reply(
-            title=f"Alert #{alert_id} is already acknowledged",
+            title=f"Alert #{alert_id} is already {'resolved' if resolved else 'acknowledged'}",
             fields=_fields([("By", alert.get("acknowledged_by")), ("At", alert.get("acknowledged_at"))]),
         )
     username = inv.user.username

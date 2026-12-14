@@ -1966,10 +1966,39 @@ state. The summary is
 the Dashboard's, so it shows only with the `dashboard` feature; it is left
 out when nothing is wrong or it cannot load.
 
-**An empty list.** With the default **Unacknowledged** filter and no other
-filter, an empty list says **No unacknowledged alerts.** with **Show
+**An empty list.** With the default **Open** filter and no other
+filter, an empty list says **No open alerts.** with **Show
 acknowledged alerts**, which switches the filter to **Acknowledged** (an
 acknowledged alert leaves the default list even while its condition lasts).
+
+**Open, acknowledged and resolved.** Every alert is in one of three states:
+
+- **Open**: raised, and nobody has acknowledged it yet. Escalation and
+  [escalation policies](alert-notification-channels.md) act on open alerts
+  only.
+- **Acknowledged**: someone is on it. An acknowledgement lasts until the
+  alert is resolved, or for a while you choose (1 hour, 4 hours, 24 hours or
+  7 days, at most 30 days through the API): when it runs out the alert is
+  **Open** again, so escalation and its policy take it up again. If another
+  alert of the same condition opened meanwhile, the old one is resolved
+  instead (`auto-resolved (acknowledgement expired)`). The check runs with
+  the escalation pass (every minute by default).
+- **Resolved**: its source saw the condition gone (**Resolved by its
+  source**), or a user clicked **Resolve**. A resolved alert cannot be
+  acknowledged again. When a user resolves an alert whose condition is still
+  there, the next check that sees it opens a new alert and sends its
+  notifications; a user's resolve sends no recovery notice.
+
+An alert can have an **owner**, the user who looks after it (**Take
+ownership**, **Clear owner**, or **Assign** to a username on its page), and
+**notes**: anyone who may change monitoring adds a note on the alert's page,
+or with an acknowledgement or a resolve; notes are kept oldest first, with
+their author and time, until the alert is removed by retention.
+
+The upgrade to this version gives every alert its state: an unacknowledged
+alert is open; an acknowledged one whose condition has not cleared and that
+no source closed is acknowledged; every other acknowledged alert is
+resolved, at the time it cleared.
 
 **Alerts with no device.** A synthetic probe or path test with no inventory
 host, a vendor alert feed entry (Meraki, Cato, AWS, Azure) that no
@@ -1993,8 +2022,10 @@ for one they cannot see. An alert of a probe or path test that
 has a host is on that host and follows it.
 
 1. Filter by **Search device, message or alert type…** (hostname, the name
-   of a probe, path test or feed entry, message or metric), source, severity (**Critical**, **Warning**, **Info**) and
-   **Unacknowledged** / **Acknowledged** / **All**. The source list keeps
+   of a probe, path test or feed entry, message or metric), source, severity (**Critical**, **Warning**, **Info**),
+   state (**Open**, **Acknowledged**, **Open and acknowledged**,
+   **Resolved**, **All states**) and owner (**Any owner**, **Owned by me**,
+   **No owner**). The source list keeps
    one kind: **Devices** (raised on a device by its polls, alert rules,
    traps and syslog), **Probes**, **Path tests**, the alerts one integration
    raised (**Meraki**, **Cato**, **AWS**, **Azure**, or **Integration
@@ -2010,46 +2041,58 @@ has a host is on that host and follows it.
    bookmarked or shared: `q` (the search), `source` (`device`, `probe`,
    `path_test`, `meraki`, `cato`, `aws`, `azure`, `topology`, `cato-egress`,
    `cato-shared-hosts`), `severity` (`critical`, `warning`, `info`),
-   `ack` (`open`, `ack`, `all`), `churn=1` (route churn) and `host`; a value
+   `ack` (`open`, `ack`, `unresolved`, `resolved`, `all`), `owner` (`me`,
+   `none`), `churn=1` (route churn) and `host`; a value
    the page does not know is ignored. A link with `?host=<id>`
    (`/monitoring/alerts?host=12`, from the topology map's
    [Status overlay](meraki-topology.md#status-overlay)) lists that device's
    alerts only, acknowledged ones included unless `ack` says otherwise;
    click the **Device:** chip to list every device again.
-2. Click **Acknowledge** on an alert, or tick alerts and use **Acknowledge
-   Selected** or **Acknowledge page** (the unacknowledged alerts on the page
-   shown; with more pages, the confirmation says the alerts on the other
-   pages are not changed).
+2. Click **Acknowledge** or **Resolve** on an alert, or tick alerts and use
+   **Acknowledge Selected**, **Resolve Selected** (after a confirmation) or
+   **Acknowledge page** (the unacknowledged alerts on the page shown; with
+   more pages, the confirmation says the alerts on the other pages are not
+   changed). To acknowledge for a while, or with a note, use the alert's
+   page.
 3. When more alerts match than one page shows, **Acknowledge all matching**
    acknowledges every unacknowledged alert the filters match, on every page:
    the search, source, severity, **Route churn** and the `host` of the
    address. With **Unacknowledged** the button and its confirmation give
    the count; with **All** the confirmation says every unacknowledged alert
    matching the filters; with no search and no filter it says this is every
-   open alert. It is not offered with **Acknowledged**. Alerts of hosts you
+   open alert. The owner filter applies too. It is not offered with
+   **Acknowledged** or **Resolved**. Alerts of hosts you
    may not change are left as they are; the message after it gives the
    number acknowledged.
 
 A row shows the severity and the state (**Open**, **Acknowledged**,
-**Cleared**), **Escalated** when it was escalated, **Nx** when the same
+**Resolved**), **Escalated** when it was escalated, **Nx** when the same
 condition was seen N times, the subject (the device, a link to its page; a
 probe, path test or feed entry, a link to where it is listed), the metric,
 the reason line (what was measured, against what, since when and what
 raised it, as on the device page; the message when the server sends none),
 **Since**, **Last seen** and **Cleared** (when the condition went away), the
 rule that raised it (a link that opens it under **Configure > Alert
-Rules**), and **Still active** on an acknowledged alert whose condition is
-still there. Click the metric, or **Details**, to open the alert's page.
+Rules**), **Still active** on an acknowledged alert whose condition is
+still there, **Owner:** with its owner, who acknowledged it and until when,
+or who resolved it. Click the metric, or **Details**, to open the alert's page.
 
 **The alert page** (`/monitoring/alerts/<id>`) shows one alert in full:
 
 - **The header**: the severity, the state (**Open**, **Acknowledged** with
-  **Still active** while the condition is there, or **Cleared**),
+  **Still active** while the condition is there, or **Resolved**),
   **Escalated**, the device, the metric and the whole message. **Acknowledge**
   (on an open alert), **Suppress** (the suppression form filled in with the
   device and metric; see [Suppressions](#suppressions-configure--suppressions)),
   **Route history** (a route churn alert), **All alerts of this device** (the
   Alerts tab with `?host=<id>`) and **Open device**.
+- **Handling**: the state in words (who acknowledged it and until when, or
+  who resolved it and when) and the owner; **Take ownership**, **Clear
+  owner** and **Assign to** a username; a **Note** box; **Acknowledge**
+  with how long (**Until resolved**, **For 1 hour**, **For 4 hours**, **For
+  24 hours**, **For 7 days**; **Acknowledge again** restarts it) and
+  **Resolve**, each keeping the note, or **Add note** alone; then the notes,
+  oldest first. Only users who may change monitoring get the buttons.
 - **What raised it**: the poller's host down or unreachable check, the alert
   rule and its condition (only the rule number when the rule is on a group
   you cannot see), a trap or syslog rule, the SLA evaluation, the
@@ -2066,14 +2109,14 @@ still there. Click the metric, or **Details**, to open the alert's page.
   [notification channels](alert-notification-channels.md) sent, on which
   channel, or the error when a channel gave up after its retries; escalated
   and the escalation notices; last seen while it repeats; acknowledged by whom; cleared (by its source)
-  and the recovery notices. The timeline holds the notices sent since the
+  or resolved by a user, and the recovery notices. The timeline holds the notices sent since the
   upgrade that added it (an older alert shows none); alerts with no device
   (probes, path tests, feed entries, services, integration entities, Cato
   check findings) have theirs too.
 - **Alert**: type, metric, value and threshold, severity (and the severity
   before an escalation), occurrences, created, last seen, cleared,
-  acknowledged by and at, escalated at and how many times, the rule, the id
-  and the dedup key.
+  acknowledged by and at, acknowledged until, resolved by and at, the owner,
+  escalated at and how many times, the rule, the id and the dedup key.
 - **Device**: the inventory name (a link to the device page), IP address,
   device type, inventory group, [monitoring mode](#monitoring-mode-per-group-and-host)
   (**from the group** when the group sets it), who monitors it, and, when
@@ -2119,8 +2162,9 @@ Alerts come from these sources:
 
 While an alert is unacknowledged, the same condition on the same host only
 raises its count and **Last seen**; a notification is sent only for a new
-alert. There is no **Resolve** button: the alerts of a poll follow the
-state the device reports.
+alert. The alerts of a poll follow the state the device reports: they
+resolve on their own, and a user's **Resolve** of one whose condition is
+still there is followed by a new alert at the next poll.
 
 - **They resolve on their own.** CPU, memory, interfaces down, VPN tunnels
   down, alert rules, hardware modules and the other polled health checks,
@@ -2146,8 +2190,9 @@ state the device reports.
 - **Acknowledging holds the alert until it clears.** A poll that still sees
   the condition counts on the acknowledged alert (**Nx**, **Last seen**),
   which shows **Still active**; no new alert and no notification. Once the
-  condition clears the alert gets **Cleared**, and the next occurrence is
-  a new alert.
+  condition clears the alert is **Resolved** (it keeps **Cleared** with the
+  time), and the next occurrence is a new alert. An acknowledgement that
+  runs out first opens the alert again.
 - **Cooldown.** An alert that resolved less than the cooldown ago and comes
   back is opened again (its count goes up) without a new notification. A
   rule uses its own **Cooldown (min)**, every other poll alert the one in

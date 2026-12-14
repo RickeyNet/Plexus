@@ -2,7 +2,7 @@
 
 # Frontend files: pages-monitoring
 
-Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
+Monitoring, dashboard, reports and graph pages (part 2 of 3). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
 ## netcontrol/static/frontend/src/pages/Monitoring/
 
@@ -11,6 +11,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `AlertDetail.tsx`: Monitoring > Alerts > one alert (/monitoring/alerts/:alertId): everything known about an alert (GET /api/monitoring/alerts/{id}): its facts…
 - `AlertFeedPanel.tsx`: One feed's own entries, under the Alerts list while its Source is picked: raised on the server like other monitoring alerts (info ones list…
 - `AlertFeedsTab.tsx`: Monitoring > Configure > Rules, Kind Vendor alert feeds (/monitoring/configure?kind=feed; the old /monitoring/configure/alert-feeds redirec…
+- `AlertLifecyclePanel.tsx`: The alert detail's handling section: who owns the alert, acknowledging it (for a while, or until resolved) and resolving it, each with an o…
 - `AlertSourceEntriesPanel.tsx`: Under the Alerts list while a vendor feed or a Cato check is its Source: that source's own entries (``alertSourceEntries``), which hold wha…
 - `AlertViewsTab.tsx`: Monitoring -> Alerts (/monitoring/alerts), the one place for what is wrong: what is down right now, then one list of every alert, the vendo…
 - `AlertsRightNow.tsx`: Monitoring > Alerts, above the alert list: what is wrong at this moment, whether or not it raised an alert.
@@ -95,7 +96,7 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `dhcpPools.ts`: exports DHCP_LEVEL_LABELS, dhcpLevelTone, dhcpPoolLabel, dhcpPoolWhere, dhcpPoolReason, parseDhcpLevel, parsePoolId, filterDhcpPools, dhcpLevelCounts, dhcpHistoryPoints
 - `events.ts`: Pure helpers of Monitoring -> Events, kept apart from the component so they can be unit tested.
 - `guidanceLink.ts`: The device page tab a "what to check" entry (`AlertGuidance`) points at, as a link target and label; null with no device or no known tab.
-- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+52)
+- `helpers.ts`: exports reachabilityBadge, countTone, AVAILABILITY_TABLE_MAX_HEIGHT, AVAILABILITY_PERIODS, AVAILABILITY_DAYS_PARAM, parseAvailabilityDays, AVAILABILITY_HOST_PARAM, parseAvailabilityHost, ENTITY_PARAM, topologyEntityKeyPath (+59)
 - `interfaceRules.ts`: Per-interface alert rule metrics.
 - `monitoringTabs.ts`: Sub-tabs of the Monitoring tabs that group several views (Devices, Alerts, Events, Availability & SLA; Alerts is one list), and the paths t…
 - `oidProfiles.ts`: Custom OID profiles (Monitoring -> Configure -> OID Profiles).
@@ -118,15 +119,3 @@ Monitoring, dashboard, reports and graph pages (part 2 of 2). One line per sourc
 - `useRuleRowActions.ts`: The row actions of a rule list (syslog or SNMP trap rules): enable / disable or change the severity of a built-in rule (its patch) or a cus…
 - `vendorAlertFeeds.ts`: The words each vendor alert feed (the Cato events feed, AWS, Azure) uses in entries panel (Monitoring > Alerts, Source filter) and its sett…
 - `wireless.ts`: Pure helpers of the Wireless tab (Monitoring -> Devices -> Wireless) and the device page's access point panel.
-
-## netcontrol/static/frontend/src/pages/Reports/
-
-- `ArtifactsModal.tsx`: exports ArtifactsModal
-- `BillingPeriodModal.tsx`: exports BillingPeriodModal
-- `BillingTab.tsx`: exports BillingTab
-- `CircuitFormModal.tsx`: exports CircuitFormModal
-- `GenerateBillingModal.tsx`: exports GenerateBillingModal
-- `GenerateReportTab.tsx`: exports GenerateReportTab
-- `HistoryTab.tsx`: exports HistoryTab
-- `Reports.tsx`: exports Reports
-- `helpers.ts`: exports formatDuration, formatBps, partialPeriodNote, CircuitAmountText, CircuitAmountErrors, parseCircuitAmounts, ReportType, REPORT_TYPES, columnLabel, reportTypeLabel (+2)

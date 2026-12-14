@@ -22,7 +22,11 @@
 * compound     - AND / OR groups over other metrics, an unread metric
                  decides nothing; scope by site, tag and device type; an
                  active schedule (weekdays, hours, time zone)
-* migration    - 0150 backfills cleared_at; 0202 keeps old rules; 0203 too
+* states       - open, acknowledged and resolved are distinct: a source
+                 resolve, an operator's resolve, an acknowledgement that
+                 expires, owner and notes, the state and owner filters
+* migration    - 0150 backfills cleared_at; 0202 keeps old rules; 0203 too;
+                 0205 gives today's rows their state
 """
 
 from __future__ import annotations
@@ -234,6 +238,7 @@ async def test_an_alert_back_within_the_cooldown_reopens(monkeypatch, _quiet):
     await _evaluate(host_id, group_id, cpu_percent=95.0)
     [alert] = await _alerts(host_id)
     assert alert["acknowledged"] == 0 and alert["cleared_at"] is None and alert["occurrence_count"] == 2
+    assert alert["state"] == "open" and alert["resolved_at"] is None and alert["resolved_by"] == ""
     assert len(_quiet) == 1
 
     # Cleared longer ago than the cooldown: a new alert.
@@ -1002,3 +1007,234 @@ async def test_migration_0203_keeps_existing_rules_as_they_were():
     await _evaluate(host_id, group_id, [rule], cpu_percent=85.0)
     [alert] = await _alerts(host_id)
     assert alert["message"] == "Rule 'old': cpu = 85.0 >= 80.0"
+
+
+# ── states ───────────────────────────────────────────────────────────────────
+
+
+async def test_open_acknowledged_and_resolved_are_distinct_states(_quiet):
+    group_id, host_id = await _host()
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    [alert] = await _alerts(host_id)
+    assert alert["state"] == "open" and alert["acknowledged"] == 0
+
+    assert await db_module.acknowledge_monitoring_alert(alert["id"], "operator")
+    [acked] = await _alerts(host_id)
+    assert acked["state"] == "acknowledged" and acked["acknowledged"] == 1 and acked["resolved_at"] is None
+
+    # Still high: held, still acknowledged.
+    await _evaluate(host_id, group_id, cpu_percent=96.0)
+    [held] = await _alerts(host_id)
+    assert held["state"] == "acknowledged" and held["still_active"] == 1
+
+    # It clears: resolved by its source, the acknowledgement kept.
+    await _evaluate(host_id, group_id, cpu_percent=30.0)
+    [resolved] = await _alerts(host_id)
+    assert resolved["state"] == "resolved" and resolved["resolved_at"]
+    assert resolved["resolved_by"] == "auto-resolved" and resolved["acknowledged_by"] == "operator"
+
+    # A resolved alert cannot be acknowledged again.
+    assert not await db_module.acknowledge_monitoring_alert(alert["id"], "someone")
+    [still] = await _alerts(host_id)
+    assert still["state"] == "resolved" and still["acknowledged_by"] == "operator"
+
+
+async def test_an_open_alert_its_source_resolves_is_resolved_not_acknowledged(_quiet):
+    group_id, host_id = await _host()
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    await _evaluate(host_id, group_id, cpu_percent=30.0)
+    [alert] = await _alerts(host_id)
+    assert alert["state"] == "resolved" and alert["resolved_by"] == "auto-resolved" and alert["resolved_at"]
+
+
+async def test_an_operator_resolve_closes_the_alert_and_the_next_occurrence_is_new(_quiet):
+    group_id, host_id = await _host()
+    await _evaluate(host_id, group_id, cpu_percent=95.0)
+    [alert] = await _alerts(host_id)
+    assert await db_module.resolve_alerts_by_operator([alert["id"]], "operator") == 1
+    [resolved] = await _alerts(host_id)
+    assert resolved["state"] == "resolved" and resolved["resolved_by"] == "operator"
+    assert resolved["acknowledged_by"] == "operator" and resolved["cleared_at"] and resolved["still_active"] == 0
+    # Resolving it again changes nothing.
+    assert await db_module.resolve_alerts_by_operator([alert["id"]], "other") == 0
+
+    # Still high at the next poll: a new alert, notified.
+    await _evaluate(host_id, group_id, cpu_percent=97.0)
+    alerts = await _alerts(host_id)
+    assert [a["state"] for a in alerts] == ["resolved", "open"] and len(_quiet) == 2
+
+
+async def test_an_operator_resolve_keeps_to_the_hosts_it_may_change():
+    group_id, host_id = await _host()
+    other = await db_module.add_host(group_id, "edge-2", "192.0.2.11")
+    mine = await db_module.create_monitoring_alert(host_id, None, "threshold", "cpu", "m", notify=False)
+    theirs = await db_module.create_monitoring_alert(other, None, "threshold", "cpu", "m", notify=False)
+    assert await db_module.resolve_alerts_by_operator([mine, theirs], "operator", host_ids=[host_id]) == 1
+    assert (await db_module.get_monitoring_alert(theirs))["state"] == "open"
+
+
+async def test_an_acknowledgement_that_expires_opens_the_alert_again():
+    _, host_id = await _host()
+    alert_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(alert_id, "operator", expires_minutes=60)
+    acked = await db_module.get_monitoring_alert(alert_id)
+    assert acked["state"] == "acknowledged" and acked["ack_expires_at"]
+
+    # Not yet run out: nothing changes.
+    assert await db_module.expire_alert_acknowledgements() == 0
+    await _sql("UPDATE monitoring_alerts SET ack_expires_at = datetime('now', '-1 minutes') WHERE id = ?", (alert_id,))
+    assert await db_module.expire_alert_acknowledgements() == 1
+    reopened = await db_module.get_monitoring_alert(alert_id)
+    assert reopened["state"] == "open" and reopened["acknowledged"] == 0
+    assert reopened["acknowledged_by"] == "" and reopened["ack_expires_at"] is None
+    # The next occurrence counts on it.
+    again = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    assert again == alert_id
+
+
+async def test_an_acknowledgement_without_expiry_never_runs_out():
+    _, host_id = await _host()
+    alert_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(alert_id, "operator", expires_minutes=60)
+    await db_module.acknowledge_monitoring_alert(alert_id, "operator")  # again, with no expiry
+    assert (await db_module.get_monitoring_alert(alert_id))["ack_expires_at"] is None
+    assert await db_module.expire_alert_acknowledgements() == 0
+
+
+async def test_an_expired_acknowledgement_of_a_key_already_open_is_resolved():
+    _, host_id = await _host()
+    first = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(first, "operator", expires_minutes=5)
+    second = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    assert second != first
+    await _sql("UPDATE monitoring_alerts SET ack_expires_at = datetime('now', '-1 minutes') WHERE id = ?", (first,))
+    assert await db_module.expire_alert_acknowledgements() == 0
+    expired = await db_module.get_monitoring_alert(first)
+    assert expired["state"] == "resolved" and expired["resolved_by"] == db_module.ACK_EXPIRED_RESOLVED_BY
+    assert (await db_module.get_monitoring_alert(second))["state"] == "open"
+
+
+async def test_two_expired_acknowledgements_of_one_key_open_only_the_newest():
+    _, host_id = await _host()
+    older = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(older, "operator", expires_minutes=5)
+    newer = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(newer, "operator", expires_minutes=5)
+    await _sql("UPDATE monitoring_alerts SET ack_expires_at = datetime('now', '-1 minutes')")
+    assert await db_module.expire_alert_acknowledgements() == 1
+    assert (await db_module.get_monitoring_alert(newer))["state"] == "open"
+    assert (await db_module.get_monitoring_alert(older))["state"] == "resolved"
+
+
+async def test_the_escalation_pass_opens_expired_acknowledgements_again(monkeypatch):
+    _, host_id = await _host()
+    alert_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    await db_module.acknowledge_monitoring_alert(alert_id, "operator", expires_minutes=5)
+    await _sql("UPDATE monitoring_alerts SET ack_expires_at = datetime('now', '-1 minutes')")
+
+    async def _claimed(*_args, **_kwargs) -> bool:
+        return True
+
+    monkeypatch.setattr(db_module, "claim_scheduled_run", _claimed)
+    await monitoring._claimed_escalation_pass()
+    assert (await db_module.get_monitoring_alert(alert_id))["state"] == "open"
+
+
+async def test_alerts_filter_by_state_and_owner():
+    _, host_id = await _host()
+    ids = [
+        await db_module.create_monitoring_alert(host_id, None, "trap", f"trap_{n}", "m", notify=False) for n in range(3)
+    ]
+    await db_module.acknowledge_monitoring_alert(ids[1], "operator")
+    await db_module.resolve_alerts_by_operator([ids[2]], "operator")
+    assert await db_module.set_alert_owner(ids[0], "night-shift")
+    assert await db_module.set_alert_owner(ids[1], "night-shift")
+
+    async def _ids(**filters) -> list[int]:
+        return sorted(a["id"] for a in await db_module.get_monitoring_alerts(host_id=host_id, **filters))
+
+    assert await _ids(state="open") == [ids[0]]
+    assert await _ids(state="acknowledged") == [ids[1]]
+    assert await _ids(state="resolved") == [ids[2]]
+    assert await _ids(state="unresolved") == ids[:2]
+    assert await _ids(owner="night-shift") == ids[:2]
+    assert await _ids(owner="") == [ids[2]]
+    assert await _ids(owner="night-shift", state="open") == [ids[0]]
+    assert await db_module.count_monitoring_alerts(host_id=host_id, state="unresolved", owner="night-shift") == 2
+    with pytest.raises(ValueError):
+        await db_module.get_monitoring_alerts(state="snoozed")
+
+    # Acknowledge-matching takes the owner filter too.
+    other = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_z", "m", notify=False)
+    assert await db_module.acknowledge_matching_alerts("operator", host_id=host_id, owner="night-shift") == 1
+    assert (await db_module.get_monitoring_alert(other))["state"] == "open"
+    assert (await db_module.get_monitoring_alert(ids[0]))["state"] == "acknowledged"
+
+
+async def test_bulk_acknowledge_sets_the_state_and_its_expiry():
+    _, host_id = await _host()
+    alert_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    assert await db_module.bulk_acknowledge_alerts([alert_id], "operator", expires_minutes=30) == 1
+    alert = await db_module.get_monitoring_alert(alert_id)
+    assert alert["state"] == "acknowledged" and alert["ack_expires_at"]
+
+
+async def test_notes_are_kept_oldest_first_and_go_with_their_alert():
+    _, host_id = await _host()
+    alert_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_x", "m", notify=False)
+    first = await db_module.add_alert_note(alert_id, "operator", "Looking at the uplink.")
+    await db_module.add_alert_note(alert_id, "night-shift", "Carrier ticket opened.")
+    assert first and first["author"] == "operator" and first["created_at"]
+    notes = await db_module.list_alert_notes(alert_id)
+    assert [n["body"] for n in notes] == ["Looking at the uplink.", "Carrier ticket opened."]
+    assert await db_module.add_alert_note(999999, "operator", "nowhere") is None
+    await _sql("DELETE FROM monitoring_alerts WHERE id = ?", (alert_id,))
+    assert await db_module.list_alert_notes(alert_id) == []
+
+
+async def test_migration_0205_gives_todays_rows_their_state():
+    group_id, host_id = await _host()
+    open_id = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_a", "m", notify=False)
+    held_id = await db_module.create_monitoring_alert(host_id, None, "threshold", "cpu", "m", notify=False)
+    acked_trap = await db_module.create_monitoring_alert(host_id, None, "trap", "trap_b", "m", notify=False)
+    auto_id = await db_module.create_monitoring_alert(host_id, None, "threshold", "memory", "m", notify=False)
+    cleared_id = await db_module.create_monitoring_alert(host_id, None, "threshold", "vpn", "m", notify=False)
+    # Today's shapes, written as the code before the states wrote them.
+    await _sql(
+        """UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'operator',
+           acknowledged_at = datetime('now', '-5 minutes'), auto_clear = 1 WHERE id = ?""",
+        (held_id,),
+    )
+    await _sql(
+        """UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'operator',
+           acknowledged_at = datetime('now', '-5 minutes') WHERE id = ?""",
+        (acked_trap,),
+    )
+    await _sql(
+        """UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'auto-resolved (stale)',
+           acknowledged_at = datetime('now'), cleared_at = datetime('now'), auto_clear = 1 WHERE id = ?""",
+        (auto_id,),
+    )
+    await _sql(
+        """UPDATE monitoring_alerts SET acknowledged = 1, acknowledged_by = 'operator',
+           acknowledged_at = datetime('now', '-9 minutes'), cleared_at = datetime('now', '-2 minutes'),
+           auto_clear = 1 WHERE id = ?""",
+        (cleared_id,),
+    )
+    await _sql("UPDATE monitoring_alerts SET state = 'open', resolved_at = NULL, resolved_by = ''")
+    migration = importlib.import_module("routes.migrations.0205_alert_lifecycle")
+    conn = await db_module.get_db()
+    try:
+        await migration.up(conn)
+        await migration.up(conn)  # again: nothing changes
+    finally:
+        await conn.close()
+    rows = {a["id"]: a for a in await _alerts(host_id)}
+    assert rows[open_id]["state"] == "open" and rows[open_id]["resolved_at"] is None
+    assert rows[held_id]["state"] == "acknowledged" and rows[acked_trap]["state"] == "acknowledged"
+    assert rows[auto_id]["state"] == "resolved" and rows[auto_id]["resolved_by"] == "auto-resolved (stale)"
+    assert rows[auto_id]["resolved_at"] == rows[auto_id]["cleared_at"]
+    assert rows[cleared_id]["state"] == "resolved" and rows[cleared_id]["resolved_by"] == "auto-resolved"
+    assert rows[cleared_id]["resolved_at"] == rows[cleared_id]["cleared_at"]
+    # Every row: open exactly when not acknowledged.
+    assert all((a["state"] == "open") == (a["acknowledged"] == 0) for a in rows.values())

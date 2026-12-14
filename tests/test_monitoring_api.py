@@ -5,6 +5,8 @@ Covers:
     compound conditions, site / tag / device type scope and the schedule
   * alert suppressions CRUD + active_only filtering
   * alert acknowledge / bulk-acknowledge / acknowledge-matching
+  * the alert lifecycle: resolve, an acknowledgement that expires, owner,
+    notes, the state and owner filters (and their object scope)
   * the alert detail (its host, source link and rule; object scope)
   * auth gate on the router
 
@@ -743,6 +745,88 @@ def test_bulk_acknowledge(monkeypatch, request):
     )
     assert resp.status_code == 200
     assert resp.json()["acknowledged"] == 1
+
+
+def test_alert_lifecycle_acknowledge_resolve_owner_and_notes(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+
+    resp = client.post(
+        f"/api/monitoring/alerts/{alert_id}/acknowledge", json={"expires_minutes": 120, "note": "Checking the uplink."}
+    )
+    assert resp.status_code == 200 and resp.json()["acknowledged"] is True
+    alert = client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]
+    assert alert["state"] == "acknowledged" and alert["ack_expires_at"]
+    assert client.get("/api/monitoring/alerts?state=acknowledged").json()[0]["id"] == alert_id
+    assert client.get("/api/monitoring/alerts?state=open").json() == []
+
+    # Owner: an existing user, or none; anyone else is refused.
+    assert client.put(f"/api/monitoring/alerts/{alert_id}/owner", json={"owner": "admin"}).json()["owner"] == "admin"
+    assert client.put(f"/api/monitoring/alerts/{alert_id}/owner", json={"owner": "nobody-here"}).status_code == 400
+    assert [a["id"] for a in client.get("/api/monitoring/alerts?owner=admin").json()] == [alert_id]
+    assert client.get("/api/monitoring/alerts?owner=").json() == []
+
+    # Notes: kept oldest first, in the detail too.
+    resp = client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": "Carrier ticket opened."})
+    assert resp.status_code == 200 and resp.json()["author"] == "admin"
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": ""}).status_code == 422
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/notes", json={"body": "   "}).status_code == 400
+    bodies = [n["body"] for n in client.get(f"/api/monitoring/alerts/{alert_id}/notes").json()]
+    assert bodies == ["Checking the uplink.", "Carrier ticket opened."]
+    assert [n["body"] for n in client.get(f"/api/monitoring/alerts/{alert_id}").json()["notes"]] == bodies
+
+    # Resolve: resolved by the operator; acknowledging it again changes nothing.
+    resp = client.post(f"/api/monitoring/alerts/{alert_id}/resolve", json={"note": "Fixed at the carrier."})
+    assert resp.status_code == 200 and resp.json()["resolved"] is True
+    alert = client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]
+    assert alert["state"] == "resolved" and alert["resolved_by"] == "admin" and alert["ack_expires_at"] is None
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/acknowledge").json()["acknowledged"] is False
+    assert client.get("/api/monitoring/alerts?state=unresolved").json() == []
+    assert len(client.get(f"/api/monitoring/alerts/{alert_id}/notes").json()) == 3
+
+    # Bad input and unknown alerts.
+    assert client.get("/api/monitoring/alerts?state=snoozed").status_code == 422
+    too_long = {"expires_minutes": 30 * 24 * 60 + 1}
+    assert client.post(f"/api/monitoring/alerts/{alert_id}/acknowledge", json=too_long).status_code == 422
+    assert client.post("/api/monitoring/alerts/987654/resolve").status_code == 404
+    assert client.put("/api/monitoring/alerts/987654/owner", json={"owner": ""}).status_code == 404
+    assert client.get("/api/monitoring/alerts/987654/notes").status_code == 404
+
+
+def test_bulk_resolve_and_bulk_acknowledge_with_expiry(monkeypatch, request):
+    client = _auth_client(monkeypatch, request)
+    alert_id = _seed_alert()
+    resp = client.post("/api/monitoring/alerts/bulk-acknowledge", json={"alert_ids": [alert_id], "expires_minutes": 30})
+    assert resp.json()["acknowledged"] == 1
+    assert client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]["ack_expires_at"]
+    bad = {"alert_ids": [alert_id], "expires_minutes": "soon"}
+    assert client.post("/api/monitoring/alerts/bulk-acknowledge", json=bad).status_code == 400
+
+    assert client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": []}).status_code == 400
+    assert client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": ["x"]}).status_code == 400
+    resp = client.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": [alert_id]})
+    assert resp.status_code == 200 and resp.json()["resolved"] == 1
+    assert client.get(f"/api/monitoring/alerts/{alert_id}").json()["alert"]["state"] == "resolved"
+
+
+def test_alert_lifecycle_changes_follow_object_scope(monkeypatch, request):
+    admin = _auth_client(monkeypatch, request)
+    w = _match_world()
+    reader = user_client(
+        admin, "life-east-reader", features=["monitoring", "monitoring.write"], read_groups=[w["east"]]
+    )
+    alert = w["a1"]
+    # Readable, not writable: 403 on every change; notes can be read.
+    assert reader.post(f"/api/monitoring/alerts/{alert}/resolve").status_code == 403
+    assert reader.put(f"/api/monitoring/alerts/{alert}/owner", json={"owner": ""}).status_code == 403
+    assert reader.post(f"/api/monitoring/alerts/{alert}/notes", json={"body": "x"}).status_code == 403
+    assert reader.get(f"/api/monitoring/alerts/{alert}/notes").status_code == 200
+    # Another group's alert: the same 404 as an unknown one.
+    assert reader.get(f"/api/monitoring/alerts/{w['a6']}/notes").status_code == 404
+    assert reader.post(f"/api/monitoring/alerts/{w['a6']}/resolve").status_code == 404
+    # Bulk resolve skips what the caller cannot change.
+    assert reader.post("/api/monitoring/alerts/bulk-resolve", json={"alert_ids": [alert]}).json()["resolved"] == 0
+    assert _alert_rows()[alert]["acknowledged"] == 0
 
 
 def test_bulk_acknowledge_requires_ids(monkeypatch, request):

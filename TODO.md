@@ -1008,12 +1008,30 @@ not queued (each needs a choice first).
   (+ .test.tsx), src/pages/Monitoring/alertDetailParts.ts (+ .test.ts),
   src/pages/Monitoring/AlertDetail.tsx, docs/alert-notification-channels.md,
   agent-index/backend/monitoring.md, agent-index/frontend/monitoring-ux.md.*
-- [ ] **MP-39 [M]: Alert lifecycle** - `acknowledged` serves as both
+- [x] **MP-39 [M]: Alert lifecycle** - `acknowledged` serves as both
   acknowledged and resolved; no note, owner or acknowledgement expiry.
   **Finish:** open, acknowledged and resolved are distinct states (migration
   keeps today's rows right, every `acknowledged = 0` query checked), an
   alert has notes, an owner and an acknowledgement that can expire, and
   Alerts filters by state and owner.
+  *Done 2026-12-13: `monitoring_alerts.state` (open, acknowledged, resolved),
+  `owner`, `ack_expires_at`, `resolved_at`, `resolved_by` and the
+  `monitoring_alert_notes` table (migration 0205 backfills today's rows);
+  `acknowledged` stays the "not open" flag (0 exactly when open), so every
+  `acknowledged = 0` query and the open-key indexes were checked and kept;
+  every state write is in `routes/db/monitoring.py`. Acknowledge takes an
+  expiry and a note, `expire_alert_acknowledgements` reopens expired ones in
+  the escalation pass, resolve / bulk-resolve / owner / notes routes, Alerts
+  filters by state and owner, the alert page's Handling section. MTTR still
+  ends an alert no source clears at its acknowledgement (unchanged). Files:
+  `routes/database.py`, `routes/migrations/0205_alert_lifecycle.py`,
+  `routes/db/monitoring.py`, `netcontrol/routes/monitoring.py`,
+  `netcontrol/mcp/tools/monitoring.py`, `netcontrol/chatops/commands.py`,
+  frontend `src/api/monitoring.ts`, `pages/Monitoring/{AlertsTab,AlertDetail,
+  AlertLifecyclePanel}.tsx`, `helpers.ts`, `alertDetailParts.ts` and their
+  tests, `tests/test_alert_lifecycle.py`, `tests/test_monitoring_api.py`,
+  `docs/monitoring.md`, `docs/api-reference.md`, `DATA_RETENTION.md`,
+  `agent-index/backend/monitoring.md`, `CHANGELOG.md`.*
 - [ ] **MP-40 [M]: Routing and storm control** - needs MP-28. Channels are
   chosen by rule or default and a severity floor; syslog and trap rules
   apply to every host and name no channel; notice text is fixed. **Finish:**

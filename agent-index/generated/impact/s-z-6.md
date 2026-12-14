@@ -58,7 +58,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py`, `tests/test_aws_topology.py` (+74)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py`, `tests/test_aws_topology.py` (+75)
 
 ## `users`
 
@@ -67,17 +67,17 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
   - `routes/db/users.py` (18): `bump_user_session_epoch`, `create_user`, `delete_user` (+15)
   - `routes/db/chatops.py`: `list_chatops_user_mappings`
   - `routes/db/mcp_tokens.py`: `list_mcp_tokens`
-- Callers (63 in 21 files):
+- Callers (64 in 22 files):
   - `netcontrol/routes/auth.py` (16): `_assign_default_groups`, `_authenticate_dev_bootstrap`, `_bound_account_name` (+13)
   - `netcontrol/routes/admin.py` (9): `_end_sessions_of_unused_sign_ins`, `_mcp_token_warnings`, `_unused_sign_in_warnings` (+6)
   - `netcontrol/app.py` (4): `_cached_user_row`, `_ensure_default_admin`, `_migrate_auth_json_users` (+1)
   - `netcontrol/routes/shared.py` (4): `admin_session`, `caller_features`, `require_credential_access` (+1)
   - `netcontrol/managed_targets.py`: `_actor_confirms_addresses`, `address_writer_id`, `caller_confirms_addresses`
   - `netcontrol/routes/mcp_tokens.py`: `change_token_expiry`, `create_token`, `list_tokens`
-  - (+15 files)
-- Routes (22): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+16)
-- Requested by (21): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+15)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+87)
+  - (+16 files)
+- Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
+- Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+88)
 
 ## `validation_rules`
 
@@ -112,7 +112,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
 - Callers (10):
   - `netcontrol/mcp/tools/monitoring.py:list_alerts` uses `list_vendor_alerts`
   - `netcontrol/routes/cloud_alert_feeds.py:dropped_scopes` uses `list_open_vendor_alert_keys`
-  - `netcontrol/routes/monitoring.py:_run_retention_cleanup_throttled` uses `purge_vendor_alerts`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `purge_vendor_alerts`
   - `netcontrol/routes/topology_availability.py:_vendor_alert_already_raised` uses `vendor_alert_covers_entity`
   - `netcontrol/routes/vendor_alerts.py:ingest` uses `apply_vendor_alert_events`, `set_vendor_alert_raised`
   - `netcontrol/routes/vendor_alerts.py:list_vendor_alerts_api` uses `count_vendor_alerts`, `list_vendor_alert_sources`, `list_vendor_alerts` · `GET /api/monitoring/vendor-alerts` ← `api/vendorAlerts.ts:useVendorAlerts` (used by `pages/Monitoring/VendorAlertsPanel.tsx`)

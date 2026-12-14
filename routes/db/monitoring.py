@@ -58,6 +58,16 @@ __all__ = [
     "count_open_alerts_by_rule",
     "get_monitoring_alert",
     "acknowledge_monitoring_alert",
+    "ALERT_STATES",
+    "ALERT_STATE_FILTERS",
+    "MAX_ACK_EXPIRY_MINUTES",
+    "MAX_ALERT_NOTE_LENGTH",
+    "ACK_EXPIRED_RESOLVED_BY",
+    "resolve_alerts_by_operator",
+    "set_alert_owner",
+    "add_alert_note",
+    "list_alert_notes",
+    "expire_alert_acknowledgements",
     "delete_old_monitoring_alerts",
     "record_alert_notification",
     "list_alert_notifications",
@@ -616,6 +626,9 @@ async def get_monitoring_summary(group_id: int | None = None, *, group_ids: Iter
 AUTO_RESOLVED = "auto-resolved"
 # Of the alerts of an alert rule that was disabled, deleted or scoped elsewhere.
 RULE_REMOVED_RESOLVED_BY = f"{AUTO_RESOLVED} (rule removed)"
+# Of an acknowledged alert whose acknowledgement ran out while another alert
+# of its key was open (``expire_alert_acknowledgements``).
+ACK_EXPIRED_RESOLVED_BY = f"{AUTO_RESOLVED} (acknowledgement expired)"
 
 
 async def _continue_closed_alert(
@@ -658,6 +671,7 @@ async def _continue_closed_alert(
         await db.execute(
             """UPDATE monitoring_alerts
                SET acknowledged = 0, acknowledged_by = '', acknowledged_at = NULL, cleared_at = NULL,
+                   state = 'open', ack_expires_at = NULL, resolved_at = NULL, resolved_by = '',
                    occurrence_count = occurrence_count + 1, last_seen_at = datetime('now'),
                    value = ?, poll_id = ?, message = ?, auto_clear = ?
                WHERE id = ?""",
@@ -931,6 +945,8 @@ def _alerts_where(
     *,
     dedup_key: str = "",
     rule_id: int | None = None,
+    state: str = "",
+    owner: str | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -954,9 +970,23 @@ def _alerts_where(
     (``<key>:...``): an integration entity's state, failover and expiry
     alerts (``topology_availability.dedup_key``).
 
-    ``rule_id`` keeps the alerts that alert rule (``alert_rules``) raised."""
+    ``rule_id`` keeps the alerts that alert rule (``alert_rules``) raised.
+
+    ``state`` keeps the alerts in that lifecycle state (``ALERT_STATES``),
+    or ``unresolved`` those open or acknowledged; ``owner`` those that user
+    owns ('' : the alerts nobody owns)."""
     clauses: list[str] = []
     params: list = []
+    if state == "unresolved":
+        clauses.append("a.state <> 'resolved'")
+    elif state:
+        if state not in ALERT_STATES:
+            raise ValueError(f"unknown alert state {state!r}")
+        clauses.append("a.state = ?")
+        params.append(state)
+    if owner is not None:
+        clauses.append("a.owner = ?")
+        params.append(owner)
     if rule_id is not None:
         clauses.append("a.rule_id = ?")
         params.append(rule_id)
@@ -1023,6 +1053,8 @@ async def get_monitoring_alerts(
     source: str = "",
     dedup_key: str = "",
     rule_id: int | None = None,
+    state: str = "",
+    owner: str | None = None,
 ) -> list[dict]:
     """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
@@ -1053,6 +1085,8 @@ async def get_monitoring_alerts(
             source,
             dedup_key=dedup_key,
             rule_id=rule_id,
+            state=state,
+            owner=owner,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1082,11 +1116,24 @@ async def count_monitoring_alerts(
     seen_until: datetime | None = None,
     source: str = "",
     rule_id: int | None = None,
+    state: str = "",
+    owner: str | None = None,
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
     where, params = _alerts_where(
-        host_id, acknowledged, severity, group_ids, search, metric, seen_since, seen_until, source, rule_id=rule_id
+        host_id,
+        acknowledged,
+        severity,
+        group_ids,
+        search,
+        metric,
+        seen_since,
+        seen_until,
+        source,
+        rule_id=rule_id,
+        state=state,
+        owner=owner,
     )
     db = await _dbcore.get_db(read_only=True)
     try:
@@ -1150,21 +1197,187 @@ async def get_monitoring_alert(alert_id: int) -> dict | None:
         await db.close()
 
 
+# The lifecycle states of an alert (``monitoring_alerts.state``, migration
+# 0205). ``acknowledged`` (the column) is 0 exactly when the state is open.
+ALERT_STATES: tuple[str, ...] = ("open", "acknowledged", "resolved")
+# The state filters of the alert list: a state, or ``unresolved`` (open or
+# acknowledged).
+ALERT_STATE_FILTERS: tuple[str, ...] = (*ALERT_STATES, "unresolved")
+# The longest an acknowledgement may be set to last before it runs out (30 days).
+MAX_ACK_EXPIRY_MINUTES = 30 * 24 * 60
+
+
+def _ack_expiry_sql(expires_minutes: int | None) -> tuple[str, tuple]:
+    """The ``ack_expires_at`` value of an acknowledgement that runs out after
+    ``expires_minutes`` (None or 0: never) and its parameters."""
+    minutes = int(expires_minutes or 0)
+    if minutes <= 0:
+        return "NULL", ()
+    return "datetime('now', '+' || ? || ' minutes')", (str(min(minutes, MAX_ACK_EXPIRY_MINUTES)),)
+
+
 async def acknowledge_monitoring_alert(
     alert_id: int,
     acknowledged_by: str,
-) -> None:
+    *,
+    expires_minutes: int | None = None,
+) -> bool:
+    """Acknowledge an open or acknowledged alert as ``acknowledged_by``
+    (acknowledging it again restarts its expiry); ``expires_minutes`` > 0:
+    the acknowledgement runs out after that long and the alert opens again
+    (``expire_alert_acknowledgements``). A resolved alert is left alone.
+    Returns whether the alert was acknowledged."""
+    expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
     try:
-        await db.execute(
-            """UPDATE monitoring_alerts
-               SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now')
-               WHERE id = ?""",
-            (acknowledged_by, alert_id),
+        cursor = await db.execute(
+            f"""UPDATE monitoring_alerts
+               SET acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
+                   acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}
+               WHERE id = ? AND state <> 'resolved'""",  # nosec B608 - a fixed expression
+            (acknowledged_by, *expiry_params, int(alert_id)),
         )
         await db.commit()
+        return bool(cursor.rowcount)
     finally:
         await db.close()
+
+
+async def resolve_alerts_by_operator(
+    alert_ids: list[int], resolved_by: str, *, host_ids: Iterable[int] | None = None
+) -> int:
+    """An operator resolves these open or acknowledged alerts: they are
+    resolved as ``resolved_by`` and cleared, so the next occurrence of the
+    condition is a new alert (and notice). An open alert counts as
+    acknowledged by them too. ``host_ids`` resolves only the alerts of those
+    hosts (object scope). No recovery notice: the source did not see the
+    condition clear. Returns how many were resolved."""
+    if not alert_ids:
+        return 0
+    scope_sql, scope_params = group_ids_condition("host_id", host_ids)
+    scope_sql = f" AND {scope_sql}" if scope_sql else ""
+    placeholders = ",".join("?" for _ in alert_ids)
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            f"""UPDATE monitoring_alerts
+                SET acknowledged_by = CASE WHEN acknowledged = 0 THEN ? ELSE acknowledged_by END,
+                    acknowledged_at = CASE WHEN acknowledged = 0 THEN datetime('now') ELSE acknowledged_at END,
+                    acknowledged = 1, state = 'resolved', ack_expires_at = NULL,
+                    resolved_at = datetime('now'), resolved_by = ?,
+                    cleared_at = COALESCE(cleared_at, datetime('now'))
+                WHERE id IN ({placeholders}) AND state <> 'resolved'{scope_sql}""",  # nosec B608 - placeholders only
+            (resolved_by, resolved_by, *[int(i) for i in alert_ids], *scope_params),
+        )
+        await db.commit()
+        return int(cursor.rowcount or 0)
+    finally:
+        await db.close()
+
+
+async def set_alert_owner(alert_id: int, owner: str) -> bool:
+    """Make ``owner`` (a username; '' for none) the alert's owner. Returns
+    whether the alert exists."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            "UPDATE monitoring_alerts SET owner = ? WHERE id = ?", (str(owner or "")[:150], int(alert_id))
+        )
+        await db.commit()
+        return bool(cursor.rowcount)
+    finally:
+        await db.close()
+
+
+# The longest note an operator may keep on an alert.
+MAX_ALERT_NOTE_LENGTH = 4000
+
+
+async def add_alert_note(alert_id: int, author: str, body: str) -> dict | None:
+    """Keep an operator's note on an alert; None when the alert is gone.
+    Returns the note (``id``, ``alert_id``, ``author``, ``body``,
+    ``created_at``)."""
+    db = await _dbcore.get_db()
+    try:
+        cursor = await db.execute(
+            """INSERT INTO monitoring_alert_notes (alert_id, author, body, created_at)
+               SELECT id, ?, ?, datetime('now') FROM monitoring_alerts WHERE id = ?
+               RETURNING id, alert_id, author, body, created_at""",
+            (str(author or "")[:150], str(body)[:MAX_ALERT_NOTE_LENGTH], int(alert_id)),
+        )
+        row = row_to_dict(await cursor.fetchone())
+        await db.commit()
+        return row or None
+    finally:
+        await db.close()
+
+
+async def list_alert_notes(alert_id: int, limit: int = 500) -> list[dict]:
+    """The notes kept on an alert, oldest first."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            """SELECT id, alert_id, author, body, created_at FROM monitoring_alert_notes
+               WHERE alert_id = ? ORDER BY id LIMIT ?""",
+            (int(alert_id), int(limit)),
+        )
+        return rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+
+
+async def expire_alert_acknowledgements() -> int:
+    """Open again the acknowledged alerts whose acknowledgement ran out
+    (``ack_expires_at`` passed): they need attention again, so escalation
+    and escalation policies take them up as open alerts. Of a key with an
+    alert already open (one open alert per key), the expired one is
+    resolved as ``auto-resolved (acknowledgement expired)`` instead, as is
+    every older expired alert of a key but its newest. Returns how many
+    alerts opened again."""
+    db = await _dbcore.get_db()
+    reopened = 0
+    try:
+        cursor = await db.execute(
+            """SELECT a.id, a.dedup_key,
+                      EXISTS (SELECT 1 FROM monitoring_alerts o
+                              WHERE o.dedup_key = a.dedup_key AND o.acknowledged = 0) AS key_open
+               FROM monitoring_alerts a
+               WHERE a.state = 'acknowledged' AND a.ack_expires_at IS NOT NULL
+                 AND a.ack_expires_at <= datetime('now')
+               ORDER BY a.id DESC"""
+        )
+        rows = rows_to_list(await cursor.fetchall())
+        seen: set[str] = set()
+        for row in rows:
+            key = str(row.get("dedup_key") or "")
+            if row.get("key_open") or key in seen:
+                await db.execute(
+                    """UPDATE monitoring_alerts
+                       SET state = 'resolved', ack_expires_at = NULL, resolved_at = datetime('now'),
+                           resolved_by = ?, cleared_at = COALESCE(cleared_at, datetime('now'))
+                       WHERE id = ? AND state = 'acknowledged'""",
+                    (ACK_EXPIRED_RESOLVED_BY, int(row["id"])),
+                )
+                continue
+            seen.add(key)
+            cursor = await db.execute(
+                """UPDATE monitoring_alerts
+                   SET acknowledged = 0, state = 'open', acknowledged_by = '', acknowledged_at = NULL,
+                       ack_expires_at = NULL
+                   WHERE id = ? AND state = 'acknowledged'""",
+                (int(row["id"]),),
+            )
+            reopened += int(cursor.rowcount or 0)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        if _is_unique_violation(exc):
+            # Another server opened the key meanwhile: the next pass resolves it.
+            return 0
+        raise
+    finally:
+        await db.close()
+    return reopened
 
 
 async def resolve_monitoring_alerts(
@@ -1221,20 +1434,25 @@ async def _resolve_alerts_where(
         cursor = await db.execute(
             f"""UPDATE monitoring_alerts
                 SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now'),
-                    cleared_at = datetime('now')
+                    cleared_at = datetime('now'), state = 'resolved', ack_expires_at = NULL,
+                    resolved_at = datetime('now'), resolved_by = ?
                 WHERE {where} AND acknowledged = 0
                 RETURNING id, host_id, rule_id, alert_type, metric, message, severity, value,
                           threshold, dedup_key, subject_kind, subject_ref, subject_name,
                           (SELECT h.hostname FROM hosts h WHERE h.id = monitoring_alerts.host_id) AS hostname,
                           (SELECT r.channel_ids FROM alert_rules r WHERE r.id = monitoring_alerts.rule_id)
                               AS channel_ids""",  # nosec B608 - fixed clauses, placeholders only
-            (resolved_by, *params),
+            (resolved_by, resolved_by, *params),
         )
         closed = rows_to_list(await cursor.fetchall())
+        # The acknowledged ones: their condition cleared, so they are resolved.
         await db.execute(
-            f"""UPDATE monitoring_alerts SET cleared_at = datetime('now')
+            f"""UPDATE monitoring_alerts
+                SET cleared_at = datetime('now'), state = 'resolved', ack_expires_at = NULL,
+                    resolved_at = COALESCE(resolved_at, datetime('now')),
+                    resolved_by = CASE WHEN resolved_by = '' THEN ? ELSE resolved_by END
                 WHERE {held} AND acknowledged = 1 AND cleared_at IS NULL""",  # nosec B608 - as above
-            params,
+            (resolved_by, *params),
         )
         await db.commit()
     finally:
@@ -2186,22 +2404,29 @@ async def send_alert_notice(alert_id: int, channel_ids: list[str], extra: dict) 
 
 
 async def bulk_acknowledge_alerts(
-    alert_ids: list[int], acknowledged_by: str, *, host_ids: Iterable[int] | None = None
+    alert_ids: list[int],
+    acknowledged_by: str,
+    *,
+    host_ids: Iterable[int] | None = None,
+    expires_minutes: int | None = None,
 ) -> int:
-    """Acknowledge multiple alerts at once. Returns count updated.
-    ``host_ids`` acknowledges only the alerts of those hosts (object scope)."""
+    """Acknowledge multiple open alerts at once. Returns count updated.
+    ``host_ids`` acknowledges only the alerts of those hosts (object scope);
+    ``expires_minutes`` as ``acknowledge_monitoring_alert``."""
     if not alert_ids:
         return 0
     scope_sql, scope_params = group_ids_condition("host_id", host_ids)
     scope_sql = f" AND {scope_sql}" if scope_sql else ""
+    expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
     try:
         placeholders = ",".join("?" for _ in alert_ids)
         cursor = await db.execute(
             f"""UPDATE monitoring_alerts
-                SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now')
+                SET acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
+                    acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}
                 WHERE id IN ({placeholders}) AND acknowledged = 0{scope_sql}""",
-            (acknowledged_by, *alert_ids, *scope_params),
+            (acknowledged_by, *expiry_params, *alert_ids, *scope_params),
         )
         await db.commit()
         return cursor.rowcount
@@ -2219,25 +2444,30 @@ async def acknowledge_matching_alerts(
     source: str = "",
     group_ids: Iterable[int] | None = None,
     rule_id: int | None = None,
+    owner: str | None = None,
+    expires_minutes: int | None = None,
 ) -> int:
     """Acknowledge every unacknowledged alert ``get_monitoring_alerts``
     lists with these filters, on every page (``_alerts_where``, so the list,
     its count and this update agree on what matches); ``group_ids`` keeps
-    the alerts of hosts in those inventory groups (object scope). Returns
-    how many were acknowledged."""
+    the alerts of hosts in those inventory groups (object scope);
+    ``expires_minutes`` as ``acknowledge_monitoring_alert``. Returns how
+    many were acknowledged."""
     where, params = _alerts_where(
-        host_id, False, severity, group_ids, search, metric, None, None, source, rule_id=rule_id
+        host_id, False, severity, group_ids, search, metric, None, None, source, rule_id=rule_id, owner=owner
     )
+    expiry_sql, expiry_params = _ack_expiry_sql(expires_minutes)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
             f"""UPDATE monitoring_alerts
-                SET acknowledged = 1, acknowledged_by = ?, acknowledged_at = datetime('now')
+                SET acknowledged = 1, state = 'acknowledged', acknowledged_by = ?,
+                    acknowledged_at = datetime('now'), ack_expires_at = {expiry_sql}
                 WHERE acknowledged = 0 AND id IN (
                     SELECT a.id FROM monitoring_alerts a
                     LEFT JOIN hosts h ON h.id = a.host_id
                     WHERE {where})""",  # nosec B608 - fixed clauses, placeholders only
-            (acknowledged_by, *params),
+            (acknowledged_by, *expiry_params, *params),
         )
         await db.commit()
         return cursor.rowcount

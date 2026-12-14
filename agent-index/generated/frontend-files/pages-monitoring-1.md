@@ -2,7 +2,7 @@
 
 # Frontend files: pages-monitoring
 
-Monitoring, dashboard, reports and graph pages (part 1 of 2). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
+Monitoring, dashboard, reports and graph pages (part 1 of 3). One line per source file under `netcontrol/static/frontend/src/` (its leading comment, else the first documented export, else its exports). Tests are in `test-files/`.
 
 ## netcontrol/static/frontend/src/pages/Dashboard/
 
@@ -38,7 +38,7 @@ Monitoring, dashboard, reports and graph pages (part 1 of 2). One line per sourc
 - `criticalIssues.ts`: What the Dashboard's Needs attention card lists, and the monitoring rows of it that Monitoring > Alerts shows as Right now (monitoringIssue…
 - `dashboardLinks.ts`: exports DEVICES_FILTER_PARAM, DEVICES_GROUP_PARAM, BACKUP_STATE_PARAM, DeviceHealthFilter, DEVICE_HEALTH_FILTERS, deviceHealthFilterOf, countDeviceHealthFilters, parseDeviceHealthFilter, BACKUP_STATES, parseBackupState (+10)
 - `deviceReason.ts`: Why a Dashboard device row is listed (monitoring-ux rule 2), one plain line: the server's top reason (`health.top_reason`, written by lib/h…
-- `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+26)
+- `helpers.ts`: exports ISSUE_ANCHORS, UNGROUPED_GROUP_KEY, deviceGroupKey, DeviceGroupMembers, groupDevices, HealthStatus, HEALTH_COLORS, HEALTH_LABELS, CRITICAL_DOWN_LABEL, PANEL_BODY_HEIGHT (+29)
 - `integrationCards.ts`: The Dashboard's Integrations section: one card per connected source with its collection health and the state of what it collects (the `by_s…
 - `openAlerts.ts`: The open alerts the Dashboard shows, after the user acknowledged some of them here.
 - `setupGuide.ts`: First-run guidance for the Dashboard: the setup checklist (which steps this user sees and which are done) and which panels are left out bec…

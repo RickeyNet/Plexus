@@ -17,15 +17,18 @@ or the corresponding API endpoint without a restart.
 | Flow summaries (no longer written; older rows drain) | 30 days | `Settings > NetFlow > Summary retention (days)` / `summary_retention_days` |
 | Config backups                   | 90 days           | `Settings > Config Backup`                                    |
 | Monitoring poll history          | 30 days           | `Settings > Monitoring`. A poll's interface, VPN and route details are stored only on the newest poll and where they changed (`docs/monitoring.md`, "Rules worth knowing") |
-| Monitoring alerts                | 90 days           | `Settings > Monitoring`                                       |
+| Monitoring alerts                | 90 days           | `Settings > Monitoring`. Resolved alerts are aged by when they closed; open and held ones are kept. An alert's notes, notices and escalation steps are removed with it |
 | Interface error/discard events   | 90 days           | `Settings > Monitoring`                                       |
-| Interface time-series counters   | 35 days           | Fixed; a few days longer than a 31-day billing period (`docs/reports.md`, "How the figures are computed") |
+| Interface time-series counters (`interface_ts`) and their 30-minute rollups | 35 days | `Settings > Monitoring > Interface history > Per-poll samples (days)` (`interface_detail_retention_days`, 7 to 365); the default is a few days longer than a 31-day billing period (`docs/reports.md`, "How the figures are computed"). Day partitions past it are dropped whole |
+| Interface hourly history (`interface_ts_tiers`, tier `hourly`) | 60 days | `Settings > Monitoring > Interface history > Hourly history (days)` (`interface_hourly_retention_days`, 7 to 1095). Average, peak and 95th percentile per interface and hour; deleted with their host |
+| Interface daily history (`interface_ts_tiers`, tier `daily`) | 400 days | `Settings > Monitoring > Interface history > Daily history (days)` (`interface_daily_retention_days`, 30 to 3650). As the hourly history, per UTC day |
 | SLA / latency probe metrics      | 90 days           | `Settings > Monitoring`                                       |
 | Route snapshots                  | 30 days           | `Settings > Monitoring`                                       |
 | Route changes (`route_changes`)  | 30 days           | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per prefix added, withdrawn or changed between two route table reads of a host (VRF, prefix, protocol, next hops, distance and metric before and after; at most 5000 per read); deleted with their host. The current table is the host's newest route snapshot. Watched prefixes (`route_watches`) stay until removed and go with their host or group. See `docs/monitoring.md#route-table-monitoring` |
 | DHCP pool samples (`dhcp_pool_samples`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per read of a pool: its size and used addresses; deleted with their pool. The pool's current state (`dhcp_pools`) stays while its source reports it and goes with its inventory host or IPAM DHCP server. See `docs/monitoring.md#dhcp-pool-utilization` |
 | Wireless AP samples (`wireless_ap_samples`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per read of an access point: its client count and radios (band, channel, utilization, clients). The AP's state changes (`wireless_ap_transitions`, its uptime and outages) are kept for `sla_retention_days` (400 days), and an AP no read has listed for `retention_days` (`wireless_aps`) is deleted with its history; all go with their controller host. See `docs/monitoring.md#wireless-access-points` |
 | QoS class reads (`qos_snapshots`) | The newest read only | None. One row per host: its QoS classes with their rates at the last read (no history: the per-class history is metric samples and rollups, kept like every sample); replaced at each read, deleted when the host has no service policy, QoS monitoring is switched off, or the host is deleted. See `docs/monitoring.md#qos-policy-monitoring` |
+| Monitoring sweeps (`poll_sweeps`) | 30 days | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per sweep: its duration and host counts (due, polled, failed, backed off, late, remote). Each background loop's last pass (`loop_heartbeats`, one row per loop) is overwritten, never aged. See `docs/monitoring.md#system-health-is-plexus-itself-keeping-up` |
 | Path test runs (`path_test_runs`) | 30 days          | `Settings > Monitoring` (`retention_days`); pruned by the monitoring retention pass. One row per run with its hops (addresses, round trip times, loss, the inventory host of each address); deleted with their test. A test's settings, status and newest hops stay until it is deleted. See `docs/path-tests.md#retention` |
 | Certificate replacements (`tls_certificate_changes`) | 400 days, at most 10 per certificate | `Settings > Monitoring` (`sla_retention_days`); pruned by the monitoring retention pass, and the oldest beyond 10 of a certificate when a new replacement is recorded. Old and new fingerprint, end date and issuer of a certificate replaced on a port; deleted with their certificate. See `docs/certificate-monitoring.md#retention` |
 | Certificates no longer served (`tls_certificates`, status `missing`) | 30 days after last seen | Fixed; pruned by the monitoring retention pass. The certificate inventory itself is current state (one row per checked port and per manual entry, public certificate fields only, never a key) and goes with its inventory host |
@@ -115,7 +118,8 @@ fast to range-scan:
 
 - **`metric_samples`** (every poll's metric values, kept **48 hours**) and
   **`interface_ts`** (per-poll interface counters and rates, kept
-  **35 days**) store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
+  **35 days** by default, the `interface_detail_retention_days` setting)
+  store `sampled_at` as `TIMESTAMPTZ` (8 bytes in the row and
   in each of their time indexes, instead of about 29 as text). The
   application reads and writes it as the same UTC text as before
   (`2026-01-02 03:04:05.123456+00`).
@@ -133,6 +137,18 @@ migration 0177".
 Retention deletes on these tables run in chunks through the time index
 (`idx_metric_samples_sampled_at`, `idx_interface_ts_sampled_at`,
 `idx_flow_received`).
+
+**`interface_ts` is partitioned by day** (migration 0200): one partition
+per UTC day (`interface_ts_pYYYYMMDD`), created from the first day of the
+retention to three days ahead, and `interface_ts_default` for a row no day
+partition holds. Its key is `(id, sampled_at)`. Retention drops each day
+partition that ended before the cutoff; only the day that holds the cutoff
+and the default partition are deleted row by row. Creating or dropping a
+partition waits at most two seconds for the table lock and is retried on
+the next pass otherwise. The upgrade to migration 0200 swaps the table the
+way migration 0144 did (below): the old one is renamed
+`interface_ts_pre0144` and its rows move into the partitioned table in the
+background, so the startup takes moments whatever the table size.
 
 **Upgrading from a release before migration 0144.** The migration does not
 rewrite the tables at startup: it renames each one to `<table>_pre0144`
@@ -173,6 +189,17 @@ background, newest first, in two-hour steps for up to ten seconds a minute
 restart and does not roll up a bucket older than the 0144 swap while that
 history is still moving.
 
+**Interface tiers.** `interface_ts_tiers` (migration 0200) holds one row
+per tier (`hourly`, `daily`), host, interface and bucket: the sample count
+and, for the in rate, the out rate and utilization, the count of samples
+that had it, its average, maximum and 95th percentile
+(`percentile_cont(0.95)` of the samples). `interface_ts_tier_coverage`
+records how far each tier is written. The metrics engine writes a bucket
+about five minutes after it closes, from the raw samples; after an upgrade
+it starts at the oldest kept samples once the history move has finished and
+works forward for up to ten seconds a minute. Each tier is pruned in the
+metrics retention pass by its setting; deleting a host deletes its rows.
+
 ## Cloud visibility data
 
 Cloud flow-log pulls (AWS CloudWatch Logs, Azure NSG blobs, GCP Cloud
@@ -204,7 +231,11 @@ Minimum retention: **30 days**. The Settings UI clamps anything lower to
 
 These follow the same shape: a background cleanup task runs periodically
 and deletes rows older than the retention window. Defaults are listed in
-the table above. All are tunable from the Settings UI under the relevant
+the table above. The monitoring retention pass is its own background job
+(`monitoring_retention`, apart from the poll sweep): five minutes after
+start, then every `retention_interval_seconds` (an hour), one app process
+per interval when several share the database; each table is pruned on its
+own, so one failed delete does not stop the others. All are tunable from the Settings UI under the relevant
 section (Monitoring, Config Backup, etc.).
 
 ## Encryption-at-rest considerations
