@@ -67,6 +67,7 @@ import {
   type AlertsAck,
 } from './helpers';
 import { AlertSourceEntriesPanel } from './AlertSourceEntriesPanel';
+import { incidentLink } from './incidents';
 import { DeviceLink } from '@/components/DeviceLink';
 
 export function AlertsTab() {
@@ -498,6 +499,12 @@ function AlertRow({
           </Link>
         </div>
         <div style={{ display: 'flex', gap: '0.4rem', alignItems: 'center' }}>
+          {/* Grouped with the other alerts of its event (netcontrol/incidents.py). */}
+          {alert.incident_id != null && (
+            <Link className="btn btn-sm btn-ghost" to={incidentLink(alert.incident_id)} title="The incident it is part of">
+              Incident {alert.incident_id}
+            </Link>
+          )}
           <Link className="btn btn-sm btn-ghost" to={alertDetailLink(alert.id)}>
             Details
           </Link>

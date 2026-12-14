@@ -125,7 +125,9 @@ export function alertTimeline(
         ? 'Escalation notice'
         : n.event === 'policy_step'
           ? 'Escalation step notice'
-          : 'Notice';
+          : n.event === 'incident'
+            ? 'Incident notice'
+            : 'Notice';
     if (n.ok) {
       push(n.sent_at, resolved ? 'recovery' : 'notified', `${notice === 'Notice' ? 'Notified' : `${notice} sent`} on ${channelText(n)}`);
     } else if (n.attempts === 0) {

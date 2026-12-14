@@ -28,6 +28,7 @@ import { clearPollProgress } from '@/pages/Monitoring/pollNowStore';
 // live in pageLoaders so the sidebar can prefetch the exact same chunk on
 // hover; here we just reshape each named export into { default } for lazy().
 const AlertDetail = lazy(() => pageLoaders.alertDetail().then(m => ({ default: m.AlertDetail })));
+const IncidentDetail = lazy(() => pageLoaders.incidentDetail().then(m => ({ default: m.IncidentDetail })));
 const Compliance = lazy(() => pageLoaders.compliance().then(m => ({ default: m.Compliance })));
 const Configuration = lazy(() => pageLoaders.configuration().then(m => ({ default: m.Configuration })));
 const CustomDashboards = lazy(() => pageLoaders.customDashboards().then(m => ({ default: m.CustomDashboards })));
@@ -264,6 +265,8 @@ export function App() {
           <Route path="/monitoring/:tab?/:sub?" element={<Monitoring />} />
           {/* One alert's detail page; its static prefix outranks /monitoring/:tab?/:sub?. */}
           <Route path="/monitoring/alerts/:alertId" element={<AlertDetail />} />
+          {/* One incident's page (alerts of one event grouped); also outranks /monitoring/:tab?/:sub?. */}
+          <Route path="/monitoring/incidents/:incidentId" element={<IncidentDetail />} />
           {/* Route Churn is now a filter on the Alerts tab. */}
           <Route path="/monitoring/routes" element={<Navigate to="/monitoring/alerts" replace />} />
           {/* Configuration tabs that moved under Configure. Rules is

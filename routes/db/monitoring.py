@@ -45,6 +45,7 @@ _LATEST_ROUTE_SNAPSHOT_JOIN = latest_row_lateral("route_snapshots", "host_id = h
 __all__ = [
     "set_alert_created_hook",
     "set_alert_resolved_hook",
+    "set_alert_grouping_hook",
     "ALERT_SUBJECT_KINDS",
     "create_monitoring_poll",
     "get_latest_monitoring_polls",
@@ -164,6 +165,24 @@ _alert_resolved_hook = None  # type: ignore[var-annotated]
 # read by whoever reads the service (``_alert_scope_condition``); every
 # other alert with no host by unrestricted callers only.
 ALERT_SUBJECT_KINDS: tuple[str, ...] = ("probe", "path_test", "vendor_alert", "system", "service", "entity")
+
+
+# The incident grouping (``netcontrol.incidents.group_new_alert``), registered
+# at app startup: called with each NEW alert's event and the down host it is
+# behind or about (``root_host_id``, or None), before the alert's own notice.
+# It returns None, or ``{"quiet": bool, "notice": dict | None}``: ``notice``
+# is the new incident's notice, sent through the alert-created hook, and
+# ``quiet`` drops the alert's own notice (it joined an incident whose notice
+# went out). Never raises into the caller.
+_alert_grouping_hook = None  # type: ignore[var-annotated]
+
+
+def set_alert_grouping_hook(hook) -> None:
+    """Register a coroutine fn(alert: dict, root_host_id: int | None) ->
+    dict | None called after a NEW monitoring alert is created (notified or
+    not). Pass ``None`` to clear."""
+    global _alert_grouping_hook
+    _alert_grouping_hook = hook
 
 
 def set_alert_resolved_hook(hook) -> None:
@@ -739,8 +758,13 @@ async def create_monitoring_alert(
     subject_kind: str = "",
     subject_ref: str = "",
     subject_name: str = "",
+    root_host_id: int | None = None,
 ) -> int:
     """Create or deduplicate a monitoring alert.
+
+    ``root_host_id``: the down host the alert is behind or about (the root
+    cause of a host down, ``netcontrol.host_reachability``), for its
+    incident (``set_alert_grouping_hook``); None: none known.
 
     ``subject_kind`` (one of ``ALERT_SUBJECT_KINDS``), ``subject_ref`` and
     ``subject_name``: what the alert is about when that is not (only) an
@@ -844,8 +868,10 @@ async def create_monitoring_alert(
 
     # Fan the new alert out to notification channels (best-effort). Done after
     # the row is committed and the connection closed so a slow/wedged channel
-    # cannot hold a DB handle. Only fires for genuinely new alerts.
-    if notify and _alert_created_hook is not None:
+    # cannot hold a DB handle. Only fires for genuinely new alerts. The
+    # incident grouping runs first: a new incident sends its own notice, and
+    # an alert that joins one whose notice went out sends none.
+    if (notify and _alert_created_hook is not None) or _alert_grouping_hook is not None:
         alert_event = {
             "alert_id": new_id,
             "host_id": host_id,
@@ -865,6 +891,16 @@ async def create_monitoring_alert(
             "channel_ids": channel_ids,
             "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         }
+        grouped = None
+        if _alert_grouping_hook is not None:
+            try:
+                grouped = await _alert_grouping_hook(dict(alert_event), root_host_id)
+            except Exception as exc:  # noqa: BLE001 - grouping must never break alert ingestion
+                _LOGGER.warning("Incident grouping failed for alert %s: %s", new_id, type(exc).__name__)
+        if grouped and grouped.get("notice"):
+            await _fire_notice(int(new_id), grouped["notice"])
+        if not notify or _alert_created_hook is None or (grouped and grouped.get("quiet")):
+            return new_id
         try:
             await _alert_created_hook(alert_event)
         except Exception as exc:
@@ -947,6 +983,7 @@ def _alerts_where(
     rule_id: int | None = None,
     state: str = "",
     owner: str | None = None,
+    incident_id: int | None = None,
 ) -> tuple[str, list]:
     """The WHERE of the alert list and of its count, built once so the
     object scope (``group_ids``) and every filter narrow both alike.
@@ -974,9 +1011,13 @@ def _alerts_where(
 
     ``state`` keeps the alerts in that lifecycle state (``ALERT_STATES``),
     or ``unresolved`` those open or acknowledged; ``owner`` those that user
-    owns ('' : the alerts nobody owns)."""
+    owns ('' : the alerts nobody owns); ``incident_id`` those grouped into
+    that incident (``routes.db.incidents``)."""
     clauses: list[str] = []
     params: list = []
+    if incident_id is not None:
+        clauses.append("a.incident_id = ?")
+        params.append(int(incident_id))
     if state == "unresolved":
         clauses.append("a.state <> 'resolved'")
     elif state:
@@ -1055,6 +1096,7 @@ async def get_monitoring_alerts(
     rule_id: int | None = None,
     state: str = "",
     owner: str | None = None,
+    incident_id: int | None = None,
 ) -> list[dict]:
     """Alerts, newest first; ``group_ids`` keeps the alerts of hosts in
     those inventory groups (object scope), ``metric`` the alerts of that
@@ -1087,6 +1129,7 @@ async def get_monitoring_alerts(
             rule_id=rule_id,
             state=state,
             owner=owner,
+            incident_id=incident_id,
         )
         page_sql = _limit_offset(limit, offset, params)
         cursor = await db.execute(
@@ -1118,6 +1161,7 @@ async def count_monitoring_alerts(
     rule_id: int | None = None,
     state: str = "",
     owner: str | None = None,
+    incident_id: int | None = None,
 ) -> int:
     """How many alerts ``get_monitoring_alerts`` returns with the same
     filters and no limit."""
@@ -1134,6 +1178,7 @@ async def count_monitoring_alerts(
         rule_id=rule_id,
         state=state,
         owner=owner,
+        incident_id=incident_id,
     )
     db = await _dbcore.get_db(read_only=True)
     try:

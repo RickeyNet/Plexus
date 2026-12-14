@@ -53,6 +53,7 @@ import {
   resolvedByText,
 } from './helpers';
 import { RouteSnapshotsModal } from './RouteSnapshotsModal';
+import { incidentCounts, incidentLink } from './incidents';
 import { WhatToCheck } from './WhatToCheck';
 import { CreateSuppressionModal } from './SuppressionsTab';
 import { DeviceLink } from '@/components/DeviceLink';
@@ -188,6 +189,13 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
         <p style={{ margin: 'var(--space-2) 0 0', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
           {alert.message || 'No message.'}
         </p>
+        {detail.incident && (
+          <p style={{ margin: 'var(--space-2) 0 0' }}>
+            Part of incident{' '}
+            <Link to={incidentLink(detail.incident.id)}>{detail.incident.title || `Incident ${detail.incident.id}`}</Link>
+            <span className="text-muted"> ({incidentCounts(detail.incident)})</span>
+          </p>
+        )}
       </section>
 
       <AlertLifecyclePanel detail={detail} canWrite={canWrite} username={authStatus?.username ?? ''} />

@@ -83,9 +83,10 @@ not inventory devices).
 | URL | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
 | /monitoring | DevicesTab.tsx, devicesList.ts | device card, strip tiles | card, name: device page; alert count: Alerts `?host=`; count tiles: filtered list or Alerts | state badge, top reason line, `?problems=1` | - | - |
-| /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx | controller, access point | controller: filters APs, name: device page; AP: detail `?ap=<id>` | state badge, `apReasons` | - | - |
+| /monitoring/devices/wireless | WirelessTab.tsx, AccessPointTable.tsx, AccessPointHistoryModal.tsx | controller, access point | controller: filter; name: device; AP: `?ap=<id>` | state badge, `apReasons` | - | - |
 | /monitoring/devices/certificates | CertificatesTab.tsx, CertificateTable.tsx, CertificateDetailModal.tsx | certificate | device name: device page; row: detail `?cert=<key>` | days-left badge, `certificateReasons` | - | - |
 | /monitoring/alerts | AlertsTab.tsx | alert | subject (and its probe, `alertCheckLink`), metric, rule | badges, reason line | - | - |
+| /monitoring/incidents/<id> | IncidentDetail.tsx, IncidentsPanel.tsx | incident, alert | title, device, metric | reason line | - | - |
 | /monitoring/alerts?source= | AlertSourceEntriesPanel.tsx, AlertFeedPanel.tsx, CatoCheckPanel.tsx | feed entry, finding | device | how alerted | finding not linked | MP-02 |
 | /monitoring/configure?kind=feed | AlertFeedsTab.tsx | feed, check | Poll, Run | status | - | - |
 | /monitoring/events | EventsTab.tsx, EventDetailModal.tsx, EventParts.tsx | event | sender, alert; row: `?event=` | severity, rule | - | - |
@@ -106,10 +107,10 @@ not inventory devices).
 
 | Tab | File | Row | Click | Reason today | Gap | MC |
 |-----|------|-----|-------|--------------|-----|----|
-| above tabs | DeviceDetail.tsx, DeviceInfoBar.tsx, DeviceHealthHeader.tsx | the device, each open reason | tab: `/devices/<id>/<tab>`; Back: the page it came from; a reason: its alert, interface, certificate, SLA, probe or service (`reasonLink`); the open alert count: Alerts filtered to the device | health header on every tab: state badge, one reason line each (`lib/healthReason.ts`), What to check, suppression and maintenance in force, "Nothing open" | - | - |
+| above tabs | DeviceDetail.tsx, DeviceInfoBar.tsx, DeviceHealthHeader.tsx | the device, each open reason | tab: `/devices/<id>/<tab>`; Back; a reason: its alert, interface, certificate, SLA, probe or service (`reasonLink`); alert count: Alerts `?host=` | health header: state badge, reason lines (`lib/healthReason.ts`), What to check, suppression / maintenance, "Nothing open" | - | - |
 | above tabs | HostDependencies.tsx | parent device | device page (`DeviceLink`) | - | - | - |
 | above tabs | UpsStatusCard.tsx, SynologyStatusCard.tsx | vendor state | nothing | state badges; a fault is a `vendor` reason in the header | - | - |
-| Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors and QoS by interface, error events): its row detail `?if=<name>`; class: history; Close: the tab | status badges; error counts, "N dropping", error event severity and root cause | - | - |
+| Interfaces | InterfaceTab.tsx, InterfaceDetail.tsx, ErrorTrendingTab.tsx (ErrorsQosSummary, InterfaceErrors), QosTab.tsx (InterfaceQos), IpsecPeersSection.tsx, BgpIntentSection.tsx | interface, error event, QoS class, peer, intent | interface name (tables, Errors, QoS, error events): row detail `?if=<name>`; class: history | status badges; error counts, "N dropping", error event severity, root cause | - | - |
 | Routes | RoutesTab.tsx | route, change | nothing | change badges | - | - |
 | Timeline | TimelineTab.tsx (merge: timeline.ts), AlertCorrelationModal.tsx | alert, syslog message, change, up / down change | alert: its alert page, Correlate: modal; interface up / down: its row detail; Kind filter `?kind=` | severity or state badge, alert metric and state, changed fields and user | - | - |
 | Hardware | HardwareTab.tsx, DeviceCertificates.tsx (`#certificates`) | component, certificate | certificate: detail `?cert=<key>` | state badges, certificate reason line | a certificate reason (`reasonLink`) opens `hardware#certificates`, not `?cert=` | MP-02 |

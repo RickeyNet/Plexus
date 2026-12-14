@@ -50,6 +50,7 @@
 - `health_memory.py`: The polled health checks' per-host memory: storage only (what is remembered and when it is written is ``netcontrol.health_memory``).
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
 - `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``).
+- `incidents.py`: Monitoring incidents: the alerts of one event grouped into one incident.
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
 - `interface_history.py`: Interface history: the day partitions of ``interface_ts`` and the hourly and daily tiers.
 - `inventory.py`: Inventory persistence helpers.

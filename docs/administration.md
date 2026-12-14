@@ -628,6 +628,9 @@ accepts 60.
 threshold (%)** and **Memory threshold (%)** (default 90; 1 to 100),
 **Cooldown (min)** (default 15; 1 to 1440), **Escalate after (min)**
 (default 30; 5 to 1440) and **Escalation check (s)** (default 60; 30 to 3600).
+**Group alerts into incidents** (on by default) and **Incident window (min)**
+(default 10; 1 to 240) group the alerts of one event into one
+[incident](monitoring.md#incidents) with one notice.
 **SSH read interval (s)** (`cli_poll_interval_seconds`, default 900; saved no
 lower than **Interval (s)**, up to 86400) is how often the SSH part of the
 poll runs, and **Full route table interval (s)**
@@ -658,8 +661,13 @@ the receiver shows **Stopped**.
 
 Each receiver shows **Running on UDP** with its port, or **Stopped**, and since it
 last started: **Received** messages, **Last message** and **Unreadable**
-messages (ones that could not be parsed). Below them is the number of events
-dropped since Plexus started because the write buffer was full.
+messages (ones that could not be parsed). Below them are the traps and the
+syslog messages dropped since Plexus started because their write buffer was
+full. Traps and syslog have a buffer each (10,000 events), so a syslog flood
+never drops a trap; `GET /api/admin/metrics/receivers/config` gives
+`trap_events_dropped`, `syslog_events_dropped`, `trap_events_pending` and
+`syslog_events_pending` (`events_dropped` and `events_pending` are their
+sums).
 
 Four switches set what a received syslog message or trap does:
 
@@ -798,7 +806,10 @@ in the flow
 collector's `GET /api/flows/status` and `/api/admin/flows/config`. The
 **Dropped since Plexus started** table of the **Listener Sources** tab shows
 them per listener (refreshed every 15 seconds), with a count above zero
-marked, and the number of source addresses the rate limit tracks. Drops are
+marked, and the number of source addresses the rate limit tracks. Each
+listener tracks one per inventory address plus 4,096 others
+(`max_tracked_sources`), so a large fleet never loses a host's rate limit
+to a flood of other sources; the least recently seen others go first. Drops are
 logged at warning level at most once a minute per listener, with the count
 since the last line.
 

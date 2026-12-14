@@ -221,6 +221,15 @@ def device_op_semaphore() -> asyncio.Semaphore:
 # The values of the interface_down_alert_scope setting (see below).
 INTERFACE_DOWN_ALERT_SCOPES: tuple[str, ...] = ("all", "critical")
 
+# Interface history tiers (netcontrol/interface_history.py): the per-poll
+# samples (detail; outlast the longest billing period, 31 days, by a few
+# days), their hourly and their daily rollups, each with a 95th percentile.
+# Raising one costs disk: see docs/monitoring.md.
+INTERFACE_RETENTION_DEFAULTS: dict[str, int] = {
+    "interface_detail_retention_days": 35,
+    "interface_hourly_retention_days": 60,
+    "interface_daily_retention_days": 400,
+}
 MONITORING_DEFAULTS = {
     # On from a new install: with nothing else set up a poll is one ping of
     # each inventory host (SNMP needs a profile, SSH a service credential).
@@ -269,13 +278,27 @@ MONITORING_DEFAULTS = {
     "escalation_after_minutes": 30,
     "escalation_check_interval": 60,
     "default_cooldown_minutes": 15,
+    # One incident for one event (netcontrol/incidents.py): the alerts of a
+    # down root cause and of the hosts behind it, and the alerts of one site
+    # raised within incident_window_minutes (1 to 240) of each other, are
+    # grouped into one incident with one notice.
+    "incidents_enabled": True,
+    "incident_window_minutes": 10,
     # A host is reported down (the host_down / host_unreachable alerts) once
     # this many of its last polls in a row failed.
     "host_down_after_polls": 2,
+    # A host the central server polls whose newest stored poll is older
+    # than this many of its own poll intervals raises one not_polled alert
+    # (netcontrol/poll_staleness.py); 2 to 50.
+    "not_polled_after_intervals": 3,
     # A remote poller (netcontrol/remote_pollers.py) with hosts that has not
     # checked in for this many global poll intervals (at least 5 minutes)
     # raises a poller_offline alert.
     "poller_offline_after_intervals": 3,
+    # The poll loop of this server (netcontrol/poller_health.py) that has not
+    # finished a scheduled sweep in this many poll intervals raises one
+    # poller_behind alert (a monitoring alert about Plexus itself); 2 to 20.
+    "poll_behind_after_intervals": 3,
     # The built-in per-host interface_down alert (a count of the down
     # interfaces): "all" raises it for any down interface, "critical" does
     # not raise it (each critical interface raises its own alert). The
@@ -341,6 +364,9 @@ MONITORING_DEFAULTS = {
     # thread-pool worker for its blocking SSH session, so the IO executor is
     # sized to match this at startup (see netcontrol/app.py).
     "poll_concurrency": 16,
+    # The ceiling of one device's poll (ping, SNMP and the SSH part): past it
+    # the poll is stored as failed and its concurrency slot is freed.
+    "per_host_timeout_seconds": 90,
     # Retention cleanup (DELETE of aged polls/alerts/snapshots) is a full-table
     # scan; run it at most this often rather than every poll cycle.
     "retention_interval_seconds": 3600,
@@ -349,9 +375,22 @@ MONITORING_DEFAULTS = {
     # rollups are kept (longer than the 365-day SLA window the API accepts).
     "sla_rollup_interval_seconds": 3600,
     "sla_retention_days": 400,
+    **INTERFACE_RETENTION_DEFAULTS,
+}
+# Bounds of the interface history settings: name -> (lowest, highest) days.
+INTERFACE_RETENTION_BOUNDS = {
+    "interface_detail_retention_days": (7, 365),
+    "interface_hourly_retention_days": (7, 1095),
+    "interface_daily_retention_days": (30, 3650),
 }
 MONITORING_MIN_INTERVAL = 60
 MONITORING_MAX_INTERVAL = 86400
+# Bounds of the poll fan-out and of one device's poll (also a remote
+# poller's: netcontrol.remote_poller_protocol).
+POLL_CONCURRENCY_MIN = 1
+POLL_CONCURRENCY_MAX = 256
+PER_HOST_TIMEOUT_MIN = 5
+PER_HOST_TIMEOUT_MAX = 3600
 
 
 # ── Cisco FDM (Firepower Device Manager) REST-API polling ───────────────────
@@ -1748,11 +1787,29 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["default_cooldown_minutes"] = max(
             0, min(1440, int(data.get("default_cooldown_minutes", cfg["default_cooldown_minutes"])))
         )
+        cfg["incidents_enabled"] = bool(data.get("incidents_enabled", cfg["incidents_enabled"]))
+        cfg["incident_window_minutes"] = max(
+            1, min(240, int(data.get("incident_window_minutes", cfg["incident_window_minutes"])))
+        )
         cfg["host_down_after_polls"] = max(
             1, min(10, int(data.get("host_down_after_polls", cfg["host_down_after_polls"])))
         )
+        cfg["not_polled_after_intervals"] = max(
+            2, min(50, int(data.get("not_polled_after_intervals", cfg["not_polled_after_intervals"])))
+        )
         cfg["poller_offline_after_intervals"] = max(
             2, min(20, int(data.get("poller_offline_after_intervals", cfg["poller_offline_after_intervals"])))
+        )
+        cfg["poll_behind_after_intervals"] = max(
+            2, min(20, int(data.get("poll_behind_after_intervals", cfg["poll_behind_after_intervals"])))
+        )
+        cfg["poll_concurrency"] = max(
+            POLL_CONCURRENCY_MIN,
+            min(POLL_CONCURRENCY_MAX, int(data.get("poll_concurrency", cfg["poll_concurrency"]))),
+        )
+        cfg["per_host_timeout_seconds"] = max(
+            PER_HOST_TIMEOUT_MIN,
+            min(PER_HOST_TIMEOUT_MAX, int(data.get("per_host_timeout_seconds", cfg["per_host_timeout_seconds"]))),
         )
         down_scope = (
             str(data.get("interface_down_alert_scope", cfg["interface_down_alert_scope"]) or "").strip().lower()
@@ -1813,6 +1870,8 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
             300, min(86400, int(data.get("sla_rollup_interval_seconds", cfg["sla_rollup_interval_seconds"])))
         )
         cfg["sla_retention_days"] = max(30, min(3650, int(data.get("sla_retention_days", cfg["sla_retention_days"]))))
+        for key, (lowest, highest) in INTERFACE_RETENTION_BOUNDS.items():
+            cfg[key] = max(lowest, min(highest, int(data.get(key, cfg[key]))))
     return cfg
 
 

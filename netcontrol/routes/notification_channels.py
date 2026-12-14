@@ -471,6 +471,14 @@ def is_policy_step(alert: dict) -> bool:
     return alert.get("event") == "policy_step"
 
 
+def is_incident(alert: dict) -> bool:
+    """Whether the event is a new incident's notice (``netcontrol.incidents``):
+    the alerts of one event grouped into one incident; it carries
+    ``incident_id``, ``incident_title``, ``incident_alerts`` (how many so
+    far) and ``incident_path``, and names the alert that opened it."""
+    return alert.get("event") == "incident"
+
+
 def policy_step_text(alert: dict) -> str:
     """``step 2, repeat 1, on call: Alex`` for a policy step's notice, else ''."""
     if not is_policy_step(alert):
@@ -492,6 +500,11 @@ def alert_summary(alert: dict) -> str:
         sev = f"ESCALATED {sev}"
     elif is_policy_step(alert):
         sev = f"{sev}, UNACKNOWLEDGED {policy_step_text(alert).upper()}"
+    elif is_incident(alert):
+        count = int(alert.get("incident_alerts") or 1)
+        return (
+            f"[Plexus][{sev} INCIDENT] {alert.get('incident_title') or host}: {count} alert{'s' if count != 1 else ''}"
+        )
     return f"[Plexus][{sev}] {host}: {metric}"
 
 
@@ -548,6 +561,8 @@ def format_webhook(alert: dict) -> dict:
             if is_escalation(alert)
             else "monitoring.alert.policy_step"
             if is_policy_step(alert)
+            else "monitoring.incident"
+            if is_incident(alert)
             else "monitoring.alert"
         ),
         "alert_id": alert.get("alert_id"),
@@ -575,6 +590,16 @@ def format_webhook(alert: dict) -> dict:
             if is_policy_step(alert)
             else {}
         ),
+        **(
+            {
+                "incident_id": alert.get("incident_id"),
+                "incident_title": alert.get("incident_title", ""),
+                "incident_alerts": alert.get("incident_alerts"),
+                "incident_path": alert.get("incident_path", ""),
+            }
+            if is_incident(alert)
+            else {}
+        ),
     }
 
 
@@ -592,6 +617,8 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
         facts.append(
             ("State", f"Unacknowledged ({alert.get('policy_name') or 'escalation policy'}, {policy_step_text(alert)})")
         )
+    elif is_incident(alert):
+        facts.append(("State", f"Incident {alert.get('incident_id')}, {alert.get('incident_alerts') or 1} alert(s)"))
     if alert.get("value") is not None:
         facts.append(("Value", str(alert.get("value"))))
     if alert.get("threshold") is not None:
@@ -627,7 +654,10 @@ def format_teams(alert: dict) -> dict:
 
 def _escalated_note(alert: dict) -> str:
     """`` (escalated from warning)`` for an escalation notice, `` (unacknowledged:
-    step 2 of Network on call)`` for a policy step's, else nothing."""
+    step 2 of Network on call)`` for a policy step's, `` (incident 7, 12
+    alerts)`` for a new incident's, else nothing."""
+    if is_incident(alert):
+        return f" (incident {alert.get('incident_id')}, {alert.get('incident_alerts') or 1} alert(s))"
     if is_policy_step(alert):
         return f" (unacknowledged: {policy_step_text(alert)} of {alert.get('policy_name') or 'its escalation policy'})"
     if not is_escalation(alert):
@@ -1005,7 +1035,7 @@ async def _record_delivery(
             channel_name=channel_name,
             channel_type=channel_type,
             event=str(alert.get("event"))
-            if alert.get("event") in ("resolved", "escalated", "policy_step")
+            if alert.get("event") in ("resolved", "escalated", "policy_step", "incident")
             else "raised",
             ok=ok,
             attempts=attempts,

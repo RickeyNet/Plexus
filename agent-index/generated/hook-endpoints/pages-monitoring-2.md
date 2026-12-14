@@ -11,6 +11,8 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useMonitoringPollHistory`: `GET /api/monitoring/polls/{hostId}/history` → `netcontrol/routes/monitoring.py:monitoring_poll_history` · used by `pages/DeviceDetail/PollHistory.tsx`
 - `useMonitoringAlerts`: `GET /api/monitoring/alerts` → `netcontrol/routes/monitoring.py:monitoring_alerts` · used by `pages/Monitoring/AlertsTab.tsx`
 - `useMonitoringAlert`: `GET /api/monitoring/alerts/{alertId}` → `netcontrol/routes/monitoring.py:get_alert_detail` · used by `pages/Monitoring/AlertDetail.tsx`
+- `useMonitoringIncidents`: `GET /api/monitoring/incidents` → `netcontrol/routes/monitoring.py:monitoring_incidents` · used by `pages/Monitoring/IncidentsPanel.tsx`
+- `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
 - `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
 - `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
 - `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/SyslogRulesTab.tsx`, `pages/Monitoring/TrapRulesSection.tsx`

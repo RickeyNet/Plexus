@@ -1966,6 +1966,10 @@ state. The summary is
 the Dashboard's, so it shows only with the `dashboard` feature; it is left
 out when nothing is wrong or it cannot load.
 
+**Incidents.** Below **Right now**, while there is any incident, the
+**Incidents** card lists them: the alerts of one event on one line, with
+how many are open. See [Incidents](#incidents).
+
 **An empty list.** With the default **Open** filter and no other
 filter, an empty list says **No open alerts.** with **Show
 acknowledged alerts**, which switches the filter to **Acknowledged** (an
@@ -2222,6 +2226,67 @@ channels. Host unreachable alerts are never escalated.
 **Muting** applies only to what integrations report (sites, uplinks, tunnels,
 cloud links): see [Muting](meraki-topology.md#muting). For inventory hosts
 use acknowledge and suppressions.
+
+### Incidents
+
+When a site's WAN link fails, a core switch dies or the power goes, many
+devices raise alerts at once. Plexus groups the alerts of one event into one
+**incident**, so a 50-alert outage is one line and one notice.
+
+**What is grouped.** Each new alert on an inventory device is grouped when
+it is raised:
+
+- **By root cause.** A device that is down (its **Host down** alert, see
+  [Host down and unreachable hosts](#host-down-and-unreachable-hosts)), the
+  **Host unreachable** alerts of the devices behind it, and the interface
+  and routing neighbor alerts its neighbors raise about it (an interface down
+  on the link to it, a BGP or OSPF peer at its address) share one incident,
+  however far apart in time they come.
+- **By site and time window.** The alerts of the devices at one site (the
+  device's **Site** in the inventory) raised within **Incident window (min)**
+  of each other (default 10) share one incident. Each new alert keeps the
+  window open.
+
+A root cause groups under its own site, so the devices behind a hub's core
+switch at other sites join the hub's incident. A root cause with no site
+groups on its own. An alert of a device with no site and no down root cause,
+and an alert with no device (a probe, path test or vendor feed entry with no
+inventory device), is in no incident.
+
+**When one opens.** An incident opens with the second alert of a site within
+the window, taking in the open alerts of the site raised in the window, or
+with the first alert behind a down device. A lone alert stays a lone alert.
+
+**One notice.** The incident's notice replaces the notice of the alert that
+opened it: it goes to that alert's channels (its rule's, else the default
+channels), titled `[Plexus][CRITICAL INCIDENT] <title>: <n> alerts`, with a
+link to the incident page ([Notification channels](alert-notification-channels.md#routing)).
+An alert that joins an open incident sends no notice of its own, unless it
+is worse than the incident was (a critical device down joining an incident
+of warnings is notified). Recovery and escalation notices of each alert are
+sent as before.
+
+**Open and resolved.** An incident is open while any of its alerts is open
+or acknowledged, and is resolved, at the time its last alert was resolved,
+by the next escalation pass (every **Escalation check (s)**, default 60).
+Resolved incidents are removed after **Retention (days)**, as closed alerts
+are; an alert stays in its incident for its whole life.
+
+**Where to see them.** **Monitoring > Alerts** lists them in its
+**Incidents** card (**Open** or **Resolved**, with the open count), each with
+its severity (the worst of its alerts), title (`core-sw-1 down at Branch
+North`, or `Alerts at Branch North`), how many alerts on how many devices and
+since when. Each alert of the list that is in an incident has an
+**Incident <n>** link, and the alert page says **Part of incident**. The
+incident page (`/monitoring/incidents/<id>`) shows what grouped the alerts,
+the root cause device, the site, when it opened, its newest alert, when it
+was resolved, and every alert in it, newest first, each linked to its page.
+A user limited to some inventory groups sees an incident when one of its
+alerts is on a device they may read, and only those alerts and their counts.
+
+**Settings.** **Settings > Monitoring > Alerting and escalation**: **Group
+alerts into incidents** (on by default; off: every alert stands alone and is
+notified) and **Incident window (min)** (1 to 240).
 
 ### Alert rules (Configure > Rules, Kind Metric rules)
 
@@ -2984,6 +3049,8 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/monitoring/alerts?acknowledged=&severity=&metric=&source=&host_id=&rule_id=&q=&limit=&offset=&with_total=` | Alerts, newest first. `q` matches hostname, message or metric; `source` keeps the alerts one integration raised, whose metric starts with it and a space (`meraki`, `cato`, `aws`, `azure`, `topology`); `rule_id` those one alert rule raised; `limit` defaults to 200. A JSON array; with `with_total=true`, `{"alerts": [...], "total": n}`. Each alert has `cleared_at` (when the condition went away, or null), `still_active` (1: acknowledged, but the condition is still there), `rule_name`, `reason` (the facts of its [reason line](#health-reasons)) and `guidance_key` ([what to check](#what-to-check)) |
 | `GET /api/monitoring/alert-guidance` | The [what to check](#what-to-check) catalog: `{"entries": {<key>: {key, title, description, causes, checks, tab}}}` |
 | `GET /api/monitoring/alerts/{id}` | One alert for [the alert page](#alerts): `{"alert", "host", "rule", "notifications", "guidance"}` (`guidance`: [what to check](#what-to-check)). `host` is the inventory host with its monitoring mode, `monitored_by` and `source` (the linked integration device's stored state, or null); `rule` is `{id, name, metric, operator, value, severity}`, or null when there is none or it is on a group you cannot see. `404` for an unknown alert or one of a host outside your scope |
+| `GET /api/monitoring/incidents?state=&limit=&offset=` | [Incidents](#incidents), newest first: `{"incidents": [...], "total", "open", "all"}`. `state` `open` or `resolved` (empty: both); `limit` 1 to 500 (default 50). Each has `id`, `title`, `cause` (`site` or `root_cause`), `site_id`, `site_name`, `root_host_id`, `root_hostname`, `severity`, `state`, `alert_count` (every alert it has had), `opened_at`, `last_alert_at`, `resolved_at`, and over the alerts you may read `alerts`, `unresolved_alerts` and `hosts`. Only incidents with an alert on a host you may read |
+| `GET /api/monitoring/incidents/{id}` | One incident for its page: `{"incident", "alerts"}` (its alerts you may read, newest first, up to 1000, each as in the alert list). `404` for an unknown incident or one with no alert you may read. Each alert of the list and of `GET /api/monitoring/alerts/{id}` carries `incident_id` (null: none); the alert's own page also gets `incident` |
 | `POST /api/monitoring/alerts/{id}/acknowledge`, `POST /api/monitoring/alerts/bulk-acknowledge` | Acknowledge one, or up to 1000 |
 | `GET /api/monitoring/alert-counts/by-rule` | The unacknowledged alerts each rule raised, for [Configure > Rules](#configure): `{"by_rule": {"<alert rule id>": n}, "by_metric": {"<metric>": n}}`, the alerts no alert rule raised (syslog and trap rules) by metric. Only alerts of hosts you may read |
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |

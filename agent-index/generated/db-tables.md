@@ -100,7 +100,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `geo_floor_plans`: created in base schema, 0190_geo_floor_plans; used by db/geolocation
 - `geo_floors`: created in base schema, 0020_add_geolocation_tables; used by db/dcim, db/geo_aps, db/geolocation, db/object_scope, db/organization
 - `geo_placements`: created in base schema, 0020_add_geolocation_tables; used by db/geolocation, db/object_scope, db/organization
-- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/ipam_model, db/monitoring, db/network_objects, db/organization, db/virtualization
+- `geo_sites`: created in base schema, 0020_add_geolocation_tables; used by db/circuits, db/dcim, db/device_model, db/geo_aps, db/geolocation, db/incidents, db/ipam_model, db/monitoring, db/network_objects, db/organization, db/virtualization
 - `git_sources`: created in 0093_add_git_sources; used by db/git_sources
 - `graph_template_items`: created in base schema; used by db/graphs
 - `graph_templates`: created in base schema; used by db/graphs
@@ -124,7 +124,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_templates`: created in base schema; used by db/graphs
 - `host_vendor_status`: created in 0114_add_host_vendor_status; used by db/vendor_status
 - `host_vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/network_objects
-- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
+- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/incidents, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
 - `intended_configs`: created in 0087_add_intended_configs; used by db/intended_config
 - `intended_remediation_ignores`: created in 0108_add_intended_remediation_ignores; used by db/intended_config
 - `interface_addresses`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/inventory, db/ipam, db/network_objects
@@ -180,7 +180,8 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
 - `monitoring_alert_notes`: created in base schema, 0205_alert_lifecycle; used by db/monitoring
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
-- `monitoring_alerts`: created in base schema; used by db/escalation_policies, db/host_dependencies, db/host_health, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
+- `monitoring_alerts`: created in base schema; used by db/escalation_policies, db/host_dependencies, db/host_health, db/incidents, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
+- `monitoring_incidents`: created in base schema, 0206_monitoring_incidents; used by db/incidents
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
 - `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox

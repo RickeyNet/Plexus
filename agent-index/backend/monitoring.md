@@ -35,6 +35,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Topology overlay of alerts | `netcontrol/routes/topology_monitoring.py`, `routes/db/topology_overlay.py` |
 | A poll that did not happen | `netcontrol/routes/monitoring.py`: `failed_poll_result`, `poll_failure_text`, `_store_failed_poll`, `_backoff_skip_text`; `netcontrol/poll_staleness.py` (`not_polled` alert, `evaluate`); `routes/db/poll_intervals.py` `get_last_poll_states` |
 | Own poller health, `poller_behind` | `netcontrol/poller_health.py` |
+| Incidents (root cause, site, window) | `netcontrol/incidents.py` (`group_new_alert`: `db.set_alert_grouping_hook`), `routes/db/incidents.py` |
 | Host health reasons (state and why, per host) | `netcontrol/host_health.py`, `routes/db/host_health.py`; `GET /api/monitoring/hosts/{id}/health`, the `health` of poll and Dashboard rows, the `reason` of each alert |
 
 Docs (`docs/`): `monitoring.md`, `sla-monitoring.md`, `snmp-traps.md`, `syslog-rules.md`,
@@ -73,11 +74,10 @@ _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_
     + escalation_policies.run_policy_pass
 ```
 
-Other producers of `monitoring_alerts` (same hook, same channels): trap and syslog
-rules, topology availability, vendor alert feeds, synthetic probes, path tests,
-services, topology SLA, Cato checks, remote poller offline, OPNsense
-rule-change checks, route monitor. Software alerts
-use `software_alerts` and call the channels directly.
+Other producers (same hook and channels): trap/syslog rules, topology
+availability and SLA, vendor feeds, probes, path tests, services, Cato
+checks, poller offline, OPNsense rule changes, route monitor. Software
+alerts: `software_alerts`, channels called directly.
 
 Traps/syslog: UDP (default ports 10162 / 1514, off by default) or syslog TCP/TLS ->
 `listener_sources` guard -> decode (v1/v2c codec, v3 USM in `snmpv3_traps`) ->
@@ -102,7 +102,7 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | Ingest | `_process_poll_result` in `netcontrol/routes/monitoring.py` accepts central, manual and remote poll results; the inventory FDM loop also calls it. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
 | Persist | `create_monitoring_poll` in `routes/db/monitoring.py` writes `monitoring_polls`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` in `routes/db/metrics.py`. | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full collections also call `record_topology_entity_metrics` for reported measurements. |
 | Read the window | `get_sla_host_metrics` (`routes/db/monitoring.py`): polls plus `sla_metrics` rollups; **uptime time-weighted** from `availability_transitions` (`get_host_uptime`), as the Availability summary's, unknown time left out. | `get_topology_availability_summary`, `topology_uptime` (= `time_weighted_uptime`) in `routes/db/topology_availability.py`: **time-weighted uptime**, degraded counts as up, unknown time left out. `get_topology_entity_metric_values` reads latency, jitter and loss from available vendor samples and daily rollups. |
-| Retain | `run_retention_cleanup` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | The same cleanup calls `purge_topology_availability(retention_days, sla_retention_days)`: transitions keep `sla_retention_days` (as a host's), entities unseen for `retention_days` are pruned. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`. |
+| Retain | `run_retention_cleanup` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | `purge_topology_availability`: transitions keep `sla_retention_days`, entities unseen for `retention_days` go. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`. |
 | Evaluate and record | `evaluate_sla_targets` in `netcontrol/routes/monitoring.py` evaluates enabled targets without a provider, for eligible host/group members, and writes `sla_target_status` and `sla_target_status_history`. | `evaluate_topology_sla_targets` in `netcontrol/routes/topology_sla.py` evaluates enabled provider targets, optionally narrowed by source and entity type/ID. It writes `topology_sla_target_status` and `topology_sla_target_status_history`. |
 | Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows use the `on_alert_created` hook in `netcontrol/routes/notification_channels.py`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` (subject `entity`) raises on the matched host or none; warn to breach escalates; `met` resolves (`_resolve_met`). |
 
@@ -135,13 +135,10 @@ prune job is an `async def *_loop()`; the loop contract is in
 [app-and-auth.md](app-and-auth.md) "Startup". Every loop, where it is
 started and its sleep: `agent-index/generated/background-loops.md`.
 
-- **Started** from the `lifespan` tuple, or, when a setting turns it on or
-  off, by a start/stop pair that keeps the task in a module global
-  (`flow_collector._ensure_aggregation_task`,
-  `notification_channels.start_dispatcher`, `webhooks`).
-- **Settings** come from `state.<NAME>_CONFIG` each pass (a PUT replaces
-  the dict; a copy taken at import goes stale). Pattern:
-  `update_ipam_sync_config_api`, `wake_ipam_sync`.
+- **Started** from the `lifespan` tuple, or by a start/stop pair keeping the
+  task in a module global (`notification_channels.start_dispatcher`).
+- **Settings**: read `state.<NAME>_CONFIG` each pass (a PUT replaces the
+  dict). Pattern: `update_ipam_sync_config_api`, `wake_ipam_sync`.
 - **Waiting:** `schedule_wake.run_on_schedule` (a PUT wakes its
   `ScheduleWake`; interval and enabled read each pass); `pass_on_wake` runs
   the pass on a wake (IPAM snapshot loop).
@@ -153,11 +150,11 @@ started and its sleep: `agent-index/generated/background-loops.md`.
   `claim_due_cert_scans`), leases (`claim_vendor_alert_feed`, `claim_notification_outbox`).
   Trap/syslog state is restored only where `receiver_running`. `ha_health.py`
   is device redundancy.
-- **Testing:** call the pass (`_run_monitoring_poll_once`, `run_sla_cycle`,
-  `prune_once`). The loop itself: interval helper 0, the pass raises once,
-  then `asyncio.CancelledError` (`tests/test_ldap_recheck.py`); patching a
-  module's `asyncio.sleep` patches it process-wide. An entered `TestClient`
-  starts the loops: patch `_start_jittered` (`tests/test_dashboard_checks.py`).
+- **Testing:** call the pass (`_run_monitoring_poll_once`, `run_sla_cycle`).
+  The loop itself: interval 0, the pass raises once, then
+  `asyncio.CancelledError` (`tests/test_ldap_recheck.py`); patching
+  `asyncio.sleep` patches it process-wide. An entered `TestClient` starts the
+  loops: patch `_start_jittered` (`tests/test_dashboard_checks.py`).
 
 ## Recipes: add a metric or an alert type
 
@@ -182,6 +179,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 
 - Window `silence_alerts` suppresses while open; `exclude_from_sla` spans: `host_state_history`.
 - Notices wait in `notification_outbox`; a drop or give-up is a `monitoring_alert_notifications` row (`attempts` 0: dropped).
+- A NEW alert joins its incident before its notice; pass `root_host_id` when the down host it is behind is known. An opening alert sends `event: incident` instead of its own notice.
 - A source resolve sends a recovery notice; a close that is none (mute, rule removed) passes `notify=False`. A hostless alert takes a `subject_kind`.
 - Alert `state` (open/acknowledged/resolved, 0205): `acknowledged = 0` iff open; each write sets both (`resolve_alerts_by_operator`, `expire_alert_acknowledgements`)
 - The notification hook fires only on a NEW alert row (dedup bumps, reopens within cooldown never notify), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`, on the timeline); never UPDATE `severity` directly.

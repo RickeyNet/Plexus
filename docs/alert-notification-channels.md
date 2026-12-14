@@ -152,6 +152,18 @@ the optional, separate command path.
   from warning"; PagerDuty gets a `trigger` with the alert's dedup key. The
   notice is listed on the alert's timeline (**Escalation notice sent on**
   the channel). An alert is escalated, and notified, once.
+- **Incident notices.** When alerts of one event are grouped into an
+  [incident](monitoring.md#incidents), the alert that opens the incident
+  sends the incident's notice instead of its own: the alert with
+  `event: incident`, `incident_id`, `incident_title`, `incident_alerts` (how
+  many so far) and `incident_path` (`/monitoring/incidents/<id>`), its
+  `severity` the incident's. Its title reads
+  `[Plexus][CRITICAL INCIDENT] <title>: <n> alerts`; the webhook body's
+  `event` is `monitoring.incident` with those fields; cards and email say
+  "Incident <id>, <n> alert(s)"; PagerDuty gets a `trigger` with the alert's
+  dedup key. Alerts that join the incident later send no notice unless one
+  is worse than the incident was. The notice is listed on the alert's
+  timeline (**Incident notice sent on** the channel).
 - **Recovery notices.** When the source of an alert resolves it (the
   condition cleared: a device answers again, a threshold is back under, a
   syslog or trap clear message came, an event was not seen again, a probe,

@@ -270,7 +270,7 @@ not queued (each needs a choice first).
   Device 360 and site health show the health line over the last day or week;
   "was it bad last night" has no answer today.* Extends: **Network uptime
   reports by clinical segment**.
-- [ ] **MP-05 [L]: One incident for one event** - correlation groups a down
+- [x] **MP-05 [L]: One incident for one event** - correlation groups a down
   host with the hosts behind it and shows deployments and drift near one
   alert, but alerts on many devices from one cause (a site's WAN, a power
   cut, a core switch's interfaces) stay separate rows; there is no incident
@@ -279,6 +279,39 @@ not queued (each needs a choice first).
   *Why: Catalyst Center Issues and SolarWinds alert grouping keep a
   50-alert outage to one line.* Extends: **User-defined alert correlation
   rules**.
+  *Done 2026-12-13: `monitoring_incidents` (migration 0206) and
+  `monitoring_alerts.incident_id`; each new alert is grouped when it is
+  created (`db.set_alert_grouping_hook`, `netcontrol/incidents.py`): a down
+  root cause's host down, the host unreachable alerts behind it
+  (`root_host_id` from `_evaluate_host_reachability`) and neighbors'
+  interface / routing alerts about it share one incident whenever they come,
+  under the root cause's site (else the root cause); alerts of one site within
+  `incident_window_minutes` (default 10) share one. It opens with the second
+  alert (the first behind a down host); its `event: incident` notice replaces
+  the opening alert's own, joining alerts send none unless worse; it resolves
+  in the escalation pass once all its alerts are resolved; resolved ones are
+  pruned at `retention_days`. `GET /api/monitoring/incidents[/{id}]` (object
+  scope by the hosts of its alerts), the alert detail's `incident`; an
+  Incidents card on Monitoring > Alerts (open count, Open / Resolved), an
+  **Incident N** link on each alert, **Part of incident** on the alert page,
+  the incident page `/monitoring/incidents/:id`; Settings > Monitoring
+  **Group alerts into incidents** and **Incident window (min)**. Files:
+  `routes/database.py`, `routes/migrations/0206_monitoring_incidents.py`,
+  `routes/db/incidents.py`, `routes/db/monitoring.py`,
+  `netcontrol/incidents.py`, `netcontrol/app.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/notification_channels.py`,
+  `netcontrol/routes/state.py`, `tests/test_incidents.py`, frontend
+  `src/api/monitoring.ts`, `src/api/settings.ts`, `src/App.tsx`,
+  `src/lib/pageLoaders.ts`, `pages/Monitoring/{incidents.ts,IncidentsPanel.tsx,IncidentDetail.tsx,IncidentDetail.test.tsx,AlertsTab.tsx,AlertViewsTab.tsx,AlertDetail.tsx,alertDetailParts.ts}`,
+  `pages/Monitoring/{monitoringRules,MonitoringSubTabs}.test.tsx`,
+  `pages/Settings/MonitoringTab.tsx`, `docs/monitoring.md#incidents`,
+  `docs/alert-notification-channels.md`, `docs/administration.md`,
+  `CHANGELOG.md`, `agent-index/backend/monitoring.md`,
+  `agent-index/frontend/monitoring-ux.md`.
+  Left: alerts with no inventory host (a probe, path test or integration
+  entity no host matched) are in no incident; an incident sends no notice of
+  its own when it resolves (each alert's recovery notice goes out as before);
+  no user-defined grouping rules (the Extends item).*
 - [ ] **MP-06 [M]: Path analysis from where the problem is** - Path Mode on
   the topology page reads no URL parameter (`pages/Topology/Topology.tsx`
   keeps only `?sources`), so no alert, path test, probe or device page can

@@ -45,6 +45,7 @@ from netcontrol import (
     authz_cache,
     host_health,
     idle_accounts,
+    incidents,
     ldap_recheck,
     listener_sources,
     password_hashing,
@@ -2154,6 +2155,8 @@ async def lifespan(app: FastAPI):
         )
         db.set_alert_created_hook(notification_channels.on_alert_created)
         db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
+        # One incident for one event: each new alert is grouped before its notice.
+        db.set_alert_grouping_hook(incidents.group_new_alert)
     except Exception as exc:
         LOGGER.warning("notification_channels: startup failed: %s", type(exc).__name__)
 
@@ -2267,6 +2270,7 @@ async def lifespan(app: FastAPI):
         try:
             db.set_alert_created_hook(None)
             db.set_alert_resolved_hook(None)
+            db.set_alert_grouping_hook(None)
             await notification_channels.stop_dispatcher()
         except Exception as exc:
             LOGGER.warning("notification_channels: shutdown failed: %s", type(exc).__name__)

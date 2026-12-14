@@ -287,6 +287,10 @@ export interface MonitoringConfig {
    */
   min_interval_seconds: number;
   retention_days: number;
+  /** Devices polled at once by a sweep (1 to 256). */
+  poll_concurrency: number;
+  /** Seconds one device's poll may take before it is stored as failed (5 to 3600). */
+  per_host_timeout_seconds: number;
   cpu_threshold: number;
   memory_threshold: number;
   collect_routes: boolean;
@@ -316,14 +320,28 @@ export interface MonitoringConfig {
   escalation_after_minutes: number;
   escalation_check_interval: number;
   default_cooldown_minutes: number;
+  /** Group the alerts of one event into one incident with one notice (netcontrol/incidents.py). */
+  incidents_enabled: boolean;
+  /** Alerts of one site raised within this many minutes of each other share an incident (1 to 240). */
+  incident_window_minutes: number;
   /** Failed polls in a row before a host is reported down (1 to 10). */
   host_down_after_polls: number;
+  /** Own poll intervals without a stored poll before a centrally polled host raises its not polled alert (2 to 50). */
+  not_polled_after_intervals: number;
   /** Global poll intervals without a check-in before a remote poller is offline (2 to 20, at least 5 minutes). */
   poller_offline_after_intervals: number;
+  /** Poll intervals without a finished scheduled sweep before this server's poll loop raises its behind alert (2 to 20). */
+  poll_behind_after_intervals: number;
   /** "all": the per-host "N interfaces down" warning; "critical": only critical interfaces and rules alert. */
   interface_down_alert_scope: 'all' | 'critical';
   /** Interfaces with a CDP/LLDP link to another inventory device count as critical. */
   critical_links_auto: boolean;
+  /** Days the per-poll interface samples are kept (7 to 365; day partitions dropped past it). */
+  interface_detail_retention_days: number;
+  /** Days the hourly interface history (average, maximum, 95th percentile) is kept (7 to 1095). */
+  interface_hourly_retention_days: number;
+  /** Days the daily interface history is kept (30 to 3650). */
+  interface_daily_retention_days: number;
   /** A host with no SNMP or SSH answer is down when it does not answer the ping. */
   icmp_down_detection: boolean;
   /** Read the spanning tree root and topology changes of switches. */
@@ -480,6 +498,11 @@ export interface EventReceiverConfig extends EventReceiverSettings {
   /** Events dropped on buffer overflow since Plexus started (both receivers). */
   events_dropped?: number;
   events_pending?: number;
+  /** Traps and syslog have a buffer each: their drops and queued events. */
+  trap_events_dropped?: number;
+  syslog_events_dropped?: number;
+  trap_events_pending?: number;
+  syslog_events_pending?: number;
   /** OPNsense filterlog lines counted into the rule evidence since Plexus started. */
   filterlog_received?: number;
   /** Filterlog lines dropped (switch off, unknown source, memory bound) since Plexus started. */
@@ -899,6 +922,8 @@ export interface NotificationChannel {
   type: NotificationChannelType | string;
   severity_floor: string;
   queue_size: number;
+  /** Sends of this channel at once (1-16, default 4). */
+  concurrency?: number;
   max_retries: number;
   backoff_base: number;
   backoff_cap: number;
@@ -933,6 +958,9 @@ export interface NotificationChannelStats {
   type: string;
   queue_depth: number;
   queue_size: number;
+  /** Stored notices waiting; `sending` of them in flight now. */
+  concurrency?: number;
+  sending?: number;
   delivered: number;
   delivery_failures: number;
   dropped_queue_full: number;
@@ -1253,6 +1281,8 @@ export interface ListenerSourceStats {
   dropped_community: number;
   dropped_v3: number;
   tracked_sources: number;
+  /** Buckets kept: one per inventory address plus a fixed number of others. */
+  max_tracked_sources?: number;
 }
 
 /** `GET` / `PUT /api/admin/listener-sources`: the settings plus runtime state. */

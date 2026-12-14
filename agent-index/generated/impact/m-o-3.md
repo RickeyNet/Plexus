@@ -14,7 +14,7 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/monitoring.py:add_alert_note_endpoint` uses `add_alert_note` · `POST /api/monitoring/alerts/{alert_id}/notes` ← `api/monitoring.ts:useAddAlertNote` (used by `pages/Monitoring/AlertLifecyclePanel.tsx`)
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
   - `netcontrol/routes/monitoring.py:list_alert_notes_endpoint` uses `list_alert_notes` · `GET /api/monitoring/alerts/{alert_id}/notes`
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py` (+1)
 
 ## `monitoring_alert_notifications`
 
@@ -23,30 +23,41 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
 - Callers (1):
   - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
-- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py` (+1)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_incidents.py` (+2)
 
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (35):
+- Queries (39):
   - `routes/db/monitoring.py` (26): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+23)
+  - `routes/db/incidents.py` (4): `_group_locked`, `_scope`, `_select` (+1)
   - `routes/db/escalation_policies.py`: `list_last_escalation_steps`, `list_open_alerts_for_policies`, `record_escalation_step`
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
-  - `routes/db/metrics.py`: `get_monitoring_alerts_in_range`
-  - (+1 files)
-- Callers (64 in 28 files):
-  - `netcontrol/routes/monitoring.py` (27): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+24)
+  - (+2 files)
+- Callers (67 in 29 files):
+  - `netcontrol/routes/monitoring.py` (28): `_claimed_escalation_pass`, `_evaluate_alerts_for_poll`, `_evaluate_host_reachability` (+25)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
   - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
+  - `netcontrol/incidents.py`: `_down_subject`, `close_finished`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
-  - `netcontrol/neighbor_alerts.py`: `_neighbor_metrics`, `correlate`
-  - (+22 files)
-- Routes (18): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+12)
-- Requested by (16): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+10)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_sla_evaluation.py` (+64)
+  - (+23 files)
+- Routes (19): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+13)
+- Requested by (17): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeMatchingAlerts`, `api/monitoring.ts:useAddAlertNote` (+11)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py`, `tests/test_incidents.py`, `tests/test_monitoring_list_paging.py` (+65)
+
+## `monitoring_incidents`
+
+- Created in: base schema, 0206_monitoring_incidents
+- Queries (5):
+  - `routes/db/incidents.py`: `_group_locked`, `_select`, `close_finished_incidents`, `count_incidents`, `delete_old_incidents`
+- Callers (3):
+  - `netcontrol/incidents.py:close_finished` uses `close_finished_incidents`
+  - `netcontrol/routes/monitoring.py:_retention_steps` uses `delete_old_incidents`
+  - `netcontrol/routes/monitoring.py:monitoring_incidents` uses `count_incidents` · `GET /api/monitoring/incidents` ← `api/monitoring.ts:useMonitoringIncidents` (used by `pages/Monitoring/IncidentsPanel.tsx`)
+- Candidate tests: `tests/test_incidents.py`
 
 ## `monitoring_poll_claims`
 

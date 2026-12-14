@@ -38,6 +38,8 @@ Tables:
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
     monitoring_alert_notes - operators' notes on an alert, oldest first (migration 0205)
+    monitoring_incidents   - alerts of one event (a down root cause, one site in a time window) grouped
+                             into one incident; monitoring_alerts.incident_id (migration 0206)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
     escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
     oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
@@ -165,6 +167,7 @@ _INSERT_ID_TABLES = {
     "deployment_snapshots",
     "monitoring_polls",
     "monitoring_alerts",
+    "monitoring_incidents",
     "route_snapshots",
     "alert_rules",
     "alert_suppressions",
@@ -930,6 +933,34 @@ CREATE TABLE IF NOT EXISTS monitoring_polls (
     polled_at       TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- One incident for one event (migration 0206, netcontrol/incidents.py): the
+-- alerts of a down root cause and of the hosts behind it, or of one site in
+-- a time window. ``group_key``: ``site:<id>`` or ``root:<host id>``.
+CREATE TABLE IF NOT EXISTS monitoring_incidents (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    group_key       TEXT    NOT NULL,
+    -- site: grouped by site and time window; root_cause: a down host and
+    -- the alerts behind it (with no site).
+    cause           TEXT    NOT NULL DEFAULT 'site',
+    -- geo_sites(id); no foreign key: that table is made further down.
+    site_id         INTEGER DEFAULT NULL,
+    root_host_id    INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    title           TEXT    NOT NULL DEFAULT '',
+    -- The worst severity of its alerts.
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    -- How many alerts it has had (resolved ones included).
+    alert_count     INTEGER NOT NULL DEFAULT 0,
+    -- open while any of its alerts is not resolved, then resolved.
+    state           TEXT    NOT NULL DEFAULT 'open',
+    opened_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_alert_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    resolved_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_open_key
+    ON monitoring_incidents (group_key) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state
+    ON monitoring_incidents (state, id);
+
 CREATE TABLE IF NOT EXISTS monitoring_alerts (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     -- NULL: an alert whose subject is not an inventory host (migration 0191).
@@ -974,7 +1005,10 @@ CREATE TABLE IF NOT EXISTS monitoring_alerts (
     ack_expires_at  TEXT,
     -- When and by whom (an operator or ``auto-resolved...``) it was resolved.
     resolved_at     TEXT,
-    resolved_by     TEXT    NOT NULL DEFAULT ''
+    resolved_by     TEXT    NOT NULL DEFAULT '',
+    -- The incident it is grouped into (NULL: none; migration 0206, which
+    -- also makes its index).
+    incident_id     BIGINT  REFERENCES monitoring_incidents(id) ON DELETE SET NULL
 );
 -- Open alerts only: dedup and resolve look up unacknowledged rows, which
 -- stay few while acknowledged ones accumulate until retention. Unique: one
@@ -4361,6 +4395,7 @@ from routes.db.hardware_lifecycle import *  # noqa: E402,F403
 from routes.db.health_memory import *  # noqa: E402,F403
 from routes.db.host_dependencies import *  # noqa: E402,F403
 from routes.db.host_health import *  # noqa: E402,F403
+from routes.db.incidents import *  # noqa: E402,F403
 from routes.db.intended_config import *  # noqa: E402,F403
 from routes.db.interface_history import *  # noqa: E402,F403
 from routes.db.inventory import *  # noqa: E402,F403

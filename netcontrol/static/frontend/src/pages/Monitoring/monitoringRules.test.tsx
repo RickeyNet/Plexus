@@ -33,6 +33,7 @@ import { CapacityTab } from './CapacityTab';
 import { CertificatesTab } from './CertificatesTab';
 import { DevicesTab } from './DevicesTab';
 import { EventsTab } from './EventsTab';
+import { IncidentDetail } from './IncidentDetail';
 import { PathTestsTab } from './PathTestsTab';
 import { ProbesTab } from './ProbesTab';
 import { RuleAlertCount } from './RuleAlertCount';
@@ -439,6 +440,29 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     query({ monitored_hosts: 12, interfaces_up: 40, interfaces_down: 3, vpn_tunnels_up: 2, vpn_tunnels_down: 1, open_alerts: 5 }),
   useMonitoringAlerts: () => query({ alerts: [ALERT], total: 1 }),
   useMonitoringAlert: () => query(ALERT_DETAIL),
+  useMonitoringIncident: () =>
+    query({
+      incident: {
+        id: 5,
+        group_key: 'site:2',
+        cause: 'site',
+        site_id: 2,
+        site_name: 'Branch East',
+        root_host_id: 7,
+        root_hostname: 'edge-rtr-02.example.com',
+        title: 'edge-rtr-02.example.com down at Branch East',
+        severity: 'critical',
+        alert_count: 1,
+        state: 'open',
+        opened_at: '2026-12-01 10:00:00',
+        last_alert_at: '2026-12-01 10:00:00',
+        resolved_at: null,
+        alerts: 1,
+        unresolved_alerts: 1,
+        hosts: 1,
+      },
+      alerts: [ALERT],
+    }),
   useAcknowledgeAlert: idle,
   useBulkAcknowledgeAlerts: idle,
   useAcknowledgeMatchingAlerts: idle,
@@ -768,6 +792,19 @@ const SURFACES: Surface[] = [
         </Routes>,
       ),
     devices: [{ id: 7, name: 'edge-rtr-02.example.com' }],
+  },
+  {
+    name: '/monitoring/incidents/<id> (incident page)',
+    files: ['Monitoring/IncidentDetail.tsx'],
+    render: () =>
+      at(
+        '/monitoring/incidents/5',
+        <Routes>
+          <Route path="/monitoring/incidents/:incidentId" element={<IncidentDetail />} />
+        </Routes>,
+      ),
+    devices: [{ id: 7, name: 'edge-rtr-02.example.com' }],
+    reasons: ['cpu 95 against 90'],
   },
   {
     name: '/monitoring/alerts?source= (feed entries)',

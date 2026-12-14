@@ -29,6 +29,7 @@ vi.mock('./DevicesTab', () => ({ DevicesTab: () => 'devices-body' }));
 vi.mock('./WirelessTab', () => ({ WirelessTab: () => 'wireless-body' }));
 vi.mock('./CertificatesTab', () => ({ CertificatesTab: () => 'certificates-body' }));
 vi.mock('./AlertsRightNow', () => ({ AlertsRightNow: () => 'right-now-body' }));
+vi.mock('./IncidentsPanel', () => ({ IncidentsPanel: () => 'incidents-body' }));
 vi.mock('./AlertsTab', () => ({ AlertsTab: () => 'alert-list-body' }));
 vi.mock('./EventsTab', () => ({ EventsTab: () => 'syslog-body' }));
 vi.mock('./SecurityTab', () => ({ SecurityTab: () => 'security-body' }));
@@ -75,7 +76,8 @@ describe('Monitoring sub-tabs', () => {
     expect(alerts).not.toContain('Vendor alerts');
     // The summary first, then the list.
     expect(alerts.indexOf('right-now-body')).toBeGreaterThan(-1);
-    expect(alerts.indexOf('right-now-body')).toBeLessThan(alerts.indexOf('alert-list-body'));
+    expect(alerts.indexOf('right-now-body')).toBeLessThan(alerts.indexOf('incidents-body'));
+    expect(alerts.indexOf('incidents-body')).toBeLessThan(alerts.indexOf('alert-list-body'));
     expect(alerts).toContain('The Source filter keeps one kind');
     expect(alerts).toContain('Configure &gt; Rules (Kind: Vendor alert feeds)');
   });

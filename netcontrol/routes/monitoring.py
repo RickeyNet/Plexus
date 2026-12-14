@@ -40,6 +40,7 @@ from netcontrol import (
     health_checks,
     health_memory,
     host_reachability,
+    incidents,
     interface_rules,
     ipsec_health,
     layer2_health,
@@ -1822,6 +1823,7 @@ def _retention_steps(retention_days: int, sla_retention_days: int) -> list[tuple
         ("monitoring_polls", lambda: db.delete_old_monitoring_polls(days)),
         ("poll_sweeps", lambda: db.delete_old_poll_sweeps(days)),
         ("monitoring_alerts", lambda: db.delete_old_monitoring_alerts(days)),
+        ("monitoring_incidents", lambda: db.delete_old_incidents(days)),
         ("route_snapshots", lambda: db.delete_old_route_snapshots(days)),
         ("route_changes", lambda: db.purge_route_changes(days)),
         ("alert_suppressions", db.delete_expired_suppressions),
@@ -2100,6 +2102,8 @@ async def _evaluate_host_reachability(suppressions: list[dict] | None = None) ->
                 notify=cls.root_cause,
                 cooldown_minutes=cooldown,
                 hold_acknowledged=True,
+                # Its incident: the root cause's (netcontrol.incidents).
+                root_host_id=host_id if cls.root_cause else (cls.behind[0] if cls.behind else None),
             )
             raised += 1
         for key, alert in open_by_key.items():
@@ -3000,6 +3004,8 @@ async def _claimed_escalation_pass() -> int:
         steps = 0
     if steps:
         LOGGER.info("monitoring: escalation policies sent %d steps", steps)
+    # Incidents whose alerts are all resolved are resolved too.
+    await incidents.close_finished()
     return escalated + steps
 
 
@@ -3503,13 +3509,7 @@ async def monitoring_alerts(
         owner=owner,
         **scope,
     )
-    # The facts of each alert's reason line (netcontrol.host_health).
-    from netcontrol import host_health
-
-    for alert in alerts:
-        alert["reason"] = host_health.alert_reason(alert)
-        # Its "what to check" entry, by key (GET /api/monitoring/alert-guidance).
-        alert["guidance_key"] = alert_guidance.guidance_key(alert.get("alert_type") or "", alert.get("metric") or "")
+    _annotate_alert_rows(alerts)
     if not with_total:
         return alerts
     total = await db.count_monitoring_alerts(
@@ -3525,6 +3525,60 @@ async def monitoring_alerts(
         **scope,
     )
     return {"alerts": alerts, "total": total}
+
+
+def _annotate_alert_rows(alerts: list[dict]) -> None:
+    """Add to each alert row of a list the facts of its reason line
+    (``reason``, ``netcontrol.host_health``) and its "what to check" entry
+    by key (``guidance_key``, ``GET /api/monitoring/alert-guidance``)."""
+    from netcontrol import host_health
+
+    for alert in alerts:
+        alert["reason"] = host_health.alert_reason(alert)
+        alert["guidance_key"] = alert_guidance.guidance_key(alert.get("alert_type") or "", alert.get("metric") or "")
+
+
+_INCIDENT_NOT_FOUND = "Incident not found"
+# The most alerts the incident page lists.
+_INCIDENT_ALERTS_MAX = 1000
+
+
+@router.get("/api/monitoring/incidents")
+@scoped("list")
+async def monitoring_incidents(
+    request: Request,
+    state: str = Query(default="", pattern=r"^(open|resolved)?$"),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+):
+    """Incidents (``netcontrol.incidents``: the alerts of one event grouped
+    by root cause, site and time window), newest first, one page:
+    ``{"incidents": [...], "total": <matching>, "open": <open incidents>,
+    "all": <incidents of every state>}``.
+    ``state`` keeps the open or the resolved ones. A scoped caller sees an
+    incident when it may read one of its alerts' hosts, and its counts of
+    those alerts only."""
+    scope = await group_filter(request)
+    rows = await db.list_incidents(state, limit=limit, offset=offset, **scope)
+    total = await db.count_incidents(state, **scope)
+    open_count = total if state == "open" else await db.count_incidents("open", **scope)
+    every = total if not state else await db.count_incidents("", **scope)
+    return {"incidents": rows, "total": total, "open": open_count, "all": every}
+
+
+@router.get("/api/monitoring/incidents/{incident_id}")
+@scoped("incident")
+async def monitoring_incident_detail(incident_id: int, request: Request):
+    """One incident with its alerts, newest first (those the caller may
+    read, at most ``_INCIDENT_ALERTS_MAX``): the incident page. An incident
+    none of whose alerts the caller may read is a 404, as an unknown one."""
+    scope = await group_filter(request)
+    incident = await db.get_incident(incident_id, **scope)
+    if not incident:
+        raise HTTPException(status_code=404, detail=_INCIDENT_NOT_FOUND)
+    alerts = await db.get_monitoring_alerts(limit=_INCIDENT_ALERTS_MAX, incident_id=incident_id, **scope)
+    _annotate_alert_rows(alerts)
+    return {"incident": incident, "alerts": alerts}
 
 
 @router.get("/api/monitoring/alert-guidance")
@@ -3711,8 +3765,10 @@ async def get_alert_detail(alert_id: int, request: Request):
     (``notifications``, oldest first; a delivery ``error`` for admins
     only), operators' notes (``notes``, oldest first), the escalation policy steps it reached (``escalation_steps``,
     oldest first; ``netcontrol.escalation_policies``) and what to check
-    (``guidance``, ``netcontrol.alert_guidance``): the alert detail page.
-    An alert of a host the caller cannot read is a 404, as an unknown one."""
+    (``guidance``, ``netcontrol.alert_guidance``) and the incident it is
+    grouped into (``incident``, ``netcontrol.incidents``; None): the alert
+    detail page. An alert of a host the caller cannot read is a 404, as an
+    unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
     if not alert:
         raise HTTPException(status_code=404, detail=_ALERT_NOT_FOUND)
@@ -3732,6 +3788,12 @@ async def get_alert_detail(alert_id: int, request: Request):
         "escalation_steps": await db.list_alert_escalation_steps(alert_id),
         "notes": await db.list_alert_notes(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
+        # The incident it is grouped into (netcontrol.incidents), or None.
+        "incident": (
+            await db.get_incident(int(alert["incident_id"]), **await group_filter(request))
+            if alert.get("incident_id") is not None
+            else None
+        ),
     }
 
 

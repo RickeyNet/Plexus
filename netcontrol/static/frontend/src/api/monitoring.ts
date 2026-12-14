@@ -172,6 +172,55 @@ export interface MonitoringAlert {
   rule_name?: string;
   /** The key of its "what to check" entry (`netcontrol/alert_guidance.py`); sent with each alert of the list. */
   guidance_key?: string;
+  /** The incident it is grouped into (`netcontrol/incidents.py`); null: none. */
+  incident_id?: number | null;
+}
+
+/**
+ * One incident (`GET /api/monitoring/incidents`): the alerts of one event,
+ * grouped by root cause, site and time window. The counts are of the alerts
+ * the caller may read.
+ */
+export interface MonitoringIncident {
+  id: number;
+  /** `site:<id>` or `root:<host id>`. */
+  group_key: string;
+  /** `site` (one site within the time window) or `root_cause` (a down host with no site). */
+  cause: string;
+  site_id: number | null;
+  site_name: string;
+  root_host_id: number | null;
+  root_hostname: string;
+  title: string;
+  /** The worst severity of its alerts. */
+  severity: string;
+  /** How many alerts it has had (every scope). */
+  alert_count: number;
+  state: 'open' | 'resolved';
+  opened_at: string;
+  last_alert_at: string;
+  resolved_at: string | null;
+  /** Its alerts the caller may read, those not resolved, and their hosts. */
+  alerts: number;
+  unresolved_alerts: number;
+  hosts: number;
+}
+
+export interface MonitoringIncidentsPage {
+  incidents: MonitoringIncident[];
+  /** Incidents matching the filter, every page. */
+  total: number;
+  /** Open incidents, whatever the filter. */
+  open: number;
+  /** Incidents of every state (absent from older servers). */
+  all?: number;
+}
+
+/** GET /api/monitoring/incidents/{id}: the incident page. */
+export interface MonitoringIncidentDetail {
+  incident: MonitoringIncident;
+  /** Its alerts the caller may read, newest first. */
+  alerts: MonitoringAlert[];
 }
 
 /**
@@ -324,6 +373,8 @@ export interface MonitoringAlertDetail {
   escalation_steps?: AlertEscalationStep[];
   /** What it means and what to check next (absent from older servers). */
   guidance?: AlertGuidance;
+  /** The incident it is grouped into; null for none (absent from older servers). */
+  incident?: MonitoringIncident | null;
 }
 
 /** One notice a notification channel was sent for an alert (`monitoring_alert_notifications`). */
@@ -334,8 +385,8 @@ export interface AlertNotification {
   channel_type: string;
   /**
    * `raised`, `escalated` (the alert's severity rose), `policy_step` (an
-   * escalation policy step while it stayed unacknowledged) or `resolved`
-   * (the recovery notice).
+   * escalation policy step while it stayed unacknowledged), `incident` (the
+   * notice of the incident it opened) or `resolved` (the recovery notice).
    */
   event: string;
   /** 1: delivered; 0: the channel gave up after its retries. */
@@ -840,6 +891,28 @@ export function useMonitoringAlert(alertId: number | null) {
     queryKey: monitoringAlertKey(alertId),
     queryFn: ({ signal }) => apiRequest(`/monitoring/alerts/${alertId}`, { signal }),
     enabled: alertId != null,
+  });
+}
+
+/** One page of incidents, newest first (`state`: only the open or the resolved ones). */
+export function useMonitoringIncidents(params: { state?: '' | 'open' | 'resolved'; limit?: number; offset?: number } = {}) {
+  const query = { state: params.state ?? '', limit: params.limit ?? MONITORING_PAGE_SIZE, offset: params.offset ?? 0 };
+  return useQuery<MonitoringIncidentsPage>({
+    // Under `['monitoring-alerts']`: resolving an alert refreshes its incident.
+    queryKey: ['monitoring-alerts', 'incidents', query],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/incidents${queryString(query)}`, { signal }),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** One incident with its alerts (the incident page); off while `incidentId` is null. */
+export function useMonitoringIncident(incidentId: number | null) {
+  return useQuery<MonitoringIncidentDetail>({
+    queryKey: ['monitoring-alerts', 'incident', incidentId],
+    queryFn: ({ signal }) => apiRequest(`/monitoring/incidents/${incidentId}`, { signal }),
+    enabled: incidentId != null,
+    refetchInterval: 60_000,
   });
 }
 

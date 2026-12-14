@@ -96,14 +96,14 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
 ## `geo_sites`
 
 - Created in: base schema, 0020_add_geolocation_tables
-- Queries (37):
+- Queries (39):
   - `routes/db/dcim.py` (8): `_delete`, `_merged`, `_rack_reservations` (+5)
   - `routes/db/geolocation.py` (8): `_scoped_geo_sites`, `create_geo_site`, `delete_geo_site` (+5)
   - `routes/db/virtualization.py` (6): `find_cluster_by_cloud_key`, `get_cluster`, `get_host_clusters` (+3)
   - `routes/db/organization.py` (4): `get_location_tree`, `list_regions`, `region_usage` (+1)
   - `routes/db/circuits.py`: `_with_terminations`, `get_circuit_termination`
   - `routes/db/device_model.py`: `find_host_ids_by_device_filters`, `get_device_display_objects`
-  - (+4 files)
+  - (+5 files)
 - Callers (99 in 20 files):
   - `netcontrol/routes/ipam_model.py` (22): `_aggregate_values`, `_next_prefix_target`, `_readable_groups` (+19)
   - `netcontrol/routes/dcim.py` (10): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+7)
@@ -114,7 +114,7 @@ Tables from d to h (part 3 of 6). Per table, what a change to it moves, first or
   - (+14 files)
 - Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
 - Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+30)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+31)
 
 ## `git_sources`
 

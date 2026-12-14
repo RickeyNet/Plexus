@@ -60,6 +60,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `host_reachability.py`: Host down or unreachable: which down hosts are the root cause.
 - `http_middleware.py`: One pure ASGI middleware for every HTTP request the app serves.
 - `idle_accounts.py`: Disable external accounts that have not been used for a while.
+- `incidents.py`: One incident for one event: the alerts of one outage on one line.
 - `intended_config.py`: Intended configuration generation: the limits and rules, with no I/O.
 - `intended_remediation.py`: Remediation of intended configuration: the commands that close the gap between a host's intended configuration and its running configuratio…
 - `interface_history.py`: Interface history tiers: detail, hourly and daily.
