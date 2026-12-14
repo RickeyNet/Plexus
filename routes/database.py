@@ -595,6 +595,30 @@ CREATE TABLE IF NOT EXISTS interface_stats (
     UNIQUE(host_id, if_index)
 );
 
+-- Per-interface polling choices (migration 0210, netcontrol/interface_choices.py):
+-- monitored 1 / 0 overrides the skip rules of the monitoring settings
+-- (NULL: the rules decide); a bandwidth in or out replaces the interface's
+-- speed for utilization. Keyed by name: an ifIndex can be renumbered.
+CREATE TABLE IF NOT EXISTS interface_settings (
+    host_id             INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    if_name             TEXT    NOT NULL,
+    monitored           INTEGER DEFAULT NULL,
+    in_bandwidth_mbps   REAL    DEFAULT NULL,
+    out_bandwidth_mbps  REAL    DEFAULT NULL,
+    updated_by          TEXT    NOT NULL DEFAULT '',
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (host_id, if_name)
+);
+
+-- The interfaces a host's last poll left out (not monitored), one row per
+-- host, written when the list changes (migration 0210): the device page
+-- lists them so they can be turned back on.
+CREATE TABLE IF NOT EXISTS host_skipped_interfaces (
+    host_id             INTEGER PRIMARY KEY REFERENCES hosts(id) ON DELETE CASCADE,
+    interfaces          TEXT    NOT NULL DEFAULT '[]',
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS topology_changes (
     id                  BIGINT PRIMARY KEY AUTOINCREMENT,
     change_type         TEXT    NOT NULL,
@@ -2603,6 +2627,19 @@ CREATE TABLE IF NOT EXISTS interface_error_stats (
     prev_out_discards   INTEGER DEFAULT 0,
     polled_at           TEXT    NOT NULL DEFAULT (datetime('now')),
     prev_polled_at      TEXT    DEFAULT NULL,
+    -- The CRC / FCS errors (EtherLike-MIB) and the broadcast and multicast
+    -- packets (64-bit IF-MIB counters), migration 0210: NULL when the
+    -- device did not return the counter (no rate is taken then).
+    in_crc_errors       BIGINT  DEFAULT NULL,
+    in_broadcast_pkts   BIGINT  DEFAULT NULL,
+    out_broadcast_pkts  BIGINT  DEFAULT NULL,
+    in_multicast_pkts   BIGINT  DEFAULT NULL,
+    out_multicast_pkts  BIGINT  DEFAULT NULL,
+    prev_in_crc_errors      BIGINT DEFAULT NULL,
+    prev_in_broadcast_pkts  BIGINT DEFAULT NULL,
+    prev_out_broadcast_pkts BIGINT DEFAULT NULL,
+    prev_in_multicast_pkts  BIGINT DEFAULT NULL,
+    prev_out_multicast_pkts BIGINT DEFAULT NULL,
     UNIQUE(host_id, if_index)
 );
 CREATE INDEX IF NOT EXISTS idx_interface_error_stats_host

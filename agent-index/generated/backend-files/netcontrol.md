@@ -64,6 +64,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `incidents.py`: One incident for one event: the alerts of one outage on one line.
 - `intended_config.py`: Intended configuration generation: the limits and rules, with no I/O.
 - `intended_remediation.py`: Remediation of intended configuration: the commands that close the gap between a host's intended configuration and its running configuratio…
+- `interface_choices.py`: Which interfaces of a host are monitored, and their bandwidth.
 - `interface_history.py`: Interface history tiers: detail, hourly and daily.
 - `interface_rules.py`: Critical interfaces and per-interface alert rules: pure logic.
 - `ipam_export.py`: The IPAM subnet export: every subnet of the IPAM overview as a workbook.
@@ -122,6 +123,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `snmpv3_traps.py`: SNMPv3 trap decoding: the USM checks a trap receiver makes before it believes an SNMPv3 SNMPv2-Trap.
 - `source_recollect.py`: Immediate re-collection of an OPNsense topology source, asked for by syslog.
 - `sso.py`: Single sign-on: the parts every protocol shares, with no FastAPI in it.
+- `status_poll.py`: The status poll: a short read of every host between its full polls.
 - `synthetic_probes.py`: Synthetic probes: scheduled HTTP, TCP, DNS and ICMP checks from the Plexus server (docs/service-monitoring.md).
 - `syslog_activity.py`: Syslog rule activity: what the rules matched in the received traffic and what they missed.
 - `syslog_rules.py` **[large: ~2k lines]**: Syslog alert rules: received syslog messages acted on by the server.

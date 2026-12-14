@@ -14,6 +14,11 @@ export const INTERFACE_METRIC_OPTIONS: { value: string; label: string }[] = [
   { value: 'if_out_errors_rate', label: 'Interface errors out (per second)' },
   { value: 'if_in_discards_rate', label: 'Interface discards in (per second)' },
   { value: 'if_out_discards_rate', label: 'Interface discards out (per second)' },
+  { value: 'if_in_crc_errors_rate', label: 'Interface CRC errors in (per second)' },
+  { value: 'if_in_broadcast_pkts_rate', label: 'Interface broadcast packets in (per second)' },
+  { value: 'if_out_broadcast_pkts_rate', label: 'Interface broadcast packets out (per second)' },
+  { value: 'if_in_multicast_pkts_rate', label: 'Interface multicast packets in (per second)' },
+  { value: 'if_out_multicast_pkts_rate', label: 'Interface multicast packets out (per second)' },
   { value: 'lacp_active_members', label: 'Port-channel active LACP members' },
 ];
 

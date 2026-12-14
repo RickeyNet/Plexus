@@ -17,6 +17,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 
 import routes.database as db
@@ -39,7 +40,15 @@ from netcontrol.object_scope import (
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.prefix_index import PrefixIndex
 from netcontrol.routes import topology_monitoring
-from netcontrol.routes.metrics_engine import _counter_delta
+from netcontrol.routes.metrics_engine import (
+    TOPOLOGY_32_COUNTER_SOURCE,
+    TOPOLOGY_HC_COUNTER_SOURCE,
+    _counter_delta,
+    _parse_db_time,
+    counter_bits,
+    db_time_text,
+    is_poll_counter_source,
+)
 from netcontrol.routes.shared import DISCOVERY_RUNS, LIVE_STREAMS, fan_out
 from netcontrol.routes.snmp import (  # noqa: F401
     _discover_neighbors,
@@ -144,15 +153,51 @@ async def _write_links_and_stats(host_id: int, neighbors: list[dict], if_stats: 
         ],
     )
     if if_stats:
-        await db.upsert_interface_stats_batch(
-            [
-                (s["host_id"], s["if_index"], s["if_name"], s["if_speed_mbps"], s["in_octets"], s["out_octets"])
-                for s in if_stats
-            ]
-        )
+        rows = await _topology_stat_rows(host_id, if_stats)
+        if rows:
+            await db.upsert_interface_stats_batch(rows)
     # Links/stats changed → drop the assembled-topology cache so the next
     # /api/topology load reflects this discovery instead of a stale snapshot.
     invalidate_topology_cache()
+
+
+# A monitoring poll's counters newer than this are kept: topology discovery
+# does not overwrite them (the poll reads more often, so its rates are the
+# better ones); an older poll row (monitoring off for the host) is taken over.
+_POLL_COUNTERS_FRESH_SECONDS = 3600
+
+
+async def _topology_stat_rows(host_id: int, if_stats: list[dict]) -> list[tuple]:
+    """The ``interface_stats`` rows of one discovery's counters. An
+    interface whose octets the walk did not return, or whose stored counters
+    are a recent monitoring poll's, is left as stored: discovery and the poll
+    never share a baseline (``counter_source``)."""
+    existing = {int(r["if_index"]): r for r in await db.get_interface_stats_for_host(host_id)}
+    now = datetime.now(UTC)
+    rows: list[tuple] = []
+    for s in if_stats:
+        if s.get("in_octets") is None or s.get("out_octets") is None:
+            continue
+        stored = existing.get(int(s["if_index"]))
+        if stored is not None and is_poll_counter_source(stored.get("counter_source")):
+            polled = _parse_db_time(stored.get("polled_at"))
+            if polled is not None and (now - polled).total_seconds() < _POLL_COUNTERS_FRESH_SECONDS:
+                continue
+        read_at = _parse_db_time(s.get("read_at"))
+        source = TOPOLOGY_32_COUNTER_SOURCE if s.get("counter_bits") == 32 else TOPOLOGY_HC_COUNTER_SOURCE
+        rows.append(
+            (
+                s["host_id"],
+                s["if_index"],
+                s["if_name"],
+                s["if_speed_mbps"],
+                s["in_octets"],
+                s["out_octets"],
+                db_time_text(read_at) if read_at is not None else None,
+                source,
+            )
+        )
+    return rows
 
 
 def _normalize_ip_text(raw_ip: str) -> str:
@@ -309,10 +354,10 @@ def _calc_interface_utilization(stat: dict) -> dict | None:
     if not stat.get("prev_polled_at") or not stat.get("polled_at"):
         return None
     try:
-        from datetime import datetime as _dt
-
-        t1 = _dt.fromisoformat(stat["prev_polled_at"])
-        t2 = _dt.fromisoformat(stat["polled_at"])
+        t1 = _parse_db_time(stat["prev_polled_at"])
+        t2 = _parse_db_time(stat["polled_at"])
+        if t1 is None or t2 is None:
+            return None
         delta_sec = (t2 - t1).total_seconds()
         if delta_sec <= 0:
             return None
@@ -327,8 +372,9 @@ def _calc_interface_utilization(stat: dict) -> dict | None:
         # Width-aware wrap/reset handling (see _counter_delta). A reboot
         # between polls yields a negative delta on 64-bit counters; drop the
         # interval instead of inventing a spike.
-        in_delta = _counter_delta(stat["prev_in_octets"], stat["in_octets"])
-        out_delta = _counter_delta(stat["prev_out_octets"], stat["out_octets"])
+        bits = counter_bits(stat.get("counter_source"))
+        in_delta = _counter_delta(stat["prev_in_octets"], stat["in_octets"], bits=bits)
+        out_delta = _counter_delta(stat["prev_out_octets"], stat["out_octets"], bits=bits)
         if in_delta is None or out_delta is None:
             return None
 

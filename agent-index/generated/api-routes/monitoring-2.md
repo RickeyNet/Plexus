@@ -4,6 +4,15 @@
 
 Polling, alerts, flows, routes, probes, certificates, services (part 2 of 2). Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/services.py
+
+- `DELETE /api/monitoring/services/{service_id}` → `delete_service` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/services/{service_id}` → `get_service` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/services` → `list_services` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/services/evaluate` → `evaluate_services_now` (admin_router) · deps: `require_admin`
+- `POST /api/monitoring/services` → `create_service` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/services/{service_id}` → `update_service` · deps: `require_auth`, `require_feature_method('monitoring')`
+
 ## netcontrol/routes/synthetic_probes.py
 
 - `DELETE /api/monitoring/probes/{probe_id}` → `delete_probe` (admin_router) · deps: `require_admin`

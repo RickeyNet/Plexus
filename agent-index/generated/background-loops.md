@@ -38,6 +38,11 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `key_widening_loop`: Background task started at every boot: widens the tables migration 0177 left, one at a time, then r… · started: `netcontrol/app.py:lifespan` · sleeps: `RETRY_SECONDS`
 
+## netcontrol/poller_health.py
+
+- `evaluate_poll_loop`: Raise the ``poller_behind`` alert while the poll loop is behind, resolve it otherwise. · started: `netcontrol/poller_health.py:poller_watchdog_loop` · sleeps: —
+- `poller_watchdog_loop`: Check every ``WATCHDOG_SECONDS`` whether the poll loop is behind (``evaluate_poll_loop``). · started: `netcontrol/app.py:lifespan` · sleeps: `WATCHDOG_SECONDS`
+
 ## netcontrol/remote_poller.py
 
 - `Agent.run_forever` · started: `netcontrol/remote_poller.py:main` · sleeps: `sleep`
@@ -106,14 +111,15 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 ## netcontrol/routes/monitoring.py
 
-- `_alert_escalation_loop`: Background loop that checks for alerts needing escalation. · started: `netcontrol/app.py:lifespan` · sleeps: `interval`, `60`
-- `_baseline_computation_loop`: Background loop that recomputes metric baselines every 6 hours. · started: `netcontrol/app.py:lifespan` · sleeps: `6 * 3600`, `3600`
-- `_monitoring_poll_loop`: Infinite loop that polls device health at configurable intervals: it sleeps the global interval whe… · started: `netcontrol/app.py:lifespan` · sleeps: `interval + random.uniform(0, max(1.0, interval * 0.05))`, `state.MONITORING_DEFAULTS["interval_seconds"]`
+- `_alert_escalation_loop`: Background loop that checks for alerts needing escalation. · started: `netcontrol/app.py:lifespan` · sleeps: `_escalation_interval_seconds()`, `60`
+- `_baseline_computation_loop`: Background loop that recomputes metric baselines every 6 hours. · started: `netcontrol/app.py:lifespan` · sleeps: `BASELINE_INTERVAL_SECONDS`, `3600`
+- `_monitoring_poll_loop`: Infinite loop that polls device health at configurable intervals: it sleeps the global interval whe… · started: `netcontrol/app.py:lifespan` · sleeps: `interval`, `interval + random.uniform(0, max(1.0, interval * 0.05))`, `state.MONITORING_DEFAULTS["interval_seconds"]`
+- `_monitoring_retention_loop`: Retention in its own loop, apart from the poll sweep: a pass ``RETENTION_FIRST_PASS_SECONDS`` after… · started: `netcontrol/app.py:lifespan` · sleeps: `RETENTION_FIRST_PASS_SECONDS`
 - `_sla_rollup_loop`: Background loop: SLA rollups + target evaluation every ``sla_rollup_interval_seconds`` while monito… · started: `netcontrol/app.py:lifespan` · sleeps: `delay`
 
 ## netcontrol/routes/notification_channels.py
 
-- `_channel_loop`: One asyncio task per channel. · started: `netcontrol/routes/notification_channels.py:apply_channels` · sleeps: `delay`
+- `_channel_loop`: One asyncio task per channel. · started: `netcontrol/routes/notification_channels.py:apply_channels` · sleeps: —
 
 ## netcontrol/routes/object_changes.py
 
@@ -171,6 +177,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/sample_history.py
 
 - `sample_history_move_loop`: Background task started at every boot: moves what is left of the old sample tables, then returns; a… · started: `netcontrol/app.py:lifespan` · sleeps: `RETRY_SECONDS`
+
+## netcontrol/status_poll.py
+
+- `status_poll_loop`: Run the status poll every ``status_poll_interval_seconds`` while monitoring is on and the interval… · started: `netcontrol/app.py:lifespan` · sleeps: —
 
 ## netcontrol/sync/runner.py
 

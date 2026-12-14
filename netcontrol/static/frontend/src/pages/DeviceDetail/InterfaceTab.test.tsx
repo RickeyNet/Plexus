@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '@/api/client';
 import type { InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, MonitoringPoll } from '@/api/deviceDetail';
-import type { CriticalInterfaces } from '@/api/monitoring';
+import type { CriticalInterfaces, InterfaceChoices } from '@/api/monitoring';
 
 import { LINK_CRITICAL_REASON } from './criticalInterfaces';
 import { InterfaceTab } from './InterfaceTab';
@@ -16,6 +16,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { busy: boolean; bu
 // a test can click it, and pending keys run the task at once.
 const state = vi.hoisted(() => ({
   critical: null as unknown,
+  choices: null as unknown,
   criticalError: null as unknown,
   role: 'admin',
   featureAccess: [] as string[],
@@ -63,6 +64,8 @@ vi.mock('@/api/monitoring', async (importOriginal) => ({
     refetch: () => {},
   }),
   useSetCriticalInterfaces: () => ({ isPending: false, mutateAsync: state.mutateAsync }),
+  useInterfaceChoices: () => ({ data: state.choices ?? undefined, isError: false }),
+  useSetInterfaceChoice: () => ({ isPending: false, isError: false, mutate: vi.fn() }),
 }));
 
 // Invented rows in the shape GET /api/metrics/interfaces/{id}?range=30d returns:
@@ -135,6 +138,7 @@ const click = (label: string) => (button(label).onClick as () => void)();
 
 beforeEach(() => {
   state.critical = CRITICAL;
+  state.choices = null;
   state.criticalError = null;
   state.role = 'admin';
   state.featureAccess = [];
@@ -297,5 +301,61 @@ describe('InterfaceTab row detail links', () => {
 
   it('shows plain names without links', () => {
     expect(renderDevice()).not.toContain('Open the detail of');
+  });
+});
+
+describe('InterfaceTab polling choices', () => {
+  const CHOICES: InterfaceChoices = {
+    host_id: 7,
+    type_names: { '6': 'ethernetCsmacd', '24': 'softwareLoopback' },
+    interfaces: [
+      {
+        if_index: 1,
+        name: 'Gi1/0/1',
+        alias: 'uplink to core',
+        if_type: 6,
+        if_type_name: 'ethernetCsmacd',
+        status: 'up',
+        speed_mbps: 1000,
+        monitored: true,
+        skip_reason: '',
+        setting_monitored: null,
+        in_bandwidth_mbps: 100,
+        out_bandwidth_mbps: null,
+      },
+      {
+        if_index: 9,
+        name: 'Loopback0',
+        alias: '',
+        if_type: 24,
+        if_type_name: 'softwareLoopback',
+        status: 'up',
+        speed_mbps: 0,
+        monitored: false,
+        skip_reason: 'type',
+        setting_monitored: null,
+        in_bandwidth_mbps: null,
+        out_bandwidth_mbps: null,
+      },
+    ],
+  };
+
+  it('shows each interface alias and type under its name', () => {
+    state.choices = CHOICES;
+    const poll: MonitoringPoll = {
+      if_details: [{ if_index: 1, name: 'Gi1/0/1', status: 'up', speed_mbps: 1000, alias: 'uplink to core', if_type: 6 }],
+    };
+    const html = renderToStaticMarkup(<InterfaceTab ifData={{ data: [] }} latestPoll={poll} hostId={7} />);
+    expect(html).toContain('uplink to core · ethernetCsmacd (6)');
+  });
+
+  it('lists the interfaces left out with their choice and bandwidth', () => {
+    state.choices = CHOICES;
+    const html = renderDevice();
+    expect(html).toContain('Polling choices');
+    expect(html).toContain('2 interfaces, 1 left out');
+    expect(html).toContain('Left out by type rule');
+    expect(html).toContain('softwareLoopback (24)');
+    expect(html).toContain('value="100"');
   });
 });

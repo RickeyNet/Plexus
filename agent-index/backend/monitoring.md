@@ -20,6 +20,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Per-domain health modules | `module_health`, `environment_health`, `poe_health`, `routing_health`, `ha_health`, `layer2_health`, `ipsec_health`, `qos_health`, `wireless_health`, `dhcp_pools`, `route_monitor`, `interface_rules`, `device_restart`, `custom_oids` (all `netcontrol/*.py`) |
 | Vendor poll extras | `integrations/apc/snmp.py`, `integrations/synology/snmp.py`, `integrations/opnsense/health.py` (via `_VENDOR_ALERTS`, `_VENDOR_STATES`) |
 | CPU / memory from OID walks | `netcontrol/cpu_memory.py`; `tests/test_cpu_memory_reads.py` (per vendor family) |
+| Status poll; interface choices and walks | `netcontrol/status_poll.py`, `interface_choices.py` |
 | Interface history tiers, day partitions | `netcontrol/interface_history.py`, `routes/db/interface_history.py` |
 | Metric samples, rollups, vendor OID map, trap/syslog receivers | `netcontrol/routes/metrics_engine.py` (`VENDOR_OID_DEFAULTS`, `resolve_oids_for_device`, `emit_metric_samples_from_poll`, `_downsampling_loop`, `start_trap_receiver`, `handle_syslog_message`) |
 | Traps | `netcontrol/snmp_trap_codec.py`, `snmpv3_traps.py`, `snmpv3_engine.py`, `routes/db/snmp_engine.py`, `netcontrol/snmp_traps/` (OID registry per vendor, `name_trap`), `netcontrol/trap_rules.py` |
@@ -68,6 +69,7 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
     _evaluate_host_reachability (host_down / host_unreachable root cause)
     _evaluate_not_polled -> poll_staleness.evaluate (not_polled; full sweeps only)
     remote_pollers.evaluate_offline; _resolve_expired_poll_events
+status_poll.run_pass: ping + ifOperStatus; a change -> schedule_repoll
 create_monitoring_alert NEW row only -> _alert_created_hook = notification_channels.on_alert_created  NOTIFY
     -> notification_outbox row per channel -> _channel_loop (severity first, `concurrency` at once)
 _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_after_minutes)
@@ -152,10 +154,9 @@ started and its sleep: `agent-index/generated/background-loops.md`.
   Trap/syslog state is restored only where `receiver_running`. `ha_health.py`
   is device redundancy.
 - **Testing:** call the pass (`_run_monitoring_poll_once`, `run_sla_cycle`).
-  The loop itself: interval 0, the pass raises once, then
-  `asyncio.CancelledError` (`tests/test_ldap_recheck.py`); patching
-  `asyncio.sleep` patches it process-wide. An entered `TestClient` starts the
-  loops: patch `_start_jittered` (`tests/test_dashboard_checks.py`).
+  The loop: interval 0, the pass raises once, then `CancelledError`
+  (`tests/test_ldap_recheck.py`); patching `asyncio.sleep` is process-wide.
+  An entered `TestClient` starts the loops: patch `_start_jittered`.
 
 ## Recipes: add a metric or an alert type
 
@@ -172,7 +173,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - Uptime: `time_weighted_uptime`; a host's: `get_host_uptime`.
 - A host's state and open reasons (down, alerts, interfaces, SLA, certificates, probes, services, vendor faults): `host_health.health_for_hosts`, `host_health.alert_reason` for one alert row.
 - SNMP: `netcontrol/routes/snmp._snmp_get_values`, `_snmp_walk`, `by_last_index`, `_resolve_snmp_secrets`; OIDs: `resolve_oids_for_device` (DB override -> built-in -> `_fallback`).
-- Interface rates/counters: `metrics_engine.compute_interface_rates` (`read_at`: the poll's `poll_read_time`), `_counter_delta` (`bits=64` for octets, `bits=32` for errors).
+- Interface rates/counters: `metrics_engine.compute_interface_rates` (`read_at`: the poll's `poll_read_time`), `_counter_delta` (width: `counter_bits`, `db.INTERFACE_COUNTER_BITS`).
 - Item health tables: `snmp_health.select`, `alert_checks`, `cleared_keys`.
 - Outbound HTTP for channels/webhooks: `netcontrol/routes/outbound_http.py` SSRF guard.
 
@@ -187,7 +188,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - The notification hook fires only on a NEW alert row (dedup bumps, reopens within cooldown never notify), except `db.escalate_alert`: one `event: escalated` notice per escalation (new severity vs channel floor, rule's `channel_ids`, on the timeline); never UPDATE `severity` directly.
 - A value the poll did not read raises and resolves nothing: rules fire on `_metric_read_from_poll` (`vpn_read`, `routes_read`, empty `if_details`, a failed poll), never on `_metric_value_from_poll`'s 0.
 - The rule API (`_validate_alert_rule_fields`) refuses a `metric` `_is_rule_metric` does not know, and a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES` (400 naming the field).
-- An interface counter the poll did not read is None in `if_details`, never 0: it gives no rate and the stored counter stays (`store_interface_ts_from_poll` skips the row). `interface_stats.counter_source` (`poll`, `topology_hc`, `topology_32`) names who read the counters; `upsert_interface_stats_batch` starts a new baseline when it changes, the poll rates only its own rows; topology discovery leaves a poll row under an hour old (`_topology_stat_rows`). Stored `polled_at` is the read time.
+- An interface counter not read is None in `if_details`, never 0: no rate, the stored counter stays. `interface_stats.counter_source` (`poll`, `poll_32`, `topology_hc`, `topology_32`): a rate needs one source on both reads; discovery leaves a poll row under an hour old. `polled_at` is the read time. Rows not monitored leave `if_details` first (`interface_choices`).
 - Rule streaks (`_RULE_STREAKS`), CLI cadence: in memory; holds: `alert_rule_holds`; site/tag/type scope: `scope_host_ids`.
 - Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller are never polled centrally: not "down", never `not_polled`.
 - A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central and remote alike: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.

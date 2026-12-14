@@ -269,6 +269,16 @@ MONITORING_DEFAULTS = {
     # of a host whose SNMP did not answer (the SSH session is then its only
     # liveness signal).
     "cli_poll_interval_seconds": 900,
+    # Seconds between status polls (netcontrol/status_poll.py): a ping and
+    # the interface oper status of every host the central server polls; a
+    # change re-polls the host at once, so a host down is seen within
+    # host_down_after_polls status polls. 0 turns it off; 10 to 3600.
+    "status_poll_interval_seconds": 60,
+    # Interfaces left out of the poll (netcontrol/interface_choices.py):
+    # their ifType numbers, and a regular expression matched against the
+    # name or alias. A per-interface choice overrides both.
+    "interface_skip_types": [],
+    "interface_skip_name_pattern": "",
     # Seconds between status-only reads of each topology source (Meraki,
     # Cato, AWS, Azure; netcontrol.routes.source_status): the state of its
     # devices, links and tunnels between two full collections. 0 turns
@@ -1740,6 +1750,35 @@ def default_cooldown_minutes() -> int:
     return max(0, int(value or 0))
 
 
+def _clean_skip_types(value: object) -> list[int]:
+    """Stored ``interface_skip_types``: the ifType numbers (1 to 1000) of a
+    list, sorted; anything else dropped (the API refuses it first)."""
+    if not isinstance(value, list):
+        return []
+    types: set[int] = set()
+    for item in value:
+        try:
+            number = int(item)
+        except TypeError, ValueError:
+            continue
+        if not isinstance(item, bool) and 1 <= number <= 1000:
+            types.add(number)
+    return sorted(types)
+
+
+def _clean_skip_pattern(value: object) -> str:
+    """Stored ``interface_skip_name_pattern``: a valid regular expression of
+    at most 256 characters, else '' (the API refuses it first)."""
+    text = str(value or "").strip()
+    if len(text) > 256:
+        return ""
+    try:
+        re.compile(text)
+    except re.error:
+        return ""
+    return text
+
+
 def _sanitize_monitoring_config(data: dict | None) -> dict:
     cfg = dict(MONITORING_DEFAULTS)
     if isinstance(data, dict):
@@ -1780,6 +1819,12 @@ def _sanitize_monitoring_config(data: dict | None) -> dict:
         cfg["cli_poll_interval_seconds"] = max(
             cfg["interval_seconds"],
             min(MONITORING_MAX_INTERVAL, int(data.get("cli_poll_interval_seconds", cfg["cli_poll_interval_seconds"]))),
+        )
+        status_interval = int(data.get("status_poll_interval_seconds", cfg["status_poll_interval_seconds"]) or 0)
+        cfg["status_poll_interval_seconds"] = 0 if status_interval <= 0 else max(10, min(3600, status_interval))
+        cfg["interface_skip_types"] = _clean_skip_types(data.get("interface_skip_types", cfg["interface_skip_types"]))
+        cfg["interface_skip_name_pattern"] = _clean_skip_pattern(
+            data.get("interface_skip_name_pattern", cfg["interface_skip_name_pattern"])
         )
         cfg["source_status_interval_seconds"] = clean_source_status_interval(
             data.get("source_status_interval_seconds", cfg["source_status_interval_seconds"]),

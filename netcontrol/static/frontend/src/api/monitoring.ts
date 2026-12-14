@@ -1352,6 +1352,61 @@ export function useSetCriticalInterfaces() {
   });
 }
 
+/** One interface of GET /api/monitoring/hosts/{host_id}/interfaces. */
+export interface InterfaceChoice {
+  if_index: number | null;
+  name: string;
+  alias: string;
+  if_type: number | null;
+  if_type_name: string | null;
+  status: string;
+  speed_mbps: number | null;
+  /** Monitored in the last poll (false: left out; null: not reported by the device now). */
+  monitored: boolean | null;
+  /** Why it was left out: its own choice ("setting"), its type or its name. */
+  skip_reason: '' | 'setting' | 'type' | 'name';
+  /** The stored choice: always (true), never (false) or by the rules (null). */
+  setting_monitored: boolean | null;
+  in_bandwidth_mbps: number | null;
+  out_bandwidth_mbps: number | null;
+}
+
+export interface InterfaceChoices {
+  host_id: number;
+  interfaces: InterfaceChoice[];
+  /** Names of the common interface type numbers. */
+  type_names: Record<string, string>;
+}
+
+export interface InterfaceChoiceUpdate {
+  if_name: string;
+  monitored: boolean | null;
+  in_bandwidth_mbps: number | null;
+  out_bandwidth_mbps: number | null;
+}
+
+export const interfaceChoicesKey = (hostId: number | null) => ['interface-choices', hostId] as const;
+
+export function useInterfaceChoices(hostId: number | null) {
+  return useQuery<InterfaceChoices>({
+    queryKey: interfaceChoicesKey(hostId),
+    queryFn: ({ signal }) => apiRequest(`/monitoring/hosts/${hostId}/interfaces`, { signal }),
+    enabled: hostId != null,
+  });
+}
+
+/** Set one interface's monitored choice and bandwidth override. */
+export function useSetInterfaceChoice() {
+  const qc = useQueryClient();
+  return useMutation<InterfaceChoices, Error, { hostId: number; choice: InterfaceChoiceUpdate }>({
+    mutationFn: ({ hostId, choice }) =>
+      apiRequest(`/monitoring/hosts/${hostId}/interfaces`, { method: 'PUT', body: choice }),
+    onSuccess: (data, { hostId }) => {
+      qc.setQueryData(interfaceChoicesKey(hostId), data);
+    },
+  });
+}
+
 export interface SuppressionCreate {
   name: string;
   starts_at: string;

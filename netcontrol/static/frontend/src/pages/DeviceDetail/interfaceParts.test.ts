@@ -19,7 +19,13 @@ describe('errorsQosRows', () => {
     );
     expect(rows.map((r) => r.name)).toEqual(['Gi0/3', 'Gi0/1', 'Gi0/4']);
     expect(rows[1]).toMatchObject({ policies: ['WAN-OUT (output)'], alertingClasses: 1 });
-    expect(rows[1].counts).toEqual({ if_in_errors: 3, if_out_errors: null, if_in_discards: null, if_out_discards: null });
+    expect(rows[1].counts).toEqual({
+      if_in_errors: 3,
+      if_out_errors: null,
+      if_in_discards: null,
+      if_out_discards: null,
+      if_in_crc_errors: null,
+    });
     expect(rows[2]).toMatchObject({ policies: ['LAN-IN (input)'], alertingClasses: 0 });
   });
 });

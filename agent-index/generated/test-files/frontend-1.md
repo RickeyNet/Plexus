@@ -175,6 +175,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `TimelineTab.test.tsx`: The device page Timeline rendered without a DOM: the four sources merged by time, an alert linking to its alert page with Correlate, the Ki…
 - `UpsStatusCard.test.tsx`
 - `criticalInterfaces.test.ts`
+- `interfaceChoices.test.ts`
 - `interfaceParts.test.ts`
 - `qos.test.ts`
 - `routeMonitor.test.ts`
@@ -370,6 +371,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `notificationRoutes.test.ts`: Settings > Notifications, Routing rules: the pure helpers.
 - `oidcSettings.test.tsx`
 - `samlSettings.test.tsx`
+- `skipTypes.test.ts`
 - `validationRules.test.ts`
 - `webhookForm.test.ts`
 

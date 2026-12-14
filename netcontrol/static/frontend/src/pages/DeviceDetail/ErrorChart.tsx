@@ -1,11 +1,19 @@
 import { TimeSeriesChart, TimeSeries } from '@/lib/echart';
-import { useInterfaceErrorDetail } from '@/api/deviceDetail';
+import { useInterfaceErrorDetail, type InterfaceErrorDetailSeriesPoint } from '@/api/deviceDetail';
 
-const METRIC_LABELS: Record<string, string> = {
+const ERROR_LABELS: Record<string, string> = {
   if_in_errors_rate: 'In Errors/s',
   if_out_errors_rate: 'Out Errors/s',
   if_in_discards_rate: 'In Discards/s',
   if_out_discards_rate: 'Out Discards/s',
+  if_in_crc_errors_rate: 'CRC Errors/s',
+};
+
+const PACKET_LABELS: Record<string, string> = {
+  if_in_broadcast_pkts_rate: 'In Broadcast/s',
+  if_out_broadcast_pkts_rate: 'Out Broadcast/s',
+  if_in_multicast_pkts_rate: 'In Multicast/s',
+  if_out_multicast_pkts_rate: 'Out Multicast/s',
 };
 
 const METRIC_COLORS: Record<string, string> = {
@@ -13,7 +21,21 @@ const METRIC_COLORS: Record<string, string> = {
   if_out_errors_rate: 'var(--warning)',
   if_in_discards_rate: 'var(--violet)',
   if_out_discards_rate: 'var(--info)',
+  if_in_crc_errors_rate: 'var(--text-light)',
+  if_in_broadcast_pkts_rate: 'var(--danger)',
+  if_out_broadcast_pkts_rate: 'var(--warning)',
+  if_in_multicast_pkts_rate: 'var(--violet)',
+  if_out_multicast_pkts_rate: 'var(--info)',
 };
+
+function seriesOf(labels: Record<string, string>, seriesMap: Record<string, InterfaceErrorDetailSeriesPoint[]>) {
+  const series: TimeSeries[] = [];
+  for (const [key, label] of Object.entries(labels)) {
+    const points = (seriesMap[key] || []).map((d) => ({ time: d.sampled_at, value: d.value || 0 }));
+    if (points.length) series.push({ name: label, data: points, color: METRIC_COLORS[key] });
+  }
+  return series;
+}
 
 export function ErrorChart({ hostId, ifIndex }: { hostId: number; ifIndex: number }) {
   const { data, isLoading, isError } = useInterfaceErrorDetail(hostId, ifIndex, true);
@@ -29,19 +51,11 @@ export function ErrorChart({ hostId, ifIndex }: { hostId: number; ifIndex: numbe
     );
   }
 
-  const series: TimeSeries[] = [];
   const seriesMap = data.series || {};
-  for (const [key, label] of Object.entries(METRIC_LABELS)) {
-    const points = (seriesMap[key] || []).map((d) => ({
-      time: d.sampled_at,
-      value: d.value || 0,
-    }));
-    if (points.length) {
-      series.push({ name: label, data: points, color: METRIC_COLORS[key] });
-    }
-  }
+  const errors = seriesOf(ERROR_LABELS, seriesMap);
+  const packets = seriesOf(PACKET_LABELS, seriesMap);
 
-  if (!series.length) {
+  if (!errors.length && !packets.length) {
     return (
       <p className="text-muted" style={{ padding: '0.5rem' }}>
         No error data
@@ -49,5 +63,10 @@ export function ErrorChart({ hostId, ifIndex }: { hostId: number; ifIndex: numbe
     );
   }
 
-  return <TimeSeriesChart height={180} yAxisName="errors/s" yMin={0} series={series} />;
+  return (
+    <>
+      {errors.length > 0 && <TimeSeriesChart height={180} yAxisName="errors/s" yMin={0} series={errors} />}
+      {packets.length > 0 && <TimeSeriesChart height={180} yAxisName="packets/s" yMin={0} series={packets} />}
+    </>
+  );
 }

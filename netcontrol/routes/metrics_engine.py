@@ -331,13 +331,29 @@ def _counter_delta(prev: int, cur: int, *, bits: int | None = None) -> int | Non
 # between two reads of the same source, so the writers never share a
 # baseline (``upsert_interface_stats_batch`` starts a new one on a change).
 POLL_COUNTER_SOURCE = "poll"
+# The poll on a device without the 64-bit counters (no ifXTable octets):
+# its 32-bit ifInOctets / ifOutOctets, wrap-aware.
+POLL_32_COUNTER_SOURCE = "poll_32"
 TOPOLOGY_HC_COUNTER_SOURCE = "topology_hc"
 TOPOLOGY_32_COUNTER_SOURCE = "topology_32"
 _COUNTER_SOURCE_BITS = {
     POLL_COUNTER_SOURCE: 64,
+    POLL_32_COUNTER_SOURCE: 32,
     TOPOLOGY_HC_COUNTER_SOURCE: 64,
     TOPOLOGY_32_COUNTER_SOURCE: 32,
 }
+
+
+def poll_counter_source(iface: dict) -> str:
+    """The ``counter_source`` of one polled interface's octets: the 64-bit
+    counters, or the 32-bit ones when the poll fell back to them
+    (``counter_bits`` 32 on the interface row)."""
+    return POLL_32_COUNTER_SOURCE if iface.get("counter_bits") == 32 else POLL_COUNTER_SOURCE
+
+
+def is_poll_counter_source(counter_source: str | None) -> bool:
+    """Whether a stored row's counters are the monitoring poll's (either width)."""
+    return counter_source in (POLL_COUNTER_SOURCE, POLL_32_COUNTER_SOURCE)
 
 
 def counter_bits(counter_source: str | None) -> int | None:
@@ -432,19 +448,26 @@ async def compute_interface_rates(
 def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, float | None]:
     """Bits per second in and out and utilization of one interface against
     its previous ``interface_stats`` row. None when either counter was not
-    read this poll, or the row is not the poll's own (topology discovery's
-    counters, or a row from before the source was kept): no shared baseline."""
+    read this poll, or the row is not this poll's kind (topology discovery's
+    counters, the other counter width, or a row from before the source was
+    kept): no shared baseline. Utilization is each direction's rate over its
+    bandwidth (``in_bandwidth_mbps`` / ``out_bandwidth_mbps``, an operator's
+    override, else the speed), the higher of the two."""
     in_rate_bps = None
     out_rate_bps = None
     utilization_pct = None
     speed_mbps = iface.get("speed_mbps", 0) or 0
+    in_capacity = iface.get("in_bandwidth_mbps") or speed_mbps
+    out_capacity = iface.get("out_bandwidth_mbps") or speed_mbps
     cur_in = iface.get("in_octets")
     cur_out = iface.get("out_octets")
+    source = poll_counter_source(iface)
+    bits = counter_bits(source)
     usable = (
         prev is not None
         and cur_in is not None
         and cur_out is not None
-        and prev.get("counter_source") == POLL_COUNTER_SOURCE
+        and prev.get("counter_source") == source
         and prev.get("in_octets") is not None
         and prev.get("out_octets") is not None
     )
@@ -452,17 +475,18 @@ def _traffic_rates(iface: dict, prev: dict | None, now: datetime) -> dict[str, f
     if prev is not None and t_prev is not None and cur_in is not None and cur_out is not None:
         dt_sec = (now - t_prev).total_seconds()
         if dt_sec > 0:
-            delta_in = _counter_delta(prev["in_octets"], cur_in, bits=64)
-            delta_out = _counter_delta(prev["out_octets"], cur_out, bits=64)
+            delta_in = _counter_delta(prev["in_octets"], cur_in, bits=bits)
+            delta_out = _counter_delta(prev["out_octets"], cur_out, bits=bits)
             # A None delta means a counter reset this interval — skip it
             # rather than emit a fabricated spike.
             if delta_in is not None and delta_out is not None:
                 in_rate_bps = (delta_in * 8) / dt_sec
                 out_rate_bps = (delta_out * 8) / dt_sec
-                if speed_mbps > 0:
-                    max_bps = speed_mbps * 1_000_000
-                    utilization_pct = max(in_rate_bps, out_rate_bps) / max_bps * 100
-                    utilization_pct = min(utilization_pct, 100.0)
+                if in_capacity > 0 and out_capacity > 0:
+                    utilization_pct = max(
+                        in_rate_bps / (in_capacity * 1_000_000), out_rate_bps / (out_capacity * 1_000_000)
+                    )
+                    utilization_pct = min(utilization_pct * 100, 100.0)
     return {
         interface_rules.IN_RATE_METRIC: in_rate_bps,
         interface_rules.OUT_RATE_METRIC: out_rate_bps,
@@ -475,25 +499,30 @@ def _error_rate(
 ) -> tuple[float | None, float | None]:
     """One error counter's rate per second against its previous
     ``interface_error_stats`` row, and the rate of the interval before it
-    (None when either is not known, or the poll did not read the counter).
-    The error and discard counters are 32-bit (``ifInErrors``)."""
+    (None when either is not known, or the poll did not read the counter, or
+    the previous row has no value of it). Each counter's width:
+    ``db.INTERFACE_COUNTER_BITS`` (errors, discards, CRC 32-bit; packets
+    64-bit)."""
     if counter_val is None:
         return None, None
     # A rate needs a previous sample that itself followed one.
     t_prev = _parse_db_time(prev.get("polled_at")) if prev is not None and prev.get("prev_polled_at") else None
-    if prev is None or t_prev is None:
+    if prev is None or t_prev is None or prev.get(field_name) is None:
         return None, None
+    bits = db.INTERFACE_COUNTER_BITS.get(field_name, 32)
     dt_sec = (now - t_prev).total_seconds()
-    delta = _counter_delta(prev.get(field_name) or 0, counter_val, bits=32)
+    delta = _counter_delta(prev[field_name], counter_val, bits=bits)
     if dt_sec <= 0 or delta is None:
         return None, None
     rate = delta / dt_sec
     # The baseline: the interval between the two previous samples.
-    prev_prev_val = prev.get(f"prev_{field_name}") or 0
-    prev_val = prev.get(field_name) or 0
+    prev_prev_val = prev.get(f"prev_{field_name}")
+    if prev_prev_val is None:
+        return rate, None
+    prev_val = prev[field_name]
     t_pp = _parse_db_time(prev.get("prev_polled_at"))
     t_p = _parse_db_time(prev.get("polled_at"))
-    prev_delta = _counter_delta(prev_prev_val, prev_val, bits=32)
+    prev_delta = _counter_delta(prev_prev_val, prev_val, bits=bits)
     pp_dt = (t_p - t_pp).total_seconds() if (t_pp and t_p) else 0
     if pp_dt > 0 and prev_delta is not None:
         return rate, prev_delta / pp_dt
@@ -552,7 +581,7 @@ async def store_interface_ts_from_poll(
                 iface["in_octets"],
                 iface["out_octets"],
                 read_at,
-                POLL_COUNTER_SOURCE,
+                poll_counter_source(iface),
             )
         )
     if stat_rows:
@@ -569,6 +598,9 @@ async def store_interface_ts_from_poll(
 _ERROR_SPIKE_FACTOR = 5.0  # current rate must be ≥5× baseline to trigger
 _ERROR_MIN_RATE = 1.0  # minimum errors/sec to consider a spike (ignore noise)
 _SPIKE_COOLDOWN_SECONDS = 900  # 15 min between duplicate events per interface+metric
+
+# The counters a spike is detected on: errors, discards and CRC errors.
+_SPIKE_METRICS = frozenset(metric for field, metric in db.INTERFACE_ERROR_COUNTERS if not field.endswith("_pkts"))
 
 # In-memory cooldown tracker: (host_id, if_index, metric_name) → last event timestamp
 _spike_cooldown: dict[tuple, float] = {}
@@ -616,8 +648,9 @@ async def store_interface_error_metrics_from_poll(
             metric_rows.append((host_id, rate_metric, labels, rate))
 
             # Spike detection: compare to baseline from previous intervals
+            # (errors, discards and CRC; a packet count is no error).
             baseline_rate = rates.error_baselines.get((if_index, metric_name))
-            if baseline_rate is None:
+            if baseline_rate is None or metric_name not in _SPIKE_METRICS:
                 continue
             if (
                 rate >= _ERROR_MIN_RATE
@@ -650,9 +683,11 @@ async def store_interface_error_metrics_from_poll(
 
         # A counter the poll did not read keeps the stored counters and their
         # time (the next read is measured against them), never a 0.
-        counters = [iface.get(field_name) for field_name, _metric in db.INTERFACE_ERROR_COUNTERS]
-        if any(value is None for value in counters):
+        # The added counters (CRC, broadcast, multicast) may be None: stored
+        # as NULL, which gives no rate against them.
+        if any(iface.get(field_name) is None for field_name in db.INTERFACE_CORE_ERROR_FIELDS):
             continue
+        counters = [iface.get(field_name) for field_name, _metric in db.INTERFACE_ERROR_COUNTERS]
         error_stat_rows.append((if_index, if_name, *counters))
 
     if error_stat_rows:
@@ -900,6 +935,8 @@ _DOWNSAMPLE_METRICS = [
     "if_out_errors_rate",
     "if_in_discards_rate",
     "if_out_discards_rate",
+    # The added interface counters' rates (CRC, broadcast, multicast).
+    *(f"{metric}_rate" for _field, metric in db.INTERFACE_ERROR_COUNTERS[4:]),
     *health_checks.METRICS,
     *ipsec_health.TRAFFIC_METRICS,
     *qos_health.CLASS_METRICS,

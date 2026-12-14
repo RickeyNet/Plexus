@@ -61,6 +61,13 @@ __all__ = [
     "move_sample_batch",
     "drop_sample_move_table",
     "INTERFACE_ERROR_COUNTERS",
+    "INTERFACE_CORE_ERROR_FIELDS",
+    "get_all_interface_settings",
+    "get_interface_settings",
+    "set_interface_setting",
+    "get_host_skipped_interfaces",
+    "set_host_skipped_interfaces",
+    "INTERFACE_COUNTER_BITS",
     "INTERFACE_ERROR_RATE_METRICS",
     "get_interface_error_stats_for_host",
     "upsert_interface_error_stat",
@@ -1367,9 +1374,27 @@ INTERFACE_ERROR_COUNTERS: tuple[tuple[str, str], ...] = (
     ("out_errors", "if_out_errors"),
     ("in_discards", "if_in_discards"),
     ("out_discards", "if_out_discards"),
+    # Added by migration 0210: CRC / FCS errors (EtherLike-MIB
+    # dot3StatsFCSErrors) and the broadcast and multicast packets (IF-MIB
+    # ifHC*Pkts). NULL when the device does not return them.
+    ("in_crc_errors", "if_in_crc_errors"),
+    ("in_broadcast_pkts", "if_in_broadcast_pkts"),
+    ("out_broadcast_pkts", "if_out_broadcast_pkts"),
+    ("in_multicast_pkts", "if_in_multicast_pkts"),
+    ("out_multicast_pkts", "if_out_multicast_pkts"),
 )
+# The first four: errors and discards, read by every device that has an
+# interface table; a row is stored only when the poll read all four.
+INTERFACE_CORE_ERROR_FIELDS: tuple[str, ...] = tuple(field for field, _metric in INTERFACE_ERROR_COUNTERS[:4])
+# Each counter's width in bits: the errors, discards and CRC counters are
+# Counter32, the packet counters the 64-bit ifHC* ones.
+INTERFACE_COUNTER_BITS: dict[str, int] = {
+    field: (64 if field.endswith("_pkts") else 32) for field, _metric in INTERFACE_ERROR_COUNTERS
+}
 # The per-second rate sample of each counter, in the order above.
 INTERFACE_ERROR_RATE_METRICS: tuple[str, ...] = tuple(f"{metric}_rate" for _field, metric in INTERFACE_ERROR_COUNTERS)
+# The counter columns of interface_error_stats, for a SELECT (fixed names).
+_ERROR_FIELDS_SQL = ", ".join(field for field, _metric in INTERFACE_ERROR_COUNTERS)
 _ERROR_METRICS_SQL = ", ".join(
     f"'{name}'"
     for (_field, metric), rate in zip(INTERFACE_ERROR_COUNTERS, INTERFACE_ERROR_RATE_METRICS, strict=True)
@@ -1414,11 +1439,21 @@ async def upsert_interface_error_stats_batch(
     *,
     polled_at: str | None = None,
 ) -> int:
-    """Batch upsert interface error counters for one host. ``polled_at``:
-    when the counters were read (the poll's read time, as database time
-    text); now when not given."""
+    """Batch upsert interface error counters for one host. Each row:
+    ``(if_index, if_name, *counters)`` in the order of
+    ``INTERFACE_ERROR_COUNTERS``; a row may stop after the first four
+    (the others are then NULL: not read). ``polled_at``: when the counters
+    were read (the poll's read time, as database time text); now when not
+    given."""
     if not rows:
         return 0
+    fields = [field for field, _metric in INTERFACE_ERROR_COUNTERS]
+    width = len(fields)
+    # Fixed column names from INTERFACE_ERROR_COUNTERS.
+    set_prev = ", ".join(f"prev_{f} = {f}" for f in fields)
+    set_cur = ", ".join(f"{f} = ?" for f in fields)
+    columns = ", ".join(fields)
+    marks = ", ".join("?" for _ in fields)
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
@@ -1428,39 +1463,140 @@ async def upsert_interface_error_stats_batch(
         existing = {row_to_dict(row)["if_index"] for row in await cursor.fetchall()}
         update_params: list[tuple] = []
         insert_params: list[tuple] = []
-        for if_index, if_name, in_errors, out_errors, in_discards, out_discards in rows:
+        for row in rows:
+            if_index, if_name = row[0], row[1]
+            counters = tuple(row[2:]) + (None,) * (width - len(row[2:]))
             if if_index in existing:
-                update_params.append(
-                    (if_name, in_errors, out_errors, in_discards, out_discards, polled_at, host_id, if_index)
-                )
+                update_params.append((if_name, *counters, polled_at, host_id, if_index))
             else:
-                insert_params.append(
-                    (host_id, if_index, if_name, in_errors, out_errors, in_discards, out_discards, polled_at)
-                )
+                insert_params.append((host_id, if_index, if_name, *counters, polled_at))
                 existing.add(if_index)
         if update_params:
             await db.executemany(
-                """UPDATE interface_error_stats
-                   SET if_name = ?,
-                       prev_in_errors = in_errors, prev_out_errors = out_errors,
-                       prev_in_discards = in_discards, prev_out_discards = out_discards,
+                f"""UPDATE interface_error_stats
+                   SET if_name = ?, {set_prev},
                        prev_polled_at = polled_at,
-                       in_errors = ?, out_errors = ?,
-                       in_discards = ?, out_discards = ?,
+                       {set_cur},
                        polled_at = COALESCE(?, datetime('now'))
-                   WHERE host_id = ? AND if_index = ?""",
+                   WHERE host_id = ? AND if_index = ?""",  # nosec B608 - fixed column names
                 update_params,
             )
         if insert_params:
             await db.executemany(
-                """INSERT INTO interface_error_stats
-                   (host_id, if_index, if_name, in_errors, out_errors,
-                    in_discards, out_discards, polled_at)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))""",
+                f"""INSERT INTO interface_error_stats
+                   (host_id, if_index, if_name, {columns}, polled_at)
+                   VALUES (?, ?, ?, {marks}, COALESCE(?, datetime('now')))""",  # nosec B608 - fixed column names
                 insert_params,
             )
         await db.commit()
         return len(rows)
+    finally:
+        await db.close()
+
+
+# ── Interface polling choices (netcontrol/interface_choices.py) ──────────────
+
+_INTERFACE_SETTING_COLUMNS = (
+    "host_id, if_name, monitored, in_bandwidth_mbps, out_bandwidth_mbps, updated_by, updated_at"
+)
+
+
+async def get_all_interface_settings() -> dict[int, dict[str, dict]]:
+    """Every stored interface choice, by host id and interface name."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(f"SELECT {_INTERFACE_SETTING_COLUMNS} FROM interface_settings")  # nosec B608 - fixed
+        rows = rows_to_list(await cursor.fetchall())
+    finally:
+        await db.close()
+    settings: dict[int, dict[str, dict]] = {}
+    for row in rows:
+        settings.setdefault(int(row["host_id"]), {})[str(row["if_name"])] = row
+    return settings
+
+
+async def get_interface_settings(host_id: int) -> dict[str, dict]:
+    """One host's interface choices, by interface name."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(
+            f"SELECT {_INTERFACE_SETTING_COLUMNS} FROM interface_settings WHERE host_id = ?",  # nosec B608 - fixed
+            (host_id,),
+        )
+        return {str(row["if_name"]): row for row in rows_to_list(await cursor.fetchall())}
+    finally:
+        await db.close()
+
+
+async def set_interface_setting(
+    host_id: int,
+    if_name: str,
+    *,
+    monitored: bool | None,
+    in_bandwidth_mbps: float | None,
+    out_bandwidth_mbps: float | None,
+    updated_by: str = "",
+) -> None:
+    """Store one interface's choice; with nothing set (monitored by the
+    rules, no bandwidth) the row is removed."""
+    db = await _dbcore.get_db()
+    try:
+        if monitored is None and in_bandwidth_mbps is None and out_bandwidth_mbps is None:
+            await db.execute("DELETE FROM interface_settings WHERE host_id = ? AND if_name = ?", (host_id, if_name))
+        else:
+            await db.execute(
+                """INSERT INTO interface_settings
+                   (host_id, if_name, monitored, in_bandwidth_mbps, out_bandwidth_mbps, updated_by, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
+                   ON CONFLICT (host_id, if_name) DO UPDATE SET
+                       monitored = excluded.monitored,
+                       in_bandwidth_mbps = excluded.in_bandwidth_mbps,
+                       out_bandwidth_mbps = excluded.out_bandwidth_mbps,
+                       updated_by = excluded.updated_by,
+                       updated_at = excluded.updated_at""",
+                (
+                    host_id,
+                    if_name,
+                    None if monitored is None else int(bool(monitored)),
+                    in_bandwidth_mbps,
+                    out_bandwidth_mbps,
+                    updated_by,
+                ),
+            )
+        await db.commit()
+    finally:
+        await db.close()
+
+
+async def get_host_skipped_interfaces(host_id: int) -> list[dict]:
+    """The interfaces the host's last poll left out (not monitored)."""
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute("SELECT interfaces FROM host_skipped_interfaces WHERE host_id = ?", (host_id,))
+        row = await cursor.fetchone()
+    finally:
+        await db.close()
+    if row is None:
+        return []
+    try:
+        value = json.loads(row_to_dict(row)["interfaces"] or "[]")
+    except TypeError, ValueError:
+        return []
+    return value if isinstance(value, list) else []
+
+
+async def set_host_skipped_interfaces(host_id: int, interfaces_json: str) -> None:
+    """Keep the interfaces a host's poll left out (a JSON list)."""
+    db = await _dbcore.get_db()
+    try:
+        await db.execute(
+            """INSERT INTO host_skipped_interfaces (host_id, interfaces, updated_at)
+               VALUES (?, ?, datetime('now'))
+               ON CONFLICT (host_id) DO UPDATE SET
+                   interfaces = excluded.interfaces, updated_at = excluded.updated_at""",
+            (host_id, interfaces_json),
+        )
+        await db.commit()
     finally:
         await db.close()
 
@@ -1622,9 +1758,9 @@ async def get_interface_error_summary(
         )
         rows = rows_to_list(await cursor.fetchall())
         cursor = await db.execute(
-            """SELECT if_index, if_name, in_errors, out_errors, in_discards, out_discards
+            f"""SELECT if_index, if_name, {_ERROR_FIELDS_SQL}
                FROM interface_error_stats
-               WHERE host_id = ? AND polled_at >= datetime('now', '-' || ? || ' days')""",
+               WHERE host_id = ? AND polled_at >= datetime('now', '-' || ? || ' days')""",  # nosec B608 - fixed column names
             (host_id, days),
         )
         stats = rows_to_list(await cursor.fetchall())
@@ -1636,7 +1772,7 @@ async def get_interface_error_summary(
         # metrics_engine.store_interface_error_metrics_from_poll).
         labels = json.dumps({"if_index": stat["if_index"], "if_name": stat["if_name"]})
         for field, metric in INTERFACE_ERROR_COUNTERS:
-            if (labels, metric) in present:
+            if (labels, metric) in present or stat.get(field) is None:
                 continue
             value = float(stat.get(field) or 0)
             rows.append(

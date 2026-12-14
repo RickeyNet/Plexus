@@ -42,6 +42,7 @@ from netcontrol import (
     health_memory,
     host_reachability,
     incidents,
+    interface_choices,
     interface_rules,
     ipsec_health,
     layer2_health,
@@ -57,6 +58,7 @@ from netcontrol import (
     route_monitor,
     schedule_wake,
     snmp_health,
+    status_poll,
     wireless_health,
 )
 from netcontrol.client_cache import fingerprint
@@ -543,6 +545,8 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
 
             # The interface columns: a big chassis is read whole up to
             # IF_WALK_MAX_ROWS, and a table cut there is said in the poll.
+            # The alias and type, the CRC errors and the broadcast and
+            # multicast packets follow (interface_choices.EXTRA_COLUMNS).
             if_columns = (
                 if_oper_status_oid,
                 if_admin_status_oid,
@@ -555,6 +559,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 if_out_errors_oid,
                 if_in_discards_oid,
                 if_out_discards_oid,
+                *interface_choices.EXTRA_COLUMNS.values(),
             )
             walk_targets = [
                 _walk(cpu_oid) if cpu_oid else _empty_walk(),
@@ -580,6 +585,7 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
             mem_total_vals = walk_results[4]
             uptime_vals = walk_results[5]
             extra_vals = dict(zip(extra_oids, walk_results[6:], strict=True))
+            if_rows = [rows for rows, _complete in if_walks]
             (
                 if_oper,
                 if_admin,
@@ -592,7 +598,11 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 if_out_errs,
                 if_in_disc,
                 if_out_disc,
-            ) = (rows for rows, _complete in if_walks)
+            ) = if_rows[:11]
+            extra_columns = {
+                key: by_last_index(rows)
+                for key, rows in zip(interface_choices.EXTRA_COLUMNS, if_rows[11:], strict=True)
+            }
             if any(len(rows) >= IF_WALK_MAX_ROWS for rows, _complete in if_walks):
                 result["poll_error"] = if_walk_cut_text(IF_WALK_MAX_ROWS)
                 LOGGER.warning(
@@ -651,7 +661,20 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                 "ifOutErrors": by_last_index(if_out_errs),
                 "ifInDiscards": by_last_index(if_in_disc),
                 "ifOutDiscards": by_last_index(if_out_disc),
+                **extra_columns,
             }
+            # A device without the 64-bit octet counters (or without
+            # ifHighSpeed) on some interface: its 32-bit ifInOctets /
+            # ifOutOctets and ifSpeed, walked only then.
+            oper_indexes = set(by_last_index(if_oper))
+            if oper_indexes and not oper_indexes <= (
+                set(columns["ifHCInOctets"]) & set(columns["ifHCOutOctets"]) & set(columns["ifHighSpeed"])
+            ):
+                fallback = await asyncio.gather(
+                    *(_walk_table(oid, IF_WALK_MAX_ROWS) for oid in interface_choices.FALLBACK_COLUMNS.values())
+                )
+                for key, (rows, _complete) in zip(interface_choices.FALLBACK_COLUMNS, fallback, strict=True):
+                    columns[key] = by_last_index(rows)
 
             def _column_value(column: str, idx: str) -> int | None:
                 """The column's value for ``idx``; None when the walk did not
@@ -684,8 +707,16 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
 
                 iface_name = name_map.get(idx, f"ifIndex-{idx}")
                 speed_mbps = _column_value("ifHighSpeed", idx) or 0
+                if not speed_mbps and idx in columns.get("ifSpeed", {}):
+                    # ifSpeed is in bits per second.
+                    speed_mbps = (_column_value("ifSpeed", idx) or 0) // 1_000_000
                 in_octets = _column_value("ifHCInOctets", idx)
                 out_octets = _column_value("ifHCOutOctets", idx)
+                counter_width = 64
+                if (in_octets is None or out_octets is None) and idx in columns.get("ifInOctets", {}):
+                    in_octets = _column_value("ifInOctets", idx)
+                    out_octets = _column_value("ifOutOctets", idx) if idx in columns.get("ifOutOctets", {}) else None
+                    counter_width = 32
 
                 status_str = "up" if oper == 1 else ("admin_down" if admin == 2 else "down")
                 if status_str == "up":
@@ -707,6 +738,10 @@ async def _poll_host_monitoring(host: dict, cred: dict, snmp_cfg: dict) -> dict:
                         "out_errors": _column_value("ifOutErrors", idx),
                         "in_discards": _column_value("ifInDiscards", idx),
                         "out_discards": _column_value("ifOutDiscards", idx),
+                        **interface_choices.extra_fields(
+                            {key: columns[key].get(idx) for key in interface_choices.EXTRA_COLUMNS},
+                            counter_width,
+                        ),
                     }
                 )
 
@@ -2202,6 +2237,11 @@ async def _process_poll_result(
     """
     alerts_created = 0
     stored_at = db_time_text(poll_read_time(res)) if backfill else None
+
+    # The interfaces not monitored (the skip rules, an operator's choice)
+    # leave the result here, before anything stores or alerts on them; the
+    # bandwidth overrides go on the rows kept (netcontrol/interface_choices.py).
+    await interface_choices.apply_to_result(res)
 
     # A restart told from the uptime, against the host's last stored poll
     # (read before this one is stored); a restart may follow a module swap,
@@ -4092,6 +4132,28 @@ def _check_poll_interval_settings(body: dict) -> None:
         )
 
 
+def _check_interface_skip_settings(body: dict) -> None:
+    """400 naming the field when the interface skip rules are not a list of
+    type numbers and a valid pattern (the sanitizer would drop them)."""
+    if not isinstance(body, dict):
+        return
+    if interface_choices.SKIP_TYPES_KEY in body:
+        try:
+            interface_choices.validate_skip_types(body[interface_choices.SKIP_TYPES_KEY])
+        except ValueError:
+            raise HTTPException(
+                status_code=400, detail="interface_skip_types must be a list of interface type numbers (1 to 1000)"
+            ) from None
+    if interface_choices.SKIP_PATTERN_KEY in body:
+        try:
+            interface_choices.validate_skip_pattern(body[interface_choices.SKIP_PATTERN_KEY])
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail="interface_skip_name_pattern must be a valid regular expression of at most 256 characters",
+            ) from None
+
+
 @admin_router.get("/api/admin/monitoring")
 async def admin_get_monitoring_config():
     return state.MONITORING_CONFIG
@@ -4100,10 +4162,13 @@ async def admin_get_monitoring_config():
 @admin_router.put("/api/admin/monitoring")
 async def admin_update_monitoring_config(body: dict, request: Request):
     _check_poll_interval_settings(body)
+    _check_interface_skip_settings(body)
     state.MONITORING_CONFIG = state._sanitize_monitoring_config(body)
     await db.set_auth_setting("monitoring", state.MONITORING_CONFIG)
     # critical_links_auto changes which interfaces are critical.
     clear_critical_interface_cache()
+    # A changed status poll interval is read at once.
+    status_poll.WAKE.wake()
     session = _get_session(request)
     await _audit(
         "monitoring",
@@ -4725,6 +4790,74 @@ async def put_critical_interfaces(host_id: int, request: Request, body: Any = Bo
         correlation_id=_corr_id(request),
     )
     return await _critical_interfaces_payload(host_id)
+
+
+# ── Interface polling choices (netcontrol/interface_choices.py) ───────────────
+
+
+async def _interface_choices_payload(host_id: int) -> dict:
+    """The host's interfaces from its newest poll and those its polls leave
+    out, each with its monitored choice and bandwidth override."""
+    newest = await db.get_monitoring_poll_history(host_id, limit=1, include_details=True)
+    polled: list[dict] = []
+    if newest:
+        try:
+            value = json.loads(newest[0].get("if_details") or "[]")
+            polled = value if isinstance(value, list) else []
+        except TypeError, ValueError:
+            polled = []
+    return await interface_choices.host_interfaces(host_id, polled)
+
+
+@router.get("/api/monitoring/hosts/{host_id}/interfaces")
+@scoped("host")
+async def get_interface_choices(host_id: int, request: Request):
+    await _require_critical_host(request, host_id)
+    return await _interface_choices_payload(host_id)
+
+
+class InterfaceChoiceBody(BaseModel):
+    if_name: str = Field(min_length=1, max_length=interface_rules.MAX_MATCH_LENGTH)
+    # True / False: always / never monitored; None: the skip rules decide.
+    monitored: bool | None = None
+    in_bandwidth_mbps: float | None = None
+    out_bandwidth_mbps: float | None = None
+
+
+@router.put("/api/monitoring/hosts/{host_id}/interfaces")
+@scoped("host")
+async def put_interface_choice(host_id: int, body: InterfaceChoiceBody, request: Request):
+    """Set one interface's monitored choice and bandwidth in and out (Mbit/s;
+    null: its speed). Applies from the host's next poll."""
+    await _require_critical_host(request, host_id, write=True)
+    try:
+        in_bw = interface_choices.validate_bandwidth(body.in_bandwidth_mbps, "in_bandwidth_mbps")
+        out_bw = interface_choices.validate_bandwidth(body.out_bandwidth_mbps, "out_bandwidth_mbps")
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail=f"A bandwidth must be above 0 and at most {interface_choices.MAX_BANDWIDTH_MBPS:.0f} Mbit/s",
+        ) from None
+    session = _get_session(request)
+    user = session["user"] if session else ""
+    name = body.if_name.strip()
+    await db.set_interface_setting(
+        host_id,
+        name,
+        monitored=body.monitored,
+        in_bandwidth_mbps=in_bw,
+        out_bandwidth_mbps=out_bw,
+        updated_by=user,
+    )
+    interface_choices.clear_settings_cache()
+    await _audit(
+        "monitoring",
+        "interface_choice.updated",
+        user=user,
+        detail=f"host_id={host_id} monitored={body.monitored} in_mbps={in_bw} out_mbps={out_bw}",
+        correlation_id=_corr_id(request),
+    )
+    return await _interface_choices_payload(host_id)
 
 
 # ── IPsec peers tracked by the SNMP tunnel read (netcontrol/ipsec_health.py) ─

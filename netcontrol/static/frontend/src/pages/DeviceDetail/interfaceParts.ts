@@ -8,7 +8,7 @@ import type { InterfaceErrorSummaryEntry, InterfaceTimeSeriesResult, MonitoringP
 import type { QosClass } from '@/api/qos';
 import { parseJsonArray } from '@/lib/json';
 
-export const ERROR_METRICS = ['if_in_errors', 'if_out_errors', 'if_in_discards', 'if_out_discards'] as const;
+export const ERROR_METRICS = ['if_in_errors', 'if_out_errors', 'if_in_discards', 'if_out_discards', 'if_in_crc_errors'] as const;
 export type ErrorMetric = (typeof ERROR_METRICS)[number];
 
 export const ERROR_METRIC_LABELS: Record<ErrorMetric, string> = {
@@ -16,6 +16,7 @@ export const ERROR_METRIC_LABELS: Record<ErrorMetric, string> = {
   if_out_errors: 'Out Errors',
   if_in_discards: 'In Discards',
   if_out_discards: 'Out Discards',
+  if_in_crc_errors: 'CRC Errors',
 };
 
 /** The interfaces of the last poll (`if_details`, a list or its JSON text). */
@@ -74,7 +75,13 @@ export function errorsQosRows(errors: InterfaceErrorSummaryEntry[], qos: QosClas
       r = {
         ifIndex,
         name,
-        counts: { if_in_errors: null, if_out_errors: null, if_in_discards: null, if_out_discards: null },
+        counts: {
+          if_in_errors: null,
+          if_out_errors: null,
+          if_in_discards: null,
+          if_out_discards: null,
+          if_in_crc_errors: null,
+        },
         policies: [],
         alertingClasses: 0,
       };

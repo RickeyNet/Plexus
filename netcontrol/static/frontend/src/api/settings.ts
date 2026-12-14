@@ -311,6 +311,12 @@ export interface MonitoringConfig {
   collect_vpn: boolean;
   /** Seconds between SSH reads (VPN and routes); never below interval_seconds. */
   cli_poll_interval_seconds: number;
+  /** Seconds between status polls (a ping and the interface oper status; 0 off, 10 to 3600). */
+  status_poll_interval_seconds: number;
+  /** Interface types (ifType numbers) left out of the poll unless an interface's own choice keeps it. */
+  interface_skip_types: number[];
+  /** A regular expression; interfaces whose name or alias it matches are left out of the poll ('' none). */
+  interface_skip_name_pattern: string;
   /**
    * Seconds between status-only reads of each topology source (0: off;
    * never below min_interval_seconds). A source may set its own.

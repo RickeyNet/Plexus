@@ -1198,7 +1198,7 @@ not queued (each needs a choice first).
 
 ### Collection (second review)
 
-- [ ] **MP-43 [M]: Status poll and interface choices** - one sweep reads
+- [x] **MP-43 [M]: Status poll and interface choices** - one sweep reads
   status and counters together, so a down host is seen after two full
   intervals; every `ifTable` row is polled with no choice; no bandwidth
   override, no `ifAlias`, `ifType`, CRC / FCS or broadcast and multicast
@@ -1207,6 +1207,33 @@ not queued (each needs a choice first).
   flag with a rule by type and name, a bandwidth override in and out, alias
   and type shown; the added counters stored and charted; a device without
   64-bit counters still gets rates.
+  *Done 2026-12-14: a status poll (ping + one `ifOperStatus` walk, own
+  interval `status_poll_interval_seconds`, default 60 s) re-polls a host
+  in full on a change and while it stays silent until reported down; skip
+  rules by `ifType` and name / alias pattern in Settings > Monitoring and a
+  per-interface Always / Never / By rules choice with a bandwidth in and
+  out (device page, Interfaces > Polling choices); a row not monitored
+  leaves the result before storage; alias and type read and shown; CRC /
+  FCS, broadcast and multicast counters stored as rates, rule metrics and
+  charted; 32-bit `ifInOctets` / `ifSpeed` fallback (`counter_source`
+  `poll_32`); migration 0210. Files: `netcontrol/status_poll.py`,
+  `netcontrol/interface_choices.py`, `netcontrol/app.py`,
+  `netcontrol/routes/monitoring.py`, `netcontrol/routes/metrics_engine.py`,
+  `netcontrol/routes/state.py`, `netcontrol/routes/topology.py`,
+  `netcontrol/routes/interface_errors.py`, `routes/database.py`,
+  `routes/db/metrics.py`, `routes/migrations/0210_interface_choices.py`,
+  frontend `src/api/{monitoring,settings,deviceDetail}.ts`,
+  `src/pages/DeviceDetail/{InterfaceTab,InterfaceChoicesCard,ErrorChart}.tsx`,
+  `src/pages/DeviceDetail/{interfaceChoices,interfaceParts}.ts`,
+  `src/pages/Settings/{MonitoringTab,SkipTypesField}.tsx`,
+  `src/pages/Settings/skipTypes.ts`, `src/pages/Monitoring/interfaceRules.ts`,
+  `src/pages/GraphTemplates/helpers.ts`, tests `test_interface_choices.py`,
+  `test_status_poll.py`, `test_poll_write_volume.py`, `test_snmp_interface_join.py`,
+  `test_interface_rules.py` and the frontend tests beside them;
+  `docs/monitoring.md`, `agent-index/backend/monitoring.md`.*
+  Left: the status poll does not run on remote pollers (their hosts keep
+  full-interval down detection), and an interface change on an interface
+  left out still triggers its re-poll.
 - [ ] **MP-44 [L]: Flow depth** - needs MP-15. No IPv6 flow fields, no
   sampling rate for NetFlow v9, no NBAR application name (element 95),
   applications named by port only, DSCP and AS stored and never shown, raw

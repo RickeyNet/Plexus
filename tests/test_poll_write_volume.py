@@ -29,7 +29,11 @@ import pg_raw
 PORTS = 48
 INTERVAL = 300
 T0 = datetime(2026, 1, 5, 8, 0, tzinfo=UTC)
-RAW_COUNTERS = [metric for _field, metric in db.INTERFACE_ERROR_COUNTERS]
+# The errors and discards: the counters this switch's poll returns (the
+# CRC, broadcast and multicast counters are not in its results, so they
+# have no rates).
+CORE_COUNTERS = db.INTERFACE_ERROR_COUNTERS[:4]
+RAW_COUNTERS = [metric for _field, metric in CORE_COUNTERS]
 RATE_METRICS = [f"{metric}_rate" for metric in RAW_COUNTERS]
 _ROUTES = "\n".join(f"O    198.51.100.{i}/32 [110/2] via 192.0.2.1, GigabitEthernet1/0/1" for i in range(60))
 _ERRORS_TEMPLATE = "Interface Errors & Discards"
@@ -129,7 +133,7 @@ async def _legacy_raw_counter_samples(res: dict) -> None:
     rows = []
     for iface in res["if_details"]:
         labels = json.dumps({"if_index": iface["if_index"], "if_name": iface["name"]})
-        for field, metric in db.INTERFACE_ERROR_COUNTERS:
+        for field, metric in CORE_COUNTERS:
             rows.append((res["host_id"], metric, labels, float(iface.get(field) or 0)))
     await db.create_metric_samples_batch(rows)
 
@@ -269,9 +273,13 @@ async def test_rollups_p95_billing_sla_and_availability_equal_the_legacy_writer(
         for host_id in (host["id"], legacy["id"])
     ]
     assert sla[0]["total_polls"] == 6
+    # The time before each host's first poll is unknown time: the two hosts
+    # are polled one after the other, so it differs by the gap between them.
+    unknown = [s.pop("unknown_seconds", 0) or 0 for s in sla]
+    assert abs(unknown[0] - unknown[1]) <= 2
     assert sla[0] == sla[1]
     availability = {
-        h["host_id"]: {k: v for k, v in h.items() if k not in ("host_id", "hostname", "ip_address")}
+        h["host_id"]: {k: v for k, v in h.items() if k not in ("host_id", "hostname", "ip_address", "unknown_seconds")}
         for h in (await db.get_availability_summary(days=1))["hosts"]
     }
     assert availability[host["id"]] == availability[legacy["id"]]

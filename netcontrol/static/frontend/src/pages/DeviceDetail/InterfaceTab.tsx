@@ -19,6 +19,7 @@ import {
 } from '@/api/deviceDetail';
 import {
   useCriticalInterfaces,
+  useInterfaceChoices,
   useSetCriticalInterfaces,
   type CriticalInterfaceSource,
 } from '@/api/monitoring';
@@ -40,6 +41,8 @@ import {
   isTunnel,
   isVlan,
 } from './format';
+import { InterfaceChoicesCard } from './InterfaceChoicesCard';
+import { typeLabel } from './interfaceChoices';
 
 interface MergedInterface {
   if_index: number;
@@ -53,6 +56,8 @@ interface MergedInterface {
   utilization_pct: number | null;
   lacp_active_members?: number;
   lacp_members?: number;
+  alias?: string;
+  if_type?: number | null;
 }
 
 interface Props {
@@ -72,6 +77,8 @@ interface Props {
 interface RowLinks {
   linkFor?: (name: string) => string;
   selected?: string | null;
+  /** Names of the common interface type numbers (from the polling choices). */
+  typeNames?: Record<string, string>;
 }
 
 /** The critical interface state and actions the tables share. */
@@ -129,9 +136,10 @@ const SUMMARY_BAR_HEIGHT = 24;
 const formatPercent = (v: number) => `${v}%`;
 
 export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = null, linkFor, selected = null }: Props) {
-  const links: RowLinks = { linkFor, selected };
   const critical = useCriticalControl(hostId);
   const control = critical.control;
+  const choices = useInterfaceChoices(hostId);
+  const links: RowLinks = { linkFor, selected, typeNames: choices.data?.type_names };
   const tsInterfaces = useMemo(
     () => ifData?.data || ifData?.interfaces || [],
     [ifData],
@@ -254,6 +262,7 @@ export function InterfaceTab({ ifData, latestPoll, loading = false, hostId = nul
         <p className="text-muted" style={{ margin: 0, fontSize: '0.85rem' }}>{CRITICAL_READ_ONLY_REASON}</p>
       )}
       {control && missing.length > 0 && <MissingCritical items={missing} control={control} />}
+      {hostId != null && <InterfaceChoicesCard hostId={hostId} canWrite={control?.canWrite ?? false} />}
 
       {summaryData.length > 0 && (
         <div className="card-inset">
@@ -399,12 +408,34 @@ function UtilBar({ pct }: { pct: number | null }) {
 }
 
 /** An interface's name: a link to its row detail when the tab has them. */
-function InterfaceName({ name, links }: { name: string; links: RowLinks }) {
-  if (!links.linkFor) return <strong>{name}</strong>;
-  return (
+function InterfaceName({
+  name,
+  links,
+  alias,
+  ifType,
+}: {
+  name: string;
+  links: RowLinks;
+  alias?: string;
+  ifType?: number | null;
+}) {
+  // The interface description and type under the name.
+  const meta = [alias, typeLabel(ifType, links.typeNames)].filter(Boolean).join(' · ');
+  const label = !links.linkFor ? (
+    <strong>{name}</strong>
+  ) : (
     <Link to={links.linkFor(name)} title={`Open the detail of ${name}`}>
       <strong>{name}</strong>
     </Link>
+  );
+  if (!meta) return label;
+  return (
+    <>
+      {label}
+      <div className="text-muted" style={{ fontSize: '0.8rem' }}>
+        {meta}
+      </div>
+    </>
   );
 }
 
@@ -455,7 +486,7 @@ function FullInterfaceTable({
           {interfaces.map((i) => (
             <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
-                <InterfaceName name={i.name} links={links} />
+                <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
               </td>
               <td>
                 <StatusBadge status={i.status} />
@@ -515,7 +546,7 @@ function VlanTable({ interfaces, links }: { interfaces: MergedInterface[]; links
             {interfaces.map((i) => (
               <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
                 <td>
-                  <InterfaceName name={i.name} links={links} />
+                  <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
                 </td>
                 <td>
                   <StatusBadge status={i.status} />
@@ -558,7 +589,7 @@ function CompactInterfaceTable({
           {interfaces.map((i) => (
             <tr key={i.if_index} aria-current={links.selected === i.name ? 'true' : undefined} style={rowStyle(links, i.name)}>
               <td>
-                <InterfaceName name={i.name} links={links} />
+                <InterfaceName name={i.name} links={links} alias={i.alias} ifType={i.if_type} />
               </td>
               <td>
                 <StatusBadge status={i.status} />
@@ -700,6 +731,8 @@ function mergeInterfaces(
       utilization_pct: null,
       lacp_active_members: iface.lacp_active_members,
       lacp_members: iface.lacp_members,
+      alias: iface.alias,
+      if_type: iface.if_type,
     });
   });
 

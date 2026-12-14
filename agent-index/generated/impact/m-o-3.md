@@ -79,11 +79,11 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
   - `routes/db/topology_overlay.py`: `list_down_interfaces`
-- Callers (20 in 9 files):
+- Callers (21 in 9 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (10): `_current_host_reachability`, `_evaluate_not_polled`, `_process_poll_result` (+7)
+  - `netcontrol/routes/monitoring.py` (11): `_current_host_reachability`, `_evaluate_not_polled`, `_interface_choices_payload` (+8)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/routes/services.py`: `evaluate_services`

@@ -76,6 +76,28 @@ what tells whether the host is up), after an SSH read that failed, on
 count change can therefore take up to the SSH interval to show; lower
 `cli_poll_interval_seconds` to the poll interval to read it at every poll.
 
+### The status poll
+
+Between a host's full polls, a short **status poll** runs on its own
+interval: **Status poll interval (s)** under **Settings > Monitoring**
+(`status_poll_interval_seconds`, default 60, 10 to 3600, 0 turns it off).
+It reads only a ping of each host and, for a host with SNMP, its interfaces'
+up/down state (one walk of `ifOperStatus`). It stores nothing itself. When
+what it reads changes against its previous read (the host stops or starts
+answering, an interface goes up or down) the host is polled in full at
+once, which stores the state, the availability change and the alerts as a
+scheduled poll does. While a host stays silent it is polled again at each
+status poll until it has failed **Host down after (polls)** polls in a row,
+so a host down is reported within that many status intervals (two minutes
+with the defaults) instead of that many full poll intervals. A host
+already silent when Plexus starts is left to its scheduled polls.
+
+The status poll covers the hosts this server polls: not a host on a
+remote poller, in mode `source` or `off`, or awaiting address
+confirmation. Of the app servers that share the database, one runs each
+pass. A host is polled in full by the status poll at most once per half a
+status interval; such a poll reads the SSH part too, as **Poll Now** does.
+
 A host that is the firewall of an OPNsense topology source also has its
 health read over the source's API at every poll (CPU, memory, uptime,
 file systems, temperature, state table), with no SNMP profile needed; the
@@ -282,10 +304,45 @@ host is polled at every cycle, exactly as before.
   wrap more than once between two polls, which reads as a lower rate than
   the real one.
 
+### Interfaces: which are polled, alias, type and bandwidth
+
+Every row of a device's interface table is read; which rows are kept is
+decided as each poll is stored (central and remote pollers alike):
+
+- **Rules** under **Settings > Monitoring > Interfaces left out**: the
+  interface types to leave out (`interface_skip_types`, `ifType` numbers
+  such as 24 loopback, 131 tunnel, 135 VLAN subinterface, 53 virtual), and
+  a regular expression matched anywhere in the name or alias
+  (`interface_skip_name_pattern`, up to 256 characters). None by default.
+- **An interface's own choice**, on the device page (**Interfaces** tab,
+  **Polling choices**): **By rules**, **Always** or **Never**, which
+  overrides the rules, and a **bandwidth in and out** in Mbit/s.
+
+An interface left out is not stored at all: no counters, traffic or error
+rates, history, availability changes or alerts, and it is not counted in
+the up / down totals. **Polling choices** lists it with why (its own choice,
+its type or its name) so it can be turned back on; a choice applies from
+the device's next poll. A bandwidth replaces the interface's speed for
+utilization, each direction against its own: an asymmetric WAN circuit on
+a 1 Gbit/s port reads its real fill. The utilization alert rules and
+charts use it.
+
+The poll also reads each interface's **alias** (`ifAlias`, its description)
+and **type** (`ifType`), shown under its name on the **Interfaces** tab.
+
 ### How interface rates are counted
 
 The poll reads each interface's 64-bit traffic counters (`ifHCInOctets`,
-`ifHCOutOctets`) and its 32-bit error and discard counters. A rate is the
+`ifHCOutOctets`), its 32-bit error and discard counters, the CRC / FCS
+errors (`dot3StatsFCSErrors`, EtherLike-MIB, 32-bit) and the 64-bit
+broadcast and multicast packet counters in and out (`ifHCInBroadcastPkts`,
+`ifHCOutBroadcastPkts`, `ifHCInMulticastPkts`, `ifHCOutMulticastPkts`). A
+device that does not return one of the added counters simply has no rate
+for it; its errors and discards are counted as before. A device without
+the 64-bit octet counters (or `ifHighSpeed`) on an interface has its 32-bit
+`ifInOctets` / `ifOutOctets` (and `ifSpeed`) read instead, walked only
+then; a 32-bit counter wraps at 2^32 and is counted through the wrap, and a
+rate is never taken between a 32-bit and a 64-bit read. A rate is the
 change since the previous read divided by the time between the two reads,
 taken when the walks returned, not when the result was stored (a result a
 remote poller sent late, or one processed after a slow host, still measures
@@ -460,6 +517,7 @@ dashboard panels and graph templates:
 | `vpn_tunnels_up`, `vpn_tunnels_down` | VPN tunnels |
 | `route_count` | Routes in the global table |
 | `if_in_errors_rate`, `if_out_errors_rate`, `if_in_discards_rate`, `if_out_discards_rate` | Interface errors and discards per second, one sample per interface from the second poll on. The raw counters are not sampled; their newest values are on the device page's Interfaces tab (Errors and QoS by interface, and each interface's detail) |
+| `if_in_crc_errors_rate`, `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | CRC / FCS errors, broadcast and multicast packets per second, per interface, when the device returns the counter. Charted in each interface's detail (errors, and a second chart of packets) |
 | `module_down` | Hardware modules down (only when the poll read the module table) |
 | `power_supply_down`, `fan_down`, `temperature_alarm`, `optic_level_alarm` | Power supplies down, fans down, temperature sensors and optics in alarm (each only when the poll read a table for it) |
 | `poe_port_fault`, `poe_supply_down`, `poe_budget_high` | PoE ports faulty, PoE power sources faulty, PoE budgets at their threshold (each only when the poll read the table) |
@@ -2553,6 +2611,8 @@ once per interface, with one alert per interface (dedup key
 | `if_in_rate_bps`, `if_out_rate_bps` | Traffic in and out since the previous poll | bits per second |
 | `if_in_errors_rate`, `if_out_errors_rate` | Errors in and out since the previous poll | per second |
 | `if_in_discards_rate`, `if_out_discards_rate` | Discards in and out since the previous poll | per second |
+| `if_in_crc_errors_rate` | CRC / FCS errors in since the previous poll | per second |
+| `if_in_broadcast_pkts_rate`, `if_out_broadcast_pkts_rate`, `if_in_multicast_pkts_rate`, `if_out_multicast_pkts_rate` | Broadcast and multicast packets in and out (a broadcast storm) | per second |
 | `lacp_active_members` | The members of a port-channel bundled now (port-channels only; see [Spanning tree and LACP port-channels](#spanning-tree-and-lacp-port-channels)) | members |
 
 Which interfaces a rule checks: `interface_scope` `all` (default) or
@@ -2995,7 +3055,7 @@ DHCP pools shows them below, with their [utilization](#dhcp-pool-utilization).
 | Tab | Shows |
 |---|---|
 | **Overview** | CPU %, Memory %, Response Time (ms) and Packet Loss (%) charts, each with the range learned as normal for each hour shaded behind it once a [baseline](#baseline-rules-configure--rules-kind-baseline-rules) is learned; for an APC UPS, [its own charts](apc-ups.md) in place of CPU and memory |
-| **Interfaces** | Every interface with status, speed, in, out and utilization, traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error and discard counts with their trend chart and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
+| **Interfaces** | Every interface with status, speed, in, out and utilization (its alias and type under its name), **Polling choices** (which interfaces are monitored and their bandwidth in and out; see [Interfaces: which are polled](#interfaces-which-are-polled-alias-type-and-bandwidth)), traffic charts for the 12 busiest, and the interface addresses. **Errors and QoS by interface** lists the open interface error events (**Ack**, **Resolve**) and each interface with errors or discards in the range or a QoS policy. An interface's name opens its detail (`?if=<name>` in the URL): its traffic, its error, discard and CRC counts with their trend chart (and a chart of broadcast and multicast packets) and error events, and the classes of its QoS service policies per direction with their rates, drops and queue depth at the last read, and a class's history (Cisco IOS / IOS XE; see [QoS policy monitoring](#qos-policy-monitoring)) |
 | **Routes** | The watched prefixes of the host and its group, the current route table, the recent per-prefix changes and the diff over a window (see [Route table monitoring](#route-table-monitoring)) |
 | **Flow** | Flow records this device exported (hidden when Traffic Analysis is hidden) |
 | **Timeline** | The last 50 alerts, the last 100 syslog messages, the newest 50 edits of the host record and the newest 100 up / down changes of the host and its interfaces in one list, newest first, with a **Kind** filter (All, Alerts, Syslog, Changes, Up / down). An alert opens its alert page; **Correlate** lists deployments and configuration drift in the 30 minutes before it. **Changes** shows every edit field by field, paged |
@@ -3073,8 +3133,10 @@ A link to a tab of the older page (`/devices/<id>/alerts`, `syslog`,
   10): how many failed polls in a row report a host down and raise its
   `host_down` or `host_unreachable` alert (see
   [Host down and unreachable hosts](#host-down-and-unreachable-hosts)). With
-  the default interval of 300 seconds and 2 polls, a host is reported 5 to
-  10 minutes after it stops answering. A poll that timed out, failed with
+  the default interval of 300 seconds and 2 polls and no status poll, a
+  host is reported 5 to 10 minutes after it stops answering; with the
+  [status poll](#the-status-poll) at its default 60 seconds, within about
+  2 minutes. A poll that timed out, failed with
   an error or was skipped by the backoff counts as a failed poll.
 - **Not polled after (intervals)** (`not_polled_after_intervals`, default
   3, 2 to 50): how many of its own poll intervals a host this server polls
@@ -3168,6 +3230,7 @@ The full list is in [API reference](api-reference.md).
 | `GET /api/baselines/{host_id}/{metric}/chart` | The normal range of a host's metric for its chart: `{host_id, metric, sensitivity, min_samples, rule, hours, bands}`. `rule` (`{id, name}` or null) is the enabled rule covering the host whose `sensitivity` and `min_samples` are used (2 and 10 with none); `bands` has 168 entries, index `day_of_week * 24 + hour` (UTC, Monday 0), each `{avg, stddev, lower, upper, sample_count, any_day}` or null; `hours` the 24 any-day baselines |
 | `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |
 | `GET/PUT /api/monitoring/hosts/{host_id}/critical-interfaces` | A host's critical interfaces; `PUT` takes `{"if_names": [...]}` and replaces the flagged set |
+| `GET/PUT /api/monitoring/hosts/{host_id}/interfaces` | [Interface polling choices](#interfaces-which-are-polled-alias-type-and-bandwidth): `{host_id, interfaces, type_names}`, each interface `{if_index, name, alias, if_type, if_type_name, status, speed_mbps, monitored, skip_reason, setting_monitored, in_bandwidth_mbps, out_bandwidth_mbps}` from the last poll, the interfaces it left out and the stored choices. `PUT` takes `{"if_name", "monitored": true / false / null, "in_bandwidth_mbps", "out_bandwidth_mbps"}` (null: the rules, the speed; a bandwidth above 0 up to 10000000, else `400`) and returns the list |
 | `GET /api/monitoring/hosts/{host_id}/ipsec-peers`, `DELETE /api/monitoring/hosts/{host_id}/ipsec-peers/{peer}` | The IPsec peers the [tunnel read](#cisco-ipsec-tunnels) tracks on a host; `DELETE` stops tracking a peer removed on purpose and resolves its alert |
 | `GET /api/monitoring/hosts/{host_id}/qos`, `GET /api/monitoring/hosts/{host_id}/qos/history?if_name=&direction=&policy=&class=&parent=&range=`, `GET /api/monitoring/qos/top-drops?limit=&group_id=` | [QoS](#qos-policy-monitoring): a host's classes at its last read, one class's history, the classes dropping the most |
 | `GET /api/monitoring/hosts/{host_id}/routes?q=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/history?prefix=&since=&until=&limit=`, `GET /api/monitoring/hosts/{host_id}/routes/diff?since=&until=` | [Route table monitoring](#route-table-monitoring): the current table, the changes newest first (`limit` up to 2000), the net change of each prefix between two ISO 8601 times (`until`: now, `since`: a day before; at most 366 days) |

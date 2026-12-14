@@ -37,6 +37,12 @@ export interface InterfaceTimeSeriesResult {
   latest?: InterfaceTimeSeriesEntry[];
   /** Bucket width of `data` in seconds; 0 for raw samples. */
   bucket_seconds?: number;
+  /** Where `data` comes from: the samples (`detail`) or the `hourly` / `daily` tier (90d, 365d). */
+  tier?: 'detail' | 'hourly' | 'daily';
+  /** Each interface's 95th percentile of the in and out rate over the range (bit/s). */
+  p95?: { if_index: number; in_rate_bps: number | null; out_rate_bps: number | null; samples: number }[];
+  /** What `p95` is the percentile of: the samples, or the tier's hourly or daily averages. */
+  p95_basis?: 'samples' | 'hourly' | 'daily';
 }
 
 export interface PollIfDetail {
@@ -49,6 +55,14 @@ export interface PollIfDetail {
   /** A port-channel's members bundled now, and its members known (LACP). */
   lacp_active_members?: number;
   lacp_members?: number;
+  /** The interface description (ifAlias) and type number (ifType). */
+  alias?: string;
+  if_type?: number | null;
+  /** An operator's bandwidth in and out (Mbit/s), used for utilization over the speed. */
+  in_bandwidth_mbps?: number;
+  out_bandwidth_mbps?: number;
+  /** 32: the device has no 64-bit octet counters; the 32-bit ones are read. */
+  counter_bits?: number;
 }
 
 export interface MonitoringPoll {

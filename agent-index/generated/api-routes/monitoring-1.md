@@ -80,6 +80,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `GET /api/monitoring/alerts` → `monitoring_alerts` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/critical-interfaces` → `get_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/health` → `monitoring_host_health` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/hosts/{host_id}/interfaces` → `get_interface_choices` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/ipsec-peers` → `get_ipsec_peers` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/hosts/{host_id}/vendor-status` → `monitoring_vendor_status` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `GET /api/monitoring/incidents/{incident_id}` → `monitoring_incident_detail` · deps: `require_auth`, `require_feature_method('monitoring')`
@@ -116,6 +117,7 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 - `PUT /api/admin/monitoring` → `admin_update_monitoring_config` (admin_router) · deps: `require_admin`
 - `PUT /api/monitoring/alerts/{alert_id}/owner` → `set_alert_owner_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/hosts/{host_id}/critical-interfaces` → `put_critical_interfaces` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/hosts/{host_id}/interfaces` → `put_interface_choice` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/monitoring/rules/{rule_id}` → `update_alert_rule_endpoint` · deps: `require_auth`, `require_feature_method('monitoring')`
 - `PUT /api/sla/targets/{target_id}` → `sla_target_update` · deps: `require_auth`, `require_feature_method('monitoring')`
 
@@ -138,12 +140,3 @@ Polling, alerts, flows, routes, probes, certificates, services (part 1 of 2). Bu
 ## netcontrol/routes/security_events.py
 
 - `GET /api/monitoring/security-events` → `list_security_events_api` · deps: `require_auth`, `require_feature_method('monitoring')`
-
-## netcontrol/routes/services.py
-
-- `DELETE /api/monitoring/services/{service_id}` → `delete_service` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/services/{service_id}` → `get_service` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `GET /api/monitoring/services` → `list_services` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `POST /api/monitoring/services/evaluate` → `evaluate_services_now` (admin_router) · deps: `require_admin`
-- `POST /api/monitoring/services` → `create_service` · deps: `require_auth`, `require_feature_method('monitoring')`
-- `PUT /api/monitoring/services/{service_id}` → `update_service` · deps: `require_auth`, `require_feature_method('monitoring')`

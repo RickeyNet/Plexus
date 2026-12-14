@@ -18,6 +18,11 @@ describe('isInterfaceMetric', () => {
       'if_out_errors_rate',
       'if_in_discards_rate',
       'if_out_discards_rate',
+      'if_in_crc_errors_rate',
+      'if_in_broadcast_pkts_rate',
+      'if_out_broadcast_pkts_rate',
+      'if_in_multicast_pkts_rate',
+      'if_out_multicast_pkts_rate',
       'lacp_active_members',
     ]);
     for (const o of INTERFACE_METRIC_OPTIONS) expect(isInterfaceMetric(o.value)).toBe(true);

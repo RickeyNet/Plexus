@@ -114,6 +114,11 @@ def test_metric_names():
         "if_out_errors_rate",
         "if_in_discards_rate",
         "if_out_discards_rate",
+        "if_in_crc_errors_rate",
+        "if_in_broadcast_pkts_rate",
+        "if_out_broadcast_pkts_rate",
+        "if_in_multicast_pkts_rate",
+        "if_out_multicast_pkts_rate",
         "lacp_active_members",
     )
     # The error rates are the names the poll stores as samples.
@@ -513,6 +518,19 @@ async def test_an_unread_rate_raises_and_resolves_nothing():
     # A failed poll changes nothing either.
     await evaluate(host_id, group_id, _result(host_id, ifaces, _util(i1=5.0), poll_status="error"), [rule])
     assert len(await open_alerts(host_id)) == 1
+
+
+async def test_a_per_interface_rule_fires_only_on_a_value_the_poll_read():
+    group_id, host_id = await add_host("cisco_ios")
+    rule = await _rule(name="Uplink idle", operator="<", value=10.0)
+    ifaces = [_if(1, "Te1/1/1")]
+    # A failed poll, a poll without the interface table, an unread rate: nothing.
+    await evaluate(host_id, group_id, _result(host_id, ifaces, _util(i1=5.0), poll_status="error"), [rule])
+    await evaluate(host_id, group_id, _result(host_id, [], {}), [rule])
+    await evaluate(host_id, group_id, _result(host_id, ifaces, _util(i1=None)), [rule])
+    assert await open_alerts(host_id) == {}
+    await evaluate(host_id, group_id, _result(host_id, ifaces, _util(i1=5.0)), [rule])
+    assert list(await open_alerts(host_id)) == [ir.interface_alert_key(host_id, UTIL, rule["id"], "Te1/1/1")]
 
 
 async def test_if_down_rule_counts_admin_down_as_resolved():

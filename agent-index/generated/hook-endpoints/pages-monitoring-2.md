@@ -39,6 +39,8 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useDeleteAlertRule`: `DELETE /api/monitoring/rules/{id}` → `netcontrol/routes/monitoring.py:delete_alert_rule_endpoint` · used by `pages/Monitoring/RulesTab.tsx`
 - `useCriticalInterfaces`: `GET /api/monitoring/hosts/{hostId}/critical-interfaces` → `netcontrol/routes/monitoring.py:get_critical_interfaces` · used by `pages/DeviceDetail/InterfaceTab.tsx`
 - `useSetCriticalInterfaces`: `PUT /api/monitoring/hosts/{hostId}/critical-interfaces` → `netcontrol/routes/monitoring.py:put_critical_interfaces` · used by `pages/DeviceDetail/InterfaceTab.tsx`
+- `useInterfaceChoices`: `GET /api/monitoring/hosts/{hostId}/interfaces` → `netcontrol/routes/monitoring.py:get_interface_choices` · used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`, `pages/DeviceDetail/InterfaceTab.tsx`
+- `useSetInterfaceChoice`: `PUT /api/monitoring/hosts/{hostId}/interfaces` → `netcontrol/routes/monitoring.py:put_interface_choice` · used by `pages/DeviceDetail/InterfaceChoicesCard.tsx`
 - `useCreateSuppression`: `POST /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:create_alert_suppression_endpoint` · used by `pages/Monitoring/SuppressionsTab.tsx`
 - `useDeleteSuppression`: `DELETE /api/monitoring/suppressions/{id}` → `netcontrol/routes/monitoring.py:delete_alert_suppression_endpoint` · used by `pages/Monitoring/SuppressionsTab.tsx`
 - `useCreateSlaTarget`: `POST /api/sla/targets` → `netcontrol/routes/monitoring.py:sla_target_create` · used by `pages/Monitoring/SlaTargetsTab.tsx`

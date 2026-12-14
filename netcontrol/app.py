@@ -50,6 +50,7 @@ from netcontrol import (
     listener_sources,
     password_hashing,
     poller_health,
+    status_poll,
     syslog_tls,
 )
 from netcontrol.account_rules import API_TOKEN_USER
@@ -2081,6 +2082,7 @@ async def lifespan(app: FastAPI):
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
+            status_poll.status_poll_loop,
             _monitoring_retention_loop,
             path_test_loop,
             probe_scheduler_loop,
@@ -2140,6 +2142,7 @@ async def lifespan(app: FastAPI):
                 (_sla_rollup_loop, LOOP_SLA),
                 (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
                 (ipam_snapshot_loop, ipam_snapshot_loop_name),
+                (status_poll.status_poll_loop, status_poll.LOOP_NAME),
             )
         },
     )

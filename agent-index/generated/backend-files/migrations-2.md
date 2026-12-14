@@ -63,3 +63,4 @@
 - `0207_event_rule_scope_channels.py`: Migration 0207: syslog and trap rules take a scope and channels.
 - `0208_alert_external_tickets.py`: Migration 0208: the tickets ticketing channels open for alerts.
 - `0209_event_saved_searches.py`: Migration 0209: saved searches of the event viewer.
+- `0210_interface_choices.py`: Migration 0210: interface polling choices and the added interface counters.

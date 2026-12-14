@@ -121,6 +121,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_graphs`: created in base schema; used by db/graphs
 - `host_ip_aliases`: created in base schema, 0053_add_host_ip_aliases; used by db/flows, db/inventory
 - `host_poller_assignments`: created in base schema, 0166_remote_pollers; used by db/monitoring_modes, db/remote_pollers
+- `host_skipped_interfaces`: created in base schema, 0210_interface_choices; used by db/metrics
 - `host_statuses`: created in 0085_add_device_model; used by db/device_model, db/hardware_lifecycle, db/inventory
 - `host_template_graph_links`: created in base schema; used by db/graphs
 - `host_templates`: created in base schema; used by db/graphs
@@ -133,6 +134,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_error_events`: created in base schema, 0008_add_interface_error_tracking; used by db/metrics
 - `interface_error_stats`: created in base schema, 0008_add_interface_error_tracking; used by db/metrics
 - `interface_inventory`: created in 0042_add_audit_report_tables; used by db/intended_config, db/network_objects, db/topology
+- `interface_settings`: created in base schema, 0210_interface_choices; used by db/metrics
 - `interface_stats`: created in base schema; used by db/flows, db/routing, db/topology
 - `interface_ts`: created in base schema, 0200_interface_history_tiers; used by db/billing, db/interface_history, db/metrics, db/reporting
 - `interface_ts_rollup_coverage`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
