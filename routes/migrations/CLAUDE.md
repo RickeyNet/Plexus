@@ -13,6 +13,8 @@ Guide: `agent-index/backend/database.md`. Steps: the `add-db-table-or-query` ski
 - **Indexes, constraints and views on a new column go in the migration only.**
   In `SCHEMA` they fail with `UndefinedColumnError` on upgrade <!-- rules: allow doc-name -- an asyncpg error class -->
   (`tests/test_schema_index_order.py` guards this).
+- **A foreign key on a new column:** inline in `SCHEMA`; the migration adds the
+  bare column, then the constraint by init's name (as `0206` does).
 - **File shape:** `<NNNN>_<snake_name>.py` with the next free number, `VERSION = N`,
   `DESCRIPTION = "..."`, `async def up(db)` that is idempotent and ends with
   `await db.commit()`. Template: `0176_job_template_pin.py`.

@@ -505,3 +505,15 @@ def test_pool_settings_clamp_and_ignore_garbage(monkeypatch):
 
     monkeypatch.setenv("APP_DB_POOL_MAX", "-3")
     assert db_module._db_pool_settings()["max_size"] == 1
+
+
+def test_deferred_foreign_key_skips_a_column_a_migration_adds():
+    """Schema init runs before the migrations: on an installed database a
+    column of the base schema that a migration adds is not there yet, and
+    its foreign key must wait for that migration, not stop the start."""
+    stmt = "CREATE TABLE IF NOT EXISTS child (id INTEGER, parent_id BIGINT REFERENCES parent(id) ON DELETE SET NULL)"
+    rewritten, alters = db_module._extract_postgres_fks(stmt)
+    assert "REFERENCES" not in rewritten
+    (alter,) = alters
+    assert "CONSTRAINT fk_child_parent_id_parent FOREIGN KEY (parent_id) REFERENCES parent(id)" in alter
+    assert "WHEN duplicate_object OR undefined_column THEN NULL" in alter

@@ -38,9 +38,15 @@ async def up(db) -> None:
            ON monitoring_incidents (group_key) WHERE state = 'open'"""
     )
     await db.execute("CREATE INDEX IF NOT EXISTS idx_monitoring_incidents_state ON monitoring_incidents (state, id)")
+    await db.execute("ALTER TABLE monitoring_alerts ADD COLUMN IF NOT EXISTS incident_id BIGINT")
+    # The name schema init gives this constraint (``_extract_postgres_fks``),
+    # which skipped it on a database that had no such column yet.
     await db.execute(
-        """ALTER TABLE monitoring_alerts ADD COLUMN IF NOT EXISTS incident_id BIGINT
-           REFERENCES monitoring_incidents(id) ON DELETE SET NULL"""
+        """DO $$ BEGIN
+           ALTER TABLE monitoring_alerts ADD CONSTRAINT
+               fk_monitoring_alerts_incident_id_monitoring_incidents
+               FOREIGN KEY (incident_id) REFERENCES monitoring_incidents(id) ON DELETE SET NULL;
+           EXCEPTION WHEN duplicate_object THEN NULL; END $$"""
     )
     await db.execute(
         """CREATE INDEX IF NOT EXISTS idx_monitoring_alerts_incident

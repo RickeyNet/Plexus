@@ -3489,14 +3489,17 @@ def _extract_postgres_fks(stmt: str) -> tuple[str, list[str]]:
         on_update_clause = f" ON UPDATE {on_update}" if on_update else ""
         # Wrapped in a DO block so re-running init_db on an already-initialized
         # database doesn't fail with "constraint already exists" - Postgres
-        # doesn't support `ADD CONSTRAINT IF NOT EXISTS` for FKs.
+        # doesn't support `ADD CONSTRAINT IF NOT EXISTS` for FKs. A column
+        # an existing database gains in a migration is not there yet (init
+        # runs before the migrations): that migration adds the constraint,
+        # under this same name.
         alters.append(
             "DO $$ BEGIN "
             f"ALTER TABLE {table} ADD CONSTRAINT "
             f"fk_{table}_{col_name}_{ref_table} "
             f"FOREIGN KEY ({col_name}) REFERENCES {ref_table}({ref_col})"
             f"{on_delete_clause}{on_update_clause}; "
-            "EXCEPTION WHEN duplicate_object THEN NULL; END $$"
+            "EXCEPTION WHEN duplicate_object OR undefined_column THEN NULL; END $$"
         )
         return ""
 
