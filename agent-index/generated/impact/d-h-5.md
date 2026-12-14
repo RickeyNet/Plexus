@@ -2,7 +2,24 @@
 
 # Change impact: d-h
 
-Tables from d to h (part 5 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from d to h (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `host_graphs`
+
+- Created in: base schema
+- Queries (6):
+  - `routes/db/graphs.py`: `_insert_host_graphs`, `create_host_graph`, `delete_host_graph`, `get_host_graph`, `list_host_graphs`, `update_host_graph`
+- Callers (9):
+  - `netcontrol/routes/graph_export.py:get_graph_config` uses `get_host_graph` · `GET /api/graphs/{host_graph_id}/config`
+  - `netcontrol/routes/graph_export.py:get_graph_embed` uses `get_host_graph` · `GET /api/graphs/{host_graph_id}/embed`
+  - `netcontrol/routes/graph_export.py:get_graph_svg_stub` uses `get_host_graph` · `GET /api/graph-image/{host_graph_id}.svg`
+  - `netcontrol/routes/graph_templates.py:_visible_tree_nodes` uses `list_host_graphs`
+  - `netcontrol/routes/graph_templates.py:create_host_graph_api` uses `create_host_graph` · `POST /api/host-graphs`
+  - `netcontrol/routes/graph_templates.py:delete_host_graph_api` uses `delete_host_graph`, `get_host_graph` · `DELETE /api/host-graphs/{host_graph_id}`
+  - `netcontrol/routes/graph_templates.py:get_host_graph_api` uses `get_host_graph` · `GET /api/host-graphs/{host_graph_id}`
+  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
+  - `netcontrol/routes/graph_templates.py:update_host_graph_api` uses `get_host_graph`, `update_host_graph` · `PUT /api/host-graphs/{host_graph_id}`
+- Candidate tests: `tests/test_graph_export.py`, `tests/test_api_hardening.py`, `tests/test_batched_writes.py`, `tests/test_csp_headers.py`, `tests/test_sql_scope_paging.py`, `tests/test_graphs_ignored_insert.py`
 
 ## `host_ip_aliases`
 
@@ -71,7 +88,7 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/inventory.py:_sync_group_hosts` uses `add_host`
   - `netcontrol/sync/adapters/plexus.py:PlexusAdapter._delete` uses `delete_catalogue_record`
   - `routes/seed.py:seed` uses `add_host`
-- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+144)
+- Candidate tests: `tests/test_device_model_db.py`, `tests/snmp_health_fakes.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_alert_escalation_notice.py`, `tests/test_alert_lifecycle.py`, `tests/test_alert_one_list.py` (+145)
 
 ## `host_template_graph_links`
 
@@ -138,26 +155,3 @@ Tables from d to h (part 5 of 5). Per table, what a change to it moves, first or
 - Routes (7): `GET /api/hosts/{host_id}/interface-addresses`, `GET /api/ipam/vrfs`, `DELETE /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}`, `PUT /api/ipam/vrfs/{vrf_id}`, `GET /api/ipam/vrfs/{vrf_id}/route-targets` (+1)
 - Requested by (6): `api/networkObjects.ts:useDeleteVrf`, `api/networkObjects.ts:useHostInterfaceAddresses`, `api/networkObjects.ts:useSetVrfRouteTargets`, `api/networkObjects.ts:useUpdateVrf`, `api/networkObjects.ts:useVrf`, `api/networkObjects.ts:useVrfs`
 - Candidate tests: `tests/test_network_objects_db.py`, `tests/test_custom_fields_everywhere.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`, `tests/test_batched_writes.py`, `tests/test_network_objects_api.py` (+15)
-
-## `hosts`
-
-- Created in: base schema
-- Queries (258):
-  - `routes/db/topology.py` (33): `_compliance_host_status`, `_scoped_config_backup_summary`, `_scoped_config_drift_summary` (+30)
-  - `routes/db/inventory.py` (29): `_groups_with_hosts_from_rows`, `add_host`, `bulk_delete_hosts` (+26)
-  - `routes/db/monitoring.py` (29): `_alert_scope_condition`, `_resolve_alerts_where`, `_scope_hosts` (+26)
-  - `routes/db/device_model.py` (16): `_host_exists`, `_type_changing`, `bulk_set_host_device_fields` (+13)
-  - `routes/db/metrics.py` (16): `_top_interfaces_from_rollups`, `create_trap_syslog_events_batch`, `get_annotations_in_range` (+13)
-  - `routes/db/network_objects.py` (14): `_scoped_vrf_counts`, `_vlan_counts`, `ensure_vlans_for_host` (+11)
-  - (+39 files)
-- Callers (526 in 119 files):
-  - `netcontrol/routes/monitoring.py` (50): `_alert_rule_summary`, `_awaiting_confirmation_hosts`, `_build_poll_targets` (+47)
-  - `netcontrol/routes/inventory.py` (26): `_bulk_add`, `_confirm_addresses`, `_group_hosts` (+23)
-  - `netcontrol/routes/ipam_model.py` (25): `_aggregate_values`, `_delete`, `_next_prefix_target` (+22)
-  - `netcontrol/routes/routing.py` (23): `_check_host`, `_instance_for_write`, `_instance_values` (+20)
-  - `netcontrol/routes/device_model.py` (22): `_check_manufacturer`, `_delete`, `bulk_edit_hosts` (+19)
-  - `netcontrol/routes/topology.py` (16): `_build_topology`, `_compute_util_map_and_links`, `_discoverable_groups` (+13)
-  - (+113 files)
-- Routes (232): `PUT /api/admin/host-monitor/settings`, `POST /api/admin/hosts/confirm-address`, `POST /api/admin/hosts/{host_id}/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/server-agents` (+226)
-- Requested by (213): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useCertificates`, `api/certificates.ts:useSaveManualCertificate`, `api/certificates.ts:useSetCertificateOverride`, `api/circuits.ts:useCircuitChoices`, `api/compliance.ts:useBulkCreateAssignments` (+207)
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_device_model_db.py`, `tests/test_monitoring_api.py`, `tests/test_monitoring_mode.py`, `tests/test_network_objects_db.py` (+341)

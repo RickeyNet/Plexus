@@ -27,7 +27,7 @@ For vendor collection setup, see [integrations.md](integrations.md). Route list 
 | Listener allowlist / rate limit | `netcontrol/listener_sources.py` (`SourceGuard`, `GUARDS`) |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
-| Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, `netcontrol/chatops/notify.py`; links in alert text: `netcontrol/public_url.py` (`absolute_url`, admin setting `public_url`) |
+| Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, in `netcontrol/`: `chatops/notify.py`, `public_url.py` (links), `escalation_policies.py` |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events) |
 | Maintenance windows | `netcontrol/routes/maintenance_windows.py`, `routes/db/maintenance.py` |
 | Remote pollers | `netcontrol/remote_poller.py` (agent), `remote_poller_protocol.py`, `remote_pollers.py` (central split + `poller_offline`), `netcontrol/routes/remote_pollers.py` |
@@ -70,6 +70,7 @@ create_monitoring_alert NEW row only -> _alert_created_hook = notification_chann
     -> notification_outbox row per channel -> _channel_loop (severity first, `concurrency` at once)
 _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_after_minutes)
     -> db.escalate_alert -> same hook, event "escalated" (also SLA warn->breach, IPAM fill)
+    + escalation_policies.run_policy_pass
 ```
 
 Other producers of `monitoring_alerts` (same hook, same channels): trap and syslog

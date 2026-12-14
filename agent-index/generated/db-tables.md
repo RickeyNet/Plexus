@@ -9,8 +9,9 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `access_group_scope_rules`: created in 0111_saml_and_scope_rules; used by db/object_scope
 - `access_groups`: created in base schema; used by db/object_scope, db/users
 - `aggregates`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model
+- `alert_escalation_steps`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
 - `alert_rule_holds`: created in base schema, 0202_alert_rule_levels_and_holds; used by db/monitoring
-- `alert_rules`: created in base schema; used by db/host_health, db/monitoring
+- `alert_rules`: created in base schema; used by db/escalation_policies, db/host_health, db/monitoring
 - `alert_suppressions`: created in base schema; used by db/monitoring
 - `arp_table`: created in base schema; used by db/ipam, db/mac_tracking
 - `audit_events`: created in base schema; used by db/audit, db/metrics
@@ -84,6 +85,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `dhcp_scopes`: created in base schema, 0024_add_dhcp_tables; used by db/ipam
 - `dhcp_servers`: created in base schema, 0024_add_dhcp_tables; used by db/dhcp_pools, db/ipam
 - `dynamic_groups`: created in 0097_add_dynamic_groups; used by db/dynamic_groups, db/jobs
+- `escalation_policies`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
 - `export_templates`: created in 0112_add_export_templates; used by db/export_templates
 - `federation_peers`: created in base schema, 0014_add_federation_tables
 - `federation_snapshots`: created in base schema, 0014_add_federation_tables
@@ -177,11 +179,12 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `metric_samples`: created in base schema; used by db/graphs, db/metrics, db/qos, db/server_agents
 - `modules`: created in 0102_add_dcim; used by db/dcim, db/dcim_cables, db/hardware_lifecycle
 - `monitoring_alert_notifications`: created in base schema, 0192_alert_notifications; used by db/monitoring
-- `monitoring_alerts`: created in base schema; used by db/host_dependencies, db/host_health, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
+- `monitoring_alerts`: created in base schema; used by db/escalation_policies, db/host_dependencies, db/host_health, db/metrics, db/monitoring, db/syslog_rules, db/topology_overlay
 - `monitoring_poll_claims`: created in base schema, 0199_monitoring_poll_claims; used by db/poll_intervals
 - `monitoring_polls`: created in base schema; used by db/metrics, db/monitoring, db/reporting, db/services
 - `notification_outbox`: created in base schema, 0197_notification_outbox; used by db/notification_outbox
 - `object_changes`: created in 0095_add_object_changes; used by db/object_changes
+- `oncall_rotations`: created in base schema, 0204_escalation_policies; used by db/escalation_policies
 - `opnsense_alias_tables`: created in 0123_add_opnsense_alias_tables; used by db/opnsense_alias_tables
 - `opnsense_filterlog_flows`: created in 0120_add_opnsense_filterlog_evidence; used by db/opnsense_filterlog
 - `opnsense_filterlog_hits`: created in 0120_add_opnsense_filterlog_evidence; used by db/opnsense_filterlog

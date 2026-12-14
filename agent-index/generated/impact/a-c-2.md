@@ -4,6 +4,19 @@
 
 Tables from a to c (part 2 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `autonomous_systems`
+
+- Created in: 0101_add_routing
+- Queries (12):
+  - `routes/db/routing.py` (12): `create_autonomous_system`, `delete_autonomous_system`, `get_autonomous_system` (+9)
+- Callers (28 in 3 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`
+  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
+  - `netcontrol/routes/routing.py` (26): `_check_as`, `_ensure_as`, `_instance_for_write` (+23)
+- Routes (18): `GET /api/routing/autonomous-systems`, `POST /api/routing/autonomous-systems`, `DELETE /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/autonomous-systems/{as_id}`, `PUT /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/instances` (+12)
+- Requested by (21): `api/routing.ts:useAcceptSuggestions`, `api/routing.ts:useAutonomousSystem`, `api/routing.ts:useAutonomousSystems`, `api/routing.ts:useBgpPeerGroups`, `api/routing.ts:useBgpPeering`, `api/routing.ts:useBgpPeerings` (+15)
+- Candidate tests: `tests/test_sql_scope_paging.py`, `tests/test_graphql_models.py`
+
 ## `availability_transitions`
 
 - Created in: base schema

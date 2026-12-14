@@ -3,7 +3,7 @@
 // (component files may only export components): the stored time series of
 // the measured value and the window to chart, and the alert's own timeline.
 import type { MetricSample } from '@/api/dashboard';
-import type { AlertNotification, MonitoringAlert } from '@/api/monitoring';
+import type { AlertEscalationStep, AlertNotification, MonitoringAlert } from '@/api/monitoring';
 import { parseBackendDate } from '@/lib/datetime';
 import type { TimeSeries } from '@/lib/echart';
 import { sampleValue } from '@/pages/Dashboard/helpers';
@@ -71,7 +71,16 @@ export function alertValueSeries(rows: readonly MetricSample[] | undefined, name
 /** One moment of an alert's timeline. */
 export interface AlertTimelineEntry {
   at: string;
-  kind: 'raised' | 'notified' | 'notify_failed' | 'escalated' | 'acknowledged' | 'cleared' | 'recovery' | 'last_seen';
+  kind:
+    | 'raised'
+    | 'notified'
+    | 'notify_failed'
+    | 'escalated'
+    | 'policy_step'
+    | 'acknowledged'
+    | 'cleared'
+    | 'recovery'
+    | 'last_seen';
   text: string;
 }
 
@@ -83,12 +92,25 @@ function channelText(n: AlertNotification): string {
   return n.channel_type ? `${name} (${n.channel_type})` : name;
 }
 
+/** "Escalation policy Network, step 2 (repeat 1): on call Sam" for a step the alert reached. */
+export function escalationStepText(s: AlertEscalationStep): string {
+  const repeat = s.cycle > 0 ? ` (repeat ${s.cycle})` : '';
+  const who = s.oncall_name ? `: on call ${s.oncall_name}${s.rotation_name ? ` (${s.rotation_name})` : ''}` : '';
+  const note = s.note ? `; ${s.note}` : '';
+  return `Escalation policy ${s.policy_name || 'step'}, step ${s.step + 1}${repeat}${who}${note}`;
+}
+
 /**
  * What happened to the alert, oldest first: raised, each notice sent on
- * which channel (or given up on), escalated, acknowledged, cleared, the
+ * which channel (or given up on), escalated, each escalation policy step
+ * reached while it stayed unacknowledged, acknowledged, cleared, the
  * recovery notices, and last seen while it repeats.
  */
-export function alertTimeline(alert: MonitoringAlert, notifications: readonly AlertNotification[] = []): AlertTimelineEntry[] {
+export function alertTimeline(
+  alert: MonitoringAlert,
+  notifications: readonly AlertNotification[] = [],
+  steps: readonly AlertEscalationStep[] = [],
+): AlertTimelineEntry[] {
   const out: AlertTimelineEntry[] = [];
   const push = (at: string | null | undefined, kind: AlertTimelineEntry['kind'], text: string) => {
     if (at) out.push({ at, kind, text });
@@ -96,17 +118,29 @@ export function alertTimeline(alert: MonitoringAlert, notifications: readonly Al
   push(alert.created_at, 'raised', `Raised (${alert.severity})`);
   for (const n of notifications) {
     const resolved = n.event === 'resolved';
+    const notice = resolved
+      ? 'Recovery notice'
+      : n.event === 'escalated'
+        ? 'Escalation notice'
+        : n.event === 'policy_step'
+          ? 'Escalation step notice'
+          : 'Notice';
     if (n.ok) {
-      push(n.sent_at, resolved ? 'recovery' : 'notified', `${resolved ? 'Recovery notice sent' : 'Notified'} on ${channelText(n)}`);
+      push(n.sent_at, resolved ? 'recovery' : 'notified', `${notice === 'Notice' ? 'Notified' : `${notice} sent`} on ${channelText(n)}`);
+    } else if (n.attempts === 0) {
+      // Never tried: dropped from the channel's outbox (a full queue, a removed channel).
+      const why = n.error.replace(/^Dropped: /, '');
+      push(n.sent_at, 'notify_failed', `${notice} dropped on ${channelText(n)}${why ? `: ${why}` : ''}`);
     } else {
       const tries = n.attempts === 1 ? '1 attempt' : `${n.attempts} attempts`;
       push(
         n.sent_at,
         'notify_failed',
-        `${resolved ? 'Recovery notice' : 'Notice'} not delivered on ${channelText(n)} after ${tries}${n.error ? `: ${n.error}` : ''}`,
+        `${notice} not delivered on ${channelText(n)} after ${tries}${n.error ? `: ${n.error}` : ''}`,
       );
     }
   }
+  for (const s of steps) push(s.fired_at, 'policy_step', escalationStepText(s));
   if (alert.escalated) {
     const to = alert.original_severity && alert.original_severity !== alert.severity ? ` to ${alert.severity}` : '';
     push(alert.escalated_at, 'escalated', `Escalated${to}`);

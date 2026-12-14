@@ -4,6 +4,16 @@
 
 Not in any named area. Built-in FastAPI routes: method, full path, handler (router variable when not `router`), and declared router, mount and route dependencies. `none declared` does not mean public; middleware and handler checks are not inferred. Framework routes, ASGI mounts and runtime plugins are omitted.
 
+## netcontrol/routes/escalation_policies.py
+
+- `DELETE /api/escalation-policies/{policy_id}` → `delete_escalation_policy` (admin_router) · deps: `require_admin`
+- `DELETE /api/oncall-rotations/{rotation_id}` → `delete_oncall_rotation` (admin_router) · deps: `require_admin`
+- `GET /api/escalation-policies` → `list_escalation_policies` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/escalation-policies` → `create_escalation_policy` (admin_router) · deps: `require_admin`
+- `POST /api/oncall-rotations` → `create_oncall_rotation` (admin_router) · deps: `require_admin`
+- `PUT /api/escalation-policies/{policy_id}` → `update_escalation_policy` (admin_router) · deps: `require_admin`
+- `PUT /api/oncall-rotations/{rotation_id}` → `update_oncall_rotation` (admin_router) · deps: `require_admin`
+
 ## netcontrol/routes/geo_aps.py
 
 - `DELETE /api/geo/ap-sources/{source_id}` → `delete_ap_source_api` · deps: `require_auth`, `require_feature_method('floor-plan')`

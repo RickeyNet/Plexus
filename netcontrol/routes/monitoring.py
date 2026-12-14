@@ -34,6 +34,7 @@ from netcontrol import (
     custom_oids,
     device_restart,
     dhcp_pools,
+    escalation_policies,
     ha_health,
     hardware_components,
     health_checks,
@@ -2979,7 +2980,18 @@ async def _claimed_escalation_pass() -> int:
     nothing. Each alert escalates once besides (``db.escalate_alert``)."""
     if not await db.claim_scheduled_run(LOOP_ESCALATION, schedule_wake.claim_gap(_escalation_interval_seconds(), 5)):
         return 0
-    return await _run_alert_escalation()
+    escalated = await _run_alert_escalation()
+    # Escalation policies: the steps and repeats of open, unacknowledged
+    # alerts (netcontrol.escalation_policies), whether or not severity
+    # escalation is on.
+    try:
+        steps = await escalation_policies.run_policy_pass()
+    except Exception as exc:  # noqa: BLE001 - the next pass tries again
+        LOGGER.warning("escalation policy pass failed: %s", type(exc).__name__)
+        steps = 0
+    if steps:
+        LOGGER.info("monitoring: escalation policies sent %d steps", steps)
+    return escalated + steps
 
 
 async def _alert_escalation_loop() -> None:
@@ -3552,7 +3564,8 @@ async def get_alert_detail(alert_id: int, request: Request):
     rule that raised it (None when it has none or the caller cannot read
     it) and the notices its notification channels were sent
     (``notifications``, oldest first; a delivery ``error`` for admins
-    only) and what to check
+    only), the escalation policy steps it reached (``escalation_steps``,
+    oldest first; ``netcontrol.escalation_policies``) and what to check
     (``guidance``, ``netcontrol.alert_guidance``): the alert detail page.
     An alert of a host the caller cannot read is a 404, as an unknown one."""
     alert = await db.get_monitoring_alert(alert_id)
@@ -3571,6 +3584,7 @@ async def get_alert_detail(alert_id: int, request: Request):
         "host": await monitored_hosts.host_context(int(host_id)) if host_id is not None else None,
         "rule": await _alert_rule_summary(request, alert.get("rule_id")),
         "notifications": notifications,
+        "escalation_steps": await db.list_alert_escalation_steps(alert_id),
         "guidance": alert_guidance.alert_guidance(alert),
     }
 
@@ -3907,6 +3921,20 @@ def _normalize_channel_ids(raw) -> str:
     return json.dumps([str(x).strip() for x in raw if str(x).strip()])
 
 
+async def _rule_policy_id(raw: Any) -> int | None:
+    """A rule's ``escalation_policy_id``: None (the default policy) for
+    an empty value, else a policy that exists (400 naming the field)."""
+    if raw in (None, "", 0):
+        return None
+    try:
+        policy_id = int(raw)
+    except TypeError, ValueError:
+        raise HTTPException(status_code=400, detail="escalation_policy_id must be a policy id") from None
+    if isinstance(raw, bool) or await db.get_escalation_policy(policy_id) is None:
+        raise HTTPException(status_code=400, detail="escalation_policy_id: no such escalation policy")
+    return policy_id
+
+
 _ALERT_RULE_OPERATORS = {">", ">=", "<", "<=", "==", "!="}
 # A rule's type (the alert type of its alerts) and the severities of its
 # alerts and of their escalation.
@@ -4162,6 +4190,7 @@ async def create_alert_rule_endpoint(body: dict, request: Request):
         description=body.get("description", ""),
         created_by=user,
         channel_ids=_normalize_channel_ids(body.get("channel_ids")),
+        escalation_policy_id=await _rule_policy_id(body.get("escalation_policy_id")),
         conditions=stored["conditions"],
         site_id=stored["site_id"],
         tag_id=stored["tag_id"],
@@ -4349,6 +4378,8 @@ async def update_alert_rule_endpoint(rule_id: int, body: dict, request: Request)
     rule = await require_rule_change(request, await db.get_alert_rule(rule_id), body, not_found="Rule not found")
     if "channel_ids" in body:
         body["channel_ids"] = _normalize_channel_ids(body.get("channel_ids"))
+    if "escalation_policy_id" in body:
+        body["escalation_policy_id"] = await _rule_policy_id(body.get("escalation_policy_id"))
     fields = _validate_alert_rule_fields(body)
     _check_rule_conditions({**rule, **fields})
     await _check_scope_refs(fields)

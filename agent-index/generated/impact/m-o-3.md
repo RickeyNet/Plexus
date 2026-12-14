@@ -4,27 +4,46 @@
 
 Tables from m to o (part 3 of 3). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `monitoring_alert_notifications`
+
+- Created in: base schema, 0192_alert_notifications
+- Queries (2):
+  - `routes/db/monitoring.py`: `list_alert_notifications`, `record_alert_notification`
+- Callers (1):
+  - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_notifications` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
+- Candidate tests: `tests/test_alert_one_list.py`, `tests/test_escalation_policies.py`, `tests/test_alert_escalation_notice.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py` (+1)
+
 ## `monitoring_alerts`
 
 - Created in: base schema
-- Queries (25):
-  - `routes/db/monitoring.py` (19): `_continue_closed_alert`, `_resolve_alerts_where`, `acknowledge_matching_alerts` (+16)
+- Queries (31):
+  - `routes/db/monitoring.py` (22): `_bump_or_continue_alert`, `_continue_closed_alert`, `_notice_from_row` (+19)
+  - `routes/db/escalation_policies.py`: `list_last_escalation_steps`, `list_open_alerts_for_policies`, `record_escalation_step`
   - `routes/db/topology_overlay.py`: `count_open_alerts_by_host`, `list_open_interface_alerts`
   - `routes/db/host_dependencies.py`: `list_open_monitoring_alert_metrics`
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
   - `routes/db/metrics.py`: `get_monitoring_alerts_in_range`
-  - `routes/db/syslog_rules.py`: `list_event_rule_alerts`
-- Callers (50 in 25 files):
+  - (+1 files)
+- Callers (56 in 28 files):
   - `netcontrol/routes/monitoring.py` (19): `_evaluate_alerts_for_poll`, `_evaluate_host_reachability`, `_evaluate_interface_rule` (+16)
   - `netcontrol/routes/host_monitor.py`: `apply_conditions`, `evaluate_host_monitor`, `update_host_monitor_settings`
+  - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/event_alerts.py`: `attach_alerts`, `attach_security_alerts`
   - `netcontrol/mcp/tools/monitoring.py`: `get_sla_status`, `list_alerts`
   - `netcontrol/neighbor_alerts.py`: `_neighbor_metrics`, `correlate`
-  - `netcontrol/route_monitor.py`: `_route_alert_keys`, `apply`
-  - (+19 files)
+  - (+22 files)
 - Routes (13): `PUT /api/admin/host-monitor/settings`, `GET /api/availability/topology/entity`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alert-counts/by-rule`, `GET /api/monitoring/alerts`, `POST /api/monitoring/alerts/acknowledge-matching` (+7)
 - Requested by (14): `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`, `api/deviceDetail.ts:useMonitoringAlerts`, `api/hostMonitor.ts:useSaveHostMonitorSettings`, `api/monitoring.ts:useAcknowledgeAlert`, `api/monitoring.ts:useAcknowledgeMatchingAlerts` (+8)
-- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_alert_lifecycle.py`, `tests/test_sla_evaluation.py` (+55)
+- Candidate tests: `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`, `tests/test_alert_one_list.py`, `tests/test_monitoring_list_paging.py`, `tests/test_sla_evaluation.py`, `tests/test_alert_lifecycle.py` (+64)
+
+## `monitoring_poll_claims`
+
+- Created in: base schema, 0199_monitoring_poll_claims
+- Queries (1):
+  - `routes/db/poll_intervals.py`: `claim_poll_hosts`
+- Callers (1):
+  - `netcontrol/routes/monitoring.py:_claim_poll_targets` uses `claim_poll_hosts`
+- Candidate tests: `tests/test_standby_server.py`, `tests/test_monitoring_api.py`, `tests/test_poll_engine_and_cli_cadence.py`, `tests/test_poll_intervals.py`, `tests/test_remote_poller_failover.py`
 
 ## `monitoring_polls`
 
@@ -32,22 +51,31 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
 - Queries (13):
   - `routes/db/metrics.py`: `get_down_host_states`
   - `routes/db/monitoring.py` (8): `_fill_poll_details`, `_sla_host_aggregates`, `create_monitoring_poll` (+5)
-  - `routes/db/poll_intervals.py`: `get_last_poll_times`
+  - `routes/db/poll_intervals.py`: `get_last_poll_states`
   - `routes/db/reporting.py`: `generate_availability_report_data`
   - `routes/db/services.py`: `get_service_member_inputs`
   - `routes/db/topology_overlay.py`: `list_down_interfaces`
-- Callers (19 in 8 files):
+- Callers (20 in 9 files):
   - `netcontrol/app.py`: `_build_dashboard`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/mcp/tools/monitoring.py`: `get_device_health`, `get_sla_status`
-  - `netcontrol/routes/monitoring.py` (10): `_current_host_reachability`, `_due_poll_targets`, `_process_poll_result` (+7)
+  - `netcontrol/routes/monitoring.py` (10): `_current_host_reachability`, `_evaluate_not_polled`, `_process_poll_result` (+7)
+  - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_availability_csv`
   - `netcontrol/routes/services.py`: `evaluate_services`
   - `netcontrol/routes/topology_monitoring.py`: `monitoring_overlay`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
 - Routes (4): `GET /api/monitoring/polls/{host_id}/history`, `GET /api/monitoring/summary`, `GET /api/reports/export/availability`, `GET /api/sla/summary`
 - Requested by (4): `api/deviceDetail.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringPollHistory`, `api/monitoring.ts:useMonitoringSummary`, `api/monitoring.ts:useSlaSummary`
-- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py`, `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py` (+29)
+- Candidate tests: `tests/test_sla_evaluation.py`, `tests/test_monitoring_mode.py`, `tests/test_poll_staleness.py`, `tests/test_remote_pollers.py`, `tests/test_retention_latest_rows.py`, `tests/test_sla_summary.py` (+32)
+
+## `notification_outbox`
+
+- Created in: base schema, 0197_notification_outbox
+- Queries (7):
+  - `routes/db/notification_outbox.py`: `add_notification_outbox`, `claim_notification_outbox`, `count_notification_outbox`, `delete_notification_outbox`, `drop_notification_outbox_channels`, `release_notification_outbox`, `retry_notification_outbox`
+- Callers: none outside the database layer
+- Candidate tests: `tests/test_notification_channels.py`
 
 ## `object_changes`
 
@@ -59,6 +87,21 @@ Tables from m to o (part 3 of 3). Per table, what a change to it moves, first or
   - `netcontrol/routes/object_changes.py:on_object_change` uses `add_object_change`
   - `netcontrol/routes/object_changes.py:prune_once` uses `prune_object_changes`
 - Candidate tests: `tests/test_object_changes.py`, `tests/test_sync_framework.py`
+
+## `oncall_rotations`
+
+- Created in: base schema, 0204_escalation_policies
+- Queries (5):
+  - `routes/db/escalation_policies.py`: `create_oncall_rotation`, `delete_oncall_rotation`, `get_oncall_rotation`, `list_oncall_rotations`, `update_oncall_rotation`
+- Callers (7):
+  - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_oncall_rotations`
+  - `netcontrol/routes/escalation_policies.py:_rotation_ids` uses `list_oncall_rotations`
+  - `netcontrol/routes/escalation_policies.py:_rotation_or_404` uses `get_oncall_rotation`
+  - `netcontrol/routes/escalation_policies.py:create_oncall_rotation` uses `create_oncall_rotation` · `POST /api/oncall-rotations` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` uses `delete_oncall_rotation` · `DELETE /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useDeleteOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_oncall_rotations` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:update_oncall_rotation` uses `update_oncall_rotation` · `PUT /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useSaveOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+- Candidate tests: `tests/test_escalation_policies.py`
 
 ## `opnsense_alias_tables`
 

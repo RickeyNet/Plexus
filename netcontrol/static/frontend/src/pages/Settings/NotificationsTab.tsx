@@ -30,6 +30,7 @@ import {
   TargetTestsProvider,
   TestResultBadge,
 } from './DeliveryTargets';
+import { EscalationPoliciesSection } from './EscalationPoliciesSection';
 import { CheckboxField, CheckboxRow, FormRow, NumberField, TextField } from './FormFields';
 import { PublicUrlSection } from './PublicUrlSection';
 import { AutoSaveNote } from './SaveBar';
@@ -449,6 +450,8 @@ export function NotificationsTab() {
         </>
       )}
 
+      <EscalationPoliciesSection channels={channels} />
+
       <PublicUrlSection />
 
       {editor && (
@@ -711,7 +714,12 @@ function ChannelEditor({ channel, dirty, existing, onChange, onClose, onSave, sa
         </>
       )}
 
-      <RetryFields value={channel} onChange={(k, v) => set(k, v)} noun="alert" />
+      <RetryFields
+        value={channel}
+        onChange={(k, v) => set(k, v)}
+        noun="alert"
+        queueHelp="Notices waiting for this channel, kept through a restart. When full, the lowest-severity oldest is dropped."
+      />
     </TargetEditorModal>
   );
 }

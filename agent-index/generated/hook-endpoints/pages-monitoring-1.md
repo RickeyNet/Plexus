@@ -4,6 +4,19 @@
 
 Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/auth.ts
+
+- `ssoLoginHref`: `/api/auth/{protocol}/login` (link) → `netcontrol/routes/auth.py:oidc_login` or `netcontrol/routes/auth.py:saml_login` · used by `pages/Login/Login.tsx`
+- `authStatusQueryOptions`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `lib/startupPreload.ts`
+- `useAuthStatus`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `App.tsx`, `components/AddSourceProvider.tsx`, `components/IdleTimeoutWatcher.tsx` (+77)
+- `useIsAdmin`: `GET /api/auth/status` → `netcontrol/routes/auth.py:auth_status` · used by `lib/usePolledByDraft.ts`, `pages/Inventory/AddressConfirmation.tsx`, `pages/Ipam/DefineSubnetModal.tsx` (+4)
+- `useLogin`: `POST /api/auth/login` → `netcontrol/routes/auth.py:login` · used by `pages/Login/Login.tsx`
+- `useRegister`: `POST /api/auth/register` → `netcontrol/routes/auth.py:register` · used by `pages/Login/Login.tsx`
+- `useUpdateProfile`: `PUT /api/auth/profile` → `netcontrol/routes/auth.py:update_profile` · used by `components/EditProfileModal.tsx`
+- `useSessionHeartbeat`: `POST /api/auth/heartbeat` → `netcontrol/routes/auth.py:heartbeat` · used by `components/IdleTimeoutWatcher.tsx`
+- `useLogout`: `POST /api/auth/logout` → `netcontrol/routes/auth.py:logout` · used by `components/IdleTimeoutWatcher.tsx`
+- `useChangePassword`: `POST /api/auth/change-password` → `netcontrol/routes/auth.py:change_password` · used by `components/ChangePasswordModal.tsx`
+
 ## netcontrol/static/frontend/src/api/certificates.ts
 
 - `useCertificates`: `GET /api/monitoring/certificates` → `netcontrol/routes/tls_certificates.py:list_certificates` · used by `pages/Monitoring/CertificatesTab.tsx`, `pages/Monitoring/DeviceCertificates.tsx`
@@ -36,6 +49,14 @@ Modules imported mostly by `pages-monitoring` files (part 1 of 3). Each exported
 
 - `useDhcpPools`: `GET /api/monitoring/dhcp-pools` → `netcontrol/routes/dhcp_pools.py:list_dhcp_pools` · used by `pages/Monitoring/DhcpPoolsPanel.tsx`
 - `useDhcpPoolHistory`: `GET /api/monitoring/dhcp-pools/{poolId}/history` → `netcontrol/routes/dhcp_pools.py:dhcp_pool_history` · used by `pages/Monitoring/DhcpPoolsPanel.tsx`
+
+## netcontrol/static/frontend/src/api/escalation.ts
+
+- `useEscalationPolicies`: `GET /api/escalation-policies` → `netcontrol/routes/escalation_policies.py:list_escalation_policies` · used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`
+- `useSaveEscalationPolicy`: `PUT /api/escalation-policies/{id}` → `netcontrol/routes/escalation_policies.py:update_escalation_policy`; `POST /api/escalation-policies` → `netcontrol/routes/escalation_policies.py:create_escalation_policy` · used by `pages/Settings/EscalationPoliciesSection.tsx`
+- `useDeleteEscalationPolicy`: `DELETE /api/escalation-policies/{id}` → `netcontrol/routes/escalation_policies.py:delete_escalation_policy` · used by `pages/Settings/EscalationPoliciesSection.tsx`
+- `useSaveOncallRotation`: `PUT /api/oncall-rotations/{id}` → `netcontrol/routes/escalation_policies.py:update_oncall_rotation`; `POST /api/oncall-rotations` → `netcontrol/routes/escalation_policies.py:create_oncall_rotation` · used by `pages/Settings/EscalationPoliciesSection.tsx`
+- `useDeleteOncallRotation`: `DELETE /api/oncall-rotations/{id}` → `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` · used by `pages/Settings/EscalationPoliciesSection.tsx`
 
 ## netcontrol/static/frontend/src/api/graphTemplates.ts
 

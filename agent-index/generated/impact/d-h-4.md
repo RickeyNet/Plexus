@@ -2,7 +2,22 @@
 
 # Change impact: d-h
 
-Tables from d to h (part 4 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from d to h (part 4 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `graph_templates`
+
+- Created in: base schema
+- Queries (12):
+  - `routes/db/graphs.py` (12): `apply_graph_templates_to_host`, `apply_interface_graph_templates_to_host`, `create_graph_template` (+9)
+- Callers (25 in 5 files):
+  - `netcontrol/app.py`: `lifespan`
+  - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
+  - `netcontrol/routes/graph_templates.py` (16): `_editable_template_item`, `_visible_tree_nodes`, `apply_templates_to_host_api` (+13)
+  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`
+  - `netcontrol/routes/topology.py`: `_discovery_follow_up`, `discover_topology_all`, `discover_topology_for_group`
+- Routes (19): `GET /api/graph-image/{host_graph_id}.svg`, `GET /api/graph-templates`, `POST /api/graph-templates`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}` (+13)
+- Requested by (10): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+4)
+- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_batched_writes.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`, `tests/test_feature_write_permissions.py` (+5)
 
 ## `graph_tree_nodes`
 
@@ -63,7 +78,7 @@ Tables from d to h (part 4 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/remote_pollers.py:get_group_poller` uses `get_poller_assignment_rows` · `GET /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useGroupPoller` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/remote_pollers.py:set_group_poller` uses `get_poller_assignment_rows`, `set_group_poller` · `PUT /api/inventory/{group_id}/poller` ← `api/remotePollers.ts:useSavePolledBy` (used by `lib/usePolledByDraft.ts`)
   - `netcontrol/routes/source_import.py:_link_hosts` uses `get_monitoring_mode_hosts`
-- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`
+- Candidate tests: `tests/test_remote_poller_failover.py`, `tests/test_remote_pollers.py`, `tests/test_poll_staleness.py`
 
 ## `hardware_collection_state`
 
@@ -157,20 +172,3 @@ Tables from d to h (part 4 of 5). Per table, what a change to it moves, first or
   - `netcontrol/routes/host_dependencies.py:set_host_dependencies` uses `get_effective_host_parents`, `get_host_dependency_parents`, `set_host_dependencies` · `PUT /api/hosts/{host_id}/dependencies` ← `api/hostDependencies.ts:useSaveDependencies` (used by `lib/useDependsOnDraft.ts`)
   - `netcontrol/routes/monitoring.py:_current_host_reachability` uses `get_effective_host_parents`
 - Candidate tests: `tests/test_down_root_cause.py`
-
-## `host_graphs`
-
-- Created in: base schema
-- Queries (6):
-  - `routes/db/graphs.py`: `_insert_host_graphs`, `create_host_graph`, `delete_host_graph`, `get_host_graph`, `list_host_graphs`, `update_host_graph`
-- Callers (9):
-  - `netcontrol/routes/graph_export.py:get_graph_config` uses `get_host_graph` · `GET /api/graphs/{host_graph_id}/config`
-  - `netcontrol/routes/graph_export.py:get_graph_embed` uses `get_host_graph` · `GET /api/graphs/{host_graph_id}/embed`
-  - `netcontrol/routes/graph_export.py:get_graph_svg_stub` uses `get_host_graph` · `GET /api/graph-image/{host_graph_id}.svg`
-  - `netcontrol/routes/graph_templates.py:_visible_tree_nodes` uses `list_host_graphs`
-  - `netcontrol/routes/graph_templates.py:create_host_graph_api` uses `create_host_graph` · `POST /api/host-graphs`
-  - `netcontrol/routes/graph_templates.py:delete_host_graph_api` uses `delete_host_graph`, `get_host_graph` · `DELETE /api/host-graphs/{host_graph_id}`
-  - `netcontrol/routes/graph_templates.py:get_host_graph_api` uses `get_host_graph` · `GET /api/host-graphs/{host_graph_id}`
-  - `netcontrol/routes/graph_templates.py:list_host_graphs_api` uses `list_host_graphs` · `GET /api/host-graphs` ← `api/graphTemplates.ts:useHostGraphs` (used by `pages/GraphTemplates/GraphTreeDetailModal.tsx`, `pages/GraphTemplates/GraphTreeNodeModal.tsx`)
-  - `netcontrol/routes/graph_templates.py:update_host_graph_api` uses `get_host_graph`, `update_host_graph` · `PUT /api/host-graphs/{host_graph_id}`
-- Candidate tests: `tests/test_graph_export.py`, `tests/test_api_hardening.py`, `tests/test_batched_writes.py`, `tests/test_csp_headers.py`, `tests/test_sql_scope_paging.py`, `tests/test_graphs_ignored_insert.py`

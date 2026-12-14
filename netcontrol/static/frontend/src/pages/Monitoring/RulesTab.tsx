@@ -24,6 +24,7 @@ import {
   type AlertRuleMatch,
   type AlertRuleType,
 } from '@/api/monitoring';
+import { useEscalationPolicies } from '@/api/escalation';
 import { useNotificationChannels } from '@/api/settings';
 import { parseBoundedInt } from '@/lib/numberInput';
 import { useParamFilter } from '@/lib/useLinkedParam';
@@ -275,6 +276,9 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
   const [hostId, setHostId] = useState(rule?.host_id != null ? String(rule.host_id) : '');
   const [description, setDescription] = useState(rule?.description ?? '');
   const [channelIds, setChannelIds] = useState<string[]>(() => parseChannelIds(rule?.channel_ids));
+  const policies = useEscalationPolicies().data?.policies ?? [];
+  const defaultPolicy = policies.find((p) => p.is_default);
+  const [policyId, setPolicyId] = useState(rule?.escalation_policy_id != null ? String(rule.escalation_policy_id) : '');
   const [ifScope, setIfScope] = useState(rule?.interface_scope === 'critical' ? 'critical' : 'all');
   const [ifMatch, setIfMatch] = useState(rule?.interface_match ?? '');
   const [ruleType, setRuleType] = useState<AlertRuleType>(rule?.rule_type ?? 'threshold');
@@ -393,12 +397,14 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
       data.host_id = hostId ? parseInt(hostId, 10) : null;
       data.group_id = !hostId && groupId ? parseInt(groupId, 10) : null;
       data.channel_ids = channelIds;
+      data.escalation_policy_id = policyId ? parseInt(policyId, 10) : null;
       updateMut.mutate({ id: rule.id, data }, { onSuccess: onClose, onError });
       return;
     }
     if (hostId) data.host_id = parseInt(hostId, 10);
     else if (groupId) data.group_id = parseInt(groupId, 10);
     if (channelIds.length) data.channel_ids = channelIds;
+    if (policyId) data.escalation_policy_id = parseInt(policyId, 10);
     createMut.mutate(data, { onSuccess: onClose, onError });
   }
 
@@ -614,6 +620,19 @@ export function RuleFormModal({ rule, onClose }: { rule: AlertRule | null; onClo
               </div>
             </>
           )}
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor={`${formId}-policy`}>Escalation policy</label>
+          <select id={`${formId}-policy`} className="form-select" value={policyId} onChange={(e) => setPolicyId(e.target.value)}>
+            <option value="">{defaultPolicy ? `Default (${defaultPolicy.name})` : 'Default (none set)'}</option>
+            {policies.map((p) => (
+              <option key={p.id} value={p.id}>{p.name}{p.enabled ? '' : ' (disabled)'}</option>
+            ))}
+          </select>
+          <div className="text-muted" style={{ fontSize: '0.78em', marginTop: '0.25rem' }}>
+            Who else hears about an alert, and when, while nobody acknowledges it. Policies are set
+            under Settings → Notifications.
+          </div>
         </div>
         <div className="form-group">
           <label className="form-label" htmlFor={`${formId}-description`}>Description</label>

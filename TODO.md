@@ -982,12 +982,32 @@ not queued (each needs a choice first).
   Left: a compound rule has no reset level; conditions compare whole-host
   metrics only (no per-interface rule takes them); the alert detail page does
   not yet show a rule's extra conditions, scope or schedule.
-- [ ] **MP-38 [M]: Escalation chains and repeats** - needs MP-17 and MP-28.
+- [x] **MP-38 [M]: Escalation chains and repeats** - needs MP-17 and MP-28.
   Escalation is one severity bump; the hook fires on a new row only.
   **Finish:** a policy of steps (notify these channels, after N minutes
   those), repeat while open and unacknowledged, an on-call rotation a step
   can name, applied per rule or by default, each step on the alert's
   timeline.
+  *Done 2026-12-13: escalation policies (1-10 steps of channels and/or an
+  on-call rotation, minutes after the raise, repeated up to 10 times after
+  the last step) run in the claimed escalation pass on open, unacknowledged
+  alerts; a rule's `escalation_policy_id` else the `is_default` policy;
+  on-call rotations (members with a channel, shifts from a first handover);
+  each step kept in `alert_escalation_steps` and on the alert timeline, its
+  notices as `policy_step`; Settings > Notifications section, rule picker;
+  migration 0204. Files: routes/database.py,
+  routes/migrations/0204_escalation_policies.py,
+  routes/db/escalation_policies.py, routes/db/monitoring.py,
+  netcontrol/escalation_policies.py, netcontrol/routes/escalation_policies.py,
+  netcontrol/routes/monitoring.py, netcontrol/routes/notification_channels.py,
+  netcontrol/app.py, netcontrol/object_scope.py,
+  tests/test_escalation_policies.py, frontend src/api/escalation.ts,
+  src/api/monitoring.ts, src/pages/Settings/EscalationPoliciesSection.tsx,
+  src/pages/Settings/escalationPolicies.ts (+ .test.ts),
+  src/pages/Settings/NotificationsTab.tsx, src/pages/Monitoring/RulesTab.tsx
+  (+ .test.tsx), src/pages/Monitoring/alertDetailParts.ts (+ .test.ts),
+  src/pages/Monitoring/AlertDetail.tsx, docs/alert-notification-channels.md,
+  agent-index/backend/monitoring.md, agent-index/frontend/monitoring-ux.md.*
 - [ ] **MP-39 [M]: Alert lifecycle** - `acknowledged` serves as both
   acknowledged and resolved; no note, owner or acknowledgement expiry.
   **Finish:** open, acknowledged and resolved are distinct states (migration

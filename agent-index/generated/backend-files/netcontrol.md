@@ -43,6 +43,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `docs_catalog.py`: The documentation catalog: which repository documents are user guides.
 - `dynamic_groups.py`: Dynamic groups: named, saved host filters resolved when they are used.
 - `environment_health.py`: Power supply, fan, temperature and optics state read by the monitoring poll.
+- `escalation_policies.py`: Escalation policies: who hears about an alert, and when, while nobody acknowledges it (docs/alert-notification-channels.md, "Escalation pol…
 - `event_alerts.py`: The alert a stored syslog message or SNMP trap raised, and its decoded form.
 - `executors.py`: Dedicated thread pools for long blocking work, and process pools for CPU-bound work.
 - `export_templates.py`: Export templates: the object types, the validators and rendering, with no I/O.

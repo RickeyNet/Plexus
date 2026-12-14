@@ -297,6 +297,8 @@ export interface MonitoringAlertDetail {
   rule: AlertRuleSummary | null;
   /** The notices its notification channels were sent, oldest first (absent from older servers). */
   notifications?: AlertNotification[];
+  /** The escalation policy steps it reached, oldest first (absent from older servers). */
+  escalation_steps?: AlertEscalationStep[];
   /** What it means and what to check next (absent from older servers). */
   guidance?: AlertGuidance;
 }
@@ -307,13 +309,33 @@ export interface AlertNotification {
   channel_name: string;
   /** `email`, `pagerduty`, `webhook`, `teams`, `slack`, ... */
   channel_type: string;
-  /** `raised`, `escalated` (the alert's severity rose) or `resolved` (the recovery notice). */
+  /**
+   * `raised`, `escalated` (the alert's severity rose), `policy_step` (an
+   * escalation policy step while it stayed unacknowledged) or `resolved`
+   * (the recovery notice).
+   */
   event: string;
   /** 1: delivered; 0: the channel gave up after its retries. */
   ok: number | boolean;
   attempts: number;
   error: string;
   sent_at: string;
+}
+
+/** One escalation policy step an alert reached (`alert_escalation_steps`). */
+export interface AlertEscalationStep {
+  policy_id: number | null;
+  policy_name: string;
+  /** 0 the first time through the policy, then each repeat. */
+  cycle: number;
+  /** From 0. */
+  step: number;
+  channel_ids: string[];
+  rotation_name: string;
+  oncall_name: string;
+  /** Why nobody was notified (a removed rotation, no members), else ''. */
+  note: string;
+  fired_at: string;
 }
 
 export interface MonitoringRouteSnapshot {
@@ -343,6 +365,8 @@ export interface AlertRule {
   group_id?: number | null;
   // JSON-encoded list of notification-channel ids; empty means "use defaults".
   channel_ids?: string | null;
+  /** The escalation policy its alerts follow; null: the default policy. */
+  escalation_policy_id?: number | null;
   /** Which interfaces a per-interface metric covers; "" for any other metric. */
   interface_scope?: InterfaceScope;
   /** Case-insensitive glob over the interface name; "" for none. */
@@ -1015,6 +1039,8 @@ export interface AlertRuleCreate {
   host_id?: number | null;
   group_id?: number | null;
   channel_ids?: string[];
+  /** The escalation policy its alerts follow; null: the default policy. */
+  escalation_policy_id?: number | null;
   /** "all" or "critical" for a per-interface metric, "" for any other (the server answers 400 otherwise). */
   interface_scope?: InterfaceScope;
   /** Optional glob over the interface name (at most 128 characters); "" for none. */

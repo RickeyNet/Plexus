@@ -23,6 +23,7 @@ import {
 } from '@/api/monitoring';
 import { AlertCorrelationLists } from '@/components/AlertCorrelationLists';
 import { Badge, SeverityBadge } from '@/components/Badge';
+import { useAuthStatus } from '@/api/auth';
 import { BusyButton } from '@/components/BusyButton';
 import { DefinitionList } from '@/components/DefinitionList';
 import { useDialogs } from '@/components/DialogProvider-context';
@@ -34,6 +35,7 @@ import { formatBackendDateTime } from '@/lib/datetime';
 import { TimeSeriesChart, type ChartAnnotation } from '@/lib/echart';
 import { alertSubjectName } from '@/lib/healthReason';
 import { MONITORING_MODE_LABELS, monitoredByLabel, providerLabel, sourceDeviceBadge } from '@/lib/monitoringMode';
+import { canWriteFeature } from '@/lib/tabGating';
 import { DeploymentCorrelationModal } from '@/pages/Deployments/DeploymentCorrelationModal';
 
 import { alertChartRange, alertSampleMetric, alertTimeline, alertValueSeries } from './alertDetailParts';
@@ -105,6 +107,8 @@ function AlertNotFound() {
 function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   const { alert, host, rule } = detail;
   const { alert: showDialog } = useDialogs();
+  // Write controls only for a user who may change monitoring (the server refuses the rest).
+  const canWrite = canWriteFeature('monitoring', useAuthStatus().data);
   const ackMut = useAcknowledgeAlert();
   const correlation = useAlertCorrelation(alert.id);
   const [deploymentId, setDeploymentId] = useState<number | null>(null);
@@ -127,7 +131,7 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
   return (
     <div className="stack">
       <PageHeader title={`${hostName} · ${alert.metric}`}>
-        {!alert.acknowledged && (
+        {canWrite && !alert.acknowledged && (
           <BusyButton className="btn btn-sm btn-primary" busy={ackMut.isPending} onClick={() => void acknowledge()}>
             Acknowledge
           </BusyButton>
@@ -135,9 +139,11 @@ function AlertDetailBody({ detail }: { detail: MonitoringAlertDetail }) {
         {alert.host_id != null && (
           <>
             {/* A suppression is by device and metric: one with no device would hide every device's alerts. */}
-            <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSuppressing(true)}>
-              Suppress
-            </button>
+            {canWrite && (
+              <button type="button" className="btn btn-sm btn-secondary" onClick={() => setSuppressing(true)}>
+                Suppress
+              </button>
+            )}
             {alert.metric === ROUTE_CHURN && (
               <button type="button" className="btn btn-sm btn-secondary" onClick={() => setRouteHistory(true)}>
                 Route history
@@ -298,7 +304,7 @@ function AlertValueSection({ alert }: { alert: MonitoringAlertDetail['alert'] })
 
 /** The alert's own timeline (``alertTimeline``), oldest first. */
 function AlertTimelineList({ detail }: { detail: MonitoringAlertDetail }) {
-  const entries = alertTimeline(detail.alert, detail.notifications ?? []);
+  const entries = alertTimeline(detail.alert, detail.notifications ?? [], detail.escalation_steps ?? []);
   if (entries.length === 0) return <EmptyState compact message="No moment of this alert is recorded." />;
   return (
     <ol className="stack stack-sm" style={{ margin: 0, paddingLeft: 'var(--space-4)' }}>

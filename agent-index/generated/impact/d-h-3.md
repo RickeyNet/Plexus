@@ -2,7 +2,21 @@
 
 # Change impact: d-h
 
-Tables from d to h (part 3 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from d to h (part 3 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `geo_ap_placements`
+
+- Created in: base schema, 0183_ap_planner
+- Queries (14):
+  - `routes/db/geo_aps.py` (9): `clear_geo_ap_review_of_source`, `create_geo_ap`, `delete_geo_ap` (+6)
+  - `routes/db/geolocation.py` (5): `create_geo_floor`, `get_geo_floor`, `get_geo_floor_by_vendor_ref` (+2)
+- Callers (21 in 3 files):
+  - `netcontrol/ap_planner.py` (9): `_apply_aps`, `_new_floor`, `_update_floor` (+6)
+  - `netcontrol/routes/geo_aps.py` (8): `_require_ap`, `create_floor_ap_api`, `delete_floor_ap_api` (+5)
+  - `netcontrol/routes/geolocation.py` (4): `_require_floor`, `create_geo_floor_api`, `get_geo_site_api` (+1)
+- Routes (10): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+4)
+- Requested by (23): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+17)
+- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`
 
 ## `geo_ap_sources`
 
@@ -100,7 +114,7 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
   - (+14 files)
 - Routes (48): `GET /api/circuits/choices`, `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/hosts/{host_id}/interfaces` (+42)
 - Requested by (31): `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:pendingApsQueryOptions`, `api/apPlanner.ts:useStartMerakiImport`, `api/circuits.ts:useCircuitChoices`, `api/dcim.ts:useDcimHostInterfaces` (+25)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_geolocation.py` (+29)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_ap_planner.py`, `tests/test_device_model_db.py`, `tests/test_interface_rules.py`, `tests/test_object_scope_features.py`, `tests/test_escalation_policies.py` (+30)
 
 ## `git_sources`
 
@@ -131,18 +145,3 @@ Tables from d to h (part 3 of 5). Per table, what a change to it moves, first or
 - Routes (13): `GET /api/graph-image/{host_graph_id}.svg`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}`, `POST /api/graph-templates/{template_id}/items`, `DELETE /api/graph-templates/{template_id}/items/{item_id}` (+7)
 - Requested by (7): `api/graphTemplates.ts:useCreateGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplateItem`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useLinkHostTemplateGraph`, `api/graphTemplates.ts:useUpdateGraphTemplateItem` (+1)
 - Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_poll_write_volume.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`
-
-## `graph_templates`
-
-- Created in: base schema
-- Queries (12):
-  - `routes/db/graphs.py` (12): `apply_graph_templates_to_host`, `apply_interface_graph_templates_to_host`, `create_graph_template` (+9)
-- Callers (25 in 5 files):
-  - `netcontrol/app.py`: `lifespan`
-  - `netcontrol/routes/graph_export.py`: `get_graph_config`, `get_graph_embed`, `get_graph_svg_stub`
-  - `netcontrol/routes/graph_templates.py` (16): `_editable_template_item`, `_visible_tree_nodes`, `apply_templates_to_host_api` (+13)
-  - `netcontrol/routes/inventory.py`: `_sync_group_hosts`, `after_host_write`
-  - `netcontrol/routes/topology.py`: `_discovery_follow_up`, `discover_topology_all`, `discover_topology_for_group`
-- Routes (19): `GET /api/graph-image/{host_graph_id}.svg`, `GET /api/graph-templates`, `POST /api/graph-templates`, `DELETE /api/graph-templates/{template_id}`, `GET /api/graph-templates/{template_id}`, `PUT /api/graph-templates/{template_id}` (+13)
-- Requested by (10): `api/graphTemplates.ts:useCreateGraphTemplate`, `api/graphTemplates.ts:useDeleteGraphTemplate`, `api/graphTemplates.ts:useGraphTemplate`, `api/graphTemplates.ts:useGraphTemplates`, `api/graphTemplates.ts:useHostGraphs`, `api/graphTemplates.ts:useHostTemplate` (+4)
-- Candidate tests: `tests/test_graph_templates_api.py`, `tests/test_graph_export.py`, `tests/test_batched_writes.py`, `tests/test_api_hardening.py`, `tests/test_csp_headers.py`, `tests/test_feature_write_permissions.py` (+5)

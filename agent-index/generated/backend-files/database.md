@@ -38,6 +38,7 @@
 - `device_model.py`: Device model for hosts: manufacturers, device types, roles, lifecycle statuses, and the host columns that point at them (plus ``site_id`` i…
 - `dhcp_pools.py`: DHCP pool utilization: storage only (the sources, levels and alerts are ``netcontrol.dhcp_pools``, the API ``netcontrol.routes.dhcp_pools``…
 - `dynamic_groups.py`: Dynamic group persistence (migration 0097).
+- `escalation_policies.py`: Escalation policies, on-call rotations and the steps alerts reached (migration 0204, ``netcontrol.escalation_policies``).
 - `export_templates.py`: Export templates: storage only.
 - `flows.py`: Flows persistence helpers.
 - `geo_aps.py`: AP planner storage: Wi-Fi access points on floor plans (``geo_ap_placements``, migration 0183; ``needs_review``, 0184; ``vendor_name``, the…
@@ -50,6 +51,7 @@
 - `host_dependencies.py`: Down root cause beyond the neighbor links: storage only (the classifier is ``netcontrol.host_reachability``, the API ``netcontrol.routes.ho…
 - `host_health.py`: Reads of the host health reasons (``netcontrol.host_health``).
 - `intended_config.py`: Intended configuration templates, config contexts and the intended configuration of each host.
+- `interface_history.py`: Interface history: the day partitions of ``interface_ts`` and the hourly and daily tiers.
 - `inventory.py`: Inventory persistence helpers.
 - `ipam.py` **[large: ~4k lines]**: Ipam persistence helpers.
 - `ipam_model.py`: IPAM namespaces, route targets, VLAN groups, RIRs and aggregates.
@@ -64,10 +66,11 @@
 - `meraki.py`: Meraki topology persistence helpers.
 - `meraki_alerts.py`: Near-real-time Meraki alerts (polled assurance alerts and webhooks).
 - `meraki_compliance.py`: Meraki compliance persistence helpers.
-- `metrics.py` **[large: ~2k lines]**: Metrics persistence helpers.
-- `monitoring.py` **[large: ~2k lines]**: Monitoring persistence helpers.
+- `metrics.py` **[large: ~3k lines]**: Metrics persistence helpers.
+- `monitoring.py` **[large: ~3k lines]**: Monitoring persistence helpers.
 - `monitoring_modes.py`: Monitoring modes of inventory groups and hosts, and the host's topology source link: storage only (the rules are ``netcontrol.monitoring_mo…
 - `network_objects.py`: VRF and VLAN records, and the addresses device interfaces carry.
+- `notification_outbox.py`: The stored outbox of notification channel notices (migration 0197).
 - `object_changes.py`: Per-object change log persistence (migration 0095).
 - `object_scope.py`: Object scope storage beyond the inventory group grants (``routes.db.users``): the per-model scope rules of access groups (migration 0111) a…
 - `opnsense_alias_tables.py`: OPNsense alias tables: storage only.
@@ -78,6 +81,7 @@
 - `path_tests.py`: Path tests: storage only (the traceroute and the rules are ``netcontrol.path_tests``, the API and the scheduler ``netcontrol.routes.path_te…
 - `playbooks.py`: Playbooks persistence helpers.
 - `poll_intervals.py`: Monitoring poll interval overrides: storage only (the effective interval and the due decision are ``netcontrol.poll_schedule``, the schedul…
+- `poller_health.py`: Plexus's own poller: stored sweep figures and background loop heartbeats (migration 0196).
 - `qos.py`: QoS policy monitoring storage (``netcontrol.qos_health``): the newest read of each host and the history of one class.
 - `remote_pollers.py`: Remote polling agents: storage only (the assignment rules and the offline check are ``netcontrol.remote_pollers``, the API ``netcontrol.rou…
 - `reporting.py`: Reporting persistence helpers.
@@ -99,7 +103,7 @@
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
 - `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
-- `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
+- `topology_availability.py`: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.

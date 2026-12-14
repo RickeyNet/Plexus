@@ -65,6 +65,17 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
   - `routes/db/ipam_model.py`: `_check_aggregate`
 - Callers: none outside the database layer
 
+## `alert_escalation_steps`
+
+- Created in: base schema, 0204_escalation_policies
+- Queries (3):
+  - `routes/db/escalation_policies.py`: `list_alert_escalation_steps`, `list_last_escalation_steps`, `record_escalation_step`
+- Callers (3):
+  - `netcontrol/escalation_policies.py:_send_step` uses `record_escalation_step`
+  - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_last_escalation_steps`
+  - `netcontrol/routes/monitoring.py:get_alert_detail` uses `list_alert_escalation_steps` · `GET /api/monitoring/alerts/{alert_id}` ← `api/monitoring.ts:useMonitoringAlert` (used by `pages/Monitoring/AlertDetail.tsx`)
+- Candidate tests: `tests/test_escalation_policies.py`, `tests/test_alert_one_list.py`, `tests/test_host_health.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_api.py`
+
 ## `alert_rule_holds`
 
 - Created in: base schema, 0202_alert_rule_levels_and_holds
@@ -73,27 +84,30 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/monitoring.py:_evaluate_alerts_for_poll` uses `get_alert_rule_holds`, `set_alert_rule_hold`
   - `netcontrol/routes/monitoring.py:update_alert_rule_endpoint` uses `clear_alert_rule_holds` · `PUT /api/monitoring/rules/{rule_id}` ← `api/monitoring.ts:useUpdateAlertRule` (used by `pages/Monitoring/RulesTab.tsx`)
-- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_interface_rules.py`, `tests/test_monitoring_api.py`
+- Candidate tests: `tests/test_alert_lifecycle.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_monitoring_api.py`
 
 ## `alert_rules`
 
 - Created in: base schema
-- Queries (9):
+- Queries (14):
+  - `routes/db/escalation_policies.py`: `delete_escalation_policy`, `list_escalation_policies`, `list_open_alerts_for_policies`
   - `routes/db/host_health.py`: `list_open_alerts_for_hosts`
-  - `routes/db/monitoring.py` (8): `_resolve_alerts_where`, `create_alert_rule`, `delete_alert_rule` (+5)
-- Callers (21 in 9 files):
+  - `routes/db/monitoring.py` (10): `_notice_from_row`, `_resolve_alerts_where`, `create_alert_rule` (+7)
+- Callers (26 in 11 files):
   - `netcontrol/app.py`: `_build_dashboard`
+  - `netcontrol/escalation_policies.py`: `_send_step`, `run_policy_pass`
   - `netcontrol/host_health.py`: `_reads`
   - `netcontrol/integrations/cisco_fdm/collector.py`: `run_fdm_poll_once`
   - `netcontrol/ipam_snapshots.py`: `evaluate_fill_alerts`
   - `netcontrol/mcp/tools/monitoring.py`: `list_alerts`
+  - `netcontrol/routes/escalation_policies.py`: `delete_escalation_policy`, `delete_oncall_rotation`, `list_escalation_policies`
   - `netcontrol/routes/monitoring.py` (13): `_alert_rule_summary`, `_evaluate_alerts_for_poll`, `_raise_sla_alert` (+10)
   - `netcontrol/routes/remote_pollers.py`: `_store_results`
   - `netcontrol/routes/topology_availability.py`: `deliver_alert`
   - `netcontrol/scoped_dashboard.py`: `scoped_dashboard_data`
-- Routes (8): `GET /api/availability/topology/entity`, `GET /api/monitoring/alerts`, `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules`, `POST /api/monitoring/rules`, `DELETE /api/monitoring/rules/{rule_id}` (+2)
-- Requested by (8): `api/deviceDetail.ts:useMonitoringAlerts`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules`, `api/monitoring.ts:useCreateAlertRule`, `api/monitoring.ts:useDeleteAlertRule`, `api/monitoring.ts:useMonitoringAlerts` (+2)
-- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py`, `tests/test_object_scope_features.py` (+48)
+- Routes (11): `GET /api/availability/topology/entity`, `GET /api/escalation-policies`, `DELETE /api/escalation-policies/{policy_id}`, `GET /api/monitoring/alerts`, `POST /api/monitoring/poll-now/stream`, `GET /api/monitoring/rules` (+5)
+- Requested by (11): `api/deviceDetail.ts:useMonitoringAlerts`, `api/escalation.ts:useDeleteEscalationPolicy`, `api/escalation.ts:useDeleteOncallRotation`, `api/escalation.ts:useEscalationPolicies`, `api/monitoring.ts:streamPollNow`, `api/monitoring.ts:useAlertRules` (+5)
+- Candidate tests: `tests/test_monitoring_api.py`, `tests/test_escalation_policies.py`, `tests/test_interface_rules.py`, `tests/test_alert_lifecycle.py`, `tests/test_hostless_alerts.py`, `tests/test_monitoring_list_paging.py` (+49)
 
 ## `alert_suppressions`
 
@@ -182,16 +196,3 @@ Tables from a to c (part 1 of 6). Per table, what a change to it moves, first or
 - Routes (27): `PUT /api/admin/auth-config`, `PUT /api/admin/compliance`, `PUT /api/admin/config-drift`, `PUT /api/admin/discovery-sync`, `PUT /api/admin/feature-visibility`, `PUT /api/admin/flows/config` (+21)
 - Requested by (22): `api/adminUpdates.ts:useSaveUpdatesConfig`, `api/certificates.ts:useUpdateCertificateSettings`, `api/cloud.ts:useUpdateCloudDiscoverySyncConfig`, `api/cloud.ts:useUpdateCloudFlowSyncConfig`, `api/cloud.ts:useUpdateCloudTrafficSyncConfig`, `api/hostMonitor.ts:useSaveHostMonitorSettings` (+16)
 - Candidate tests: `tests/test_auth_settings_encryption.py`, `tests/test_auth_settings_audit.py`, `tests/test_snmp_settings_numbers.py`, `tests/test_host_snmp_profile.py`, `tests/test_ldap_recheck.py`, `tests/test_listener_sources.py` (+31)
-
-## `autonomous_systems`
-
-- Created in: 0101_add_routing
-- Queries (12):
-  - `routes/db/routing.py` (12): `create_autonomous_system`, `delete_autonomous_system`, `get_autonomous_system` (+9)
-- Callers (28 in 3 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`
-  - `netcontrol/routes/custom_fields.py`: `_scope_rows`
-  - `netcontrol/routes/routing.py` (26): `_check_as`, `_ensure_as`, `_instance_for_write` (+23)
-- Routes (18): `GET /api/routing/autonomous-systems`, `POST /api/routing/autonomous-systems`, `DELETE /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/autonomous-systems/{as_id}`, `PUT /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/instances` (+12)
-- Requested by (21): `api/routing.ts:useAcceptSuggestions`, `api/routing.ts:useAutonomousSystem`, `api/routing.ts:useAutonomousSystems`, `api/routing.ts:useBgpPeerGroups`, `api/routing.ts:useBgpPeering`, `api/routing.ts:useBgpPeerings` (+15)
-- Candidate tests: `tests/test_sql_scope_paging.py`, `tests/test_graphql_models.py`

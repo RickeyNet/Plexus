@@ -2,7 +2,7 @@
 
 # Change impact: d-h
 
-Tables from d to h (part 2 of 5). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from d to h (part 2 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
 ## `dhcp_pools`
 
@@ -71,6 +71,21 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
 - Routes (8): `POST /api/admin/chatops/presets`, `GET /api/dynamic-groups`, `POST /api/dynamic-groups`, `DELETE /api/dynamic-groups/{dynamic_group_id}`, `PUT /api/dynamic-groups/{dynamic_group_id}`, `GET /api/jobs` (+2)
 - Requested by (6): `api/chatops.ts:useCreateChatJobPreset`, `api/dynamicGroups.ts:useDeleteDynamicGroup`, `api/dynamicGroups.ts:useDynamicGroups`, `api/dynamicGroups.ts:useSaveDynamicGroup`, `api/jobs.ts:useJobApprovals`, `api/jobs.ts:useJobs`
 - Candidate tests: `tests/test_dynamic_groups.py`, `tests/test_account_disabled_deferred_work.py`, `tests/test_api_token_work_owner.py`, `tests/test_feature_write_permissions.py`, `tests/test_intended_remediation.py`, `tests/test_job_approvals.py` (+18)
+
+## `escalation_policies`
+
+- Created in: base schema, 0204_escalation_policies
+- Queries (6):
+  - `routes/db/escalation_policies.py`: `_clear_other_defaults`, `create_escalation_policy`, `delete_escalation_policy`, `get_escalation_policy`, `list_escalation_policies`, `update_escalation_policy`
+- Callers (7):
+  - `netcontrol/escalation_policies.py:run_policy_pass` uses `list_escalation_policies`
+  - `netcontrol/routes/escalation_policies.py:create_escalation_policy` uses `create_escalation_policy`, `get_escalation_policy` · `POST /api/escalation-policies` ← `api/escalation.ts:useSaveEscalationPolicy` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:delete_escalation_policy` uses `delete_escalation_policy`, `get_escalation_policy` · `DELETE /api/escalation-policies/{policy_id}` ← `api/escalation.ts:useDeleteEscalationPolicy` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:delete_oncall_rotation` uses `list_escalation_policies` · `DELETE /api/oncall-rotations/{rotation_id}` ← `api/escalation.ts:useDeleteOncallRotation` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:list_escalation_policies` uses `list_escalation_policies` · `GET /api/escalation-policies` ← `api/escalation.ts:useEscalationPolicies` (used by `pages/Monitoring/RulesTab.tsx`, `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/escalation_policies.py:update_escalation_policy` uses `get_escalation_policy`, `update_escalation_policy` · `PUT /api/escalation-policies/{policy_id}` ← `api/escalation.ts:useSaveEscalationPolicy` (used by `pages/Settings/EscalationPoliciesSection.tsx`)
+  - `netcontrol/routes/monitoring.py:_rule_policy_id` uses `get_escalation_policy`
+- Candidate tests: `tests/test_escalation_policies.py`
 
 ## `export_templates`
 
@@ -170,17 +185,3 @@ Tables from d to h (part 2 of 5). Per table, what a change to it moves, first or
   - `netcontrol/ap_planner.py:alert_new_aps` uses `close_geo_ap_alert`, `open_geo_ap_alert`, `update_geo_ap_alert`
   - `netcontrol/ap_planner.py:resolve_new_ap_alert` uses `get_geo_ap_alert`, `resolve_geo_ap_alert`, `update_geo_ap_alert`
 - Candidate tests: `tests/test_ap_planner.py`
-
-## `geo_ap_placements`
-
-- Created in: base schema, 0183_ap_planner
-- Queries (14):
-  - `routes/db/geo_aps.py` (9): `clear_geo_ap_review_of_source`, `create_geo_ap`, `delete_geo_ap` (+6)
-  - `routes/db/geolocation.py` (5): `create_geo_floor`, `get_geo_floor`, `get_geo_floor_by_vendor_ref` (+2)
-- Callers (21 in 3 files):
-  - `netcontrol/ap_planner.py` (9): `_apply_aps`, `_new_floor`, `_update_floor` (+6)
-  - `netcontrol/routes/geo_aps.py` (8): `_require_ap`, `create_floor_ap_api`, `delete_floor_ap_api` (+5)
-  - `netcontrol/routes/geolocation.py` (4): `_require_floor`, `create_geo_floor_api`, `get_geo_site_api` (+1)
-- Routes (10): `PUT /api/geo/ap-sources/{source_id}`, `GET /api/geo/aps/pending`, `PUT /api/geo/floors/{floor_id}`, `GET /api/geo/floors/{floor_id}/aps`, `POST /api/geo/floors/{floor_id}/aps`, `DELETE /api/geo/floors/{floor_id}/aps/{ap_id}` (+4)
-- Requested by (23): `api/apPlanner.ts:apPlannerApi.create`, `api/apPlanner.ts:apPlannerApi.list`, `api/apPlanner.ts:apPlannerApi.pending`, `api/apPlanner.ts:apPlannerApi.remove`, `api/apPlanner.ts:apPlannerApi.startImport`, `api/apPlanner.ts:apPlannerApi.updateSource` (+17)
-- Candidate tests: `tests/test_ap_planner.py`, `tests/test_geolocation.py`, `tests/test_object_scope_features.py`, `tests/test_dcim.py`, `tests/test_device_model_db.py`

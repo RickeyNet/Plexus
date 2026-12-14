@@ -15,13 +15,18 @@ Architecture (mirrors ``siem_forwarder``)
   under the key `notification_channels`, alongside a list of default channel
   ids used for alerts that aren't tied to a user rule (built-in thresholds,
   baseline deviations, route churn).
-- The dispatcher is a set of per-channel async tasks started in the FastAPI
-  lifespan. Each channel has a bounded `asyncio.Queue`; an enqueued alert is
-  rendered by the channel-type formatter and delivered by the channel driver.
-- Delivery failures retry with exponential backoff up to a configurable cap.
-  When a queue is full and a new alert arrives, the OLDEST queued alert is
-  dropped and counted; alert *creation* (the DB insert) must never block on a
-  wedged notification endpoint.
+- Each notice waits in the stored outbox (``notification_outbox``, one row per
+  notice and channel), so a restart or a channel edit loses none. The
+  dispatcher is a set of per-channel async tasks started in the FastAPI
+  lifespan; each claims rows (a lease: two processes never send the same
+  row), highest severity first, and sends up to ``concurrency`` at once, so
+  one slow endpoint does not hold the channel's other notices.
+- A failed send frees its row for a retry after an exponential backoff, up to
+  ``max_retries``; the row is not held while it waits. When a channel holds
+  ``queue_size`` notices, its lowest-severity oldest one is dropped. Every
+  drop and give-up is kept on the alert's timeline
+  (``monitoring_alert_notifications``). Alert *creation* never waits on a
+  wedged notification endpoint: it only stores the rows.
 - Per-channel runtime stats (`delivered`, `dropped`, `last_error`, ...) are
   exposed via the admin API so operators can see at a glance whether
   notifications are healthy.
@@ -37,18 +42,23 @@ reaches this module.
 
 Failure model
 -------------
-Best effort. The `monitoring_alerts` row is the source of truth; if a process
-crash or an indefinite endpoint outage drops a notification, the alert is still
-in the database and visible in the UI. We deliberately do not gate alert
-inserts on notification delivery.
+Each stored notice is sent once: a sender deletes its row as soon as the send
+returns, and a sender stopped mid-send (a restart, a channel edit) frees the
+rows it held for the next one. A process that dies between a send and the
+delete leaves the row to be sent again when its lease ends
+(``_CLAIM_LEASE_SECONDS``). The `monitoring_alerts` row is the source of
+truth; alert inserts are never gated on notification delivery.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import smtplib
+import socket
 import ssl
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
@@ -92,6 +102,8 @@ _SEVERITY_ORDER = {name: i for i, name in enumerate(SUPPORTED_SEVERITIES)}
 REDACTION_MASK = SECRET_MASK
 
 DEFAULT_QUEUE_SIZE = 1000
+DEFAULT_CONCURRENCY = 4  # sends of one channel at once
+MAX_CONCURRENCY = 16
 DEFAULT_MAX_RETRIES = 4
 DEFAULT_BACKOFF_BASE = 1.0  # seconds
 DEFAULT_BACKOFF_CAP = 60.0  # seconds
@@ -122,6 +134,7 @@ class ChannelConfig:
     max_retries: int
     backoff_base: float
     backoff_cap: float
+    concurrency: int = DEFAULT_CONCURRENCY
 
     # email
     smtp_host: str = ""
@@ -153,11 +166,16 @@ class ChannelConfig:
 
 @dataclass
 class ChannelRuntime:
-    """Per-channel runtime state - counters, last error, in-flight task."""
+    """Per-channel runtime state - counters, last error, the sender task.
+    The notices themselves wait in the stored outbox."""
 
     config: ChannelConfig
-    queue: asyncio.Queue
     task: asyncio.Task | None = None
+    # Set when a notice is stored for the channel or a retry comes due.
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    queue_depth: int = 0  # stored notices waiting, as of the last pass
+    sending: set = field(default_factory=set)  # send tasks in flight
+    finishing: set = field(default_factory=set)  # sent/given-up rows being removed
     delivered: int = 0
     dropped_queue_full: int = 0
     dropped_below_severity: int = 0
@@ -234,6 +252,7 @@ def sanitize_channel(raw: dict | None) -> ChannelConfig | None:
         max_retries=_coerce_int(raw.get("max_retries"), DEFAULT_MAX_RETRIES, 0, 20),
         backoff_base=_coerce_float(raw.get("backoff_base"), DEFAULT_BACKOFF_BASE, 0.1, 30.0),
         backoff_cap=_coerce_float(raw.get("backoff_cap"), DEFAULT_BACKOFF_CAP, 1.0, 600.0),
+        concurrency=_coerce_int(raw.get("concurrency"), DEFAULT_CONCURRENCY, 1, MAX_CONCURRENCY),
         smtp_host=str(raw.get("smtp_host") or "").strip(),
         smtp_port=_coerce_int(raw.get("smtp_port"), 587, 1, 65535),
         smtp_use_tls=_coerce_bool(raw.get("smtp_use_tls"), True),
@@ -313,6 +332,7 @@ def channel_config_to_dict(cfg: ChannelConfig, *, redact_secrets: bool = True) -
         "max_retries": cfg.max_retries,
         "backoff_base": cfg.backoff_base,
         "backoff_cap": cfg.backoff_cap,
+        "concurrency": cfg.concurrency,
         "smtp_host": cfg.smtp_host,
         "smtp_port": cfg.smtp_port,
         "smtp_use_tls": cfg.smtp_use_tls,
@@ -435,11 +455,43 @@ def is_recovery(alert: dict) -> bool:
     return alert.get("event") == "resolved"
 
 
+def is_escalation(alert: dict) -> bool:
+    """Whether the event is an escalation notice (``db.escalate_alert``):
+    the alert it names was raised to a higher severity, carried as
+    ``severity`` (each channel's floor is checked against it) with the
+    one before as ``previous_severity``."""
+    return alert.get("event") == "escalated"
+
+
+def is_policy_step(alert: dict) -> bool:
+    """Whether the event is an escalation policy step's notice
+    (``netcontrol.escalation_policies``): the alert is still open and
+    unacknowledged; it carries ``policy_name``, ``step_number`` (from 1),
+    ``repeat`` (0 the first time through) and ``oncall_name``."""
+    return alert.get("event") == "policy_step"
+
+
+def policy_step_text(alert: dict) -> str:
+    """``step 2, repeat 1, on call: Alex`` for a policy step's notice, else ''."""
+    if not is_policy_step(alert):
+        return ""
+    parts = [f"step {alert.get('step_number') or 1}"]
+    if int(alert.get("repeat") or 0) > 0:
+        parts.append(f"repeat {alert.get('repeat')}")
+    if alert.get("oncall_name"):
+        parts.append(f"on call: {alert.get('oncall_name')}")
+    return ", ".join(parts)
+
+
 def alert_summary(alert: dict) -> str:
     """One-line human summary used as the notification title."""
     host = alert.get("hostname") or f"host {alert.get('host_id', '?')}"
     sev = "RESOLVED" if is_recovery(alert) else _severity_label(alert.get("severity", "warning")).upper()
     metric = alert.get("metric", "alert")
+    if is_escalation(alert):
+        sev = f"ESCALATED {sev}"
+    elif is_policy_step(alert):
+        sev = f"{sev}, UNACKNOWLEDGED {policy_step_text(alert).upper()}"
     return f"[Plexus][{sev}] {host}: {metric}"
 
 
@@ -489,7 +541,15 @@ def format_webhook(alert: dict) -> dict:
     """Generic webhook JSON body. Stable, source-tagged shape."""
     return {
         "source": "plexus",
-        "event": "monitoring.alert.resolved" if is_recovery(alert) else "monitoring.alert",
+        "event": (
+            "monitoring.alert.resolved"
+            if is_recovery(alert)
+            else "monitoring.alert.escalated"
+            if is_escalation(alert)
+            else "monitoring.alert.policy_step"
+            if is_policy_step(alert)
+            else "monitoring.alert"
+        ),
         "alert_id": alert.get("alert_id"),
         "host_id": alert.get("host_id"),
         "hostname": alert.get("hostname", ""),
@@ -500,10 +560,21 @@ def format_webhook(alert: dict) -> dict:
         "value": alert.get("value"),
         "threshold": alert.get("threshold"),
         "rule_id": alert.get("rule_id"),
+        "previous_severity": alert.get("previous_severity", "") if is_escalation(alert) else "",
         "dedup_key": alert.get("dedup_key", ""),
         "subject_kind": alert.get("subject_kind", ""),
         "subject_ref": alert.get("subject_ref", ""),
         "timestamp": alert.get("timestamp", ""),
+        **(
+            {
+                "policy_name": alert.get("policy_name", ""),
+                "step_number": alert.get("step_number"),
+                "repeat": alert.get("repeat", 0),
+                "oncall_name": alert.get("oncall_name", ""),
+            }
+            if is_policy_step(alert)
+            else {}
+        ),
     }
 
 
@@ -514,6 +585,13 @@ def alert_facts(alert: dict) -> list[tuple[str, str]]:
     facts = [("Host", str(host)), ("Severity", sev.upper()), ("Metric", str(alert.get("metric", "")))]
     if is_recovery(alert):
         facts.append(("State", "Resolved"))
+    elif is_escalation(alert):
+        before = str(alert.get("previous_severity") or "").lower()
+        facts.append(("State", f"Escalated from {before}" if before else "Escalated"))
+    elif is_policy_step(alert):
+        facts.append(
+            ("State", f"Unacknowledged ({alert.get('policy_name') or 'escalation policy'}, {policy_step_text(alert)})")
+        )
     if alert.get("value") is not None:
         facts.append(("Value", str(alert.get("value"))))
     if alert.get("threshold") is not None:
@@ -547,6 +625,17 @@ def format_teams(alert: dict) -> dict:
     }
 
 
+def _escalated_note(alert: dict) -> str:
+    """`` (escalated from warning)`` for an escalation notice, `` (unacknowledged:
+    step 2 of Network on call)`` for a policy step's, else nothing."""
+    if is_policy_step(alert):
+        return f" (unacknowledged: {policy_step_text(alert)} of {alert.get('policy_name') or 'its escalation policy'})"
+    if not is_escalation(alert):
+        return ""
+    before = str(alert.get("previous_severity") or "").lower()
+    return f" (escalated from {before})" if before else " (escalated)"
+
+
 def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     """Build the MIME message for an email channel."""
     msg = EmailMessage()
@@ -559,7 +648,7 @@ def build_email(alert: dict, cfg: ChannelConfig) -> EmailMessage:
     # An alert of no inventory host (a vendor site, a floor-plan site) has no id.
     host_id = f" (id {alert['host_id']})" if alert.get("host_id") is not None else ""
     lines = [
-        f"Severity:  {sev}" + (" (resolved)" if is_recovery(alert) else ""),
+        f"Severity:  {sev}" + (" (resolved)" if is_recovery(alert) else _escalated_note(alert)),
         f"Host:      {host}{host_id}",
         f"Metric:    {alert.get('metric', '')}",
         f"Type:      {alert.get('alert_type', '')}",
@@ -737,70 +826,207 @@ def _utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# How long a claimed notice is held: longer than one send can take (the HTTP
+# and SMTP timeouts), so a live sender never loses a row it is sending. A
+# row a dead process held is sent by another once this runs out.
+_CLAIM_LEASE_SECONDS = 300.0
+# How often an idle sender looks at the outbox anyway: rows another process
+# stored, a lease that ran out.
+_IDLE_LOOK_SECONDS = 5.0
+# This process, as the holder of the rows it claims.
+_OWNER = f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:8]}"
+
+DROP_QUEUE_FULL = "the channel's queue was full"
+DROP_CHANNEL_REMOVED = "the channel was removed"
+
+
+def _db():
+    # Imported here: the database facade imports the alert hooks' owners.
+    from routes import database as db
+
+    return db
+
+
+def _severity_rank(severity: Any) -> int:
+    """Outbox order: critical 2, warning 1, info 0."""
+    return _SEVERITY_ORDER.get(_severity_label(severity), 1)
+
+
+def _payload(row: dict) -> dict:
+    try:
+        alert = json.loads(row.get("payload") or "{}")
+    except TypeError, ValueError:
+        return {}
+    return alert if isinstance(alert, dict) else {}
+
+
 async def _channel_loop(rt: ChannelRuntime) -> None:
-    """One asyncio task per channel. Pulls alerts from the queue, formats,
-    sends, and retries with exponential backoff bounded by max_retries."""
+    """One asyncio task per channel. Claims the channel's due notices from
+    the stored outbox, highest severity first, and sends up to
+    ``concurrency`` of them at once (``_send_one``). Stopped (a restart, a
+    channel edit), it ends its sends and frees the rows it held."""
     cfg = rt.config
-    LOGGER.info("notify channel %s: started (type=%s, floor=%s)", cfg.id, cfg.type, cfg.severity_floor)
+    LOGGER.info(
+        "notify channel %s: started (type=%s, floor=%s, concurrency=%d)",
+        cfg.id,
+        cfg.type,
+        cfg.severity_floor,
+        cfg.concurrency,
+    )
+    db = _db()
     try:
         while True:
-            alert = await rt.queue.get()
-            try:
-                attempt = 0
-                while True:
-                    try:
-                        await deliver(cfg, alert)
-                        rt.delivered += 1
-                        rt.last_delivery_at = _utc_now_iso()
-                        await _record_delivery(cfg, alert, ok=True, attempts=attempt + 1)
-                        break
-                    except Exception as exc:
-                        attempt += 1
-                        rt.delivery_failures += 1
-                        rt.last_error = _error_text(cfg, exc)
-                        rt.last_failure_at = _utc_now_iso()
-                        if attempt > cfg.max_retries:
-                            LOGGER.warning(
-                                "notify channel %s: giving up on alert id=%s after %d attempts: %s",
-                                cfg.id,
-                                alert.get("alert_id"),
-                                attempt,
-                                rt.last_error,
-                            )
-                            await _record_delivery(cfg, alert, ok=False, attempts=attempt, error=rt.last_error)
-                            break
-                        delay = min(cfg.backoff_cap, cfg.backoff_base * (2 ** (attempt - 1)))
-                        await asyncio.sleep(delay)
-            finally:
-                rt.queue.task_done()
+            rt.wake.clear()
+            free = cfg.concurrency - sum(1 for t in rt.sending if not t.done())
+            if free > 0:
+                try:
+                    rows = await db.claim_notification_outbox(cfg.id, free, _OWNER, _CLAIM_LEASE_SECONDS)
+                    for row in rows:
+                        task = asyncio.create_task(_send_one(rt, row))
+                        rt.sending.add(task)
+                        task.add_done_callback(rt.sending.discard)
+                    rt.queue_depth = await db.count_notification_outbox(cfg.id)
+                except Exception as exc:  # noqa: BLE001 - the next pass tries again
+                    LOGGER.warning("notify channel %s: outbox not read: %s", cfg.id, type(exc).__name__)
+            await _wait_for_work(rt)
     except asyncio.CancelledError:
         LOGGER.info("notify channel %s: stopping", cfg.id)
+        await _stop_sending(rt)
         raise
 
 
-async def _record_delivery(cfg: ChannelConfig, alert: dict, *, ok: bool, attempts: int, error: str = "") -> None:
+async def _wait_for_work(rt: ChannelRuntime) -> None:
+    """Until a notice is stored or a retry comes due (``rt.wake``), a send
+    ends (a free slot, maybe more rows) or ``_IDLE_LOOK_SECONDS`` pass."""
+    waiter = asyncio.create_task(rt.wake.wait())
+    try:
+        await asyncio.wait({waiter, *rt.sending}, timeout=_IDLE_LOOK_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiter.cancel()
+
+
+async def _stop_sending(rt: ChannelRuntime) -> None:
+    """End the channel's sends, let a sent row's removal finish, then free
+    every row this process still holds for the channel: the next sender
+    (this process after an edit, another after a restart) sends each once."""
+    sending = list(rt.sending)
+    for task in sending:
+        task.cancel()
+    await asyncio.gather(*sending, return_exceptions=True)
+    await asyncio.gather(*list(rt.finishing), return_exceptions=True)
+    try:
+        await _db().release_notification_outbox(_OWNER, rt.config.id)
+    except Exception as exc:  # noqa: BLE001 - the lease frees them later
+        LOGGER.warning("notify channel %s: claims not freed: %s", rt.config.id, type(exc).__name__)
+
+
+async def _send_one(rt: ChannelRuntime, row: dict) -> None:
+    """Send one claimed notice. Sent, or failed for the last time: the row
+    is removed and the notice kept on the alert's timeline. Failed with
+    retries left: the row is freed until its backoff has passed, so the
+    channel's other notices go meanwhile."""
+    cfg = rt.config
+    row_id = int(row["id"])
+    alert = _payload(row)
+    attempt = int(row.get("attempts") or 0) + 1
+    if not alert:
+        await _finish(rt, row_id, None)
+        return
+    try:
+        await deliver(cfg, alert)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        rt.delivery_failures += 1
+        rt.last_error = _error_text(cfg, exc)
+        rt.last_failure_at = _utc_now_iso()
+        if attempt > cfg.max_retries:
+            LOGGER.warning(
+                "notify channel %s: giving up on alert id=%s after %d attempts: %s",
+                cfg.id,
+                alert.get("alert_id"),
+                attempt,
+                rt.last_error,
+            )
+            await _finish(rt, row_id, (alert, False, attempt, rt.last_error))
+            return
+        delay = min(cfg.backoff_cap, cfg.backoff_base * (2 ** (attempt - 1)))
+        try:
+            await _db().retry_notification_outbox(row_id, attempt, delay, rt.last_error)
+        except Exception as db_exc:  # noqa: BLE001 - the lease frees the row later
+            LOGGER.warning("notify channel %s: retry not stored: %s", cfg.id, type(db_exc).__name__)
+        # A little after the row is due: the database clock decides.
+        asyncio.get_running_loop().call_later(delay + 0.05, rt.wake.set)
+        return
+    rt.delivered += 1
+    rt.last_delivery_at = _utc_now_iso()
+    await _finish(rt, row_id, (alert, True, attempt, ""))
+
+
+async def _finish(rt: ChannelRuntime, row_id: int, notice: tuple[dict, bool, int, str] | None) -> None:
+    """Remove a sent or given-up row and keep the notice (``alert``, ``ok``,
+    ``attempts``, ``error``) on its alert's timeline. Shielded: a stop that
+    arrives now must not leave a sent row to be sent again."""
+
+    async def _now() -> None:
+        try:
+            await _db().delete_notification_outbox(row_id)
+        except Exception as exc:  # noqa: BLE001 - logged; the lease frees it
+            LOGGER.warning("notify channel %s: sent notice not removed: %s", rt.config.id, type(exc).__name__)
+        if notice is not None:
+            alert, ok, attempts, error = notice
+            await _record_delivery(_channel_ref(rt.config), alert, ok=ok, attempts=attempts, error=error)
+
+    task = asyncio.ensure_future(_now())
+    rt.finishing.add(task)
+    task.add_done_callback(rt.finishing.discard)
+    await asyncio.shield(task)
+
+
+def _channel_ref(cfg: ChannelConfig) -> tuple[str, str, str]:
+    return (cfg.id, cfg.name, cfg.type)
+
+
+async def _record_delivery(
+    channel: tuple[str, str, str], alert: dict, *, ok: bool, attempts: int, error: str = ""
+) -> None:
     """Keep the notice on its alert's timeline (``monitoring_alert_notifications``):
     only a stored monitoring alert (a whole-number ``alert_id``) has one.
-    Never raises: a failed write must not stop the channel."""
+    ``channel`` is its id, name and type. A dropped notice has no
+    ``attempts`` (0). Never raises: a failed write must not stop the channel."""
     alert_id = alert.get("alert_id")
     if not isinstance(alert_id, int) or isinstance(alert_id, bool):
         return
+    channel_id, channel_name, channel_type = channel
     try:
-        # Imported here: the database facade imports the alert hooks' owners.
-        from routes import database as db
-
-        await db.record_alert_notification(
+        await _db().record_alert_notification(
             alert_id,
-            channel_id=cfg.id,
-            channel_name=cfg.name,
-            channel_type=cfg.type,
-            event="resolved" if alert.get("event") == "resolved" else "raised",
+            channel_id=channel_id,
+            channel_name=channel_name,
+            channel_type=channel_type,
+            event=str(alert.get("event"))
+            if alert.get("event") in ("resolved", "escalated", "policy_step")
+            else "raised",
             ok=ok,
             attempts=attempts,
             error=error,
         )
     except Exception as exc:  # noqa: BLE001 - best effort, like delivery
-        LOGGER.warning("notify channel %s: notice not recorded: %s", cfg.id, type(exc).__name__)
+        LOGGER.warning("notify channel %s: notice not recorded: %s", channel_id, type(exc).__name__)
+
+
+async def _record_drops(rows: list[dict], reason: str, known: dict[str, ChannelConfig] | None = None) -> None:
+    """Count and keep on each alert's timeline the outbox rows dropped
+    (``reason``): a full queue, a removed channel. Never raises."""
+    for row in rows:
+        cid = str(row.get("channel_id") or "")
+        rt = _channels.get(cid)
+        cfg = (known or {}).get(cid) or (rt.config if rt is not None else None)
+        if rt is not None and reason == DROP_QUEUE_FULL:
+            rt.dropped_queue_full += 1
+        LOGGER.warning("notify channel %s: notice dropped: %s", cid, reason)
+        ref = _channel_ref(cfg) if cfg is not None else (cid, cid, "")
+        await _record_delivery(ref, _payload(row), ok=False, attempts=0, error=f"Dropped: {reason}")
 
 
 def _passes_floor(rt: ChannelRuntime, severity: str) -> bool:
@@ -808,28 +1034,13 @@ def _passes_floor(rt: ChannelRuntime, severity: str) -> bool:
     return _SEVERITY_ORDER.get(sev, 1) >= _SEVERITY_ORDER.get(rt.config.severity_floor, 1)
 
 
-def _enqueue_one(rt: ChannelRuntime, alert: dict) -> None:
-    """Enqueue with drop-oldest backpressure policy. Never raises."""
-    try:
-        rt.queue.put_nowait(alert)
-    except asyncio.QueueFull:
-        try:
-            rt.queue.get_nowait()
-            rt.queue.task_done()
-            rt.dropped_queue_full += 1
-        except asyncio.QueueEmpty as exc:
-            LOGGER.warning("notify channel %s: queue full, drop-oldest raced empty: %s", rt.config.id, exc)
-        try:
-            rt.queue.put_nowait(alert)
-        except asyncio.QueueFull:
-            rt.dropped_queue_full += 1
-
-
 async def on_alert_created(alert: dict) -> None:
     """Hook target registered with ``db.set_alert_created_hook``.
 
     Resolves the set of target channels for this alert, applies the per-channel
-    severity floor, and enqueues. Never raises - alert inserts must not break.
+    severity floor, and stores one outbox row per channel (a full channel
+    drops its lowest-severity oldest notice, kept on that alert's timeline).
+    Never raises - alert inserts must not break.
 
     Channel resolution:
       - ``alert["channel_ids"]`` (the rule's assignment, if any) wins.
@@ -852,22 +1063,33 @@ async def on_alert_created(alert: dict) -> None:
                 if rt is not None:
                     runtimes.append(rt)
         severity = alert.get("severity", "warning")
+        chosen: list[ChannelRuntime] = []
         for rt in runtimes:
             if not rt.config.enabled:
                 continue
             if not _passes_floor(rt, severity):
                 rt.dropped_below_severity += 1
                 continue
-            _enqueue_one(rt, alert)
+            chosen.append(rt)
+        if not chosen:
+            return
+        rank = _severity_rank(severity)
+        dropped = await _db().add_notification_outbox(
+            [(rt.config.id, rank, rt.config.queue_size) for rt in chosen], json.dumps(alert, default=str)
+        )
+        for rt in chosen:
+            rt.wake.set()
+        await _record_drops(dropped, DROP_QUEUE_FULL)
     except Exception as exc:  # pragma: no cover - defensive
         LOGGER.warning("notify: on_alert_created failed: %s", type(exc).__name__)
 
 
 async def on_alert_resolved(alert: dict) -> None:
     """Hook target registered with ``db.set_alert_resolved_hook``: the
-    recovery notice of an alert with a subject (a probe, a path test, a
-    vendor feed entry) that its source resolved. Goes where the alert went
-    (``on_alert_created``'s channels and severity floor), marked
+    recovery notice of an alert its source resolved (a host's, or one
+    about a probe, path test, vendor feed entry, service or integration
+    entity). Goes where the alert went (the owning rule's ``channel_ids``,
+    else the default channels; ``on_alert_created``'s severity floor), marked
     ``event: resolved``: the formatters title it RESOLVED, PagerDuty
     resolves the incident of its dedup key. Never raises."""
     await on_alert_created({**alert, "event": "resolved"})
@@ -876,10 +1098,12 @@ async def on_alert_resolved(alert: dict) -> None:
 def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:
     """Field-by-field compare to decide whether to recreate the channel task."""
     for fname in (
+        "name",
         "enabled",
         "type",
         "severity_floor",
         "queue_size",
+        "concurrency",
         "max_retries",
         "backoff_base",
         "backoff_cap",
@@ -898,6 +1122,8 @@ def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:
         "verify_tls",
         "teams_webhook_url",
         "chat_channel",
+        "relay_url",
+        "relay_token",
     ):
         if getattr(old, fname) != getattr(new, fname):
             return True
@@ -907,8 +1133,10 @@ def _config_changed(old: ChannelConfig, new: ChannelConfig) -> bool:
 async def apply_channels(configs: list[ChannelConfig], default_channel_ids: list[str] | None = None) -> None:
     """Reconcile the running channel set against a new desired config list.
 
-    New channels get a queue + task; removed/changed channels are cancelled
-    (changed ones are recreated). The default-channel-id list is updated too.
+    New channels get a sender task; removed/changed channels are stopped
+    (changed ones are recreated). A changed channel keeps its stored
+    notices; a removed channel's are dropped and kept on their alerts'
+    timelines. The default-channel-id list is updated too.
     """
     global _default_channel_ids
     async with _runtime_lock:
@@ -918,8 +1146,11 @@ async def apply_channels(configs: list[ChannelConfig], default_channel_ids: list
         to_remove = [
             cid for cid, rt in _channels.items() if cid not in desired or _config_changed(rt.config, desired[cid])
         ]
+        removed: dict[str, ChannelConfig] = {}
         for cid in to_remove:
             rt = _channels.pop(cid)
+            if cid not in desired:
+                removed[cid] = rt.config
             if rt.task and not rt.task.done():
                 rt.task.cancel()
                 try:
@@ -929,9 +1160,15 @@ async def apply_channels(configs: list[ChannelConfig], default_channel_ids: list
         for cid, cfg in desired.items():
             if cid in _channels:
                 continue
-            rt = ChannelRuntime(config=cfg, queue=asyncio.Queue(maxsize=cfg.queue_size))
+            rt = ChannelRuntime(config=cfg)
             rt.task = asyncio.create_task(_channel_loop(rt))
             _channels[cid] = rt
+    try:
+        dropped = await _db().drop_notification_outbox_channels(desired)
+    except Exception as exc:  # noqa: BLE001 - the next apply tries again
+        LOGGER.warning("notify: removed channels' notices not dropped: %s", type(exc).__name__)
+        return
+    await _record_drops(dropped, DROP_CHANNEL_REMOVED, removed)
 
 
 async def start_dispatcher(configs: list[ChannelConfig], default_channel_ids: list[str] | None = None) -> None:
@@ -942,7 +1179,8 @@ async def start_dispatcher(configs: list[ChannelConfig], default_channel_ids: li
 
 
 async def stop_dispatcher() -> None:
-    """Cancel every channel task. Used by lifespan shutdown and tests."""
+    """Cancel every channel task (each frees the rows it held). Used by
+    lifespan shutdown and tests."""
     global _started
     async with _runtime_lock:
         runtimes = list(_channels.values())
@@ -958,7 +1196,9 @@ async def stop_dispatcher() -> None:
 
 
 def get_stats() -> list[dict]:
-    """Snapshot of per-channel runtime stats for the admin API."""
+    """Snapshot of per-channel runtime stats for the admin API.
+    ``queue_depth`` is the stored notices waiting as of the channel's last
+    look at the outbox; ``sending`` the sends in flight now."""
     out = []
     for rt in _channels.values():
         out.append(
@@ -967,8 +1207,10 @@ def get_stats() -> list[dict]:
                 "name": rt.config.name,
                 "enabled": rt.config.enabled,
                 "type": rt.config.type,
-                "queue_depth": rt.queue.qsize(),
+                "queue_depth": rt.queue_depth,
                 "queue_size": rt.config.queue_size,
+                "concurrency": rt.config.concurrency,
+                "sending": sum(1 for t in rt.sending if not t.done()),
                 "delivered": rt.delivered,
                 "delivery_failures": rt.delivery_failures,
                 "dropped_queue_full": rt.dropped_queue_full,

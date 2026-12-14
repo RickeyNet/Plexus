@@ -48,6 +48,7 @@ from netcontrol import (
     ldap_recheck,
     listener_sources,
     password_hashing,
+    poller_health,
     syslog_tls,
 )
 from netcontrol.account_rules import API_TOKEN_USER
@@ -57,7 +58,7 @@ from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_poo
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
-from netcontrol.ipam_snapshots import ipam_snapshot_loop
+from netcontrol.ipam_snapshots import LOOP_NAME as ipam_snapshot_loop_name, ipam_snapshot_loop
 from netcontrol.key_widening import key_widening_loop
 from netcontrol.mcp.server import build_mcp_app
 from netcontrol.monitored_hosts import apply_to_dashboard as apply_monitoring_modes
@@ -205,6 +206,10 @@ from netcontrol.routes.dhcp import router as dhcp_router, sync_dhcp_server
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
+from netcontrol.routes.escalation_policies import (
+    admin_router as escalation_policies_admin_router,
+    router as escalation_policies_router,
+)
 from netcontrol.routes.export_templates import (
     admin_router as export_templates_admin_router,
     router as export_templates_router,
@@ -313,12 +318,17 @@ from netcontrol.routes.metrics_engine import (
     stop_receivers,
 )
 from netcontrol.routes.monitoring import (
+    LOOP_BASELINE,
+    LOOP_ESCALATION,
+    LOOP_RETENTION,
+    LOOP_SLA,
     _alert_escalation_loop,
     _baseline_computation_loop,
     _check_threshold,
     _evaluate_alerts_for_poll,
     _metric_value_from_poll,
     _monitoring_poll_loop,
+    _monitoring_retention_loop,
     _poll_host_monitoring,
     _run_alert_escalation,
     _run_monitoring_poll_once,
@@ -1540,8 +1550,12 @@ async def _ipam_sync_loop() -> None:
         lambda: max(state.IPAM_SYNC_MIN_INTERVAL, int(state.IPAM_SYNC_CONFIG.get("interval_seconds", 1800))),
         lambda: bool(state.IPAM_SYNC_CONFIG.get("enabled")),
         lambda: _ipam_sync_pass(),
-        name="IPAM sync",
+        name=_IPAM_SYNC_LOOP_NAME,
     )
+
+
+# The IPAM sync loop's heartbeat name (System health, ``poller_health``).
+_IPAM_SYNC_LOOP_NAME = "IPAM sync"
 
 
 async def _ipam_sync_pass() -> None:
@@ -2059,6 +2073,7 @@ async def lifespan(app: FastAPI):
             _config_backup_loop,
             _compliance_check_loop,
             _monitoring_poll_loop,
+            _monitoring_retention_loop,
             path_test_loop,
             probe_scheduler_loop,
             certificate_scan_loop,
@@ -2068,6 +2083,7 @@ async def lifespan(app: FastAPI):
             _alert_escalation_loop,
             _baseline_computation_loop,
             _sla_rollup_loop,
+            poller_health.poller_watchdog_loop,
             _downsampling_loop,
             _rate_limit_cleanup_loop,
             _report_scheduler_loop,
@@ -2101,6 +2117,24 @@ async def lifespan(app: FastAPI):
     ]
     for task in background_tasks:
         task.add_done_callback(_on_background_loop_done)
+    # Settings > System > System health lists them: running, or died and why,
+    # each with the heartbeat its loop reports its passes under.
+    poller_health.register_tasks(
+        background_tasks,
+        reports_as={
+            loop.__name__: heartbeat
+            for loop, heartbeat in (
+                (_monitoring_poll_loop, poller_health.LOOP_POLL),
+                (poller_health.poller_watchdog_loop, poller_health.LOOP_WATCHDOG),
+                (_monitoring_retention_loop, LOOP_RETENTION),
+                (_baseline_computation_loop, LOOP_BASELINE),
+                (_alert_escalation_loop, LOOP_ESCALATION),
+                (_sla_rollup_loop, LOOP_SLA),
+                (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
+                (ipam_snapshot_loop, ipam_snapshot_loop_name),
+            )
+        },
+    )
 
     # SIEM forwarder: start the per-sink dispatcher tasks and register the
     # hook that fans audit events out to them. Done before the rest of the
@@ -3169,6 +3203,14 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(path_tests_admin_router, dependencies=[Depends(require_admin)])
+# Escalation policies and on-call rotations (docs/alert-notification-channels.md):
+# reads follow monitoring access (a rule's policy picker); changes are admin
+# only, as the notification channels they name are.
+app.include_router(
+    escalation_policies_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(escalation_policies_admin_router, dependencies=[Depends(require_admin)])
 # QoS class statistics (docs/monitoring.md#qos-policy-monitoring): reads only,
 # following monitoring access and the host's object scope.
 app.include_router(

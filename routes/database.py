@@ -38,6 +38,9 @@ Tables:
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
     monitoring_alert_notifications - each notice an alert's channels were sent (migration 0192)
     notification_outbox    - notices waiting for their notification channel, claimed by row (migration 0197)
+    escalation_policies    - steps of channels and on-call rotations notified while an alert stays open (migration 0204)
+    oncall_rotations       - members taking turns on call, named by an escalation policy step (migration 0204)
+    alert_escalation_steps - each escalation policy step an alert reached: its timeline (migration 0204)
     host_vendor_status     - newest vendor-specific poll state per host, e.g. an APC UPS (migration 0114)
     route_snapshots        - route table captures for churn detection
     route_changes          - per-prefix route table changes between two reads, with route_watches (migration 0169)
@@ -1013,6 +1016,60 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
 CREATE INDEX IF NOT EXISTS idx_notification_outbox_channel
     ON notification_outbox (channel_id, severity_rank DESC, id);
 
+-- On-call rotations (migration 0204, netcontrol/escalation_policies.py):
+-- members (JSON [{name, channel_id}]) take turns of shift_hours from
+-- starts_at; an escalation policy step can name one.
+CREATE TABLE IF NOT EXISTS oncall_rotations (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    members         TEXT    NOT NULL DEFAULT '[]',
+    shift_hours     INTEGER NOT NULL DEFAULT 168,
+    starts_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Escalation policies (migration 0204): steps (JSON [{after_minutes,
+-- channel_ids, rotation_id}]) notified while an alert stays open and
+-- unacknowledged, the whole chain repeated repeat_count times
+-- repeat_after_minutes after its last step. A rule names one
+-- (alert_rules.escalation_policy_id); is_default covers every other alert.
+CREATE TABLE IF NOT EXISTS escalation_policies (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    description     TEXT    NOT NULL DEFAULT '',
+    steps           TEXT    NOT NULL DEFAULT '[]',
+    repeat_after_minutes INTEGER NOT NULL DEFAULT 0,
+    repeat_count    INTEGER NOT NULL DEFAULT 0,
+    is_default      INTEGER NOT NULL DEFAULT 0,
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Each escalation policy step an alert reached (migration 0204): the
+-- alert's timeline and where its policy goes on from. One row per alert,
+-- repeat (cycle) and step. Removed with its alert.
+CREATE TABLE IF NOT EXISTS alert_escalation_steps (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    alert_id        BIGINT  NOT NULL REFERENCES monitoring_alerts(id) ON DELETE CASCADE,
+    policy_id       INTEGER,
+    policy_name     TEXT    NOT NULL DEFAULT '',
+    cycle           INTEGER NOT NULL DEFAULT 0,
+    step            INTEGER NOT NULL DEFAULT 0,
+    cycle_started_at TEXT   NOT NULL DEFAULT '',
+    channel_ids     TEXT    NOT NULL DEFAULT '[]',
+    rotation_name   TEXT    NOT NULL DEFAULT '',
+    oncall_name     TEXT    NOT NULL DEFAULT '',
+    note            TEXT    NOT NULL DEFAULT '',
+    fired_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_alert_escalation_steps_alert
+    ON alert_escalation_steps (alert_id, cycle, step);
+
 CREATE TABLE IF NOT EXISTS route_snapshots (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
     host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
@@ -1101,6 +1158,9 @@ CREATE TABLE IF NOT EXISTS alert_rules (
     schedule_start  TEXT    NOT NULL DEFAULT '',
     schedule_end    TEXT    NOT NULL DEFAULT '',
     schedule_time_zone TEXT NOT NULL DEFAULT '',
+    -- 0204: the escalation policy its alerts follow (NULL: the default
+    -- policy, if any; netcontrol/escalation_policies.py).
+    escalation_policy_id INTEGER DEFAULT NULL,
     created_by      TEXT    NOT NULL DEFAULT '',
     created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at      TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -4266,6 +4326,7 @@ from routes.db.dcim_cables import *  # noqa: E402,F403
 from routes.db.device_model import *  # noqa: E402,F403
 from routes.db.dhcp_pools import *  # noqa: E402,F403
 from routes.db.dynamic_groups import *  # noqa: E402,F403
+from routes.db.escalation_policies import *  # noqa: E402,F403
 from routes.db.export_templates import *  # noqa: E402,F403
 from routes.db.flows import *  # noqa: E402,F403
 from routes.db.geo_aps import *  # noqa: E402,F403

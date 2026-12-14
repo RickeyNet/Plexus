@@ -136,16 +136,119 @@ the optional, separate command path.
   churn — use the **default** channel set.
 - Each channel has a **severity floor**; alerts below it are dropped for that
   channel.
-- Delivery is best-effort with a bounded per-channel queue (drop-oldest on
-  overflow) and exponential-backoff retry, so a wedged endpoint never blocks
-  alert creation. Repeated occurrences of the same alert are de-duplicated and
-  do **not** re-notify.
-- **Recovery notices.** When the source resolves an alert of a synthetic
-  probe, a path test or a vendor alert feed entry (Meraki, Cato, AWS,
-  Azure), whether it has an inventory host or not, the channels that got it
-  are sent a recovery notice: the same alert with `event: resolved`. Its
-  title reads `[Plexus][RESOLVED] <name>: <metric>`; the webhook body's
-  `event` is `monitoring.alert.resolved` (it also carries `subject_kind` and
+- Repeated occurrences of the same alert are de-duplicated and do **not**
+  re-notify.
+
+- **Escalation notices.** When an alert is escalated (the escalation
+  timeout in **Settings > Monitoring** or a rule's **Escalate After**, an SLA
+  warning that turns into a breach, an IPAM subnet fill warning that reaches
+  critical), its channels (the rule's, else the defaults) are sent one
+  escalation notice: the same alert with `event: escalated`, the new
+  `severity` and the one before as `previous_severity`. Each channel's
+  severity floor is checked against the new severity, so a channel with a
+  floor of critical that skipped the warning hears the escalation. Its title
+  reads `[Plexus][ESCALATED CRITICAL] <name>: <metric>`; the webhook body's
+  `event` is `monitoring.alert.escalated`; cards and email say "Escalated
+  from warning"; PagerDuty gets a `trigger` with the alert's dedup key. The
+  notice is listed on the alert's timeline (**Escalation notice sent on**
+  the channel). An alert is escalated, and notified, once.
+- **Recovery notices.** When the source of an alert resolves it (the
+  condition cleared: a device answers again, a threshold is back under, a
+  syslog or trap clear message came, an event was not seen again, a probe,
+  path test, service or SLA target recovered, a vendor feed entry or Cato
+  check finding cleared), the channels that got it are sent a recovery
+  notice: the same alert with `event: resolved`, named as the alert was
+  (its device, else what it is about) and sent to the alert rule's channels
+  when a rule raised it, else to the defaults. Its title reads
+  `[Plexus][RESOLVED] <name>: <metric>`; the webhook body's `event` is
+  `monitoring.alert.resolved` (it also carries `subject_kind` and
   `subject_ref`); PagerDuty gets `event_action: resolve` with the alert's
-  dedup key, which closes its incident. Other alerts (the poll's thresholds,
-  syslog, traps) send no recovery notice.
+  dedup key, which closes its incident. A close that is not a recovery
+  sends none: an operator's acknowledgement, a mute, an alert rule deleted
+  or disabled, a device that is no longer polled, an integration entity
+  gone at its vendor, a service disabled or deleted, a host still down
+  behind a new root cause, or a certificate alert replaced by a worse tier.
+
+### Escalation policies
+
+An escalation policy says who else hears about an alert, and when, while
+nobody acknowledges it. Set policies and on-call rotations up under
+**Settings > Notifications > Escalation policies** (admins); anyone who can
+edit alert rules can pick a rule's policy.
+
+- **Steps.** A policy has 1 to 10 steps. Each step is sent a number of
+  minutes after the alert was raised (0 to 10,080, each step later than the
+  one before) and names notification channels, an on-call rotation, or
+  both. Example: after 5 minutes the NOC mailbox, after 20 minutes whoever
+  is on call in *Network on call*, after 45 minutes the team lead's pager.
+- **Repeats.** **Repeat the steps** (0 to 10 times) goes through the whole
+  chain again, starting **Minutes after the last step** (1 to 10,080) after
+  the last step was sent. It stops once the repeats are used up.
+- **While open and unacknowledged only.** The steps stop as soon as the
+  alert is acknowledged or resolved. A step that came due while Plexus was
+  stopped is sent at the next check.
+- **Which alerts.** A rule's **Escalation policy** (**Monitoring → Rules**)
+  applies to its alerts; leave it on **Default** and the alert follows the
+  default policy (tick **Default policy** on one policy). Alerts not raised
+  by a rule follow the default policy too. With no default and no rule
+  policy, an alert is announced once, as before. A policy covers alerts
+  raised after it was created, so creating or making a default does not
+  page for every alert already open. Deleting a policy sends its rules back
+  to the default. Host-unreachable alerts (behind a host that is down)
+  follow no policy.
+- **On-call rotations.** A rotation is a list of members in turn order,
+  each with the notification channel that reaches them (an email channel
+  per person, a personal pager, a chat direct message), a **Shift length**
+  in hours and the **First handover** (UTC). Members take turns of one
+  shift each, round and round; before the first handover the first member
+  is on call. The table shows who is on call now and the next handover. A
+  step that names a rotation notifies the member on call when the step is
+  sent. A rotation a step names cannot be deleted.
+- **The notice.** A step's notice goes to the step's channels (and the
+  on-call member's), not to the rule's or the default channels; the raise
+  notice still goes to those. It is the alert with `event: policy_step`,
+  `policy_name`, `step_number` (from 1), `repeat` (0 the first time through)
+  and `oncall_name`. Its title reads
+  `[Plexus][CRITICAL, UNACKNOWLEDGED STEP 2, ON CALL: ALEX] <name>: <metric>`;
+  the webhook body's `event` is `monitoring.alert.policy_step`; cards and
+  email say "Unacknowledged" with the policy and step; PagerDuty gets a
+  `trigger` with the alert's dedup key. Each channel's severity floor
+  applies, as for any notice.
+- **On the alert's timeline.** Each step reached is listed on the alert page
+  (**Escalation policy Network, step 2 (repeat 1): on call Alex**), and each
+  of its notices as **Escalation step notice sent on** the channel. A step
+  whose rotation was removed or has no members is listed with the reason.
+- **Checked** with the severity escalation, every **Escalation check
+  interval** (Settings > Monitoring, default 60 seconds), by one Plexus
+  server when several share the database. Severity escalation (**Escalate
+  After**) is separate and still raises the severity once.
+- **API.** `GET /api/escalation-policies` (monitoring access) lists the
+  policies and the rotations with who is on call; `POST`/`PUT`/`DELETE
+  /api/escalation-policies[/{id}]` and `/api/oncall-rotations[/{id}]` are
+  admin only. A rule takes `escalation_policy_id` (null: the default).
+
+### Delivery
+
+- **Stored outbox.** Each notice waits for its channel in the database, so a
+  restart of Plexus or an edit of the channel loses none: the notices go out
+  when the channel runs again. A restart in the middle of a send sends that
+  notice again, once; a notice already sent is not repeated. When several
+  Plexus processes share the database, each notice is sent by one of them.
+  Alert creation only stores the notice, so a wedged endpoint never blocks it.
+- **Highest severity first.** A channel sends its waiting critical notices
+  before warnings, and warnings before info; equal ones go oldest first.
+- **Several sends at once.** A channel sends up to `concurrency` notices at a
+  time (API field, 1 to 16, default 4), so one endpoint that answers slowly
+  does not hold the others. The live stats show `sending` (in flight now)
+  and `queue_depth` (waiting, out of `queue_size`).
+- **Retries.** A failed send is tried again after an exponential backoff
+  (`backoff_base` doubled each time, at most `backoff_cap` seconds), up to
+  `max_retries` times. While it waits, the channel sends its other notices.
+  A notice given up on is listed on the alert's timeline (**Notice not
+  delivered on** the channel, with the attempts and the error).
+- **Drops.** A channel holds at most `queue_size` waiting notices (default
+  1,000). When a new one would pass it, the lowest-severity oldest notice is
+  dropped, so a burst of warnings never pushes out a critical one; a deleted
+  channel drops the notices it still held. Each drop is listed on the
+  alert's timeline (**Notice dropped on** the channel, with the reason) and
+  counted in the channel's **Dropped** stat.

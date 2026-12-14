@@ -61,6 +61,7 @@ __all__ = [
     "delete_old_monitoring_alerts",
     "record_alert_notification",
     "list_alert_notifications",
+    "send_alert_notice",
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
@@ -1596,8 +1597,11 @@ async def create_alert_rule(
     schedule_start: str = "",
     schedule_end: str = "",
     schedule_time_zone: str = "",
+    escalation_policy_id: int | None = None,
 ) -> int:
-    """``interface_scope`` / ``interface_match``: which interfaces a rule on
+    """``escalation_policy_id``: the escalation policy its alerts follow
+    (None: the default policy; ``netcontrol.escalation_policies``).
+    ``interface_scope`` / ``interface_match``: which interfaces a rule on
     a per-interface metric evaluates (``netcontrol.interface_rules``); ''
     for a whole-host metric. ``critical_value``, ``reset_value``,
     ``duration_minutes``, ``conditions`` (JSON text) and the schedule:
@@ -1613,9 +1617,9 @@ async def create_alert_rule(
                 critical_value, reset_value, duration_minutes,
                 conditions, site_id, tag_id, device_type,
                 schedule_days, schedule_start, schedule_end, schedule_time_zone,
-                created_by, created_at, updated_at)
+                escalation_policy_id, created_by, created_at, updated_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                       ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                        datetime('now'), datetime('now'))""",
             (
                 name,
@@ -1645,6 +1649,7 @@ async def create_alert_rule(
                 schedule_start,
                 schedule_end,
                 schedule_time_zone,
+                escalation_policy_id,
                 created_by,
             ),
         )
@@ -1779,6 +1784,7 @@ async def update_alert_rule(rule_id: int, **kwargs) -> None:
         "schedule_start",
         "schedule_end",
         "schedule_time_zone",
+        "escalation_policy_id",
     }
     updates = {k: v for k, v in kwargs.items() if k in allowed}
     if not updates:
@@ -2067,13 +2073,7 @@ async def escalate_alert(
     db = await _dbcore.get_db()
     try:
         cursor = await db.execute(
-            """SELECT a.severity, a.host_id, a.rule_id, a.alert_type, a.metric, a.message,
-                      a.value, a.threshold, a.dedup_key, a.subject_kind, a.subject_ref,
-                      a.subject_name, a.poll_id, h.hostname, r.channel_ids
-               FROM monitoring_alerts a
-               LEFT JOIN hosts h ON h.id = a.host_id
-               LEFT JOIN alert_rules r ON r.id = a.rule_id
-               WHERE a.id = ?""",
+            _NOTICE_SELECT,
             (int(alert_id),),
         )
         before = row_to_dict(await cursor.fetchone())
@@ -2104,33 +2104,85 @@ async def _notify_escalated(
 ) -> None:
     """Hand an escalated alert to the alert-created hook as an ``escalated``
     notice. Never raises: a notice must never break an escalation."""
-    if _alert_created_hook is None:
-        return
-    event = {
-        "event": "escalated",
+    event = _notice_from_row(alert_id, before)
+    event.update(
+        {
+            "event": "escalated",
+            "message": message if message is not None else before.get("message") or "",
+            "severity": new_severity,
+            "previous_severity": before.get("severity") or "",
+            "value": value if value is not None else before.get("value"),
+        }
+    )
+    await _fire_notice(alert_id, event)
+
+
+# An alert row as a notice is built from (``_notice_from_row``).
+_NOTICE_SELECT = """SELECT a.severity, a.host_id, a.rule_id, a.alert_type, a.metric, a.message,
+                      a.value, a.threshold, a.dedup_key, a.subject_kind, a.subject_ref,
+                      a.subject_name, a.poll_id, h.hostname, r.channel_ids
+               FROM monitoring_alerts a
+               LEFT JOIN hosts h ON h.id = a.host_id
+               LEFT JOIN alert_rules r ON r.id = a.rule_id
+               WHERE a.id = ?"""
+
+
+def _notice_from_row(alert_id: int, row: dict) -> dict:
+    """The notice of an alert (a ``_NOTICE_SELECT`` row) as the
+    notification channels take it; the caller sets ``event``."""
+    return {
         "alert_id": alert_id,
-        "host_id": before.get("host_id"),
-        "hostname": before.get("hostname") or before.get("subject_name") or "",
-        "subject_kind": before.get("subject_kind") or "",
-        "subject_ref": before.get("subject_ref") or "",
-        "subject_name": before.get("subject_name") or "",
-        "poll_id": before.get("poll_id"),
-        "rule_id": before.get("rule_id"),
-        "alert_type": before.get("alert_type") or "",
-        "metric": before.get("metric") or "",
-        "message": message if message is not None else before.get("message") or "",
-        "severity": new_severity,
-        "previous_severity": before.get("severity") or "",
-        "value": value if value is not None else before.get("value"),
-        "threshold": before.get("threshold"),
-        "dedup_key": before.get("dedup_key") or "",
-        "channel_ids": before.get("channel_ids") or "",
+        "host_id": row.get("host_id"),
+        "hostname": row.get("hostname") or row.get("subject_name") or "",
+        "subject_kind": row.get("subject_kind") or "",
+        "subject_ref": row.get("subject_ref") or "",
+        "subject_name": row.get("subject_name") or "",
+        "poll_id": row.get("poll_id"),
+        "rule_id": row.get("rule_id"),
+        "alert_type": row.get("alert_type") or "",
+        "metric": row.get("metric") or "",
+        "message": row.get("message") or "",
+        "severity": row.get("severity") or "warning",
+        "value": row.get("value"),
+        "threshold": row.get("threshold"),
+        "dedup_key": row.get("dedup_key") or "",
+        "channel_ids": row.get("channel_ids") or "",
         "timestamp": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
+
+
+async def _fire_notice(alert_id: int, event: dict) -> None:
+    """Hand a notice to the alert-created hook. Never raises."""
+    if _alert_created_hook is None:
+        return
     try:
         await _alert_created_hook(event)
-    except Exception as exc:  # noqa: BLE001 - a notice must never break an escalation
-        _LOGGER.warning("Escalation notice failed for alert %s: %s", alert_id, type(exc).__name__)
+    except Exception as exc:  # noqa: BLE001 - a notice must never break its caller
+        _LOGGER.warning("Notice failed for alert %s: %s", alert_id, type(exc).__name__)
+
+
+async def send_alert_notice(alert_id: int, channel_ids: list[str], extra: dict) -> bool:
+    """Send an alert's notice to ``channel_ids`` (not the rule's or the
+    default channels) with the fields of ``extra`` (its ``event`` among
+    them) through the alert-created hook; each channel's severity floor is
+    checked against the alert's severity. An escalation policy step
+    (``netcontrol.escalation_policies``). Returns whether the alert exists
+    and a channel was named. Never raises on the hook."""
+    if not channel_ids:
+        return False
+    db = await _dbcore.get_db(read_only=True)
+    try:
+        cursor = await db.execute(_NOTICE_SELECT, (int(alert_id),))
+        row = row_to_dict(await cursor.fetchone())
+    finally:
+        await db.close()
+    if not row:
+        return False
+    event = _notice_from_row(int(alert_id), row)
+    event.update(extra)
+    event["channel_ids"] = json.dumps([str(c) for c in channel_ids])
+    await _fire_notice(int(alert_id), event)
+    return True
 
 
 async def bulk_acknowledge_alerts(

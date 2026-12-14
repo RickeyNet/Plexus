@@ -47,6 +47,17 @@ vi.mock('@/api/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/settings')>()),
   useNotificationChannels: () => query({ channels: [] }),
 }));
+// Invented escalation policies (GET /api/escalation-policies).
+vi.mock('@/api/escalation', () => ({
+  useEscalationPolicies: () =>
+    query({
+      policies: [
+        { id: 1, name: 'Network', is_default: true, enabled: true, steps: [] },
+        { id: 2, name: 'Core paging', is_default: false, enabled: true, steps: [] },
+      ],
+      rotations: [],
+    }),
+}));
 vi.mock('@/api/floorPlan', () => ({ useGeoSites: () => query([{ id: 7, name: 'Site Alpha' }]) }));
 vi.mock('@/api/customData', () => ({ useTags: () => query([{ id: 3, name: 'core' }]) }));
 vi.mock('@/api/monitoring', async (importOriginal) => ({
@@ -397,5 +408,33 @@ describe('RulesTab compound conditions, scope and schedule', () => {
     expect(html).toContain('cpu &gt;= 80 OR (memory &gt;= 90 AND route_count &lt; 5)');
     expect(html).toContain('Site: Site Alpha · Tag: core');
     expect(html).toContain('Active Mon–Fri 08:00–18:00 UTC');
+  });
+});
+
+describe('RulesTab escalation policy', () => {
+  beforeEach(() => {
+    state.modalChildren = null;
+    state.create.mockReset();
+    state.update.mockReset();
+  });
+
+  const deviceRule = (over: Partial<AlertRule>) =>
+    rule({ metric: 'cpu', operator: '>=', value: 80, interface_scope: '', interface_match: '', ...over });
+
+  it('offers the default and each policy', () => {
+    const html = renderForm(null);
+    expect(html).toContain('Escalation policy');
+    expect(html).toContain('<option value="" selected="">Default (Network)</option>');
+    expect(html).toContain('<option value="2">Core paging</option>');
+  });
+
+  it('sends the policy of an edited rule, and null for the default', () => {
+    renderForm(deviceRule({ escalation_policy_id: 2 }));
+    submit();
+    expect(state.update.mock.calls[0][0]).toMatchObject({ data: { escalation_policy_id: 2 } });
+    state.update.mockReset();
+    renderForm(deviceRule({ escalation_policy_id: null }));
+    submit();
+    expect(state.update.mock.calls[0][0]).toMatchObject({ data: { escalation_policy_id: null } });
   });
 });

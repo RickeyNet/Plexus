@@ -358,6 +358,7 @@ Frontend tests (vitest), next to their sources. Backend tests (`tests/`, pytest)
 - `UpdateProgressPanel.test.tsx`
 - `UserModals.test.tsx`
 - `aiAccess.test.ts`
+- `escalationPolicies.test.ts`
 - `eventReceivers.test.ts`
 - `gitSources.test.ts`
 - `ldapSettings.test.tsx`

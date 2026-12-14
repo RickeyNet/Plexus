@@ -91,6 +91,8 @@ describe('alertTimeline', () => {
       [
         notice({}),
         notice({ channel_id: 'c2', channel_name: 'On-call', channel_type: 'pagerduty', ok: 0, attempts: 4, error: 'HTTP 503' }),
+        notice({ event: 'escalated', sent_at: '2026-01-02 03:20:00' }),
+        notice({ event: 'escalated', channel_name: 'On-call', channel_type: 'pagerduty', ok: 0, error: 'HTTP 503', sent_at: '2026-01-02 03:20:00' }),
         notice({ event: 'resolved', sent_at: '2026-01-02 04:00:01' }),
       ],
     );
@@ -98,9 +100,53 @@ describe('alertTimeline', () => {
       ['raised', 'Raised (critical)'],
       ['notified', 'Notified on NOC email (email)'],
       ['notify_failed', 'Notice not delivered on On-call (pagerduty) after 4 attempts: HTTP 503'],
+      ['notified', 'Escalation notice sent on NOC email (email)'],
+      ['notify_failed', 'Escalation notice not delivered on On-call (pagerduty) after 1 attempt: HTTP 503'],
       ['acknowledged', 'Acknowledged by operator'],
       ['cleared', 'Cleared: its source saw the condition gone'],
       ['recovery', 'Recovery notice sent on NOC email (email)'],
+    ]);
+  });
+
+  it('adds each escalation policy step and its notices', () => {
+    const step = {
+      policy_id: 1,
+      policy_name: 'Network',
+      cycle: 0,
+      step: 0,
+      channel_ids: ['c1'],
+      rotation_name: '',
+      oncall_name: '',
+      note: '',
+      fired_at: '2026-01-02 03:10:00',
+    };
+    const entries = alertTimeline(
+      ALERT,
+      [notice({ event: 'policy_step', sent_at: '2026-01-02 03:10:01' })],
+      [
+        step,
+        { ...step, cycle: 1, step: 1, rotation_name: 'Network on call', oncall_name: 'Sam', fired_at: '2026-01-02 03:50:00' },
+        { ...step, step: 1, note: 'its on-call rotation has no members', channel_ids: [], fired_at: '2026-01-02 03:20:00' },
+      ],
+    );
+    expect(entries.map((e) => [e.kind, e.text])).toEqual([
+      ['raised', 'Raised (critical)'],
+      ['policy_step', 'Escalation policy Network, step 1'],
+      ['notified', 'Escalation step notice sent on NOC email (email)'],
+      ['policy_step', 'Escalation policy Network, step 2; its on-call rotation has no members'],
+      ['policy_step', 'Escalation policy Network, step 2 (repeat 1): on call Sam (Network on call)'],
+    ]);
+  });
+
+  it('says a notice was dropped, not tried, when the channel never sent it', () => {
+    const entries = alertTimeline(ALERT, [
+      notice({ channel_name: 'Pager hook', channel_type: 'webhook', ok: 0, attempts: 0, error: "Dropped: the channel's queue was full" }),
+      notice({ event: 'resolved', channel_name: 'Old hook', channel_type: '', ok: 0, attempts: 0, error: 'Dropped: the channel was removed' }),
+    ]);
+    expect(entries.map((e) => [e.kind, e.text])).toEqual([
+      ['raised', 'Raised (critical)'],
+      ['notify_failed', "Notice dropped on Pager hook (webhook): the channel's queue was full"],
+      ['notify_failed', 'Recovery notice dropped on Old hook: the channel was removed'],
     ]);
   });
 
