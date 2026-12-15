@@ -36,6 +36,7 @@ The differences that motivate a dedicated driver instead of reusing
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import (
     CiscoShowInventory,
     Driver,
@@ -51,6 +52,7 @@ class CiscoXRDriver(CiscoShowInventory, Driver):
     device_types = ("cisco_xr",)
     vendor = "cisco"
     display_name = "Cisco IOS-XR"
+    show_commands = show.CISCO_XR
 
     def route_table_commands(self) -> RouteTableCommands:
         # XR has no ``ip`` word: ``show route``, and ``vrf all`` for every VRF.

@@ -23,6 +23,7 @@
 - `circuits.ts`: Circuits under /api/circuits: providers (with their provider networks), circuit types, circuits with their A / Z terminations, the circuits…
 - `client.ts`: Thin fetch wrapper around the Plexus FastAPI backend.
 - `cloud.ts`: Cloud Visibility (AWS / Azure / GCP) API hooks.
+- `commandRuns.ts`: The command runner (`/api/command-runs`): read-only show commands run on devices, the output kept per device, two runs compared.
 - `compliance.ts`: exports ComplianceSummary, ComplianceProfile, ComplianceAssignment, ComplianceScanResult, ComplianceHostStatus, ComplianceFinding, Credential, RunScanResult, ScanJobStart, ScanJobStatus (+80)
 - `complianceRemediation.ts`: Fixing failed host compliance rules on devices (netcontrol/routes/compliance_remediation.py).
 - `configuration.ts`: exports ConfigDriftSummary, ConfigDriftEvent, ConfigDriftEventHistoryEntry, ConfigSnapshot, ConfigBackupSummary, ConfigBackupPolicy, ConfigBackup, ConfigBackupDetail, ConfigBackupDiff, ConfigBackupSearchMatch (+36)
@@ -33,6 +34,7 @@
 - `deviceDetail.ts`: exports MetricPoint, MetricQueryResult, InterfaceTimeSeriesEntry, InterfaceTimeSeriesResult, PollIfDetail, MonitoringPoll, PollHistoryResult, MonitoringAlert, MonitoringAlertsResult, ComplianceResult (+29)
 - `deviceModel.ts`: Device model: the manufacturer, device type, role and lifecycle status catalogues under /api/dcim, and bulk edit of those values (plus site…
 - `dhcpPools.ts`: DHCP pool utilization (docs/monitoring.md#dhcp-pool-utilization): the pools of Cisco IOS DHCP servers, Meraki appliances and IPAM DHCP serv…
+- `discoveryCrawl.ts`: Discovery crawl API - the CDP / LLDP crawl from seed devices, its setting, last summary and the review list of what it found (admin only).
 - `dynamicGroups.ts`: Dynamic groups: named, saved host filters (/api/dynamic-groups) that resolve to the hosts matching them whenever they are used.
 - `escalation.ts`: Escalation policies and on-call rotations (netcontrol/routes/escalation_policies.py, docs/alert-notification-channels.md "Escalation polici…
 - `exportTemplates.ts`: Export templates: Jinja2 templates that render the objects of one type (hosts, IPAM prefixes and IP addresses, VLANs, circuits, sites) into…
@@ -59,7 +61,7 @@
 - `merakiAlerts.ts`: Near-real-time Meraki alerts: the alert list (monitoring access) and the admin-only settings of the assurance-alert poll and the webhook re…
 - `monitoring.ts` **[large: ~2k lines]**: Monitoring, SLA, availability, capacity-planning, event-log and OID-profile API hooks.
 - `networkObjects.ts`: VRF and VLAN records under /api/ipam, and the addresses a device's interfaces carry (read from its stored running configuration).
-- `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+32)
+- `networkTools.ts`: exports MacEntry, MacHistoryEntry, MacCollectResult, MacTrackingStats, useMacTrackingStats, MacHostRollup, useMacTrackingByHost, useMacSearch, useMacHistory, MacMoveEvent (+48)
 - `objectChanges.ts`: exports ObjectChangeAction, ObjectChangeType, FieldChange, ObjectChange, ObjectChangePage, ObjectChangeFilter, useObjectChanges
 - `opnsenseRules.ts`: The filter rule views of an OPNsense firewall (an inventory host whose config.xml the OPNsense collection stores as its config backup).
 - `organization.ts`: Regions, the location tree, tenant groups and tenants under /api/organization (read: the `organization` feature; writes: admins).
@@ -68,6 +70,7 @@
 - `qos.ts`: QoS class statistics of Cisco IOS / IOS XE hosts read by the monitoring poll (docs/monitoring.md#qos-policy-monitoring): a host's newest re…
 - `remotePollers.ts`: Remote polling agents (docs/remote-pollers.md): the admin list and its actions, and which poller polls a group or a host.
 - `reports.ts`: exports ReportRun, ReportArtifact, ReportGeneratePayload, ReportGenerateResult, useReportRuns, useReportRunArtifacts, useGenerateReport, reportArtifactUrl, BillingCircuit, BillingCircuitCreate (+18)
+- `restPollers.ts`: REST poller API hooks (netcontrol/routes/rest_pollers.py): user-defined polls of a JSON endpoint whose values are custom metrics.
 - `riskAnalysis.ts`: exports RiskLevel, RiskAnalysisSummary, RiskAnalysis, RiskAnalysisHostResult, RiskAnalysisRunResult, OfflineRiskAnalysisResult, RiskAnalysisRunPayload, OfflineRiskAnalysisPayload, RiskTemplate, RiskCredential (+10)
 - `routeMonitor.ts`: Route table monitoring of a host: its current table, the per-prefix change history, the diff between two times and the watched prefixes (do…
 - `routing.ts`: Routing objects under /api/routing: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devi…
@@ -82,6 +85,7 @@
 - `stream.ts`: Reading a streamed response (server-sent events, NDJSON) piece by piece.
 - `sync.ts`: Sync framework under /api/sync: connections to NetBox, Nautobot and ServiceNow (admin only to change), sync jobs (direction, conflict polic…
 - `syslogRules.ts`: Syslog alert rule hooks.
+- `systemHealth.ts`: exports PollLoopState, PollSweep, LoopHeartbeat, ReceiverCounters, DeliveryQueue, SystemHealth, useSystemHealth
 - `toolHistory.ts`: exports ToolKind, ToolHistoryEntry, useToolHistory, useRecordToolHistory, useDeleteToolHistory
 - `topology.ts`: Topology API hooks - graph data, positions, discovery, STP, changes, util.
 - `upgrades.ts`: exports applyCampaignCacheEvent, ConfigBackup, useUpgradeBackups, useDeleteUpgradeBackup, upgradeBackupDownloadUrl, UpgradeImage, UpgradeImageUpdate, UploadImageResult, useUpgradeImages, uploadUpgradeImage (+23)

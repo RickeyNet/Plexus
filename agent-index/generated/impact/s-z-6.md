@@ -2,7 +2,30 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 6 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 6 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+
+## `upgrade_devices`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/baselines.py` (7): `add_upgrade_device`, `delete_upgrade_devices_by_campaign`, `get_all_upgrade_campaigns` (+4)
+- Callers (28 in 2 files):
+  - `netcontrol/integrations/apc/upgrade.py` (6): `_Run.is_cancelled`, `_Run.read_about`, `_Run.set_status` (+3)
+  - `netcontrol/routes/upgrades.py` (22): `_boot_mode_gate`, `_campaign_visible`, `_cpld_finish` (+19)
+- Routes (7): `GET /api/upgrades/campaigns`, `POST /api/upgrades/campaigns`, `GET /api/upgrades/campaigns/{campaign_id}`, `PATCH /api/upgrades/campaigns/{campaign_id}`, `POST /api/upgrades/campaigns/{campaign_id}/devices/cancel`, `POST /api/upgrades/campaigns/{campaign_id}/devices/{device_id}/logic-reset-confirm` (+1)
+- Requested by (7): `api/upgrades.ts:useCancelUpgradeDevices`, `api/upgrades.ts:useConfirmUpgradeLogicReset`, `api/upgrades.ts:useCreateUpgradeCampaign`, `api/upgrades.ts:useExecuteUpgradePhase`, `api/upgrades.ts:useUpdateUpgradeCampaign`, `api/upgrades.ts:useUpgradeCampaign` (+1)
+- Candidate tests: `tests/test_upgrade_campaign_address_rule.py`, `tests/test_shared_credential_campaign_targets.py`, `tests/test_upgrades_owner_access.py`, `tests/test_apc_ups_upgrade_api.py`, `tests/test_api_token_credential_routes.py`, `tests/test_owner_names_follow_accounts.py` (+11)
+
+## `upgrade_events`
+
+- Created in: base schema
+- Queries (3):
+  - `routes/db/baselines.py`: `add_upgrade_event`, `add_upgrade_events`, `get_upgrade_events`
+- Callers (3):
+  - `netcontrol/routes/upgrades.py:_upgrade_event_writer_loop` uses `add_upgrade_events`
+  - `netcontrol/routes/upgrades.py:get_campaign_events` uses `get_upgrade_events` · `GET /api/upgrades/campaigns/{campaign_id}/events` ← `api/upgrades.ts:useUpgradeDeviceEvents` (used by `pages/Upgrades/DeviceUpgradeLogModal.tsx`)
+  - `netcontrol/routes/upgrades.py:upgrade_websocket` uses `get_upgrade_events` · `WS /ws/upgrades/{campaign_id}`
+- Candidate tests: `tests/test_upgrades_owner_access.py`, `tests/test_upgrades_transfer.py`
 
 ## `upgrade_images`
 
@@ -48,7 +71,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/scope_rules.py`: `_require_access_group`
 - Routes (6): `GET /api/admin/access-groups`, `POST /api/admin/access-groups`, `DELETE /api/admin/access-groups/{group_id}`, `PUT /api/admin/access-groups/{group_id}`, `POST /api/admin/users`, `PUT /api/admin/users/{user_id}/groups`
 - Requested by (6): `api/settings.ts:useAccessGroups`, `api/settings.ts:useCreateAccessGroup`, `api/settings.ts:useCreateAdminUser`, `api/settings.ts:useDeleteAccessGroup`, `api/settings.ts:useSetAdminUserGroups`, `api/settings.ts:useUpdateAccessGroup`
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+41)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_object_scope_features.py`, `tests/test_deployment_lab_access.py`, `tests/test_object_scope_db.py`, `tests/mcp_helpers.py`, `tests/test_body_limit.py` (+42)
 
 ## `user_inventory_group_order`
 
@@ -58,7 +81,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
 - Callers (2):
   - `netcontrol/routes/inventory.py:list_groups` uses `get_all_groups_for_user`, `get_all_groups_with_hosts_for_user` · `GET /api/inventory` ← `api/inventory.ts:inventoryGroupsQueryOptions`
   - `netcontrol/routes/inventory.py:reorder_groups` uses `set_user_group_order` · `POST /api/inventory/groups/reorder` ← `api/inventory.ts:useReorderInventoryGroups` (used by `pages/Inventory/Inventory.tsx`)
-- Candidate tests: `tests/test_inventory.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py`, `tests/test_aws_topology.py` (+76)
+- Candidate tests: `tests/test_inventory.py`, `tests/test_ansible_inventory.py`, `tests/test_api_rate_limit_sessions.py`, `tests/test_api_token_work_owner.py`, `tests/test_authz_cache.py`, `tests/test_aws_topology.py` (+79)
 
 ## `users`
 
@@ -77,7 +100,7 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
   - (+16 files)
 - Routes (23): `GET /api/admin/chatops/mappings`, `POST /api/admin/chatops/mappings`, `GET /api/admin/mcp/tokens`, `POST /api/admin/mcp/tokens`, `PUT /api/admin/mcp/tokens/{token_id}`, `GET /api/admin/users` (+17)
 - Requested by (22): `api/auth.ts:authStatusQueryOptions`, `api/auth.ts:useAuthStatus`, `api/auth.ts:useChangePassword`, `api/auth.ts:useIsAdmin`, `api/auth.ts:useLogout`, `api/auth.ts:useRegister` (+16)
-- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+89)
+- Candidate tests: `tests/test_authz_cache.py`, `tests/test_admin_user_mgmt.py`, `tests/test_account_disabled.py`, `tests/test_account_profile_fields.py`, `tests/test_idle_accounts.py`, `tests/test_local_password_scope.py` (+90)
 
 ## `validation_rules`
 
@@ -147,20 +170,3 @@ Tables from s to z (part 6 of 7). Per table, what a change to it moves, first or
 - Routes (7): `GET /api/virtualization/clusters`, `GET /api/virtualization/clusters/{cluster_id}`, `GET /api/virtualization/hosts/{host_id}/clusters`, `GET /api/virtualization/virtual-machines`, `POST /api/virtualization/virtual-machines`, `DELETE /api/virtualization/virtual-machines/{vm_id}` (+1)
 - Requested by (6): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteVirtualMachine`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveVirtualMachine`, `api/virtualization.ts:useVirtualMachines`
 - Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
-
-## `vlan_definitions`
-
-- Created in: 0042_add_audit_report_tables
-- Queries (7):
-  - `routes/db/network_objects.py`: `_vlan_counts`, `ensure_vlans_for_host`, `get_host_vlans_for_hosts`, `get_vlan_detail`
-  - `routes/db/topology.py`: `delete_vlan_definitions_except`, `get_vlan_definitions_for_host`, `upsert_vlan_definition`
-- Callers (8):
-  - `netcontrol/graphql_api/context.py:GraphQLContext._load_host_vlans` uses `get_host_vlans_for_hosts`
-  - `netcontrol/integrations/meraki/enrich.py:collected_sections` uses `get_vlan_definitions_for_host`
-  - `netcontrol/mcp/tools/topology.py:get_interfaces` uses `get_vlan_definitions_for_host`
-  - `netcontrol/routes/audit.py:VlanConsistencyRule.evaluate` uses `get_vlan_definitions_for_host`
-  - `netcontrol/routes/audit.py:list_host_vlans` uses `get_vlan_definitions_for_host` · `GET /api/hosts/{host_id}/vlans` ← `api/host-details.ts:useHostVlans` (used by `pages/Topology/HostDataTabs.tsx`)
-  - `netcontrol/routes/inventory_collection.py:_store_vlans` uses `delete_vlan_definitions_except`, `ensure_vlans_for_host`, `upsert_vlan_definition`
-  - `netcontrol/routes/mac_tracking.py:_collect_interface_inventory` uses `ensure_vlans_for_host`, `upsert_vlan_definition`
-  - `netcontrol/routes/network_objects.py:get_vlan` uses `get_vlan_detail` · `GET /api/ipam/vlans/{vlan_id}` ← `api/networkObjects.ts:useVlan` (used by `pages/Ipam/VlansTab.tsx`)
-- Candidate tests: `tests/test_network_objects_db.py`, `tests/test_inventory_collection.py`, `tests/test_meraki_topology.py`, `tests/test_object_changes.py`, `tests/test_organization.py`, `tests/test_validation_rules.py`

@@ -22,6 +22,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 - `_source_status_loop`: Read the state of the topology sources between their full collections (``netcontrol.routes.source_s… · started: `netcontrol/app.py:lifespan` · sleeps: `loop_wake_seconds()`
 - `_vendor_alert_poll_loop`: Poll the vendor alert feeds (the Cato events feed) on their own short intervals (``netcontrol.route… · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS`
 
+## netcontrol/discovery_crawl.py
+
+- `discovery_crawl_loop`: Crawl once per ``interval_hours`` while the setting is enabled (``scheduled_pass``, looked at every… · started: `netcontrol/app.py:lifespan` · sleeps: —
+
 ## netcontrol/integrations/cisco_fdm/collector.py
 
 - `fdm_poll_loop`: Infinite loop that polls FDM-managed firewalls at configurable intervals. · started: `netcontrol/app.py:lifespan` · sleeps: `_as_int(_cfg("interval_seconds"))`, `_as_int(state.FDM_DEFAULTS["interval_seconds"])`
@@ -51,6 +55,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_audit_run_loop`: Background polling loop for on-demand and scheduled audit runs. · started: `netcontrol/app.py:lifespan` · sleeps: `AUDIT_POLL_SECONDS`
 
+## netcontrol/routes/command_runs.py
+
+- `_heartbeat` · started: `netcontrol/routes/command_runs.py:execute_run` · sleeps: `db.COMMAND_RUN_HEARTBEAT_SECONDS`
+
 ## netcontrol/routes/compliance.py
 
 - `_compliance_check_loop`: Infinite loop that checks for due compliance scans. · started: `netcontrol/app.py:lifespan` · sleeps: `int(state.COMPLIANCE_CHECK_CONFIG.get("interval_seconds", state.COMPLIANCE_CHECK_DEFAULTS["interval_seconds"]))`, `state.COMPLIANCE_CHECK_DEFAULTS["interval_seconds"]`
@@ -70,8 +78,9 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/routes/flow_collector.py
 
 - `_FlowCollectorProtocol._drain_loop`: Take up to FLOW_DECODE_BATCH_MAX datagrams at a time, decode them on the decode thread (one batch a… · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: —
-- `_FlowCollectorProtocol._periodic_flush`: Flush buffer and pending exporter stats periodically (every 10 seconds). · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: `10`
+- `_FlowCollectorProtocol._periodic_flush`: Flush buffer, pending exporter stats and application names periodically (every 10 seconds). · started: `netcontrol/routes/flow_collector.py:_FlowCollectorProtocol.connection_made` · sleeps: `10`
 - `flow_aggregation_loop`: Background loop: periodically aggregate flows and prune old records. · started: `netcontrol/routes/flow_collector.py:_ensure_aggregation_task` · sleeps: `interval`
+- `flow_alert_loop`: Background loop: evaluate the flow alert rules every ``FLOW_ALERT_INTERVAL_SECONDS`` while the coll… · started: `netcontrol/routes/flow_collector.py:_ensure_aggregation_task` · sleeps: `FLOW_ALERT_INTERVAL_SECONDS`
 
 ## netcontrol/routes/git_sources.py
 
@@ -189,3 +198,7 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 ## netcontrol/syslog_stream.py
 
 - `StreamListener._accept_loop`: Accept until the listener stops (``stop`` cancels this task). · started: `netcontrol/syslog_stream.py:StreamListener.start` · sleeps: `ACCEPT_RETRY_SECONDS`
+
+## netcontrol/telemetry_receiver.py
+
+- `TelemetryReceiver._write_loop` · started: `netcontrol/telemetry_receiver.py:TelemetryReceiver.start` (supervise_task `telemetry writer`) · sleeps: —

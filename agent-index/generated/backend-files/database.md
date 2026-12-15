@@ -30,6 +30,7 @@
 - `chatops.py`: ChatOps bots, user mappings, job presets and the command log (``netcontrol.chatops``).
 - `circuits.py`: Circuits: providers, provider networks, circuit types, circuits and their A / Z terminations.
 - `cloud.py`: Cloud persistence helpers.
+- `command_runs.py`: Command runs (migration 0216): read-only show commands sent to inventory hosts and what each host answered (``netcontrol/routes/command_run…
 - `component_templates.py`: Device type component templates and their instantiation on hosts.
 - `credentials.py`: Credentials persistence helpers.
 - `critical_interfaces.py`: Critical interfaces: storage only (what they raise is ``netcontrol.interface_rules`` and the monitoring poll).
@@ -38,6 +39,7 @@
 - `dcim_cables.py`: Cables, cable traces and rack power for the physical DCIM.
 - `device_model.py`: Device model for hosts: manufacturers, device types, roles, lifecycle statuses, and the host columns that point at them (plus ``site_id`` i…
 - `dhcp_pools.py`: DHCP pool utilization: storage only (the sources, levels and alerts are ``netcontrol.dhcp_pools``, the API ``netcontrol.routes.dhcp_pools``…
+- `discovery_crawl.py`: The discovery crawl's finds (``discovery_crawl_finds``, migration 0213): devices outside the inventory that the CDP / LLDP crawl (``netcont…
 - `dynamic_groups.py`: Dynamic group persistence (migration 0097).
 - `escalation_policies.py`: Escalation policies, on-call rotations and the steps alerts reached (migration 0204, ``netcontrol.escalation_policies``).
 - `export_templates.py`: Export templates: storage only.
@@ -105,7 +107,7 @@
 - `tls_certificates.py`: Certificate inventory: storage only (the rules are ``netcontrol.cert_inventory``, the scheduler, alerts and API ``netcontrol.routes.tls_cer…
 - `tool_history.py`: Tool history persistence (migration 0107).
 - `topology.py` **[large: ~3k lines]**: Topology persistence helpers.
-- `topology_availability.py` **[large: ~1k lines]**: Availability tracking of topology (API-collected) entities.
+- `topology_availability.py`: Availability tracking of topology (API-collected) entities.
 - `topology_overlay.py`: Monitoring reads of the topology status overlay (``netcontrol.routes.topology_monitoring``).
 - `topology_traffic.py`: The last byte counter reading of each tunnel (migration 0125).
 - `users.py`: Users persistence helpers.

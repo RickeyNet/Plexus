@@ -52,6 +52,9 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `cluster_hosts`: created in 0100_add_virtualization; used by db/virtualization
 - `cluster_types`: created in 0100_add_virtualization; used by db/virtualization
 - `clusters`: created in 0100_add_virtualization; used by db/virtualization
+- `command_run_hosts`: created in base schema, 0216_command_runs; used by db/command_runs
+- `command_run_outputs`: created in base schema, 0216_command_runs; used by db/command_runs
+- `command_runs`: created in base schema, 0216_command_runs; used by db/command_runs
 - `compliance_profile_assignments`: created in base schema; used by db/topology
 - `compliance_profiles`: created in base schema; used by db/credentials, db/meraki_compliance, db/reporting, db/topology
 - `compliance_scan_results`: created in base schema; used by db/reporting, db/topology
@@ -133,7 +136,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `host_templates`: created in base schema; used by db/graphs
 - `host_vendor_status`: created in 0114_add_host_vendor_status; used by db/vendor_status
 - `host_vrfs`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/network_objects
-- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/discovery_crawl, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/incidents, db/intended_config, db/interface_history, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
+- `hosts`: created in base schema; used by db/baselines, db/billing, db/circuits, db/cloud, db/command_runs, db/dcim, db/dcim_cables, db/device_model, db/dhcp_pools, db/discovery_crawl, db/flows, db/geolocation, db/graphs, db/hardware_components, db/hardware_lifecycle, db/health_memory, db/host_dependencies, db/incidents, db/intended_config, db/interface_history, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/metrics, db/monitoring, db/monitoring_modes, db/network_objects, db/object_scope, db/organization, db/path_tests, db/poll_intervals, db/qos, db/reporting, db/routing, db/security_events, db/server_agents, db/services, db/software, db/synthetic_probes, db/syslog_rules, db/tls_certificates, db/topology, db/topology_overlay, db/vendor_status, db/virtualization, db/wireless
 - `intended_configs`: created in 0087_add_intended_configs; used by db/intended_config
 - `intended_remediation_ignores`: created in 0108_add_intended_remediation_ignores; used by db/intended_config
 - `interface_addresses`: created in 0086_add_vrfs_vlans_interface_addresses; used by db/intended_config, db/inventory, db/ipam, db/network_objects
@@ -147,7 +150,7 @@ Grep this file. Each line: table, where it is created (`base schema` is `routes.
 - `interface_ts_rollups`: created in base schema, 0146_interface_ts_rollups; used by db/metrics
 - `interface_ts_tier_coverage`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
 - `interface_ts_tiers`: created in base schema, 0200_interface_history_tiers; used by db/interface_history
-- `inventory_groups`: created in base schema; used by db/credentials, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/software, db/tls_certificates, db/topology, db/vendor_status
+- `inventory_groups`: created in base schema; used by db/command_runs, db/credentials, db/host_dependencies, db/intended_config, db/inventory, db/ipam, db/jobs, db/mac_tracking, db/maintenance, db/monitoring, db/monitoring_modes, db/poll_intervals, db/reporting, db/software, db/tls_certificates, db/topology, db/vendor_status
 - `ipam_allocations`: created in base schema, 0018_add_ipam_sync_tables; used by db/ipam
 - `ipam_ip_history`: created in base schema, 0027_add_ipam_history; used by db/ipam
 - `ipam_namespaces`: created in 0110_add_ipam_and_device_model_gaps; used by db/ipam_model, db/network_objects

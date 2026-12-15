@@ -10,6 +10,26 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/notifications/inbound/pagerduty` → `pagerduty_inbound` · deps: none declared
 - `POST /api/notifications/inbound/servicenow` → `servicenow_inbound` · deps: none declared
 
+## netcontrol/routes/command_runs.py
+
+- `GET /api/command-runs/catalog` → `get_catalog` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` → `compare_run_host` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/command-runs/{run_id}/compare/{other_id}` → `compare_runs` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/command-runs/{run_id}/hosts/{run_host_id}` → `get_run_host` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/command-runs/{run_id}` → `get_run` · deps: `require_auth`, `require_feature_method('jobs')`
+- `GET /api/command-runs` → `list_runs` · deps: `require_auth`, `require_feature_method('jobs')`
+- `POST /api/command-runs` → `start_run` · deps: `require_auth`, `require_feature_method('jobs')`
+
+## netcontrol/routes/discovery_crawl.py
+
+- `GET /api/admin/discovery-crawl/finds` → `list_finds` · deps: `require_admin`
+- `GET /api/admin/discovery-crawl` → `get_crawl` · deps: `require_admin`
+- `POST /api/admin/discovery-crawl/finds/add` → `add_finds` · deps: `require_admin`
+- `POST /api/admin/discovery-crawl/finds/dismiss` → `dismiss_finds` · deps: `require_admin`
+- `POST /api/admin/discovery-crawl/finds/restore` → `restore_finds` · deps: `require_admin`
+- `POST /api/admin/discovery-crawl/run-now` → `run_crawl_now` · deps: `require_admin`
+- `PUT /api/admin/discovery-crawl` → `update_crawl` · deps: `require_admin`
+
 ## netcontrol/routes/escalation_policies.py
 
 - `DELETE /api/escalation-policies/{policy_id}` → `delete_escalation_policy` (admin_router) · deps: `require_admin`
@@ -42,3 +62,12 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/geo/meraki/import` → `start_meraki_floor_import_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/ap-sources/{source_id}` → `update_ap_source_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
 - `PUT /api/geo/floors/{floor_id}/aps/{ap_id}` → `update_floor_ap_api` · deps: `require_auth`, `require_feature_method('floor-plan')`
+
+## netcontrol/routes/rest_pollers.py
+
+- `DELETE /api/rest-pollers/{poller_id}` → `delete_rest_poller_api` (admin_router) · deps: `require_admin`
+- `GET /api/rest-pollers/{poller_id}` → `get_rest_poller_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/rest-pollers` → `list_rest_pollers_api` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/rest-pollers/{poller_id}/test` → `test_rest_poller_api` (admin_router) · deps: `require_admin`
+- `POST /api/rest-pollers` → `create_rest_poller_api` (admin_router) · deps: `require_admin`
+- `PUT /api/rest-pollers/{poller_id}` → `update_rest_poller_api` (admin_router) · deps: `require_admin`

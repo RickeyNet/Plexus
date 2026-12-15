@@ -155,6 +155,7 @@ A new file under `docs/` must be added to `PAGES` in
 - [docs/floor-plan.md](docs/floor-plan.md) - sites, floors and placing hosts on a plan
 - [docs/network-tools.md](docs/network-tools.md) - MAC tracking and traffic analysis
 - [docs/jobs.md](docs/jobs.md) - launching and watching jobs; tasks, instruction sets, credentials and secrets
+- [docs/command-runner.md](docs/command-runner.md) - read-only show commands on many devices, two runs compared
 - [docs/config-backups-and-drift.md](docs/config-backups-and-drift.md) - backup policies, search, restore and drift detection
 - [docs/compliance.md](docs/compliance.md) - compliance profiles, rules, scans and findings
 - [docs/change-management.md](docs/change-management.md) - how risk analysis, deployments and maintenance windows fit together

@@ -21,6 +21,7 @@ deployments, approvals, maintenance windows). User docs: `docs/jobs.md`, `docs/w
 | `routes/crypto.py` | AES-256-GCM `encrypt`/`decrypt` (legacy Fernet decrypt), `derive_key`, key file |
 | `netcontrol/routes/credentials.py`, `netcontrol/routes/secret_variables.py` | Credential and secret-variable CRUD |
 | `netcontrol/drivers/` | Per-vendor `Driver` classes + registry |
+| `netcontrol/routes/command_runs.py`, `routes/db/command_runs.py` | Command runner (`/api/command-runs`, feature `jobs`): allow-listed show commands per host, two runs compared |
 | `netcontrol/routes/playbooks.py` | Playbook CRUD, `write_playbook_file`, `sync_playbooks_from_registry`, `effective_input_schema` |
 
 ## Job lifecycle
@@ -65,6 +66,7 @@ Steps to add a playbook: the `add-playbook-or-driver` skill (`.claude/skills/add
 - `Driver` (`base.py`) is stateless: methods return commands/parse output; I/O stays in callers. Unimplemented capabilities raise `DriverCapabilityError`; unknown types get `GenericDriver` (everything raises).
 - Class attrs: `device_types` (Plexus/Netmiko `hosts.device_type` strings), `vendor`, `display_name`, `cli`, `session_type` (Netmiko platform when different), `template_platform` (ntc-templates platform).
 - Capabilities: NetFlow (`build_netflow_config`), config capture (`capture_running_config_command`, `capture_full_config_command`, `save_config_commands`), routes, MAC/VLAN/interfaces/neighbors parsing, SNMPv3, `show_version_command`, serial/inventory, upgrade steps. Mixins: `CiscoStyleTables`, `CiscoShowInventory`.
+- `show_commands` (`netcontrol/drivers/show_commands.py`): what the command runner may send, an allow list of whole words plus named sets; a new CLI driver needs one (`tests/test_command_runs.py`).
 - Registry helpers: `get_driver`, `register_driver` (duplicate device_type raises), `supports_config_capture`, `supports_cli`, `session_platform`, `registered_device_types`.
 - Registered types: `cisco_ios`, `cisco_xe`, `cisco_xr`, `cisco_nxos(_ssh)`, `cisco_ftd`+`cisco_asa`, `arista_eos`, `juniper_junos`, `fortinet`, `paloalto_panos`, `aruba_aoscx`, `aruba_osswitch`/`aruba_procurve`/`hp_procurve`, `aruba_instant_on`, `netgear_prosafe`/`netgear_smart`/`netgear_ap`, `apc_ups`, `synology_dsm`.
 
@@ -98,7 +100,7 @@ Config backups, drift, intended config, deployments, approvals, maintenance wind
 
 ## Reuse, don't rewrite
 
-`execute_playbook`, `BasePlaybook.run_hosts_concurrently`, `_common.run_device_session`/`DeviceSession`, `shared._open_netmiko_session`, `shared._run_show_command(s)`, `shared._capture_running_config`, `shared._push_config_to_device`, `device_config.get_device_config`, `shared.require_credential_access` + `device_login`, `secret_resolver.*`, `SecretScrubber`, `routes.crypto.encrypt/decrypt`, `job_inputs`, `queue_job_from_spec` (queue a job from code), `netcontrol.executors.run_long_blocking("ssh", fn, ...)`, `netcontrol/routes/background_jobs.py` (in-memory poll-style tasks that are not queue jobs).
+`execute_playbook`, `BasePlaybook.run_hosts_concurrently`, `_common.run_device_session`/`DeviceSession`, `shared._open_netmiko_session`, `shared._run_show_command(s)`, `shared._read_show_commands` (errors apart from output), `command_runs.plan_host` + `execute_run` (allow-listed, stored), `shared._capture_running_config`, `shared._push_config_to_device`, `device_config.get_device_config`, `shared.require_credential_access` + `device_login`, `secret_resolver.*`, `SecretScrubber`, `routes.crypto.encrypt/decrypt`, `job_inputs`, `queue_job_from_spec` (queue a job from code), `netcontrol.executors.run_long_blocking("ssh", fn, ...)`, `netcontrol/routes/background_jobs.py` (in-memory poll-style tasks that are not queue jobs).
 
 ## Gotchas
 

@@ -48,6 +48,7 @@ right behaviour.
 
 from __future__ import annotations
 
+from netcontrol.drivers import show_commands as show
 from netcontrol.drivers.base import CiscoShowInventory, Driver, RouteTableCommands, register_driver
 
 
@@ -56,6 +57,7 @@ class CiscoFTDDriver(CiscoShowInventory, Driver):
     device_types = ("cisco_ftd", "cisco_asa")
     vendor = "cisco"
     display_name = "Cisco FTD / ASA"
+    show_commands = show.CISCO_ASA
 
     def route_table_commands(self) -> RouteTableCommands:
         # The LINA CLI of an ASA or FTD: ``show route``; no VRFs to list.

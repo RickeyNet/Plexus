@@ -1505,12 +1505,31 @@ not queued (each needs a choice first).
 
 ### Troubleshooting (second review)
 
-- [ ] **MP-51 [M]: Command runner** - nothing runs read-only show commands
+- [x] **MP-51 [M]: Command runner** - nothing runs read-only show commands
   on many devices and keeps the output. **Finish:** a user with the jobs
   feature runs an allow-listed show command set (per driver, no
   configuration mode) on hosts or a group, the output is stored per host and
   two runs can be compared; a command outside the allow list is refused
   server-side. MP-09 builds on it.
+  *Done 2026-12-14: Change > Delegator > Show Commands and
+  `/api/command-runs`. Each CLI driver has an allow list and named sets
+  (`Driver.show_commands`); it is checked when a run starts and again before
+  a device is sent anything. Output per host and command in three tables
+  (migration 0216), masked on reading, deleted with the job history; two runs
+  compared per device and command with a diff. Files: new
+  `netcontrol/drivers/show_commands.py`, `netcontrol/routes/command_runs.py`,
+  `routes/db/command_runs.py`, `routes/migrations/0216_command_runs.py`,
+  `tests/test_command_runs.py`, `docs/command-runner.md`, frontend
+  `src/api/commandRuns.ts` and in `src/pages/Jobs/` `CommandsTab.tsx`,
+  `CommandsTab.test.tsx`, `CommandRunView.tsx`, `CommandRunCompare.tsx`,
+  `RunCommandsModal.tsx`, `HostTargetPicker.tsx`, `commandRuns.ts`, the
+  journey `show-commands.md` (verify-plexus); changed the drivers with a
+  command line and `drivers/base.py`, `netcontrol/app.py`,
+  `netcontrol/object_scope.py`, `netcontrol/docs_catalog.py`,
+  `netcontrol/routes/shared.py`, `routes/database.py`, frontend `App.tsx`,
+  `Jobs.tsx`, `LaunchJobModal.tsx`, `breadcrumbs.ts`, `pageLoaders.ts`,
+  `severity.ts`, and the docs, guides and skills that name them. Left: a run
+  cannot be cancelled, and devices behind a remote poller are not reached.*
 - [ ] **MP-52 [M]: Before and after a change** - a deployment is verified by
   config drift, CPU, memory, loss and round-trip time only
   (`netcontrol/routes/deployments.py`). Needs MP-51. **Finish:** a state

@@ -4,6 +4,41 @@
 
 Tables from a to c (part 5 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `compliance_profile_assignments`
+
+- Created in: base schema
+- Queries (9):
+  - `routes/db/topology.py` (9): `create_compliance_assignment`, `delete_compliance_assignment`, `get_compliance_assignment` (+6)
+- Callers (15 in 3 files):
+  - `netcontrol/routes/compliance.py` (13): `_require_assignment`, `_run_compliance_check_once`, `_scan_hosts` (+10)
+  - `netcontrol/routes/lab.py`: `_evaluate_compliance_impact`
+  - `netcontrol/routes/risk_analysis.py`: `_run_risk_analysis_for_host`
+- Routes (10): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `DELETE /api/compliance/assignments/{assignment_id}`, `PUT /api/compliance/assignments/{assignment_id}` (+4)
+- Requested by (9): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfiles`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useDeleteAssignment` (+3)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`, `tests/test_compliance_export.py` (+7)
+
+## `compliance_profiles`
+
+- Created in: base schema
+- Queries (20):
+  - `routes/db/credentials.py`: `_usage_sources`
+  - `routes/db/meraki_compliance.py` (6): `get_meraki_compliance_assignment`, `get_meraki_compliance_assignments_due`, `get_meraki_compliance_result` (+3)
+  - `routes/db/reporting.py`: `generate_compliance_report_data`
+  - `routes/db/topology.py` (12): `_compliance_host_status`, `create_compliance_profile`, `delete_compliance_profile` (+9)
+- Callers (42 in 9 files):
+  - `netcontrol/mcp/tools/compliance.py`: `_latest_results`
+  - `netcontrol/routes/compliance.py` (21): `_assignment_scan_inputs`, `_host_commands`, `_require_assignment` (+18)
+  - `netcontrol/routes/compliance_remediation.py`: `_require_profile`
+  - `netcontrol/routes/lab.py`: `_evaluate_compliance_impact`
+  - `netcontrol/routes/meraki_compliance.py` (13): `_get_profile_or_404`, `_run_due_org`, `delete_meraki_assignment_api` (+10)
+  - `netcontrol/routes/meraki_topology.py`: `_compliance_payload_sink`
+  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
+  - `netcontrol/routes/risk_analysis.py`: `_run_risk_analysis_for_host`
+  - `routes/seed.py`: `seed`
+- Routes (27): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `PUT /api/compliance/assignments/{assignment_id}`, `GET /api/compliance/export` (+21)
+- Requested by (26): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfile`, `api/compliance.ts:useComplianceProfiles` (+20)
+- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+15)
+
 ## `compliance_scan_results`
 
 - Created in: base schema
@@ -117,42 +152,3 @@ Tables from a to c (part 5 of 6). Per table, what a change to it moves, first or
 - Routes (6): `GET /api/config-drift/events`, `GET /api/config-drift/events/{event_id}/history`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/summary`, `GET /api/deployments/{deployment_id}/correlation`, `GET /api/monitoring/alerts/{alert_id}/correlation`
 - Requested by (6): `api/configuration.ts:useConfigDriftEventHistory`, `api/configuration.ts:useConfigDriftEvents`, `api/configuration.ts:useConfigDriftSummary`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/deployments.ts:useAlertCorrelation`, `api/deployments.ts:useDeploymentCorrelation`
 - Candidate tests: `tests/test_config_drift.py`, `tests/test_object_scope_config_api.py`, `tests/test_config_text_readers_masking.py`, `tests/test_correlation_windows.py`, `tests/test_config_drift_event_history.py`, `tests/test_offloop_cpu_work.py` (+7)
-
-## `config_snapshots`
-
-- Created in: base schema
-- Queries (7):
-  - `routes/db/topology.py` (7): `create_config_snapshot`, `delete_config_snapshot`, `delete_old_config_snapshots` (+4)
-- Callers (18 in 4 files):
-  - `netcontrol/routes/audit.py`: `ConfigDriftRule.evaluate`, `SecurityPostureRule.evaluate`
-  - `netcontrol/routes/config_drift.py` (14): `_analyze_drift_for_host`, `_bulk_close_drift_events`, `_capture_job_body` (+11)
-  - `netcontrol/routes/lab.py`: `clone_host`
-  - `netcontrol/routes/lab_drift.py`: `run_drift_check_for_device`
-- Routes (7): `POST /api/config-drift/baselines`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/snapshots`, `POST /api/config-drift/snapshots/capture`, `POST /api/config-drift/snapshots/capture-group`, `DELETE /api/config-drift/snapshots/{snapshot_id}` (+1)
-- Requested by (5): `api/configuration.ts:useConfigSnapshots`, `api/configuration.ts:useCreateConfigBaseline`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/lab.ts:useCloneHost`, `pages/Configuration/SetBaselineModal.tsx:SetBaselineModal`
-- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_config_drift.py`, `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_lab_access.py` (+11)
-
-## `config_templates`
-
-- Created in: 0042_add_audit_report_tables, 0087_add_intended_configs
-- Queries (4):
-  - `routes/db/intended_config.py`: `_template_select`, `create_config_template`, `delete_config_template`, `update_config_template`
-- Callers (3):
-  - `netcontrol/routes/intended_config.py:create_template` uses `create_config_template` · `POST /api/intended-config/templates` ← `api/intendedConfig.ts:intendedConfigApi.createTemplate`, `api/intendedConfig.ts:useCreateIntendedTemplate` (used by `pages/Configuration/TemplateModal.tsx`)
-  - `netcontrol/routes/intended_config.py:delete_template` uses `delete_config_template` · `DELETE /api/intended-config/templates/{template_id}` ← `api/intendedConfig.ts:intendedConfigApi.deleteTemplate`, `api/intendedConfig.ts:useDeleteIntendedTemplate` (used by `pages/Configuration/IntendedTemplatesView.tsx`)
-  - `netcontrol/routes/intended_config.py:update_template` uses `update_config_template` · `PUT /api/intended-config/templates/{template_id}` ← `api/intendedConfig.ts:intendedConfigApi.updateTemplate`, `api/intendedConfig.ts:useUpdateIntendedTemplate` (used by `pages/Configuration/TemplateModal.tsx`)
-- Candidate tests: `tests/test_intended_config_db.py`, `tests/test_object_scope_config_api.py`, `tests/test_intended_config_api.py`, `tests/test_object_scope_api.py`
-
-## `console_ports`
-
-- Created in: 0110_add_ipam_and_device_model_gaps
-- Queries (7):
-  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
-- Callers (36 in 4 files):
-  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
-  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
-  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
-  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
-- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
-- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
-- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)

@@ -31,6 +31,7 @@ Other `netcontrol/` packages: drivers, MCP, ChatOps, GraphQL, sync, plugins, tra
 - `juniper_junos.py`: Juniper Junos driver - the first non-Cisco driver in the framework.
 - `netgear.py`: Netgear drivers: fully managed switches, smart switches and access points.
 - `paloalto_panos.py`: Palo Alto PAN-OS driver - monitoring-only firewall surface + SNMPv3.
+- `show_commands.py`: The read-only show commands the command runner may send, per platform.
 - `show_inventory.py`: Hardware components read from a Cisco ``show inventory`` output.
 - `show_version.py`: Facts read from a device's ``show version`` output.
 - `synology.py`: Synology NAS running DiskStation Manager (DSM).

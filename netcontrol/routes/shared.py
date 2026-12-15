@@ -1228,6 +1228,36 @@ async def _run_show_command(
     return await asyncio.to_thread(_do_run)
 
 
+def _read_show_commands(
+    host: dict,
+    credentials: dict,
+    commands: tuple[str, ...],
+    *,
+    read_timeout: float = 30,
+    **session_options,
+) -> dict[str, tuple[str, str]]:
+    """Blocking: one SSH session, every show command, best-effort per
+    command. Returns ``{command: (output, error type)}``; the error type is
+    ``""`` for a command that was read, and one bad command does not lose the
+    rest. A failed login raises. ``session_options`` (``autodetect``,
+    ``enable_optional``, ``conn_timeout`` ...) go to
+    :func:`_open_netmiko_session`. Run it off the event loop."""
+    conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
+    outputs: dict[str, tuple[str, str]] = {}
+    try:
+        for command in commands:
+            try:
+                outputs[command] = (str(conn.send_command(command, read_timeout=read_timeout)), "")
+            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
+                outputs[command] = ("", type(exc).__name__)
+    finally:
+        try:
+            conn.disconnect()
+        except Exception:  # noqa: BLE001 - best-effort teardown
+            LOGGER.debug("disconnect after show commands failed for %s", host.get("ip_address"))
+    return outputs
+
+
 def _run_show_commands(
     host: dict,
     credentials: dict,
@@ -1236,26 +1266,11 @@ def _run_show_commands(
     read_timeout: float = 30,
     **session_options,
 ) -> dict[str, str]:
-    """Blocking: one SSH session, every show command, best-effort per
-    command. Returns ``{command: output}``; a command that fails gives
-    ``(command failed: <error type>)`` as its output, so one bad command
-    does not lose the rest. A failed login raises. ``session_options``
-    (``autodetect``, ``enable_optional``, ``conn_timeout`` ...) go to
-    :func:`_open_netmiko_session`. Run it with ``asyncio.to_thread``."""
-    conn, _resolved = _open_netmiko_session(host, credentials, **session_options)
-    outputs: dict[str, str] = {}
-    try:
-        for command in commands:
-            try:
-                outputs[command] = str(conn.send_command(command, read_timeout=read_timeout))
-            except Exception as exc:  # noqa: BLE001 - one bad command must not lose the rest
-                outputs[command] = f"(command failed: {type(exc).__name__})"
-    finally:
-        try:
-            conn.disconnect()
-        except Exception:  # noqa: BLE001 - best-effort teardown
-            LOGGER.debug("disconnect after show commands failed for %s", host.get("ip_address"))
-    return outputs
+    """:func:`_read_show_commands` as ``{command: output}``: a command that
+    fails gives ``(command failed: <error type>)`` as its output. Run it with
+    ``asyncio.to_thread``."""
+    outputs = _read_show_commands(host, credentials, commands, read_timeout=read_timeout, **session_options)
+    return {command: f"(command failed: {error})" if error else text for command, (text, error) in outputs.items()}
 
 
 async def _collect_mac_table_via_cli(host: dict, credentials: dict) -> list[dict]:

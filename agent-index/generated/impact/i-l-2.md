@@ -4,39 +4,49 @@
 
 Tables from i to l (part 2 of 4). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `interface_ts_tier_coverage`
+
+- Created in: base schema, 0200_interface_history_tiers
+- Queries (2):
+  - `routes/db/interface_history.py`: `get_interface_tier_coverage`, `rollup_interface_tier`
+- Callers (1):
+  - `netcontrol/interface_history.py:run_tier_rollup` uses `get_interface_tier_coverage`, `rollup_interface_tier`
+- Candidate tests: `tests/test_interface_history_tiers.py`
+
 ## `interface_ts_tiers`
 
 - Created in: base schema, 0200_interface_history_tiers
-- Queries (4):
-  - `routes/db/interface_history.py`: `delete_old_interface_tier_rows`, `interface_window_p95`, `query_interface_tier_series`, `rollup_interface_tier`
-- Callers (3):
+- Queries (5):
+  - `routes/db/interface_history.py`: `delete_old_interface_tier_rows`, `interface_utilization_trends`, `interface_window_p95`, `query_interface_tier_series`, `rollup_interface_tier`
+- Callers (4):
   - `netcontrol/interface_history.py:run_retention` uses `delete_old_interface_tier_rows`
   - `netcontrol/interface_history.py:run_tier_rollup` uses `rollup_interface_tier`
+  - `netcontrol/routes/metrics_engine.py:interface_capacity` uses `interface_utilization_trends` · `GET /api/metrics/interface-capacity` ← `api/monitoring.ts:useInterfaceCapacity` (used by `pages/Monitoring/InterfaceCapacityPanel.tsx`)
   - `netcontrol/routes/metrics_engine.py:interface_timeseries` uses `interface_window_p95`, `query_interface_tier_series` · `GET /api/metrics/interfaces/{host_id}` ← `api/deviceDetail.ts:useInterfaceTimeSeries` (used by `pages/DeviceDetail/DeviceDetail.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`)
 - Candidate tests: `tests/test_interface_history_tiers.py`
 
 ## `inventory_groups`
 
 - Created in: base schema
-- Queries (57):
+- Queries (58):
   - `routes/db/inventory.py` (14): `_find_child_group`, `_group_chain`, `_group_subtree_cte` (+11)
   - `routes/db/topology.py` (13): `_compliance_host_status`, `get_compliance_assignment`, `get_compliance_assignments` (+10)
   - `routes/db/monitoring.py` (6): `get_alert_rule`, `get_alert_rules`, `get_alert_suppressions` (+3)
   - `routes/db/jobs.py` (5): `get_all_jobs`, `get_dashboard_stats`, `get_job` (+2)
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/reporting.py`: `generate_availability_report_data`, `generate_compliance_report_data`, `generate_network_documentation_report_data`
-  - (+10 files)
-- Callers (138 in 44 files):
+  - (+11 files)
+- Callers (141 in 45 files):
   - `netcontrol/routes/monitoring.py` (18): `_alert_rule_summary`, `_build_poll_targets`, `_poll_sleep_seconds` (+15)
   - `netcontrol/routes/inventory.py` (14): `_bulk_add`, `_group_hosts`, `_remember_group_credential` (+11)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
   - `netcontrol/routes/intended_config.py` (7): `_check_scope`, `_host_remediation`, `build_variables` (+4)
-  - (+38 files)
-- Routes (57): `POST /api/admin/chatops/presets`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}`, `GET /api/admin/topology-stp-root-policies`, `PUT /api/admin/topology-stp-root-policies` (+51)
-- Requested by (50): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+44)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+247)
+  - (+39 files)
+- Routes (59): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+53)
+- Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+258)
 
 ## `ipam_allocations`
 
@@ -153,15 +163,4 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
   - `netcontrol/routes/ipam.py:list_reconciliation_diffs_api` uses `list_reconciliation_diffs` · `GET /api/ipam/reconciliation/diffs` ← `api/ipam.ts:useReconcileDiffs` (used by `pages/Ipam/Ipam.tsx`)
   - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `get_reconciliation_diff`, `mark_reconciliation_diff_resolved`
   - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `insert_reconciliation_diff`
-- Candidate tests: `tests/test_ipam_reconciliation.py`
-
-## `ipam_reconciliation_runs`
-
-- Created in: base schema, 0023_add_ipam_reconciliation
-- Queries (4):
-  - `routes/db/ipam.py`: `create_reconciliation_run`, `finalize_reconciliation_run`, `list_reconciliation_runs`, `mark_reconciliation_diff_resolved`
-- Callers (3):
-  - `netcontrol/routes/ipam.py:list_reconciliation_runs_api` uses `list_reconciliation_runs` · `GET /api/ipam/reconciliation/runs` ← `api/ipam.ts:useReconcileRuns` (used by `pages/Ipam/Ipam.tsx`)
-  - `netcontrol/routes/ipam_reconciliation.py:resolve_diff` uses `mark_reconciliation_diff_resolved`
-  - `netcontrol/routes/ipam_reconciliation.py:run_reconciliation` uses `create_reconciliation_run`, `finalize_reconciliation_run`
 - Candidate tests: `tests/test_ipam_reconciliation.py`

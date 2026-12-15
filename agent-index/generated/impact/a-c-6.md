@@ -4,6 +4,45 @@
 
 Tables from a to c (part 6 of 6). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
+## `config_snapshots`
+
+- Created in: base schema
+- Queries (7):
+  - `routes/db/topology.py` (7): `create_config_snapshot`, `delete_config_snapshot`, `delete_old_config_snapshots` (+4)
+- Callers (18 in 4 files):
+  - `netcontrol/routes/audit.py`: `ConfigDriftRule.evaluate`, `SecurityPostureRule.evaluate`
+  - `netcontrol/routes/config_drift.py` (14): `_analyze_drift_for_host`, `_bulk_close_drift_events`, `_capture_job_body` (+11)
+  - `netcontrol/routes/lab.py`: `clone_host`
+  - `netcontrol/routes/lab_drift.py`: `run_drift_check_for_device`
+- Routes (7): `POST /api/config-drift/baselines`, `PUT /api/config-drift/events/{event_id}/status`, `GET /api/config-drift/snapshots`, `POST /api/config-drift/snapshots/capture`, `POST /api/config-drift/snapshots/capture-group`, `DELETE /api/config-drift/snapshots/{snapshot_id}` (+1)
+- Requested by (5): `api/configuration.ts:useConfigSnapshots`, `api/configuration.ts:useCreateConfigBaseline`, `api/configuration.ts:useUpdateDriftEventStatus`, `api/lab.ts:useCloneHost`, `pages/Configuration/SetBaselineModal.tsx:SetBaselineModal`
+- Candidate tests: `tests/test_object_scope_config_api.py`, `tests/test_config_drift.py`, `tests/test_config_text_readers_masking.py`, `tests/test_api_token_credential_routes.py`, `tests/test_credential_isolation_http.py`, `tests/test_deployment_lab_access.py` (+11)
+
+## `config_templates`
+
+- Created in: 0042_add_audit_report_tables, 0087_add_intended_configs
+- Queries (4):
+  - `routes/db/intended_config.py`: `_template_select`, `create_config_template`, `delete_config_template`, `update_config_template`
+- Callers (3):
+  - `netcontrol/routes/intended_config.py:create_template` uses `create_config_template` · `POST /api/intended-config/templates` ← `api/intendedConfig.ts:intendedConfigApi.createTemplate`, `api/intendedConfig.ts:useCreateIntendedTemplate` (used by `pages/Configuration/TemplateModal.tsx`)
+  - `netcontrol/routes/intended_config.py:delete_template` uses `delete_config_template` · `DELETE /api/intended-config/templates/{template_id}` ← `api/intendedConfig.ts:intendedConfigApi.deleteTemplate`, `api/intendedConfig.ts:useDeleteIntendedTemplate` (used by `pages/Configuration/IntendedTemplatesView.tsx`)
+  - `netcontrol/routes/intended_config.py:update_template` uses `update_config_template` · `PUT /api/intended-config/templates/{template_id}` ← `api/intendedConfig.ts:intendedConfigApi.updateTemplate`, `api/intendedConfig.ts:useUpdateIntendedTemplate` (used by `pages/Configuration/TemplateModal.tsx`)
+- Candidate tests: `tests/test_intended_config_db.py`, `tests/test_object_scope_config_api.py`, `tests/test_intended_config_api.py`, `tests/test_object_scope_api.py`
+
+## `console_ports`
+
+- Created in: 0110_add_ipam_and_device_model_gaps
+- Queries (7):
+  - `routes/db/dcim.py` (7): `_delete`, `_merged`, `_rack_reservations` (+4)
+- Callers (36 in 4 files):
+  - `netcontrol/graphql_api/context.py`: `(module)`, `GraphQLContext._host_records_loader`, `GraphQLContext.dcim_records`
+  - `netcontrol/routes/dcim.py` (8): `_EndpointScope.site_of`, `_EndpointScope.visible`, `_check_ref_scope` (+5)
+  - `netcontrol/routes/device_model.py` (4): `delete_component_template`, `get_component_template`, `list_component_templates` (+1)
+  - `netcontrol/routes/ipam_model.py` (21): `_aggregate_values`, `_next_prefix_target`, `_require_group` (+18)
+- Routes (21): `GET /api/dcim/component-templates`, `DELETE /api/dcim/component-templates/{template_id}`, `GET /api/dcim/component-templates/{template_id}`, `PUT /api/dcim/component-templates/{template_id}`, `GET /api/dcim/racks/{rack_id}/power`, `DELETE /api/ipam/aggregates/{aggregate_id}` (+15)
+- Requested by (5): `api/dcim.ts:useDcimList`, `api/dcim.ts:useDcimRecord`, `api/dcim.ts:useDeleteDcimRecord`, `api/dcim.ts:useRackPower`, `api/dcim.ts:useSaveDcimRecord`
+- Candidate tests: `tests/test_csrf_session_binding.py`, `tests/test_git_sources.py`, `tests/test_opnsense_carp.py`, `tests/test_os_cves.py`, `tests/test_requirements_lock.py`, `tests/test_software.py` (+3)
+
 ## `credentials`
 
 - Created in: base schema
@@ -23,7 +62,7 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - (+7 files)
 - Routes (24): `POST /api/admin/users`, `DELETE /api/admin/users/{user_id}`, `POST /api/credentials`, `GET /api/credentials/secrets-providers`, `POST /api/credentials/service`, `DELETE /api/credentials/service/{cred_id}` (+18)
 - Requested by (20): `api/gitSources.ts:useDeleteGitSource`, `api/gitSources.ts:useGitSources`, `api/gitSources.ts:useUpdateGitSource`, `api/inventory.ts:useDiscoverySshDefaults`, `api/jobs.ts:useCreateCredential`, `api/jobs.ts:useCredentialUsage` (+14)
-- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+78)
+- Candidate tests: `tests/test_deployment_credentials_reach_device_login.py`, `tests/test_credential_usage.py`, `tests/test_secrets_providers.py`, `tests/test_inventory_collection.py`, `tests/test_week6_api_token_integration.py`, `tests/test_authz_cache.py` (+80)
 
 ## `critical_interfaces`
 
@@ -77,9 +116,20 @@ Tables from a to c (part 6 of 6). Per table, what a change to it moves, first or
   - `netcontrol/routes/reporting.py:create_oid_profile` uses `create_custom_oid_profile` · `POST /api/oid-profiles` ← `api/monitoring.ts:useCreateOidProfile` (used by `pages/Monitoring/OidProfileModal.tsx`)
   - `netcontrol/routes/reporting.py:delete_oid_profile` uses `delete_custom_oid_profile` · `DELETE /api/oid-profiles/{profile_id}` ← `api/monitoring.ts:useDeleteOidProfile` (used by `pages/Monitoring/OidProfilesTab.tsx`)
   - `netcontrol/routes/reporting.py:get_oid_profile` uses `get_custom_oid_profile` · `GET /api/oid-profiles/{profile_id}` ← `api/monitoring.ts:useOidProfile` (used by `pages/Monitoring/OidProfileModal.tsx`)
-  - `netcontrol/routes/reporting.py:list_oid_profiles` uses `get_custom_oid_profiles` · `GET /api/oid-profiles` ← `api/monitoring.ts:useOidProfiles` (used by `pages/Monitoring/OidProfilesTab.tsx`, `pages/Monitoring/RulesTab.tsx`)
+  - `netcontrol/routes/reporting.py:list_oid_profiles` uses `get_custom_oid_profiles` · `GET /api/oid-profiles` ← `api/monitoring.ts:useOidProfiles` (used by `pages/Monitoring/OidProfilesTab.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`)
   - `netcontrol/routes/reporting.py:update_oid_profile` uses `update_custom_oid_profile` · `PUT /api/oid-profiles/{profile_id}` ← `api/monitoring.ts:useUpdateOidProfile` (used by `pages/Monitoring/OidProfileModal.tsx`)
-- Candidate tests: `tests/test_oid_profile_poll.py`
+- Candidate tests: `tests/test_oid_profile_poll.py`, `tests/test_rest_pollers.py`
+
+## `custom_oid_values`
+
+- Created in: base schema, 0212_custom_pollers
+- Queries (3):
+  - `routes/db/metrics.py`: `get_custom_oid_values`, `prune_custom_oid_values`, `replace_custom_oid_values`
+- Callers (3):
+  - `netcontrol/custom_oids.py:prune_values` uses `prune_custom_oid_values`
+  - `netcontrol/custom_oids.py:store_latest` uses `replace_custom_oid_values`
+  - `netcontrol/routes/reporting.py:host_custom_values` uses `get_custom_oid_values` · `GET /api/monitoring/hosts/{host_id}/custom-values` ← `api/monitoring.ts:useHostCustomValues` (used by `pages/DeviceDetail/CustomValuesCard.tsx`)
+- Candidate tests: `tests/test_oid_profile_poll.py`, `tests/test_rest_pollers.py`
 
 ## `cve_enrichment`
 

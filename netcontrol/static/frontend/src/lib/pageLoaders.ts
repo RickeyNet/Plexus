@@ -102,6 +102,7 @@ const SECTION_TO_PAGE: Record<string, PageKey> = {
   'change-management': 'changeManagement',
   reports: 'reports',
   approvals: 'jobs',
+  'show-commands': 'jobs',
   jobs: 'jobs',
   playbooks: 'jobs',
   templates: 'jobs',

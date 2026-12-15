@@ -125,37 +125,42 @@ Tables from a to c (part 4 of 6). Per table, what a change to it moves, first or
 - Requested by (6): `api/virtualization.ts:useCluster`, `api/virtualization.ts:useClusters`, `api/virtualization.ts:useDeleteCluster`, `api/virtualization.ts:useHostClusters`, `api/virtualization.ts:useSaveCluster`, `api/virtualization.ts:useVirtualMachines`
 - Candidate tests: `tests/test_virtualization.py`, `tests/test_graphql_models.py`
 
-## `compliance_profile_assignments`
+## `command_run_hosts`
 
-- Created in: base schema
-- Queries (9):
-  - `routes/db/topology.py` (9): `create_compliance_assignment`, `delete_compliance_assignment`, `get_compliance_assignment` (+6)
-- Callers (15 in 3 files):
-  - `netcontrol/routes/compliance.py` (13): `_require_assignment`, `_run_compliance_check_once`, `_scan_hosts` (+10)
-  - `netcontrol/routes/lab.py`: `_evaluate_compliance_impact`
-  - `netcontrol/routes/risk_analysis.py`: `_run_risk_analysis_for_host`
-- Routes (10): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `DELETE /api/compliance/assignments/{assignment_id}`, `PUT /api/compliance/assignments/{assignment_id}` (+4)
-- Requested by (9): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfiles`, `api/compliance.ts:useComplianceSummary`, `api/compliance.ts:useDeleteAssignment` (+3)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_meraki_compliance.py`, `tests/test_compliance_export.py` (+7)
+- Created in: base schema, 0216_command_runs
+- Queries (8):
+  - `routes/db/command_runs.py`: `_runs`, `create_command_run`, `finish_command_run`, `finish_command_run_host`, `get_command_run`, `get_command_run_host`, `get_command_run_results`, `start_command_run_host`
+- Callers (6):
+  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
+  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`, `finish_command_run_host`, `start_command_run_host`
+  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
+  - `netcontrol/routes/command_runs.py:start_run` uses `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun` (used by `pages/Jobs/RunCommandsModal.tsx`)
+- Candidate tests: `tests/test_command_runs.py`
 
-## `compliance_profiles`
+## `command_run_outputs`
 
-- Created in: base schema
-- Queries (20):
-  - `routes/db/credentials.py`: `_usage_sources`
-  - `routes/db/meraki_compliance.py` (6): `get_meraki_compliance_assignment`, `get_meraki_compliance_assignments_due`, `get_meraki_compliance_result` (+3)
-  - `routes/db/reporting.py`: `generate_compliance_report_data`
-  - `routes/db/topology.py` (12): `_compliance_host_status`, `create_compliance_profile`, `delete_compliance_profile` (+9)
-- Callers (42 in 9 files):
-  - `netcontrol/mcp/tools/compliance.py`: `_latest_results`
-  - `netcontrol/routes/compliance.py` (21): `_assignment_scan_inputs`, `_host_commands`, `_require_assignment` (+18)
-  - `netcontrol/routes/compliance_remediation.py`: `_require_profile`
-  - `netcontrol/routes/lab.py`: `_evaluate_compliance_impact`
-  - `netcontrol/routes/meraki_compliance.py` (13): `_get_profile_or_404`, `_run_due_org`, `delete_meraki_assignment_api` (+10)
-  - `netcontrol/routes/meraki_topology.py`: `_compliance_payload_sink`
-  - `netcontrol/routes/reporting.py`: `_generate_report_rows`, `export_compliance_csv`
-  - `netcontrol/routes/risk_analysis.py`: `_run_risk_analysis_for_host`
-  - `routes/seed.py`: `seed`
-- Routes (27): `GET /api/compliance/assignments`, `POST /api/compliance/assignments`, `POST /api/compliance/assignments/bulk`, `POST /api/compliance/assignments/scan-bulk`, `PUT /api/compliance/assignments/{assignment_id}`, `GET /api/compliance/export` (+21)
-- Requested by (26): `api/compliance.ts:hostExportUrl`, `api/compliance.ts:merakiExportUrl`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useComplianceProfile`, `api/compliance.ts:useComplianceProfiles` (+20)
-- Candidate tests: `tests/test_meraki_compliance.py`, `tests/test_api_token_credential_routes.py`, `tests/test_compliance_scan_jobs.py`, `tests/test_object_scope_features.py`, `tests/test_compliance_bulk_assign.py`, `tests/test_postgres_backend.py` (+15)
+- Created in: base schema, 0216_command_runs
+- Queries (3):
+  - `routes/db/command_runs.py`: `finish_command_run_host`, `get_command_run_host`, `get_command_run_results`
+- Callers (4):
+  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:compare_runs` uses `get_command_run_results` · `GET /api/command-runs/{run_id}/compare/{other_id}` ← `api/commandRuns.ts:useCompareCommandRuns` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run_host`
+  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
+
+## `command_runs`
+
+- Created in: base schema, 0216_command_runs
+- Queries (8):
+  - `routes/db/command_runs.py`: `_runs`, `count_active_command_runs`, `create_command_run`, `delete_expired_command_runs`, `finish_command_run`, `get_command_run`, `get_command_run_host`, `touch_command_run`
+- Callers (7):
+  - `netcontrol/app.py:_cleanup_expired_jobs` uses `delete_expired_command_runs`
+  - `netcontrol/routes/command_runs.py:_heartbeat` uses `touch_command_run`
+  - `netcontrol/routes/command_runs.py:_require_run` uses `get_command_run`
+  - `netcontrol/routes/command_runs.py:compare_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/compare/{other_id}/hosts/{host_id}` ← `api/commandRuns.ts:useCompareCommandRunHost` (used by `pages/Jobs/CommandRunCompare.tsx`)
+  - `netcontrol/routes/command_runs.py:execute_run` uses `finish_command_run`
+  - `netcontrol/routes/command_runs.py:get_run_host` uses `get_command_run_host` · `GET /api/command-runs/{run_id}/hosts/{run_host_id}` ← `api/commandRuns.ts:useCommandRunOutput` (used by `pages/Jobs/CommandRunView.tsx`)
+  - `netcontrol/routes/command_runs.py:start_run` uses `count_active_command_runs`, `create_command_run` · `POST /api/command-runs` ← `api/commandRuns.ts:useStartCommandRun` (used by `pages/Jobs/RunCommandsModal.tsx`)
+- Candidate tests: `tests/test_command_runs.py`

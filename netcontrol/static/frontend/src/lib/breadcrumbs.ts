@@ -44,6 +44,7 @@ const LABELS: Record<string, string> = {
   '/change-management/maintenance': 'Changes · Maintenance',
   '/reports': 'Reports',
   '/assignments': 'Delegator · Assignments',
+  '/show-commands': 'Delegator · Show Commands',
   '/tasks': 'Delegator · Tasks',
   '/instructions': 'Delegator · Instructions',
   // Legacy paths that still open the Delegator tabs (LEGACY_PATHS in Jobs.tsx).

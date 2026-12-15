@@ -451,6 +451,19 @@ queue never starts. A job row carries `approval_status` (`not_required`,
 or a denial), `approved_at` (UTC ISO 8601) and `approval_comment`. See
 [jobs.md](jobs.md#approvals).
 
+### Command runs
+Read-only show commands on inventory devices. See [command-runner.md](command-runner.md).
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET    | `/api/command-runs/catalog` | `{sets: [{key, label}], platforms: [{label, device_types, allowed, sets}]}`: the allow list per platform |
+| GET    | `/api/command-runs` | Runs with a device the caller may read, newest first (`limit` 1 to 200, default 50; `offset`). Each: `id`, `name`, `group_id`, `group_name`, `sets`, `commands`, `created_by`, `created_at`, `finished_at`, `status` (`running`, `success`, `partial`, `failed`, `interrupted`), `hosts_total`, `hosts_ok`, `hosts_partial`, `hosts_failed`, `hosts_skipped` |
+| POST   | `/api/command-runs` | `jobs.write`, audited. `{host_ids \| group_id, sets?, commands?, credential_id?, name?}`. `202` with `{id, status, hosts, skipped}`; the run goes on after the answer. `400` when a command is on no chosen device's allow list or no device is left to run on, `404` for an unknown device or group, `403` for a read-only one or another user's credential, `429` while five runs are in progress |
+| GET    | `/api/command-runs/{id}` | The run with `hosts`: `id`, `host_id`, `hostname`, `ip_address`, `device_type`, `status`, `error`, `started_at`, `finished_at` |
+| GET    | `/api/command-runs/{id}/hosts/{run_host_id}` | One device with `outputs`: `command`, `status` (`ok`, `failed`, `not_allowed`), `output`, `error`, `truncated`; `secrets_masked` |
+| GET    | `/api/command-runs/{id}/compare/{other_id}` | `{base, other, rows: [{host_id, hostname, command, result}]}`; `result`: `same`, `changed`, `only_base`, `only_other`, `not_compared` |
+| GET    | `/api/command-runs/{id}/compare/{other_id}/hosts/{host_id}` | `diffs` of one inventory device: `command`, `diff` (unified), `added`, `removed`; `secrets_masked` |
+
 ### Integration availability mutes
 Mutes of the entities the integrations collect (Meraki, Cato, FMC, Panorama, Appgate, OPNsense, AWS, Azure, GCP). A muted entity is left off the Dashboard and raises no alert. See [meraki-topology.md](meraki-topology.md#muting).
 

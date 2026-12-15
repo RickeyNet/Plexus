@@ -235,6 +235,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Jobs/
 
 - `ApprovalsTab.test.tsx`
+- `CommandsTab.test.tsx`: Delegator > Show Commands: the run list, a run's output, a comparison and the helpers behind them.
 - `JobOutputModal.test.tsx`
 - `formModals.test.tsx`
 - `helpers.test.ts`

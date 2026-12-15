@@ -68,6 +68,6 @@ Keys from d to k. What each feature key gates and where it is enforced; grep ``^
 
 - Registry: gateable, writable; in nav. Permissions: `jobs`, `jobs.write`, `jobs.approve`.
 - Note: jobs.approve: approve or deny jobs whose playbook needs approval (docs/jobs.md#approvals).
-- Routes: `netcontrol/routes/jobs.py` 12 routes `/api/jobs` (`require_feature`, `require_feature_method`)
+- Routes: `netcontrol/routes/command_runs.py` 7 routes `/api/command-runs` (`require_feature_method`); `netcontrol/routes/jobs.py` 12 routes `/api/jobs` (`require_feature`, `require_feature_method`)
 - Checks: `netcontrol/chatops/commands.py`: `(module)` (`jobs`, `jobs.write`); `netcontrol/routes/jobs.py`: `JOB_APPROVE_FEATURE` (`jobs.approve`), `_require_approver` (`jobs.approve`), `websocket_job`; `netcontrol/routes/object_changes.py`: `TYPE_FEATURES`; `netcontrol/scoped_dashboard.py`: `DASHBOARD_KEY_FEATURES`
-- Frontend: `components/Sidebar.tsx`: nav `/assignments`, nav `/change-management`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/Jobs.tsx`: tab `approvals` (`jobs.approve`), tab `assignments`
+- Frontend: `components/Sidebar.tsx`: nav `/assignments`, nav `/change-management`; `pages/Dashboard/dashboardLinks.ts`: `canUseFeature`; `pages/Jobs/CommandsTab.tsx`: `canWriteFeature` (`jobs.write`); `pages/Jobs/Jobs.tsx`: tab `approvals` (`jobs.approve`), tab `assignments`, tab `commands`

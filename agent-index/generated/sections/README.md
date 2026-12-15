@@ -11,7 +11,7 @@ One map per hand-written guide: every heading with its first line, length and si
 | `agent-index/backend/app-and-auth.md` | 12.9 | [backend-app-and-auth](backend-app-and-auth.md) |
 | `agent-index/backend/database.md` | 10.4 | [backend-database](backend-database.md) |
 | `agent-index/backend/integrations.md` | 13.2 | [backend-integrations](backend-integrations.md) |
-| `agent-index/backend/jobs-and-playbooks.md` | 18.0 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
+| `agent-index/backend/jobs-and-playbooks.md` | 18.5 | [backend-jobs-and-playbooks](backend-jobs-and-playbooks.md) |
 | `agent-index/backend/monitoring.md` | 20.0 | [backend-monitoring](backend-monitoring.md) |
 | `agent-index/backend/other-subsystems.md` | 16.5 | [backend-other-subsystems](backend-other-subsystems.md) |
 | `agent-index/conventions.md` | 11.2 | [conventions](conventions.md) |

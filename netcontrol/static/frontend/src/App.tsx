@@ -253,6 +253,7 @@ export function App() {
               links keep working - Jobs.tsx maps them to the right tab. */}
           <Route path="/assignments" element={<Jobs />} />
           <Route path="/approvals" element={<Jobs />} />
+          <Route path="/show-commands" element={<Jobs />} />
           <Route path="/tasks" element={<Jobs />} />
           <Route path="/instructions" element={<Jobs />} />
           {/* Credentials and secret variables moved to Settings > Authentication. */}

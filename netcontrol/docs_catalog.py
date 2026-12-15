@@ -86,6 +86,7 @@ PAGES: list[tuple[str, list[tuple[str, str]]]] = [
         "Configuration and change",
         [
             ("Running-Jobs", "docs/jobs.md"),
+            ("Show-Commands", "docs/command-runner.md"),
             ("Writing-Playbooks", "docs/writing-playbooks.md"),
             ("Config-Backups-and-Drift", "docs/config-backups-and-drift.md"),
             ("Intended-Configuration", "docs/intended-config.md"),

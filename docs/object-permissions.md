@@ -100,6 +100,7 @@ outside their devices.
 |---------|-------------------|--------------------|
 | Dashboard | Stats, recent jobs, groups, health and open alerts over the user's hosts and jobs (not cached); no topology problems | - |
 | Monitoring (polls, alerts, rules, suppressions, SLA, availability, baselines, interface errors, metrics, Meraki alerts) | Per host, filtered in SQL before limits and counts; rules by target host or group (global rules shared); integration entities only when mapped to a readable host; Cato egress and shared host findings empty | Acknowledge, poll and compute need write on the host; a rule needs write on its target; global rules, OID profile changes, site mutes and Cato checks are refused |
+| Command runs | A run shows only its devices in readable groups; with none it does not exist (`404`) | Starting one needs write on every device |
 | Jobs | A job is visible when every target host (or its group) is readable; dynamic group jobs to their launcher only | Launch, cancel, retry, rerun and priority need write on every target; ad-hoc IPs are refused |
 | Playbooks, templates | Shared catalogue | Unrestricted users only |
 | Deployments, maintenance windows, risk analysis | By group and hosts | Need write on the group and hosts; global windows unrestricted only |

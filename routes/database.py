@@ -14,6 +14,8 @@ Tables:
     credentials       - encrypted SSH credentials per inventory group
     jobs              - execution history
     job_events        - per-host log lines for each job
+    command_runs      - read-only show commands run on hosts, with command_run_hosts and command_run_outputs
+                        (what each host answered per command; migration 0216)
     audit_events      - immutable audit trail for auth, CRUD, and operational actions
     topology_links    - discovered L2/L3 neighbor relationships between devices
     interface_stats   - SNMP interface counter snapshots for utilization calculation
@@ -552,6 +554,47 @@ CREATE TABLE IF NOT EXISTS job_events (
     host        TEXT    DEFAULT '',
     message     TEXT    NOT NULL DEFAULT ''
 );
+
+CREATE TABLE IF NOT EXISTS command_runs (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL DEFAULT '',
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE SET NULL,
+    sets_json       TEXT    NOT NULL DEFAULT '[]',
+    commands_json   TEXT    NOT NULL DEFAULT '[]',
+    status          TEXT    NOT NULL DEFAULT 'running',
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at      TEXT    NOT NULL DEFAULT (datetime('now')),
+    finished_at     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS command_run_hosts (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          INTEGER NOT NULL REFERENCES command_runs(id) ON DELETE CASCADE,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE SET NULL,
+    hostname        TEXT    NOT NULL DEFAULT '',
+    ip_address      TEXT    NOT NULL DEFAULT '',
+    device_type     TEXT    NOT NULL DEFAULT '',
+    status          TEXT    NOT NULL DEFAULT 'queued',
+    error           TEXT    NOT NULL DEFAULT '',
+    started_at      TEXT,
+    finished_at     TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_command_run_hosts_run ON command_run_hosts (run_id);
+CREATE INDEX IF NOT EXISTS idx_command_run_hosts_host ON command_run_hosts (host_id);
+
+CREATE TABLE IF NOT EXISTS command_run_outputs (
+    id              BIGINT PRIMARY KEY AUTOINCREMENT,
+    run_host_id     INTEGER NOT NULL REFERENCES command_run_hosts(id) ON DELETE CASCADE,
+    position        INTEGER NOT NULL DEFAULT 0,
+    command         TEXT    NOT NULL,
+    status          TEXT    NOT NULL DEFAULT 'ok',
+    output          TEXT    NOT NULL DEFAULT '',
+    error           TEXT    NOT NULL DEFAULT '',
+    truncated       INTEGER NOT NULL DEFAULT 0,
+    digest          TEXT    NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_command_run_outputs_host ON command_run_outputs (run_host_id, position);
 
 CREATE TABLE IF NOT EXISTS audit_events (
     id              BIGINT PRIMARY KEY AUTOINCREMENT,
@@ -4610,6 +4653,7 @@ from routes.db.cato_egress import *  # noqa: E402,F403
 from routes.db.chatops import *  # noqa: E402,F403
 from routes.db.circuits import *  # noqa: E402,F403
 from routes.db.cloud import *  # noqa: E402,F403
+from routes.db.command_runs import *  # noqa: E402,F403
 from routes.db.component_templates import *  # noqa: E402,F403
 from routes.db.credentials import *  # noqa: E402,F403
 from routes.db.critical_interfaces import *  # noqa: E402,F403

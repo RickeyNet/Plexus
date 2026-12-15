@@ -57,6 +57,7 @@ from netcontrol.account_rules import API_TOKEN_USER
 from netcontrol.bounded_map import prune_expired
 from netcontrol.db_errors import client_error_for
 from netcontrol.dhcp_pools import record_server_scopes as record_dhcp_server_pools
+from netcontrol.discovery_crawl import LOOP_NAME as discovery_crawl_loop_name, discovery_crawl_loop
 from netcontrol.http_middleware import PlexusHTTPMiddleware
 from netcontrol.integrations.cisco_fdm.collector import fdm_poll_loop
 from netcontrol.integrations.os_cves.sync import os_cve_feed_loop
@@ -147,6 +148,7 @@ from netcontrol.routes.cloud_visibility import (
     persist_cloud_traffic_sync_status,
     router as cloud_visibility_router,
 )
+from netcontrol.routes.command_runs import router as command_runs_router
 from netcontrol.routes.compliance import (
     ComplianceAssignmentCreate,
     ComplianceAssignmentUpdate,
@@ -208,6 +210,7 @@ from netcontrol.routes.device_model import (
 from netcontrol.routes.dhcp import router as dhcp_router, sync_dhcp_server
 from netcontrol.routes.dhcp_adapters import DhcpAdapterError, collect_dhcp_snapshot, is_collection_fed
 from netcontrol.routes.dhcp_pools import router as dhcp_pools_router
+from netcontrol.routes.discovery_crawl import router as discovery_crawl_router
 from netcontrol.routes.dynamic_groups import router as dynamic_groups_router
 from netcontrol.routes.escalation_policies import (
     admin_router as escalation_policies_admin_router,
@@ -320,6 +323,7 @@ from netcontrol.routes.metrics_engine import (
     flush_v3_state,
     router as metrics_engine_router,
     stop_receivers,
+    stop_telemetry_receiver,
 )
 from netcontrol.routes.monitoring import (
     LOOP_BASELINE,
@@ -385,6 +389,7 @@ from netcontrol.routes.reporting import (
     oid_profiles_router,
     router as reporting_router,
 )
+from netcontrol.routes.rest_pollers import admin_router as rest_pollers_admin_router, router as rest_pollers_router
 from netcontrol.routes.risk_analysis import (
     _CRITICAL_PATTERNS,
     RiskAnalysisRequest,
@@ -1322,6 +1327,9 @@ async def _cleanup_expired_jobs() -> int:
     if deleted:
         LOGGER.info("Deleted %s expired job(s) older than %s day(s)", deleted, retention_days)
         increment_metric("jobs.retention.deleted")
+    runs = await db.delete_expired_command_runs(retention_days)
+    if runs:
+        LOGGER.info("Deleted %s expired command run(s) older than %s day(s)", runs, retention_days)
     return deleted
 
 
@@ -1443,6 +1451,8 @@ async def _load_persisted_security_settings():
     state.IPAM_SYNC_CONFIG = state._sanitize_ipam_sync_config(ipam_sync)
     ipam_snapshot = await db.get_auth_setting("ipam_snapshot")
     state.IPAM_SNAPSHOT_CONFIG = state._sanitize_ipam_snapshot_config(ipam_snapshot)
+    discovery_crawl = await db.get_auth_setting("discovery_crawl")
+    state.DISCOVERY_CRAWL_CONFIG = state._sanitize_discovery_crawl_config(discovery_crawl)
     meraki_alerts_config = await db.get_auth_setting("meraki_alerts")
     state.MERAKI_ALERTS_CONFIG = state._sanitize_meraki_alerts_config(meraki_alerts_config)
     await load_meraki_alert_status()
@@ -2110,6 +2120,7 @@ async def lifespan(app: FastAPI):
             federation_sync_loop,
             _ipam_sync_loop,
             ipam_snapshot_loop,
+            discovery_crawl_loop,
             _dhcp_sync_loop,
             _software_refresh_loop,
             lab_runtime_ttl_loop,
@@ -2142,6 +2153,7 @@ async def lifespan(app: FastAPI):
                 (_sla_rollup_loop, LOOP_SLA),
                 (_ipam_sync_loop, _IPAM_SYNC_LOOP_NAME),
                 (ipam_snapshot_loop, ipam_snapshot_loop_name),
+                (discovery_crawl_loop, discovery_crawl_loop_name),
                 (status_poll.status_poll_loop, status_poll.LOOP_NAME),
             )
         },
@@ -2272,6 +2284,10 @@ async def lifespan(app: FastAPI):
             stop_receivers()
         except Exception as exc:
             LOGGER.warning("event receivers: shutdown failed: %s", type(exc).__name__)
+        try:
+            await stop_telemetry_receiver()
+        except Exception as exc:
+            LOGGER.warning("telemetry receiver: shutdown failed: %s", type(exc).__name__)
         try:
             db.set_audit_event_hook(None)
             await siem_forwarder.stop_dispatcher()
@@ -2928,6 +2944,11 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature("jobs"))],
 )
 app.include_router(jobs_ws_router)  # WebSocket - handles its own auth
+# Command runner: reading runs needs jobs, starting one jobs.write.
+app.include_router(
+    command_runs_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("jobs"))],
+)
 # Inventory + admin
 app.include_router(
     inventory_router,
@@ -2954,6 +2975,7 @@ app.include_router(remote_poller_api_router)
 app.include_router(server_agents_admin_router, dependencies=[Depends(require_admin)])
 # Vendor security feeds of the server-side Linux package CVE check (docs/os-cve-feeds.md).
 app.include_router(os_cve_feeds_router, dependencies=[Depends(require_admin)])
+app.include_router(discovery_crawl_router, dependencies=[Depends(require_admin)])
 app.include_router(server_agent_ingest_router)
 # Hardware components with serials and their history (docs/hardware-inventory.md):
 # read with inventory, the on-demand SNMP read with inventory.write.
@@ -3382,6 +3404,14 @@ app.include_router(
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 app.include_router(oid_profiles_admin_router, dependencies=[Depends(require_admin)])
+# REST pollers (netcontrol/rest_pollers.py): read with monitoring, the secret
+# masked; creating, changing, deleting and testing one is admin-only (the
+# poll sends the stored secret to its URL).
+app.include_router(
+    rest_pollers_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+app.include_router(rest_pollers_admin_router, dependencies=[Depends(require_admin)])
 # Audit Report Engine: read with reports; starting a run and changing a
 # schedule or an override need reports.write.
 app.include_router(

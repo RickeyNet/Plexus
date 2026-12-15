@@ -86,6 +86,10 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 ## netcontrol/static/frontend/src/pages/Jobs/
 
 - `ApprovalsTab.tsx`: Jobs awaiting approval that the signed-in user may decide (the server leaves out their own jobs and jobs outside their object scope).
+- `CommandRunCompare.tsx`: What changed between two runs, device by device.
+- `CommandRunView.tsx`: One run: its devices, and the output of the one opened.
+- `CommandsTab.tsx`: Show Commands: the runs, one run's output (`?run=<id>`) or two runs side by side (`?run=<earlier>&compare=<later>`).
+- `HostTargetPicker.tsx`: The inventory groups with their hosts as checkboxes, and a search box: a group's box picks all its hosts.
 - `JobInputsForm.tsx`: The run dialog's typed inputs, one labelled control per schema field.
 - `JobOutputModal.tsx`: exports JobOutputModal
 - `Jobs.tsx`: exports Jobs
@@ -94,8 +98,10 @@ Configuration, compliance, jobs, deployments, change and audit pages. One line p
 - `PlaybookFormModal.tsx`: exports PlaybookFormModal
 - `PlaybookInputsEditor.tsx`: Edits the typed inputs the run dialog asks for: one block per field.
 - `PlaybooksTab.tsx`: exports PlaybooksTab
+- `RunCommandsModal.tsx`: Start a command run: the devices, the commands and the credential.
 - `TemplateFormModal.tsx`: exports TemplateFormModal
 - `TemplatesTab.tsx`: exports TemplatesTab
+- `commandRuns.ts`: Pure helpers of the Show Commands tab: what a run is called, what it covered, the body a new one sends, and the summary of a comparison.
 - `helpers.ts`: exports priorityLabel, priorityTone, isJobCancellable, isJobFinished, isJobRetryable, jobDeviceCounts, jobTargetLabel, JobStreamLine, JobStreamFrame, classifyJobFrame (+11)
 - `jobInputs.ts`: Typed job inputs: the run dialog's values and checks, and the schema editor's rows.
 

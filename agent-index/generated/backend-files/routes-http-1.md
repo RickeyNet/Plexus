@@ -31,6 +31,7 @@
 - `cloud_metric_pullers.py`: cloud_metric_pullers.py -- Scheduled traffic-metric pullers for each cloud provider.
 - `cloud_status.py`: Status-only reads of the AWS and Azure accounts of Cloud Visibility.
 - `cloud_visibility.py` **[large: ~2k lines]**: cloud_visibility.py -- Cloud network visibility APIs (AWS/Azure/GCP).
+- `command_runs.py`: Command runner: read-only show commands on inventory hosts, the output kept per host, two runs compared (``/api/command-runs``; docs/comman…
 - `compliance.py` **[large: ~1k lines]**: compliance.py -- Compliance profile CRUD, assignment management, scan execution, admin scheduling, and background compliance check loop.
 - `compliance_remediation.py`: compliance_remediation.py -- fix failed host compliance rules on devices.
 - `config_backups.py`: config_backups.py -- Config backup routes: policies, backup records, restore, admin schedule.
@@ -46,13 +47,14 @@
 - `dhcp.py`: dhcp.py -- DHCP scope/lease integration routes (Phase F).
 - `dhcp_adapters.py`: dhcp_adapters.py -- External DHCP server adapters for scope/lease sync.
 - `dhcp_pools.py`: dhcp_pools.py -- DHCP pool utilization: the API (docs/monitoring.md#dhcp-pool-utilization).
+- `discovery_crawl.py`: Admin routes of the CDP / LLDP discovery crawl (``netcontrol.discovery_crawl``, docs/discovery-crawl.md): its setting and last summary, a c…
 - `dynamic_groups.py`: Dynamic groups API: saved host filters (``/api/dynamic-groups``).
 - `entity_root_cause.py`: Down root cause of the entities that integrations collect.
 - `escalation_policies.py`: escalation_policies.py -- The API of escalation policies and on-call rotations (``netcontrol.escalation_policies``; docs/alert-notification…
 - `event_viewer.py`: Event viewer extras of Monitoring > Events (received syslog messages and SNMP traps, ``trap_syslog_events``).
 - `export_templates.py`: Export templates: ``/api/export-templates``.
 - `federation.py`: federation.py -- Multi-instance federation APIs.
-- `flow_collector.py`: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
+- `flow_collector.py` **[large: ~2k lines]**: flow_collector.py -- NetFlow v5/v9, sFlow, and IPFIX collection
 - `geo_aps.py`: geo_aps.py - AP planner API: Wi-Fi access points on floor plans and the Meraki floor plan import.
 - `geolocation.py`: geolocation.py - Site, floor, floor plan, and device placement API routes.
 - `git_sources.py`: Git data sources: CRUD, "Sync now", the periodic sync loop and the guard that keeps records a source owns read-only.
@@ -112,6 +114,7 @@
 - `qos.py`: qos.py -- QoS policy monitoring API: the newest class statistics of a host, one class's history, and the classes dropping the most across t…
 - `remote_pollers.py`: Remote polling agents: the admin API, the group / host assignment API and the poller API (docs/remote-pollers.md).
 - `reporting.py` **[large: ~1k lines]**: reporting.py -- Report generation and CSV export for availability, compliance, and interface utilization data.
+- `rest_pollers.py`: rest_pollers.py -- REST pollers API (``netcontrol/rest_pollers.py``).
 - `risk_analysis.py`: risk_analysis.py -- Pre-change risk analysis engine and API routes.
 - `route_capture.py`: route_capture.py -- Read a device's route table over SSH and store it for the path trace.
 - `route_monitoring.py`: route_monitoring.py -- Route table monitoring API (``netcontrol.route_monitor``, docs/monitoring.md "Route table monitoring"): a host's cur…
@@ -139,9 +142,3 @@
 - `templates.py`: templates.py -- Template CRUD routes.
 - `tls_certificates.py`: Certificate inventory: the API, the scheduler and the alerts (docs/certificate-monitoring.md).
 - `tool_history.py`: Tool history: the last runs each user made of Path Mode (Topology), the Reachability sweep and Summarize (Network Tools), so one can be ope…
-- `topology.py` **[large: ~3k lines]**: topology.py -- Topology visualization, discovery, and change-tracking routes.
-- `topology_availability.py`: Availability tracking of the entities that integrations collect.
-- `topology_monitoring.py`: Monitoring state for the topology status overlay.
-- `topology_sla.py`: SLA targets of topology (API-collected) entities.
-- `topology_traffic.py`: Traffic rates of topology entities: the readings and the counter store.
-- `upgrades.py` **[large: ~6k lines]**: upgrades.py -- IOS-XE Staged Upgrade Tool

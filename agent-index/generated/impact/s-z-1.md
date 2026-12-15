@@ -2,7 +2,7 @@
 
 # Change impact: s-z
 
-Tables from s to z (part 1 of 7). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
+Tables from s to z (part 1 of 8). Per table, what a change to it moves, first order: where it is created (`base schema` is `routes.database.SCHEMA`); the `routes/db/` and `routes/database.py` functions that name it (after a table keyword or as a string argument, in their own body or a module constant they use; dynamically composed SQL can be missed); their direct callers in `netcontrol/`, `templates/` and `routes/` (`path:function`, with the query functions each uses; a caller's own callers are not listed); for a route handler its route, the `src/` code requesting it (as in `hook-endpoints/`) and up to three files importing each hook. Candidate tests name the table in SQL, a query function or a caller's route path: a discovery aid, not coverage. An entry past 2 KB drops the importing files, then lists callers and queries as counts per file (a line each) with the first names and `(+N)`, and its routes and requesting code on lines of their own. Grep ``^## `<table>`$`` with `-A40`; in full: `python tools/build_agent_index.py --impact <table>`. For one column, grep it in `routes/db/` and match the functions.
 
 ## `saml_assertion_ids`
 
@@ -53,7 +53,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/secrets_providers/service.py`: `reference_provider`, `resolve_reference`
 - Routes (12): `GET /api/credentials`, `GET /api/credentials/secrets-providers`, `GET /api/credentials/service`, `GET /api/secret-variables`, `GET /api/secret-variables/names`, `DELETE /api/secret-variables/{var_id}` (+6)
 - Requested by (13): `api/compliance.ts:useCredentials`, `api/jobs.ts:useDeleteSecretVariable`, `api/jobs.ts:useJobCredentials`, `api/jobs.ts:useSecretVariables`, `api/jobs.ts:useUpdateSecretVariable`, `api/riskAnalysis.ts:useRiskCredentials` (+7)
-- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+13)
+- Candidate tests: `tests/test_secrets_providers.py`, `tests/test_secret_variable_usable_by.py`, `tests/test_week6_api_token_integration.py`, `tests/test_job_output_redaction.py`, `tests/test_object_scope_features.py`, `tests/test_secrets_provider_personal_rule_on_use.py` (+14)
 
 ## `security_events`
 
@@ -85,7 +85,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/server_agents.py:receive_report` uses `authenticated`, `ingest` · `POST /api/server-agent/v1/report`
   - `netcontrol/routes/server_agents.py:revoke_agent` uses `revoke` · `DELETE /api/admin/server-agents/{host_id}` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
   - `netcontrol/routes/server_agents.py:rotate_agent` uses `rotate` · `POST /api/admin/server-agents/{host_id}/token` ← `api/serverAgents.ts:useChangeServerAgent` (used by `pages/Settings/ServerAgentsSection.tsx`)
-- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+231)
+- Candidate tests: `tests/test_server_agents.py`, `tests/test_opnsense_topology.py`, `tests/test_account_disabled.py`, `tests/test_admin_user_mgmt.py`, `tests/test_app_monitors.py`, `tests/test_appgate_topology.py` (+235)
 
 ## `service_members`
 
@@ -108,7 +108,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:create_service` uses `create_service` · `POST /api/monitoring/services` ← `api/serviceMonitoring.ts:useCreateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`
   - `netcontrol/routes/services.py:get_service` uses `get_service_history`, `get_service_periods` · `GET /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useService` (used by `pages/Monitoring/ServiceDetailModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`
 
 ## `services`
 
@@ -126,7 +126,7 @@ Tables from s to z (part 1 of 7). Per table, what a change to it moves, first or
   - `netcontrol/routes/services.py:evaluate_services` uses `apply_service_evaluation`, `list_services`
   - `netcontrol/routes/services.py:list_services` uses `list_services` · `GET /api/monitoring/services` ← `api/serviceMonitoring.ts:useServices` (used by `pages/Monitoring/ServiceListTab.tsx`)
   - `netcontrol/routes/services.py:update_service` uses `service_name_taken`, `update_service` · `PUT /api/monitoring/services/{service_id}` ← `api/serviceMonitoring.ts:useUpdateService` (used by `pages/Monitoring/ServiceFormModal.tsx`)
-- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_host_health.py`
+- Candidate tests: `tests/test_services.py`, `tests/test_dashboard_checks.py`, `tests/test_hostless_alerts.py`, `tests/test_host_health.py`
 
 ## `sla_metrics`
 

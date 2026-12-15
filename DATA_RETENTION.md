@@ -13,8 +13,9 @@ or the corresponding API endpoint without a restart.
 | Data class                       | Default retention | Configurable via                                              |
 |----------------------------------|-------------------|---------------------------------------------------------------|
 | Job history (completed jobs)     | 30 days           | `Settings > Authentication Provider > Job History Retention`  |
+| Command runs and their output (`command_runs`, `command_run_hosts`, `command_run_outputs`) | 30 days | The job history setting above, counted from the start of the run; pruned with the jobs. Output is stored as the device printed it and masked on reading |
 | **Raw flow records**             | **48 hours**      | `Settings > NetFlow > Retention (hours)` / `retention_hours`  |
-| Flow summaries (no longer written; older rows drain) | 30 days | `Settings > NetFlow > Summary retention (days)` / `summary_retention_days` |
+| Hourly flow summaries (the flow views past the raw records) | 90 days | `Settings > NetFlow > Summary retention (days)` / `summary_retention_days`; old `flow_summaries` rows drain at the same age |
 | Config backups                   | 90 days           | `Settings > Config Backup`                                    |
 | Monitoring poll history          | 30 days           | `Settings > Monitoring`. A poll's interface, VPN and route details are stored only on the newest poll and where they changed (`docs/monitoring.md`, "Rules worth knowing") |
 | Monitoring alerts                | 90 days           | `Settings > Monitoring`. Resolved alerts are aged by when they closed; open and held ones are kept. An alert's notes, notices and escalation steps are removed with it |
@@ -42,6 +43,7 @@ or the corresponding API endpoint without a restart.
 | Source status reads (`source_status_reads`) | The last read only | None. One row per topology source: when its last status read ran and last worked, its error, the warnings of refused calls and how many entities it read and changed; no vendor data (the states go to the availability tracker). Deleted with its source (`docs/monitoring.md`, "Source status reads") |
 | IP history (IPAM, closed rows)   | 365 days          | Fixed; pruned by the monitoring retention pass (`routes.database.prune_ip_history`). Open rows (current assignments) are kept |
 | Subnet utilization snapshots (`ipam_subnet_utilization`) | 365 days | Fixed; pruned by the monitoring retention pass (`routes.database.prune_subnet_utilization`), next to the closed IP history rows. Taken on a schedule (default every 24 hours: one row per subnet and VRF a day; `PUT /api/ipam/snapshot-config` `interval_hours`, 1 to 168) and when an admin asks |
+| Discovery crawl finds (`discovery_crawl_finds`) | 30 days unseen, while to review | None. One row per address the CDP / LLDP crawl found outside the inventory (name, platform, the device and interface it was seen from). A find still to review is deleted when no crawl has seen it for 30 days or the inventory gains its address; added and dismissed finds stay until deleted with the database. See `docs/discovery.md#crawl-from-seed-devices` |
 | Subnet fill alert levels (`ipam_subnet_alerts`) | While the alert is open | None. One row per IPAM subnet and VRF in a fill alert: its level, why, in-use percent and forecast days at the last snapshot pass; deleted when the alert resolves. See `docs/ipam.md#fill-alerts` |
 | **Cloud flow records**           | **48 hours**      | Shares `flow_records` + NetFlow `retention_hours`; pruned by the cloud flow sync loop even when the NetFlow collector is disabled |
 | **Cloud traffic metrics**        | **7 days (168h)** | `PUT /api/cloud/traffic-sync/config` `retention_hours`; pruned by the cloud traffic sync loop |
@@ -59,27 +61,33 @@ keep more rows.
 
 ## NetFlow / sFlow / IPFIX
 
-The flow collector writes two tables:
+The flow collector writes these tables:
 
 - **`flow_records`** - one row per decoded flow record (NetFlow v5/v9,
   IPFIX, or sFlow sample). High write volume. Default retention is
   **48 hours**.
+- **`flow_hourly`** - per exporter and hour, the 50 busiest groups of
+  each flow view (talkers, applications, conversations, DSCP, AS,
+  interfaces, total). Kept **90 days** (`summary_retention_days`).
+- **`flow_applications`** (names exporters sent), **`flow_app_definitions`**
+  and **`flow_alert_rules`** - small; kept until removed.
 - **`flow_summaries`** - hourly global top-50 lists an older release
-  wrote. Nothing writes or reads them now: they had no host dimension (so
-  the object scope could not apply), no interfaces or timeline, and a top
-  50 per hour does not add up to the top N of a longer window. The table
-  stays; old rows are deleted at `summary_retention_days` (**30 days**).
+  wrote. Nothing writes or reads them now; old rows are deleted at
+  `summary_retention_days`.
 
 The upkeep loop runs hourly while the collector is enabled. Each cycle it:
 
 1. Re-reads the exporter cache.
-2. Deletes `flow_records` older than `retention_hours`.
-3. Deletes `flow_summaries` written more than `summary_retention_days`
-   ago.
+2. Writes the `flow_hourly` rows of the hours that ended since the last
+   cycle (back to `retention_hours`).
+3. Deletes `flow_records` older than `retention_hours`.
+4. Deletes `flow_hourly` and `flow_summaries` rows older than
+   `summary_retention_days`.
 
-The flow views (Traffic Analysis, a device's Flow tab, the cloud flow tab)
-aggregate `flow_records` directly, one pass per view, so they cover at most
-`retention_hours`.
+The flow views (Traffic Analysis, a device's Flow tab) aggregate
+`flow_records` directly, one pass per view, for a window within
+`retention_hours`, and `flow_hourly` past it (see
+`docs/flow-collector.md#retention`).
 
 If you need longer raw-flow retention (e.g. for security forensics) you
 can bump `retention_hours` - flow record rows are small but volume scales

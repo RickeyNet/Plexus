@@ -4,6 +4,39 @@
 
 Modules imported mostly by `pages-config` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/jobs.ts
+
+- `usePlaybooks`: `GET /api/playbooks` → `netcontrol/routes/playbooks.py:list_playbooks` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/PlaybooksTab.tsx`
+- `usePlaybook`: `GET /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:get_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
+- `useCreatePlaybook`: `POST /api/playbooks` → `netcontrol/routes/playbooks.py:create_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
+- `useUpdatePlaybook`: `PUT /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:update_playbook` · used by `pages/Jobs/PlaybookFormModal.tsx`
+- `useDeletePlaybook`: `DELETE /api/playbooks/{id}` → `netcontrol/routes/playbooks.py:delete_playbook` · used by `pages/Jobs/PlaybooksTab.tsx`
+- `useJobs`: `GET /api/jobs` → `netcontrol/routes/jobs.py:list_jobs` · used by `pages/Jobs/JobsTab.tsx`
+- `useJob`: `GET /api/jobs/{id}` → `netcontrol/routes/jobs.py:get_job` · used by `pages/Jobs/JobOutputModal.tsx`
+- `useJobEvents`: `GET /api/jobs/{id}/events` → `netcontrol/routes/jobs.py:get_job_events` · used by `pages/Jobs/JobOutputModal.tsx`
+- `useJobQueue`: `GET /api/jobs/queue` → `netcontrol/routes/jobs.py:get_job_queue` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
+- `useLaunchJob`: `POST /api/jobs/launch` → `netcontrol/routes/jobs.py:launch_job` · used by `pages/Jobs/LaunchJobModal.tsx`
+- `useCancelJob`: `POST /api/jobs/{id}/cancel` → `netcontrol/routes/jobs.py:cancel_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
+- `useRetryJob`: `POST /api/jobs/{id}/retry` → `netcontrol/routes/jobs.py:retry_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`, `pages/Jobs/JobsTab.tsx`
+- `useRerunJobLive`: `POST /api/jobs/{id}/rerun` → `netcontrol/routes/jobs.py:rerun_job_endpoint` · used by `pages/Jobs/JobOutputModal.tsx`
+- `useJobApprovals`: `GET /api/jobs/approvals` → `netcontrol/routes/jobs.py:list_job_approvals` · used by `pages/Jobs/ApprovalsTab.tsx`
+- `useApproveJob`: `POST /api/jobs/{id}/approve` → `netcontrol/routes/jobs.py:approve_job` · used by `pages/Jobs/ApprovalsTab.tsx`
+- `useDenyJob`: `POST /api/jobs/{id}/deny` → `netcontrol/routes/jobs.py:deny_job` · used by `pages/Jobs/ApprovalsTab.tsx`
+- `useTemplates`: `GET /api/templates` → `netcontrol/routes/templates.py:list_templates` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/TemplatesTab.tsx`
+- `useTemplate`: `GET /api/templates/{id}` → `netcontrol/routes/templates.py:get_template` · used by `pages/Jobs/TemplateFormModal.tsx`
+- `useCreateTemplate`: `POST /api/templates` → `netcontrol/routes/templates.py:create_template` · used by `pages/Jobs/TemplateFormModal.tsx`
+- `useUpdateTemplate`: `PUT /api/templates/{id}` → `netcontrol/routes/templates.py:update_template` · used by `pages/Jobs/TemplateFormModal.tsx`
+- `useDeleteTemplate`: `DELETE /api/templates/{id}` → `netcontrol/routes/templates.py:delete_template` · used by `pages/Jobs/TemplatesTab.tsx`
+- `useJobCredentials`: `GET /api/credentials` → `netcontrol/routes/credentials.py:list_credentials` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Jobs/RunCommandsModal.tsx`, `pages/Settings/CredentialsList.tsx`
+- `useCreateCredential`: `POST /api/credentials` → `netcontrol/routes/credentials.py:create_credential` · used by `pages/Settings/CredentialsList.tsx`
+- `useUpdateCredential`: `PUT /api/credentials/{id}` → `netcontrol/routes/credentials.py:update_credential` · used by `pages/Settings/CredentialsList.tsx`
+- `useDeleteCredential`: `DELETE /api/credentials/{id}` → `netcontrol/routes/credentials.py:delete_credential` · used by `pages/Settings/CredentialsList.tsx`
+- `useCredentialUsage`: `GET /api/credentials/service/{id}/usage` → `netcontrol/routes/credentials.py:service_credential_usage`; `GET /api/credentials/{id}/usage` → `netcontrol/routes/credentials.py:credential_usage` · used by `components/CredentialDeleteDialog.tsx`
+- `useSecretVariables`: `GET /api/secret-variables` → `netcontrol/routes/secret_variables.py:list_secret_variables` · used by `pages/Jobs/LaunchJobModal.tsx`, `pages/Settings/SecretVariablesList.tsx`
+- `useCreateSecretVariable`: `POST /api/secret-variables` → `netcontrol/routes/secret_variables.py:create_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`
+- `useUpdateSecretVariable`: `PUT /api/secret-variables/{id}` → `netcontrol/routes/secret_variables.py:update_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`
+- `useDeleteSecretVariable`: `DELETE /api/secret-variables/{id}` → `netcontrol/routes/secret_variables.py:delete_secret_variable` · used by `pages/Settings/SecretVariablesList.tsx`
+
 ## netcontrol/static/frontend/src/api/lab.ts
 
 - `useEnvironments`: `GET /api/lab/environments` → `netcontrol/routes/lab.py:list_environments` · used by `pages/Lab.tsx`

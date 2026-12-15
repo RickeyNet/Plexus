@@ -4,13 +4,13 @@
 
 Each heading with its first line, its length in lines (subsections included) and its size. Read one section with offset (the line) and limit (the lines).
 
-- Jobs, playbooks, secrets, credentials and device drivers: line 1, 112 lines, 18.0 KB
-- Key files: line 10, 16 lines, 1.5 KB
-- Job lifecycle: line 26, 12 lines, 2.2 KB
-- Output streaming and redaction (two layers): line 38, 10 lines, 1.1 KB
-- Secrets and credentials: line 48, 7 lines, 1.1 KB
-- Playbooks: line 55, 8 lines, 1.5 KB
-- Device drivers (`netcontrol/drivers/`): line 63, 10 lines, 1.4 KB
-- Configuration management: line 73, 26 lines, 7.1 KB
-- Reuse, don't rewrite: line 99, 4 lines, 0.6 KB
-- Gotchas: line 103, 10 lines, 0.8 KB
+- Jobs, playbooks, secrets, credentials and device drivers: line 1, 114 lines, 18.5 KB
+- Key files: line 10, 17 lines, 1.7 KB
+- Job lifecycle: line 27, 12 lines, 2.2 KB
+- Output streaming and redaction (two layers): line 39, 10 lines, 1.1 KB
+- Secrets and credentials: line 49, 7 lines, 1.1 KB
+- Playbooks: line 56, 8 lines, 1.5 KB
+- Device drivers (`netcontrol/drivers/`): line 64, 11 lines, 1.5 KB
+- Configuration management: line 75, 26 lines, 7.1 KB
+- Reuse, don't rewrite: line 101, 4 lines, 0.7 KB
+- Gotchas: line 105, 10 lines, 0.8 KB
