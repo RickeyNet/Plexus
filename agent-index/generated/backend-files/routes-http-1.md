@@ -120,6 +120,7 @@
 - `route_capture.py`: route_capture.py -- Read a device's route table over SSH and store it for the path trace.
 - `route_monitoring.py`: route_monitoring.py -- Route table monitoring API (``netcontrol.route_monitor``, docs/monitoring.md "Route table monitoring"): a host's cur…
 - `routing.py`: Routing objects: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devices), their compari…
+- `running_checks.py`: Checks of running state: the API, the scheduler, the run on an alert and the alerts of a failure (``/api/monitoring/running-checks``; docs/…
 - `scope_rules.py`: Object scope rules of access groups (admin only).
 - `secret_variables.py`: secret_variables.py - CRUD routes for encrypted secret variables.
 - `secrets_providers.py`: External secrets providers API: HashiCorp Vault, AWS Secrets Manager and Azure Key Vault (docs/secrets-providers.md).
@@ -140,5 +141,3 @@
 - `state_captures.py`: State captures: what devices held before and after a change (``/api/state-captures``; docs/deployments.md "State before and after").
 - `sync.py`: Sync framework API: connections, jobs, runs (with per-object entries), dry runs and runs now.
 - `synthetic_probes.py`: Synthetic probes: the API, the scheduler and the alerts (docs/service-monitoring.md).
-- `syslog_rules.py`: Syslog alert rules API: ``/api/monitoring/syslog-rules``, and the SNMP trap rules: ``/api/monitoring/trap-rules`` (the built-in ones with t…
-- `templates.py`: templates.py -- Template CRUD routes.

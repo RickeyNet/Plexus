@@ -69,7 +69,14 @@ from netcontrol.object_scope import readable_host_ids, request_scope
 from netcontrol.payload_cache import JsonPayload, PayloadCache, json_response
 from netcontrol.plugins import registry as plugin_registry
 from netcontrol.remote_poller_protocol import PATHS as REMOTE_POLLER_PATHS
-from netcontrol.routes import alert_commands, notification_channels, object_changes, siem_forwarder, webhooks
+from netcontrol.routes import (
+    alert_commands,
+    notification_channels,
+    object_changes,
+    running_checks,
+    siem_forwarder,
+    webhooks,
+)
 from netcontrol.routes.admin import (
     AdminAccessGroupCreateRequest,
     AdminAccessGroupUpdateRequest,
@@ -1977,6 +1984,15 @@ async def _start_jittered(loop_fn) -> None:
 _mcp_app, _run_mcp = build_mcp_app()
 
 
+async def _on_alert_raised(alert: dict) -> None:
+    """What a new alert starts on its device; one that fails stops no other."""
+    for hook in (alert_commands.on_alert_raised, running_checks.on_alert_raised):
+        try:
+            await hook(alert)
+        except Exception as exc:  # noqa: BLE001 - the alert itself is stored already
+            LOGGER.warning("alert %s: %s failed: %s", alert.get("alert_id"), hook.__module__, type(exc).__name__)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize DB and seed on startup."""
@@ -2100,6 +2116,7 @@ async def lifespan(app: FastAPI):
             _monitoring_retention_loop,
             path_test_loop,
             probe_scheduler_loop,
+            running_checks.running_check_loop,
             certificate_scan_loop,
             server_agent_loop,
             service_evaluation_loop,
@@ -2183,8 +2200,9 @@ async def lifespan(app: FastAPI):
         db.set_alert_resolved_hook(notification_channels.on_alert_resolved)
         # One incident for one event: each new alert is grouped before its notice.
         db.set_alert_grouping_hook(incidents.group_new_alert)
-        # The show commands of a new alert, when the setting is on.
-        db.set_alert_raised_hook(alert_commands.on_alert_raised)
+        # The show commands of a new alert, when the setting is on, and the
+        # running state checks that name it.
+        db.set_alert_raised_hook(_on_alert_raised)
     except Exception as exc:
         LOGGER.warning("notification_channels: startup failed: %s", type(exc).__name__)
 
@@ -3467,6 +3485,12 @@ app.include_router(
 # Baseline Deviation Alerting
 app.include_router(
     baseline_alerting_router,
+    dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
+)
+# Checks of running state: a check that signs in to devices also needs
+# jobs.write (checked in the handlers).
+app.include_router(
+    running_checks.router,
     dependencies=[Depends(require_auth), Depends(require_feature_method("monitoring"))],
 )
 # Graph Export (PNG/SVG/embed URLs)

@@ -2,7 +2,7 @@
 
 # Backend files: netcontrol
 
-Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per tracked Python file outside `tests/`, from its module docstring.
+Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers (part 1 of 2). One line per tracked Python file outside `tests/`, from its module docstring.
 
 ## netcontrol/
 
@@ -114,6 +114,7 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `route_monitor.py`: Route table monitoring: the per-prefix history of each host's route table and the alerts on it (docs/monitoring.md "Route table monitoring"…
 - `routing.py`: Routing objects (the intended BGP state of devices): the limits and rules, and the comparison of intended peerings with observed BGP neighb…
 - `routing_health.py`: Routing neighbor and probe state read by the monitoring poll over SNMP.
+- `running_checks.py`: Checks of running state: a reading of a device compared with an expected value (docs/monitoring.md "Running state checks").
 - `safe_expr.py`: A small arithmetic expression over one value ``x``, checked and evaluated without ``eval``.
 - `saml.py`: SAML 2.0 service provider: the protocol, with no FastAPI in it.
 - `sample_history.py`: Move the rows migration 0144 (and, for ``interface_ts``, 0200) left behind into the new sample tables.
@@ -146,6 +147,3 @@ Top-level `netcontrol/` modules: app, auth, polling, SNMP, helpers. One line per
 - `ubuntu_host_monitor.py`: Host-side Ubuntu collector.
 - `version.py`: Project version metadata.
 - `virtualization.py`: Virtualization rules: value validation for clusters, virtual machines and VM interfaces, and the mapping of discovered cloud compute instan…
-- `wireless_health.py`: Wireless controller and access point health.
-- `xlsx.py`: A minimal ``.xlsx`` writer for tabular downloads, with the standard library only.
-- `yaml_safe.py`: yaml_safe.py -- YAML loading for text the server did not write.

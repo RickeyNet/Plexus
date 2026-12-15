@@ -72,3 +72,4 @@
 - `0216_command_runs.py`: Migration 0216: command runs.
 - `0217_command_run_alert.py`: Migration 0217: command runs kept with an alert.
 - `0218_state_captures.py`: Migration 0218: the state of devices before and after a change.
+- `0219_running_checks.py`: Migration 0219: checks of running state.

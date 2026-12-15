@@ -2266,13 +2266,16 @@ where its content went.
 everything that raises an alert, one section per kind: **Metric rules**
 (the alert rules on polled values, below), **Baseline rules** (a polled
 value against what is normal for its hour, see
-[Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules)), **Syslog rules** with the
+[Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules)),
+**Running state checks** (what a device reports now against an expected
+value, see [Running state checks](#running-state-checks)), **Syslog rules** with the
 messages received ([Syslog rules](syslog-rules.md)), **Trap rules**
 ([SNMP traps](snmp-traps.md)) and **Vendor alert feeds**. The **Kind**
-filter keeps one (`?kind=metric`, `baseline`, `syslog`, `trap` or `feed`). Each rule
+filter keeps one (`?kind=metric`, `baseline`, `state`, `syslog`, `trap` or `feed`). Each rule
 shows how many unacknowledged alerts it raised (**N open**), a link to
 **Alerts** filtered to them: an alert rule by `?rule=<id>`, a baseline,
-syslog or trap rule by its alert metric (`?metric=baseline_<metric>`,
+syslog or trap rule or a running state check by its alert metric (`?metric=baseline_<metric>`,
+`running_check_<id>`,
 `syslog_<key>`, `trap_<key>`); the
 list's **Rule** or **Metric** chip clears it. A rule, suppression or SLA
 target scoped to one device names it as a link to its device page.
@@ -2543,6 +2546,7 @@ Alerts come from these sources:
 | A configuration change of an OPNsense firewall that made a filter rule any-to-any or shadowed | `opnsense_rule_any_any`, `opnsense_rule_shadowed` | Warning, info for a redundant shadow; see [Rule change alerts](opnsense-topology.md#rule-change-alerts) |
 | An IPAM subnet's in-use percent at or above its fill thresholds, or forecast to reach the critical one soon (one alert per subnet and VRF, on the subnet's gateway device; with none, to the notification channels only) | `ipam_subnet_full` | Warning, critical at the critical threshold (defaults 80% and 90%); see [Utilization snapshots and fill alerts](ipam.md#utilization-snapshots-and-fill-alerts) |
 | A re-import, Sync or auto-sync of a Meraki network in the AP planner added access points to a site (one alert per site, to the notification channels only: a site has no device; updated while open, resolved when the site has no new AP left) | `ap_needs_location` | Warning; see [AP planner](ap-planner.md#alert-to-the-notification-channels) |
+| A [running state check](#running-state-checks) that found another value than expected (one alert per check and device) | `running_check_<id>` | the check's severity |
 | Baseline deviations, Meraki alerts, Cato egress and shared host findings, what integrations report | various | see the linked guides |
 
 While an alert is unacknowledged, the same condition on the same host only
@@ -2855,6 +2859,81 @@ baseline has no shading.
 
 Deleting or disabling a baseline rule leaves its open alerts open until
 they are resolved by hand.
+
+### Running state checks
+
+**Configure > Rules**, Kind **Running state checks** (`?kind=state`). A
+check compares what a device reports now with the value you expect: how many
+routing neighbors are up, whether it is the active gateway, whether a route
+is there, what a show command prints, or a polled value. It runs on a
+schedule, when an alert you name is raised, or both. Where the value
+differs, the device gets an alert, which its page header shows with the
+other reasons of its state.
+
+**+ New Check** asks:
+
+- **What to read**:
+
+  | Choice | The value | Read on |
+  |---|---|---|
+  | **Routing neighbors up** | How many BGP, OSPF, IS-IS and EIGRP neighbors are up, or those of one **Protocol** (a platform whose neighbors of that protocol are not read is left out) | Every platform whose neighbors a [state capture](deployments.md#state-before-and-after) reads |
+  | **Active gateway (HSRP / VRRP)** | How many groups the device is the active gateway of; with a **Virtual address**, whether it is the active one for that address | Cisco IOS, IOS-XE, NX-OS and IOS-XR, Arista EOS, Juniper Junos, Aruba AOS-CX |
+  | **Route in the route table** | Whether the **Prefix** (or `default`) is there, through the **Next hop** and in the **VRF** when you give them | Every platform whose routes a state capture reads, up to 10,000 routes |
+  | **Lines of a show command** | How many lines of the output hold a text, or match a regular expression | Any device type that has the command on its allow list ([command runner](command-runner.md)) |
+  | **Polled value** | The newest value the polls stored (`cpu_percent`, `route_count`, `custom_<metric_name>` and others) | Every polled device |
+
+- **Expected**: **At least**, **At most**, **Exactly**, **Other than**,
+  **More than** or **Less than** a number; for a route or a virtual address,
+  there or not there.
+- **Severity** of the alert.
+- **Run every (min)** (default 15; at least 5, or 1 for a polled value; 0:
+  only on alerts).
+- **Run on alerts**: up to 10 names, separated by commas. Each is the name of
+  an alert rule, an alert's metric (such as `host_unreachable`) or its type
+  (such as `syslog`). When such an alert is raised on a device the check
+  covers, the check runs on that device at once, though not twice within a
+  minute. The alert of another check starts none.
+- **Scope**: a device, an inventory group, or every device. A device whose
+  type cannot be read this way is left out; a check that none of its
+  devices can be read for is refused.
+
+The list shows what each check reads and expects, when it runs, how many
+devices **fail**, **pass** or were **not read**, and its open alerts. The
+device counts open the results: for each device what was found, since when it
+has this result, and what started the last run. **Run now** runs the check on all its
+devices. Only the newest result of each device is kept; the alerts are its
+history.
+
+Scheduled and alert runs happen while monitoring is enabled.
+
+**Not read is not a failure.** When a device does not answer, refuses the
+command or prints something Plexus does not understand, the result is **Not
+read** with the reason: it raises no alert and resolves none. The same goes
+for a polled value when the device's last polls did not read it. One exception:
+a device that refuses a routing protocol's neighbor command does not run that
+protocol, so it counts as having no neighbors of it.
+
+**Signing in.** Every choice but **Polled value** opens one SSH session per
+device for all the checks due on it, with the service credential, and only to
+a device whose address is confirmed and whose monitoring mode is **Full**.
+Plexus does not sign in to a device a
+[remote poller](remote-pollers.md) polls: it is **Not read** (a **Polled
+value** check works there). Only read-only commands on the allow list are
+sent, and the text a device prints is not stored.
+
+**Alerts.** A failure raises one alert per check and device (metric
+`running_check_<id>`), which resolves when the check passes there. It uses
+the default **Cooldown**, is held when acknowledged, and a suppression of the
+device for that metric or for all holds it back. Changing what a check reads,
+expects or covers drops its results and resolves its alerts, and the check
+runs again within a minute; disabling or deleting it resolves them too.
+
+**Who may.** Reading needs the `monitoring` feature; adding, changing and
+deleting a check needs **Modify** on it. A check that signs in to devices also needs
+**Modify** on `jobs` to add, change or run. A user limited to inventory
+groups changes checks of a device or group they may change, sees those of
+every device without changing them, and sees results of their own devices
+only.
 
 ### Critical interfaces and per-interface rules
 
@@ -3566,6 +3645,9 @@ The full list is in [API reference](api-reference.md).
 | `POST /api/monitoring/alerts/acknowledge-matching` | Acknowledge every unacknowledged alert matching `{"host_id", "rule_id", "severity", "q", "metric", "source"}` (all optional, as the alert list reads them; an empty body: every open alert), on hosts you may change. Returns `{"ok": true, "acknowledged": n}` |
 | `GET/POST /api/monitoring/rules`, `PUT/DELETE /api/monitoring/rules/{id}` | Alert rules. `consecutive` 1 to 100, `cooldown_minutes` and `escalate_after_minutes` 0 to 1440 (`400` outside). A `PUT` with `enabled` false resolves the rule's alerts; `DELETE` resolves them and returns `{ok, alerts_resolved}`. `interface_scope` (`all` or `critical`) and `interface_match` (a pattern, up to 128 characters) for a [per-interface metric](#critical-interfaces-and-per-interface-rules), `""` for any other metric. `rule_type` (`threshold`, `rate_of_change`, `no_data`), `critical_value` and `reset_value` (a number or null), `duration_minutes` (0 to 10080), `conditions` (`{match, groups: [{match, conditions: [{metric, operator, value}]}]}` or null), `site_id`, `tag_id`, `device_type` and `schedule_days`, `schedule_start`, `schedule_end`, `schedule_time_zone`: [Alert rules](#alert-rules-configure--rules-kind-metric-rules) |
 | `GET/POST /api/baseline-rules`, `GET/PUT/DELETE /api/baseline-rules/{id}` | [Baseline rules](#baseline-rules-configure--rules-kind-baseline-rules). `name` and `metric_name` 1 to 100 characters, `sensitivity` above 0 up to 10, `min_samples` 1 to 100000, `learning_days` 1 to 90, `cooldown_minutes` 0 to 10080, `severity` `info`, `warning` or `critical` (`422` outside). A `PUT` changes the fields it names; `host_id` or `group_id` null widens the scope |
+| `GET/POST /api/monitoring/running-checks`, `PUT/DELETE /api/monitoring/running-checks/{id}` | [Running state checks](#running-state-checks). `read` is `command` (`params`: `command`, `pattern`, `regex`), `neighbors` (`protocol`: `bgp`, `ospf`, `isis`, `eigrp` or empty), `gateway` (`virtual_ip`), `route` (`prefix`, `vrf`, `next_hop`) or `metric` (`metric`); `operator` one of `>=` `<=` `==` `!=` `>` `<`; `expected`; `interval_seconds` 0, or 300 to 604800 (from 60 for `metric`); `on_alerts` up to 10 names; `host_id` or `group_id`, or neither. Every `read` but `metric` also needs `jobs.write`. `400` says what is wrong. A `PUT` changes the fields it names |
+| `GET /api/monitoring/running-checks/{id}/results` | `{check, results}`: the newest result of each readable device, `status` `pass`, `fail` or `unread`, `value`, `detail`, `run_on` (`schedule`, `manual`, `alert`), `checked_at`, `status_since` |
+| `POST /api/monitoring/running-checks/{id}/run` | Run it now on every device it covers; `202`, or `409` when it is disabled or running |
 | `GET /api/baselines?host_id=&metric=`, `POST /api/baselines/compute?host_id=&metric=&learning_days=` | The learned baselines of a host; recompute one host and metric now |
 | `GET /api/baselines/{host_id}/{metric}/chart` | The normal range of a host's metric for its chart: `{host_id, metric, sensitivity, min_samples, rule, hours, bands}`. `rule` (`{id, name}` or null) is the enabled rule covering the host whose `sensitivity` and `min_samples` are used (2 and 10 with none); `bands` has 168 entries, index `day_of_week * 24 + hour` (UTC, Monday 0), each `{avg, stddev, lower, upper, sample_count, any_day}` or null; `hours` the 24 any-day baselines |
 | `POST /api/monitoring/rules/test` | When a rule (the body of a create, plus `hours`, 1 to 48, default 24) would have fired over the stored samples of its hosts: `{metric, hours, start, end, hosts: [{host_id, hostname, samples, firings: [{started_at, ended_at, severity, peak, polls}]}], hosts_truncated, samples_truncated, firing_hosts, firings}`. Whole-host metrics only (`400` for a per-interface one); at most 200 hosts. Stores nothing |

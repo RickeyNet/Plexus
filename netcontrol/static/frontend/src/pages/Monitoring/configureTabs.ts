@@ -29,15 +29,17 @@ export const CONFIGURE_FEATURES: string[] = [...new Set(CONFIGURE_TABS.map((t) =
 /**
  * The kinds of Configure > Rules (`?kind=`): the alert rules on polled
  * metrics, the baseline deviation rules (a metric against the range learned
- * as normal for its hour), the syslog rules, the SNMP trap rules, and the vendor alert feeds
+ * as normal for its hour), the running state checks (what a device reports
+ * now against an expected value), the syslog rules, the SNMP trap rules, and the vendor alert feeds
  * (their settings, Poll Now and the Cato checks' Run Check; moved here from
  * the old Vendor alerts sub-tab of Alerts by MC-08). No `?kind=`: every kind.
  */
-export type RuleKind = 'metric' | 'baseline' | 'syslog' | 'trap' | 'feed';
+export type RuleKind = 'metric' | 'baseline' | 'state' | 'syslog' | 'trap' | 'feed';
 
 export const RULE_KINDS: readonly { key: RuleKind; label: string }[] = [
   { key: 'metric', label: 'Metric rules' },
   { key: 'baseline', label: 'Baseline rules' },
+  { key: 'state', label: 'Running state checks' },
   { key: 'syslog', label: 'Syslog rules' },
   { key: 'trap', label: 'Trap rules' },
   { key: 'feed', label: 'Vendor alert feeds' },

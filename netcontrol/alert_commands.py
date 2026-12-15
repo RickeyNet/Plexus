@@ -34,6 +34,7 @@ ENTRY_TOPICS: dict[str, tuple[str, ...]] = {
     "type:trap": ("log", "interfaces"),
     "type:sla_breach": ("system", "interfaces", "log"),
     "type:baseline_deviation": ("interface", "interfaces", "cpu", "log"),
+    "type:running_check": ("gateway", *_ROUTES),
     "type:flow": ("interface", "interfaces", "sessions"),
     "type:anomaly": ("spanning_tree", "log"),
     "type:churn": _ROUTES,

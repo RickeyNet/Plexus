@@ -9,6 +9,7 @@ export const ROUTE_SOURCE_SUGGESTIONS: string[] = [
   'trap',
   'sla_breach',
   'baseline_deviation',
+  'running_check',
   'anomaly',
   'vendor_alert',
   'topology_availability',

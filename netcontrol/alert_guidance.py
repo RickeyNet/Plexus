@@ -151,6 +151,39 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         ),
         "overview",
     ),
+    "running_check": _entry(
+        "A running state check failed",
+        "A check that compares what the device reports now (a show command, its routing neighbors, its gateway "
+        "role, a route or a polled value) with an expected value found something else.",
+        (
+            "A neighbor, link or redundancy peer was lost, or a route was withdrawn.",
+            "A change on the device or on one it depends on.",
+            "The expected value no longer fits the network.",
+        ),
+        (
+            "Read the message: it says what was found and what was expected.",
+            "Run the show commands of this alert and compare them with the check.",
+            "If the new state is right, change the expected value under Monitoring > Configure > Rules "
+            "(Kind: Running state checks).",
+        ),
+        "timeline",
+    ),
+    "flow": _entry(
+        "Flow traffic crossed its threshold",
+        "The flow records of a talker, an application or an interface added up to more than the rate a "
+        "flow alert rule allows over its window.",
+        (
+            "A backup, replication or large transfer running.",
+            "A host infected or misconfigured and sending far more than usual.",
+            "A threshold set below the normal level of that traffic.",
+        ),
+        (
+            "Open Network Tools > Traffic Analysis for the same window: which talkers and conversations make it up?",
+            "Check the conversations of the address or application to see who it talks to.",
+            "If the level is normal, raise the rule's threshold or lengthen its window.",
+        ),
+        "flow",
+    ),
     "anomaly": _entry(
         "A spanning tree anomaly",
         "The device's spanning tree reported something unexpected for a VLAN: a new root bridge, a "
@@ -386,6 +419,23 @@ ALERT_TYPE_ENTRIES: dict[str, dict[str, Any]] = {
         (
             "Check the poller host and its agent service.",
             "Check the path from the poller to Plexus (proxy, firewall, certificate).",
+        ),
+        None,
+    ),
+    # netcontrol/poller_health.py: Plexus's own poll loop behind.
+    "poller_behind": _entry(
+        "Plexus's poll loop is behind",
+        "The monitoring poll loop of this Plexus server has not finished a sweep in the set number of "
+        "poll intervals; devices are not polled on time.",
+        (
+            "A sweep is stuck on devices that do not answer within the per-device timeout.",
+            "The server is overloaded (CPU, memory) or its database is slow.",
+            "Too many devices for the poll concurrency and interval.",
+        ),
+        (
+            "Open Settings > System > System health: the recent sweeps and how long each took.",
+            "Check the server's CPU, memory and database, and the server log for poll errors.",
+            "Raise the poll interval, or move devices to a remote poller.",
         ),
         None,
     ),
@@ -853,6 +903,21 @@ METRIC_ENTRIES: dict[str, dict[str, Any]] = {
         (
             "Fix the down device it is behind first.",
             "Check this device again once its parent is back.",
+        ),
+        "overview",
+    ),
+    "not_polled": _entry(
+        "The device has not been polled",
+        "Plexus has not stored a poll of the device for several of its poll intervals, so its state is out of "
+        "date: it may be down without showing it.",
+        (
+            "The monitoring poll is stuck or overloaded (too many devices for the poll concurrency).",
+            "The device was left out of the poll (its group, its address, a setting).",
+        ),
+        (
+            "Check the server log for monitoring poll errors.",
+            "Press Poll Now on the Monitoring page and see whether the device is polled.",
+            "Check the poll concurrency and per-device timeout in Settings > Monitoring.",
         ),
         "overview",
     ),

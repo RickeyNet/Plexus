@@ -4,6 +4,45 @@
 
 Modules imported mostly by `pages-monitoring` files (part 3 of 3). Each exported `src/api/` function that sends a request: method, path (`${x}` as `{x}`, query strings dropped, `/api` added as `apiRequest` does) and the handler from the registered routes (`file:function`), with up to three importing files. A request helper's callers show the URL they pass; `unresolved:` is source the scanner could not evaluate. Plugin routes, ASGI mounts and framework routes are not in the route list: `no registered route` is a lead to check, not proof of a dead call.
 
+## netcontrol/static/frontend/src/api/reports.ts
+
+- `useReportRuns`: `GET /api/reports/runs` → `netcontrol/routes/reporting.py:list_report_runs` · used by `pages/Reports/HistoryTab.tsx`
+- `useReportRunArtifacts`: `GET /api/reports/runs/{runId}/artifacts` → `netcontrol/routes/reporting.py:list_report_run_artifacts` · used by `pages/Reports/ArtifactsModal.tsx`
+- `useGenerateReport`: `POST /api/reports/generate` → `netcontrol/routes/reporting.py:generate_report` · used by `pages/Reports/GenerateReportTab.tsx`
+- `reportArtifactUrl`: `/api/reports/artifacts/{artifactId}` (link) → `netcontrol/routes/reporting.py:download_report_artifact` · used by `pages/Reports/ArtifactsModal.tsx`, `pages/Reports/GenerateReportTab.tsx`
+- `useBillingCircuits`: `GET /api/billing/circuits` → `netcontrol/routes/billing.py:list_circuits` · used by `pages/Circuits/CircuitModal.tsx`, `pages/Reports/BillingTab.tsx`, `pages/Reports/GenerateBillingModal.tsx`
+- `useBillingCircuit`: `GET /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:get_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
+- `useBillingCustomers`: `GET /api/billing/customers` → `netcontrol/routes/billing.py:list_customers` · used by `pages/Reports/BillingTab.tsx`
+- `useBillingSummary`: `GET /api/billing/summary` → `netcontrol/routes/billing.py:billing_summary` · used by `pages/Reports/BillingTab.tsx`
+- `useBillingPeriods`: `GET /api/billing/periods` → `netcontrol/routes/billing.py:list_periods` · used by `pages/Reports/BillingTab.tsx`
+- `useBillingPeriodUsage`: `GET /api/billing/periods/{id}/usage` → `netcontrol/routes/billing.py:get_period_usage` · used by `pages/Reports/BillingPeriodModal.tsx`
+- `useCreateBillingCircuit`: `POST /api/billing/circuits` → `netcontrol/routes/billing.py:create_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
+- `useUpdateBillingCircuit`: `PUT /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:update_circuit` · used by `pages/Reports/CircuitFormModal.tsx`
+- `useDeleteBillingCircuit`: `DELETE /api/billing/circuits/{id}` → `netcontrol/routes/billing.py:delete_circuit` · used by `pages/Reports/BillingTab.tsx`
+- `useGenerateBilling`: `POST /api/billing/generate` → `netcontrol/routes/billing.py:generate_billing` · used by `pages/Reports/GenerateBillingModal.tsx`
+- `billingExportUrl`: `/api/billing/export/periods` (link) → `netcontrol/routes/billing.py:export_periods_csv` · used by `pages/Reports/BillingTab.tsx`
+
+## netcontrol/static/frontend/src/api/restPollers.ts
+
+- `useRestPollers`: `GET /api/rest-pollers` → `netcontrol/routes/rest_pollers.py:list_rest_pollers_api` · used by `pages/Monitoring/RestPollersPanel.tsx`, `pages/Monitoring/useCustomMetricOptions.ts`
+- `useCreateRestPoller`: `POST /api/rest-pollers` → `netcontrol/routes/rest_pollers.py:create_rest_poller_api` · used by `pages/Monitoring/RestPollerModal.tsx`
+- `useUpdateRestPoller`: `PUT /api/rest-pollers/{id}` → `netcontrol/routes/rest_pollers.py:update_rest_poller_api` · used by `pages/Monitoring/RestPollerModal.tsx`
+- `useDeleteRestPoller`: `DELETE /api/rest-pollers/{id}` → `netcontrol/routes/rest_pollers.py:delete_rest_poller_api` · used by `pages/Monitoring/RestPollersPanel.tsx`
+- `useTestRestPoller`: `POST /api/rest-pollers/{id}/test` → `netcontrol/routes/rest_pollers.py:test_rest_poller_api` · used by `pages/Monitoring/RestPollersPanel.tsx`
+
+## netcontrol/static/frontend/src/api/runningChecks.ts
+
+- `useRunningChecks`: `GET /api/monitoring/running-checks` → `netcontrol/routes/running_checks.py:list_checks` · used by `pages/Monitoring/RunningChecksTab.tsx`
+- `useRunningCheckResults`: `GET /api/monitoring/running-checks/{checkId}/results` → `netcontrol/routes/running_checks.py:list_results` · used by `pages/Monitoring/RunningCheckResultsModal.tsx`
+- `useCreateRunningCheck`: `POST /api/monitoring/running-checks` → `netcontrol/routes/running_checks.py:create_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
+- `useUpdateRunningCheck`: `PUT /api/monitoring/running-checks/{id}` → `netcontrol/routes/running_checks.py:update_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
+- `useDeleteRunningCheck`: `DELETE /api/monitoring/running-checks/{id}` → `netcontrol/routes/running_checks.py:delete_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
+- `useRunRunningCheck`: `POST /api/monitoring/running-checks/{id}/run` → `netcontrol/routes/running_checks.py:run_check` · used by `pages/Monitoring/RunningChecksTab.tsx`
+
+## netcontrol/static/frontend/src/api/securityEvents.ts
+
+- `useSecurityEvents`: `GET /api/monitoring/security-events` → `netcontrol/routes/security_events.py:list_security_events_api` · used by `pages/Monitoring/SecurityTab.tsx`
+
 ## netcontrol/static/frontend/src/api/serviceMonitoring.ts
 
 - `useProbes`: `GET /api/monitoring/probes` → `netcontrol/routes/synthetic_probes.py:list_probes` · used by `pages/Monitoring/ProbesTab.tsx`, `pages/Monitoring/ServiceMembersEditor.tsx`

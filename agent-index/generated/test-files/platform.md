@@ -46,6 +46,7 @@ Database layer, app, wiki, tooling and test helpers. Backend tests (`tests/`, py
 - `test_reporting_network_docs.py`: Network documentation reporting tests.
 - `test_reports_write_level.py`: ``reports`` shows reports, the audit and billing; ``reports.write`` starts audit runs, changes audit schedules and overrides and changes bi…
 - `test_run_banner.py`: templates/run.py: the startup banner on a console with and without box-drawing characters.
+- `test_running_checks.py`: Checks of running state: what is read and compared per platform, the runs on a schedule and on an alert, the alerts and the device header,…
 - `test_safe_expr.py`: The transform expression of custom OIDs (netcontrol/safe_expr.py): only arithmetic on x is accepted, and evaluating never raises.
 - `test_sample_timestamptz.py`: Native time and BIGINT keys for the sample tables (migration 0144).
 - `test_schema_index_order.py`: The base schema runs before the migrations on every startup.

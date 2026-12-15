@@ -35,6 +35,12 @@ describe('alertOrigin', () => {
     );
   });
 
+  it('names the running state check', () => {
+    expect(alertOrigin({ alert_type: 'running_check', metric: 'running_check_4', rule_id: null }, null)).toContain(
+      'A running state check',
+    );
+  });
+
   it('names the integration feed of every alert source', () => {
     for (const source of ALERT_SOURCES.filter((s) => s.key !== 'topology')) {
       expect(alertOrigin({ alert_type: 'vendor_alert', metric: `${source.key} connectivity`, rule_id: null }, null)).toBe(

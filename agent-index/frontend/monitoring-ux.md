@@ -282,3 +282,4 @@ not inventory devices).
 - 2026-12-15 (MP-09): alert page **Show commands** (`AlertCommands.tsx`,
   `jobs`): a new catalog entry needs its topics in
   `netcontrol/alert_commands.py`.
+- 2026-12-15 (MP-53): Rules `?kind=state` (`RunningChecksTab.tsx`).

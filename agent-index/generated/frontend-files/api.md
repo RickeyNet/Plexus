@@ -74,6 +74,7 @@
 - `riskAnalysis.ts`: exports RiskLevel, RiskAnalysisSummary, RiskAnalysis, RiskAnalysisHostResult, RiskAnalysisRunResult, OfflineRiskAnalysisResult, RiskAnalysisRunPayload, OfflineRiskAnalysisPayload, RiskTemplate, RiskCredential (+10)
 - `routeMonitor.ts`: Route table monitoring of a host: its current table, the per-prefix change history, the diff between two times and the watched prefixes (do…
 - `routing.ts`: Routing objects under /api/routing: autonomous systems, routing instances, BGP peer groups and BGP peerings (the intended BGP state of devi…
+- `runningChecks.ts`: exports RunningCheckRead, RunningCheckSeverity, RunningCheckParams, RunningCheckBody, RunningCheck, RunningCheckResult, useRunningChecks, useRunningCheckResults, useCreateRunningCheck, useUpdateRunningCheck (+2)
 - `secretsProviders.ts`: External secrets providers (HashiCorp Vault, AWS Secrets Manager, Azure Key Vault).
 - `securityEvents.ts`: Security events: the intrusion detection (Suricata) alerts integrations read from a device, today OPNsense firewalls.
 - `serverAgents.ts`: exports DockerReading, MdArray, StorageReading, SmartReading, AgentSummary, AgentDetail, AgentCredential, useServerAgents, useServerAgent, useChangeServerAgent

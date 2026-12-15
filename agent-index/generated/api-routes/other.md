@@ -77,6 +77,15 @@ Not in any named area. Built-in FastAPI routes: method, full path, handler (rout
 - `POST /api/rest-pollers` → `create_rest_poller_api` (admin_router) · deps: `require_admin`
 - `PUT /api/rest-pollers/{poller_id}` → `update_rest_poller_api` (admin_router) · deps: `require_admin`
 
+## netcontrol/routes/running_checks.py
+
+- `DELETE /api/monitoring/running-checks/{check_id}` → `delete_check` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/running-checks/{check_id}/results` → `list_results` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `GET /api/monitoring/running-checks` → `list_checks` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/running-checks/{check_id}/run` → `run_check` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `POST /api/monitoring/running-checks` → `create_check` · deps: `require_auth`, `require_feature_method('monitoring')`
+- `PUT /api/monitoring/running-checks/{check_id}` → `update_check` · deps: `require_auth`, `require_feature_method('monitoring')`
+
 ## netcontrol/routes/state_captures.py
 
 - `GET /api/state-captures/{capture_id}/compare/{other_id}` → `compare_captures` · deps: `require_auth`, `require_feature_method('deployments')`

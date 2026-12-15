@@ -28,25 +28,25 @@ Tables from i to l (part 2 of 4). Per table, what a change to it moves, first or
 ## `inventory_groups`
 
 - Created in: base schema
-- Queries (59):
+- Queries (61):
   - `routes/db/inventory.py` (14): `_find_child_group`, `_group_chain`, `_group_subtree_cte` (+11)
   - `routes/db/topology.py` (13): `_compliance_host_status`, `get_compliance_assignment`, `get_compliance_assignments` (+10)
   - `routes/db/monitoring.py` (6): `get_alert_rule`, `get_alert_rules`, `get_alert_suppressions` (+3)
   - `routes/db/jobs.py` (5): `get_all_jobs`, `get_dashboard_stats`, `get_job` (+2)
   - `routes/db/ipam.py`: `get_ipam_overview`, `get_ipam_subnet_detail`, `list_ipam_known_subnets`
   - `routes/db/reporting.py`: `generate_availability_report_data`, `generate_compliance_report_data`, `generate_network_documentation_report_data`
-  - (+12 files)
-- Callers (143 in 45 files):
+  - (+13 files)
+- Callers (149 in 46 files):
   - `netcontrol/routes/monitoring.py` (18): `_alert_rule_summary`, `_build_poll_targets`, `_poll_sleep_seconds` (+15)
   - `netcontrol/routes/inventory.py` (14): `_bulk_add`, `_group_hosts`, `_remember_group_credential` (+11)
   - `netcontrol/routes/deployments.py` (8): `_production_groups`, `_require_deployment`, `_run_deployment_job` (+5)
   - `netcontrol/routes/topology.py` (8): `_build_topology`, `_discoverable_groups`, `_run_stp_discovery_once` (+5)
   - `netcontrol/routes/compliance.py` (7): `_require_assignment`, `_run_compliance_check_once`, `bulk_create_compliance_assignments` (+4)
   - `netcontrol/routes/config_backups.py` (7): `_require_policy`, `_run_config_backups_once`, `create_backup_policy` (+4)
-  - (+39 files)
-- Routes (59): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+53)
-- Requested by (53): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+47)
-- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+260)
+  - (+40 files)
+- Routes (62): `POST /api/admin/chatops/presets`, `PUT /api/admin/discovery-crawl`, `POST /api/admin/discovery-crawl/finds/add`, `POST /api/admin/hosts/confirm-address`, `GET /api/admin/monitoring/certificates/overrides`, `PUT /api/admin/monitoring/certificates/overrides/{scope}/{ref_id}` (+56)
+- Requested by (56): `api/certificates.ts:useCertificateOverrides`, `api/certificates.ts:useSetCertificateOverride`, `api/chatops.ts:useCreateChatJobPreset`, `api/compliance.ts:useBulkCreateAssignments`, `api/compliance.ts:useComplianceAssignments`, `api/compliance.ts:useScanAssignmentsBulk` (+50)
+- Candidate tests: `tests/test_api_token_credential_routes.py`, `tests/test_monitoring_mode.py`, `tests/test_monitoring_api.py`, `tests/test_object_scope_api.py`, `tests/test_object_scope_features.py`, `tests/test_poll_intervals.py` (+261)
 
 ## `ipam_allocations`
 

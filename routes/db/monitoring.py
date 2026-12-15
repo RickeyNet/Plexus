@@ -79,6 +79,7 @@ __all__ = [
     "ALERT_SOURCE_SUBJECTS",
     "ALERT_SOURCE_TYPES",
     "resolve_monitoring_alerts",
+    "resolve_alerts_of_metric",
     "resolve_rule_alerts",
     "AUTO_RESOLVED",
     "RULE_REMOVED_RESOLVED_BY",
@@ -1671,6 +1672,23 @@ async def resolve_rule_alerts(rule_id: int, resolved_by: str = RULE_REMOVED_RESO
 # The alerts a resolve still has work on: the open ones, and those an
 # operator acknowledged that are held until their source clears them.
 _OPEN_OR_HELD_SQL = "(acknowledged = 0 OR (acknowledged = 1 AND auto_clear = 1 AND cleared_at IS NULL))"
+
+
+async def resolve_alerts_of_metric(
+    alert_type: str, metric: str, resolved_by: str, *, host_ids: Iterable[int] | None = None
+) -> int:
+    """Resolve the alerts of one source (``alert_type`` and ``metric``), on
+    ``host_ids`` only when given: what raised them was changed, removed or no
+    longer covers the host (not a recovery: no notice). Returns how many were
+    open."""
+    where, params = "alert_type = ? AND metric = ?", (alert_type, metric)
+    if host_ids is not None:
+        ids = sorted({int(h) for h in host_ids})
+        if not ids:
+            return 0
+        where += f" AND host_id IN ({', '.join('?' * len(ids))})"
+        params = (*params, *ids)  # type: ignore[assignment]
+    return len(await _resolve_alerts_where(where, params, resolved_by))
 
 
 async def list_open_monitoring_alert_keys(

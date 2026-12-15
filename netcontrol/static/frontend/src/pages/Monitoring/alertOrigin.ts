@@ -38,6 +38,11 @@ export function alertOrigin(alert: OriginAlert, rule: AlertRuleSummary | null): 
       return 'An SNMP trap from this device matched a trap rule (Monitoring > Configure > Rules).';
     case 'syslog':
       return 'A syslog message from this device matched a syslog rule (Monitoring > Configure > Rules).';
+    case 'running_check':
+      return (
+        'A running state check (Monitoring > Configure > Rules, Kind Running state checks): what the device reported ' +
+        'is not the value the check expects.'
+      );
     case 'sla':
       return (
         'The scheduled SLA evaluation: the value measured over an SLA target\'s window is past the target ' +

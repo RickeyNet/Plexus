@@ -104,6 +104,37 @@ def first_commands(device_type: str | None) -> tuple[str, ...]:
     return (*summary, *(command for commands in reads.values() for command in commands))
 
 
+def _neighbor_reads(device_type: str | None, protocol: str) -> dict[str, tuple[str, ...]]:
+    reads = get_driver(device_type).show_commands.state
+    return {read: reads[read] for read in _PROTOCOLS if reads.get(read) and protocol in ("", read)}
+
+
+def neighbor_commands(device_type: str | None, protocol: str = "") -> tuple[str, ...]:
+    """The commands that print the routing neighbors of ``protocol`` (one of
+    the driver's, such as ``bgp``; empty: of each). Empty: the platform's
+    driver reads none."""
+    return tuple(command for commands in _neighbor_reads(device_type, protocol).values() for command in commands)
+
+
+def read_neighbors(device_type: str | None, outputs: dict[str, tuple[str, str]], protocol: str = "") -> dict[str, Any]:
+    """The ``neighbors`` area of ``parse_state`` from the answers to
+    ``neighbor_commands`` alone."""
+    plain = {command: (text.replace("\r", ""), error) for command, (text, error) in outputs.items()}
+    return _neighbors(_neighbor_reads(device_type, protocol), plain)
+
+
+def route_summary_command(device_type: str | None) -> str:
+    """The command that prints the size of the route table; empty when the
+    platform has none."""
+    table = _route_table(device_type)
+    return (table.summary or "") if table else ""
+
+
+def neighbor_is_up(state: str) -> bool:
+    """Whether a neighbor's state, as ``parse_state`` spells it, is up."""
+    return state in _GOOD["neighbors"]
+
+
 def route_commands(device_type: str | None, outputs: dict[str, tuple[str, str]]) -> tuple[str, ...]:
     """The commands that print the route table, given what the first ones
     answered: none when the summary counts more than ``MAX_ROUTES``."""

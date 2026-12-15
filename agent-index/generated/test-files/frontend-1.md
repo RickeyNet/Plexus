@@ -270,6 +270,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `QosTopDropsPanel.test.tsx`: The top dropping QoS classes, rendered without a DOM: each row links its device, says why it is listed (drops against offered, at which rea…
 - `RestPollersPanel.test.tsx`
 - `RulesTab.test.tsx`
+- `RunningChecksTab.test.tsx`: Configure > Rules, Kind Running state checks: the table of checks and the write controls a user may use.
 - `SecurityTab.test.tsx`
 - `ServiceListTab.test.tsx`
 - `ServicesTab.test.tsx`
@@ -304,6 +305,7 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 - `ruleAlerts.test.tsx`: Configure > Rules: each rule's open alerts as a link to the Alerts list filtered to them, and the device a rule, suppression or SLA target…
 - `ruleConditions.test.ts`
 - `ruleWriteControls.test.tsx`: Configure > Rules (syslog and trap kinds) and Suppressions, rendered without a DOM with invented data: a user without `monitoring.write` se…
+- `runningChecks.test.ts`: The form of a running state check, and the words its table writes.
 - `securityEvents.test.ts`
 - `serviceMonitoring.test.ts`
 - `services.test.ts`
@@ -347,39 +349,3 @@ Frontend tests (vitest), next to their sources (part 1 of 2). Backend tests (`te
 ## netcontrol/static/frontend/src/pages/Routing/
 
 - `RoutingModals.test.tsx`
-
-## netcontrol/static/frontend/src/pages/Settings/
-
-- `AccessGroupModal.test.tsx`
-- `CredentialsList.test.tsx`
-- `DiscoveryCrawlSection.test.tsx`
-- `ExportTemplatesTab.test.tsx`
-- `HostMonitorSection.test.tsx`
-- `LabImagesTab.test.tsx`
-- `ListenerSourcesTab.test.tsx`
-- `McpTokenExpiryModal.test.tsx`
-- `McpTokenModal.test.tsx`
-- `MonitoringTab.test.tsx`: Settings > Monitoring: the poll fan-out and the per-device poll timeout are settings with their bounds.
-- `NotificationRoutesSection.test.tsx`
-- `OsCveFeedStatus.test.tsx`
-- `PublicUrlSection.test.tsx`
-- `RemotePollersSection.test.tsx`
-- `SecretsProvidersTab.test.tsx`
-- `SecurityCheckTab.test.tsx`
-- `ServerAgentsSection.test.tsx`
-- `Settings.test.tsx`
-- `SystemHealthSection.test.tsx`: Settings > System > System health: the poll loop line and its behind warning, the recent sweeps, the background jobs, the receivers' drops…
-- `TagModal.test.tsx`
-- `UpdateProgressPanel.test.tsx`
-- `UserModals.test.tsx`
-- `aiAccess.test.ts`
-- `escalationPolicies.test.ts`
-- `eventReceivers.test.ts`
-- `gitSources.test.ts`
-- `ldapSettings.test.tsx`
-- `notificationRoutes.test.ts`: Settings > Notifications, Routing rules: the pure helpers.
-- `oidcSettings.test.tsx`
-- `samlSettings.test.tsx`
-- `skipTypes.test.ts`
-- `validationRules.test.ts`
-- `webhookForm.test.ts`

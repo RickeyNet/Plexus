@@ -84,3 +84,34 @@ Tables from p to r (part 3 of 3). Per table, what a change to it moves, first or
 - Routes (19): `GET /api/routing/autonomous-systems`, `DELETE /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/autonomous-systems/{as_id}`, `PUT /api/routing/autonomous-systems/{as_id}`, `GET /api/routing/instances`, `POST /api/routing/instances` (+13)
 - Requested by (21): `api/routing.ts:useAcceptSuggestions`, `api/routing.ts:useAutonomousSystem`, `api/routing.ts:useAutonomousSystems`, `api/routing.ts:useBgpPeerGroups`, `api/routing.ts:useBgpPeering`, `api/routing.ts:useBgpPeerings` (+15)
 - Candidate tests: `tests/test_sql_scope_paging.py`, `tests/test_graphql_models.py`
+
+## `running_check_results`
+
+- Created in: base schema, 0219_running_checks
+- Queries (5):
+  - `routes/db/running_checks.py`: `list_running_check_results`, `list_running_checks`, `prune_running_check_results`, `record_running_check_result`, `update_running_check`
+- Callers (5):
+  - `netcontrol/routes/running_checks.py:_record` uses `record_running_check_result`
+  - `netcontrol/routes/running_checks.py:list_checks` uses `list_running_checks` · `GET /api/monitoring/running-checks` ← `api/runningChecks.ts:useRunningChecks` (used by `pages/Monitoring/RunningChecksTab.tsx`)
+  - `netcontrol/routes/running_checks.py:list_results` uses `list_running_check_results` · `GET /api/monitoring/running-checks/{check_id}/results` ← `api/runningChecks.ts:useRunningCheckResults` (used by `pages/Monitoring/RunningCheckResultsModal.tsx`)
+  - `netcontrol/routes/running_checks.py:run_checks` uses `prune_running_check_results`
+  - `netcontrol/routes/running_checks.py:update_check` uses `update_running_check` · `PUT /api/monitoring/running-checks/{check_id}` ← `api/runningChecks.ts:useUpdateRunningCheck` (used by `pages/Monitoring/RunningChecksTab.tsx`)
+- Candidate tests: `tests/test_running_checks.py`
+
+## `running_checks`
+
+- Created in: base schema, 0219_running_checks
+- Queries (9):
+  - `routes/db/running_checks.py`: `claim_due_running_checks`, `count_running_checks`, `create_running_check`, `delete_running_check`, `get_running_check`, `list_alert_running_checks`, `list_running_checks`, `record_running_check_result`, `update_running_check`
+- Callers (10):
+  - `netcontrol/routes/running_checks.py:_record` uses `record_running_check_result`
+  - `netcontrol/routes/running_checks.py:_stored` uses `get_running_check`
+  - `netcontrol/routes/running_checks.py:create_check` uses `count_running_checks`, `create_running_check` · `POST /api/monitoring/running-checks` ← `api/runningChecks.ts:useCreateRunningCheck`
+  - `netcontrol/routes/running_checks.py:delete_check` uses `delete_running_check`, `get_running_check` · `DELETE /api/monitoring/running-checks/{check_id}` ← `api/runningChecks.ts:useDeleteRunningCheck`
+  - `netcontrol/routes/running_checks.py:list_checks` uses `list_running_checks` · `GET /api/monitoring/running-checks` ← `api/runningChecks.ts:useRunningChecks`
+  - `netcontrol/routes/running_checks.py:list_results` uses `get_running_check` · `GET /api/monitoring/running-checks/{check_id}/results` ← `api/runningChecks.ts:useRunningCheckResults`
+  - `netcontrol/routes/running_checks.py:on_alert_raised` uses `list_alert_running_checks`
+  - `netcontrol/routes/running_checks.py:run_check` uses `get_running_check` · `POST /api/monitoring/running-checks/{check_id}/run` ← `api/runningChecks.ts:useRunRunningCheck`
+  - `netcontrol/routes/running_checks.py:run_due_checks` uses `claim_due_running_checks`
+  - `netcontrol/routes/running_checks.py:update_check` uses `get_running_check`, `update_running_check` · `PUT /api/monitoring/running-checks/{check_id}` ← `api/runningChecks.ts:useUpdateRunningCheck`
+- Candidate tests: `tests/test_running_checks.py`

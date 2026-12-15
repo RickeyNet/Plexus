@@ -1586,11 +1586,31 @@ not queued (each needs a choice first).
   IOS-XR MAC table, ARP and EIGRP of the global table only on IOS; devices
   behind a remote poller are not reached; the parsers were checked against
   written sample output, not against real devices.*
-- [ ] **MP-53 [L]: Checks of running state** - compliance rules read config
+- [x] **MP-53 [L]: Checks of running state** - compliance rules read config
   text only. Needs MP-51. **Finish:** a check that runs a show command or
   reads polled state and compares it with an expected value (neighbor count,
   an active gateway, a route present), on a schedule and when a named alert
   is raised, its failures as alerts and on the device header.
+  *Done 2026-12-15: Monitoring > Configure > Rules, Kind **Running state
+  checks** (`?kind=state`), `/api/monitoring/running-checks`. A check reads
+  the routing neighbors up, the active HSRP or VRRP gateway, a route, the
+  matching lines of an allow-listed show command, or a polled value, and
+  compares it with an expected number; newest result per device (migration
+  0219), one alert per check and device (`running_check_<id>`). A device that
+  could not be read is `unread`: no alert raised or resolved. Files: new
+  `netcontrol/running_checks.py`, `netcontrol/routes/running_checks.py`,
+  `routes/db/running_checks.py`, `routes/migrations/0219_running_checks.py`,
+  `tests/test_running_checks.py`, frontend `src/api/runningChecks.ts` and in
+  `src/pages/Monitoring/` `RunningChecksTab.tsx`,
+  `RunningCheckResultsModal.tsx`, `runningChecks.ts` and their tests; changed
+  `netcontrol/device_state.py`, `host_health.py`, `alert_commands.py`,
+  `alert_guidance.py`, `object_scope.py`, `app.py`, `routes/database.py`,
+  `routes/db/monitoring.py`, frontend `configureTabs.ts`,
+  `ConfigureRulesTab.tsx`, `alertOrigin.ts`, `healthReason.ts`,
+  `notificationRoutes.ts`, and the docs and guides that name them. Left:
+  devices behind a remote poller are not read live; no gateway reading on
+  FortiOS, PAN-OS, ASA and ArubaOS-Switch (use a show command); the gateway
+  parsers were checked against written sample output, not real devices.*
 - [ ] **MP-54 [M]: The trace says all it knows** - `longest_route`
   (`netcontrol/integrations/pathtrace/model.py`) follows the first of
   several equal-cost routes and says nothing of the rest; policy routes on

@@ -146,6 +146,10 @@ One row per long-running background coroutine under `netcontrol/` and `routes/`:
 
 - `_report_scheduler_loop`: Background loop that runs due scheduled reports. · started: `netcontrol/app.py:lifespan` · sleeps: `REPORT_SCHEDULER_POLL_SECONDS`
 
+## netcontrol/routes/running_checks.py
+
+- `running_check_loop`: Background loop: run the due checks while monitoring is enabled. · started: `netcontrol/app.py:lifespan` · sleeps: `TICK_SECONDS + random.uniform(0, 1)`, `30`
+
 ## netcontrol/routes/server_agents.py
 
 - `server_agent_loop` · started: `netcontrol/app.py:lifespan` · sleeps: `protocol.HEALTH_INTERVAL`

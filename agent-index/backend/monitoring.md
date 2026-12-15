@@ -30,6 +30,7 @@ Vendor collection: [integrations.md](integrations.md). Route list and gates:
 | Source allowlist, rates; telemetry | `netcontrol/listener_sources.py`, `telemetry_receiver.py` |
 | Flows | `netcontrol/routes/flow_collector.py` (NetFlow v5/v9, IPFIX, sFlow, flow alerts), `netcontrol/flow_asn.py`, `routes/db/flows.py` |
 | Baselines | `netcontrol/routes/baseline_alerting.py`, `routes/db/baselines.py` |
+| Running state checks | `netcontrol/running_checks.py` (pure), `netcontrol/routes/running_checks.py` (API, loop, runs; parsers: `device_state.py`) |
 | Notifications | `netcontrol/routes/notification_channels.py` (`on_alert_created`), outbox `routes/db/notification_outbox.py`, in `netcontrol/`: `chatops/notify.py`, `public_url.py` (links), `escalation_policies.py`, `alert_tickets.py` (ServiceNow, Jira, Opsgenie; inbound ack: `alert_inbound.py`) |
 | Event webhooks / SIEM | `netcontrol/routes/webhooks.py` (object changes), `netcontrol/routes/siem_forwarder.py` (audit events; alerts: `enqueue_alert`) |
 | Maintenance windows | `netcontrol/routes/maintenance_windows.py`, `routes/db/maintenance.py` |
@@ -73,6 +74,7 @@ _monitoring_poll_loop (app.py; sleep _poll_sleep_seconds(elapsed), from the last
 status_poll.run_pass: ping + ifOperStatus; a change -> schedule_repoll
 create_monitoring_alert NEW row only -> _alert_created_hook = notification_channels.on_alert_created  NOTIFY
     -> notification_outbox row per channel -> _channel_loop (severity first, `concurrency` at once)
+    -> _alert_raised_hook (app._on_alert_raised): alert_commands, running_checks
 _alert_escalation_loop -> _run_alert_escalation (severity bump after escalation_after_minutes)
     -> db.escalate_alert -> same hook, event "escalated" (also SLA warn->breach, IPAM fill)
     + escalation_policies.run_policy_pass
@@ -104,13 +106,13 @@ polls, then evaluates host and topology targets. Both classify values with `clas
 | Stage | Inventory hosts (poll results) | Topology entities (vendor state) |
 |---|---|---|
 | Ingest | `_process_poll_result` (`monitoring.py`): central, manual, remote and FDM poll results. | After a collection is stored, `_availability_changed` in `netcontrol/routes/meraki_topology.py` calls `record_snapshot_states` in `netcontrol/routes/topology_availability.py`. Cloud discoveries enter through `cloud_availability_changed`. `read_source` in `netcontrol/routes/source_status.py` updates already-tracked states without storing measurements or adding/removing entities. |
-| Persist | `create_monitoring_poll` writes `monitoring_polls`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` (`routes/db/metrics.py`). | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full collections also call `record_topology_entity_metrics` for reported measurements. |
-| Read the window | `get_sla_host_metrics` (`routes/db/monitoring.py`): polls plus `sla_metrics` rollups; **uptime time-weighted** from `availability_transitions` (`get_host_uptime`), as the Availability summary's, unknown time left out. | `get_topology_availability_summary`, `topology_uptime` (= `time_weighted_uptime`) in `routes/db/topology_availability.py`: **time-weighted uptime**, degraded counts as up, unknown time left out. `get_topology_entity_metric_values` reads latency, jitter and loss from available vendor samples and daily rollups. |
-| Retain | `run_retention_cleanup` purges raw polls at `retention_days`. Rollups and host transitions use `sla_retention_days`; `delete_old_availability_transitions` keeps the newest pre-cutoff transition per entity as an opening state. | `purge_topology_availability`: transitions keep `sla_retention_days`, entities unseen for `retention_days` go. `purge_topology_entity_metrics` keeps daily metrics and SLA status history for `sla_retention_days`. |
+| Persist | `create_monitoring_poll`. `_track_availability_from_poll` writes changed host/interface states via `record_availability_transitions_batch` (`routes/db/metrics.py`). | `apply_topology_entity_states` in `routes/db/topology_availability.py` updates `topology_entity_state` and `topology_availability_transitions`; full ones also `record_topology_entity_metrics`. |
+| Read the window | `get_sla_host_metrics` (`routes/db/monitoring.py`): polls plus `sla_metrics` rollups; **uptime time-weighted** from `availability_transitions` (`get_host_uptime`), unknown left out. | `get_topology_availability_summary`, `topology_uptime` (= `time_weighted_uptime`) in `routes/db/topology_availability.py`: **time-weighted uptime**, degraded counts as up, unknown left out. `get_topology_entity_metric_values` reads latency, jitter, loss (samples, daily rollups). |
+| Retain | `run_retention_cleanup` purges raw polls at `retention_days`. Rollups, host transitions: `sla_retention_days`; `delete_old_availability_transitions` keeps each entity's newest pre-cutoff one as opening state. | `purge_topology_availability`: transitions keep `sla_retention_days`, unseen entities `retention_days`. `purge_topology_entity_metrics` keeps daily metrics and SLA history as long. |
 | Evaluate and record | `evaluate_sla_targets` (`monitoring.py`): enabled non-provider targets, host/group members; writes `sla_target_status` (+ history). | `evaluate_topology_sla_targets` (`netcontrol/routes/topology_sla.py`): enabled provider targets, by source/entity type/ID if given; writes `topology_sla_target_status` (+ history). |
-| Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows reach `notification_channels.on_alert_created`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless the entity is muted. `deliver_alert` (subject `entity`) raises on the matched host or none; warn to breach escalates; `met` resolves (`_resolve_met`). |
+| Alert and deliver | `_raise_sla_alert` creates or bumps a `sla_breach` alert in `monitoring_alerts`; `met` resolves it. Suppressions block alerts, not status recording. New alert rows reach `notification_channels.on_alert_created`. | The evaluator alerts only when status worsens to `warn`/`breach`, unless muted. `deliver_alert` (subject `entity`) raises on the matched host or none; warn to breach escalates; `met` resolves (`_resolve_met`). |
 
-**Start with these tests**, not the whole monitoring suite:
+**Start with**:
 
 | Question | Tests |
 |---|---|
@@ -191,7 +193,7 @@ Steps: the `add-monitoring-metric-or-alert` skill.
 - The rule API (`_validate_alert_rule_fields`) refuses (400) a `metric` `_is_rule_metric` does not know, a `severity`, `escalate_to` or `rule_type` outside `_ALERT_RULE_SEVERITIES` / `_ALERT_RULE_TYPES`.
 - An interface counter not read is None in `if_details`, never 0: no rate, the stored counter stays. A rate needs one `interface_stats.counter_source` (`poll`, `poll_32`, `topology_hc`, `topology_32`) on both reads; discovery leaves a poll row under an hour old. `polled_at` is the read time. Rows not monitored leave `if_details` first (`interface_choices`).
 - Rule streaks (`_RULE_STREAKS`), CLI cadence: in memory; holds: `alert_rule_holds`; site/tag/type scope: `scope_host_ids`.
-- Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller: never polled centrally, never "down" or `not_polled`.
+- Hosts in mode `source`/`off`, awaiting address confirmation or on a remote poller: never polled centrally, never down or `not_polled`.
 - A poll that timed out, raised or was skipped by `_POLL_BACKOFF` stores a failed row (`failed_poll_result`), central or remote: it counts as down. A `not_polled` host gets an `unknown` transition (`poll_staleness.mark_unknown`), which `get_down_host_states` skips. `poll_error`: the exception type only, never its text.
 - Remote pollers: SNMP, ping, probes/path tests with their `poller_id` (central skips: `central_check_skips`), syslog/trap/flow relay; no SSH or API vendors.
 - Remote results are backfilled oldest first at read time (`_process_poll_result(backfill=True)`); only the newest alerts. Host down: `evaluate_host_reachability_if_due` (once an interval).

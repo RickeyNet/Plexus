@@ -15,7 +15,7 @@ Modules imported mostly by `pages-monitoring` files (part 2 of 3). Each exported
 - `useMonitoringIncident`: `GET /api/monitoring/incidents/{incidentId}` → `netcontrol/routes/monitoring.py:monitoring_incident_detail` · used by `pages/Monitoring/IncidentDetail.tsx`
 - `useMonitoringRouteSnapshots`: `GET /api/monitoring/routes/{hostId}` → `netcontrol/routes/monitoring.py:monitoring_route_snapshots` · used by `pages/Monitoring/RouteSnapshotsModal.tsx`
 - `useAlertRules`: `GET /api/monitoring/rules` → `netcontrol/routes/monitoring.py:list_alert_rules` · used by `pages/Monitoring/RulesTab.tsx`
-- `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`, `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/SyslogRulesTab.tsx` (+1)
+- `useOpenAlertCountsByRule`: `GET /api/monitoring/alert-counts/by-rule` → `netcontrol/routes/monitoring.py:monitoring_open_alerts_by_rule` · used by `pages/Monitoring/BaselineRulesTab.tsx`, `pages/Monitoring/RulesTab.tsx`, `pages/Monitoring/RunningChecksTab.tsx` (+2)
 - `useAlertSuppressions`: `GET /api/monitoring/suppressions` → `netcontrol/routes/monitoring.py:list_alert_suppressions` · used by `pages/Monitoring/SuppressionsTab.tsx`
 - `useSlaSummary`: `GET /api/sla/summary` → `netcontrol/routes/monitoring.py:sla_summary` · used by `pages/Monitoring/SlaTab.tsx`
 - `useSlaHostDetail`: `GET /api/sla/host/{hostId}` → `netcontrol/routes/monitoring.py:sla_host_detail` · used by `pages/Monitoring/SlaTab.tsx`

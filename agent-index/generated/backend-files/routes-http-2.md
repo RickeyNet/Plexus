@@ -6,6 +6,8 @@
 
 ## netcontrol/routes/ (continued)
 
+- `syslog_rules.py`: Syslog alert rules API: ``/api/monitoring/syslog-rules``, and the SNMP trap rules: ``/api/monitoring/trap-rules`` (the built-in ones with t…
+- `templates.py`: templates.py -- Template CRUD routes.
 - `tls_certificates.py`: Certificate inventory: the API, the scheduler and the alerts (docs/certificate-monitoring.md).
 - `tool_history.py`: Tool history: the last runs each user made of Path Mode (Topology), the Reachability sweep and Summarize (Network Tools), so one can be ope…
 - `topology.py` **[large: ~3k lines]**: topology.py -- Topology visualization, discovery, and change-tracking routes.

@@ -40,6 +40,8 @@ Tables:
     deployment_snapshots   - per-host config snapshots captured before/after deployment
     state_captures    - running state of devices before and after a deployment or on demand, with
                         state_capture_hosts (what each device held; migration 0218)
+    running_checks    - checks of running state against an expected value, with running_check_results
+                        (the newest result per device; migration 0219)
     monitoring_polls       - periodic device health poll snapshots (CPU/mem/interfaces/VPN/routes)
     monitoring_alerts      - threshold violations and anomaly alerts (with dedup/escalation)
                              ; host_id NULL with a subject (probe, path test, vendor feed entry) (migration 0191)
@@ -993,6 +995,44 @@ CREATE TABLE IF NOT EXISTS state_capture_hosts (
 );
 CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_capture ON state_capture_hosts (capture_id);
 CREATE INDEX IF NOT EXISTS idx_state_capture_hosts_host ON state_capture_hosts (host_id);
+
+CREATE TABLE IF NOT EXISTS running_checks (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT    NOT NULL,
+    description     TEXT    NOT NULL DEFAULT '',
+    enabled         INTEGER NOT NULL DEFAULT 1,
+    host_id         INTEGER REFERENCES hosts(id) ON DELETE CASCADE,
+    group_id        INTEGER REFERENCES inventory_groups(id) ON DELETE CASCADE,
+    read            TEXT    NOT NULL,
+    params_json     TEXT    NOT NULL DEFAULT '{}',
+    operator        TEXT    NOT NULL DEFAULT '>=',
+    expected        DOUBLE PRECISION NOT NULL DEFAULT 1,
+    severity        TEXT    NOT NULL DEFAULT 'warning',
+    -- 0: not on a schedule, only on the alerts named.
+    interval_seconds INTEGER NOT NULL DEFAULT 900,
+    on_alerts_json  TEXT    NOT NULL DEFAULT '[]',
+    -- Counts the changes of what is checked: a run that started before one
+    -- stores nothing.
+    revision        INTEGER NOT NULL DEFAULT 1,
+    last_run_at     TIMESTAMPTZ,
+    created_by      TEXT    NOT NULL DEFAULT '',
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now')),
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT (datetime('now'))
+);
+
+-- The newest result of each check on each device.
+CREATE TABLE IF NOT EXISTS running_check_results (
+    check_id        INTEGER NOT NULL REFERENCES running_checks(id) ON DELETE CASCADE,
+    host_id         INTEGER NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
+    status          TEXT    NOT NULL,
+    value           DOUBLE PRECISION,
+    detail          TEXT    NOT NULL DEFAULT '',
+    run_on          TEXT    NOT NULL DEFAULT 'schedule',
+    checked_at      TIMESTAMPTZ NOT NULL,
+    status_since    TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY (check_id, host_id)
+);
+CREATE INDEX IF NOT EXISTS idx_running_check_results_host ON running_check_results (host_id);
 
 CREATE TABLE IF NOT EXISTS maintenance_windows (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4747,6 +4787,7 @@ from routes.db.remote_pollers import *  # noqa: E402,F403
 from routes.db.reporting import *  # noqa: E402,F403
 from routes.db.route_history import *  # noqa: E402,F403
 from routes.db.routing import *  # noqa: E402,F403
+from routes.db.running_checks import *  # noqa: E402,F403
 from routes.db.saml import *  # noqa: E402,F403
 from routes.db.secrets_providers import *  # noqa: E402,F403
 from routes.db.security_events import *  # noqa: E402,F403

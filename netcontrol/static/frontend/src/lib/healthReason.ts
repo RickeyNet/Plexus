@@ -68,6 +68,7 @@ export type AlertOriginKind =
   | { kind: 'rule'; ruleId: number }
   | { kind: 'trap' }
   | { kind: 'syslog' }
+  | { kind: 'running_check' }
   | { kind: 'sla' }
   | { kind: 'topology' }
   | { kind: 'feed'; label: string }
@@ -92,6 +93,8 @@ export function alertOriginKind(
   // netcontrol/trap_rules.py and netcontrol/syslog_rules.py (apply_actions).
   if (alert.alert_type === 'trap') return { kind: 'trap' };
   if (alert.alert_type === 'syslog') return { kind: 'syslog' };
+  // netcontrol/routes/running_checks.py.
+  if (alert.alert_type === 'running_check') return { kind: 'running_check' };
   // The scheduled SLA evaluation of hosts, services and integration entities.
   if (alert.alert_type === 'sla_breach') return { kind: 'sla' };
   // netcontrol/routes/topology_availability.py: `topology <entity type>`.
@@ -136,6 +139,8 @@ export function reasonOrigin(reason: HealthReason, sources: readonly AlertSource
       return 'a trap rule';
     case 'syslog':
       return 'a syslog rule';
+    case 'running_check':
+      return 'a running state check';
     case 'sla':
       return 'the scheduled SLA evaluation';
     case 'topology':
@@ -163,6 +168,10 @@ export function reasonMeasure(reason: HealthReason): string {
     case 'host_unreachable':
     case 'interface_down':
       return '';
+    // The message of a failed check says what was found and expected.
+    case 'alert':
+      if (reason.alert_type === 'running_check') return '';
+      break;
     case 'certificate': {
       const left = reason.days_left ?? value;
       if (left == null) return '';

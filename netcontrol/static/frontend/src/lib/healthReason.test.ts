@@ -196,6 +196,22 @@ describe('healthState and healthWindows', () => {
   });
 });
 
+describe('a failed running state check', () => {
+  it('says what was found, and what raised it, and links to its alert', () => {
+    const r = reason({
+      message: 'Peers up: 1 BGP neighbor up, expected at least 2',
+      alert_type: 'running_check',
+      metric: 'running_check_4',
+      value: 1,
+      threshold: 2,
+      alert_id: 9,
+      subject: { type: 'running_check', id: 4, name: '' },
+    });
+    expect(line(r)).toBe('Peers up: 1 BGP neighbor up, expected at least 2 · raised by a running state check');
+    expect(reasonLink(r, 5)).toEqual({ to: '/monitoring/alerts/9', label: 'Alert #9' });
+  });
+});
+
 describe('alertSubjectName', () => {
   it('names the device of a host alert', () => {
     expect(alertSubjectName({ host_id: 4, hostname: 'core-sw1' })).toBe('core-sw1');

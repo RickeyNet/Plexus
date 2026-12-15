@@ -183,6 +183,7 @@ SCOPE_ENFORCED_ROUTERS: tuple[str, ...] = (
     "netcontrol.routes.metrics_engine:router",
     "netcontrol.routes.event_viewer:router",
     "netcontrol.routes.baseline_alerting:router",
+    "netcontrol.routes.running_checks:router",
     "netcontrol.routes.interface_errors:router",
     "netcontrol.routes.reporting:oid_profiles_router",
     "netcontrol.routes.rest_pollers:router",

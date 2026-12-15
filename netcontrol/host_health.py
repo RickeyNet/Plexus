@@ -15,7 +15,8 @@ A host's **reasons** are its open problems, worst first:
 - ``interface_down``: a critical interface the newest poll reads down
   (``netcontrol.interface_rules``), or its open alert;
 - ``alert``: any other open monitoring alert, with its measured value,
-  threshold, rule and start;
+  threshold, rule and start (a failed running state check is one, its
+  subject the check);
 - ``sla_missed``: an SLA target at warning level or breached;
 - ``certificate``: a certificate on the host expiring, critical or expired;
 - ``probe``: a synthetic probe of the host that is down or over its latency
@@ -63,6 +64,7 @@ from netcontrol import (
     cert_inventory as ci,
     host_reachability,
     interface_rules,
+    running_checks,
     synthetic_probes as probes,
 )
 from netcontrol.integrations.apc import snmp as apc_snmp
@@ -187,6 +189,8 @@ def alert_subject(alert: Mapping[str, Any]) -> tuple[str, dict[str, Any] | None]
         return kind, {"type": "certificate", "id": cert, "name": ""}
     if alert_type == probes.ALERT_TYPE and (probe := _id_after("probe", key)) is not None:
         return "probe", {"type": "probe", "id": probe, "name": ""}
+    if (check := running_checks.check_id_of_alert(alert)) is not None:
+        return "alert", {"type": "running_check", "id": check, "name": ""}
     return "alert", None
 
 

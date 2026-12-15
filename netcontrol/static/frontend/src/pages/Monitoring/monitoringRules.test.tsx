@@ -17,6 +17,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { DeviceHealth } from '@/api/dashboard';
 import type { HostHealth, MonitoringPoll, TopologyAvailabilityEntity } from '@/api/monitoring';
+import type { RunningCheck } from '@/api/runningChecks';
 import type { DashboardLinkAccess } from '@/pages/Dashboard/dashboardLinks';
 import { CriticalIssuesBanner } from '@/pages/Dashboard/CriticalIssuesBanner';
 import { GroupHealthPanel } from '@/pages/Dashboard/GroupHealthPanel';
@@ -38,6 +39,7 @@ import { PathTestsTab } from './PathTestsTab';
 import { ProbesTab } from './ProbesTab';
 import { RuleAlertCount } from './RuleAlertCount';
 import { RuleTestResults } from './RuleTestResults';
+import { RunningCheckResultsModal } from './RunningCheckResultsModal';
 import { ScopeLabel } from './ScopeLabel';
 import { SecurityTab } from './SecurityTab';
 import { ServiceListTab } from './ServiceListTab';
@@ -663,6 +665,23 @@ vi.mock('@/api/dhcpPools', async (importOriginal) => ({
     }),
   useDhcpPoolHistory: () => query({ samples: [] }),
 }));
+vi.mock('@/api/runningChecks', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/api/runningChecks')>()),
+  useRunningCheckResults: () => ({
+    isPending: false,
+    error: null,
+    data: {
+      check: { running: false },
+      results: [
+        {
+          host_id: 41, hostname: 'core-sw-41.example.com', ip_address: '192.0.2.41', device_type: 'cisco_xe', status: 'fail', value: 1,
+          detail: '1 BGP neighbor up, expected at least 2', run_on: 'schedule',
+          checked_at: '2026-12-11T10:00:00Z', status_since: '2026-12-11T09:00:00Z',
+        },
+      ],
+    },
+  }),
+}));
 vi.mock('@/api/qos', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/api/qos')>()),
   useQosTopDrops: () =>
@@ -756,6 +775,10 @@ const FEED_ROW: AlertFeedRow = {
 };
 
 const ALL_ACCESS: DashboardLinkAccess = { inventory: true, playbooks: true, jobs: true, topology: true, monitoring: true, floorPlan: true };
+
+const RUNNING_CHECK = {
+  id: 4, name: 'Peers up', read: 'neighbors', params: { protocol: 'bgp' }, operator: '>=', expected: 2,
+} as RunningCheck;
 
 const SURFACES: Surface[] = [
   {
@@ -1010,6 +1033,13 @@ const SURFACES: Surface[] = [
       { href: '/monitoring/availability/integrations?state=down', text: '1 down' },
       { href: '/?devices=critical&group=4#dashboard-devices', text: '2 Critical / Down' },
     ],
+  },
+  {
+    name: '/monitoring/configure?kind=state (Results of a check)',
+    files: ['Monitoring/RunningCheckResultsModal.tsx'],
+    render: () => at('/monitoring/configure?kind=state', <RunningCheckResultsModal check={RUNNING_CHECK} onClose={() => {}} />),
+    devices: [{ id: 41, name: 'core-sw-41.example.com' }],
+    reasons: ['1 BGP neighbor up, expected at least 2'],
   },
   {
     name: '/devices/<id> (health header, dependencies, Timeline)',
